@@ -17,7 +17,8 @@ use core_text::{
     font::CTFont,
     font_collection::CTFontCollectionRef,
     font_descriptor::{
-        CTFontDescriptor, kCTFontSlantTrait, kCTFontVariationAttribute, kCTFontSymbolicTrait, kCTFontWeightTrait,
+        CTFontDescriptor, TraitAccessors, kCTFontColorGlyphsTrait, kCTFontFamilyNameAttribute, kCTFontSlantTrait,
+        kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontVariationAttribute, kCTFontWeightTrait,
         kCTFontWidthTrait,
     },
     line::CTLine,
@@ -47,6 +48,7 @@ use pathfinder_geometry::{
     vector::Vector2F,
 };
 use smallvec::SmallVec;
+use unicode_segmentation::UnicodeSegmentation;
 use std::{borrow::Cow, char, convert::TryFrom, ptr::NonNull, sync::Arc};
 
 #[cfg(target_os = "macos")]
@@ -91,6 +93,20 @@ struct AppleTextSystemState {
     letter_spacings: Vec<Pixels>,
     /// A variable font's face made at an exact `wght`, by the face it was made from.
     weight_variants: FxHashMap<(FontId, u32), FontId>,
+    /// The scale a line was last set for.
+    scale_factor: f32,
+    /// Each font's `trak` table with its units to the em, where it has one that CoreText doesn't heed: it does the
+    /// system's own fonts', whose names start with a dot.
+    tracks: FxHashMap<FontId, Option<(Vec<u8>, f32)>>,
+    /// The fonts whose words' stack names the system's own.
+    before_system: FxHashSet<FontId>,
+    /// The faces of the system's own font, once one was asked for.
+    system_faces: Option<SmallVec<[FontId; 4]>>,
+    /// The weight a face made at an exact one was asked at.
+    asked_weights: FxHashMap<FontId, f32>,
+    /// The face of a fallback's family nearest the weight of the words it stands among, by the fallback's name, the
+    /// words' font and the size; none where the fallback is that face.
+    weighed_fallbacks: FxHashMap<(String, FontId, u32), Option<CTFont>>,
     font_selections: FxHashMap<Font, FontId>,
     font_ids_by_postscript_name: FxHashMap<String, FontId>,
     font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
@@ -114,6 +130,12 @@ impl AppleTextSystem {
             font_selections: FxHashMap::default(),
             letter_spacings: Vec::new(),
             weight_variants: FxHashMap::default(),
+            scale_factor: 1.0,
+            tracks: FxHashMap::default(),
+            before_system: FxHashSet::default(),
+            system_faces: None,
+            asked_weights: FxHashMap::default(),
+            weighed_fallbacks: FxHashMap::default(),
             font_ids_by_postscript_name: FxHashMap::default(),
             font_ids_by_font_key: FxHashMap::default(),
             has_color_glyphs: Vec::new(),
@@ -245,7 +267,21 @@ impl PlatformTextSystem for AppleTextSystem {
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
-        self.0.write().layout_line(text, font_size, font_runs)
+        // Measured for no window, as where a line is broken, it is for the one that drew last.
+        let scale_factor = self.0.read().scale_factor;
+        self.layout_line_at(text, font_size, font_runs, scale_factor)
+    }
+
+    fn layout_line_at(
+        &self,
+        text: &str,
+        font_size: Pixels,
+        font_runs: &[FontRun],
+        scale_factor: f32,
+    ) -> LineLayout {
+        let mut state = self.0.write();
+        state.scale_factor = scale_factor;
+        state.layout_line(text, font_size, font_runs, scale_factor)
     }
 
     fn recommended_rendering_mode(
@@ -422,6 +458,12 @@ impl AppleTextSystemState {
             self.has_color_glyphs.push(has_color_glyphs(&font));
             self.letter_spacings.push(letter_spacing);
             self.fonts.push(font);
+            if fallbacks.is_some_and(|stack| {
+                (stack.fallback_list().iter())
+                    .any(|name| matches!(name.as_str(), "-apple-system" | "BlinkMacSystemFont" | "system-ui"))
+            }) {
+                self.before_system.insert(font_id);
+            }
         }
         Ok(font_ids)
     }
@@ -483,7 +525,215 @@ impl AppleTextSystemState {
         self.letter_spacings.push(self.letter_spacings[font_id.0]);
         self.fonts.push(font);
         self.weight_variants.insert(key, variant_id);
+        self.asked_weights.insert(variant_id, weight.0);
+        if self.before_system.contains(&font_id) {
+            self.before_system.insert(variant_id);
+        }
         variant_id
+    }
+
+    fn asked_weight(&self, font_id: FontId) -> f32 {
+        (self.asked_weights.get(&font_id).copied())
+            .unwrap_or_else(|| self.fonts[font_id.0].properties().weight.0)
+    }
+
+    /// The system's own font at the weight of `among`.
+    fn system_font(&mut self, among: FontId) -> Option<FontId> {
+        if self.system_faces.is_none() {
+            let faces = self.load_family(
+                ".AppleSystemUIFont",
+                &FontFeatures::default(),
+                None,
+                Pixels::ZERO,
+            );
+            self.system_faces = Some(faces.unwrap_or_default());
+        }
+        let faces = self.system_faces.clone()?;
+        let weight = self.asked_weight(among);
+        let properties: SmallVec<[_; 4]> = (faces.iter())
+            .map(|face| self.fonts[face.0].properties())
+            .collect();
+        let nearest = font_kit::matching::find_best_match(
+            &properties,
+            &font_kit::properties::Properties {
+                style: self.fonts[among.0].properties().style,
+                weight: FontkitWeight(weight),
+                stretch: Default::default(),
+            },
+        );
+        Some(self.variable_weight_font(faces[nearest.ok()?], FontWeight(weight)))
+    }
+
+    /// Sets a letter the words' font lacks in the system's own, where their stack names it and it has it: the signs of a
+    /// Mac's keys, and arrows. A stack's generic name is none a cascade finds. A letter with marks on it is left to the
+    /// cascade, which has them stand closer.
+    fn set_in_system_font(
+        &mut self,
+        string: &mut CFMutableAttributedString,
+        text: &str,
+        font_size: Pixels,
+        font_runs: &[FontRun],
+    ) {
+        let emoji = gpui::emoji_clusters(text);
+        let (mut at, mut units) = (0, 0);
+        for run in font_runs {
+            let words = &text[at..at + run.len];
+            let (start, units_start) = (at, units);
+            at += run.len;
+            units += words.encode_utf16().count();
+            if words.is_ascii() || !self.before_system.contains(&run.font_id) {
+                continue;
+            }
+            let own = self.sized_font(run.font_id, font_size);
+            let mut system = None;
+            let mut from = units_start;
+            for (ix, cluster) in words.grapheme_indices(true) {
+                let letters: SmallVec<[u16; 8]> = cluster.encode_utf16().collect();
+                let place = from;
+                from += letters.len();
+                let is_emoji = emoji.iter().any(|one| one.contains(&(start + ix)));
+                let marked = cluster.chars().nth(1).is_some();
+                if cluster.is_ascii() || is_emoji || marked || has_all(&own, &letters) {
+                    continue;
+                }
+                if system.is_none() {
+                    system = Some(
+                        self.system_font(run.font_id)
+                            .map(|font_id| self.sized_font(font_id, font_size)),
+                    );
+                }
+                if let Some(Some(system)) = &system
+                    && has_all(system, &letters)
+                {
+                    unsafe {
+                        string.set_attribute(
+                            CFRange::init(place as isize, letters.len() as isize),
+                            kCTFontAttributeName,
+                            system,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The room a font's own `trak` table gives each letter at `size`, as HarfBuzz reads it for a browser: PingFang's are
+    /// set apart where they are small.
+    fn tracking(&mut self, font_id: FontId, size: f32) -> f32 {
+        const TRAK: u32 = u32::from_be_bytes(*b"trak");
+        let fonts = &self.fonts;
+        let known = self.tracks.entry(font_id).or_insert_with(|| {
+            let font = fonts[font_id.0].native_font();
+            if font.postscript_name().starts_with('.') {
+                return None;
+            }
+            let table = font.get_font_table(TRAK)?;
+            Some((table.bytes().to_vec(), font.units_per_em() as f32))
+        });
+        (known.as_ref())
+            .and_then(|(table, units)| Some(tracking_in(table, size)? / units * size))
+            .unwrap_or(0.0)
+    }
+
+    /// A fallback at the weight of the words it stands among, as Chromium has it (`GetAlternateFontPlatformData`): the
+    /// cascade gives a family's regular face for words a little heavier than it, and a browser asks the family again, whose
+    /// nearest may be its bold. None where that is the face there is.
+    fn weighed_fallback(&mut self, fallback: &CTFont, among: FontId) -> Option<CTFont> {
+        let size = fallback.pt_size();
+        let key = (
+            fallback.postscript_name(),
+            among,
+            (size as f32).to_bits(),
+        );
+        if let Some(known) = self.weighed_fallbacks.get(&key) {
+            return known.clone();
+        }
+        let words = &self.fonts[among.0];
+        let weight = core_text_weight(self.asked_weight(among));
+        let found = (weight != fallback.all_traits().normalized_weight()).then(|| {
+            let traits = CFDictionary::from_CFType_pairs(&[
+                (
+                    unsafe { CFString::wrap_under_get_rule(kCTFontSymbolicTrait) },
+                    CFNumber::from(words.native_font().symbolic_traits() as i64).as_CFType(),
+                ),
+                (
+                    unsafe { CFString::wrap_under_get_rule(kCTFontWeightTrait) },
+                    CFNumber::from(weight).as_CFType(),
+                ),
+            ]);
+            let attributes = CFDictionary::from_CFType_pairs(&[
+                (
+                    unsafe { CFString::wrap_under_get_rule(kCTFontFamilyNameAttribute) },
+                    CFString::new(&fallback.family_name()).as_CFType(),
+                ),
+                (
+                    unsafe { CFString::wrap_under_get_rule(kCTFontTraitsAttribute) },
+                    traits.as_CFType(),
+                ),
+            ]);
+            let descriptor = core_text::font_descriptor::new_from_attributes(&attributes);
+            core_text::font::new_from_descriptor(&descriptor, size)
+        });
+        let found = found.filter(|found| {
+            found.postscript_name() != key.0 && found.family_name() == fallback.family_name()
+        });
+        if self.weighed_fallbacks.len() >= MAX_SIZED_FONTS {
+            self.weighed_fallbacks.clear();
+        }
+        self.weighed_fallbacks.insert(key, found.clone());
+        found
+    }
+
+    /// Sets each stretch of a line that no font of its words has in its fallback's face at their weight, and says whether
+    /// one changed. `run_ends` are where the words of each font end.
+    fn weigh_fallbacks(
+        &mut self,
+        line: &CTLine,
+        string: &mut CFMutableAttributedString,
+        text: &str,
+        run_ends: &[(usize, FontId)],
+    ) -> bool {
+        // Each run is of one stretch of the text, which ends where the next starts.
+        let mut stretches: Vec<(usize, CTFont)> = (line.glyph_runs().into_iter())
+            .filter_map(|run| {
+                let start = usize::try_from(*run.string_indices().iter().min()?).ok()?;
+                let attributes = run.attributes()?;
+                let font = unsafe { attributes.find(kCTFontAttributeName) }?;
+                Some((start, font.downcast::<CTFont>()?))
+            })
+            .collect();
+        stretches.sort_by_key(|(start, _)| *start);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut changed = false;
+        for (ix, (start, font)) in stretches.iter().enumerate() {
+            let end = (stretches.get(ix + 1)).map_or(units.len(), |(next, _)| *next);
+            let run_ix = run_ends.partition_point(|&(end, _)| end <= *start);
+            let (Some(&(_, among)), Some(letters)) = (run_ends.get(run_ix), units.get(*start..end))
+            else {
+                continue;
+            };
+            let words = self.fonts[among.0].native_font().postscript_name();
+            if font.postscript_name() == words
+                || font.postscript_name().starts_with('.')
+                || font.symbolic_traits() & kCTFontColorGlyphsTrait != 0
+            {
+                continue;
+            }
+            let Some(weighed) = self.weighed_fallback(font, among) else {
+                continue;
+            };
+            if has_all(&weighed, letters) {
+                unsafe {
+                    string.set_attribute(
+                        CFRange::init(*start as isize, (end - start) as isize),
+                        kCTFontAttributeName,
+                        &weighed,
+                    );
+                }
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
@@ -646,13 +896,20 @@ impl AppleTextSystemState {
         font
     }
 
-    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+    fn layout_line(
+        &mut self,
+        text: &str,
+        font_size: Pixels,
+        font_runs: &[FontRun],
+        scale_factor: f32,
+    ) -> LineLayout {
         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
         let mut string = CFMutableAttributedString::new();
         let mut max_ascent = 0.0f32;
         let mut max_descent = 0.0f32;
         // Where each run's text ends in UTF-16, with the run font's letter spacing.
         let mut spacings: Vec<(usize, f32)> = Vec::new();
+        let mut run_ends: Vec<(usize, FontId)> = Vec::new();
 
         {
             let mut text = text;
@@ -679,6 +936,7 @@ impl AppleTextSystemState {
                     f32::from(self.letter_spacings[run.font_id.0]),
                 ));
 
+                run_ends.push((utf16_end as usize, run.font_id));
                 let font_metrics = font.metrics();
                 let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
                 max_ascent = max_ascent.max(font_metrics.ascent * font_scale);
@@ -748,8 +1006,14 @@ impl AppleTextSystemState {
                 );
             }
         }
+        if !text.is_ascii() {
+            self.set_in_system_font(&mut string, text, font_size, font_runs);
+        }
         // Retrieve the glyphs from the shaped line, converting UTF16 offsets to UTF8 offsets.
-        let line = CTLine::new_with_attributed_string(string.as_concrete_TypeRef());
+        let mut line = CTLine::new_with_attributed_string(string.as_concrete_TypeRef());
+        if !text.is_ascii() && self.weigh_fallbacks(&line, &mut string, text, &run_ends) {
+            line = CTLine::new_with_attributed_string(string.as_concrete_TypeRef());
+        }
         let glyph_runs = line.glyph_runs();
         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
@@ -786,7 +1050,16 @@ impl AppleTextSystemState {
                     .downcast::<CTFont>()
                     .unwrap()
             };
+            // An emoji's room is whole pixels of the display, as Chromium has it, not CoreText's, which are those of a
+            // display that isn't dense.
+            let emoji_width = (font.symbolic_traits() & kCTFontColorGlyphsTrait != 0
+                && font.family_name().contains("Apple Color Emoji"))
+            .then(|| emoji_width(f32::from(font_size) * scale_factor) / scale_factor);
             let font_id = self.id_for_native_font(font);
+            let tracking = match emoji_width {
+                Some(_) => 0.0,
+                None => self.tracking(font_id, f32::from(font_size)),
+            };
 
             let glyphs = match runs.last_mut() {
                 Some(run) if run.font_id == font_id => &mut run.glyphs,
@@ -860,6 +1133,12 @@ impl AppleTextSystemState {
                     index: ix_converter.utf8_ix,
                     is_emoji: self.is_emoji(font_id),
                 });
+                let room = (end - position.x) as f32;
+                if let Some(width) = emoji_width.filter(|_| room > 0.0) {
+                    unseen += room - width;
+                } else if room > 0.0 {
+                    unseen -= tracking;
+                }
                 if is_mark {
                     unseen += (end - position.x) as f32;
                 }
@@ -876,6 +1155,80 @@ impl AppleTextSystemState {
             len: text.len(),
             bidi: None,
         }
+    }
+}
+
+/// CSS's weight as Chromium asks CoreText for it (`ToCTFontWeight`).
+fn core_text_weight(weight: f32) -> f64 {
+    const WEIGHTS: [f64; 9] = [-0.8, -0.6, -0.4, 0.0, 0.23, 0.3, 0.4, 0.56, 0.62];
+    if weight <= 50.0 || weight >= 950.0 {
+        return 0.0;
+    }
+    WEIGHTS[((weight as usize - 50) / 100).min(8)]
+}
+
+/// How wide an emoji set at `size` of the display's pixels is, in them: Apple Color Emoji is drawn larger than it is asked
+/// for where it is small.
+fn emoji_width(size: f32) -> f32 {
+    let width = match size {
+        ..=16.0 => size * 1.25,
+        ..=24.0 => 20.0 + (size - 16.0) / 2.0,
+        _ => size,
+    };
+    width.round()
+}
+
+/// What a `trak` table's normal track says at `size`, in the font's units: between the sizes it names, on the line between
+/// them.
+fn tracking_in(table: &[u8], size: f32) -> Option<f32> {
+    let u16_at = |at: usize| Some(u16::from_be_bytes(table.get(at..at + 2)?.try_into().ok()?));
+    let i32_at = |at: usize| Some(i32::from_be_bytes(table.get(at..at + 4)?.try_into().ok()?));
+    let across = usize::from(u16_at(6)?);
+    if across == 0 {
+        return None;
+    }
+    let (tracks, sizes) = (usize::from(u16_at(across)?), usize::from(u16_at(across + 2)?));
+    let sizes_at = usize::try_from(i32_at(across + 4)?).ok()?;
+    // The normal track, or the one there is.
+    let track = |ix: usize| across + 8 + ix * 8;
+    let normal = (0..tracks)
+        .map(track)
+        .find(|&at| i32_at(at) == Some(0))
+        .or((tracks == 1).then_some(track(0)))?;
+    let values_at = usize::from(u16_at(normal + 6)?);
+    let point = |ix: usize| {
+        Some((
+            i32_at(sizes_at + ix * 4)? as f32 / 65536.0,
+            f32::from(u16_at(values_at + ix * 2)? as i16),
+        ))
+    };
+    let mut before = point(0)?;
+    if size <= before.0 {
+        return Some(before.1);
+    }
+    for ix in 1..sizes {
+        let next = point(ix)?;
+        if size <= next.0 {
+            let along = (size - before.0) / (next.0 - before.0);
+            return Some(before.1 + (next.1 - before.1) * along);
+        }
+        before = next;
+    }
+    Some(before.1)
+}
+
+/// Whether a font has every letter of a stretch, but for the marks nobody sees.
+fn has_all(font: &CTFont, letters: &[u16]) -> bool {
+    let letters: Vec<u16> = (letters.iter().copied())
+        .filter(|unit| !matches!(unit, 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0xfe00..=0xfe0f))
+        .collect();
+    let mut glyphs = vec![0; letters.len()];
+    unsafe {
+        font.get_glyphs_for_characters(
+            letters.as_ptr(),
+            glyphs.as_mut_ptr(),
+            letters.len() as isize,
+        )
     }
 }
 
@@ -1045,6 +1398,94 @@ mod tests {
     };
     use std::sync::Arc;
 
+    /// As Electron measured it at 1x and 2x, in the window's pixels.
+    #[test]
+    fn layout_line_gives_an_emoji_the_displays_whole_pixels() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font("Helvetica Neue")).unwrap();
+        let text = "🏦🧳";
+        let len = text.len();
+        for (size, one, two) in [
+            (9., 11., 10.5),
+            (10., 13., 11.),
+            (11., 14., 11.5),
+            (12., 15., 12.),
+            (13., 16., 13.),
+            (13.5, 17., 13.5),
+            (14., 18., 14.),
+            (16., 20., 16.),
+            (18., 21., 18.),
+            (22., 23., 22.),
+            (24., 24., 24.),
+            (40., 40., 40.),
+        ] {
+            for (scale, width) in [(1., one), (2., two)] {
+                let line = fonts.layout_line_at(text, px(size), &[FontRun { len, font_id }], scale);
+                assert_eq!(f32::from(line.width), width * 2., "{size} at {scale}");
+                let second = line.runs[0].glyphs[1].position.x;
+                assert_eq!(f32::from(second), width, "{size} at {scale}");
+            }
+        }
+    }
+
+    /// The signs of a Mac's keys are the system's own font's, which a stack names before the cascade is asked.
+    #[test]
+    fn layout_line_draws_a_keys_sign_in_the_systems_font() {
+        let fonts = AppleTextSystem::new();
+        let drawn = |text: &str, stack: &[&str]| {
+            // It has none of these.
+            let mut words = font("Courier New");
+            let stack = stack.iter().map(|name| (*name).to_owned()).collect();
+            words.fallbacks = Some(FontFallbacks(Arc::new(stack)));
+            let run = FontRun {
+                len: text.len(),
+                font_id: fonts.font_id(&words).unwrap(),
+            };
+            let line = fonts.layout_line(text, px(13.), &[run]);
+            let state = fonts.0.read();
+            let faces = line.runs.iter().map(|run| {
+                let face = state.fonts[run.font_id.0].postscript_name();
+                face.unwrap_or_default()
+            });
+            faces.collect::<Vec<_>>()
+        };
+        for text in ["⌘⇧", "⏎"] {
+            let faces = drawn(text, &["-apple-system"]);
+            assert!(faces.iter().all(|face| face.starts_with(".SF")), "{text}: {faces:?}");
+        }
+        assert_eq!(drawn("D⌘", &["-apple-system"])[0], "CourierNewPSMT");
+    }
+
+    /// PingFang's letters are set apart by its own table, as Electron measured them at each size, in ems; Hiragino's, which has
+    /// none, stand as they are.
+    #[test]
+    fn layout_line_sets_letters_apart_by_their_fonts_table() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font("Helvetica Neue")).unwrap();
+        let width = |text: &str, size: f32| {
+            let run = FontRun {
+                len: text.len(),
+                font_id,
+            };
+            f32::from(fonts.layout_line(text, px(size), &[run]).width) / size
+        };
+        for (size, wide) in [
+            (9., 9.1984),
+            (12., 9.1895),
+            (13., 9.1803),
+            (16., 9.1802),
+            (18., 9.1710),
+            (24., 9.1172),
+            (32., 9.0811),
+            (40., 9.0617),
+        ] {
+            let is = width("支付接口第一次调用", size);
+            assert!((is - wide).abs() < 0.002, "{is} at {size}, not {wide}");
+        }
+        let is = width("できるようにして", 13.);
+        assert!((is - 7.9405).abs() < 0.002, "{is}");
+    }
+
     #[test]
     fn color_glyph_support_is_detected_from_tables() {
         let fonts = AppleTextSystem::new();
@@ -1064,6 +1505,43 @@ mod tests {
         let state = fonts.0.read();
         assert!(!state.is_emoji(monochrome_id));
         assert!(state.is_emoji(color_id));
+    }
+
+    /// Arabic beside words of 500 is Geeza Pro's bold, as in Chromium: the family has no face between it and the regular.
+    #[test]
+    fn layout_line_draws_a_fallback_at_its_words_weight() {
+        let fonts = AppleTextSystem::new();
+        let drawn = |text: &str, weight: f32| {
+            let mut words = font("Helvetica Neue");
+            words.weight = gpui::FontWeight(weight);
+            let run = FontRun {
+                len: text.len(),
+                font_id: fonts.font_id(&words).unwrap(),
+            };
+            let line = fonts.layout_line(text, px(13.), &[run]);
+            let state = fonts.0.read();
+            let faces = line.runs.iter().map(|run| {
+                let face = state.fonts[run.font_id.0].postscript_name();
+                face.unwrap_or_default()
+            });
+            faces.collect::<Vec<_>>()
+        };
+        assert_eq!(drawn("العاسوق", 400.), ["GeezaPro"]);
+        assert_eq!(drawn("العاسوق", 700.), ["GeezaPro-Bold"]);
+        // A face made at a weight of its own is asked at it, as the app's are.
+        let mut words = font("Helvetica Neue");
+        words.weight = gpui::FontWeight(400.);
+        let font_id = fonts.font_id(&words).unwrap();
+        let mut state = fonts.0.write();
+        state.asked_weights.insert(font_id, 500.);
+        state.weighed_fallbacks.clear();
+        drop(state);
+        assert_eq!(drawn("العاسوق", 400.), ["GeezaPro-Bold"]);
+        assert_eq!(drawn("支付接口", 400.), ["PingFangSC-Medium"]);
+        // A stretch between others is found where it is.
+        let faces = drawn("a العاسوق b", 400.);
+        assert_eq!(faces.first(), faces.last());
+        assert!(faces.contains(&"GeezaPro-Bold".to_owned()), "{faces:?}");
     }
 
     #[test]

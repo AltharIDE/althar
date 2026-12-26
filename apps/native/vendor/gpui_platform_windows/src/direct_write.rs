@@ -12,7 +12,7 @@ use smallvec::SmallVec;
 use windows::{
     Win32::{
         Foundation::*,
-        Globalization::GetUserDefaultLocaleName,
+        Globalization::{GetUserDefaultLocaleName, NormalizationC, NormalizeString},
         Graphics::{DirectWrite::*, Gdi::LOGFONTW},
         System::SystemServices::LOCALE_NAME_MAX_LENGTH,
         UI::WindowsAndMessaging::*,
@@ -22,6 +22,8 @@ use windows::{
 use windows_numerics::Vector2;
 
 use gpui::*;
+
+use crate::chromium_fallback;
 
 pub(crate) struct FontRenderingParams {
     gamma_ratios: [f32; 4],
@@ -80,8 +82,111 @@ struct FontInfo {
     weight: DWRITE_FONT_WEIGHT,
     style: DWRITE_FONT_STYLE,
     stretch: DWRITE_FONT_STRETCH,
+    /// What was asked for, by which another family's face is chosen for a letter this one lacks.
+    asked: (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE),
+    /// The rest of the stack its words are set in.
+    stack: Vec<String>,
     /// CSS's letter-spacing for this font: extra advance after every cluster, the last too.
     letter_spacing: Pixels,
+}
+
+fn stack_of(fallbacks: Option<&FontFallbacks>) -> Vec<String> {
+    fallbacks.map_or_else(Vec::new, |fallbacks| fallbacks.fallback_list().to_vec())
+}
+
+/// What the choice of a fallback asks (`chromium_fallback`), of the words' fonts and the system's.
+struct FallbackFonts<'a> {
+    fonts: &'a [FontInfo],
+    runs: &'a [FontRun],
+    system: &'a IDWriteFontCollection1,
+    /// The families asked for so far, each by the face that says what letters it has; none where the system lacks it.
+    faces: &'a mut FxHashMap<String, Option<IDWriteFontFace3>>,
+}
+
+impl FallbackFonts<'_> {
+    fn info_at(&self, at: usize) -> Option<&FontInfo> {
+        let mut end = 0;
+        let run = self.runs.iter().find(|run| {
+            end += run.len;
+            at < end
+        });
+        self.fonts.get(run.or(self.runs.last())?.font_id.0)
+    }
+
+    fn face(&mut self, family: &str) -> Option<&IDWriteFontFace3> {
+        if !self.faces.contains_key(family) {
+            let face = maybe!({
+                let (mut index, mut exists) = (0, BOOL(0));
+                unsafe {
+                    let name = HSTRING::from(family);
+                    (self.system)
+                        .FindFamilyName(&name, &mut index, &mut exists)
+                        .ok()?;
+                    if !exists.as_bool() {
+                        return None;
+                    }
+                    let font = (self.system.GetFontFamily(index).ok()?)
+                        .GetFirstMatchingFont(
+                            DWRITE_FONT_WEIGHT_NORMAL,
+                            DWRITE_FONT_STRETCH_NORMAL,
+                            DWRITE_FONT_STYLE_NORMAL,
+                        )
+                        .ok()?;
+                    font.CreateFontFace().ok()?.cast::<IDWriteFontFace3>().ok()
+                }
+            });
+            self.faces.insert(family.to_owned(), face);
+        }
+        self.faces.get(family)?.as_ref()
+    }
+}
+
+impl chromium_fallback::Fonts for FallbackFonts<'_> {
+    fn own_has(&mut self, at: usize, cluster: &str) -> bool {
+        self.info_at(at)
+            .is_none_or(|info| face_has(&info.font_face, cluster))
+    }
+
+    fn stack(&self, at: usize) -> Vec<String> {
+        self.info_at(at)
+            .map_or_else(Vec::new, |info| info.stack.clone())
+    }
+
+    fn installed(&mut self, family: &str) -> bool {
+        self.face(family).is_some()
+    }
+
+    fn has(&mut self, family: &str, cluster: &str) -> bool {
+        self.face(family).is_some_and(|face| face_has(face, cluster))
+    }
+}
+
+/// Whether a face draws a whole cluster: each of its letters, or the one they compose, as shaping looks for both.
+fn face_has(face: &IDWriteFontFace3, cluster: &str) -> bool {
+    let has_all = |cluster: &str| {
+        cluster
+            .chars()
+            // What is never drawn, and is no font's to have: joiners, marks of direction and selectors.
+            .filter(|letter| {
+                !letter.is_control()
+                    && !matches!(letter,
+                        '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                        | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}')
+            })
+            .all(|letter| unsafe { face.HasCharacter(letter as u32) }.as_bool())
+    };
+    if has_all(cluster) {
+        return true;
+    }
+    if cluster.chars().nth(1).is_none() {
+        return false;
+    }
+    let wide: Vec<u16> = cluster.encode_utf16().collect();
+    let mut composed = vec![0; wide.len() * 3];
+    let length = unsafe { NormalizeString(NormalizationC, &wide, Some(&mut composed)) };
+    (usize::try_from(length).ok())
+        .and_then(|length| String::from_utf16(composed.get(..length)?).ok())
+        .is_some_and(|composed| composed != cluster && has_all(&composed))
 }
 
 /// One of the app's own fonts, as `add_fonts` read it. A font set finds a family by DirectWrite's weight-stretch-style
@@ -133,6 +238,7 @@ struct DirectWriteState {
     font_to_font_id: FxHashMap<Font, FontId>,
     font_info_cache: FxHashMap<usize, FontId>,
     tab_intervals: FxHashMap<(FontId, Pixels), Pixels>,
+    fallback_faces: FxHashMap<String, Option<IDWriteFontFace3>>,
     layout_line_scratch: Vec<u16>,
     glyph_utf16_starts_scratch: Vec<usize>,
     run_order_scratch: Vec<(f32, usize)>,
@@ -186,6 +292,7 @@ impl DirectWriteTextSystem {
                 font_to_font_id: FxHashMap::default(),
                 font_info_cache: FxHashMap::default(),
                 tab_intervals: FxHashMap::default(),
+                fallback_faces: FxHashMap::default(),
                 layout_line_scratch: Vec::new(),
                 glyph_utf16_starts_scratch: Vec::new(),
                 run_order_scratch: Vec::new(),
@@ -412,6 +519,11 @@ impl DirectWriteState {
             weight: alone.weight,
             style: alone.style,
             stretch: alone.stretch,
+            asked: (
+                font_weight_to_dwrite(font.weight),
+                font_style_to_dwrite(font.style),
+            ),
+            stack: stack_of(font.fallbacks.as_ref()),
             letter_spacing: font.letter_spacing,
         })
     }
@@ -517,6 +629,8 @@ impl DirectWriteState {
                 .log_err()?
         };
         let total_number = unsafe { font.GetFontCount() };
+        let asked = (font_weight_to_dwrite(weight), font_style_to_dwrite(style));
+        let stack = stack_of(fallbacks.as_ref());
         for index in 0..total_number {
             let res = maybe!({
                 let font_face_ref = unsafe { font.GetFontFaceReference(index).log_err()? };
@@ -540,6 +654,8 @@ impl DirectWriteState {
                         features: direct_write_features,
                         fallbacks,
                         font_collection: alone.collection,
+                        asked,
+                        stack: stack.clone(),
                         letter_spacing,
                     },
                     None => FontInfo {
@@ -551,6 +667,8 @@ impl DirectWriteState {
                         features: direct_write_features,
                         fallbacks,
                         font_collection: collection.clone(),
+                        asked,
+                        stack: stack.clone(),
                         letter_spacing,
                     },
                 };
@@ -767,8 +885,52 @@ impl DirectWriteState {
 
             // What is one emoji is drawn as one, whichever text font has its characters: a keycap's
             // digit, or the sign a skin tone follows, was taken from the words' own font.
-            for cluster in gpui::emoji_clusters(text) {
-                let units = |text: &str| text.encode_utf16().count() as u32;
+            let units = |text: &str| text.encode_utf16().count() as u32;
+            let emoji: Vec<_> = gpui::emoji_clusters(text)
+                .into_iter()
+                .map(|cluster| chromium_fallback::without_a_swatch(text, cluster))
+                .filter(|cluster| !cluster.is_empty())
+                .collect();
+            // What the words' own font lacks is drawn in the family a browser takes, where one of
+            // its has it: words wrap there and are cut where the browser's are.
+            let mut end = 0;
+            let ends = font_runs.iter().map(|run| {
+                end += run.len;
+                end
+            });
+            let families = chromium_fallback::families(
+                text,
+                ends,
+                &emoji,
+                chromium_fallback::han(&components.locale.to_string_lossy()),
+                &mut FallbackFonts {
+                    fonts: &self.fonts,
+                    runs: font_runs,
+                    system: &self.system_font_collection,
+                    faces: &mut self.fallback_faces,
+                },
+            );
+            for (range, family) in families {
+                let mut end = 0;
+                let run = font_runs.iter().find(|run| {
+                    end += run.len;
+                    range.start < end
+                });
+                let Some(run) = run.or(font_runs.last()) else {
+                    continue;
+                };
+                let (weight, style) = self.fonts[run.font_id.0].asked;
+                let text_range = DWRITE_TEXT_RANGE {
+                    startPosition: units(&text[..range.start]),
+                    length: units(&text[range]),
+                };
+                text_layout.SetFontCollection(&self.system_font_collection, text_range)?;
+                text_layout.SetFontFamilyName(&HSTRING::from(family), text_range)?;
+                text_layout.SetFontWeight(weight, text_range)?;
+                text_layout.SetFontStyle(style, text_range)?;
+                text_layout.SetFontStretch(DWRITE_FONT_STRETCH_NORMAL, text_range)?;
+            }
+            for cluster in emoji {
                 let text_range = DWRITE_TEXT_RANGE {
                     startPosition: units(&text[..cluster.start]),
                     length: units(&text[cluster]),
@@ -2335,6 +2497,57 @@ mod tests {
     };
     use std::sync::Arc;
     use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STRETCH_NORMAL, DWRITE_TEXT_METRICS};
+
+    /// As Electron says of each on Windows (`CSS.getPlatformFontsForNode`), where the family is there.
+    #[test]
+    fn a_letter_its_words_lack_is_drawn_in_chromiums_family() -> Result<()> {
+        let platform_text_system = Arc::new(DirectWriteTextSystem::new()?);
+        let drawn = |text: &str, family: &'static str, stack: &[&str], weight: f32| {
+            let mut font = gpui::font(family);
+            font.weight = FontWeight(weight);
+            let stack = stack.iter().map(|name| (*name).to_owned()).collect();
+            font.fallbacks = Some(gpui::FontFallbacks::from_fonts(stack));
+            let font_id = platform_text_system.font_id(&font)?;
+            let run = FontRun {
+                len: text.len(),
+                font_id,
+            };
+            let line = platform_text_system.layout_line(text, px(13.), &[run]);
+            let state = platform_text_system.state.read();
+            let mut families: Vec<_> = (line.runs.iter())
+                .map(|run| state.fonts[run.font_id.0].font_family_h.to_string_lossy())
+                .collect();
+            // One family shapes hiragana and katakana apart.
+            families.dedup();
+            anyhow::Ok((families, line.width.as_f32()))
+        };
+        let there = platform_text_system.all_font_names();
+        // Verdana has the letters a browser's own words have, and none of these.
+        let sans = ["Segoe UI", "sans-serif"];
+        for (text, stack, family) in [
+            ("العاسوق", &sans[..], "Segoe UI"),
+            ("العاسوق", &["Consolas"], "Times New Roman"),
+            ("מכירת", &["Consolas"], "Times New Roman"),
+            ("บันทึก", &sans, "Tahoma"),
+            ("支付接口，第一次", &sans, "Microsoft YaHei"),
+            ("できるように、ギフト", &sans, "Yu Gothic"),
+            ("환불", &sans, "Malgun Gothic"),
+            ("हिन्दी", &sans, "Nirmala UI"),
+            ("\u{20000}", &sans, "SimSun-ExtB"),
+        ] {
+            if !there.iter().any(|name| name == family) {
+                continue;
+            }
+            for weight in [400., 650.] {
+                let (families, _) = drawn(text, "Verdana", stack, weight)?;
+                assert_eq!(families, [family], "{text} at {weight}");
+            }
+        }
+        // A swatch after what takes none is a sign of its own.
+        let (families, _) = drawn("💱🏽", "Verdana", &sans, 400.)?;
+        assert_eq!(families, ["Segoe UI Emoji", "Segoe UI Symbol"]);
+        Ok(())
+    }
 
     #[test]
     fn a_keycap_and_a_sign_with_a_skin_tone_are_one_emoji() -> Result<()> {

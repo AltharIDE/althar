@@ -38,7 +38,7 @@ on:
         type: string
         default: ''
       tests:
-        description: What `cargo test --release` is given in apps/native, to run alone.
+        description: What `cargo test --release` is given in apps/native, to run alone; or, after `vendor`, what vendor/tests/run.py is.
         type: string
         default: ''
   # A branch the native port is pushed to when it should be checked on every platform: the port's own branches push too
@@ -245,7 +245,9 @@ jobs:
           said=(--nocapture)
           [[ " $TESTS " != *' --ignored '* ]] || said+=(--ignored)
           read -ra asked <<< "${TESTS//--ignored/}"
-          "$PYTHON" ../../.github/scripts/ran.py -- cargo test --locked --release "${asked[@]}" -- "${said[@]}"
+          cargo=(cargo test --locked --release)
+          if [ "${asked[0]}" = vendor ]; then cargo=("$PYTHON" vendor/tests/run.py); asked=("${asked[@]:1}"); fi
+          "$PYTHON" ../../.github/scripts/ran.py -- "${cargo[@]}" "${asked[@]}" -- "${said[@]}"
 
   # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux alone,
   # and beside the suites above rather than after them, which take their hour.
@@ -388,8 +390,9 @@ jobs:
       # and the clipboard's HTML.
       - if: ${{ !cancelled() }}
         run: >-
-          python ../../.github/scripts/ran.py direct_write clipboard dragged_in prompt dispatcher --
-          python vendor/tests/run.py gpui_platform_windows -- --test-threads=1 direct_write clipboard dragged_in prompt dispatcher
+          python ../../.github/scripts/ran.py direct_write chromium_fallback clipboard dragged_in prompt dispatcher --
+          python vendor/tests/run.py gpui_platform_windows --
+          --test-threads=1 direct_write chromium_fallback clipboard dragged_in prompt dispatcher
 
   # The app itself on a Mac, by the same tests: started on Althar's real runtime, drawn, and asked to end as the Dock and
   # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.

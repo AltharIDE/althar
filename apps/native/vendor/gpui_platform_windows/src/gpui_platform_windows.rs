@@ -1,5 +1,6 @@
 #![cfg(target_os = "windows")]
 
+mod chromium_fallback;
 mod clipboard;
 mod destination_list;
 mod dialog;
