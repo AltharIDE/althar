@@ -50,7 +50,7 @@ impl Coming {
 
 /// A number that is told in steps, drawn as one that moves: from where it was drawn to what was told, over as long as the
 /// one before took to come. So it moves for as long as more comes, rests where nothing does, and never passes what is so.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pace {
     from: f32,
     to: f32,
@@ -58,8 +58,12 @@ pub struct Pace {
     over: Duration,
 }
 
-/// The quickest and the slowest a step is drawn.
-const STEP: (Duration, Duration) = (Duration::from_millis(280), Duration::from_millis(1600));
+/// The quickest and the slowest a step is drawn. The engine's download is told in a hundred of them, each many seconds from the
+/// next on a slow network.
+const STEP: (Duration, Duration) = (Duration::from_millis(280), Duration::from_secs(20));
+/// How long at most what is left of the way takes, once what comes is another thing: the last of a slow download doesn't hold up
+/// the unpacking.
+const NEXT: Duration = Duration::from_millis(900);
 
 impl Pace {
     pub fn new(at: f32, now: Instant) -> Pace {
@@ -73,11 +77,16 @@ impl Pace {
 
     /// `to` is so now. Less than was told already is not drawn: it waits there until more is.
     pub fn tell(&mut self, to: f32, now: Instant) {
+        self.within(to, now, STEP.1);
+    }
+
+    /// [`Pace::tell`], drawn there within `most`.
+    fn within(&mut self, to: f32, now: Instant, most: Duration) {
         if to <= self.to {
             return;
         }
         self.from = self.at(now);
-        self.over = (now.saturating_duration_since(self.told)).clamp(STEP.0, STEP.1);
+        self.over = (now.saturating_duration_since(self.told)).clamp(STEP.0, most);
         self.to = to;
         self.told = now;
     }
@@ -85,6 +94,11 @@ impl Pace {
     pub fn at(&self, now: Instant) -> f32 {
         let since = now.saturating_duration_since(self.told).as_secs_f32();
         self.from + (self.to - self.from) * (since / self.over.as_secs_f32()).min(1.)
+    }
+
+    /// How far it goes in a second, while it moves.
+    pub fn speed(&self) -> f32 {
+        (self.to - self.from) / self.over.as_secs_f32()
     }
 
     /// Whether it is where it was told to go.
@@ -97,7 +111,7 @@ impl Pace {
 pub const STALLED: Duration = Duration::from_secs(12);
 
 /// How the engine stands, for the scene that shows it coming.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stands {
     pub coming: Coming,
     pub pace: Pace,
@@ -134,8 +148,10 @@ impl Stands {
             _ => false,
         };
         self.stalled = false;
+        let on = std::mem::discriminant(&self.coming) == std::mem::discriminant(&coming);
         self.coming = coming;
-        self.pace.tell(coming.along(), now);
+        let most = if on { STEP.1 } else { NEXT };
+        self.pace.within(coming.along(), now, most);
     }
 }
 

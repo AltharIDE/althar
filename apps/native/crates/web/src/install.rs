@@ -147,22 +147,6 @@ impl Why {
     }
 }
 
-impl State {
-    /// How far along, from 0 to 1, for a progress bar, which starts again as it is unpacked: checking counts as done
-    /// fetching.
-    pub fn fraction(&self) -> Option<f32> {
-        match self {
-            Self::Downloading { got: done, total } | Self::Unpacking { done, total }
-                if *total > 0 =>
-            {
-                Some((*done as f64 / *total as f64).min(1.0) as f32)
-            }
-            Self::Checking => Some(1.0),
-            _ => None,
-        }
-    }
-}
-
 /// Where CEF goes and comes from.
 pub struct Installer {
     /// The app's data folder; CEF goes under its `web` folder.
@@ -640,23 +624,5 @@ mod tests {
             assert!(url_of(CDN, pin).contains("158.0.7%2Bg8900448%2Bchromium"));
         }
         assert!(this_pin().is_some(), "this platform is one CEF builds for");
-    }
-
-    #[test]
-    fn a_progress_bar_reads_how_far_along() {
-        assert_eq!(
-            State::Downloading {
-                got: 25,
-                total: 100
-            }
-            .fraction(),
-            Some(0.25)
-        );
-        assert_eq!(State::Checking.fraction(), Some(1.0));
-        assert_eq!(
-            State::Unpacking { done: 1, total: 4 }.fraction(),
-            Some(0.25)
-        );
-        assert_eq!(State::Absent.fraction(), None);
     }
 }

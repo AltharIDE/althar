@@ -26,6 +26,11 @@ fixtures/<folder>/<module>.json   one per module of src/fixtures, e.g. fixtures/
 plays/<area>.json           the plays of that area's stories, as scripts, e.g. plays/thread.json
 ```
 
+What Electron has no counterpart of has no story in the kit either. Its stories
+are native's own, written by hand in [`own/<area>.json`](../own) in the same
+form and added to the area's (`browser-enginescene--*`: the browser engine on
+its way, which Electron comes with).
+
 ## A stories file
 
 ```jsonc

@@ -16,6 +16,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use althar_kit::{
     ActiveTheme as _, aria,
     control::shadows,
+    css::kept,
     engine::{Away, Coming, Stands},
     fonts,
     foundations::{
@@ -31,10 +32,10 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, quad, relative,
-    size,
+    AnyElement, App, AppContext as _, BorderStyle, Bounds, ElementId, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, fill,
+    point, prelude::FluentBuilder as _, px, quad, relative, size,
 };
 
 use page::{BAR, DOTS, HIGH, MARK_SCALE, Of, SHAPES, TALL, TILE_RADIUS, TILES, Tone, WIDE};
@@ -43,6 +44,8 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// How long the window takes to open out into the page.
 pub const OPENS: Duration = Duration::from_millis(520);
+/// How far into that the drawing has gone: only then does the page come up, so neither is seen through the other.
+const DRAWING_GONE: f32 = 0.3;
 /// The window's corners, in the drawing's units.
 const CORNER: f32 = 13.;
 /// What the words, the buttons and the room round them take of the pane's height.
@@ -55,7 +58,7 @@ const FAINT: f32 = 0.13;
 const PALE: f32 = 0.3;
 
 /// The scene. See the [module docs](self).
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct EngineScene {
     id: ElementId,
     shows: Shows,
@@ -64,7 +67,7 @@ pub struct EngineScene {
     outside: Option<Act>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Shows {
     Coming(Stands),
     /// It is here, and the window opens out: how far, 0 to 1.
@@ -292,8 +295,9 @@ fn open_out(
     }
     window.paint_quad(quad(
         open,
-        px(0.),
-        inks.paper.opacity((1. - along * 1.5).max(0.)),
+        px(CORNER * (1. - eased)),
+        inks.paper
+            .opacity(1. - ((along - DRAWING_GONE) / 0.45).clamp(0., 1.)),
         px(1.),
         inks.line.opacity(1. - eased),
         BorderStyle::Solid,
@@ -365,7 +369,17 @@ fn why(away: Away) -> (IconName, &'static str, &'static str) {
 }
 
 impl RenderOnce for EngineScene {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Drawn alone as it moves: the window round it isn't, however long the download takes.
+        let from = (self.shows, self.again.is_some(), self.outside.is_some());
+        kept((self.id.clone(), "scene"), from, move |window, cx| {
+            self.clone().draw(window, cx)
+        })
+    }
+}
+
+impl EngineScene {
+    fn draw(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let theme = cx.theme().tokens;
         let still = cx.reduce_motion();
         let now = cx.background_executor().now();
@@ -378,6 +392,15 @@ impl RenderOnce for EngineScene {
             tile: colour(theme.n_2),
         };
         let id = self.id.clone();
+        // Its next frame: read here, so what it tells has this drawn again, and nothing round it.
+        // Held in the state and not the state itself, whose own notice would draw the view it is in.
+        let next = window
+            .use_keyed_state((id.clone(), "next"), cx, |_, cx| {
+                cx.new(|_| None::<Task<()>>)
+            })
+            .read(cx)
+            .clone();
+        let _ = next.read(cx);
         // How far it had come as last drawn, for where it stops there.
         let before = self.reached;
         let reached = window
@@ -398,7 +421,15 @@ impl RenderOnce for EngineScene {
                 let along = stands.pace.at(now);
                 reached.set(along);
                 if !stands.pace.rests(now) {
-                    loops::ask(window, cx);
+                    // By a timer, not the display's frames: it is drawn a few times a second where the download is slow,
+                    // and nothing wakes between.
+                    let every = page::every(stands.pace.speed(), loops::pace(window));
+                    let redraws = next.downgrade();
+                    let task = cx.spawn(async move |cx| {
+                        cx.background_executor().timer(every).await;
+                        let _ = redraws.update(cx, |_, cx| cx.notify());
+                    });
+                    next.update(cx, |next, _| *next = Some(task));
                 }
                 (Made::at(along), 1., None)
             }
@@ -407,7 +438,7 @@ impl RenderOnce for EngineScene {
                     printed: 1.,
                     whole: 1.,
                 },
-                (1. - along * 2.4).max(0.),
+                (1. - along / DRAWING_GONE).max(0.),
                 Some(along),
             ),
             Shows::Away(_) => (Made::at(reached.get()), PALE, None),
@@ -421,13 +452,13 @@ impl RenderOnce for EngineScene {
             if !lies && *sunk.read(cx) {
                 sunk.update(cx, |sunk, _| *sunk = false);
             }
-            let view = window.current_view();
+            let redraws = next.downgrade();
             Light::new((id.clone(), "light"))
                 .height(0.74)
                 .sink(lies)
                 .on_sunk(move |_, cx| {
                     sunk.update(cx, |sunk, _| *sunk = true);
-                    cx.notify(view);
+                    let _ = redraws.update(cx, |_, cx| cx.notify());
                 })
         });
         // How much room the pane has, as last laid out, so the words always have theirs.
@@ -629,11 +660,11 @@ impl RenderOnce for EngineScene {
             .pb(px(56.))
             .when(wide >= LEAST_WIDE, |one| one.child(drawing))
             .child(words);
-        let view = window.current_view();
+        let redraws = next.downgrade();
         let measured = canvas(
             move |bounds, _, cx| {
                 if room.replace(Some(bounds.size.height)) != Some(bounds.size.height) {
-                    cx.notify(view);
+                    let _ = redraws.update(cx, |_, cx| cx.notify());
                 }
             },
             |_, (), _, _| (),
@@ -678,5 +709,190 @@ fn strength_of_words(shows: &Shows) -> f32 {
     match shows {
         Shows::Opening(along) => (1. - along * 4.).max(0.),
         _ => 1.,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use althar_kit::engine::Pace;
+    use gpui_kit::{VisualTestContext, accesskit};
+
+    use super::*;
+    use crate::harness::{app, click, nodes, open};
+
+    const TOTAL: u64 = 126_400_000;
+
+    fn getting(got: u64, now: Instant) -> Stands {
+        let coming = Coming::Getting { got, total: TOTAL };
+        Stands {
+            coming,
+            pace: Pace::new(coming.along(), now),
+            stalled: false,
+            again: false,
+        }
+    }
+
+    fn values(role: accesskit::Role, cx: &mut VisualTestContext) -> Vec<String> {
+        (nodes(cx).into_iter())
+            .filter(|node| node.node.role() == role)
+            .filter_map(|node| node.node.value().map(str::to_owned))
+            .collect()
+    }
+
+    /// Each reason it isn't there says its own words and offers what can work: never to try again where that can't.
+    #[test]
+    fn each_failure_says_what_happened_and_offers_what_can_work() {
+        let offers = [
+            (Away::Network, vec!["Try again"]),
+            (Away::Damaged, vec!["Try again"]),
+            (Away::Disk, vec!["Try again", "Open in your browser"]),
+            (Away::Start, vec!["Try again", "Open in your browser"]),
+            (Away::Unsupported, vec!["Open in your browser"]),
+        ];
+        let mut signs = Vec::new();
+        for (away, wanted) in offers {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                EngineScene::away("engine", away)
+                    .on_again(|_, _| ())
+                    .on_outside(|_, _| ())
+                    .into_any_element()
+            });
+            let buttons: Vec<String> = (nodes(cx).into_iter())
+                .filter(|node| node.node.role() == accesskit::Role::Button)
+                .filter_map(|node| node.node.label().map(str::to_owned))
+                .collect();
+            assert_eq!(buttons, wanted, "{away:?}");
+            let (sign, title, line) = why(away);
+            let said = values(accesskit::Role::Label, cx);
+            assert!(said.iter().any(|one| one == title) && said.iter().any(|one| one == line));
+            assert!(!signs.contains(&sign), "{away:?} has a sign of its own");
+            signs.push(sign);
+        }
+    }
+
+    #[test]
+    fn try_again_asks_again() {
+        let asked = Rc::new(Cell::new(0));
+        let asks = asked.clone();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let asks = asks.clone();
+            EngineScene::away("engine", Away::Network)
+                .on_again(move |_, _| asks.set(asks.get() + 1))
+                .into_any_element()
+        });
+        let button = (nodes(cx).into_iter())
+            .find(|node| node.node.label() == Some("Try again"))
+            .expect("the button");
+        click(button.bounds.center(), cx);
+        assert_eq!(asked.get(), 1);
+    }
+
+    /// A screen reader is told each quarter, not each percent, and what holds it up.
+    #[test]
+    fn it_is_told_at_each_quarter() {
+        let now = Instant::now();
+        let at = |percent: u64| heard(&getting(TOTAL / 100 * percent, now));
+        assert_eq!(at(3), "Getting Althar’s browser");
+        assert_eq!(at(3), at(24));
+        assert_eq!(at(26), "Getting Althar’s browser. 25%");
+        assert_eq!(at(26), at(49));
+        let mut stalled = getting(TOTAL / 2, now);
+        stalled.stalled = true;
+        assert_eq!(
+            heard(&stalled),
+            "Getting Althar’s browser. Waiting for the network"
+        );
+    }
+
+    #[test]
+    fn its_line_says_how_much_is_here_and_what_it_waits_for() {
+        let now = Instant::now();
+        assert_eq!(said(&getting(0, now)).1, "Only the first time");
+        let mut some = getting(14_000_000, now);
+        assert_eq!(said(&some).1, "Only the first time · 14 of 126 MB");
+        some.again = true;
+        assert_eq!(
+            said(&some).1,
+            "It arrived damaged, so it’s coming again · 14 of 126 MB"
+        );
+        some.coming = Coming::Unpacking {
+            done: TOTAL / 2,
+            total: TOTAL,
+        };
+        assert_eq!(
+            said(&some),
+            (
+                "Setting up Althar’s browser",
+                "Only the first time · 50%".into()
+            )
+        );
+    }
+
+    /// A window with the scene in it, which counts how often it is drawn.
+    struct Holder {
+        drawn: usize,
+        stands: Stands,
+    }
+
+    impl gpui_kit::Render for Holder {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            self.drawn += 1;
+            div()
+                .size_full()
+                .child(EngineScene::coming("engine", self.stands))
+        }
+    }
+
+    /// The window's own view, which is drawn in every frame.
+    struct Shown(gpui_kit::Entity<Holder>);
+
+    impl gpui_kit::Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            self.0.clone().kept()
+        }
+    }
+
+    /// It is drawn again as it moves, alone; and, come to where it was told, no more.
+    #[test]
+    fn it_moves_without_what_is_round_it_and_rests_where_it_was_told() {
+        let mut app = app();
+        // The light stands: its drift has no scene to move it here.
+        app.update(|cx| cx.set_reduce_motion(true));
+        let (shown, cx) = app.add_window_view(|_, cx| {
+            let stands = getting(0, cx.background_executor().now());
+            Shown(cx.new(|_| Holder { drawn: 0, stands }))
+        });
+        let holder = shown.read_with(cx, |shown, _| shown.0.clone());
+        let frames = |many: usize, cx: &mut VisualTestContext| {
+            for _ in 0..many {
+                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.run_until_parked();
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+            }
+        };
+        frames(200, cx);
+        holder.update(cx, |holder, cx| {
+            holder.stands.pace.tell(0.5, cx.background_executor().now());
+            holder.drawn = 0;
+            cx.notify();
+        });
+        frames(2, cx);
+        let on = holder.read_with(cx, |holder, _| holder.stands);
+        let moving = cx.update(|window, _| window.kept_counts().0);
+        frames(100, cx);
+        let half = cx.update(|window, _| window.kept_counts().0);
+        assert!(half > moving + 20, "it moves: {}", half - moving);
+        frames(300, cx);
+        let now = cx.update(|_, cx| cx.background_executor().now());
+        assert!(on.pace.rests(now));
+        let rests = cx.update(|window, _| window.kept_counts().0);
+        frames(100, cx);
+        assert_eq!(cx.update(|window, _| window.kept_counts().0), rests);
+        let drawn = holder.read_with(cx, |holder, _| holder.drawn);
+        assert_eq!(drawn, 1, "what holds it isn't drawn for it");
     }
 }
