@@ -28,6 +28,9 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 - Emoji are flat on Windows, without their newer font's gradients: DirectWrite gives the app its flat layers, and the others are a
   tree of paints (COLR's second version) it would have to draw itself, or have Direct2D draw on Windows 11 alone. A swatch
   alone (💱🏽) is hatched there where Chromium's thickened one is near black. [to do]
+- On a Mac whose language isn't Japanese, Chromium draws the Han of Japanese words in the Chinese font, so a long title is 2 px
+  wider there; natively they are the Japanese font's, as a reader has them. Two accents on one letter (n̂̃), and struck letters,
+  are a few px wider than Chromium's, which draws them in two fonts at once. [as it is]
 - On Linux, an Arabic title cut inside a word can run 3 px past its box, so its "…" shows two dots (`bun run windows --words right
   --screens 'project--board*'`, the first card). Not so with the fonts the kit's tests have. [to find]
 
