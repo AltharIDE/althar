@@ -7,7 +7,6 @@ const root = join(import.meta.dir, '../../..')
 
 /** The specs native.yml's list leaves out, each with where it runs instead. */
 const ELSEWHERE: Readonly<Record<string, string>> = {
-  keychainAsks: 'native-specs.yml, on a keyring of its own',
   longDay: 'by hand, for the hours it is given',
   longUse: 'by hand, for the minutes it is given',
   pairing: 'native-specs.yml, on a keyring of its own',
