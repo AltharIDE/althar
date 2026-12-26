@@ -154,8 +154,15 @@ pub(super) fn click(
         if matches!(event, PlatformInput::MouseUp(_)) {
             timed::pressed();
         }
+        // Drawn as it is now first: what came in since the last frame moves the part in the next, between the press and its
+        // release, and neither would be on it.
         if let (PlatformInput::MouseDown(_), Some(on)) = (&event, on)
-            && let Ok(false) = cx.update(|cx| window.update(cx, |_, window, _| stands(on, window)))
+            && let Ok(false) = cx.update(|cx| {
+                window.update(cx, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    stands(on, window)
+                })
+            })
         {
             return Ok(json!({ "moved": true }));
         }
