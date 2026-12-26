@@ -384,7 +384,7 @@ impl AutomationModel {
                     return;
                 }
                 scope.detach(async move {
-                    let _ = workspace.reads().fetch(&read, Lane::Immediate).await;
+                    let _ = workspace.reads().fetch_since(&read, Lane::Immediate).await;
                     if writes.get() == write {
                         inner.update(|inner| inner.options = None);
                     }
