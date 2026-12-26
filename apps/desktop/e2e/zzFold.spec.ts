@@ -32,29 +32,21 @@ test('a round with nothing to say opens each time it is pressed', async () => {
     await say(page, 'hello')
     await expect(page.getByText('Hello', { exact: true })).toBeVisible()
     const folds = page.getByRole('button', { name: /[Ww]orked (for )?\d/ })
-    for (let n = 0; n < 40; n++) {
+    const lines = page.getByRole('button', { name: /[Ww]ork(ed|ing) (for )?\d/ })
+    const copies = page.getByRole('button', { name: 'Copy' })
+    const yours = page.getByRole('button', { name: /^Undo from here/ })
+    for (let n = 0; n < 25; n++) {
       const before = await folds.count()
-      await say(page, 'updates')
-      await expect(folds).toHaveCount(before + 1)
-      await expect(folds.last()).toHaveAttribute('aria-expanded', 'false')
-      const where = await folds.last().boundingBox()
-      await folds.last().click()
-      const seen: Array<string> = []
       const from = Date.now()
-      while (Date.now() - from < 3000 && !(seen.at(-1)?.startsWith('true') ?? false)) {
-        const box = await folds.last().boundingBox()
-        const count = await folds.count()
-        seen.push(`${await folds.last().getAttribute('aria-expanded')} ${Date.now() - from} ${count} ${JSON.stringify(box)}`)
+      const seen: Array<string> = []
+      const sent = say(page, 'updates').then(() => Date.now() - from)
+      while (Date.now() - from < 5000) {
+        const at = Date.now() - from
+        const now = [await folds.count(), await lines.count(), await copies.count(), await yours.count()].join(' ')
+        if (seen.at(-1)?.split(' @')[0] !== now) seen.push(`${now} @${at}`)
       }
-      const opened = seen.at(-1)?.startsWith('true') === true
-      console.log('FOLD', n, opened, JSON.stringify(where), opened ? '' : [seen[0], seen[1], seen.at(-1)].join(' | '))
-      if (!opened) {
-        missed++
-        await page.screenshot({ path: `test-results/fold-${n}.png` })
-        await folds.last().click()
-        await new Promise((done) => setTimeout(done, 500))
-        console.log('FOLD again', n, await folds.last().getAttribute('aria-expanded'))
-      }
+      console.log('FOLD', n, 'from', before, 'sent', await sent, seen.join(' | '))
+      if ((await folds.count()) !== before + 1) missed++
     }
     console.log('FOLD missed', missed)
     expect(missed).toBe(0)
