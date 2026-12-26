@@ -110,6 +110,8 @@ fn a_running_command_is_read_again_once_the_watch_that_broke_listens_again() {
 struct Talk {
     thread_id: String,
     session: Option<SessionSummary>,
+    #[serde(default)]
+    cursor: i64,
 }
 
 impl Head for Talk {
@@ -121,6 +123,9 @@ impl Head for Talk {
     }
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
         Some(&CoordinatorSnapshotAccepting::Now)
+    }
+    fn cursor(&self) -> i64 {
+        self.cursor
     }
 }
 
@@ -313,6 +318,22 @@ fn what_came_shows_though_its_head_could_not_be_read_or_another_read_is_under_wa
     assert!(opened.calls.lose("GetThread"));
     opened.runtime.run();
     assert_eq!(opened.calls.held("GetThread"), 1, "the second is under way");
+    assert_eq!(read_with_head(&conversation, &live, &now), 2);
+}
+
+#[test]
+fn what_came_shows_with_the_head_read_with_it_though_another_read_began_before_it_landed() {
+    let opened = opened();
+    let (conversation, live, now) = moved_with_its_head(&opened);
+    opened.calls.answer("GetThread", |_| {
+        Ok(json!({ "threadId": "t1", "session": null, "cursor": 2 }))
+    });
+    opened.scope.detach(conversation.read_head());
+    opened.runtime.run();
+    assert!(opened.calls.let_go("GetThread"));
+    opened.runtime.run();
+    assert_eq!(opened.calls.held("GetThread"), 1, "the second is under way");
+    assert_eq!(conversation.head().map(|head| head.cursor), Some(2));
     assert_eq!(read_with_head(&conversation, &live, &now), 2);
 }
 

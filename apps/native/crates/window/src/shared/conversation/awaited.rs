@@ -123,6 +123,14 @@ impl Awaited {
         waits
     }
 
+    /// A head shows that the store has the items of: they show with it, though another read is under way.
+    pub(super) fn stands(&self) {
+        self.inner.due.set(true);
+        if self.inner.kept_back.take() {
+            self.inner.scope.changed();
+        }
+    }
+
     /// What the items waited for no longer matters: they show.
     pub(super) fn shown(&self) {
         self.inner.kept_back.set(false);
