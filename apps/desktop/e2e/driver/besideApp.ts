@@ -127,6 +127,15 @@ elif ask['does'] == 'mark':
     x, y, w, h = at[0]
     press(x + w / 2, y + h / 2)
     print('null')
+elif ask['does'] == 'windows':
+    # As the window server has them, which is what is on the screen: what an app says of its own windows may differ.
+    print(script('JavaScript', '''
+      ObjC.import('CoreGraphics')
+      function run([pid, layer]) {
+        const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID)))
+        const own = all.filter((one) => one.kCGWindowOwnerPID === Number(pid) && one.kCGWindowLayer === Number(layer)).map((one) => one.kCGWindowBounds)
+        return JSON.stringify(own.map((at) => [at.X, at.Y, at.Width, at.Height]))
+      }''', str(ask['pid']), str(ask['layer'])))
 elif ask['does'] == 'film':
     for number in range(ask['pictures']):
         subprocess.run(['screencapture', '-x', f"{ask['to']}-{number:02}.png"], check=True)
@@ -291,6 +300,12 @@ export const pressNotice = (title: string, picture: string): Promise<void> =>
 
 /** Presses Althar's mark, in the menu bar or the tray. */
 export const pressMark = (app: App, picture: string): Promise<void> => ask({ does: 'mark', pid: pidOf(app), picture })
+
+/** A Mac's layer for a pop-up: over the menu bar's. */
+const POP_UP = 101
+
+/** Where on the screen the app's pop-ups stand, as a Mac's window server has them: x, y, width and height. */
+export const popUps = (app: App): Promise<ReadonlyArray<ReadonlyArray<number>>> => ask({ does: 'windows', pid: pidOf(app), layer: POP_UP })
 
 /** Pictures of the whole screen, one after another, as `to`-00.png and on: what a person sees while something passes. */
 export const film = (to: string, pictures: number): Promise<void> => ask({ does: 'film', to, pictures })
