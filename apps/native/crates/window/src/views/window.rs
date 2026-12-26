@@ -1123,21 +1123,21 @@ impl WindowView {
         }
     }
 
-    /// Counts what waits in the projects of the workspace on show whose merges are under way, for the bar.
-    fn count_yours(&mut self, cx: &mut Context<WindowView>) {
+    /// Counts what waits in the projects of the workspace on show whose merges are under way, for the bar, and says whether
+    /// that isn't what the bar was drawn from.
+    fn count_yours(&mut self, cx: &mut Context<WindowView>) -> bool {
         let on = self.navigator.asked().workspace.clone();
         let Some(workspace) = self.opened.get(&on).cloned() else {
+            let moved = !self.waiting.is_empty();
             self.waiting.clear();
-            return;
+            return moved;
         };
         if !matches!(&self.yours, Some((yours, _)) if yours.of(&workspace)) {
             let (scope, hearing) = super::live::scope(&workspace, cx);
             let merges = Merges::of(&workspace, &scope);
             self.yours = Some((Yours::new(workspace, merges), hearing));
         }
-        if let Some((yours, _)) = &mut self.yours {
-            self.waiting = yours.counts();
-        }
+        (self.yours.as_mut()).is_some_and(|(yours, _)| yours.recount(&mut self.waiting))
     }
 
     /// Parks the window behind another in its OS window, or shows it again: parked, its screens are told they are
@@ -1283,7 +1283,10 @@ impl WindowView {
         let Some(projects) = self.projects_of(&self.on) else {
             return;
         };
-        self.count_yours(cx);
+        // What was told may be the same again, where a merge was taken back, and the bar drawn since from another count.
+        if self.count_yours(cx) {
+            cx.notify();
+        }
         let same = |(told, waiting): &ProjectsTold| {
             Rc::ptr_eq(told, &projects) && *waiting == self.waiting
         };

@@ -3,6 +3,8 @@
 
 mod support;
 
+use std::collections::HashMap;
+
 use althar_contract::{ErrorCode, ErrorCodeNotFound};
 use althar_store::sync::GATHER;
 use althar_store::testing::ChangeOptions;
@@ -53,7 +55,10 @@ fn counts_a_project_by_its_cards_from_a_merges_press_until_it_settles() {
     idle(&opened);
     let merges = Merges::of(&opened.workspace, &opened.scope);
     let mut yours = Yours::new(opened.workspace.clone(), merges.clone());
-    assert!(yours.counts().is_empty(), "the runtime's count stands");
+    // What the bar was last drawn from.
+    let mut shown = HashMap::new();
+    assert!(!yours.recount(&mut shown), "the runtime's count stands");
+    assert!(shown.is_empty());
 
     opened
         .calls
@@ -69,16 +74,20 @@ fn counts_a_project_by_its_cards_from_a_merges_press_until_it_settles() {
         },
     );
     assert!(opened.told.get() > told, "the bar is told of the press");
-    let counts = yours.counts();
+    assert!(yours.recount(&mut shown), "the bar is drawn again");
+    let counts = &shown;
     assert_eq!(counts.get(&kestrel), Some(&0), "at once, unanswered");
     assert_eq!(counts.len(), 1, "no other project's count is touched");
 
     // Off the board, its cards are held still.
     opened.workspace.synced().release(&open);
     idle(&opened);
-    assert_eq!(yours.counts().get(&kestrel), Some(&0));
+    assert!(!yours.recount(&mut shown));
+    assert_eq!(shown.get(&kestrel), Some(&0));
 
     opened.calls.let_go("Merge");
     idle(&opened);
-    assert!(yours.counts().is_empty(), "refused, it is the runtime's");
+    // The projects are as they were before the press: it is the bar's own count that moved.
+    assert!(yours.recount(&mut shown), "and is again, refused");
+    assert!(shown.is_empty(), "it is the runtime's");
 }
