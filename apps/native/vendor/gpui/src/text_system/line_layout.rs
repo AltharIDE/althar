@@ -446,7 +446,8 @@ impl LineLayout {
     /// Where the line wraps at `wrap_width`, as CSS wraps a line with `white-space: normal`: at
     /// the last break opportunity that fits, the spaces before it hanging past the edge, so a
     /// space never wraps a line; and a word too wide for a line of its own breaks between its
-    /// letters only where `overflow_wrap` lets it.
+    /// letters only where `overflow_wrap` lets it. There a line ends in a letter as wide as it is by
+    /// itself, as `alone` measures one of `text`, and not as kerned to the letter it is cut from.
     fn compute_wrap_boundaries(
         &self,
         text: &str,
@@ -454,8 +455,10 @@ impl LineLayout {
         max_lines: Option<usize>,
         overflow_wrap: OverflowWrap,
         scratch: &mut WrapScratch,
+        alone: &dyn Fn(Range<usize>) -> Pixels,
     ) -> SmallVec<[WrapBoundary; 1]> {
         let mut boundaries = SmallVec::new();
+        let mut before: Option<(WrapBoundary, usize, Pixels)> = None;
         let mut current_segment: Option<Range<usize>> = None;
         let mut last_candidate_ix = None;
         let mut last_candidate_x = px(0.);
@@ -497,6 +500,7 @@ impl LineLayout {
 
         while let Some((boundary, index, x)) = glyphs.next() {
             let byte = text.as_bytes()[index];
+            let previous = before.replace((boundary, index, x));
             if byte == b'\n' {
                 continue;
             }
@@ -539,8 +543,14 @@ impl LineLayout {
                     last_boundary = last_candidate_ix;
                     last_boundary_x = last_candidate_x;
                 } else if overflow_wrap != OverflowWrap::Normal {
-                    last_boundary = boundary;
-                    last_boundary_x = x;
+                    let last = previous.filter(|(previous, start, start_x)| {
+                        *previous > last_boundary && *start < index && {
+                            let kerned = x - *start_x;
+                            x - last_boundary_x - kerned + alone(*start..index) > wrap_width
+                        }
+                    });
+                    let start = last.map_or((boundary, x), |(previous, _, x)| (previous, x));
+                    (last_boundary, last_boundary_x) = start;
                 } else {
                     // The word overflows; the next one starts a line.
                     continue;
@@ -959,6 +969,20 @@ impl LineLayoutCache {
                     max_lines,
                     overflow_wrap,
                     &mut self.wrap_scratch.borrow_mut(),
+                    &|letter| {
+                        let mut end = 0;
+                        let run = runs.iter().find(|run| {
+                            end += run.len;
+                            letter.start < end
+                        });
+                        let len = letter.len();
+                        let font = run.map(|run| [FontRun { len, ..*run }]);
+                        let letter = &text.as_ref()[letter];
+                        font.map_or(px(0.), |font| {
+                            self.layout_line::<&str>(letter, font_size, &font, None)
+                                .width
+                        })
+                    },
                 )
             } else {
                 SmallVec::new()
@@ -1361,7 +1385,8 @@ mod tests {
                     px(15.),
                     None,
                     OverflowWrap::Anywhere,
-                    &mut WrapScratch::default()
+                    &mut WrapScratch::default(),
+                    &|_| px(0.),
                 )
                 .as_slice(),
             &[WrapBoundary {
@@ -1380,7 +1405,8 @@ mod tests {
                     px(10.),
                     None,
                     OverflowWrap::Anywhere,
-                    &mut WrapScratch::default()
+                    &mut WrapScratch::default(),
+                    &|_| px(0.),
                 )
                 .is_empty()
         );
@@ -1407,7 +1433,8 @@ mod tests {
                     px(40.),
                     None,
                     OverflowWrap::Anywhere,
-                    &mut WrapScratch::default()
+                    &mut WrapScratch::default(),
+                    &|_| px(0.),
                 ),
                 expected_boundaries
                     .into_iter()
@@ -1439,7 +1466,8 @@ mod tests {
                     px(60.),
                     None,
                     OverflowWrap::Anywhere,
-                    &mut WrapScratch::default()
+                    &mut WrapScratch::default(),
+                    &|_| px(0.),
                 )
                 .as_slice(),
             &[WrapBoundary {
@@ -1465,6 +1493,7 @@ mod tests {
                 None,
                 overflow_wrap,
                 &mut WrapScratch::default(),
+                &|_| px(0.),
             )
             .iter()
             .map(|boundary| boundary.glyph_ix)
@@ -1488,6 +1517,32 @@ mod tests {
             wrapped_at("ab cdefgh ij", 30., OverflowWrap::Normal),
             [3, 10]
         );
+    }
+
+    #[test]
+    fn test_wrap_ends_a_cut_word_in_a_letter_as_wide_as_it_is_alone() {
+        // Three letters of 10px fit 30px as they are kerned; the third is 11px where nothing follows.
+        let mut layout = make_layout((0..6).map(|ix| glyph_at(ix as f32 * 10., ix)).collect());
+        layout.width = px(60.);
+        layout.len = 6;
+        let mut wrapped = |width: f32| -> Vec<usize> {
+            layout
+                .compute_wrap_boundaries(
+                    "abcdef",
+                    px(width),
+                    None,
+                    OverflowWrap::Anywhere,
+                    &mut WrapScratch::default(),
+                    &|letter| px(if letter == (2..3) { 11. } else { 10. }),
+                )
+                .iter()
+                .map(|boundary| boundary.glyph_ix)
+                .collect()
+        };
+        assert_eq!(wrapped(30.), [2, 5]);
+        assert_eq!(wrapped(31.), [3]);
+        // A line has a letter at least, however wide.
+        assert_eq!(wrapped(10.), [1, 2, 3, 4, 5]);
     }
 
     #[test]

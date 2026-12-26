@@ -94,5 +94,17 @@
   {"name": "boxes in a paragraph from the right", "width": 220, "dir": true, "items": ["\u200f\u202eran on\u202c", " ", {"chip": "Gemini"}, ", ", {"chip": "Kimi"}, " \u202eand then\u202c", " ", {"box": {"w": 30, "h": 12}}, " \u202edid the file on it\u202c"]},
   {"name": "a span from the right over two lines", "width": 160, "dir": true, "items": ["\u200f\u202ethen \u202c", {"span": {"pad": [1, 6, 1, 3], "bg": true}, "items": ["\u202eone line and six five on\u202c"]}, "\u202e end\u202c"]},
   {"name": "a paragraph from the right in the middle", "width": 160, "dir": true, "align": "center", "textWrap": "balance", "items": ["\u200f\u202eone line and six five on seven\u202c"]},
-  {"name": "a kept paragraph from the right", "width": 150, "dir": true, "whiteSpace": "pre-wrap", "items": ["\u200f\u202eone line and six five on seven\u202c"]}
+  {"name": "a kept paragraph from the right", "width": 150, "dir": true, "whiteSpace": "pre-wrap", "items": ["\u200f\u202eone line and six five on seven\u202c"]},
+  {"name": "a cut word, 50 wide", "width": 50, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 57 wide", "width": 57, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 64 wide", "width": 64, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 71 wide", "width": 71, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 78 wide", "width": 78, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 85 wide", "width": 85, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 92 wide", "width": 92, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 99 wide", "width": 99, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 113 wide", "width": 113, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 127 wide", "width": 127, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 141 wide", "width": 141, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]},
+  {"name": "a cut word, 155 wide", "width": 155, "overflowWrap": "anywhere", "items": ["AVAToTyLTVAWaYoPAVyTeAVLYTrAvWoYpVATaKoRTYvAVTcLVPJ"]}
 ]
