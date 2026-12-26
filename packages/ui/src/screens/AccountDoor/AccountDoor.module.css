@@ -321,7 +321,7 @@
   text-overflow: ellipsis;
   color: var(--t-1);
 }
-.drawRows code {
+.drawCard .drawRows code {
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--t-3);
