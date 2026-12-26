@@ -5,23 +5,17 @@ host member, kit prop and view model of Electron's. A line is one thing a person
 Whoever closes one takes its line out, with the comment in the code that said it. "To check" is one read in the code but
 not yet seen to happen. Automations are left out, as they are being moved to main's newer ones.
 
-## Home, the board, the edge and the finder
-
-
-## Settings and setting up
-
-
 ## What a browser gives by itself
 
 - Ctrl+Backspace, Ctrl and an arrow and a double press take one character of Chinese or Japanese, where Chromium takes a word
   (だけ): ICU's list of them is 2 MB, 1.3 MB in the download. No line breaks by it. [the person's to decide]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
-- On Windows, words no font of the kit has are drawn in other faces than Electron's: Japanese and Thai narrower, Arabic among
-  monospaced words wider, so a title may be cut or wrap elsewhere. DirectWrite is asked for them by the app's own list; Chromium
-  has one by script. Emoji are flat there, without their newer font's gradients, a swatch alone (💱🏽) is another sign, and two
-  accents on one letter (n̂̃) stand beside it. Read by its hard words on a Server 2025 runner; nothing of it looked for yet. [to do]
-- On a Mac, a project's Arabic name in its tab is lighter and 12 px narrower than Electron's, though the same inside the window,
-  and each emoji 1 to 1.5 px wider. [to do]
+- Emoji are flat on Windows, without their newer font's gradients: DirectWrite gives the app its flat layers, and the others are a
+  tree of paints (COLR's second version) it would have to draw itself, or have Direct2D draw on Windows 11 alone. A swatch
+  alone (💱🏽) is hatched there where Chromium's thickened one is near black. [to do]
+- On a Mac whose language isn't Japanese, Chromium draws the Han of Japanese words in the Chinese font, so a long title is 2 px
+  wider there; natively they are the Japanese font's, as a reader has them. Two accents on one letter (n̂̃), and struck letters,
+  are a few px wider than Chromium's, which draws them in two fonts at once. [as it is]
 
 ## When something fails, or is unusual
 
@@ -42,10 +36,6 @@ Found on 24 December by reading Electron's main process, its preload and the run
   others merged by hand that they wait. `e2e/taskMerge.spec.ts` ends where it shows. [to do, after the switch]
 
 ## Once the branches rest
-
-66 of the kit's classes are drawn in a state no story or spec shows: `conformance/ledger/unseen.ts`, under `unshown`. Each is
-owed a story in `packages/ui`, compared as the others are; most seen first: finding in a terminal, a task's parts, saving an
-artifact to a repository, a notebook's outputs. Thirteen written on 25 December found one difference, a name's space. [to do]
 
 Files of over 2,000 lines, to split by what each part does, as the composer's, the tabs', what a project runs and the pages beside
 were. Not while others work on them: every branch would merge each move.

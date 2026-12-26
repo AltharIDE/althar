@@ -738,6 +738,7 @@ impl WindowTextSystem {
     /// Tells the scale the window draws at, which says the size its fonts are set at.
     pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
         self.scale_factor.set(scale_factor);
+        self.line_layout_cache.set_scale_factor(scale_factor);
     }
 
     /// The size a font of `font_size` is set and drawn at on this window's display, as Chromium sets it and then as the
