@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { test } from '@playwright/test'
+import sharp from 'sharp'
 
 import { repository } from '../tests/repository'
 import { isInFront, popUps, pressOnScreen } from './driver/besideApp'
@@ -25,6 +26,15 @@ test.skip(
 /** The notch of a 14-inch MacBook Pro, in points. */
 const NOTCH = { width: 185, height: 32 }
 
+/** The screen's top row in the picture at `path`: at the notch's middle, and beside the island, with the menu bar's row under that. */
+const topRow = async (path: string) => {
+  const { data, info } = await sharp(path).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  const dots = info.width / screenIs()[0]
+  const at = (x: number, y: number) => [...data.subarray((y * info.width + Math.round(x)) * 3).subarray(0, 3)]
+  const beside = info.width / 2 - 250 * dots
+  return { notch: at(info.width / 2, 0), beside: at(beside, 0), bar: at(beside, 1) }
+}
+
 test('the island is in the notch: as it opens, each time it shows again, and on a screen of another size', async () => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-e2e-')))
   for (const folder of ['Desktop', 'Refund notes']) mkdirSync(join(home, folder))
@@ -41,7 +51,12 @@ test('the island is in the notch: as it opens, each time it shows again, and on 
       await pressOnScreen(empty)
       await expect.poll(() => isInFront(app)).toBe(false)
       await expect.poll(() => popUps(app)).toEqual(inNotch(was[0]))
-      pictureScreen(`test-results/island-${time}.png`)
+      const picture = `test-results/island-${time}.png`
+      pictureScreen(picture)
+      // Nothing of a window of its own shows round what it draws, as the light line along the top of one with a title.
+      const { notch, beside, bar } = await topRow(picture)
+      expect(notch).toEqual([0, 0, 0])
+      expect(beside).toEqual(bar)
       await pressOnScreen(onScreen(app, [700, 20]))
       await expect.poll(() => popUps(app)).toEqual([])
     }

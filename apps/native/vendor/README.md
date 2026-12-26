@@ -978,6 +978,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 230. **A pop-up stays where it was put on a Mac, over the menu bar too** (`gpui_platform_macos`). AppKit puts a window with a
     title back under the menu bar each time it is put in front, and a pop-up has one that isn't seen, so the island round a
     notch dropped under the bar once it had hidden and shown again. `constrainFrameRect:toScreen:` answers a pop-up's own place.
+    One with no shadow, as the island, has no title at all, whose light line showed along its top.
 
 ### What the patches don't do yet
 
