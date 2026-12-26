@@ -975,6 +975,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     not to, and GPUI had it thicken them by their colour, so ours stood 14% heavier than Electron's in black and up to a
     quarter in grey. Chromium draws text set `antialiased`, as all of Althar's is, with neither, and so do we now, whatever
     `AppleFontSmoothing` says. A letter is rasterized once for all its colours.
+230. **A pop-up stays where it was put on a Mac, over the menu bar too** (`gpui_platform_macos`). AppKit puts a window with a
+    title back under the menu bar each time it is put in front, and a pop-up has one that isn't seen, so the island round a
+    notch dropped under the bar once it had hidden and shown again. `constrainFrameRect:toScreen:` answers a pop-up's own place.
 
 ### What the patches don't do yet
 
