@@ -473,7 +473,7 @@ fn a_head_read_again_shows_once_the_store_has_its_items_as_of_then() {
 fn a_head_whose_items_never_come_shows_after_a_while() {
     let (opened, conversation) = ahead_of_its_items();
     assert!(!on(&conversation));
-    opened.runtime.advance(2_000);
+    opened.runtime.adjust(2_000);
     opened.runtime.run();
     assert!(on(&conversation));
 }
