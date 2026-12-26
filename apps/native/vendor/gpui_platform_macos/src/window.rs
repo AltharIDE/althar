@@ -435,6 +435,10 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
             can_become_key_window as extern "C" fn(_, Sel) -> Bool,
         );
         decl.add_method(
+            sel!(constrainFrameRect:toScreen:),
+            constrain_frame_rect as extern "C" fn(_, Sel, NSRect, *mut AnyObject) -> NSRect,
+        );
+        decl.add_method(
             sel!(windowDidResize:),
             window_did_resize as extern "C" fn(_, Sel, *mut AnyObject),
         );
@@ -2870,6 +2874,25 @@ extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
 }
 
 /// YES, unless the window was made unfocusable.
+/// Where AppKit puts a window as it is put in front or its screen changes: a pop-up stays where it was put, in the menu
+/// bar's height too, under which any other window with a title is kept.
+extern "C" fn constrain_frame_rect(
+    this: &AnyObject,
+    _: Sel,
+    frame: NSRect,
+    screen: *mut AnyObject,
+) -> NSRect {
+    // SAFETY: `this` is a window of ours, asked by AppKit on the main thread; its style says a pop-up before its level
+    // does, as this is asked while it is made too.
+    unsafe {
+        let style: NSWindowStyleMask = msg_send![this, styleMask];
+        if style.contains(NSWindowStyleMask::NonactivatingPanel) {
+            return frame;
+        }
+        msg_send![super(this, class!(NSWindow)), constrainFrameRect: frame, toScreen: screen]
+    }
+}
+
 extern "C" fn can_become_key_window(this: &AnyObject, _: Sel) -> Bool {
     let not_focusable = this
         .class()
