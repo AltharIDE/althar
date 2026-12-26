@@ -562,7 +562,15 @@ mod tests {
         };
         after(Duration::from_millis(16), cx);
         assert_eq!(notes(cx), 0);
-        cx.update(|_, cx| engine::says(Some("Downloading, 40%".into()), cx));
+        cx.update(|_, cx| {
+            engine::says(
+                Some(engine::Coming::Getting {
+                    got: 40,
+                    total: 100,
+                }),
+                cx,
+            )
+        });
         frame(cx);
         assert_eq!(notes(cx), 1);
         cx.update(|_, cx| engine::says(None, cx));

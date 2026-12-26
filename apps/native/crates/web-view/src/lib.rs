@@ -16,6 +16,7 @@ mod file;
 mod keys;
 mod pane;
 mod unopened;
+mod waiting;
 
 pub use althar_kit_browser::Docked;
 pub use canvas::CanvasPage;
@@ -398,6 +399,11 @@ impl PageView {
     /// Where the page was last laid out in the window; none before it was.
     pub fn laid_out_in(&self) -> Option<Bounds<Pixels>> {
         self.bounds.map(|(bounds, _)| bounds)
+    }
+
+    /// Whether it has drawn yet: its first frame has come.
+    pub fn drawn(&self) -> bool {
+        self.frame.is_some()
     }
 
     pub fn standing(&self) -> &Standing {

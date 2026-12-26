@@ -8960,6 +8960,10 @@ pub struct AppProjectsPageViewEngine {
     pub start: &'static str,
     pub(crate) downloading: fn(f64) -> String,
     pub(crate) unpacking: fn(f64) -> String,
+    /// The scene in the page's place while it comes, the first time only: what is happening, and under it that it happens once.
+    pub coming: AppProjectsPageViewEngineComing,
+    /// The same place where it didn't come, or didn't start: what happened, and what can be done.
+    pub away: AppProjectsPageViewEngineAway,
 }
 impl AppProjectsPageViewEngine {
     /// Where something waits for it the first time, how much of it has come, from 0 to 100; then, all of it here, how much is unpacked.
@@ -8970,6 +8974,79 @@ impl AppProjectsPageViewEngine {
     pub fn unpacking(&self, percent: f64) -> String {
         crate::js::Whole::whole((self.unpacking)(percent))
     }
+}
+
+/// The scene in the page's place while it comes, the first time only: what is happening, and under it that it happens once.
+///
+/// `app.projects.pageView.engine.coming`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngineComing {
+    pub title: &'static str,
+    pub setting_up: &'static str,
+    pub once: &'static str,
+    pub(crate) of: fn(f64, f64) -> String,
+    pub(crate) percent: fn(f64) -> String,
+    /// Nothing has come for a while: what it waits for.
+    pub stalled: &'static str,
+    /// What came was damaged, and it is fetched again.
+    pub again: &'static str,
+}
+impl AppProjectsPageViewEngineComing {
+    /// How much of it is here, in megabytes.
+    pub fn of(&self, got: f64, total: f64) -> String {
+        crate::js::Whole::whole((self.of)(got, total))
+    }
+
+    pub fn percent(&self, percent: f64) -> String {
+        crate::js::Whole::whole((self.percent)(percent))
+    }
+}
+
+/// The same place where it didn't come, or didn't start: what happened, and what can be done.
+///
+/// `app.projects.pageView.engine.away`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngineAway {
+    pub network: AppProjectsPageViewEngineAwayNetwork,
+    pub checksum: AppProjectsPageViewEngineAwayChecksum,
+    pub disk: AppProjectsPageViewEngineAwayDisk,
+    pub start: AppProjectsPageViewEngineAwayStart,
+    pub unsupported: AppProjectsPageViewEngineAwayUnsupported,
+}
+
+/// `app.projects.pageView.engine.away.network`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngineAwayNetwork {
+    pub title: &'static str,
+    pub line: &'static str,
+}
+
+/// `app.projects.pageView.engine.away.checksum`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngineAwayChecksum {
+    pub title: &'static str,
+    pub line: &'static str,
+}
+
+/// `app.projects.pageView.engine.away.disk`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngineAwayDisk {
+    pub title: &'static str,
+    pub line: &'static str,
+}
+
+/// `app.projects.pageView.engine.away.start`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngineAwayStart {
+    pub title: &'static str,
+    pub line: &'static str,
+}
+
+/// `app.projects.pageView.engine.away.unsupported`
+#[derive(Clone, Copy)]
+pub struct AppProjectsPageViewEngineAwayUnsupported {
+    pub title: &'static str,
+    pub line: &'static str,
 }
 
 /// `app.projects.pageTab`

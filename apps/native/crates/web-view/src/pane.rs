@@ -13,10 +13,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use althar_kit::ActiveTheme as _;
+use althar_kit::engine::{self, Away};
 use althar_kit::foundations::IconName;
 use althar_kit::foundations::keys::{chord, keys, primary_down};
-use althar_kit::theme::colour;
 use althar_kit_browser::{
     CommentBox, CommentBoxProps, Docked, PageBox, PageEmpty, PageFrame, PageFrameProps, PageLine,
     PagePanel, PagePanelProps, PageViewportOption, Room,
@@ -35,7 +34,7 @@ use gpui_kit::{
 };
 
 use crate::PageView;
-use crate::unopened::waits;
+use crate::waiting::{Place, Waiting};
 
 /// What the pane asks of the window it is in.
 pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -156,8 +155,11 @@ pub struct PagePane {
     /// The page as drawn; none while it opens, and once it closed.
     page: Option<Entity<PageView>>,
     _watching: Option<Subscription>,
-    /// How much of the browser engine has come, the first time a page opens.
-    fetching: Option<f32>,
+    /// It waits for the browser engine, which is fetched the first time a page opens; and what stands there meanwhile.
+    fetching: bool,
+    waiting: Waiting,
+    /// The address last asked for, to open in the person's own browser where this one can't.
+    asked: Option<SharedString>,
     /// Why the page asked for didn't open, and what asks for it again.
     unopened: Option<(SharedString, Act)>,
     /// The frame's size, as last laid out.
@@ -300,6 +302,8 @@ pub fn line_words(line: &Line) -> (IconName, String, bool) {
 impl PagePane {
     /// The pane for `owner`'s page (a task's or a project's), which shows as soon as there is one.
     pub fn new(beside: Beside, owner: String, kind: OwnerKind, cx: &mut Context<Self>) -> Self {
+        // The engine is one for every page: its scene moves with it.
+        engine::follow(cx);
         let me = cx.weak_entity();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             let taken = me.update(cx, |pane, cx| {
@@ -317,7 +321,9 @@ impl PagePane {
             kind,
             page: None,
             _watching: None,
-            fetching: None,
+            fetching: false,
+            waiting: Waiting::default(),
+            asked: None,
             unopened: None,
             room: None,
             told: None,
@@ -578,9 +584,15 @@ impl PagePane {
         self.beside.state(&self.owner)
     }
 
-    /// How much of the browser engine has come, while it is fetched the first time a page opens; `None` once it is.
-    pub fn set_fetching(&mut self, fraction: Option<f32>, cx: &mut Context<Self>) {
-        self.fetching = fraction;
+    /// The person asked for the page at `address`: whether the browser engine has to be fetched for it first.
+    pub fn asks(&mut self, address: &str, fetching: bool, cx: &mut Context<Self>) {
+        self.asked = Some(address.to_owned().into());
+        self.set_fetching(fetching, cx);
+    }
+
+    /// Whether the browser engine is being fetched for the page, the first time one opens.
+    pub fn set_fetching(&mut self, fetching: bool, cx: &mut Context<Self>) {
+        self.fetching = fetching;
         cx.notify();
     }
 
@@ -728,7 +740,9 @@ impl PagePane {
             }
             return Some(line);
         }
-        if let Some((why, again)) = self.unopened.clone() {
+        // Without its engine, the pane itself says why.
+        let engine = |why: &SharedString| Away::said(why).is_some();
+        if let Some((why, again)) = self.unopened.clone().filter(|(why, _)| !engine(why)) {
             let dismiss = act(|this, _| this.unopened = None);
             return Some(
                 PageLine::new("page-line", IconName::Offline, why)
@@ -791,7 +805,7 @@ impl PagePane {
 }
 
 impl Render for PagePane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let said = &words().app.projects.page_view;
         let state = self.state();
         self.pin(state.as_ref(), cx);
@@ -803,7 +817,30 @@ impl Render for PagePane {
         let loaded = state
             .as_ref()
             .is_some_and(|state| !state.address.is_empty());
+        let failed = self.unopened.clone();
+        let scene = {
+            let drawn = (self.page.as_ref()).is_some_and(|page| page.read(cx).drawn());
+            let place = Place {
+                waits: self.fetching && self.page.is_none(),
+                shows: drawn || state.as_ref().is_some_and(|state| state.line.is_some()),
+                failed: failed.as_ref().map(|(why, _)| why.as_ref()),
+            };
+            self.waiting.draw("page-engine", place, window, cx)
+        };
+        let scene = scene.map(|scene| {
+            let scene = match failed {
+                Some((_, again)) => scene.on_again(move |window, cx| again(window, cx)),
+                None => scene,
+            };
+            match self.asked.clone() {
+                Some(asked) => {
+                    scene.on_outside(move |_, cx| althar_kit::links::outside(&asked, cx))
+                }
+                None => scene,
+            }
+        });
         let empty = !loaded
+            && scene.is_none()
             && self.unopened.is_none()
             && state.as_ref().is_none_or(|state| state.line.is_none());
         let this = cx.entity().downgrade();
@@ -934,18 +971,6 @@ impl Render for PagePane {
             .child(page)
         });
         let writing = self.writing(device.map_or((0., 0.), |(at, _)| (at.x, at.y)), cx);
-        // The browser engine on its way, the first time a page opens: how much of it has come.
-        let tone = colour(cx.theme().tokens.t_2);
-        let fetching = self.fetching.map(|fraction| {
-            div()
-                .absolute()
-                .top(px(0.))
-                .left(px(0.))
-                .h(px(2.))
-                .w(gpui_kit::relative(fraction.clamp(0.0, 1.0)))
-                .bg(tone)
-        });
-        let said = (self.fetching.filter(|_| self.page.is_none())).and_then(|_| waits(cx));
         panel.child(
             frame
                 .child(
@@ -954,8 +979,7 @@ impl Render for PagePane {
                         .inset_0()
                         .child(measure)
                         .children(page)
-                        .children(fetching)
-                        .children(said),
+                        .children(scene),
                 )
                 .children(writing),
         )
