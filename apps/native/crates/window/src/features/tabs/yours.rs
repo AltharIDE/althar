@@ -40,6 +40,15 @@ impl Yours {
         !self.merges.under_way().is_empty()
     }
 
+    /// Counts anew over `shown`, which the bar was last drawn from, and says whether that moved: a merge taken back leaves
+    /// the runtime's own count as it was, and the bar still has the board's.
+    pub fn recount(&mut self, shown: &mut HashMap<String, usize>) -> bool {
+        let counts = self.counts();
+        let moved = counts != *shown;
+        *shown = counts;
+        moved
+    }
+
     /// The projects with a merge under way, by id, each with how many wait in it: every other's count is the runtime's.
     pub fn counts(&mut self) -> HashMap<String, usize> {
         let pressed = self.merges.under_way();
