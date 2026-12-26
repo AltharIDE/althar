@@ -240,6 +240,8 @@ struct Entry {
     /// Which read is under way: one let go of for a newer answer lands nowhere ([`Reads::read_over`]).
     turn: u64,
     stale: bool,
+    /// How many presses that change it are on their way: it is read once they are answered ([`Reads::hold`]).
+    held: usize,
     stale_after: Option<u64>,
     kept_for: Option<u64>,
     same: Option<Same>,
@@ -275,6 +277,7 @@ impl Entry {
             behind: false,
             turn: 0,
             stale: false,
+            held: 0,
             stale_after,
             kept_for,
             watchers: Vec::new(),
@@ -311,6 +314,18 @@ struct Inner {
     entries: RefCell<HashMap<ReadKey, Entry>>,
     events: RefCell<Vec<(u64, Hears)>>,
     next: RefCell<u64>,
+}
+
+/// A read held back by a press on its way ([`Reads::hold`]), until this goes.
+pub struct Hold {
+    reads: Reads,
+    key: ReadKey,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.reads.let_through(&self.key);
+    }
 }
 
 /// A workspace's reads beside its store. Clones are the same.
@@ -519,6 +534,39 @@ impl Reads {
         self.let_go_later(key);
     }
 
+    /// Holds a read back while a press that changes it is on its way, for as long as what it gives is kept: one under
+    /// way, which may have begun before the press, is let go of, so it doesn't land over what the press shows, and none
+    /// begins. Once no press holds it, it is read where it is out of date and a screen shows it or something waits on it.
+    pub fn hold(&self, key: &ReadKey) -> Hold {
+        if let Some(entry) = self.inner.entries.borrow_mut().get_mut(key) {
+            entry.held += 1;
+            if std::mem::replace(&mut entry.reading, false) {
+                entry.turn += 1;
+                entry.stale = true;
+            }
+        }
+        Hold {
+            reads: self.clone(),
+            key: key.clone(),
+        }
+    }
+
+    fn let_through(&self, key: &ReadKey) {
+        let read = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(key) else {
+                return;
+            };
+            entry.held = entry.held.saturating_sub(1);
+            entry.held == 0
+                && !entry.reading
+                && (entry.stale && entry.shown() || !entry.waiting.is_empty())
+        };
+        if read {
+            self.read_now(key, Lane::Immediate);
+        }
+    }
+
     /// Keeps an answer the workspace gave to a read made apart, as if the read had landed now: one under way, which may
     /// have begun before it, is let go of, and what it answers is dropped (`cancelQueries`, then `fetchQuery`).
     pub fn answered<T: 'static>(&self, key: &ReadKey, answer: T) {
@@ -703,6 +751,10 @@ impl Reads {
             let Some(fetch) = entry.fetch.clone() else {
                 return;
             };
+            if entry.held > 0 {
+                entry.stale = true;
+                return;
+            }
             entry.reading = true;
             entry.behind = lane == Lane::Background;
             let given_up = entry.given_up.then(|| {
