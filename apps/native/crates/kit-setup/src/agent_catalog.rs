@@ -908,7 +908,10 @@ fn connection_form(form: Form, window: &mut Window, cx: &mut App) -> Option<Dial
             .pointer(pointer)
             .on(root)
             .observed()
-            .child(caret(advanced).style("margin-right", "2px"))
+            // Its marker takes the same room open or closed, as the browser's does.
+            .child(
+                caret(advanced).style("margin-right", if advanced { "-0.23px" } else { "1.77px" }),
+            )
             .text(said.session_options),
     );
     if advanced {

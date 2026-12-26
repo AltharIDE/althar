@@ -183,7 +183,7 @@ impl RenderOnce for NewRepositoryFields {
             .spell_check(false)
             .aria_label(t.name.clone())
             .default_value(self.name.to_string())
-            .invalid(self.error.is_some());
+            .said_invalid(self.error.is_some());
         if let Some(error) = &self.error {
             name = name.description(error.clone());
         }
