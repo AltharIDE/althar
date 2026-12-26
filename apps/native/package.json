@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "app": "bun scripts/app.ts",
     "windows": "bun conformance/windows/windows.ts",
     "steps": "bun conformance/steps/steps.ts",
     "wander": "bun conformance/wander/wander.ts",

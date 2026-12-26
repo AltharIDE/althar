@@ -47,6 +47,7 @@ mod page_comments;
 #[cfg(feature = "test-hooks")]
 mod page_hooks;
 mod page_runs;
+mod page_trial;
 mod pages;
 mod picture;
 mod pictures;
@@ -148,6 +149,9 @@ fn main() {
     // Before anything of the person's is read, or an Althar that is open hears of it.
     if trial::asked() {
         trial::run();
+    }
+    if let Some(folder) = page_trial::asked() {
+        page_trial::run(&folder);
     }
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
