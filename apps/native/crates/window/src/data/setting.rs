@@ -1,14 +1,15 @@
 //! Althar's settings, as Settings shows and changes them (the renderer's `useSetting`,
 //! `features/settings/setting/useSetting.ts`): each of Althar's settings is a few lines on this, not a counter and a
 //! take-back written out again. A change shows at once (`Presses`); where the runtime can't keep it, and it is still the
-//! latest change made here, what the runtime kept is read again, and the screen says so ([`Setting::failed`]).
+//! latest change made here, what the runtime kept is read again, and the screen says so ([`Setting::failed`]). A read
+//! begun before a change waits for its answer, so it never shows what was there before it.
 
 use std::rc::Rc;
 
 use althar_client::reads::{Read, Watch, keys};
 use althar_client::{Failed, Pressed, Presses, Workspace};
 use althar_contract::{AppSettings, Lane};
-use futures_lite::future::BoxedLocal;
+use futures_lite::future::{BoxedLocal, FutureExt as _};
 
 use crate::model::{Scope, State};
 
@@ -68,6 +69,13 @@ impl Setting {
         let back_reads = reads.clone();
         let back_key = key.clone();
         let back_failed = self.failed.clone();
+        let hold = reads.hold(&key);
+        let send = async move {
+            let answer = send.await;
+            drop(hold);
+            answer
+        }
+        .boxed_local();
         let mut pressed = Pressed::new(
             move |_| {
                 reads.set::<AppSettings>(&key, |was| was.map(next));
