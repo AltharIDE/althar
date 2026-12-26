@@ -304,7 +304,9 @@ impl TaskModel {
             .and_then(|head| head.session.as_ref())
             .is_some_and(|session| session.turn_running);
         let version = head.as_ref().and_then(|head| head.conversation_version);
-        let moved = self.live.read(thread, running, version);
+        let moved = self
+            .live
+            .read_with(&self.conversation, thread, running, version);
         if self.shown.get()
             && let Some(head) = &head
         {
