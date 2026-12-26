@@ -25,12 +25,9 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
   itself, and native with its kerning to the next. No other word is touched. [to do: shape the line's end again, in GPUI's
   wrapping and the kit's inline text]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
-- On Windows, words no font of the kit has are drawn in other faces than Electron's: Japanese and Thai narrower, Arabic among
-  monospaced words wider, so a title may be cut or wrap elsewhere. DirectWrite is asked for them by the app's own list; Chromium
-  has one by script. Emoji are flat there, without their newer font's gradients, a swatch alone (💱🏽) is another sign, and two
-  accents on one letter (n̂̃) stand beside it. Read by its hard words on a Server 2025 runner; nothing of it looked for yet. [to do]
-- On a Mac, a project's Arabic name in its tab is lighter and 12 px narrower than Electron's, though the same inside the window,
-  and each emoji 1 to 1.5 px wider. [to do]
+- Emoji are flat on Windows, without their newer font's gradients: DirectWrite gives the app its flat layers, and the others are a
+  tree of paints (COLR's second version) it would have to draw itself, or have Direct2D draw on Windows 11 alone. A swatch
+  alone (💱🏽) is hatched there where Chromium's thickened one is near black. [to do]
 - On Linux, an Arabic title cut inside a word can run 3 px past its box, so its "…" shows two dots (`bun run windows --words right
   --screens 'project--board*'`, the first card). Not so with the fonts the kit's tests have. [to find]
 

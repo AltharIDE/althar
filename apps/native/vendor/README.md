@@ -955,6 +955,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     It is shown first, and no other is drawn for the next key let go of.
 225. **What draws a blur is kept for a minute** (`gpui_renderer_wgpu`), rather than ten seconds: some 2 MB, where making it
     again costs the frame that needs it some 70 ms.
+226. **A letter the words' font lacks is drawn on Windows and a Mac in Chromium's face** (`gpui_platform_windows`,
+    `gpui_platform_apple`, `gpui`). Windows' was the stack's or DirectWrite's own fallback, so Japanese and Thai stood
+    narrower than the web's and a title was cut elsewhere: it is chosen as Chromium 152 does (`chromium_fallback.rs`), by
+    the stack, the standard font, the letter's script, then those with the most letters, a cluster whole. A Mac's is asked
+    again at the words' weight, set apart by the font's own `trak`, and an emoji is of the display's whole pixels: a line is
+     laid out for its window's scale (`layout_line_at`).
 
 ### What the patches don't do yet
 
