@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { test } from '@playwright/test'
+import sharp from 'sharp'
 
 import { repository } from '../tests/repository'
 import { expect, launch, type Loc } from './driver/driver'
@@ -49,7 +50,8 @@ test('collapses the lanes that don’t fit, and opens Needs you when something a
     const pictured = async (name: string) => {
       await page.still()
       await chevron.screenshot({ path: `test-results/lanes-chevron-${name}.png` })
-      return readFileSync(`test-results/lanes-chevron-${name}.png`)
+      // Its pixels: a file says when it was written too.
+      return sharp(`test-results/lanes-chevron-${name}.png`).raw().toBuffer()
     }
     const [head, at] = [await work.getByRole('heading', { name: 'Needs you' }).boundingBox(), await chevron.boundingBox()]
     if (head === null || at === null) throw new Error('No lane to point at')
