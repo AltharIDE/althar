@@ -15,7 +15,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 
 const MAIN = 'origin/main'
 const SHARED = 'land/shared'
@@ -50,9 +50,22 @@ export const withoutNative = (lock: string): string => {
   return without
 }
 
-/** Which of what changed waits for the native app. */
-export const waits = (path: string, read: () => string): boolean =>
-  OWN.some((own) => own.test(path)) || (/\.tsx?$/.test(path) && OPENS.test(read()))
+/** What a module imports by where it is, without its ending. */
+const imported = (path: string, text: string) =>
+  [...text.matchAll(/(?:from|import\()\s*'(\.{1,2}\/[^']+)'/g)].map(([, to]) => posix.join(posix.dirname(path), to!).replace(/\.tsx?$/, ''))
+
+/** Which of what changed wait for the native app: its own, what opens its files, and what imports one that waits. */
+export const waiting = (changed: ReadonlyMap<string, string>): ReadonlySet<string> => {
+  const modules = [...changed].filter(([path]) => /\.tsx?$/.test(path))
+  const wait = new Set([...changed.keys()].filter((path) => OWN.some((own) => own.test(path))))
+  for (const [path, text] of modules) if (OPENS.test(text)) wait.add(path)
+  for (let before = -1; before !== wait.size;) {
+    before = wait.size
+    const names = new Set([...wait].map((path) => path.replace(/\.tsx?$/, '')))
+    for (const [path, text] of modules) if (imported(path, text).some((to) => names.has(to))) wait.add(path)
+  }
+  return wait
+}
 
 const make = (from: string) => {
   const head = git(['rev-parse', '--verify', `${from}^{commit}`]).trim()
@@ -60,7 +73,9 @@ const make = (from: string) => {
   if (git(['merge-base', head, main]).trim() !== main) throw new Error(`${from} doesn’t hold ${MAIN}: merge it first`)
   const changed = git(['diff', '--no-renames', '--name-status', '-z', main, head]).split('\0').slice(0, -1)
   const paths = changed.flatMap((one, i) => (i % 2 === 0 ? [{ how: one, path: changed[i + 1]! }] : []))
-  const later = paths.filter(({ how, path }) => waits(path, () => (how === 'D' ? '' : git(['show', `${head}:${path}`]))))
+  const read = (how: string, path: string) => (how === 'D' || !/\.tsx?$/.test(path) ? '' : git(['show', `${head}:${path}`]))
+  const wait = waiting(new Map(paths.map(({ how, path }) => [path, read(how, path)])))
+  const later = paths.filter(({ path }) => wait.has(path))
 
   const folder = mkdtempSync(join(tmpdir(), 'althar-landing-'))
   try {
@@ -85,7 +100,9 @@ const make = (from: string) => {
     process.stdout.write(`${SHARED} ${shared.slice(0, 9)}: ${first} files on ${MAIN} ${main.slice(0, 9)}\n`)
     process.stdout.write(`${NATIVE} ${native.slice(0, 9)}: ${files(shared, native)} files on ${SHARED}, as ${from} ${head.slice(0, 9)}\n`)
     const tests = later.filter(({ path }) => !OWN.some((own) => own.test(path)))
-    process.stdout.write(`Waiting for the app, as they open its files:\n${tests.map(({ path }) => `  ${path}\n`).join('')}`)
+    process.stdout.write(
+      `Waiting for the app, as they open its files or import one that does:\n${tests.map(({ path }) => `  ${path}\n`).join('')}`,
+    )
     if (first > MOST_FILES) throw new Error(`${SHARED} is past the ${MOST_FILES} files GitHub looks at to start a workflow`)
   } finally {
     rmSync(folder, { recursive: true, force: true })
