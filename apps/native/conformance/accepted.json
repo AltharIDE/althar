@@ -533,22 +533,6 @@
     "by": "native-engine"
   },
   {
-    "case": "setup-connectcard--long-name/*@*",
-    "component": "ConnectCard",
-    "rules": ["texts", "pixels"],
-    "saying": ["*Phone*", "*Partners*", "a spot at *"],
-    "reason": "A word longer than its line breaks a letter sooner or later: Chromium measures the letter at the break by itself, native with its kerning to the next (docs/plans/native/left.md)",
-    "by": "native-audit-app"
-  },
-  {
-    "case": "thread-question--long-words/*@*",
-    "component": "Question",
-    "rules": ["texts", "pixels"],
-    "saying": ["*Phone*", "*Partners*", "a spot at *"],
-    "reason": "A word longer than its line breaks a letter sooner or later: Chromium measures the letter at the break by itself, native with its kerning to the next (docs/plans/native/left.md)",
-    "by": "native-audit-app"
-  },
-  {
     "case": "chrome-statusline--*terminal*/*@*",
     "component": "TerminalView",
     "rules": ["texts", "boxes"],
