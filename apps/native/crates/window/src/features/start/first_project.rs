@@ -372,7 +372,7 @@ impl FirstProject {
             let made = making.await;
             if made.is_ok() {
                 let read = keys::projects();
-                let _ = workspace.reads().fetch(&read, Lane::Immediate).await;
+                let _ = workspace.reads().fetch_since(&read, Lane::Immediate).await;
             }
             inner.update(|inner| {
                 inner.making = false;

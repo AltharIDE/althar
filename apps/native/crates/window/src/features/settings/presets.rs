@@ -228,7 +228,7 @@ impl PresetsModel {
                     reads.invalidate(&key, Again::Shown, Lane::Immediate);
                 }
             }
-            let _ = reads.fetch(&every, Lane::Immediate).await;
+            let _ = reads.fetch_since(&every, Lane::Immediate).await;
         }
     }
 

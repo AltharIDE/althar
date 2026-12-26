@@ -212,7 +212,7 @@ impl ProjectSettingsModel {
             let failure = send().await.err();
             if failure.is_none() {
                 let read = keys::projects();
-                let _ = workspace.reads().fetch(&read, Lane::Immediate).await;
+                let _ = workspace.reads().fetch_since(&read, Lane::Immediate).await;
             }
             inner.update(|inner| {
                 settle(inner, mine);
@@ -682,7 +682,7 @@ impl ProjectSettingsModel {
             let failure = send.await.err();
             if failure.is_none() {
                 let read = keys::projects();
-                let _ = workspace.reads().fetch(&read, Lane::Immediate).await;
+                let _ = workspace.reads().fetch_since(&read, Lane::Immediate).await;
             }
             inner.update(|inner| {
                 inner.busy = false;
