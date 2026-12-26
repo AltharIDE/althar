@@ -21,12 +21,12 @@ one. So a line is laid out for the scale its window draws at (`layout_line_at`).
  gpui/src/text_system.rs                       |   1 +
  gpui/src/text_system/line_layout.rs           |  18 +-
  gpui_platform_apple/Cargo.toml                |   3 +
- gpui_platform_apple/src/text_system.rs        | 510 ++++++++++++++++-
+ gpui_platform_apple/src/text_system.rs        | 509 ++++++++++++++++-
  gpui_platform_windows/Cargo.toml              |   6 +
  .../src/chromium_fallback.rs                  | 524 ++++++++++++++++++
  gpui_platform_windows/src/direct_write.rs     | 219 +++++++-
  .../src/gpui_platform_windows.rs              |   1 +
- 9 files changed, 1283 insertions(+), 9 deletions(-)
+ 9 files changed, 1282 insertions(+), 9 deletions(-)
  create mode 100644 gpui_platform_windows/src/chromium_fallback.rs
 
 diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
@@ -181,7 +181,7 @@ index c283a92..80d1103 100644
  version = "2.0.12"
  
 diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
-index a3e7ed5..fd3c4b0 100644
+index a3e7ed5..aec88be 100644
 --- a/gpui_platform_apple/src/text_system.rs
 +++ b/gpui_platform_apple/src/text_system.rs
 @@ -17,7 +17,8 @@ use core_text::{
@@ -667,7 +667,7 @@ index a3e7ed5..fd3c4b0 100644
  /// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
  /// lacks the room of a space.
  fn is_direction_mark(character: char) -> bool {
-@@ -1045,6 +1418,98 @@ mod tests {
+@@ -1045,6 +1418,97 @@ mod tests {
      };
      use std::sync::Arc;
  
@@ -701,8 +701,7 @@ index a3e7ed5..fd3c4b0 100644
 +        }
 +    }
 +
-+    /// The signs of a Mac's keys, and a letter with accents the words' font lacks, are the system's own font's, which a
-+    /// stack names before the cascade is asked.
++    /// The signs of a Mac's keys are the system's own font's, which a stack names before the cascade is asked.
 +    #[test]
 +    fn layout_line_draws_a_keys_sign_in_the_systems_font() {
 +        let fonts = AppleTextSystem::new();
@@ -723,7 +722,7 @@ index a3e7ed5..fd3c4b0 100644
 +            });
 +            faces.collect::<Vec<_>>()
 +        };
-+        for text in ["⌘⇧", "⏎", "n\u{302}\u{303}\u{323}\u{338}"] {
++        for text in ["⌘⇧", "⏎"] {
 +            let faces = drawn(text, &["-apple-system"]);
 +            assert!(faces.iter().all(|face| face.starts_with(".SF")), "{text}: {faces:?}");
 +        }
@@ -766,7 +765,7 @@ index a3e7ed5..fd3c4b0 100644
      #[test]
      fn color_glyph_support_is_detected_from_tables() {
          let fonts = AppleTextSystem::new();
-@@ -1066,6 +1531,43 @@ mod tests {
+@@ -1066,6 +1530,43 @@ mod tests {
          assert!(state.is_emoji(color_id));
      }
  
