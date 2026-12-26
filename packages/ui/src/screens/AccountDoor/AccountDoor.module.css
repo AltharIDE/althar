@@ -211,7 +211,8 @@
 .benefitsGrid .benefitPicture {
   height: 158px;
 }
-.benefitFrame {
+/* By its picture too, as the frame has a height of its own in another file, and either may be loaded last. */
+.benefitPicture .benefitFrame {
   height: 100%;
   min-height: 0;
 }

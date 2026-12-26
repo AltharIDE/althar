@@ -14260,7 +14260,7 @@ D overflow hidden
 D border-radius 10px
 R - .benefitsGrid .benefitPicture
 D height 158px
-R - .benefitFrame
+R - .benefitPicture .benefitFrame
 D height 100%
 D min-height 0
 R - .benefitFrame > *

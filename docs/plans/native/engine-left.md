@@ -14,12 +14,8 @@ entry that only raises a threshold leaves its story counted as passing, so it is
 The gallery draws from data written out of the stories (`bun run stories`, `bun run plays`), which git doesn't keep: write it anew after a merge, or a
 story that changed fails for its old data. Take the web on a quiet machine: two stories failed for a busy one, and passed taken again.
 
-## The web's own fault (4)
-
-- `screens-accountdoor--door`, `--narrow`, `--through`, `screens-accountdoor-cloudaccountpanel--signed-out`: the web's small pictures of what an account
-  brings stand low and are cut off. `.benefitFrame`'s `min-height: 0` (`AccountDoor.module.css`) and `.frame`'s `220px` (`RoadmapPicture.module.css`)
-  weigh the same, so the one that loads last wins, and the order turned as Storybook was built anew. Electron's own build has that order too. Native
-  draws them as the first means. A heavier selector, `.benefits .benefitFrame`, would settle it; it is the kit's to change.
+Four of them were a fault of the web's own and are mended since: the small pictures of what an account brings (`screens-accountdoor`,
+`screens-accountdoor-cloudaccountpanel--signed-out`) were cut off, as two rules of one weight went by which file loaded last.
 
 ## The gallery's, not the app's (3)
 
