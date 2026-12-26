@@ -499,12 +499,7 @@ impl MetalRenderer {
         if layer.framebufferOnly() == reads_drawable {
             layer.setFramebufferOnly(!reads_drawable);
         }
-        let trial = gpui::profiler::trial;
-        let took = |since: std::time::Instant| since.elapsed().as_secs_f64() * 1000.;
-        let asked = std::time::Instant::now();
-        let got = layer.nextDrawable();
-        trial("metal next drawable ms", took(asked));
-        let Some(drawable) = got else {
+        let Some(drawable) = layer.nextDrawable() else {
             log::error!(
                 "failed to retrieve next drawable, drawable size: {:?}",
                 layer.drawableSize()
@@ -519,17 +514,6 @@ impl MetalRenderer {
             (texture.height() as i32).into(),
         );
 
-        trial("scene quads", scene.quads.len() as f64);
-        trial("scene shadows", scene.shadows.len() as f64);
-        trial("scene paths", scene.paths.len() as f64);
-        trial("scene path tiles", scene.paths.iter().map(PaintedPath::tile_count).sum::<usize>() as f64);
-        trial("scene underlines", scene.underlines.len() as f64);
-        trial("scene glyphs and icons", scene.monochrome_sprites.len() as f64);
-        trial("scene pictures", scene.polychrome_sprites.len() as f64);
-        trial("scene backdrops, a pass more each", scene.backdrops.len() as f64);
-        trial("scene batches", scene.batches().count() as f64);
-        trial("drawable px", f64::from(i32::from(viewport_size.width)) * f64::from(i32::from(viewport_size.height)));
-        let encoding = std::time::Instant::now();
         let command_buffer = match self.render_frame(scene, &drawable.texture(), viewport_size) {
             Ok(command_buffer) => command_buffer,
             Err(error) => {
@@ -538,9 +522,6 @@ impl MetalRenderer {
             }
         };
 
-        trial("metal encode ms", took(encoding));
-        let committing = std::time::Instant::now();
-        trial("in a transaction", f64::from(u8::from(self.presents_with_transaction)));
         if self.presents_with_transaction {
             command_buffer.commit();
             command_buffer.waitUntilScheduled();
@@ -549,7 +530,6 @@ impl MetalRenderer {
             command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
             command_buffer.commit();
         }
-        trial("metal commit ms", took(committing));
     }
 
     fn render_frame(
@@ -588,13 +568,10 @@ impl MetalRenderer {
         let atlas_frame = self.sprite_atlas.begin_frame();
         let frame_resources = Cell::new(Some((writer.finish(), surface_textures, atlas_frame)));
         let block = RcBlock::new(
-            move |done: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                 if let Some((instance_buffer, _surface_textures, atlas_frame)) =
                     frame_resources.take()
                 {
-                    // SAFETY: Metal gives the completed buffer, alive for this call.
-                    let done = unsafe { done.as_ref() };
-                    gpui::profiler::trial("gpu ms", (done.GPUEndTime() - done.GPUStartTime()) * 1000.);
                     drop(atlas_frame);
                     instance_buffer_pool.lock().release(instance_buffer);
                 }
