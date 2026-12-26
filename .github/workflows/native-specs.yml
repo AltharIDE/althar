@@ -75,31 +75,19 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: rustup show
-      - run: bunx vp build --config vite.node.config.ts
-        working-directory: apps/desktop
       - if: inputs.electron
         run: bun run build
         working-directory: apps/desktop
-      - run: cargo build --locked --release -p althar-native --features test-hooks
-        working-directory: apps/native
       # What draws a page: the helper, with the way in the specs reach a page's inside by, what the app puts in one, the
       # viewer a file is shown in, and CEF as the app fetches it, from the cache native-web.yml keeps where it has one.
-      - if: inputs.web && runner.os == 'macOS'
+      - if: runner.os == 'macOS'
         run: command -v ninja || brew install ninja
-      - if: inputs.web && runner.os == 'Windows'
+      - if: runner.os == 'Windows'
         run: command -v ninja || choco install ninja -y --no-progress
-      - if: inputs.web && runner.os == 'Linux'
+      - if: runner.os == 'Linux'
         run: sudo apt-get install -y --no-install-recommends ninja-build
-      - if: inputs.web
-        run: |
-          bunx vp build --config vite.overlay.config.ts
-          bunx vp build --config vite.ground.config.ts
-        working-directory: apps/desktop
-      - if: inputs.web
-        run: bun run diagrams:script && bun run viewer
-        working-directory: apps/native
-      - if: inputs.web
-        run: cargo build --locked --release -p althar-web-helper --features test-hooks
+      # As who runs it from the repository does (DEVELOPMENT.md, `bun run app`), so that command is tried on each system.
+      - run: bun run app --build --test-hooks
         working-directory: apps/native
       - id: cef
         if: inputs.web
@@ -337,7 +325,10 @@ jobs:
               xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c \
                 'printf pw | gnome-keyring-daemon --unlock --components=secrets > /dev/null && exec "$@"' pairing "${pairing[@]}" ;;
             Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
-            *) "${pairing[@]}" ;;
+            # And when the Keychain asks the person, on a keychain of that spec's own.
+            *)
+              "${pairing[@]}"
+              bunx playwright test e2e/keychainAsks.spec.ts --trace off --reporter=list,github --output test-results/keychain-asks ;;
           esac
       - if: ${{ always() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
         run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true

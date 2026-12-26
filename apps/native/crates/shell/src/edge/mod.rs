@@ -110,10 +110,12 @@ pub const POINTER: Duration = Duration::from_millis(80);
 /// How long focus settles, moving between Althar's windows, before the edge hears whether Althar is in front.
 pub const FOCUS_SETTLE: Duration = Duration::from_millis(120);
 
-/// Where the island's window goes: centred on the notch, from its top, which is in the menu bar.
+/// Where the island's window goes: centred on the notch, from its top, which is in the menu bar. To the half point, a pixel
+/// of every screen with a notch: an Air's is 179 points wide, and to the whole point, as Electron's goes, black shows for a
+/// pixel past the notch.
 pub fn island_bounds(notch: &Notch) -> Rect {
     Rect {
-        x: round(notch.x + notch.width / 2.0 - ISLAND.width / 2.0),
+        x: round(2.0 * (notch.x + notch.width / 2.0 - ISLAND.width / 2.0)) / 2.0,
         y: round(notch.y),
         width: ISLAND.width,
         height: ISLAND.height,
@@ -692,14 +694,14 @@ mod tests {
 
     #[test]
     fn the_islands_window_is_centred_on_the_notch_from_its_top() {
-        assert_eq!(island_bounds(&AIR), rect(436.0, 0.0, 600.0, 640.0));
-        // A notch between points: the window goes to the nearest whole one, halves up, as Math.round does.
+        assert_eq!(island_bounds(&AIR), rect(435.5, 0.0, 600.0, 640.0));
+        // A notch between points: the window goes to the nearest half one.
         let between = Notch {
             x: 645.5,
             width: 180.0,
             ..AIR
         };
-        assert_eq!(island_bounds(&between).x, 436.0);
+        assert_eq!(island_bounds(&between).x, 435.5);
         assert_eq!(
             drawn_for(&Notch {
                 width: 178.5,
@@ -716,7 +718,7 @@ mod tests {
     #[test]
     fn the_island_goes_on_whichever_screen_its_notch_is() {
         let alone = [rect(0.0, 0.0, 1470.0, 956.0)];
-        let place = rect(436.0, 0.0, 600.0, 640.0);
+        let place = rect(435.5, 0.0, 600.0, 640.0);
         assert_eq!(island_on(&AIR, &alone), Some((0, place)));
         // The notched screen under a larger primary one, and to its left: its points are counted from the primary's.
         let below = Notch { y: 1440.0, ..AIR };
@@ -745,16 +747,15 @@ mod tests {
             height: 32.0,
         });
         assert_eq!(drawn, rect(174.5, 0.0, 251.0, 32.0));
-        // Over the notch its window is centred on (to the whole point the window goes to).
-        let notch = Notch {
-            width: 180.0,
-            ..AIR
-        };
-        let window = island_bounds(&notch);
-        assert_eq!(
-            window.x + drawn.x + drawn.width / 2.0,
-            notch.x + notch.width / 2.0
-        );
+        // Over the notch its window is centred on, whether its width is odd or even.
+        for width in [179.0, 180.0] {
+            let notch = Notch { width, ..AIR };
+            let window = island_bounds(&notch);
+            assert_eq!(
+                window.x + drawn.x + drawn.width / 2.0,
+                notch.x + notch.width / 2.0
+            );
+        }
     }
 
     #[test]

@@ -47,6 +47,7 @@ mod page_comments;
 #[cfg(feature = "test-hooks")]
 mod page_hooks;
 mod page_runs;
+mod page_trial;
 mod pages;
 mod picture;
 mod pictures;
@@ -103,6 +104,7 @@ use althar_shell::runtime::{
     AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime,
 };
 use althar_shell::services::{Services, ServicesOptions, packaged};
+use althar_shell::system::keyring_asks;
 use althar_shell::windows::caret::follow_caret_blink;
 use althar_shell::windows::contrast::follow_contrast;
 use althar_shell::windows::motion::follow_less_motion;
@@ -148,6 +150,9 @@ fn main() {
     // Before anything of the person's is read, or an Althar that is open hears of it.
     if trial::asked() {
         trial::run();
+    }
+    if let Some(folder) = page_trial::asked() {
+        page_trial::run(&folder);
     }
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
@@ -272,6 +277,8 @@ fn main() {
         on: preferences.command_line,
     });
     let runtime = Arc::new(runtime);
+    // The keyring's question waits for the window to have opened.
+    keyring_asks::hold();
     // Its secrets sealed with the keyring, and whether the computer is online watched and told.
     services.serve(runtime.clone());
     let stopping = signals::stopping().ok();
@@ -331,6 +338,9 @@ fn main() {
         let at_login = althar_shell::preferences::login::opened_at_login(&argv);
         services.usage().opened(at_login);
         let background = packaged() && at_login;
+        if background {
+            keyring_asks::opened();
+        }
         watch_lag(services.log().clone(), cx);
         quiet::start(cx);
         gpui_kit::base::init(cx);

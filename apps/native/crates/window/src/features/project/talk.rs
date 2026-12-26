@@ -190,8 +190,8 @@ impl TalkModel {
             .as_ref()
             .and_then(|head| head.session.as_ref())
             .is_some_and(|session| session.turn_running);
-        self.live
-            .read(thread, running, head.map(|head| head.view.version));
+        let version = head.map(|head| head.view.version);
+        (self.live).read_with(&self.conversation, thread, running, version);
     }
 
     /// Whether what is sent while the coordinator works steers it.

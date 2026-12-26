@@ -294,7 +294,7 @@ pub fn reach_through(runtime: Arc<Runtime>) {
 }
 
 /// What fetches CEF into `data`, where this platform has one.
-fn installer(data: &Path) -> Option<Installer> {
+pub(crate) fn installer(data: &Path) -> Option<Installer> {
     let pin = this_pin()?.clone();
     let cdn = std::env::var("ALTHAR_CEF_CDN").unwrap_or_else(|_| CDN.to_owned());
     let agent = net::agent_for(&url_of(&cdn, &pin), None);

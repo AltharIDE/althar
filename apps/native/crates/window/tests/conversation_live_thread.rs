@@ -269,3 +269,62 @@ fn what_streams_is_told_apart_from_what_else_changes_where_its_view_hears_it_so(
     scope.changed();
     assert_eq!(opened.told.get(), else_told + 1);
 }
+
+/// How many of its items show of `thread`, read with its head.
+fn read_with_head(conversation: &Conversation<Talk>, live: &LiveThread, thread: &Thread) -> usize {
+    live.read_with(conversation, &Arc::new(thread.clone()), false, None);
+    live.items().len()
+}
+
+/// The thread `t1` as it was, and with what its agent began of it since, while its head is read for that.
+fn moved_with_its_head(opened: &Opened) -> (Conversation<Talk>, LiveThread, Thread) {
+    let conversation = talking(opened);
+    let live = LiveThread::new(opened.workspace.clone(), "t1", &opened.scope);
+    let was = said(opened, "m-9", "delivered");
+    assert_eq!(read_with_head(&conversation, &live, &was), 1);
+    let mut now = (*was).clone();
+    now.items.extend(running(opened).items.iter().cloned());
+    opened.calls.hold("GetThread");
+    opened.scope.detach(conversation.read_head());
+    opened.runtime.run();
+    (conversation, live, now)
+}
+
+#[test]
+fn what_came_waits_for_the_head_read_with_it_and_shows_as_it_lands() {
+    let opened = opened();
+    let (conversation, live, now) = moved_with_its_head(&opened);
+    assert_eq!(read_with_head(&conversation, &live, &now), 1, "it waits");
+    assert_eq!(read_with_head(&conversation, &live, &now), 1, "still");
+    let told = opened.told.get();
+    assert!(opened.calls.let_go("GetThread"));
+    opened.runtime.run();
+    assert!(opened.told.get() > told, "it is drawn again");
+    assert_eq!(read_with_head(&conversation, &live, &now), 2);
+}
+
+#[test]
+fn what_came_shows_though_its_head_could_not_be_read_or_another_read_is_under_way() {
+    let opened = opened();
+    let (conversation, live, now) = moved_with_its_head(&opened);
+    assert_eq!(read_with_head(&conversation, &live, &now), 1);
+    opened.scope.detach(conversation.read_head());
+    opened.runtime.run();
+    assert!(opened.calls.lose("GetThread"));
+    opened.runtime.run();
+    assert_eq!(opened.calls.held("GetThread"), 1, "the second is under way");
+    assert_eq!(read_with_head(&conversation, &live, &now), 2);
+}
+
+#[test]
+fn what_the_person_presses_shows_at_once_though_the_head_is_being_read() {
+    let opened = opened();
+    let (conversation, live, now) = moved_with_its_head(&opened);
+    assert_eq!(read_with_head(&conversation, &live, &now), 1);
+    opened.calls.hold("Send");
+    let saying = conversation.say("Now this", false, 2.0);
+    opened.scope.detach(async move {
+        saying.await;
+    });
+    assert_eq!(read_with_head(&conversation, &live, &now), 2);
+}

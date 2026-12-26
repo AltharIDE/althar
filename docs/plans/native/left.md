@@ -16,6 +16,9 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 - On a Mac whose language isn't Japanese, Chromium draws the Han of Japanese words in the Chinese font, so a long title is 2 px
   wider there; natively they are the Japanese font's, as a reader has them. Two accents on one letter (n̂̃), and struck letters,
   are a few px wider than Chromium's, which draws them in two fonts at once. [as it is]
+- On Windows, Home's heading and its composer's words are drawn with ClearType's coloured fringes, where Electron's are grey; the
+  tabs over them have fringes in both, and all weigh the same to 4%. Seen on Home alone, in light at 100%. Chromium probably
+  draws the page on a layer it can't tell is opaque, which nobody checked. Fringes are how Windows draws its own words. [as it is]
 
 ## When something fails, or is unusual
 

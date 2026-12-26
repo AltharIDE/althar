@@ -2322,9 +2322,17 @@ impl WindowView {
         }
         let projects = self.projects_of(&workspace);
         let comes_back = projects.is_some_and(|projects| !projects.is_empty());
-        let (ready, quick) = self.opening.now(opens, workspace == HERE, comes_back)?;
+        let plays = self.opening.now(opens, workspace == HERE, comes_back);
+        if !self.opening.under() {
+            self.host.opened();
+        }
+        let (ready, quick) = plays?;
         let launch = Launch::new("launch").ready(ready).quick(quick);
-        Some(launch.on_over(self.opening.over()))
+        let (over, host) = (self.opening.over(), self.host.clone());
+        Some(launch.on_over(move || {
+            over();
+            host.opened();
+        }))
     }
 
     /// Whether it is known what a window with no project comes to first: the welcome, once it is made, or the home, which
