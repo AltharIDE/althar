@@ -475,6 +475,7 @@ name = "althar-kit-files"
 version = "0.0.0"
 dependencies = [
  "althar-kit",
+ "althar-kit-reads",
  "althar-tokens",
  "althar-words",
  "gpui-kit",
