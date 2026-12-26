@@ -429,6 +429,7 @@ impl<S: Head> Conversation<S> {
                 showing.stands = cursor;
                 let waited = showing.waits.is_some();
                 drop(showing);
+                inner.awaited.stands();
                 if waited {
                     scope.changed();
                 }
