@@ -6,7 +6,7 @@ use itertools::Itertools;
 use smallvec::SmallVec;
 use std::{
     borrow::Borrow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     cmp,
     hash::{Hash, Hasher},
     ops::Range,
@@ -764,6 +764,8 @@ pub(crate) struct LineLayoutCache {
     state: RefCell<LineLayoutCacheState>,
     wrap_scratch: RefCell<WrapScratch>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
+    /// The scale its window draws at: a line set at another is another line.
+    scale_factor: Cell<Pixels>,
     /// Advances when [`TextSystem::add_fonts`] successfully changes the font database.
     font_generation: Arc<AtomicUsize>,
     /// Records the generation represented by both frame caches.
@@ -819,9 +821,14 @@ impl LineLayoutCache {
             state: RefCell::default(),
             wrap_scratch: RefCell::default(),
             platform_text_system,
+            scale_factor: Cell::new(px(1.)),
             font_generation,
             cached_font_generation: AtomicUsize::new(cached_font_generation),
         }
+    }
+
+    pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
+        self.scale_factor.set(px(scale_factor));
     }
 
     pub fn layout_index(&self) -> LineLayoutIndex {
@@ -918,6 +925,7 @@ impl LineLayoutCache {
         let key = &CacheKeyRef {
             text: text.as_ref(),
             font_size,
+            scale_factor: self.scale_factor.get(),
             runs,
             wrap_width,
             max_lines,
@@ -995,6 +1003,7 @@ impl LineLayoutCache {
             let key = Arc::new(CacheKey {
                 text,
                 font_size,
+                scale_factor: self.scale_factor.get(),
                 runs: SmallVec::from(runs),
                 wrap_width,
                 max_lines,
@@ -1028,6 +1037,7 @@ impl LineLayoutCache {
         let key = &CacheKeyRef {
             text: text.as_ref(),
             font_size,
+            scale_factor: self.scale_factor.get(),
             runs,
             wrap_width: None,
             max_lines: None,
@@ -1054,7 +1064,7 @@ impl LineLayoutCache {
             let text = SharedString::from(text);
             let mut layout = self
                 .platform_text_system
-                .layout_line(&text, font_size, runs);
+                .layout_line_at(&text, font_size, runs, self.scale_factor.get().as_f32());
 
             if let Some(force_width) = force_width {
                 apply_force_width_to_layout(&mut layout, force_width);
@@ -1065,6 +1075,7 @@ impl LineLayoutCache {
             let key = Arc::new(CacheKey {
                 text,
                 font_size,
+                scale_factor: self.scale_factor.get(),
                 runs: SmallVec::from(runs),
                 wrap_width: None,
                 max_lines: None,
@@ -1142,6 +1153,7 @@ trait AsCacheKeyRef {
 struct CacheKey {
     text: SharedString,
     font_size: Pixels,
+    scale_factor: Pixels,
     runs: SmallVec<[FontRun; 1]>,
     wrap_width: Option<Pixels>,
     max_lines: Option<usize>,
@@ -1153,6 +1165,7 @@ struct CacheKey {
 struct CacheKeyRef<'a> {
     text: &'a str,
     font_size: Pixels,
+    scale_factor: Pixels,
     runs: &'a [FontRun],
     wrap_width: Option<Pixels>,
     max_lines: Option<usize>,
@@ -1179,6 +1192,7 @@ impl AsCacheKeyRef for CacheKey {
         CacheKeyRef {
             text: &self.text,
             font_size: self.font_size,
+            scale_factor: self.scale_factor,
             runs: self.runs.as_slice(),
             wrap_width: self.wrap_width,
             max_lines: self.max_lines,

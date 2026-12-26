@@ -273,6 +273,9 @@ features = [
     "const_new",
 ]
 
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.unicode-segmentation]
+version = "1.10"
+
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.thiserror]
 version = "2.0.12"
 
