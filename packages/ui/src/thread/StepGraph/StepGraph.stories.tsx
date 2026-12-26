@@ -281,6 +281,21 @@ export const DrawnSmaller: Story = {
   },
 }
 
+/** Held by its ground and dragged: it goes with the pointer. */
+export const Dragged: Story = {
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await c.findByRole('button', { name: /Review 2/ })
+    const ground = c.getByRole('region')
+    const box = ground.getBoundingClientRect()
+    const at = { clientX: box.left + 24, clientY: box.bottom - 24 }
+    await userEvent.pointer([
+      { keys: '[MouseLeft>]', target: ground, coords: at },
+      { target: ground, coords: { clientX: at.clientX + 60, clientY: at.clientY - 40 } },
+    ])
+  },
+}
+
 /** A card opens its report beside it, and Escape closes it again, giving focus back to the card. */
 export const OpensAReport: Story = {
   play: async ({ canvasElement }) => {

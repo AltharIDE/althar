@@ -1,7 +1,16 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { chartBefore, chartNow, slowReaders, troubledReaders, viewedReaders } from '../../fixtures/files/viewed'
+import {
+  chartBefore,
+  chartNow,
+  emptyReaders,
+  halfwayReaders,
+  printedReaders,
+  slowReaders,
+  troubledReaders,
+  viewedReaders,
+} from '../../fixtures/files/viewed'
 import { FilePanel } from '../FilePanel/FilePanel'
 
 /*
@@ -72,6 +81,15 @@ export const WorkbookDark: Story = { ...Workbook, ...dark }
 export const Notebook: Story = { args: { path: 'analysis/refunds.ipynb', file: fileOf('refunds.ipynb') } }
 export const NotebookDark: Story = { ...Notebook, ...dark }
 
+/** What cells print: raw text, what went to stderr, a drawing, and words as a result. */
+export const NotebookOutputs: Story = { args: { ...Notebook.args, readers: printedReaders } }
+export const NotebookOutputsDark: Story = { ...NotebookOutputs, ...dark }
+
+/** A notebook with no cell, a table with no row and a workbook with no sheet: each says so. */
+export const NotebookEmpty: Story = { args: { ...Notebook.args, readers: emptyReaders } }
+export const TableEmpty: Story = { args: { path: 'reports/refunds.csv', file: fileOf('refunds.csv'), readers: emptyReaders } }
+export const WorkbookEmpty: Story = { args: { path: 'reports/refunds.xlsx', file: fileOf('refunds.xlsx'), readers: emptyReaders } }
+
 /** A CSV or TSV as a table. */
 export const Table: Story = { args: { path: 'reports/refunds.csv', file: fileOf('refunds.csv') } }
 
@@ -88,6 +106,11 @@ export const BeforeAndAfter: Story = {
 
 /** Still opening. */
 export const Opening: Story = { args: { readers: slowReaders } }
+
+/** Still opening, how much of it is read said. */
+export const OpeningLarge: Story = {
+  args: { path: 'reports/refunds.xlsx', file: fileOf('refunds.xlsx'), readers: halfwayReaders },
+}
 
 /** It couldn't be opened: why, and what can be done about it. */
 export const Damaged: Story = {

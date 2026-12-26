@@ -7,6 +7,11 @@
  *   bun apps/native/conformance/ledger/parity.ts --specs <folder> [--stories <file>] [--channels <folder>]
  *
  * writes conformance/parity.json: the counts, what reaches each channel and style module, and what nothing reaches.
+ *
+ *   bun apps/native/conformance/ledger/parity.ts --more <file>
+ *
+ * keeps what was measured, and takes out of what nothing reaches the classes in the file: what new stories draw, as the
+ * gallery's capture of them wrote it (ALTHAR_REACHED), with no specs run again.
  */
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -246,10 +251,37 @@ const reachedIn = (folder: string) => {
   return by
 }
 
-if (import.meta.main) {
+interface Measured {
+  readonly counts: { readonly classes: { readonly drawn: number } }
+  readonly styles: Readonly<Record<string, { readonly stories: boolean; readonly unreached?: readonly string[] }>>
+}
+
+/** What was measured, less what these reached lines draw of what nothing reached. */
+const drawnToo = <T extends Measured>(measured: T, more: ReadonlySet<string>) => {
+  let found = 0
+  const styles = Object.entries(measured.styles).map(([module, { unreached = [], ...one }]) => {
+    const left = unreached.filter((name) => !more.has(`${module}\t${name}`))
+    found += unreached.length - left.length
+    const stories = one.stories || left.length < unreached.length
+    return [module, { ...one, stories, ...(left.length === 0 ? {} : { unreached: left }) }] as const
+  })
+  const { counts } = measured
+  const classes = { ...counts.classes, drawn: counts.classes.drawn + found }
+  return { ...measured, counts: { ...counts, classes }, styles: Object.fromEntries(styles) }
+}
+
+const out = resolve(import.meta.dir, '../parity.json')
+const write = (written: Measured) => {
+  writeFileSync(out, `${JSON.stringify(written, null, 2)}\n`)
+  process.stdout.write(`${relative(process.cwd(), out)}\n${JSON.stringify(written.counts, null, 2)}\n`)
+}
+
+const measure = () => {
   const given = new Map<string, string>()
   const argv = process.argv.slice(2)
   for (let at = 0; at < argv.length; at += 2) given.set(argv[at]!.replace(/^--/, ''), argv[at + 1] ?? '')
+  const more = given.get('more')
+  if (more !== undefined) return write(drawnToo(JSON.parse(read(out)) as Measured, new Set(linesOf(more))))
   const specs = given.get('specs')
   if (specs === undefined) throw new Error('parity: --specs names the folder of what each spec reached.')
   const drawn = reachedIn(specs)
@@ -295,7 +327,7 @@ if (import.meta.main) {
       modules.map(({ module, unreached, ...rest }) => [module, { ...rest, ...(unreached.length === 0 ? {} : { unreached }) }]),
     ),
   }
-  const out = resolve(import.meta.dir, '../parity.json')
-  writeFileSync(out, `${JSON.stringify(written, null, 2)}\n`)
-  process.stdout.write(`${relative(process.cwd(), out)}\n${JSON.stringify(written.counts, null, 2)}\n`)
+  write(written)
 }
+
+if (import.meta.main) measure()

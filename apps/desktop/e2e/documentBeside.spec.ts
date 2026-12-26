@@ -59,6 +59,8 @@ test('draws a document beside the thread with its pictures, links and changes, a
     await expect(notes.getByText('Partners were asked.')).toBeVisible()
     await notes.getByRole('button', { name: 'Back' }).click()
     await expect(guide.getByRole('heading', { name: 'Refund guide' })).toBeVisible()
+    // On from the link they went by, not from the head of the document.
+    await expect(guide.getByRole('button', { name: 'the notes' })).toBeFocused()
     await guide.getByRole('button', { name: /Close the panel/ }).click()
 
     // What the task changed in one it had, marked as it opens.

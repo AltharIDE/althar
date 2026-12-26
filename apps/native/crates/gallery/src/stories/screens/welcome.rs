@@ -121,6 +121,9 @@ fn welcome(props: &Props, id: &ElementId, state: &gpui_kit::Entity<Kept>, cx: &m
     if let Some(trackers) = slot("trackers") {
         welcome = welcome.trackers(trackers);
     }
+    if let Some(on) = props.handler("onDrop") {
+        welcome = welcome.on_drop(move |paths, _, _| on.call((paths.len(),)));
+    }
     let step = state.clone();
     let pick = state.clone();
     let naming = state.clone();

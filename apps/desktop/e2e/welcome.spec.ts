@@ -79,6 +79,8 @@ test('walks a first run from the tour to the project, which asks for its code ho
     let makers: string[] = []
     for (const [name, title] of pages) {
       await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
+      // Each step's main button takes the focus as it arrives, so Return goes on.
+      await expect(page.getByRole('button', { name: name === 'review' ? 'Set up Althar' : 'Next' })).toBeFocused()
       // Every agent Althar runs, a mark each, named.
       if (name === 'makers')
         makers = await Promise.all(

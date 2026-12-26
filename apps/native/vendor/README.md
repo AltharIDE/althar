@@ -955,6 +955,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     It is shown first, and no other is drawn for the next key let go of.
 225. **What draws a blur is kept for a minute** (`gpui_renderer_wgpu`), rather than ten seconds: some 2 MB, where making it
     again costs the frame that needs it some 70 ms.
+227. **A cut word ends in a letter as wide as it is alone** (`gpui`). A word too long for its line is cut between its letters,
+     and the last was measured as kerned to the one it is cut from, so it could be cut a letter later than Chromium cuts it,
+     which shapes the end of such a line again. The kit's own paragraphs do the same (`kit/src/text/inline.rs`), and both are
+     held to Chromium's fixtures.
 228. **A part's letters are given as one shape** (`gpui`). `Window::paint_letters` paints a part as ever and says how much of
     each pixel its letters cover, which GPUI kept to itself, for what draws them another way than each by itself: a blur
     spreads a word's letters into one another, and the kit makes one of the shape (`foundations/blurred.rs`, Home's ideas as

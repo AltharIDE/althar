@@ -59,8 +59,8 @@ use gpui_kit::{
     Display, Edges, Element, ElementId, Fill, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseUpEvent, OverflowWrap, Pixels,
     Point, Refineable, ShapedLine, SharedString, Size, Style, StyleRefinement, Styled, TextAlign,
-    TextRun, TextStyle, TextStyleRefinement, Window, baseline_in_line, point, px, quad, relative,
-    size, unicode_line_breaks,
+    TextRun, TextStyle, TextStyleRefinement, Window, WindowTextSystem, baseline_in_line, point, px,
+    quad, relative, size, unicode_line_breaks,
 };
 use icu_segmenter::GraphemeClusterSegmenter;
 use unicode_bidi::{BidiInfo, Level};
@@ -814,6 +814,8 @@ struct Core {
     clamp: Option<usize>,
     scale: f32,
     laid: Vec<Laid>,
+    /// What shapes its words.
+    system: Rc<WindowTextSystem>,
     /// Whether it is as narrow as it goes that is asked: its min-content width, in which a word that breaks only where it is
     /// too wide for its line (`overflow-wrap: break-word`) counts whole.
     least: bool,
@@ -1358,6 +1360,7 @@ impl Core {
                 clamp: inline.clamp.filter(|lines| *lines > 0),
                 scale: window.scale_factor(),
                 laid: Vec::new(),
+                system: window.text_system().clone(),
                 least: false,
                 measured: Vec::new(),
                 origin: Point::default(),
@@ -1767,9 +1770,12 @@ impl Core {
     }
 
     /// Where a line that can't hold its first word breaks inside it, under `overflow-wrap: anywhere` or `break-word`:
-    /// after the last letter that fits, or after the first where none does.
+    /// after the last letter that fits, or after the first where none does. The letter it ends in is as wide as it is by
+    /// itself, not as kerned to the next: Chromium shapes the end of such a line again.
     fn inside(&self, from: Stop, to: Stop, room: Pixels, cloned: &[Pixels]) -> Option<Stop> {
-        let mut found = None;
+        // The last that fits and the one before it, each with where the line ends there.
+        let mut found: Option<(Stop, Pixels)> = None;
+        let mut before: Option<(Stop, Pixels)> = None;
         let lead = cloned[from.piece];
         let mut reached = (from, (lead, lead));
         for index in from.piece..self.pieces.len().min(to.piece + 1) {
@@ -1808,15 +1814,35 @@ impl Core {
                 // Chromium counts a cloned span's left edge here and not its right, which may hang past the line.
                 let over = measured.1 > room;
                 if over && found.is_some() {
-                    return found;
+                    return self.ending(before, found, room);
                 }
-                found = Some(stop);
+                (before, found) = (found, Some((stop, measured.1)));
                 if over {
-                    return found;
+                    return Some(stop);
                 }
             }
         }
-        found
+        self.ending(before, found, room)
+    }
+
+    /// Of the last two places a word can be cut at in `room`, the later whose last letter fits by itself.
+    fn ending(
+        &self,
+        before: Option<(Stop, Pixels)>,
+        found: Option<(Stop, Pixels)>,
+        room: Pixels,
+    ) -> Option<Stop> {
+        let (stop, end) = found?;
+        let Some((before, from)) = before.filter(|(before, _)| before.piece == stop.piece) else {
+            return Some(stop);
+        };
+        let run = self.run(&self.pieces[stop.piece], before.at..stop.at);
+        let letter = self.text[before.at..stop.at].to_string().into();
+        let size = self.styles[self.pieces[stop.piece].style].size;
+        let alone = self.system.shape_line(letter, size, &[run], None).width;
+        // Where nothing kerns, its width by itself is a sum of floats away.
+        let over = from + alone > room + px(1. / 64.) && alone > end - from;
+        Some(if over { before } else { stop })
     }
 
     /// What the spans open at each piece take of every line they go on to, at its start: the left edges of those whose
@@ -4730,6 +4756,48 @@ mod tests {
             2,
             "{words:?} at {wrap:?}"
         );
+    }
+
+    /// GPUI's own words, in no paragraph of the kit's, are cut at the letters the fixtures hold the kit's to.
+    #[test]
+    fn plain_words_are_cut_where_the_kits_are() {
+        let fixtures: Vec<Value> =
+            serde_json::from_str(include_str!("../../tests/inline/fixtures.json")).unwrap();
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        let mut read = 0;
+        for fixture in &fixtures {
+            let name = fixture["name"].as_str().unwrap();
+            if !name.starts_with("a cut word") {
+                continue;
+            }
+            read += 1;
+            let words = fixture["items"][0].as_str().unwrap().to_owned();
+            let width = fixture["width"].as_f64().unwrap() as f32;
+            let mut lines = |inline: bool| -> Vec<String> {
+                cx.draw(
+                    point(px(0.), px(0.)),
+                    size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                    |_, cx| {
+                        let theme = *cx.theme();
+                        let block = (div().root_type(&theme).w(px(width)))
+                            .overflow_wrap(gpui_kit::OverflowWrap::Anywhere);
+                        match inline {
+                            true => block.child(Inline::new().text(words.clone())),
+                            false => block.child(words.clone()),
+                        }
+                    },
+                );
+                cx.update(|window, _| window.take_painted_text())
+                    .iter()
+                    .map(|line| line.text.to_string())
+                    .collect()
+            };
+            assert_eq!(lines(false), lines(true), "{name}");
+        }
+        assert!(read > 0);
     }
 
     /// Words are measured at more widths than one, at their least each letter a line where they may break anywhere, and

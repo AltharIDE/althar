@@ -6,10 +6,11 @@
 //! What is on a page canvas is a view of its own the window lays over its place (the web-content crate's): a story's
 //! `<iframe>` there is the place alone, as the gallery draws an `<iframe>`, with nothing inside.
 
+use althar_kit::foundations::picture::Picture;
 use althar_kit_thread::{
     boards_controls::{BoardsControls, BoardsControlsProps, BoardsTool, BoardsView, BoardsZoom},
     canvas_line::{CanvasLine, CanvasLineProps},
-    canvas_panel::{CanvasPanel, CanvasPanelProps},
+    canvas_panel::{CanvasPagePlace, CanvasPanel, CanvasPanelProps},
 };
 use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Window};
 
@@ -20,6 +21,11 @@ pub fn register(registry: &mut Registry) {
         "src/thread/Canvas/CanvasPanel.tsx",
         "CanvasPanel",
         canvas_panel,
+    );
+    registry.component(
+        "src/thread/Canvas/CanvasPanel.tsx",
+        "CanvasPagePlace",
+        page_place,
     );
     registry.component(
         "src/thread/Canvas/CanvasLine.tsx",
@@ -93,6 +99,18 @@ pub fn panel_of(props: &Props) -> CanvasPanel {
 
 fn canvas_panel(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     panel_of(props).into_any_element()
+}
+
+/// The place, with the picture its story stands in it.
+fn page_place(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let mut place = CanvasPagePlace::new(props.id(), props.text("canvas"));
+    let still = props
+        .str("still")
+        .and_then(althar_kit::foundations::picture::data_svg);
+    if let Some(svg) = still {
+        place = place.still(Picture::new(svg).image());
+    }
+    place.children(props.children()).into_any_element()
 }
 
 fn canvas_line(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
