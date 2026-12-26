@@ -48,6 +48,7 @@ use pathfinder_geometry::{
     vector::Vector2F,
 };
 use smallvec::SmallVec;
+use unicode_segmentation::UnicodeSegmentation;
 use std::{borrow::Cow, char, convert::TryFrom, ptr::NonNull, sync::Arc};
 
 #[cfg(target_os = "macos")]
@@ -97,6 +98,10 @@ struct AppleTextSystemState {
     /// Each font's `trak` table with its units to the em, where it has one that CoreText doesn't heed: it does the
     /// system's own fonts', whose names start with a dot.
     tracks: FxHashMap<FontId, Option<(Vec<u8>, f32)>>,
+    /// The fonts whose words' stack names the system's own.
+    before_system: FxHashSet<FontId>,
+    /// The faces of the system's own font, once one was asked for.
+    system_faces: Option<SmallVec<[FontId; 4]>>,
     /// The weight a face made at an exact one was asked at.
     asked_weights: FxHashMap<FontId, f32>,
     /// The face of a fallback's family nearest the weight of the words it stands among, by the fallback's name, the
@@ -127,6 +132,8 @@ impl AppleTextSystem {
             weight_variants: FxHashMap::default(),
             scale_factor: 1.0,
             tracks: FxHashMap::default(),
+            before_system: FxHashSet::default(),
+            system_faces: None,
             asked_weights: FxHashMap::default(),
             weighed_fallbacks: FxHashMap::default(),
             font_ids_by_postscript_name: FxHashMap::default(),
@@ -451,6 +458,12 @@ impl AppleTextSystemState {
             self.has_color_glyphs.push(has_color_glyphs(&font));
             self.letter_spacings.push(letter_spacing);
             self.fonts.push(font);
+            if fallbacks.is_some_and(|stack| {
+                (stack.fallback_list().iter())
+                    .any(|name| matches!(name.as_str(), "-apple-system" | "BlinkMacSystemFont" | "system-ui"))
+            }) {
+                self.before_system.insert(font_id);
+            }
         }
         Ok(font_ids)
     }
@@ -513,7 +526,97 @@ impl AppleTextSystemState {
         self.fonts.push(font);
         self.weight_variants.insert(key, variant_id);
         self.asked_weights.insert(variant_id, weight.0);
+        if self.before_system.contains(&font_id) {
+            self.before_system.insert(variant_id);
+        }
         variant_id
+    }
+
+    fn asked_weight(&self, font_id: FontId) -> f32 {
+        (self.asked_weights.get(&font_id).copied())
+            .unwrap_or_else(|| self.fonts[font_id.0].properties().weight.0)
+    }
+
+    /// The system's own font at the weight of `among`.
+    fn system_font(&mut self, among: FontId) -> Option<FontId> {
+        if self.system_faces.is_none() {
+            let faces = self.load_family(
+                ".AppleSystemUIFont",
+                &FontFeatures::default(),
+                None,
+                Pixels::ZERO,
+            );
+            self.system_faces = Some(faces.unwrap_or_default());
+        }
+        let faces = self.system_faces.clone()?;
+        let weight = self.asked_weight(among);
+        let properties: SmallVec<[_; 4]> = (faces.iter())
+            .map(|face| self.fonts[face.0].properties())
+            .collect();
+        let nearest = font_kit::matching::find_best_match(
+            &properties,
+            &font_kit::properties::Properties {
+                style: self.fonts[among.0].properties().style,
+                weight: FontkitWeight(weight),
+                stretch: Default::default(),
+            },
+        );
+        Some(self.variable_weight_font(faces[nearest.ok()?], FontWeight(weight)))
+    }
+
+    /// Sets what the words' font lacks in the system's own, where their stack names it and it has a cluster whole: the
+    /// signs of a Mac's keys, and a letter with accents. A stack's generic name is none a cascade finds.
+    fn set_in_system_font(
+        &mut self,
+        string: &mut CFMutableAttributedString,
+        text: &str,
+        font_size: Pixels,
+        font_runs: &[FontRun],
+    ) {
+        let emoji = gpui::emoji_clusters(text);
+        let (mut at, mut units) = (0, 0);
+        for run in font_runs {
+            let words = &text[at..at + run.len];
+            let (start, units_start) = (at, units);
+            at += run.len;
+            units += words.encode_utf16().count();
+            if words.is_ascii() || !self.before_system.contains(&run.font_id) {
+                continue;
+            }
+            let own = self.sized_font(run.font_id, font_size);
+            let mut system = None;
+            let mut from = units_start;
+            for (ix, cluster) in words.grapheme_indices(true) {
+                let letters: SmallVec<[u16; 8]> = cluster.encode_utf16().collect();
+                let place = from;
+                from += letters.len();
+                let is_emoji = emoji.iter().any(|one| one.contains(&(start + ix)));
+                if cluster.is_ascii() || is_emoji || has_all(&own, &letters) {
+                    continue;
+                }
+                // As one letter, it may be the words' own.
+                if has_all(&own, &composed(cluster)) {
+                    continue;
+                }
+                if system.is_none() {
+                    system = Some(
+                        self.system_font(run.font_id)
+                            .map(|font_id| self.sized_font(font_id, font_size)),
+                    );
+                }
+                if let Some(Some(system)) = &system
+                    && has_all(system, &letters)
+                {
+                    unsafe {
+                        string.set_attribute(
+                            CFRange::init(place as isize, letters.len() as isize),
+                            kCTFontAttributeName,
+                            system,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// The room a font's own `trak` table gives each letter at `size`, as HarfBuzz reads it for a browser: PingFang's are
@@ -548,9 +651,7 @@ impl AppleTextSystemState {
             return known.clone();
         }
         let words = &self.fonts[among.0];
-        let weight = (self.asked_weights.get(&among).copied())
-            .unwrap_or_else(|| words.properties().weight.0);
-        let weight = core_text_weight(weight);
+        let weight = core_text_weight(self.asked_weight(among));
         let found = (weight != fallback.all_traits().normalized_weight()).then(|| {
             let traits = CFDictionary::from_CFType_pairs(&[
                 (
@@ -615,6 +716,7 @@ impl AppleTextSystemState {
             };
             let words = self.fonts[among.0].native_font().postscript_name();
             if font.postscript_name() == words
+                || font.postscript_name().starts_with('.')
                 || font.symbolic_traits() & kCTFontColorGlyphsTrait != 0
             {
                 continue;
@@ -906,6 +1008,9 @@ impl AppleTextSystemState {
                 );
             }
         }
+        if !text.is_ascii() {
+            self.set_in_system_font(&mut string, text, font_size, font_runs);
+        }
         // Retrieve the glyphs from the shaped line, converting UTF16 offsets to UTF8 offsets.
         let mut line = CTLine::new_with_attributed_string(string.as_concrete_TypeRef());
         if !text.is_ascii() && self.weigh_fallbacks(&line, &mut string, text, &run_ends) {
@@ -1062,6 +1167,24 @@ fn core_text_weight(weight: f32) -> f64 {
         return 0.0;
     }
     WEIGHTS[((weight as usize - 50) / 100).min(8)]
+}
+
+/// A cluster's letters composed, as shaping looks for them in a font (NFC).
+fn composed(cluster: &str) -> Vec<u16> {
+    use core_foundation_sys::string::{
+        CFMutableStringRef, CFStringCreateMutableCopy, CFStringNormalize,
+        kCFStringNormalizationFormC,
+    };
+    let composed = unsafe {
+        let copy: CFMutableStringRef = CFStringCreateMutableCopy(
+            std::ptr::null(),
+            0,
+            CFString::new(cluster).as_concrete_TypeRef(),
+        );
+        CFStringNormalize(copy, kCFStringNormalizationFormC);
+        CFString::wrap_under_create_rule(copy.cast_const())
+    };
+    composed.to_string().encode_utf16().collect()
 }
 
 /// How wide an emoji set at `size` of the display's pixels is, in them: Apple Color Emoji is drawn larger than it is asked
@@ -1323,6 +1446,38 @@ mod tests {
                 assert_eq!(f32::from(second), width, "{size} at {scale}");
             }
         }
+    }
+
+    /// The signs of a Mac's keys, and a letter with accents the words' font lacks, are the system's own font's, which a
+    /// stack names before the cascade is asked.
+    #[test]
+    fn layout_line_draws_a_keys_sign_in_the_systems_font() {
+        let fonts = AppleTextSystem::new();
+        let drawn = |text: &str, stack: &[&str]| {
+            // It has none of these.
+            let mut words = font("Courier New");
+            let stack = stack.iter().map(|name| (*name).to_owned()).collect();
+            words.fallbacks = Some(FontFallbacks(Arc::new(stack)));
+            let run = FontRun {
+                len: text.len(),
+                font_id: fonts.font_id(&words).unwrap(),
+            };
+            let line = fonts.layout_line(text, px(13.), &[run]);
+            let state = fonts.0.read();
+            let faces = line.runs.iter().map(|run| {
+                let face = state.fonts[run.font_id.0].postscript_name();
+                face.unwrap_or_default()
+            });
+            faces.collect::<Vec<_>>()
+        };
+        for text in ["⌘⇧", "⏎", "n\u{302}\u{303}\u{323}\u{338}"] {
+            let faces = drawn(text, &["-apple-system"]);
+            assert!(faces.iter().all(|face| face.starts_with(".SF")), "{text}: {faces:?}");
+        }
+        assert!(!drawn("⌘⇧", &["Menlo"]).iter().any(|face| face.starts_with(".SF")));
+        // What it hasn't is the cascade's.
+        assert_eq!(drawn("العاسوق", &["-apple-system"]), ["GeezaPro"]);
+        assert_eq!(drawn("D⌘", &["-apple-system"])[0], "CourierNewPSMT");
     }
 
     /// PingFang's letters are set apart by its own table, as Electron measured them at each size, in ems; Hiragino's, which has

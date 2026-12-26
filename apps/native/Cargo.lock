@@ -3849,6 +3849,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "thiserror 2.0.21",
+ "unicode-segmentation",
  "zed-font-kit 0.3.0",
 ]
 
