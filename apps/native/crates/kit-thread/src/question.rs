@@ -509,11 +509,8 @@ impl RenderOnce for Question {
                     .map(|j| focus_handle(&named(&id, format!("q{i}-o{j}")), window, cx))
                     .collect();
                 if part.options.is_empty() {
-                    handles.push(
-                        Field::state(named(&id, format!("words-{i}")), window, cx)
-                            .read(cx)
-                            .focus_handle(cx),
-                    );
+                    let line = Field::state(named(&id, format!("words-{i}")), window, cx);
+                    handles.push(line.read(cx).focus_handle(cx));
                 } else if part.takes_words() {
                     handles.push(focus_handle(&named(&id, format!("q{i}-other")), window, cx));
                     if let Some(Some(field)) = fields.get(i) {
@@ -680,9 +677,12 @@ impl RenderOnce for Question {
                 let part_now = part.clone();
                 // `.words` is the field's own class on the web; the kit's Field isn't the engine's, so it is given its
                 // height and its type's size, as the module has them
+                let words = named(&id, format!("words-{i}"));
+                let line = Field::state(words.clone(), window, cx);
                 block = block.child(
                     El::new().element(
-                        Field::new(named(&id, format!("words-{i}")))
+                        Field::new(words)
+                            .on_line(&line)
                             .props(FieldProps {
                                 placeholder: Some(t.words_field.to_owned()),
                                 invalid: is_missing,
@@ -1508,6 +1508,23 @@ mod tests {
             assert!(!checked(Role::RadioButton, REFUSE, cx));
             type_words("x", cx);
             assert_eq!(own_words(0, cx).as_deref(), Some("x"));
+        }
+
+        /// One with no options is brought to with the focus in its field, and what is typed answers it.
+        #[test]
+        fn one_answered_in_words_has_focus_in_its_field_as_it_is_brought() {
+            let mut app = app();
+            let given = props(&[part(FIRST_PARTNER)], r#"{ "focusOnMount": true }"#);
+            let answers = Log::default();
+            let cx = asked(&mut app, &given, &answers);
+            type_words("Kestrel", cx);
+            key("enter", cx);
+            let said: Vec<_> = answers
+                .borrow()
+                .iter()
+                .map(|one| format!("{one:?}"))
+                .collect();
+            assert!(said.iter().any(|one| one.contains("Kestrel")), "{said:?}");
         }
 
         /// An option's name is its label, and its note describes it and shows.

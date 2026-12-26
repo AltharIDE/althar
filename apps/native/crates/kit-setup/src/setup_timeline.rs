@@ -331,6 +331,7 @@ impl RenderOnce for Line {
             );
             let form = el(&STYLES, "line")
                 .tag("form")
+                .id(sub(&id, "form"))
                 .attr("data-editing", "")
                 .on_div(
                     div()
@@ -533,6 +534,8 @@ impl RenderOnce for Adding {
         };
         let form = el(&STYLES, "line")
             .tag("form")
+            // By a name of its own: by its place in the step, it would be another one as the lines over it come and go.
+            .id(sub(&id, "form"))
             .attr("data-editing", "")
             .on_div(
                 div()
@@ -759,7 +762,8 @@ impl RenderOnce for SetupTimeline {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
     use althar_kit::observe::Node;
     use gpui_kit::{IntoElement as _, Role, SharedString, TestAppContext, VisualTestContext};
@@ -1103,5 +1107,40 @@ mod tests {
         keys("escape", cx);
         leave(cx);
         assert_eq!(changes.borrow().len(), 2);
+    }
+
+    /// A line refused comes back out of the list with why under it, and the field it was typed in stays open, with the
+    /// focus, for another.
+    #[test]
+    fn a_line_refused_leaves_the_field_open() {
+        let (kept, refused) = (Rc::new(RefCell::new(setup())), Rc::new(Cell::new(false)));
+        let mut app = app();
+        let cx = {
+            let (kept, refused) = (kept.clone(), refused.clone());
+            open(&mut app, move |_, _| {
+                let changing = kept.clone();
+                let mut timeline = SetupTimeline::new("setup", Some(kept.borrow().clone()))
+                    .on_change(move |lines, _, _| changing.borrow_mut().copy = lines.copy.clone());
+                if refused.get() {
+                    timeline = timeline.error("Outside the repository");
+                }
+                timeline.into_any_element()
+            })
+        };
+        cx.update(|window, _| window.activate_window());
+        press(cx, Some(FILES), "Add a file");
+        typed(cx, "../secrets.env");
+        keys("enter", cx);
+        frame(cx);
+        assert_eq!(kept.borrow().copy, strings(&[".env", "../secrets.env"]));
+        // Why, first; then the lines as they were kept.
+        refused.set(true);
+        frame(cx);
+        kept.borrow_mut().copy = strings(&[".env"]);
+        frame(cx);
+        frame(cx);
+        typed(cx, ".env.local");
+        keys("enter", cx);
+        assert_eq!(kept.borrow().copy, strings(&[".env", ".env.local"]));
     }
 }

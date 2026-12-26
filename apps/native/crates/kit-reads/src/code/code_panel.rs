@@ -470,7 +470,12 @@ impl RenderOnce for CodePanel {
             &t,
             folders,
         );
-        inside.push(el(&STYLES, "panelBody").child(shown));
+        // By a name of its own, so it is where it was scrolled to as a note over it comes.
+        inside.push(
+            el(&STYLES, "panelBody")
+                .id(child("panel-body"))
+                .child(shown),
+        );
 
         let close = on_close.clone();
         let mut panel = SidePanel::new(id.clone(), name, move |window, cx| close(window, cx))

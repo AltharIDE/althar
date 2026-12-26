@@ -112,6 +112,8 @@ pub struct Field {
     said_invalid: bool,
     on_secondary_enter: Option<Then>,
     focus_when: Option<Rc<Cell<bool>>>,
+    /// The line its consumer keeps ([`Field::on_line`]).
+    line: Option<Entity<InputState>>,
     forced: Forced,
     attrs: Vec<(SharedString, SharedString)>,
     given_on: Option<SharedString>,
@@ -157,6 +159,7 @@ impl Field {
             unchecked: false,
             said_invalid: false,
             focus_when: None,
+            line: None,
             attrs: Vec::new(),
             given_on: None,
             selects: false,
@@ -274,8 +277,8 @@ impl Field {
 
     /// The line the field `id` keeps (gpui-base's `InputState`), for a consumer that focuses it, selects what it
     /// holds, sets it or hears it go, as a `ref` lets the web's: the same one the field draws, made here first if the
-    /// field hasn't been drawn yet. Asked for by the component the field is drawn in, with no element with an id between
-    /// them: GPUI keeps a state by where it is.
+    /// field hasn't been drawn yet. GPUI keeps a state by where it is, and every element of the engine's is a place of its
+    /// own: a field drawn in one, or as one, is given it too ([`Field::on_line`]).
     pub fn state(
         id: impl Into<ElementId>,
         window: &mut Window,
@@ -286,6 +289,12 @@ impl Field {
         window.with_id(ElementId::from(std::any::type_name::<Field>()), |window| {
             window.use_keyed_state((id, "line"), cx, InputState::new)
         })
+    }
+
+    /// Draws `line`, which its consumer keeps ([`Field::state`]), wherever the field is drawn in what it draws.
+    pub fn on_line(mut self, line: &Entity<InputState>) -> Field {
+        self.line = Some(line.clone());
+        self
     }
 
     /// Whether its spelling is checked (`spellCheck`), as a browser checks it unless it is told not to.
@@ -572,8 +581,10 @@ impl RenderOnce for Field {
             }
             Kept::Lines(area)
         } else {
-            let line = window.use_keyed_state((self.id.clone(), "line"), cx, |window, cx| {
-                InputState::new(window, cx)
+            let line = self.line.clone().unwrap_or_else(|| {
+                window.use_keyed_state((self.id.clone(), "line"), cx, |window, cx| {
+                    InputState::new(window, cx)
+                })
             });
             // Given once what the field says it starts with, whoever made its line (`Field::state`), and whatever was put
             // in it before it was drawn stays.
