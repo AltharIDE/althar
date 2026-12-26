@@ -3,6 +3,7 @@
 //! ([`lead`]), what its composer says ([`composer`], [`picks`]), and
 //! what is done with words selected in it ([`quote_selected`]).
 
+pub mod awaited;
 pub mod composer;
 pub mod earlier;
 pub mod lead;
