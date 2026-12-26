@@ -169,6 +169,15 @@ fn program_beside(dir: &std::path::Path) -> PathBuf {
     dir.join(PROGRAM)
 }
 
+/// What the log says where the helper isn't there: an app built by itself has none beside it.
+fn missing(launch: &Launch) -> String {
+    format!(
+        "There is no {}, which draws every page. Built from the repository, `bun run app` in apps/native builds it beside the \
+         app, as `cargo build --release -p althar-web-helper` does",
+        launch.program.display()
+    )
+}
+
 /// How long a helper asked to end has: three seconds are its pages' cookies' to be written (its `pages::ENDS`), and one more.
 pub const GRACE: Duration = Duration::from_secs(4);
 
@@ -276,6 +285,9 @@ impl Process {
         heard: impl Fn(FromHelper) + Send + 'static,
         ended: impl FnOnce(Option<ExitStatus>) + Send + 'static,
     ) -> io::Result<Self> {
+        if !launch.program.exists() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, missing(launch)));
+        }
         #[cfg(windows)]
         let_containers_read(launch);
         let mut child = launch.command().spawn()?;
@@ -384,6 +396,23 @@ mod tests {
         assert_eq!(said.len(), 4);
         assert!(matches!(said[0], ToHelper::Mouse { page: 1, x, .. } if x == 999.0));
         assert!(matches!(said[2], ToHelper::Close { page: 1 }));
+    }
+
+    #[test]
+    fn a_helper_that_is_not_there_is_named_with_what_to_build() {
+        let launch = Launch {
+            program: PathBuf::from("/nowhere/althar-web-helper"),
+            cef: PathBuf::new(),
+            cache: PathBuf::new(),
+            headless: false,
+        };
+        let Err(said) = Process::start(&launch, |_| {}, |_| {}) else {
+            panic!("nothing starts from nowhere");
+        };
+        assert_eq!(said.kind(), io::ErrorKind::NotFound);
+        let said = said.to_string();
+        assert!(said.contains("/nowhere/althar-web-helper"), "{said}");
+        assert!(said.contains("bun run app"), "{said}");
     }
 
     #[cfg(unix)]

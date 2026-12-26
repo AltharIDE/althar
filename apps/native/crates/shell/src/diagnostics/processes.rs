@@ -55,7 +55,8 @@ impl From<ExitStatus> for Ended {
     }
 }
 
-type Hears = Box<dyn Fn(&str, Ended) + Send + Sync>;
+/// Hears which ended, how, and what the system said of one that never started.
+type Hears = Box<dyn Fn(&str, Ended, Option<&str>) + Send + Sync>;
 static HEARS: OnceLock<Hears> = OnceLock::new();
 
 /// Hears every process of Althar's end from here on; `quitting` says whether Althar is.
@@ -64,8 +65,8 @@ pub fn watch(
     reports: CrashReports,
     quitting: impl Fn() -> bool + Send + Sync + 'static,
 ) {
-    let _ = HEARS.set(Box::new(move |name, ended| {
-        said(&log, name, ended);
+    let _ = HEARS.set(Box::new(move |name, ended, why| {
+        said(&log, name, ended, why);
         if gone_badly(ended.reason) && !quitting() {
             let process = if name == RUNTIME {
                 "runtime"
@@ -77,13 +78,14 @@ pub fn watch(
     }));
 }
 
-fn said(log: &MainLog, name: &str, ended: Ended) {
-    let fields = [
+fn said(log: &MainLog, name: &str, ended: Ended, why: Option<&str>) {
+    let mut fields = vec![
         ("type", "Utility".into()),
         ("name", name.into()),
         ("reason", ended.reason.into()),
         ("exitCode", ended.code.into()),
     ];
+    fields.extend(why.map(|why| ("why", why.into())));
     let message = "A process of Althar’s stopped";
     if ended.reason == "clean-exit" {
         log.info(message, &fields);
@@ -95,20 +97,20 @@ fn said(log: &MainLog, name: &str, ended: Ended) {
 /// A process of Althar's ended, by its name.
 pub fn stopped(name: &str, ended: impl Into<Ended>) {
     if let Some(hears) = HEARS.get() {
-        hears(name, ended.into());
+        hears(name, ended.into(), None);
     }
 }
 
 /// A process of Althar's couldn't start.
 pub fn not_started(name: &str, error: &std::io::Error) {
     let code = error.raw_os_error().map_or(-1, i64::from);
-    stopped(
-        name,
-        Ended {
-            reason: "launch-failed",
-            code,
-        },
-    );
+    let ended = Ended {
+        reason: "launch-failed",
+        code,
+    };
+    if let Some(hears) = HEARS.get() {
+        hears(name, ended, Some(&error.to_string()));
+    }
 }
 
 #[cfg(test)]
@@ -135,8 +137,13 @@ mod tests {
     fn logs_a_clean_end_as_it_is_and_any_other_as_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let log = MainLog::open(dir.path());
-        said(&log, SPEECH, Ended::of(Some(0), None));
-        said(&log, RUNTIME, Ended::of(Some(7), None));
+        said(&log, SPEECH, Ended::of(Some(0), None), None);
+        said(&log, RUNTIME, Ended::of(Some(7), None), None);
+        let missing = Ended {
+            reason: "launch-failed",
+            code: -1,
+        };
+        said(&log, PAGES, missing, Some("There is no helper"));
         log.file.flush(Duration::from_secs(5));
         let text = std::fs::read_to_string(dir.path().join("main.log")).unwrap();
         let lines: Vec<&str> = text.lines().collect();
@@ -150,6 +157,10 @@ mod tests {
         assert!(
             lines[1].contains("level=ERROR")
                 && lines[1].ends_with("reason=abnormal-exit exitCode=7"),
+            "{text}"
+        );
+        assert!(
+            lines[2].ends_with("exitCode=-1 why=\"There is no helper\""),
             "{text}"
         );
     }

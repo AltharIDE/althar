@@ -33,6 +33,7 @@ import { endSession } from './session.ts'
  *   program ships; its speech process answers over the pipes the app asks it by, and each agent's adapter its first message;
  * - Althar opens on a profile of its own, with no Node on its PATH, until its first screen is drawn from its runtime,
  *   and `althar` on the command line reaches it there;
+ * - on a Mac, it downloads the engine its pages are drawn by, and the helper in its bundle draws one;
  * - a newer version on a feed on this computer is found, downloaded, checked and in place once Althar quits;
  * - uninstalled, on Windows, it leaves nothing it put there.
  *
@@ -363,6 +364,19 @@ check('Althar opens, its first screen drawn from its runtime', opened)
   })
   check('tried, it says it opens here', status === 0, `${status ?? signal} ${error?.message ?? ''} ${stderr.trim().split('\n').at(-1)}`)
   check('and is no Althar of anybody’s: it starts no profile', !existsSync(untouched))
+}
+if (mac && arch === process.arch) {
+  // The engine is downloaded by the app itself, into a profile that never had one, and the page drawn by the helper of this very
+  // bundle, under the signatures a person's copy has: 140 MB, as it is theirs the first time.
+  const { status, signal, stdout, stderr, error } = spawnSync(installed.program, ['--althar-trial-page', join(home, 'page')], {
+    encoding: 'utf8',
+    timeout: 600_000,
+  })
+  check(
+    'its own helper draws a page, on the engine it downloaded',
+    status === 0,
+    `${status ?? signal} ${error?.message ?? ''}\n${stdout}${stderr}`,
+  )
 }
 if (!windows && !mac) {
   // Unpacked, every start of it shares its files: one that only comes to the open Althar leaves them there.

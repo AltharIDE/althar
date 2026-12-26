@@ -51,12 +51,6 @@ use smallvec::SmallVec;
 use unicode_segmentation::UnicodeSegmentation;
 use std::{borrow::Cow, char, convert::TryFrom, ptr::NonNull, sync::Arc};
 
-#[cfg(target_os = "macos")]
-use {
-    gpui::{Hsla, Rgba},
-    std::sync::OnceLock,
-};
-
 use crate::open_type::apply_features_and_fallbacks;
 
 #[allow(non_upper_case_globals)]
@@ -291,44 +285,6 @@ impl PlatformTextSystem for AppleTextSystem {
     ) -> TextRenderingMode {
         TextRenderingMode::Grayscale
     }
-
-    #[cfg(target_os = "macos")]
-    fn glyph_dilation_for_color(&self, color: Hsla) -> u8 {
-        // When font smoothing is enabled, CoreGraphics thickens glyph strokes by an amount that
-        // depends on the foreground color's luminance. We replicate the logic used by CoreGraphics
-        // to select between the different levels of dilation.
-        if !font_smoothing_allowed_by_user() {
-            return 0;
-        }
-        let rgba: Rgba = color.into();
-        let luminance = 0.2126 * rgba.r + 0.7152 * rgba.g + 0.0722 * rgba.b;
-        let level = ((4.0 * luminance) + 0.5).floor() as i32;
-        level.clamp(0, 4) as u8
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn font_smoothing_allowed_by_user() -> bool {
-    static ALLOWED: OnceLock<bool> = OnceLock::new();
-    *ALLOWED.get_or_init(|| {
-        use core_foundation_sys::preferences::{
-            CFPreferencesCopyAppValue, kCFPreferencesCurrentApplication,
-        };
-
-        let key = CFString::new("AppleFontSmoothing");
-        let value_ref = unsafe {
-            CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), kCFPreferencesCurrentApplication)
-        };
-        if value_ref.is_null() {
-            return true;
-        }
-        let value = unsafe { CFType::wrap_under_create_rule(value_ref) };
-        let Some(number) = value.downcast_into::<CFNumber>() else {
-            return true;
-        };
-        // Only an explicit value of `0` means that font smoothing is disabled.
-        number.to_i64() != Some(0)
-    })
 }
 
 impl AppleTextSystemState {
@@ -851,13 +807,10 @@ impl AppleTextSystemState {
             cx.set_allows_font_subpixel_quantization(false);
             cx.set_should_subpixel_quantize_fonts(false);
 
-            if cfg!(target_os = "macos") && params.dilation > 0 {
-                let luminance = params.dilation as f64 * 0.25;
-                cx.set_should_smooth_fonts(true);
-                cx.set_gray_fill_color(luminance, 1.0);
-            } else {
-                cx.set_gray_fill_color(0.0, 1.0);
-            }
+            // A letter covers what its outline does, whatever its colour, as Chromium draws text set `antialiased`:
+            // CoreGraphics smooths unless it is told not to, which thickens black text and lighter text more.
+            cx.set_should_smooth_fonts(false);
+            cx.set_gray_fill_color(0.0, 1.0);
             self.fonts[params.font_id.0]
                 .native_font()
                 .clone_with_font_size(f32::from(params.font_size) as CGFloat)
@@ -1393,9 +1346,12 @@ mod tests {
     use super::MAX_SIZED_FONTS;
     use crate::AppleTextSystem;
     use core_foundation::base::TCFType;
+    use font_kit::{hinting::HintingOptions, outline::OutlineSink};
     use gpui::{
-        FontFallbacks, FontFeatures, FontId, FontRun, GlyphId, PlatformTextSystem, font, px,
+        FontFallbacks, FontFeatures, FontId, FontRun, GlyphId, PlatformTextSystem,
+        RenderGlyphParams, font, px,
     };
+    use pathfinder_geometry::{line_segment::LineSegment2F, vector::Vector2F};
     use std::sync::Arc;
 
     /// As Electron measured it at 1x and 2x, in the window's pixels.
@@ -1424,6 +1380,69 @@ mod tests {
                 assert_eq!(f32::from(line.width), width * 2., "{size} at {scale}");
                 let second = line.runs[0].glyphs[1].position.x;
                 assert_eq!(f32::from(second), width, "{size} at {scale}");
+            }
+        }
+    }
+
+    /// How much a letter covers is its outline's area: no smoothing thickens it, in any colour.
+    #[test]
+    fn a_letter_is_as_heavy_as_its_outline() {
+        #[derive(Default)]
+        struct Area {
+            start: Vector2F,
+            at: Vector2F,
+            twice: f32,
+        }
+        impl OutlineSink for Area {
+            fn move_to(&mut self, to: Vector2F) {
+                (self.start, self.at) = (to, to);
+            }
+            fn line_to(&mut self, to: Vector2F) {
+                self.twice += self.at.x() * to.y() - to.x() * self.at.y();
+                self.at = to;
+            }
+            fn quadratic_curve_to(&mut self, _: Vector2F, _: Vector2F) {
+                panic!("a letter of straight lines");
+            }
+            fn cubic_curve_to(&mut self, _: LineSegment2F, _: Vector2F) {
+                panic!("a letter of straight lines");
+            }
+            fn close(&mut self) {
+                self.line_to(self.start);
+            }
+        }
+
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font("Helvetica")).unwrap();
+        let glyph_id = fonts.glyph_for_char(font_id, 'H').unwrap();
+        let mut outline = Area::default();
+        let units = {
+            let state = fonts.0.read();
+            let font = &state.fonts[font_id.0];
+            font.outline(glyph_id.0, HintingOptions::None, &mut outline)
+                .unwrap();
+            font.metrics().units_per_em as f32
+        };
+        for color in [gpui::black(), gpui::rgb(0x6b6b70).into(), gpui::white()] {
+            for (size, scale) in [(13., 1.), (13., 2.), (32., 1.)] {
+                let params = RenderGlyphParams {
+                    font_id,
+                    glyph_id,
+                    font_size: px(size),
+                    subpixel_variant: Default::default(),
+                    scale_factor: scale,
+                    is_emoji: false,
+                    subpixel_rendering: false,
+                    dilation: fonts.glyph_dilation_for_color(color),
+                };
+                let bounds = fonts.glyph_raster_bounds(&params).unwrap();
+                let (_, bytes) = fonts.rasterize_glyph(&params, bounds).unwrap();
+                let covered = bytes.iter().map(|byte| *byte as f32 / 255.).sum::<f32>();
+                let area = outline.twice.abs() / 2. * (size * scale / units).powi(2);
+                assert!(
+                    (covered / area - 1.).abs() < 0.03,
+                    "{covered} for {area}, {color:?} at {size} by {scale}"
+                );
             }
         }
     }
