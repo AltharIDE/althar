@@ -71,7 +71,8 @@ const FRAME: Duration = Duration::from_millis(20);
 struct Shown {
     at: Instant,
     now: (f32, f32),
-    before: (Instant, (f32, f32)),
+    /// None where it came at that instant.
+    before: Option<(Instant, (f32, f32))>,
 }
 
 struct Going {
@@ -240,10 +241,10 @@ impl Window {
             let shown = shown.entry((mark.of, mark.how.part)).or_insert(Shown {
                 at: now,
                 now: shows,
-                before: (now, shows),
+                before: None,
             });
             if shown.at != now {
-                shown.before = (shown.at, shown.now);
+                shown.before = Some((shown.at, shown.now));
                 shown.at = now;
             }
             shown.now = shows;
@@ -260,17 +261,18 @@ impl Window {
             let replaced = here
                 .iter()
                 .any(|(other, came)| came > since && live.contains(other));
-            // One painted at this very instant never showed so: it goes from what the frame just before it showed.
-            let from = match shown.remove(&(mark.of, mark.how.part)) {
-                Some(shown)
-                    if shown.at == now
-                        && now.saturating_duration_since(shown.before.0) <= FRAME =>
-                {
-                    shown.before.1
-                }
-                _ => mark.how.shows,
+            // One painted at this very instant never showed so: it goes from what the frame just before it showed, and where
+            // it came at this instant it never showed at all.
+            let (from, seen) = match shown.remove(&(mark.of, mark.how.part)) {
+                Some(shown) if shown.at == now => match shown.before {
+                    Some((at, showed)) if now.saturating_duration_since(at) <= FRAME => {
+                        (showed, true)
+                    }
+                    before => (mark.how.shows, before.is_some()),
+                },
+                _ => (mark.how.shows, true),
             };
-            if !replaced {
+            if !replaced && seen {
                 going.push(Going {
                     from,
                     mark: mark.clone(),
@@ -420,6 +422,8 @@ mod tests {
             modals_drawn,
         });
         cx.run_until_parked();
+        // What it opened with is seen, a frame long.
+        after(Duration::from_millis(16), cx);
         (asked, cx)
     }
 
@@ -459,6 +463,21 @@ mod tests {
             });
             drawn.collect()
         })
+    }
+
+    /// One asked for and taken away before any frame of it was seen was never there, as on a page: nothing of it fades.
+    #[gpui::test]
+    fn what_was_never_shown_leaves_nothing(cx: &mut TestAppContext) {
+        let (asked, cx) = page(&[], cx);
+        ask(&asked, &[0xff0000], cx);
+        ask(&asked, &[], cx);
+        let red = |cx: &mut VisualTestContext| boxes(cx).iter().any(|(of, ..)| *of == 0xff0000);
+        assert!(!red(cx));
+        // A frame later it was.
+        ask(&asked, &[0xff0000], cx);
+        after(Duration::from_millis(16), cx);
+        ask(&asked, &[], cx);
+        assert!(red(cx));
     }
 
     #[gpui::test]

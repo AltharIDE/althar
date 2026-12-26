@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 11:22:13 +0000
-Subject: [PATCH] What goes as it is no longer painted leaves its drawing, 
+Subject: [PATCH] What goes as it is no longer painted leaves its drawing,
  fading
 
 A modal's place stops drawing it to close it, and there is nothing of an element left to draw once its place has: it
@@ -12,10 +12,10 @@ frame it fades in draws no element anew. One that comes takes the place of what 
 another that came after it goes at once.
 ---
  gpui/src/gpui.rs    |   2 +
- gpui/src/leaving.rs | 537 ++++++++++++++++++++++++++++++++++++++++++++
+ gpui/src/leaving.rs | 556 ++++++++++++++++++++++++++++++++++++++++++++
  gpui/src/scene.rs   |  79 +++++++
  gpui/src/window.rs  |  47 +++-
- 4 files changed, 654 insertions(+), 11 deletions(-)
+ 4 files changed, 673 insertions(+), 11 deletions(-)
  create mode 100644 gpui/src/leaving.rs
 
 diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
@@ -40,10 +40,10 @@ index 6268956..fd87df9 100644
  pub use panics::{Panicked, carrying_on};
 diff --git a/gpui/src/leaving.rs b/gpui/src/leaving.rs
 new file mode 100644
-index 0000000..07c509d
+index 0000000..6f399f3
 --- /dev/null
 +++ b/gpui/src/leaving.rs
-@@ -0,0 +1,537 @@
+@@ -0,0 +1,556 @@
 +//! What goes as it is no longer painted: a still copy of it, fading, then nothing, as a page's modal leaves one behind as it
 +//! is taken away.
 +//!
@@ -117,7 +117,8 @@ index 0000000..07c509d
 +struct Shown {
 +    at: Instant,
 +    now: (f32, f32),
-+    before: (Instant, (f32, f32)),
++    /// None where it came at that instant.
++    before: Option<(Instant, (f32, f32))>,
 +}
 +
 +struct Going {
@@ -286,10 +287,10 @@ index 0000000..07c509d
 +            let shown = shown.entry((mark.of, mark.how.part)).or_insert(Shown {
 +                at: now,
 +                now: shows,
-+                before: (now, shows),
++                before: None,
 +            });
 +            if shown.at != now {
-+                shown.before = (shown.at, shown.now);
++                shown.before = Some((shown.at, shown.now));
 +                shown.at = now;
 +            }
 +            shown.now = shows;
@@ -306,17 +307,18 @@ index 0000000..07c509d
 +            let replaced = here
 +                .iter()
 +                .any(|(other, came)| came > since && live.contains(other));
-+            // One painted at this very instant never showed so: it goes from what the frame just before it showed.
-+            let from = match shown.remove(&(mark.of, mark.how.part)) {
-+                Some(shown)
-+                    if shown.at == now
-+                        && now.saturating_duration_since(shown.before.0) <= FRAME =>
-+                {
-+                    shown.before.1
-+                }
-+                _ => mark.how.shows,
++            // One painted at this very instant never showed so: it goes from what the frame just before it showed, and where
++            // it came at this instant it never showed at all.
++            let (from, seen) = match shown.remove(&(mark.of, mark.how.part)) {
++                Some(shown) if shown.at == now => match shown.before {
++                    Some((at, showed)) if now.saturating_duration_since(at) <= FRAME => {
++                        (showed, true)
++                    }
++                    before => (mark.how.shows, before.is_some()),
++                },
++                _ => (mark.how.shows, true),
 +            };
-+            if !replaced {
++            if !replaced && seen {
 +                going.push(Going {
 +                    from,
 +                    mark: mark.clone(),
@@ -466,6 +468,8 @@ index 0000000..07c509d
 +            modals_drawn,
 +        });
 +        cx.run_until_parked();
++        // What it opened with is seen, a frame long.
++        after(Duration::from_millis(16), cx);
 +        (asked, cx)
 +    }
 +
@@ -505,6 +509,21 @@ index 0000000..07c509d
 +            });
 +            drawn.collect()
 +        })
++    }
++
++    /// One asked for and taken away before any frame of it was seen was never there, as on a page: nothing of it fades.
++    #[gpui::test]
++    fn what_was_never_shown_leaves_nothing(cx: &mut TestAppContext) {
++        let (asked, cx) = page(&[], cx);
++        ask(&asked, &[0xff0000], cx);
++        ask(&asked, &[], cx);
++        let red = |cx: &mut VisualTestContext| boxes(cx).iter().any(|(of, ..)| *of == 0xff0000);
++        assert!(!red(cx));
++        // A frame later it was.
++        ask(&asked, &[0xff0000], cx);
++        after(Duration::from_millis(16), cx);
++        ask(&asked, &[], cx);
++        assert!(red(cx));
 +    }
 +
 +    #[gpui::test]
@@ -714,7 +733,7 @@ index d4e0fb1..4fea7fe 100644
      EndLoop {
          moves: bool,
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index c3518d5..48a93e5 100644
+index 8771780..5c20c88 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1806,6 +1806,7 @@ pub struct Window {
@@ -725,7 +744,7 @@ index c3518d5..48a93e5 100644
      focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
      pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
      focus_lost_path: SmallVec<[FocusId; 8]>,
-@@ -3301,6 +3302,7 @@ impl Window {
+@@ -3299,6 +3300,7 @@ impl Window {
              tooltip_bounds: None,
              dirty_views: FxHashSet::default(),
              keeping: Default::default(),
@@ -733,7 +752,7 @@ index c3518d5..48a93e5 100644
              focus_listeners: SingleSubscriberSet::new(),
              focus_lost_listeners: SingleSubscriberSet::new(),
              focus_lost_path: SmallVec::new(),
-@@ -5350,9 +5352,11 @@ impl Window {
+@@ -5354,9 +5356,11 @@ impl Window {
                  });
                  self.sprite_atlas.take_glyphs_invalidated();
                  self.glyph_cache.clear();
@@ -745,7 +764,7 @@ index c3518d5..48a93e5 100644
              }
              self.next_frame.scene.put_together_once =
                  self.rendered_frame.scene.was_put_together_again();
-@@ -5694,15 +5698,17 @@ impl Window {
+@@ -5698,15 +5702,17 @@ impl Window {
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector(inspector_element, cx);
  
@@ -771,7 +790,7 @@ index c3518d5..48a93e5 100644
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector_hitbox(cx);
-@@ -5901,26 +5907,42 @@ impl Window {
+@@ -5905,26 +5911,42 @@ impl Window {
          }
      }
  
@@ -817,7 +836,7 @@ index c3518d5..48a93e5 100644
              let paint_start = self.paint_index();
              let content_mask = deferred_draw.content_mask;
              if let Some(element) = deferred_draw.element.as_mut() {
-@@ -5945,6 +5967,9 @@ impl Window {
+@@ -5949,6 +5971,9 @@ impl Window {
          }
          self.next_frame.deferred_draws = deferred_draws;
          self.element_id_stack.clear();
