@@ -28,7 +28,7 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::awaited::{Awaited, Awaiting};
+use super::awaited::{Awaited, Awaiting, caught_up};
 use super::on_its_way::{OnItsWay, message_on_its_way};
 use crate::model::{Scope, State, Task};
 use crate::shared::composer::attachments::{Outgoing, sent_with};
@@ -46,6 +46,10 @@ pub trait Head: 'static {
     fn session(&self) -> Option<&SessionSummary>;
     /// The runtime's placement for a new message.
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting>;
+    /// Where it was read, in the workspace's order: its thread's items show with it once the store stands there too.
+    fn cursor(&self) -> i64 {
+        0
+    }
     /// The task it is of, whose own card moves its head too, as a task it waits for does.
     fn task_id(&self) -> Option<&str> {
         None
@@ -98,6 +102,9 @@ impl Head for ThreadSnapshot {
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
         self.accepting.as_ref()
     }
+    fn cursor(&self) -> i64 {
+        self.cursor
+    }
     fn task_id(&self) -> Option<&str> {
         Some(&self.task.id)
     }
@@ -136,6 +143,9 @@ impl Head for CoordinatorSnapshot {
     }
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
         self.accepting.as_ref()
+    }
+    fn cursor(&self) -> i64 {
+        self.cursor
     }
     /// What is connected moves every coordinator's, too.
     fn stands_at(&self, place: &Place) -> bool {
@@ -208,11 +218,44 @@ struct Inner<S: Head> {
     shown: Cell<bool>,
     /// The reads of its head its items wait for.
     awaited: Awaited,
+    showing: RefCell<Showing<S>>,
     /// The changes heard are gathered a moment before its head is read for them.
     gathering: RefCell<Option<Task>>,
     /// Its listener on the feed, and on what happens now.
     hearing: Cell<Option<u64>>,
     _now: RefCell<Option<Hearing>>,
+}
+
+/// Which of its heads shows: one read again waits for the store to have its items as of when it was read.
+struct Showing<S> {
+    head: Option<Rc<S>>,
+    /// The one that waits.
+    waits: Option<Rc<S>>,
+    /// How far the store is known to stand, or was waited for long enough.
+    stands: i64,
+    /// The wait under way is for one read here.
+    until: i64,
+}
+
+impl<S: Head> Showing<S> {
+    /// The head to show, `newest` the last read or pressed. What the person presses on the one that waits shows at once.
+    fn of(&mut self, newest: Rc<S>) -> Rc<S> {
+        let pressed = (self.waits.as_ref())
+            .is_some_and(|waits| !Rc::ptr_eq(waits, &newest) && waits.cursor() == newest.cursor());
+        let was = self.head.as_ref().filter(|was| {
+            !pressed
+                && was.thread_id() == newest.thread_id()
+                && newest.cursor() > was.cursor().max(self.stands)
+        });
+        if let Some(was) = was {
+            let was = was.clone();
+            self.waits = Some(newest);
+            return was;
+        }
+        self.waits = None;
+        self.head = Some(newest.clone());
+        newest
+    }
 }
 
 impl<S: Head> Drop for Inner<S> {
@@ -256,6 +299,12 @@ impl<S: Head> Conversation<S> {
                 talking: State::new(Talking::default(), scope),
                 shown: Cell::new(shown),
                 awaited: Awaited::new(scope),
+                showing: RefCell::new(Showing {
+                    head: None,
+                    waits: None,
+                    stands: 0,
+                    until: 0,
+                }),
                 gathering: RefCell::new(None),
                 hearing: Cell::new(None),
                 _now: RefCell::new(None),
@@ -305,12 +354,17 @@ impl<S: Head> Conversation<S> {
             let Some(conversation) = heard_by(&weak) else {
                 return;
             };
-            if let Some(next) = conversation.head().and_then(|head| head.heard(event)) {
-                let inner = &conversation.inner;
+            let inner = &conversation.inner;
+            if let Some(next) = inner.head.data().and_then(|head| head.heard(event)) {
                 inner
                     .workspace
                     .reads()
                     .set::<S>(&inner.of.head.key, move |_| Some(next));
+                // Not a press: one that waits waits on, with it.
+                let mut showing = inner.showing.borrow_mut();
+                if showing.waits.is_some() {
+                    showing.waits = inner.head.data();
+                }
             }
         });
         *self.inner._now.borrow_mut() = Some(now);
@@ -345,9 +399,42 @@ impl<S: Head> Conversation<S> {
         self.inner.head.set_shown(shown);
     }
 
-    /// The head as read, none before it is.
+    /// The head as read, none before it is: read again, the one before it until the store has its items as of then too, so
+    /// a turn never runs while what it took still waits in the queue.
     pub fn head(&self) -> Option<Rc<S>> {
-        self.inner.head.data()
+        let newest = self.inner.head.data()?;
+        let mut showing = self.inner.showing.borrow_mut();
+        let head = showing.of(newest);
+        let wait = (showing.waits.as_ref()).map(|waits| waits.cursor());
+        if let Some(cursor) = wait.filter(|cursor| *cursor > showing.until) {
+            showing.until = cursor;
+            drop(showing);
+            let standing = self.stands_at(head.thread_id(), cursor);
+            self.inner.talking.scope().detach(standing);
+        }
+        Some(head)
+    }
+
+    /// Done once the store has the thread's items as of `cursor`, or was waited for long enough: a head read there shows.
+    fn stands_at(&self, thread_id: &str, cursor: i64) -> BoxedLocal<()> {
+        let scope = self.inner.talking.scope().clone();
+        let weak = Rc::downgrade(&self.inner);
+        let workspace = self.inner.workspace.clone();
+        let thread_id = thread_id.to_owned();
+        async move {
+            caught_up(workspace, scope.clone(), thread_id, cursor).await;
+            let Some(inner) = weak.upgrade() else { return };
+            let mut showing = inner.showing.borrow_mut();
+            if cursor > showing.stands {
+                showing.stands = cursor;
+                let waited = showing.waits.is_some();
+                drop(showing);
+                if waited {
+                    scope.changed();
+                }
+            }
+        }
+        .boxed_local()
     }
 
     /// The thread's id, once known.
@@ -430,9 +517,14 @@ impl<S: Head> Conversation<S> {
     fn read_awaited(&self, awaiting: Awaiting) -> BoxedLocal<()> {
         let reads = self.inner.workspace.reads().clone();
         let read = self.inner.of.head.clone();
+        let conversation = self.clone();
         async move {
             // A read under way may have begun before what moved it.
-            let _ = reads.fetch_since(&read, Lane::Immediate).await;
+            if let Ok(head) = reads.fetch_since(&read, Lane::Immediate).await {
+                conversation
+                    .stands_at(head.thread_id(), head.cursor())
+                    .await;
+            }
             drop(awaiting);
         }
         .boxed_local()

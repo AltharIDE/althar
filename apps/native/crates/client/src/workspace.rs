@@ -44,6 +44,10 @@ pub trait Synced {
     /// Hears each snapshot as the store moves.
     fn subscribe(&self, listener: Listener) -> ListenerId;
     fn unsubscribe(&self, id: ListenerId);
+    /// Hears each batch of the feed the store took in, though nothing shown moved: what waits for it to stand as far on as
+    /// a read beside it.
+    fn on_heard(&self, listener: Box<dyn FnMut() + Send>) -> ListenerId;
+    fn stop_hearing(&self, id: ListenerId);
     /// Whether reads are gathered or under way: what the window waits out before it is still.
     fn busy(&self) -> Busy;
 }
@@ -90,6 +94,14 @@ impl<W: StoreWorkspace> Synced for Driver<W> {
 
     fn unsubscribe(&self, id: ListenerId) {
         Driver::unsubscribe(self, id);
+    }
+
+    fn on_heard(&self, listener: Box<dyn FnMut() + Send>) -> ListenerId {
+        Driver::on_heard(self, listener)
+    }
+
+    fn stop_hearing(&self, id: ListenerId) {
+        Driver::stop_hearing(self, id);
     }
 
     fn busy(&self) -> Busy {
