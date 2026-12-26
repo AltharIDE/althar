@@ -2,7 +2,7 @@
 //! is as the engine comes. Pure numbers, in the units the drawing is designed in ([`WIDE`] by [`HIGH`]), so what draws it
 //! only draws what they say.
 
-use std::sync::LazyLock;
+use std::{sync::LazyLock, time::Duration};
 
 use althar_kit::foundations::halftone_mark::{BORE, POINT_RADIUS, halftone, jitter_of};
 
@@ -257,6 +257,19 @@ impl Dot {
     }
 }
 
+/// How often the page is drawn again while it goes `speed` of its way a second: as often as a dot on its way has moved a point
+/// or two, or a shape come up by a shade, and no more than each `least`; where the processor draws, a third as finely.
+pub fn every(speed: f32, least: Duration) -> Duration {
+    // A dot goes some 100 points in `WAY` of the download.
+    let seen = if least > Duration::from_millis(50) {
+        0.0045
+    } else {
+        0.0015
+    };
+    let every = Duration::from_secs_f32((seen / speed.max(1e-6)).min(0.6));
+    every.max(least)
+}
+
 /// How whole what stands at `y` is once `share` of the engine is unpacked: from the page's head down, dots run together
 /// into the words and the buttons they print.
 pub fn whole(share: f32, y: f32) -> f32 {
@@ -318,6 +331,17 @@ mod tests {
             assert!(dot.x - dot.r > 0. && dot.x + dot.r < WIDE);
             assert!(dot.y - dot.r > 0. && dot.y + dot.r < HIGH);
         }
+    }
+
+    #[test]
+    fn it_is_drawn_as_often_as_it_is_seen_to_move() {
+        let (card, none) = (Duration::from_millis(28), Duration::from_millis(110));
+        let ms = |seconds: f32, least| (every(1. / seconds, least).as_secs_f32() * 1e3).round();
+        // A download of a second, of a minute and of ten.
+        assert_eq!(ms(1., card), 28.);
+        assert_eq!(ms(60., card), 90.);
+        assert_eq!(ms(60., none), 270.);
+        assert_eq!(ms(600., none), 600.);
     }
 
     #[test]
