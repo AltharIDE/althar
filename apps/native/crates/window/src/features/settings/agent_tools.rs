@@ -148,10 +148,13 @@ impl AgentToolsModel {
     fn after(&self, sent: BoxedLocal<Result<(), Failed>>) {
         self.error.update_if(|error| error.take().is_some());
         let (workspace, error) = (self.workspace.clone(), self.error.clone());
+        // A change of the same row counts from what this one shows, which no read begun before it takes back.
+        let hold = workspace.reads().hold(&keys::agent_tools().key);
         self.error.scope().detach(async move {
             if let Err(failed) = sent.await {
                 error.set(Some(failed.words()));
             }
+            drop(hold);
             read_again(&workspace);
         });
     }

@@ -6,7 +6,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use althar_client::reads::{Feed, Read, ReadKey, Reads};
+use althar_client::reads::{Again, Feed, Read, ReadKey, Reads};
 use althar_client::reads::{GATHER, Heard, SAID_KEPT, Touching};
 use althar_client::testing::FakeCalls;
 use althar_contract::{
@@ -751,6 +751,56 @@ fn lets_a_read_under_way_land_while_what_it_shows_keeps_changing_then_reads_it_o
     bed.fake.let_go("GetCloudPlaces");
     bed.settle();
     assert_eq!(bed.made(), 3);
+}
+
+/// Pressed again as a read begun before was landing, what it brought went back over the press.
+#[test]
+fn holds_a_read_back_while_a_press_that_changes_it_is_on_its_way_then_reads_it_once() {
+    let bed = bed();
+    let kept = Rc::new(Cell::new(1));
+    let (begun, ends) = async_channel::unbounded::<()>();
+    let count = Rc::new(Cell::new(0));
+    let read = Read::new(key("settings", &[]), {
+        let (kept, count) = (kept.clone(), count.clone());
+        move |_, _| {
+            count.set(count.get() + 1);
+            // What the workspace says is what it kept as it was asked.
+            let (says, ends) = (kept.get(), ends.clone());
+            async move {
+                ends.recv().await.ok();
+                Ok(says)
+            }
+            .boxed_local()
+        }
+    });
+    let shown = bed.show(&read);
+    begun.try_send(()).unwrap();
+    bed.rt.run();
+    let says = || bed.reads.get::<i32>(&read.key).map(|says| *says);
+    assert_eq!((shown, says(), count.get()), (0, Some(1), 1));
+
+    // A change is heard and read; before it lands, the person presses.
+    bed.reads
+        .invalidate(&read.key, Again::Shown, Lane::Immediate);
+    bed.rt.run();
+    let (first, second) = (bed.reads.hold(&read.key), bed.reads.hold(&read.key));
+    bed.reads.set::<i32>(&read.key, |_| Some(3));
+    begun.try_send(()).unwrap();
+    bed.rt.run();
+    assert_eq!((says(), count.get()), (Some(3), 2));
+
+    // Heard of again, it waits for both presses, then is read once, with what they changed.
+    bed.reads
+        .invalidate(&read.key, Again::Shown, Lane::Immediate);
+    drop(first);
+    bed.rt.run();
+    assert_eq!((says(), count.get()), (Some(3), 2));
+    kept.set(3);
+    drop(second);
+    begun.try_send(()).unwrap();
+    bed.rt.run();
+    assert_eq!((says(), count.get()), (Some(3), 3));
+    assert!(!bed.stale(&read.key));
 }
 
 #[test]
