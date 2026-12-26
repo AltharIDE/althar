@@ -970,6 +970,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     spreads a word's letters into one another, and the kit makes one of the shape (`foundations/blurred.rs`, Home's ideas as
     they change). It is made where it is asked for, and costs nothing elsewhere. `Window::paint_faded` paints as faint as is
     said, as an element's own opacity does.
+229. **A Mac's letters are as heavy as their outlines** (`gpui_platform_apple`). CoreGraphics smooths letters unless it is told
+    not to, and GPUI had it thicken them by their colour, so ours stood 14% heavier than Electron's in black and up to a
+    quarter in grey. Chromium draws text set `antialiased`, as all of Althar's is, with neither, and so do we now, whatever
+    `AppleFontSmoothing` says. A letter is rasterized once for all its colours.
 
 ### What the patches don't do yet
 
