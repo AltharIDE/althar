@@ -121,7 +121,8 @@ try {
     check('and nothing of it is left', [...registry(RUN), ...registry(APPROVED)].length === 0, registry(RUN).join('; '))
     const own = await althar()
     const told = turnedOnBy(own)
-    rmSync(own, { force: true })
+    // Windows holds a program that has just ended a moment more; only what is recursive is tried again.
+    rmSync(own, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
     const run = registry(RUN)
     check('Electron turns on the same one', told === '' && run.length === 1 && native('says') === 'on', `${told}${run.join('; ')}`)
     check('which this turns off', native('off') === 'off' && registry(RUN).length === 0, registry(RUN).join('; '))

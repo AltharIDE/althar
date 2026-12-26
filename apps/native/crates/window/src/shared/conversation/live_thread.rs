@@ -157,6 +157,8 @@ pub struct LiveThread {
     thread_id: String,
     scope: Scope,
     items: RefCell<Items>,
+    /// The presses under way as its items were last read.
+    pressed: RefCell<Arc<Vec<String>>>,
     heard: Rc<Heard>,
     /// Listened to while it shows alone.
     live: RefCell<Option<Hearing>>,
@@ -207,6 +209,7 @@ impl LiveThread {
             thread_id: thread_id.to_owned(),
             scope: scope.clone(),
             items: RefCell::default(),
+            pressed: RefCell::default(),
             heard,
             live: RefCell::new(None),
             rewatched,
@@ -269,6 +272,33 @@ impl LiveThread {
         *self.live.borrow_mut() = Some(listening);
         let reads = self.heard.outputs.borrow_mut().rewatched();
         self.read_outputs(reads);
+    }
+
+    /// Reads the thread's items with its head, so the two show as of one moment: what came since the head was asked for
+    /// again waits for it. What the person presses never does: a press made since shows at once, with what came.
+    pub fn read_with<S: Head>(
+        &self,
+        conversation: &Conversation<S>,
+        thread: &Arc<Thread>,
+        running: bool,
+        version: Option<i64>,
+    ) -> bool {
+        let presses = self.workspace.synced().snapshot().presses.clone();
+        let was = self.items.borrow().of.clone();
+        let held = was.filter(|was| {
+            !was.items.is_empty()
+                && !Arc::ptr_eq(was, thread)
+                && !presses
+                    .iter()
+                    .any(|press| !self.pressed.borrow().contains(press))
+                && conversation.awaited().keeps_back()
+        });
+        if let Some(held) = held {
+            return self.read(&held, running, version);
+        }
+        conversation.awaited().shown();
+        *self.pressed.borrow_mut() = presses;
+        self.read(thread, running, version)
     }
 
     /// Reads the thread's items as the store has them now: whether they moved. What streams is caught up with them, and a

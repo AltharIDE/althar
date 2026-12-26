@@ -30,6 +30,7 @@ use althar_shell::runtime::{Runtime, ToRuntime};
 use althar_shell::services::{Services, packaged};
 use althar_shell::system::clipboard::token_in;
 use althar_shell::system::icons;
+use althar_shell::system::keyring_asks;
 use althar_shell::system::open::{open_external, open_folder};
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_shell::windows::contrast::ContrastTheme;
@@ -431,6 +432,11 @@ fn picture_of(image: image::RgbaImage) -> Option<Picture> {
 impl Host for AppHost {
     fn draws(&self, cx: &mut App) {
         cx.set_http_client(self.reaches.pictures.clone());
+    }
+
+    fn opened(&self) {
+        // The keyring's own question, which would have stood over the window as it opened.
+        keyring_asks::opened();
     }
 
     fn welcome_usage(&self, milestone: WelcomeMilestone) {
