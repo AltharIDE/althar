@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { connectGitHub, openFirstProject, say, showPanes } from './driver/flows'
 
 /*
  * A merged task with a commit after its pull request, as DEV-58 was (ADR-034):
@@ -28,11 +29,12 @@ test('a merged task with a commit after its pull request needs the person, and a
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const page = app.window
   const branch = 'althar/cap-parallel-agents-per-machine'
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
@@ -60,7 +62,8 @@ test('a merged task with a commit after its pull request needs the person, and a
         .split('\n\n')
         .find((entry) => entry.includes(`branch refs/heads/${branch}`))
         ?.match(/^worktree (.+)$/m)?.[1] ?? ''
-    expect(worktree).toContain(home)
+    // Git says a folder with `/`, on Windows too.
+    expect(normalize(worktree)).toContain(home)
     git(worktree, 'merge', '-q', '--no-edit', 'main')
     appendFileSync(join(worktree, 'slider.txt'), 'The notched slider.\n')
     git(worktree, 'add', '-A')
@@ -71,7 +74,7 @@ test('a merged task with a commit after its pull request needs the person, and a
     const card = work.getByRole('button', { name: 'Cap parallel agents per machine' })
     await expect(work.getByText('Ready for a new pull request')).toBeVisible()
     await page.mouse.move(1400, 300)
-    await page.screenshot({ path: 'test-results/abandon-merged-board.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/abandon-merged-board.png', animations: 'disabled' })
 
     // Its outputs count that commit alone, not what bringing main in brought.
     await card.click()
@@ -80,18 +83,18 @@ test('a merged task with a commit after its pull request needs the person, and a
       .getByRole('radio', { name: /Outputs/ })
       .click()
     await expect(page.getByText(/after PR #1 isn’t in a pull request yet|after PR #1 aren’t in a pull request yet/)).toBeVisible()
-    await page.screenshot({ path: 'test-results/abandon-merged-outputs.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/abandon-merged-outputs.png', animations: 'disabled' })
 
     // Its menu offers Abandon, which says the task stays merged; asked first, it says what is left out.
     await page.getByRole('button', { name: 'More for this task' }).click()
     const menu = page.getByRole('menu')
     await expect(menu.getByRole('menuitem', { name: /Abandon/ })).toContainText('Its pull request stays merged.')
-    await menu.screenshot({ path: 'test-results/abandon-merged-menu.png', animations: 'disabled', scale: 'css' })
+    await menu.screenshot({ path: 'test-results/abandon-merged-menu.png', animations: 'disabled' })
     await menu.getByRole('menuitem', { name: /Abandon/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Abandon this task?' })
     await expect(dialog).toContainText('PR #1 stays merged.')
     await expect(dialog).toContainText('The commit after it goes in no pull request.')
-    await dialog.screenshot({ path: 'test-results/abandon-merged-dialog.png', animations: 'disabled', scale: 'css' })
+    await dialog.screenshot({ path: 'test-results/abandon-merged-dialog.png', animations: 'disabled' })
     await dialog.getByRole('button', { name: 'Abandon task' }).click()
 
     // Abandoned, it is settled again and merged still, the commit on its branch, and the thread says so.
@@ -101,14 +104,14 @@ test('a merged task with a commit after its pull request needs the person, and a
       .getByRole('radio', { name: /Conversation/ })
       .click()
     await expect(page.getByText('Abandoned 1 commit.')).toBeVisible()
-    await page.screenshot({ path: 'test-results/abandon-merged-left.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/abandon-merged-left.png', animations: 'disabled' })
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(work.getByText('Ready for a new pull request')).toHaveCount(0)
     await expect(work.getByText('PR #1 merged')).toBeVisible()
     await page.mouse.move(1400, 300)
-    await page.screenshot({ path: 'test-results/abandon-merged-settled-board.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/abandon-merged-settled-board.png', animations: 'disabled' })
     expect(git(worktree, 'log', '-1', '--format=%s')).toBe('Agents at once as the agreed notched slider')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

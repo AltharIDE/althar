@@ -66,13 +66,20 @@ export const WhatItHas: Story = {
   },
 }
 
+/** The same page, while the workspace is still asked what it has. */
+export const WhatItHasAsking: Story = { ...WhatItHas, args: { needs: null } }
+
+/** Where an agent can't be signed in from here, the command that does it there stands on its row, to copy. */
+export const WhatItHasByCommand: Story = { ...WhatItHas, args: { onSignIn: undefined } }
+
 /** The card opened into the window: the arrival, with the ways in; focus is on its title. */
 export const Opened: Story = {
   play: async ({ canvasElement, args }) => {
     const page = within(canvasElement)
     await userEvent.click(await page.findByRole('button', { name: 'Skip the tour' }))
     const title = await page.findByRole('heading', { name: 'Welcome to runner-1' })
-    await waitFor(() => expect(title).toHaveFocus())
+    // Once the card has opened, close to a second on: past what a wait is given by itself.
+    await waitFor(() => expect(title).toHaveFocus(), { timeout: 3000 })
     await expect(args.onToured).toHaveBeenCalledOnce()
     await userEvent.click(page.getByRole('button', { name: /Clone a repository/ }))
     await expect(args.onDoor).toHaveBeenCalledWith('clone', expect.anything())

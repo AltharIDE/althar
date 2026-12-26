@@ -1,0 +1,110 @@
+navigation "projects"
+list
+listitem
+button "home"
+button "close home"
+listitem
+button "settings"
+button "close settings"
+listitem
+button "althar"
+button "close althar"
+list
+listitem
+button "kestrel"
+button "close kestrel"
+button "new project"
+button "computers" expanded=false opens=menu
+button "cpu 0%, mem 0%" expanded=false opens=dialog
+button "althar settings" expanded=false opens=dialog
+button "minimize the window"
+button "maximize the window"
+button "close the window"
+switch "keep awake" on=true
+button "keep awake while work runs"
+switch "notifications" on=true
+button "notifications when you’re away"
+switch "sound" on=false
+button "sound silent"
+switch "cpu and memory" on=true
+button "cpu and memory in the bar"
+navigation "settings"
+list
+listitem
+button "agents"
+listitem
+button "mcp servers"
+listitem
+button "skills"
+listitem
+button "instructions"
+listitem
+button "code hosts and trackers"
+list
+listitem
+button "tasks" focused
+listitem
+button "pull requests"
+listitem
+button "computers"
+listitem
+button "work on this computer"
+listitem
+button "notifications"
+listitem
+button "appearance"
+listitem
+button "editor and browser"
+list
+listitem
+button "about althar"
+region "tasks"
+heading "tasks" level=1
+region "every task"
+heading "every task" level=2
+text "start a plan after you can start or hold it before then"
+combobox "start a plan after" value="0 seconds" expanded=false opens=listbox
+text "when a check finds more the lead s second fix is not read again a finding left open stops the task"
+combobox "when a check finds more" value="Carry on when every finding is settled" expanded=false opens=listbox
+region "conversations"
+heading "conversations" level=2
+text "when i send while an agent is working enter does this one the other is a click or ctrl enter away"
+radiogroup "when i send while an agent is working"
+radio "queue it" on=true
+radio "steer the agent" on=false
+region "new projects start with"
+heading "new projects start with" level=2
+button "about new projects start with"
+text "when a task is done checks run on it you mark it ready"
+combobox "when a task is done" value="Open a draft pull request" expanded=false opens=listbox
+text "push the lead s commits automatically if someone else pushed there it waits for you"
+switch "push the lead’s commits automatically" on=true
+text "post screenshots to pull requests automatically"
+switch "post screenshots to pull requests automatically" on=false
+text "resolve merge conflicts automatically"
+switch "resolve merge conflicts automatically" on=true
+text "move issues along with their tasks to in progress in review then done"
+switch "move issues along with their tasks" on=true
+text "when a review is set after merge minor findings and nits stay in the task s thread"
+combobox "when a review is set after merge" value="Bring back major findings" expanded=false opens=listbox
+text "when an account runs out with none left the work waits for the reset"
+combobox "when an account runs out" value="Move to the strongest model with usage left" expanded=false opens=listbox
+text "account strategy start with the most usage left switch accounts when usage runs low"
+combobox "account strategy" value="Least depleted first" expanded=false opens=listbox
+region "presets"
+heading "presets" level=2
+text "chat a copy no review ends here the coordinator picks its lead built in"
+button "tune"
+text "change"
+button "more about change"
+text "built in"
+button "tune"
+text "small change"
+button "more about small change"
+text "built in"
+button "tune"
+text "review a pr a copy no review ends here the coordinator picks its lead built in"
+button "tune"
+text "prototype a worktree no review ends here the coordinator picks its lead built in"
+button "tune"
+text "save one from any task s menu or keep the one the coordinator offers"

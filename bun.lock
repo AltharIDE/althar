@@ -122,6 +122,28 @@
         "vitest": "5.1.0",
       },
     },
+    "apps/native": {
+      "name": "@althar/native",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@althar/client-store": "workspace:*",
+        "@althar/contracts": "workspace:*",
+        "@althar/documents": "workspace:*",
+        "@althar/ui": "workspace:*",
+        "@althar/words": "workspace:*",
+        "@fontsource-variable/inter": "^5.3.0",
+        "@fontsource-variable/jetbrains-mono": "^5.3.0",
+        "@types/bun": "^1.4.4",
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "effect": "4.1.7",
+        "playwright": "1.65.1",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "typescript": "^7.0.2",
+        "vite-plus": "1.6.0",
+      },
+    },
     "apps/report": {
       "name": "@althar/report",
       "version": "0.0.0",
@@ -520,6 +542,7 @@
   "patchedDependencies": {
     "@agentclientprotocol/codex-acp@2.18.0": "patches/@agentclientprotocol%2Fcodex-acp@2.18.0.patch",
     "@agentclientprotocol/claude-agent-acp@0.119.2": "patches/@agentclientprotocol%2Fclaude-agent-acp@0.119.2.patch",
+    "app-builder-lib@26.18.0": "patches/app-builder-lib@26.18.0.patch",
   },
   "overrides": {
     "@posthog/core": "1.67.3",
@@ -556,6 +579,8 @@
     "@althar/domain": ["@althar/domain@workspace:packages/domain"],
 
     "@althar/host": ["@althar/host@workspace:apps/host"],
+
+    "@althar/native": ["@althar/native@workspace:apps/native"],
 
     "@althar/persistence-sqlite": ["@althar/persistence-sqlite@workspace:packages/persistence-sqlite"],
 

@@ -468,7 +468,10 @@ export const useTask = (threadId: string): TaskModel => {
     noted: (failure) => {
       if (refusedAs(failure, 'ConnectorFailed', 'unauthorized')) setHostSaid(messageOf(failure))
       if (refusedAs(failure, 'NotInWorkspace')) setNotInWorkspaceSaid(messageOf(failure))
-      if (failure instanceof ApiError && (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed')))
+      if (
+        failure instanceof ApiError &&
+        (refusedAs(failure, 'PushRefused') || refusedAs(failure, 'GitFailed') || refusedAs(failure, 'GitMissing'))
+      )
         setGitSaid({ message: messageOf(failure), why: refusalOf(failure)?.why ?? null, detail: failure.detail ?? null })
     },
   })

@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { chooseFolder, launch, openFirstProject, say, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, say, showPanes } from './driver/flows'
 
 /*
  * Where new tasks' folders go (DEV-145), in a real window with the fake
@@ -26,11 +27,10 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
   const drive = join(home, 'drive')
   mkdirSync(drive)
   // Nothing set outside Althar: the person's choice decides.
-  const { electronApp, page } = await launch(home, { ALTHAR_WORKTREES: '' })
+  const app = await launch(home, { ALTHAR_WORKTREES: '' })
+  const page = app.window
   const row = () => page.getByRole('main')
   const place = () => row().getByRole('button', { name: /^Task folders/ })
-  /** The row itself, for its picture: the nearest of the list's rows around the control. */
-  const whole = () => place().locator('xpath=ancestor::div[contains(@class, "row")][1]')
   const thisComputer = async () => {
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page
@@ -39,26 +39,29 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
       .click()
   }
   try {
-    await (await electronApp.browserWindow(page)).evaluate((window) => window.setSize(1280, 860))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1280, 860)
+    await openFirstProject(app, repo)
     await showPanes(page, { conversation: true, board: true })
 
     await thisComputer()
-    await expect(place()).toHaveText('HomeAlthar')
+    await expect(place()).toHaveText(/^Home\s*Althar$/)
     await expect(
       row()
         .getByText(/(GB|TB) (free|left)$/)
         .first(),
     ).toBeVisible()
 
-    await chooseFolder(electronApp, drive)
+    await app.chooseFolder(drive)
     await place().click()
     await page.getByRole('menuitem', { name: 'Choose another folder…' }).click()
-    await expect(place()).toHaveText('driveAlthar')
-    await expect(place()).toHaveAttribute('title', join(drive, 'Althar').replace(home, '~'))
-    await whole().screenshot({ path: 'test-results/task-folders-chosen.png', scale: 'css' })
+    await expect(place()).toHaveText(/^drive\s*Althar$/)
+    await row().screenshot({ path: 'test-results/task-folders-chosen.png' })
     await place().click()
-    await page.getByRole('menu').screenshot({ path: 'test-results/task-folders-menu.png', scale: 'css' })
+    // Where it is, whole: from home by ~, but on Windows, which has no such word for it.
+    const said = (path: string) => (process.platform === 'win32' ? path : path.replace(home, '~'))
+    const chosen = said(join(drive, 'Althar'))
+    await expect(page.getByRole('menuitemradio', { checked: true })).toContainText(chosen)
+    await page.getByRole('menu').screenshot({ path: 'test-results/task-folders-menu.png' })
     await page.keyboard.press('Escape')
 
     // A task started now has its folder in the chosen place, from the runtime that was already running.
@@ -83,11 +86,14 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
     // Back to the default from the menu, at once.
     await thisComputer()
     await place().click()
-    await page.getByRole('menuitemradio', { name: /^~\/Althar/ }).click()
-    await expect(place()).toHaveText('HomeAlthar')
-    await expect(row().getByText('1 earlier folder still in ~/drive/Althar')).toBeVisible()
-    await whole().screenshot({ path: 'test-results/task-folders-back.png', scale: 'css' })
+    await page
+      .getByRole('menuitemradio')
+      .filter({ hasText: said(join(home, 'Althar')) })
+      .click()
+    await expect(place()).toHaveText(/^Home\s*Althar$/)
+    await expect(row().getByText(`1 earlier folder still in ${chosen}`)).toBeVisible()
+    await row().screenshot({ path: 'test-results/task-folders-back.png' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

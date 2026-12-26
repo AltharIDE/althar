@@ -1,0 +1,330 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 22:52:35 +0000
+Subject: [PATCH] A box scrolls to the end of what it holds, and no scrollbar
+ says otherwise
+
+---
+ gpui/src/elements/div.rs        | 55 +++++++++++++++++++++++++-
+ gpui/src/elements/scrollbars.rs | 68 ++++++++++++++++++++++++++++++++-
+ gpui/src/taffy.rs               | 10 +++++
+ gpui/src/window.rs              |  8 ++++
+ taffy/src/tree/taffy_tree.rs    | 67 +++++++++++++++++++++-----------
+ 5 files changed, 183 insertions(+), 25 deletions(-)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index c41f928..2e42eb3 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -2137,6 +2137,10 @@ impl Element for Div {
+             (child_max - child_min).into()
+         };
+ 
++        // What it lays out itself scrolls as CSS says; only what is laid out another way says how large its content is.
++        self.interactivity.scroll_range = (self.interactivity.layout_id)
++            .filter(|_| self.interactivity.scroll_offset.is_some())
++            .map(|id| window.scroll_range(id));
+         self.interactivity.prepaint(
+             global_id,
+             inspector_id,
+@@ -2261,6 +2265,8 @@ impl scrollbars::Scrolls for ScrolledBox {
+ #[derive(Default)]
+ pub struct Interactivity {
+     pub(crate) layout_id: Option<LayoutId>,
++    /// How far its content scrolls, where the layout says it.
++    pub(crate) scroll_range: Option<Size<Pixels>>,
+     /// What its content shows in, where scrollbars take room beside it.
+     pub(crate) beside_scrollbars: Option<ContentMask<Pixels>>,
+     pub(crate) scrollbars: Option<scrollbars::DrawnScrollbars>,
+@@ -2700,9 +2706,22 @@ impl Interactivity {
+                 let borders = bounds.size - scrolling.inside.size;
+                 padded_content_size = padded_content_size + borders + scrolling.room;
+             }
+-            let scroll_max = Point::from(padded_content_size - bounds.size)
++            let scroll_max = (self.scroll_range)
++                .map_or(
++                    Point::from(padded_content_size - bounds.size),
++                    Point::from,
++                )
+                 .map(round_to_two_decimals)
+                 .max(&Default::default());
++            // To the end by whole pixels of the display, as Chromium has it: from the pixel the box ends on to the one what
++            // it holds ends on. Left at a fraction, the end is drawn a pixel short of it.
++            let (ends, scale) = (bounds.bottom_right(), window.scale_factor());
++            // Half of a pixel up, as its `LayoutUnit`s round.
++            let whole = |at: Pixels| (at * scale + px(0.5)).floor();
++            let scroll_max = Point::new(
++                (whole(ends.x + scroll_max.x) - whole(ends.x)) / scale,
++                (whole(ends.y + scroll_max.y) - whole(ends.y)) / scale,
++            );
+             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
+             // were removed or the bounds became larger).
+             let mut scroll_offset = scroll_offset.borrow_mut();
+@@ -6211,6 +6230,40 @@ mod tests {
+         assert_eq!(scroll_handle.offset().x, px(-100.));
+     }
+ 
++    /// Measured in Chromium: a box 856 high from 44 holding 1185.5 scrolls 330, not 329.5; one that ends on the same pixel as
++    /// what it holds scrolls nowhere.
++    #[gpui::test]
++    fn test_scrolls_to_its_end_by_whole_pixels(cx: &mut TestAppContext) {
++        struct Page(ScrollHandle, Pixels, Pixels);
++
++        impl Render for Page {
++            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++                div().size_full().pt(self.1).child(
++                    div()
++                        .id("page")
++                        .h(px(100.))
++                        .overflow_y_scroll()
++                        .track_scroll(&self.0)
++                        .child(div().h(px(100.) + self.2)),
++                )
++            }
++        }
++
++        // From a quarter of a pixel down, half a pixel more of what it holds ends a whole pixel further, and a quarter
++        // more on the same one.
++        for (from, past, most) in [(0., 30.5, 31.), (0., 30.25, 30.), (0.25, 30.25, 31.), (0., 0.25, 0.)] {
++            let handle = ScrollHandle::new();
++            let given = handle.clone();
++            let window: AnyWindowHandle = cx.add_window(|_, _| Page(given, px(0.), px(0.))).into();
++            let scale = cx.update_window(window, |_, window, _| window.scale_factor()).unwrap();
++            let window: AnyWindowHandle = cx
++                .add_window(|_, _| Page(handle.clone(), px(from / scale), px(past / scale)))
++                .into();
++            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
++            assert_eq!(handle.max_offset().y, px(most / scale), "{past} past, from {from}");
++        }
++    }
++
+     struct ContentSizedGrid;
+ 
+     impl Render for ContentSizedGrid {
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index 4322eb5..7fcc258 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -690,7 +690,7 @@ pub(crate) fn prepaint(
+     let (scrollbars, look) = cx.scrollbars?;
+     let size = scrollbars.size_in(style);
+     let shows = |axis: Axis| {
+-        style.overflow.along(axis) == Overflow::Scroll && scrolling.max.along(axis) > px(0.)
++        style.overflow.along(axis) == Overflow::Scroll && scrolling.max.along(axis) > px(0.5)
+     };
+     if !(shows(Axis::Vertical) || shows(Axis::Horizontal)) {
+         return None;
+@@ -1517,6 +1517,72 @@ mod tests {
+         assert_eq!(size_of("grows").height, px(20.));
+     }
+ 
++    /// What stands over a box's top and its left can't be scrolled to, so it makes no scrollbar; what stands past its
++    /// right does.
++    #[crate::test]
++    fn what_cannot_be_reached_makes_no_scrollbar(cx: &mut TestAppContext) {
++        let handles = [ScrollHandle::new(), ScrollHandle::new()];
++        let boxes = {
++            let handles = handles.clone();
++            move || {
++                let scroller = |at: usize, over: AnyElement| {
++                    div()
++                        .id(at)
++                        .relative()
++                        .w(px(100.))
++                        .h(px(100.))
++                        .overflow_scroll()
++                        .track_scroll(&handles[at])
++                        .child(over)
++                };
++                let wash = |left: f32| {
++                    (div().absolute().left(px(left)).top(px(-30.)))
++                        .w(px(130.))
++                        .h(px(130.))
++                        .into_any_element()
++                };
++                div()
++                    .child(scroller(0, wash(-30.)))
++                    .child(scroller(1, wash(0.)))
++                    .into_any_element()
++            }
++        };
++        shown(ScrollbarLook::Overlay, cx, boxes);
++        let range = |at: usize| handles[at].max_offset();
++        assert_eq!(range(0), point(px(0.), px(0.)));
++        assert_eq!(range(1), point(px(30.), px(0.)));
++    }
++
++    /// What lies over a box and its padding makes nothing to scroll to; what reaches past it does, as far as it goes.
++    #[crate::test]
++    fn what_is_out_of_the_flow_adds_no_padding(cx: &mut TestAppContext) {
++        let (fits, past) = (ScrollHandle::new(), ScrollHandle::new());
++        let boxes = {
++            let (fits, past) = (fits.clone(), past.clone());
++            move || {
++                let over = || div().absolute().top_0().left_0();
++                let scroller = |handle: &ScrollHandle, name: &'static str, tall: f32| {
++                    div()
++                        .id(name)
++                        .relative()
++                        .size(px(100.))
++                        .p(px(20.))
++                        .overflow_scroll()
++                        .track_scroll(handle)
++                        .child(over().w_full().h(px(tall)))
++                        .child(div().h(px(30.)))
++                };
++                div()
++                    .child(scroller(&fits, "fits", 100.))
++                    .child(scroller(&past, "past", 130.))
++                    .into_any_element()
++            }
++        };
++        shown(ScrollbarLook::Overlay, cx, boxes);
++        assert_eq!(Point::from(fits.max_offset()), at(0., 0.));
++        assert_eq!(Point::from(past.max_offset()), at(0., 30.));
++    }
++
+     /// `scrollbar-gutter: stable both-edges` keeps its room either side though nothing overflows, and though no
+     /// scrollbar is drawn.
+     #[crate::test]
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index 3eef310..f8fc285 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -599,6 +599,16 @@ impl TaffyLayoutEngine {
+     // So a 10.5px line leaves the box after it at y 32.5, as Chromium does, rather than at 33,
+     // and a story's boxes don't drift from Chromium's by a pixel every few rows.
+ 
++    /// How far what a box holds scrolls each way: with the padding after it, and with nothing of what stands over its
++    /// top or its left.
++    pub fn scroll_range(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
++        let range = self.taffy.scroll_range(id.into());
++        size(
++            Pixels(range.width / scale_factor),
++            Pixels(range.height / scale_factor),
++        )
++    }
++
+     /// The room a box's scrollbars took beside its content: the vertical one's width and the horizontal one's height.
+     pub fn scrollbar_room(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
+         let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 6b3c67c..dd557f2 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -7049,6 +7049,14 @@ impl Window {
+         )
+     }
+ 
++    /// How far what a box holds scrolls each way, once it is laid out.
++    pub(crate) fn scroll_range(&self, id: LayoutId) -> Size<Pixels> {
++        let scale_factor = self.scale_factor();
++        (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
++            engine.scroll_range(id, scale_factor)
++        })
++    }
++
+     /// The room a box's scrollbars took beside its content, once it is laid out.
+     pub(crate) fn scrollbar_room(&self, id: LayoutId) -> Size<Pixels> {
+         let scale_factor = self.scale_factor();
+diff --git a/taffy/src/tree/taffy_tree.rs b/taffy/src/tree/taffy_tree.rs
+index 8a3f7b2..921d672 100644
+--- a/taffy/src/tree/taffy_tree.rs
++++ b/taffy/src/tree/taffy_tree.rs
+@@ -9,7 +9,7 @@ use slotmap::{DefaultKey, SlotMap};
+ 
+ #[cfg(feature = "block_layout")]
+ use crate::block::BlockContext;
+-use crate::geometry::{Point, Size};
++use crate::geometry::{Point, Rect, Size};
+ use crate::style::{AvailableSpace, Display, Overflow, Style};
+ use crate::sys::DefaultCheapStr;
+ use crate::tree::traits::LayoutPartialTreeExt as _;
+@@ -406,7 +406,7 @@ where
+             if waits.y {
+                 overflow.y = if shown.y { Overflow::Scroll } else { Overflow::Hidden };
+             }
+-            // What overflows is read off where the children stand, which only a full pass says.
++            // What overflows is said by where the children stand, which only a full pass works out.
+             let mut output = self.compute_uncached_layout(
+                 node_id,
+                 LayoutInput { run_mode: RunMode::PerformLayout, ..inputs },
+@@ -425,29 +425,14 @@ where
+         }
+     }
+ 
+-    /// Which ways the children of a node just laid out reach past the room its borders and scrollbars leave them, by
+-    /// more than half a pixel. Those out of flow count once they are laid out, on the final pass.
++    /// Which ways a node just laid out holds more than its borders and scrollbars leave room for, by more than half a
++    /// pixel. What is out of flow counts once it is laid out, on the final pass.
+     fn overflows(&self, node_id: NodeId, size: Size<f32>, parent: Size<Option<f32>>, final_pass: bool) -> Point<bool> {
+         let style = &self.taffy.nodes[node_id.into()].style;
+-        let padding = style.padding.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
+-        let border = style.border.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
+-        let gutter = |way: Overflow| if way == Overflow::Scroll { style.scrollbar_width } else { 0.0 };
+-        let (mut min, mut max) = (Point { x: f32::MAX, y: f32::MAX }, Point { x: 0.0f32, y: 0.0f32 });
+-        for child in self.child_ids(node_id) {
+-            let child = &self.taffy.nodes[child.into()];
+-            if child.style.display == Display::None || (!final_pass && child.style.position.is_out_of_flow()) {
+-                continue;
+-            }
+-            let layout = &child.unrounded_layout;
+-            min.x = min.x.min(layout.location.x);
+-            min.y = min.y.min(layout.location.y);
+-            max.x = max.x.max(layout.location.x + layout.size.width);
+-            max.y = max.y.max(layout.location.y + layout.size.height);
+-        }
+-        Point {
+-            x: max.x - min.x + padding.width + border.width + gutter(style.overflow.y) > size.width + 0.5,
+-            y: max.y - min.y + padding.height + border.height + gutter(style.overflow.x) > size.height + 0.5,
+-        }
++        let border = style.border.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis));
++        let padding = style.padding.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis));
++        let over = self.taffy.scroll_range_in(node_id, size, border, padding, final_pass);
++        Point { x: over.width > 0.5, y: over.height > 0.5 }
+     }
+ }
+ 
+@@ -1017,6 +1002,42 @@ impl<NodeContext> TaffyTree<NodeContext> {
+         Ok(&self.nodes[node.into()].style)
+     }
+ 
++    /// How far a node that scrolls does each way, once it is laid out: to the end of the furthest of what it holds, with
++    /// its margin and the node's padding where it is in flow. What stands over its top or its left can't be reached, and
++    /// what a child of it holds past its own edges doesn't count.
++    pub fn scroll_range(&self, node: NodeId) -> Size<f32> {
++        let layout = &self.nodes[node.into()].unrounded_layout;
++        self.scroll_range_in(node, layout.size, layout.border, layout.padding, true)
++    }
++
++    fn scroll_range_in(
++        &self,
++        node: NodeId,
++        size: Size<f32>,
++        border: Rect<f32>,
++        padding: Rect<f32>,
++        out_of_flow: bool,
++    ) -> Size<f32> {
++        let style = &self.nodes[node.into()].style;
++        let gutter = |way: Overflow| if way == Overflow::Scroll { style.scrollbar_width } else { 0.0 };
++        let inside = size - border.sum_axes();
++        let mut end = Size { width: 0.0f32, height: 0.0f32 };
++        for child in &self.children[node.into()] {
++            let child = &self.nodes[(*child).into()];
++            let (layout, floats) = (&child.unrounded_layout, child.style.position.is_out_of_flow());
++            if child.style.display == Display::None || (floats && !out_of_flow) {
++                continue;
++            }
++            let after = if floats { Rect::ZERO } else { layout.margin + padding };
++            end.width = end.width.max(layout.location.x - border.left + layout.size.width + after.right);
++            end.height = end.height.max(layout.location.y - border.top + layout.size.height + after.bottom);
++        }
++        Size {
++            width: (end.width - inside.width + gutter(style.overflow.y)).max(0.0),
++            height: (end.height - inside.height + gutter(style.overflow.x)).max(0.0),
++        }
++    }
++
+     /// Return this node layout relative to its parent
+     #[inline]
+     pub fn layout(&self, node: NodeId) -> TaffyResult<&Layout> {

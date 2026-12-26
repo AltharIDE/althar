@@ -119,3 +119,13 @@ export const AllStates: Story = {
     />
   ),
 }
+
+/** None ticked, and pressed: it says what is missing, beside the press. */
+export const NothingTicked: Story = {
+  args: { defaultOpen: true, leftOut: SHOTS.map((shot) => shot.key) },
+  play: async ({ canvasElement, args }) => {
+    const sheet = within(canvasElement.ownerDocument.body)
+    await userEvent.click(await sheet.findByRole('button', { name: 'Post 0 to PR #142' }))
+    await expect(args.onPost).not.toHaveBeenCalled()
+  },
+}

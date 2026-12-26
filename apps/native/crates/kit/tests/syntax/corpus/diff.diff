@@ -1,0 +1,14 @@
+diff --git a/src/store.ts b/src/store.ts
+index 1a2b3c4..5d6e7f8 100644
+--- a/src/store.ts
++++ b/src/store.ts
+@@ -1,6 +1,7 @@
+ import { items } from './items'
+-const LIMIT = 100
++const LIMIT = 1000
++const RATIO = 1.5
+ 
+ export function load(id: string) {
+   return items(id).slice(0, LIMIT)
+ }
+\ No newline at end of file

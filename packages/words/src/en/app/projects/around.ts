@@ -16,6 +16,8 @@ const foot = {
   again: 'Run again',
   newTerminal: 'New terminal',
   newTerminalHere: 'New terminal here',
+  /** Puts away the line saying why a run or a terminal couldn't be closed. */
+  dismissProblem: 'Dismiss',
   /** The key that opens a terminal, as the window draws it. */
   terminalKey: 'Ctrl `',
   /** The key that lowers the drawer, as its cap says it. */
@@ -63,6 +65,39 @@ const pageView = {
     plural(n, { one: 'Loading preview… 1 file received', other: `Loading preview… ${number(n)} files received` }),
   previewFailed: 'The preview couldn’t load a file it needs. Check the run’s output.',
   gone: 'The page stopped.',
+  /** Why the built-in browser's engine, downloaded the first time a page opens, isn't there, or couldn't start or show the page. */
+  engine: {
+    unsupported: 'Althar’s built-in browser doesn’t run on this computer.',
+    network: 'Althar couldn’t download its built-in browser. Check your connection.',
+    checksum: 'Althar’s built-in browser arrived damaged, so it was thrown away.',
+    disk: 'Althar couldn’t save its built-in browser. Check that this computer has room for it.',
+    start: 'Althar’s built-in browser couldn’t start.',
+    /** Where something waits for it the first time, how much of it has come, from 0 to 100; then, all of it here, how much is unpacked. */
+    downloading: (percent: number) => `This needs Althar’s built-in browser, which is downloading: ${number(percent)}%`,
+    unpacking: (percent: number) => `This needs Althar’s built-in browser, which is being set up: ${number(percent)}%`,
+    /** The scene in the page's place while it comes, the first time only: what is happening, and under it that it happens once. */
+    coming: {
+      title: 'Getting Althar’s browser',
+      settingUp: 'Setting up Althar’s browser',
+      once: 'Only the first time',
+      /** How much of it is here, in megabytes. */
+      of: (got: number, total: number) => `${number(got)} of ${number(total)} MB`,
+      percent: (percent: number) => `${number(percent)}%`,
+      /** Nothing has come for a while: what it waits for. */
+      stalled: 'Waiting for the network',
+      /** What came was damaged, and it is fetched again. */
+      again: 'It arrived damaged, so it’s coming again',
+    },
+    /** The same place where it didn't come, or didn't start: what happened, and what can be done. */
+    away: {
+      network: { title: 'Althar’s browser didn’t download', line: 'Check your connection. It carries on from where it stopped.' },
+      checksum: { title: 'Althar’s browser arrived damaged', line: 'What came was thrown away. Try again to download it.' },
+      disk: { title: 'Althar’s browser couldn’t be saved', line: 'Check that this computer has room for it.' },
+      start: { title: 'Althar’s browser couldn’t start', line: 'Try again, or open the page in your browser.' },
+      unsupported: { title: 'Althar’s browser doesn’t run on this computer', line: 'Pages open in your browser instead.' },
+    },
+  },
+  tryAgain: 'Try again',
   reload: 'Reload',
   /** A run the page shows, once it ended or was stopped: where it answered no longer does. */
   runStopped: (shown: string | null) => (shown === null ? 'This run has stopped.' : `This run has stopped, so ${shown} doesn’t answer.`),

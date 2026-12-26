@@ -1,0 +1,102 @@
+[
+  {
+    "story": "screens-launch--opening",
+    "at": 500,
+    "why": "Plays from script as it opens"
+  },
+  {
+    "story": "screens-launch--waiting",
+    "at": 1000,
+    "why": "Its light sways from script for as long as it waits"
+  },
+  {
+    "story": "thread-artifactdrawing--room",
+    "at": 2000,
+    "why": "Its lines are drawn over and over"
+  },
+  {
+    "story": "thread-artifactdrawing--short",
+    "at": 2000,
+    "why": "Its lines are drawn over and over"
+  },
+  {
+    "story": "thread-artifactdrawing--tall",
+    "at": 1000,
+    "why": "Its lines are drawn over and over"
+  },
+  {
+    "story": "thread-artifactpicture--drawing",
+    "at": 2000,
+    "why": "Its lines are drawn over and over"
+  },
+  {
+    "story": "thread-reasoning--thinking-then-folding",
+    "at": 500,
+    "why": "Folds by itself after a while"
+  },
+  {
+    "story": "composer-composer--dictating-mid-sentence",
+    "at": 3000,
+    "why": "Its waveform is drawn from script for as long as it hears"
+  },
+  {
+    "story": "composer-composer--dictating-word-by-word",
+    "at": 3000,
+    "why": "Its waveform is drawn from script for as long as it hears"
+  },
+  {
+    "story": "composer-composer--choosing-the-microphone-while-dictating",
+    "at": 3000,
+    "why": "Its waveform is drawn from script for as long as it hears"
+  },
+  {
+    "story": "composer-dictationpill--width-holds",
+    "at": 2000,
+    "why": "Its words come in from script, over and over"
+  },
+  {
+    "story": "screens-welcome--projects",
+    "at": 4000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--coordinator",
+    "at": 4000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--makers",
+    "at": 5000,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-welcome--review",
+    "at": 4500,
+    "why": "Its scene goes on by a script's timers, which no capture waits for: read between two of its beats"
+  },
+  {
+    "story": "screens-whatsnew-yourworkers--playing",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  },
+  {
+    "story": "screens-whatsnew-yourworkers--dark",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  },
+  {
+    "story": "screens-whatsnew--dark",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  },
+  {
+    "story": "screens-whatsnew--from-two-before",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  },
+  {
+    "story": "screens-whatsnew--narrow",
+    "at": 4000,
+    "why": "Its lead's picture plays its own 17 s loop from script"
+  }
+]

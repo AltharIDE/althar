@@ -1,0 +1,28 @@
+[package]
+name = "althar-kit-reads"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-tokens = { path = "../tokens" }
+althar-words = { path = "../words" }
+gpui-kit.workspace = true
+serde.workspace = true
+# The web's patterns, as JavaScript reads them: plain ones, and those that look behind and ahead (a path written into
+# the words, `PLAIN_PATH`), with the backtracking JavaScript's engine does.
+regex = "=1.13.2"
+# GitHub-flavoured markdown read into its blocks, as marked's lexer reads it on the web.
+markdown = "=1.0.0"
+fancy-regex = "=0.14.0"
+# The HTML a markdown file is written with, read as a browser reads it.
+html5ever = "=0.27.0"
+markup5ever_rcdom = "=0.3.0"
+
+[dev-dependencies]
+serde_json.workspace = true
+althar-kit = { path = "../kit", features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }

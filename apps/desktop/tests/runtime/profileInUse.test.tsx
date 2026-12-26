@@ -7,7 +7,7 @@ import { afterExit, RESTARTS_PER_MINUTE, tryingAgain } from '../../src/main/runt
 import { failureForWindow, storeFailureOf } from '../../src/main/runtimeProcess/storeFailure'
 import type { StoreFailure } from '../../src/renderer/data/Services'
 import { ProfileInUseView } from '../../src/renderer/features/update/ProfileInUseView'
-import { profileInUse } from '../../src/runtime/profileInUse'
+import { profileInUse } from '../../src/runtime/profile/profileInUse'
 import { fakeHost } from '../fixtures'
 
 /* A profile another Althar or the command line has open (DEV-115): the person's to put right, so not a crash (ADR-047). */

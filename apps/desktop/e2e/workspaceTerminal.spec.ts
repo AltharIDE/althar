@@ -4,12 +4,12 @@ import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
-
-import { budget } from '@althar/testing/budget'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, sizeWindow, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { terminalKeys } from './driver/edges'
+import { openFirstProject } from './driver/flows'
 
 /*
  * A terminal in a workspace's window, as on a Linux workspace reached over SSH: the
@@ -35,8 +35,8 @@ const portNumber = () =>
     })
   })
 
-const line = (page: Page) => page.getByLabel('Runs and terminals', { exact: true })
-const drawer = (page: Page) => page.getByRole('region', { name: 'Runs and terminals drawer' })
+const line = (page: Win) => page.getByLabel('Runs and terminals', { exact: true })
+const drawer = (page: Win) => page.getByRole('region', { name: 'Runs and terminals drawer' })
 
 test('a workspace’s window opens a terminal on the workspace, which runs what is typed', async () => {
   test.skip(
@@ -70,7 +70,7 @@ test('a workspace’s window opens a terminal on the workspace, which runs what 
     daemon.once('error', () => done())
   })
   const repo = repository(root)
-  const { electronApp, page } = await launch(root).catch(async (error: unknown) => {
+  const app = await launch(root).catch(async (error: unknown) => {
     daemon.kill('SIGTERM')
     await ended
     throw error
@@ -82,7 +82,8 @@ test('a workspace’s window opens a terminal on the workspace, which runs what 
         return log
       })
       .toContain('Server listening')
-    await openFirstProject(electronApp, page, repo)
+    const page = app.window
+    await openFirstProject(app, repo)
     const profile = join(root, 'profile')
     await expect.poll(() => existsSync(join(profile, 'api/endpoint.json'))).toBe(true)
     const endpoint: { homeId: string } = JSON.parse(readFileSync(join(profile, 'api/endpoint.json'), 'utf8'))
@@ -112,10 +113,8 @@ test('a workspace’s window opens a terminal on the workspace, which runs what 
     await page.getByRole('button', { name: 'Check host', exact: true }).click()
     await expect(page.getByLabel(endpoint.homeId, { exact: true })).toBeVisible()
     await page.getByLabel('Name', { exact: true }).fill('runner-1')
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await page.getByRole('button', { name: 'Connect', exact: true }).click()
-    const remote = await opened
-    await sizeWindow(electronApp, remote, 1280, 820)
+    const remote = await app.opening(() => page.getByRole('button', { name: 'Connect', exact: true }).click())
+    await remote.setSize(1280, 820)
     await expect(remote.getByRole('button', { name: 'runner-1, over SSH. Computers', exact: true })).toBeVisible()
     await remote
       .getByRole('complementary', { name: 'Projects' })
@@ -124,23 +123,24 @@ test('a workspace’s window opens a terminal on the workspace, which runs what 
     await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
 
     // Ctrl+`: the status line, with a terminal on the workspace in its drawer, the keys its.
-    await expect(async () => {
-      if ((await line(remote).getByRole('button', { name: 'kestrel', exact: true }).count()) === 0)
-        await remote.keyboard.press('Control+Backquote')
-      await expect(line(remote).getByRole('button', { name: 'kestrel', exact: true })).toBeVisible({ timeout: budget.small })
-    }).toPass()
+    // Pressed once, as it shows at once.
+    await expect(line(remote).getByRole('button', { name: /^New terminal/ })).toBeVisible()
+    await remote.keyboard.press('Control+Backquote')
+    await expect(line(remote).getByRole('button', { name: 'kestrel', exact: true })).toBeVisible()
     await expect(drawer(remote)).toBeVisible()
-    await expect(drawer(remote).locator('.xterm-helper-textarea')).toBeFocused()
+    await expect(terminalKeys(app, drawer(remote))).toBeFocused()
     // What is typed runs in a shell on the workspace, in the project's repository there.
-    await remote.keyboard.type('echo "typed on runner-1" > from-the-workspace.txt; cat from-the-workspace.txt\n', { delay: 10 })
+    await remote.keyboard.type('echo "typed on runner-1" > from-the-workspace.txt; cat from-the-workspace.txt\n')
     await expect
       .poll(() => (existsSync(join(repo, 'from-the-workspace.txt')) ? readFileSync(join(repo, 'from-the-workspace.txt'), 'utf8') : null))
       .toBe('typed on runner-1\n')
+    // One press, one terminal: this computer's window, parked behind on the same project, hears none of it.
+    await expect(line(remote).getByRole('listitem')).toHaveCount(1)
     await remote.mouse.move(1200, 120)
-    await still(remote)
-    await remote.screenshot({ path: 'test-results/home-terminal.png', scale: 'css' })
+    await remote.still()
+    await remote.screenshot({ path: 'test-results/home-terminal.png' })
   } finally {
-    await electronApp.close()
+    await app.close()
     daemon.kill('SIGTERM')
     await ended
   }

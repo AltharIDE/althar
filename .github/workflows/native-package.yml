@@ -1,0 +1,540 @@
+name: native-package
+
+# The native app as people get it (apps/native/scripts/package), on each system: packaged, then installed, opened,
+# updated from a feed on the runner and taken away again by `bun run smoke`, which says what each of those checks. Nobody
+# has a Mac or a Windows machine at hand, so this is what shows that a package works there. Signed ad hoc on macOS and
+# not at all on Windows: a release's signing and notarizing are laid out in the same script and want only their secrets.
+#
+# Every week on main until the native app ships, so what breaks its packages is heard of; by hand, as on the commit a native
+# release is tagged on (release.yml asks for a run of all of this on that very commit); and from the branch the native port is
+# checked from.
+on:
+  schedule:
+    # Sunday, 04:00 UTC, once the nightly suites have the runners behind them (nightly.yml).
+    - cron: '0 4 * * 0'
+  # By hand, on any branch: all of that; or, given `move`, the way a person gets here alone, the packaged Electron app updating
+  # itself into the packaged native one (docs/plans/native/shell.md, "The move, tried whole"), on a runner, which has nobody's:
+  #   gh api -X POST repos/{owner}/{repo}/actions/workflows/native-package.yml/dispatches -f ref=<branch> \
+  #     -f 'inputs[move]=["windows-2025"]' -f 'inputs[built]=<a run of native.yml that built the specs' app>'
+  # and -f 'inputs[packages]=<an earlier run's id>' for packages made already. Or, given -f 'inputs[installer]=true', Windows'
+  # installer cut short alone.
+  workflow_dispatch:
+    inputs:
+      move:
+        description: The systems to try the move on alone, as a JSON list.
+        type: string
+        default: ''
+      built:
+        description: For the move, the run of native.yml whose build the specs drive.
+        type: string
+        default: ''
+      packages:
+        description: For the move, the run whose packages to take instead of making them.
+        type: string
+        default: ''
+      walks:
+        description: For the move, the specs it is tried by.
+        type: string
+        default: updatesToNative theSwitch switchOnWindows
+      installer:
+        description: Only Windows' installer cut short (apps/native/scripts/package/cutShort.ts).
+        type: boolean
+        default: false
+  push:
+    branches: [claude/native-ci]
+
+permissions:
+  contents: read
+  # Another run's build, for the move.
+  actions: read
+
+concurrency:
+  group: native-package-${{ github.ref }}${{ (inputs.move || inputs.installer) && github.run_id || '' }}
+  cancel-in-progress: true
+
+jobs:
+  # The order the packages' functions are laid out in (apps/native/scripts/order), recorded from this very commit's app as
+  # it runs, so it is never as old as the file in the repository. A Mac's package takes it too, and release.yml, for the
+  # commit this passed on. Where it can't be recorded the packages take the repository's, and say so where that is old.
+  order:
+    name: The functions' order
+    if: ${{ !inputs.move && !inputs.installer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - uses: ./.github/actions/native
+      # Chromium's own sandbox, as the end-to-end run lets it start.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # What the Linux package's last build left: its crates are built alike, but for the app's own.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/dist/libcef.so
+            !apps/native/target/dist/libcef.dll
+          key: native-package-built-symbols-ubuntu-24.04-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: native-package-built-symbols-ubuntu-24.04-
+      - run: bun run build
+        working-directory: apps/desktop
+      # The driver reads the store with `node:sqlite`, which the Bun the repository is pinned to lacks.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      # As root, whom alone the app lets see into it as it runs (scripts/order/ran.c).
+      - run: sudo -E env PATH="$PATH" HOME="$HOME" bun run order
+      # What the app wrote, where it didn't come up.
+      - if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-functions-order-logs
+          path: |
+            apps/native/conformance/out/budget/**/*.log
+            apps/native/conformance/out/order/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-functions-order
+          path: apps/native/scripts/order/functions.txt
+          if-no-files-found: error
+          # As long as a release may be tagged on a commit whose packages were tried.
+          retention-days: 90
+
+  package:
+    name: Native package (${{ matrix.os }})
+    needs: order
+    # Whatever became of the order.
+    if: ${{ !cancelled() && !inputs.move && !inputs.installer }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    # A Mac's are two builds, for Apple silicon and for Intel.
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 150 || 75 }}
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      # With its history, by which the package says how old its functions' order is (scripts/order/age.ts).
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - uses: ./.github/actions/native
+        with:
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin' || '' }}
+      - id: built
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/dist/libcef.so
+            !apps/native/target/dist/libcef.dll
+          key: native-package-built-symbols-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: native-package-built-symbols-${{ matrix.os }}-
+      - name: The functions' order, as recorded from this commit
+        if: runner.os != 'Windows'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          name: native-functions-order
+          path: apps/native/scripts/order
+      - id: package
+        # A Mac's two builds and their one feed as release.yml makes them, less who signs.
+        run: ${{ runner.os == 'macOS' && 'node ../desktop/scripts/release.ts --native --unsigned' || 'bun run package --unsigned' }}
+      # What tries the packages waits on its word that they are there, and would pass untried where it said nothing.
+      - if: ${{ steps.package.outcome == 'success' && steps.package.outputs.made != 'true' }}
+        run: |
+          echo '::error::The packages were made, and package.ts never said so: nothing below tries them.'
+          exit 1
+      - if: ${{ !cancelled() && steps.package.outputs.made == 'true' && steps.built.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/dist/libcef.so
+            !apps/native/target/dist/libcef.dll
+          key: native-package-built-symbols-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+      # What names a crash of these very packages (scripts/package/symbols.ts), which hold none of it.
+      - if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-symbols-${{ matrix.os }}
+          path: apps/native/out/symbols
+          if-no-files-found: error
+          retention-days: 90
+      # What the smoke asks the open app by, as a person at a terminal would.
+      - if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
+        run: bun run build
+        working-directory: apps/cli
+      - name: Install, open, update and take away
+        if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
+        timeout-minutes: 15
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24 -noreset" ' || '' }}bun run smoke
+      # In containers with the oldest C library the feed promises and with a Mesa older than the runner's: it fails where nothing
+      # is seen on the display, not only where Althar doesn't start.
+      - name: Open on older Linuxes
+        if: ${{ !cancelled() && steps.package.outputs.made == 'true' && runner.os == 'Linux' }}
+        timeout-minutes: 15
+        run: bun run older-linux
+      - if: ${{ failure() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-older-linux
+          path: apps/native/out/older-linux
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Open the Intel build, under Rosetta
+        if: ${{ !cancelled() && steps.package.outputs.made == 'true' && runner.os == 'macOS' }}
+        timeout-minutes: 15
+        run: bun run smoke --arch=x64 --no-update
+      # What release.yml hands to the draft, less who signs: each file there, and read as electron-updater reads it.
+      - name: The files of a release
+        if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
+        run: bun run release-files ${{ runner.os == 'macOS' && '--arch=arm64,x64' || '' }}
+      # On the runner's own folders, as a person's are, so after the smoke has taken its own away.
+      - name: Move over from the last Electron release
+        if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24 -noreset" ' || '' }}bun run move-over
+      # To install by hand on a machine of one's own: a Mac opens an app signed ad hoc only once its quarantine is
+      # taken off (`xattr -dr com.apple.quarantine Althar.app`), and Windows' SmartScreen warns (More info, Run anyway).
+      - if: ${{ !cancelled() && steps.package.outputs.made == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-${{ matrix.os }}
+          path: |
+            apps/native/out/dist/*.dmg
+            apps/native/out/dist/*-setup.exe
+            apps/native/out/dist/*.AppImage
+            apps/native/out/dist/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  # Windows' installer ended at moments all through it, on a full disk, and with a file it replaces held open: with files that are
+  # no Althar, so with nothing to build.
+  installer:
+    name: Windows' installer, cut short
+    if: ${{ !inputs.move }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # The package unpacks on the disk it installs to, as a person's does, which the trial fills.
+      - run: |
+          for name in TEMP TMP; do echo "$name=$(cygpath -w "$LOCALAPPDATA/Temp")" >> "$GITHUB_ENV"; done
+      - run: bun run cut-short
+        working-directory: apps/native
+
+  # Whether a run was all of it, and passed: what release.yml asks for by this job's name, as a run of the move alone passes too.
+  whole:
+    name: The native packages, whole
+    needs: [package, installer]
+    if: ${{ !inputs.move && !inputs.installer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo 'Every package was made, installed, updated, moved to and taken away.'
+
+  # Both apps as people get them, and a native one that fails its trial, for the move.
+  move-packages:
+    name: Packages to move between (${{ matrix.os }})
+    if: ${{ inputs.move && !inputs.packages }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.move || '[]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      # Squirrel takes an app only from who signed the one it replaces, so both are signed by one the runner makes up for this run
+      # and trusts itself. No other Mac would, and it goes with the runner.
+      - name: Someone to sign for this run
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          password="$(openssl rand -base64 24)"
+          name='Developer ID Application: Althar On This Runner'
+          # Its extensions from here alone: given beside OpenSSL's own, one is there twice, and the Mac then finds no key for it.
+          printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' "CN=$name" '[ext]' \
+            'keyUsage=critical,digitalSignature' 'extendedKeyUsage=critical,codeSigning' 'basicConstraints=critical,CA:false' > signs.cnf
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config signs.cnf -keyout signs.key -out signs.crt
+          # As the Mac's own tools read one: what OpenSSL 3 seals by, they don't open.
+          legacy=''; if openssl version | grep -q 'OpenSSL 3'; then legacy=-legacy; fi
+          openssl pkcs12 -export $legacy -name "$name" -inkey signs.key -in signs.crt -out signs.p12 -passout "pass:$password"
+          security create-keychain -p "$password" signs.keychain-db
+          security set-keychain-settings -lut 21600 signs.keychain-db
+          security unlock-keychain -p "$password" signs.keychain-db
+          security import signs.p12 -k signs.keychain-db -P "$password" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" signs.keychain-db > /dev/null
+          security list-keychains -d user -s signs.keychain-db login.keychain-db
+          security default-keychain -d user -s signs.keychain-db
+          # Where its key is: another copy of the certificate alone would be found first, and sign nothing.
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$HOME/Library/Keychains/signs.keychain-db" signs.crt
+          rm -f signs.key signs.p12
+          security find-identity -v -p codesigning
+          # It signs, before the hour the packages take.
+          cp /bin/ls signed
+          codesign --force --sign "$name" --timestamp --options runtime signed
+          codesign -dvv signed
+          rm signed
+          echo "ALTHAR_MAC_IDENTITY=$name" >> "$GITHUB_ENV"
+          echo 'ALTHAR_MAC_NO_TEAM=1' >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - uses: ./.github/actions/native
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/dist/libcef.so
+            !apps/native/target/dist/libcef.dll
+          key: native-package-built-symbols-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: native-package-built-symbols-${{ matrix.os }}-
+      # Not as a release's, which CI has signed and notarized by Althar's own.
+      - run: bun run package
+        working-directory: apps/desktop
+        env:
+          CI: ''
+      - name: The native app, and one that fails its trial
+        working-directory: apps/native
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/moving"
+          bun run package --unsigned
+          mv out/dist "$GITHUB_WORKSPACE/moving/good"
+          ALTHAR_TRIAL_FAILS=1 bun run package --unsigned
+          mv out/dist "$GITHUB_WORKSPACE/moving/failing"
+          mv ../desktop/out/dist "$GITHUB_WORKSPACE/moving/electron"
+          # And Electron's again as a version newer than any, to go back to: the native app takes a Mac's only if the app in it is the
+          # version the feed says.
+          if [ "$RUNNER_OS" = macOS ]; then
+            cd "$GITHUB_WORKSPACE/moving" && mkdir back
+            zip="$(basename "$(ls electron/*-"$(uname -m | sed 's/x86_64/x64/')"-mac.zip)")"
+            ditto -x -k "electron/$zip" "$RUNNER_TEMP/back"
+            app="$RUNNER_TEMP/back/Althar.app"
+            for said in CFBundleShortVersionString CFBundleVersion; do
+              /usr/libexec/PlistBuddy -c "Set :$said 99.0.0" "$app/Contents/Info.plist"
+            done
+            codesign --force --sign "$ALTHAR_MAC_IDENTITY" --options runtime --preserve-metadata=identifier,entitlements,requirements "$app"
+            codesign --verify --deep --strict "$app"
+            ditto -c -k --keepParent "$app" "back/$zip"
+            sum="$(openssl dgst -sha512 -binary "back/$zip" | base64 | tr -d '\n')"
+            printf "version: 99.0.0\nfiles:\n  - url: %s\n    sha512: %s\n    size: %s\npath: %s\nsha512: %s\nreleaseDate: '2026-12-25T00:00:00.000Z'\n" \
+              "$zip" "$sum" "$(stat -f %z "back/$zip")" "$zip" "$sum" > back/latest-mac.yml
+          fi
+          cd "$GITHUB_WORKSPACE/moving"
+          # What an update is read from alone.
+          find . -mindepth 2 -maxdepth 2 ! -name '*.yml' ! -name '*-setup.exe' ! -name '*-mac.zip' ! -name '*.blockmap' ! -name '*.AppImage' \
+            -exec rm -rf {} +
+          ls -la ./*
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-moving-${{ matrix.os }}
+          path: moving
+          compression-level: 0
+          retention-days: 3
+
+  move:
+    name: Electron's app moves to the native one (${{ matrix.os }})
+    needs: move-packages
+    # One system's packages failing doesn't keep the other's from being tried: it ends as it finds none of its own.
+    if: ${{ !cancelled() && inputs.move }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.move || '[]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      ALTHAR_E2E_APP: native
+      ALTHAR_E2E_FOREGROUND: '1'
+      ALTHAR_PACKAGED_MOVE: '1'
+      ALTHAR_NATIVE_APP: ${{ github.workspace }}/apps/native/target/release/althar-native${{ startsWith(matrix.os, 'windows') && '.exe' || '' }}
+      ALTHAR_ELECTRON_PACKAGES: ${{ github.workspace }}/moving/electron
+      ALTHAR_NATIVE_PACKAGES: ${{ github.workspace }}/moving/good
+      ALTHAR_FAILING_PACKAGES: ${{ github.workspace }}/moving/failing
+      ALTHAR_BACK_PACKAGES: ${{ github.workspace }}/moving/${{ startsWith(matrix.os, 'macos') && 'back' || 'electron' }}
+      # What most people have: 0.13.0, as it was published, and as its tag builds with the specs' hooks.
+      ALTHAR_PUBLISHED_PACKAGES: ${{ github.workspace }}/moving/published
+      ALTHAR_PUBLISHED_APP: ${{ github.workspace }}/published/apps/desktop
+      ALTHAR_OLDER_PACKAGES: ${{ github.workspace }}/moving/older
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      # Every profile and log in one place, by its long name on Windows.
+      - run: |
+          for name in TEMP TMP TMPDIR; do echo "$name=$RUNNER_TEMP" >> "$GITHUB_ENV"; done
+      - uses: actions/download-artifact@v6
+        with:
+          name: native-specs-${{ matrix.os }}
+          run-id: ${{ inputs.built }}
+          github-token: ${{ github.token }}
+      - run: tar -xzf native-specs.tgz && rm native-specs.tgz
+      - uses: actions/download-artifact@v6
+        with:
+          name: native-moving-${{ matrix.os }}
+          path: moving
+          run-id: ${{ inputs.packages || github.run_id }}
+          github-token: ${{ github.token }}
+      # A keychain of its own, open while the run lasts: the token both apps read is sealed by a key in it.
+      - if: runner.os == 'macOS'
+        run: |
+          keychain="$RUNNER_TEMP/althar-move.keychain-db"
+          password="$(openssl rand -base64 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          # Any program may read it: each app here is another to the keychain, and nobody is there to be asked.
+          for application in Electron Althar; do
+            security add-generic-password -a "$application Key" -s "$application Safe Storage" -w "$(openssl rand -base64 24)" -A "$keychain"
+            security set-generic-password-partition-list -S 'apple-tool:,apple:,unsigned:' -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null || true
+          done
+      # A runner's screen starts smaller than the walk's window.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: swift .github/scripts/larger-display.swift
+      - name: 0.13.0, as published and as its tag builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p moving/published moving/older
+          case "$RUNNER_OS-$(uname -m)" in
+            Windows-*) files=(latest.yml '*-setup.exe') ;;
+            macOS-arm64) files=(latest-mac.yml '*-arm64-mac.zip') ;;
+            macOS-*) files=(latest-mac.yml '*-x64-mac.zip') ;;
+            *) files=(latest-linux.yml '*.AppImage') ;;
+          esac
+          for file in "${files[@]}"; do
+            gh release download v0.13.0 --pattern "$file" --dir moving/published
+            gh release download v0.12.1 --pattern "$file" --dir moving/older
+          done
+          ls -la moving/published moving/older
+          git fetch --depth 1 origin tag v0.13.0
+          git worktree add --detach published v0.13.0
+          cd published && bun install --frozen-lockfile && cd apps/desktop && bun run build
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libfontconfig1 libfreetype6 \
+            libwayland-client0 libx11-xcb1 mesa-vulkan-drivers xvfb xauth xclip xdotool x11-utils imagemagick dbus gnome-keyring \
+            libsecret-1-0 libgtk-3-0t64 libnotify4 libnss3 libgbm1 libasound2t64
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The move
+        working-directory: apps/desktop
+        env:
+          WALKS: ${{ inputs.walks }}
+        run: |
+          walks=(); for walk in $WALKS; do walks+=("e2e/$walk.spec.ts"); done
+          export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"
+          on=()
+          if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            on=(xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c
+              'printf pw | gnome-keyring-daemon --unlock --components=secrets > /dev/null && exec "$@"' move)
+          fi
+          ${on[@]+"${on[@]}"} bunx playwright test "${walks[@]}" --trace off --reporter=list,github
+      # The system opens the app an update put in place on the runner's own profile: its logs, and what macOS' updater wrote of it.
+      - if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/theirs"; cd "$RUNNER_TEMP/theirs"
+          if [ "$RUNNER_OS" = macOS ]; then
+            find "$HOME/Library/Application Support" "$HOME/Library/Logs" -iname '*.log' -ipath '*althar*' -exec cp {} . \; 2>/dev/null || true
+            find "$HOME/Library/Caches" -ipath '*ShipIt*' -type f -size -2M -exec cp {} . \; 2>/dev/null || true
+            cp "$HOME/Library/Logs/DiagnosticReports/"*lthar* . 2>/dev/null || true
+            log show --last 25m --style compact --predicate 'process CONTAINS "ShipIt" OR (eventMessage CONTAINS[c] "Althar" AND (process == "amfid" OR process == "syspolicyd" OR process == "launchservicesd" OR process == "kernel"))' 2>/dev/null | tail -400 > system.txt || true
+          else
+            find "$APPDATA" "$LOCALAPPDATA" -iname '*.log' -ipath '*althar*' -exec cp {} . \; 2>/dev/null || true
+          fi
+          ls -la
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-move-${{ matrix.os }}
+          path: |
+            apps/desktop/test-results
+            ${{ runner.temp }}/althar-updates-*/profile/logs/*.log
+            ${{ runner.temp }}/theirs
+          if-no-files-found: ignore
+          retention-days: 7

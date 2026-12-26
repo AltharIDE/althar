@@ -1,6 +1,7 @@
 /* A new project's card for what its tasks will need later: a code host, a tracker. */
 .card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 18px 20px 12px;
   border-radius: 14px;

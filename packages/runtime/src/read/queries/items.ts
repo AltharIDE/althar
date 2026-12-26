@@ -32,6 +32,7 @@ import { changeOf, field, parse, PRODUCTS, text } from '../../connections/codeHo
 import { documentKept, documentText, outputText, tablePage, tablePageKept, tableRows, tableRowsKept } from '../../sessions/reading'
 import { NotFound } from '../../kit/errors/errors'
 import { KEPT } from '../../workspace/worktrees/bringBack'
+import { asHere } from '../../kit/files/separators'
 import { commitsOf } from '../../kit/git/git'
 import { commandIn } from '../../store/tools/toolCalls'
 import { contentOf, type ItemContent } from '../../store/threads/itemContent'
@@ -639,7 +640,7 @@ export const itemReads = ({ run, onReaders, itemRows, worktreesOf }: QueriesKit,
       if (thread?.taskId == null) return yield* new NotFound({ kind, id: path })
       const worktrees = yield* worktreesOf(thread.taskId)
       const owner = isAbsolute(path)
-        ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
+        ? worktrees.find((worktree) => asHere(path) === worktree.path || asHere(path).startsWith(`${worktree.path}${sep}`))
         : worktrees[0]
       if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
         const [kept = null, branch = null] = yield* commitsOf(owner.root, [`${KEPT}${owner.folderId}`, `refs/heads/${owner.branch}`])

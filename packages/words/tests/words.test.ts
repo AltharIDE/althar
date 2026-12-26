@@ -9,6 +9,8 @@ describe('the words in use', () => {
     expect(locale).toBe('en')
     setLocale('xx')
     expect(locale).toBe('en')
+    setLocale('toString')
+    expect(locale).toBe('en')
     expect(datesIn).toBeUndefined()
     expect(locales).toContain('en')
     expect(chooseLocale('system', ['de-DE'])).toBe('en')
@@ -40,7 +42,14 @@ describe('the words in use', () => {
     expect(wordsIn('en').kit.thread.stuck.kicker).toBe('Stuck')
     expect(wordsIn('pseudo').kit.thread.stuck.kicker).toBe('⟦Stúck⟧')
     expect(wordsIn('xx').kit.thread.stuck.kicker).toBe('Stuck')
+    expect(wordsIn('toString').kit.thread.stuck.kicker).toBe('Stuck')
     expect(words.kit.thread.stuck.kicker).toBe('Stuck')
+  })
+
+  it('look up what they are given among their own keys, never among what every object has', () => {
+    expect(words.errors.tool.tensed('Read the file', 'running')).toBe('Reading the file')
+    expect(words.errors.tool.tensed('toString the file', 'running')).toBe('toString the file')
+    expect(words.errors.tool.tensed('constructor', 'done')).toBe('constructor')
   })
 
   it('leave what a sentence was given as it is: an element stays an element', () => {

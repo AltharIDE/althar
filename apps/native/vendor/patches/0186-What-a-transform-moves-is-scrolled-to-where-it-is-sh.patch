@@ -1,0 +1,255 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 11:31:12 +0000
+Subject: [PATCH] What a transform moves is scrolled to where it is shown
+
+A box counts in how far what holds it scrolls where its transform puts it, as
+CSS's scrollable overflow has it, not where it was laid out: a wide picture
+begun at the middle of its column and moved back by half of itself made the
+whole conversation scroll sideways.
+---
+ gpui/src/style.rs            |   4 ++
+ gpui/src/taffy.rs            |   8 +++
+ taffy/src/style/mod.rs       |   9 ++-
+ taffy/src/tree/taffy_tree.rs | 109 ++++++++++++++++++++++++++++++++---
+ 4 files changed, 121 insertions(+), 9 deletions(-)
+
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 06e0dbb..ed0242b 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -346,6 +346,9 @@ pub struct Style {
+     /// Whether its own width is worked out as if it held nothing (`container-type: inline-size`): what holds it says
+     /// how wide it is, or its own style does.
+     pub contain_inline_size: bool,
++    /// How far a transform of its own moves it, once it rests, from where it is laid out: by a share of its size, and by a
++    /// length. What holds it scrolls as far as it is shown; the move itself is made by who draws it.
++    pub moved: Option<(Point<f32>, Point<Pixels>)>,
+     /// Whether both x and y axis should be scrollable at the same time.
+     pub allow_concurrent_scroll: bool,
+     /// Whether scrolling should be restricted to the input gesture's axis.
+@@ -1090,6 +1093,7 @@ impl Default for Style {
+                 y: Overflow::Visible,
+             },
+             contain_inline_size: false,
++            moved: None,
+             allow_concurrent_scroll: false,
+             restrict_scroll_to_axis: false,
+             scrollbar_width: AbsoluteLength::default(),
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index daa254c..ade519e 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -946,6 +946,7 @@ layout_style! {
+     scrollbar_width: AbsoluteLength,
+     scrollbar_gutter: Option<crate::ScrollbarGutter>,
+     contain_inline_size: bool,
++    moved: Option<(Point<f32>, Point<Pixels>)>,
+     position: crate::Position,
+     box_sizing: crate::BoxSizing,
+     inset: Edges<Length>,
+@@ -1112,6 +1113,13 @@ impl LayoutStyle {
+                 true => taffy::style::Contain::INLINE_SIZE,
+                 false => taffy::style::Contain::NONE,
+             },
++            moved: match self.moved {
++                Some((share, by)) => taffy::Point {
++                    x: (share.x, f32::from(by.x) * scale_factor),
++                    y: (share.y, f32::from(by.y) * scale_factor),
++                },
++                None => Default::default(),
++            },
+             position: self.position.into(),
+             box_sizing: self.box_sizing.into(),
+             inset: self.inset.to_taffy(rem_size, scale_factor),
+diff --git a/taffy/src/style/mod.rs b/taffy/src/style/mod.rs
+index fa54658..c5544d6 100644
+--- a/taffy/src/style/mod.rs
++++ b/taffy/src/style/mod.rs
+@@ -739,6 +739,9 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
+     pub auto_scrollbars: Point<bool>,
+     /// The layout-affecting parts of the CSS `contain` property
+     pub contain: Contain,
++    /// How far a transform moves its box each way from where it is laid out: a share of its own size, and a length. Only how
++    /// far what holds it scrolls goes by it.
++    pub moved: Point<(f32, f32)>,
+ 
+     #[cfg(feature = "float_layout")]
+     /// Should the box be floated
+@@ -895,6 +898,7 @@ impl<S: CheapCloneStr> Style<S> {
+         scrollbar_width: 0.0,
+         auto_scrollbars: Point { x: false, y: false },
+         contain: Contain::NONE,
++        moved: Point { x: (0.0, 0.0), y: (0.0, 0.0) },
+         #[cfg(feature = "float_layout")]
+         float: Float::None,
+         #[cfg(feature = "float_layout")]
+@@ -1692,6 +1696,7 @@ mod tests {
+             scrollbar_width: 0.0,
+             auto_scrollbars: Default::default(),
+             contain: Default::default(),
++            moved: Default::default(),
+             position: Default::default(),
+             #[cfg(feature = "flexbox")]
+             flex_direction: Default::default(),
+@@ -1852,12 +1857,12 @@ mod tests {
+         assert_type_size::<GridTemplateComponent<String>>(56);
+         assert_type_size::<GridPlacement<String>>(32);
+         assert_type_size::<Line<GridPlacement<String>>>(64);
+-        assert_type_size::<Style<String>>(568);
++        assert_type_size::<Style<String>>(584);
+ 
+         // String-type dependent (Arc<str>)
+         assert_type_size::<GridTemplateComponent<Arc<str>>>(56);
+         assert_type_size::<GridPlacement<Arc<str>>>(24);
+         assert_type_size::<Line<GridPlacement<Arc<str>>>>(48);
+-        assert_type_size::<Style<Arc<str>>>(536);
++        assert_type_size::<Style<Arc<str>>>(552);
+     }
+ }
+diff --git a/taffy/src/tree/taffy_tree.rs b/taffy/src/tree/taffy_tree.rs
+index 7fef394..3745ce9 100644
+--- a/taffy/src/tree/taffy_tree.rs
++++ b/taffy/src/tree/taffy_tree.rs
+@@ -1055,11 +1055,15 @@ impl<NodeContext> TaffyTree<NodeContext> {
+             if child.style.display == Display::None || (floats && !out_of_flow) {
+                 continue;
+             }
+-            let after = if floats { Rect::ZERO } else { layout.margin + padding };
+-            let shown = self.shown_to((*id).into());
+-            end.width = end.width.max(layout.location.x - border.left + shown.width.max(layout.size.width + after.right));
+-            end.height =
+-                end.height.max(layout.location.y - border.top + shown.height.max(layout.size.height + after.bottom));
++            let (shown, at) = (self.shown_to((*id).into()), self.shown_at((*id).into()));
++            end.width = end.width.max(at.x - border.left + shown.width);
++            end.height = end.height.max(at.y - border.top + shown.height);
++            // What it takes up in the flow is held where it was laid out, whatever moves it.
++            if !floats {
++                let after = layout.margin + padding;
++                end.width = end.width.max(layout.location.x - border.left + layout.size.width + after.right);
++                end.height = end.height.max(layout.location.y - border.top + layout.size.height + after.bottom);
++            }
+         }
+         Size {
+             width: (end.width - inside.width + gutter(style.overflow.y)).max(0.0),
+@@ -1067,6 +1071,13 @@ impl<NodeContext> TaffyTree<NodeContext> {
+         }
+     }
+ 
++    /// Where a node's corner is shown in what holds it: where it is laid out, and moved from there by its transform.
++    fn shown_at(&self, node: NodeId) -> Point<f32> {
++        let data = &self.nodes[node.into()];
++        let (at, size, moved) = (data.unrounded_layout.location, data.unrounded_layout.size, data.style.moved);
++        Point { x: at.x + moved.x.0 * size.width + moved.x.1, y: at.y + moved.y.0 * size.height + moved.y.1 }
++    }
++
+     /// How far right and down of a node's own corner what it shows reaches: its box, and along an axis it doesn't
+     /// clip, what it holds.
+     fn shown_to(&self, node: NodeId) -> Size<f32> {
+@@ -1081,7 +1092,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
+             if child.style.display == Display::None {
+                 continue;
+             }
+-            let (at, shown) = (child.unrounded_layout.location, self.shown_to(*id));
++            let (at, shown) = (self.shown_at(*id), self.shown_to(*id));
+             if visible.x {
+                 end.width = end.width.max(at.x + shown.width);
+             }
+@@ -1221,7 +1232,7 @@ impl<NodeContext> TaffyTree<NodeContext> {
+ mod tests {
+ 
+     use super::*;
+-    use crate::style::{AlignItems, Dimension, Display, FlexDirection};
++    use crate::style::{AlignItems, Dimension, Display, FlexDirection, Position};
+     use crate::style_helpers::*;
+     use crate::util::sys;
+ 
+@@ -1810,4 +1821,88 @@ mod tests {
+         assert_eq!(taffy.layout(beside).unwrap().location.y, 0.0);
+         assert_eq!(taffy.layout(grid).unwrap().size.height, 10.0);
+     }
++
++    /// A box is scrolled to where its transform shows it: one as wide as its room, begun at the middle and moved back by half
++    /// of itself, overflows nothing through what holds it.
++    #[test]
++    fn what_a_transform_moves_is_scrolled_to_where_it_is_shown() {
++        for (moved, over) in [((-0.5, 0.0), 0.0), ((0.0, 0.0), 45.0), ((0.0, -30.0), 15.0)] {
++            let mut taffy: TaffyTree<()> = TaffyTree::new();
++            let sized = |width: f32| Style {
++                size: Size { width: length(width), height: length(10.0) },
++                flex_shrink: 0.0,
++                ..Default::default()
++            };
++            let wide = Style {
++                margin: Rect { left: length(50.0), right: length(0.0), top: length(0.0), bottom: length(0.0) },
++                moved: Point { x: moved, y: (0.0, 0.0) },
++                ..sized(95.0)
++            };
++            let wide = taffy.new_leaf(wide).unwrap();
++            let column = taffy.new_with_children(sized(100.0), &[wide]).unwrap();
++            let scroller = taffy.new_with_children(sized(100.0), &[column]).unwrap();
++            taffy.compute_layout(scroller, Size::MAX_CONTENT).unwrap();
++            assert_eq!(taffy.scroll_range(scroller).width, over, "{moved:?}");
++            // Scrolled by what holds it itself, the room it takes there stays.
++            assert_eq!(taffy.scroll_range(column).width, 45.0, "{moved:?}");
++        }
++    }
++
++    /// What a box takes up in the flow of what scrolls stays, with the space after it, where a transform moves it back; moved on,
++    /// it is scrolled to where it is shown, with none.
++    #[test]
++    fn what_scrolls_keeps_the_room_of_a_box_moved_in_it() {
++        for (moved, after, over) in
++            [(0.0, 0.0, 50.0), (-30.0, 0.0, 50.0), (-30.0, 20.0, 70.0), (30.0, 0.0, 80.0), (30.0, 20.0, 80.0)]
++        {
++            let mut taffy: TaffyTree<()> = TaffyTree::new();
++            let tall = Style {
++                size: Size { width: length(10.0), height: length(150.0) },
++                moved: Point { x: (0.0, 0.0), y: (0.0, moved) },
++                ..Default::default()
++            };
++            let tall = taffy.new_leaf(tall).unwrap();
++            let scroller = Style {
++                display: Display::Block,
++                size: Size { width: length(100.0), height: length(100.0) },
++                padding: Rect { left: length(0.0), right: length(0.0), top: length(0.0), bottom: length(after) },
++                overflow: Point { x: Overflow::Hidden, y: Overflow::Hidden },
++                ..Default::default()
++            };
++            let scroller = taffy.new_with_children(scroller, &[tall]).unwrap();
++            taffy.compute_layout(scroller, Size::MAX_CONTENT).unwrap();
++            assert_eq!(taffy.scroll_range(scroller).height, over, "{moved} with {after} after");
++        }
++    }
++
++    /// A box set out of the flow past an edge is scrolled to where it can be, at the right and the bottom, moved or not; past
++    /// the left and the top it can't be reached. Under what clips between, none of it counts.
++    #[test]
++    fn what_stands_past_an_edge_is_scrolled_to_where_it_can_be_reached() {
++        let past = |side: f32, moved: f32, clip: Overflow| {
++            let mut taffy: TaffyTree<()> = TaffyTree::new();
++            let floating = Style {
++                position: Position::Absolute,
++                size: Size { width: length(40.0), height: length(10.0) },
++                inset: Rect { left: length(side), right: auto(), top: length(0.0), bottom: auto() },
++                moved: Point { x: (0.0, moved), y: (0.0, 0.0) },
++                ..Default::default()
++            };
++            let floating = taffy.new_leaf(floating).unwrap();
++            let sized = |overflow: Overflow| Style {
++                size: Size { width: length(100.0), height: length(50.0) },
++                overflow: Point { x: overflow, y: overflow },
++                ..Default::default()
++            };
++            let column = taffy.new_with_children(sized(clip), &[floating]).unwrap();
++            let scroller = taffy.new_with_children(sized(Overflow::Hidden), &[column]).unwrap();
++            taffy.compute_layout(scroller, Size::MAX_CONTENT).unwrap();
++            taffy.scroll_range(scroller).width
++        };
++        assert_eq!(past(80.0, 0.0, Overflow::Visible), 20.0);
++        assert_eq!(past(-20.0, 0.0, Overflow::Visible), 0.0);
++        assert_eq!(past(80.0, -20.0, Overflow::Visible), 0.0);
++        assert_eq!(past(-20.0, 90.0, Overflow::Visible), 10.0);
++        assert_eq!(past(80.0, 0.0, Overflow::Hidden), 0.0);
++    }
+ }

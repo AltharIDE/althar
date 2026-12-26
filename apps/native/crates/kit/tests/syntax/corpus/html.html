@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Althar &mdash; a page</title>
+    <style>
+      body { margin: 0; color: #141417; }
+      .x > p:first-child { font-weight: 600; }
+    </style>
+    <script type="module">
+      import { start } from './main.js'
+      const root = document.querySelector('#root')
+      start(root, { debug: false, count: 3 })
+    </script>
+  </head>
+  <body>
+    <!-- A comment, with -- dashes -->
+    <main id="root" class="app" data-theme="dark" hidden>
+      <p>Hello, <a href="https://example.com/?a=1&amp;b=2" target="_blank">world</a>!</p>
+      <img src="x.png" alt="" width=10>
+      <input type="text" value='single' disabled>
+      <custom-element some-attr></custom-element>
+    </main>
+  </body>
+</html>

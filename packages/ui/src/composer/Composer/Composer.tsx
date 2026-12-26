@@ -499,8 +499,13 @@ export function Composer({
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
+    /* Its room is held as it is measured: let go for that moment, the thread over it would grow into it, and the browser would
+       pull a thread read at its end back up by as much, with each letter typed. */
+    const room = el.parentElement!
+    room.style.minHeight = `${room.offsetHeight}px`
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+    room.style.minHeight = ''
     /* the words arriving draw over the field in its grid cell: measure again when they come and go, not only when the text changes */
   }, [value, interim, ref])
 
@@ -1073,7 +1078,7 @@ function CommandWords({
   const rest = value.slice(head + said)
   const ahead = state.words.trim() === '' ? state.command.takes : undefined
   return (
-    <div ref={ref} className={s.commandWords} aria-hidden="true">
+    <div ref={ref} dir="auto" className={s.commandWords} aria-hidden="true">
       <span className={s.commandName}>{command}</span>
       {rest}
       {ahead !== undefined && <span className={s.ahead}>{ahead}</span>}

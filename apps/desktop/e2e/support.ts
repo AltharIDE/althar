@@ -12,14 +12,16 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 
 import { budget } from '@althar/testing/budget'
-import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+import { _electron as electron, type ElectronApplication, type Locator, type Page, expect as playwright, test } from '@playwright/test'
 
 import { ALL_OFF, type FeatureFlags } from '../src/main/preferences/featureFlags'
 
 /* What the end-to-end tests share: the app launched on a profile of its own, with the fake agents, and the person's ways in. */
+
+/** Waits as the tests' config has it (playwright.config.ts), where a script outside them seeds a profile with these too. */
+const expect = playwright.configure({ timeout: budget.medium })
 
 const app = join(import.meta.dirname, '..')
 
@@ -62,7 +64,9 @@ const quiet = process.platform === 'darwin' && process.env.ALTHAR_E2E_FOREGROUND
 export const displaySwitches: ReadonlyArray<string> =
   process.platform === 'linux' && process.env.ALTHAR_E2E_OZONE === 'headless'
     ? ['--ozone-platform=headless', '--ozone-override-screen-size=1280,1024']
-    : []
+    : process.platform === 'linux' && process.env.DISPLAY === undefined && process.env.WAYLAND_DISPLAY !== undefined
+      ? ['--ozone-platform=wayland']
+      : []
 
 /** The commands the app runs as it would on any computer: git, Node and its npm, and Bun. */
 const TOOLS = ['git', 'node', 'npm', 'npx', 'bun', 'bunx'] as const
@@ -108,10 +112,28 @@ export const appPath = (home: string): string => {
 }
 
 /**
+ * A stand-in for the person's editor, and for the Mac's `open`, which starts one there: first on the app's PATH, each
+ * writes down what it was asked to open, a line each, its paths with `/` on every system, and opens nothing. It is found as
+ * Cursor: on Linux and Windows by its command, Windows' a script, and on a Mac by an app in the home's own folder, before
+ * whichever the computer has.
+ */
+export const standInEditor = (home: string): { readonly path: string; readonly asked: () => string } => {
+  const [bin, log] = [join(home, 'bin'), join(home, 'opened.log')]
+  mkdirSync(bin)
+  mkdirSync(join(home, 'Applications', 'Cursor.app'), { recursive: true })
+  for (const name of ['open', 'cursor']) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 })
+  writeFileSync(join(bin, 'cursor.cmd'), `@echo %*>> "${log}"\r\n`)
+  return {
+    path: `${bin}${delimiter}${appPath(home)}`,
+    asked: () => (existsSync(log) ? readFileSync(log, 'utf8').replaceAll('\\', '/') : ''),
+  }
+}
+
+/**
  * Where the app's home is: `home`, so nothing of the person's (their agents' folders and sign-ins, their git config,
  * `~/Documents`) is what a test finds. On Windows Node reads it from USERPROFILE, and npm's global commands from APPDATA.
  */
-const homeIn = (home: string): Record<string, string> =>
+export const homeIn = (home: string): Record<string, string> =>
   process.platform === 'win32' ? { HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming') } : { HOME: home }
 
 /**
@@ -151,7 +173,7 @@ const refusedIn = (file: string): ReadonlyArray<string> => {
  * however it closed, softly, so what else failed is said too. Outside a spec, as Playwright closes an app it left
  * open, there is none to fail, and the file is left as it is.
  */
-const failRefused = (file: string) => {
+export const failRefused = (file: string) => {
   try {
     test.info()
   } catch {
@@ -162,11 +184,12 @@ const failRefused = (file: string) => {
   expect.soft(refused, 'Moves the app’s runtime refused, which their lifecycles don’t draw').toEqual([])
 }
 
-export const launch = async (
-  home: string,
-  env: Record<string, string> = {},
-  { scheme, switches = [] }: { readonly scheme?: 'system'; readonly switches?: ReadonlyArray<string> } = {},
-) => {
+/**
+ * The environment the app is launched with on `home`, whichever app it is (e2e/driver: Electron's, or the native app's,
+ * whose runtime and shell read the same): `home` as its home, a PATH without the person's agents, the fake agents, and
+ * what the spec adds.
+ */
+export const appEnv = (home: string, env: Record<string, string> = {}): Record<string, string> => {
   // Run from inside an Electron app, as a lead in Althar is, the shell says to run Electron as Node; the app must run as itself.
   // And from inside an agent's sandbox, git is configured for the agent (its proxy, its safe folders): the app's git is its own.
   // Windows names it Path, and a second spelling beside it would leave which one the app reads to chance.
@@ -174,44 +197,89 @@ export const launch = async (
   // buttons, all three, whatever desktop the person running the specs is on (KWin's frame would draw none, GNOME close alone).
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(
-      ([name]) =>
-        name !== 'ELECTRON_RUN_AS_NODE' &&
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined &&
+        entry[0] !== 'ELECTRON_RUN_AS_NODE' &&
         // The real keychain is for a spec that asks for it (pairing.spec.ts), never one inherited from the shell.
-        name !== 'ALTHAR_NATIVE_KEYRING' &&
-        !name.startsWith('GIT_') &&
-        name.toUpperCase() !== 'PATH' &&
-        !DESKTOP_NAMES.includes(name),
+        entry[0] !== 'ALTHAR_NATIVE_KEYRING' &&
+        !entry[0].startsWith('GIT_') &&
+        entry[0].toUpperCase() !== 'PATH' &&
+        !DESKTOP_NAMES.includes(entry[0]),
     ),
   )
-  const refused = join(home, 'refused-moves.log')
+  return {
+    ...inherited,
+    ...homeIn(home),
+    PATH: appPath(home),
+    ALTHAR_PROFILE: join(home, 'profile'),
+    ALTHAR_WORKTREES: join(home, 'worktrees'),
+    ALTHAR_FAKE_AGENTS: '1',
+    ALTHAR_CODE_HOME: home,
+    // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
+    ALTHAR_QUIT_WITHOUT_ASKING: '1',
+    // No tray, whatever the computer running the specs has, so closing the last window quits off a Mac, as on CI's display;
+    // inTray.spec.ts gives it one (ALTHAR_FAKE_TRAY=1). A Mac's menu bar is always there.
+    ...(process.platform === 'darwin' ? {} : { ALTHAR_FAKE_TRAY: '0' }),
+    // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
+    // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
+    ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
+    ALTHAR_REFUSED_MOVES: refusedLog(home),
+    ...(quiet ? { ALTHAR_QUIET: '1' } : {}),
+    ...env,
+  }
+}
+
+/**
+ * The environment of an app that works with the person's own agents, signed in as they are on this computer: the shell's, its
+ * home and its PATH among it, on a profile of its own in `home`. For the specs of real agents, run by hand.
+ */
+export const ownEnv = (home: string, env: Record<string, string> = {}): Record<string, string> => ({
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined &&
+        entry[0] !== 'ELECTRON_RUN_AS_NODE' &&
+        entry[0] !== 'ALTHAR_FAKE_AGENTS' &&
+        // As git hands them to what it runs: the app's git is its own.
+        !entry[0].startsWith('GIT_'),
+    ),
+  ),
+  ALTHAR_PROFILE: join(home, 'profile'),
+  ALTHAR_WORKTREES: join(home, 'worktrees'),
+  ALTHAR_CODE_HOME: home,
+  ALTHAR_QUIT_WITHOUT_ASKING: '1',
+  ...env,
+})
+
+/** Where the app's runtime on `home` says the moves it refused. */
+export const refusedLog = (home: string) => join(home, 'refused-moves.log')
+
+export const launch = async (
+  home: string,
+  env: Record<string, string> = {},
+  {
+    scheme,
+    switches = [],
+    own = false,
+    build = app,
+  }: { readonly scheme?: 'system'; readonly switches?: ReadonlyArray<string>; readonly own?: boolean; readonly build?: string } = {},
+) => {
+  const refused = refusedLog(home)
   const electronApp = await electron.launch({
     timeout: budget.medium,
     // Chromium refuses to run as root with its sandbox, as in a container: there, without it.
     // And Chromium's switches a spec asks for, as for a camera where the machine has none.
-    args: [app, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches, ...switches],
+    args: [build, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches, ...switches],
     ...(scheme === 'system' ? { colorScheme: null } : {}),
-    env: {
-      ...inherited,
-      ...homeIn(home),
-      PATH: appPath(home),
-      ALTHAR_PROFILE: join(home, 'profile'),
-      ALTHAR_WORKTREES: join(home, 'worktrees'),
-      ALTHAR_FAKE_AGENTS: '1',
-      ALTHAR_CODE_HOME: home,
-      // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
-      ALTHAR_QUIT_WITHOUT_ASKING: '1',
-      // No tray, whatever the computer running the specs has, so closing the last window quits off a Mac, as on CI's display;
-      // inTray.spec.ts gives it one (ALTHAR_FAKE_TRAY=1). A Mac's menu bar is always there.
-      ...(process.platform === 'darwin' ? {} : { ALTHAR_FAKE_TRAY: '0' }),
-      // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
-      // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
-      ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
-      ALTHAR_REFUSED_MOVES: refused,
-      ...(quiet ? { ALTHAR_QUIET: '1' } : {}),
-      ...env,
-    },
+    env: own ? ownEnv(home, env) : appEnv(home, env),
   })
   electronApp.once('close', () => failRefused(refused))
+  // With no graphics card, as in a headless Wayland session, Chromium never says a hidden window has drawn, which the app waits for to show it.
+  if (displaySwitches.includes('--ozone-platform=wayland'))
+    await electronApp.evaluate(({ app, BrowserWindow }) => {
+      for (const window of BrowserWindow.getAllWindows()) window.show()
+      app.on('browser-window-created', (_event, window) => window.show())
+    })
   // And once a spec's own close has ended, should the app's end come after it.
   const close = electronApp.close.bind(electronApp)
   electronApp.close = async () => {
@@ -360,13 +428,14 @@ export const sizeWindow = async (electronApp: ElectronApplication, page: Page, w
  * scheduler wakes itself through a port too, with nothing in the message:
  * that goes through.
  */
-export const holdRuntime = async (page: Page) => {
-  await page.evaluate(() => {
+export const holdRuntime = async (page: Page, only?: string) => {
+  await page.evaluate((only) => {
     const held: Array<() => void> = []
     // oxlint-disable-next-line typescript/unbound-method -- applied to the port it was called on
     const post = MessagePort.prototype.postMessage
     MessagePort.prototype.postMessage = function (this: MessagePort, ...args: Parameters<MessagePort['postMessage']>) {
-      if (args[0] === null || args[0] === undefined) post.apply(this, args)
+      const holds = only === undefined || JSON.stringify(args[0])?.includes(`"tag":"${only}"`)
+      if (args[0] === null || args[0] === undefined || !holds) post.apply(this, args)
       else held.push(() => post.apply(this, args))
     } as MessagePort['postMessage']
     Object.assign(window, {
@@ -375,7 +444,7 @@ export const holdRuntime = async (page: Page) => {
         for (const send of held.splice(0)) send()
       },
     })
-  })
+  }, only)
   return () => page.evaluate(() => (window as unknown as { release: () => void }).release())
 }
 
@@ -495,27 +564,6 @@ export const startTask = async (page: Page, title: string, lead = '[lead:finish]
   await start.waitFor()
   await still(page)
   await start.click()
-}
-
-/** Starts a task whose lead works until it is stopped (`[lead:wait]`), and waits for its turn to be delivered: work Quit would stop. */
-export const workingLead = async (page: Page, home: string) => {
-  await startTask(page, 'Keep the session alive', '[lead:wait]')
-  await expect
-    .poll(() => {
-      const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
-      try {
-        return (
-          store
-            .prepare(`SELECT t.id FROM turn_deliveries d
-          JOIN threads t ON t.id = d.thread_id JOIN tasks k ON k.id = t.task_id
-          WHERE k.title = 'Keep the session alive' AND d.state = 'delivered' LIMIT 1`)
-            .get() !== undefined
-        )
-      } finally {
-        store.close()
-      }
-    })
-    .toBe(true)
 }
 
 /** Quits with work running, as a second Quit does: it says yes to the question the first asks. */

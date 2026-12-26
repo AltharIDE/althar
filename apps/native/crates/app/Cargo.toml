@@ -1,0 +1,151 @@
+[package]
+name = "althar-native"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# The window as the conformance suite reads a story (hooks/case.rs).
+althar-case = { path = "../case", optional = true }
+althar-client = { path = "../client" }
+althar-contract = { path = "../contract" }
+# The theme the driver shows the window in (`appearance light`), as the kit's parts read it, and the kit's root type,
+# which the island is drawn in (island.rs).
+althar-kit = { path = "../kit" }
+# The window's own buttons, in the desktop's manner, and what a double-click on its bar does (chrome.rs).
+althar-kit-chrome = { path = "../kit-chrome" }
+# The island round a Mac's notch (island.rs) draws the kit's `Island`.
+althar-kit-home = { path = "../kit-home" }
+# The test driver grows a finished task's card (hooks.rs).
+althar-kit-coordinator = { path = "../kit-coordinator", optional = true }
+# The thread's Markdown asks the web helper for its diagrams (pages.rs), in the kit's colours.
+althar-kit-reads = { path = "../kit-reads" }
+althar-kit-thread = { path = "../kit-thread", optional = true }
+althar-shell = { path = "../shell" }
+althar-store = { path = "../store" }
+althar-tokens = { path = "../tokens" }
+althar-window = { path = "../window" }
+althar-web = { path = "../web" }
+althar-web-view = { path = "../web-view" }
+althar-words = { path = "../words" }
+async-channel = "=2.5.0"
+# The window's connection is a socket the shell hands over: read on the contract's executor-free futures.
+async-io = "=2.7.0"
+# The bytes of a socket to a run on a worker, as the contract carries them (tunnels.rs).
+base64 = "=0.22.1"
+# A comment's picture, named by its digest as the artifact store will name it.
+sha2 = "=0.11.3"
+# What GPUI's loader of pictures by address answers with (pictures.rs).
+anyhow.workspace = true
+futures-lite.workspace = true
+# The id of a call the driver makes of this computer, as the runtime makes one.
+uuid = { version = "=1.29.3", features = ["v4"] }
+gpui-kit.workspace = true
+serde_json.workspace = true
+# The tray's mark, read from resources/tray's PNGs into the pixels each platform's tray takes (in the lock, as GPUI's).
+png = "=0.18.1"
+# Cmd/Ctrl+Shift+Esc from anywhere, as Electron's globalShortcut holds it (hotkey.rs): an X11 grab on Linux, on x11rb as
+# GPUI's X11 platform is.
+global-hotkey = "=0.11.0"
+# The window's icon on X11, which GPUI takes as image's RGBA buffer (in the lock, as GPUI's), made small with its resize.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+# When a season's icon ends, as the shell's icons read it.
+jiff.workspace = true
+# The person's languages, as a Mac and Windows list them: the version the tree has already.
+sys-locale = "=0.3.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+# The tray's mark on Linux: a StatusNotifierItem on the session bus, as Electron hands its mark over (tray.rs). Not
+# tray-icon, which needs GTK and a GTK loop there; ksni speaks D-Bus on zbus, with no GTK, on async-io as zbus already
+# runs in this app.
+[target.'cfg(target_os = "linux")'.dependencies]
+# What glibc's oldest hasn't in the version the program would ask for (older_glibc.rs), in the lock already.
+libm = "=0.2.16"
+ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "blocking"] }
+# The window manager's frame taken off where GPUI leaves it (chrome.rs), and the window's picture (picture.rs), in the
+# lock as GPUI's X11 platform has it.
+# And its monitors (screens.rs), and whether it answers at all (unopened.rs).
+x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
+
+# The system's own handle of the window (chrome.rs, picture.rs), in the lock as GPUI's platforms have it.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+raw-window-handle = "=0.6.2"
+
+# A Mac's Dock (dock.rs): its icon and badge through AppKit, in the lock as GPUI's Mac platform has them.
+[target.'cfg(target_os = "macos")'.dependencies]
+raw-window-handle = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSBitmapImageRep",
+  "NSDockTile",
+  "NSImage",
+  "NSImageRep",
+  "NSResponder",
+  "NSScreen",
+  "NSWorkspace",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSData",
+  "NSDictionary",
+  "NSEnumerator",
+  "NSGeometry",
+  "NSString",
+] }
+
+# The console's Ctrl+C and closing, and the session's end, heard as Unix's signals are (signals.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_Xps",
+  "Win32_System_Console",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# The tray's mark on a Mac and Windows (tray.rs): tray-icon without its Linux default (libappindicator).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tray-icon = { version = "=0.28.0", default-features = false }
+
+# What the launch tests ask of Windows as it ends a session (tests/launch.rs): why the app holds it.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Shutdown"] }
+
+# The program's icon and what its Properties say, on Windows alone (build.rs): in the lock as GPUI's manifest and pictures
+# have them.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "=3.0.12"
+image = { version = "=0.25.10", default-features = false, features = ["ico", "png"] }
+
+[features]
+# What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
+# or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
+test-hooks = [
+  "dep:althar-case",
+  "dep:althar-kit-thread",
+  "image/png",
+  "dep:althar-kit-coordinator",
+  "althar-kit-coordinator/test-hooks",
+  "althar-kit-home/test-hooks",
+  "gpui-kit/driver",
+  "althar-kit/test-support",
+  "althar-shell/test-hooks",
+  "althar-window/test-hooks",
+  "althar-web/test-hooks",
+]
+
+# The app's own tests: the window's drafts on the store's test runtime.
+[dev-dependencies]
+althar-store = { path = "../store", features = ["testing"] }
+# A log's folder of a test's own.
+tempfile = "=3.27.0"

@@ -37,6 +37,25 @@ export const Pending: Story = {
   },
 }
 
+/** A change with a comment, before it is applied: what it would say, whole, under the issue. */
+export const WithAComment: Story = {
+  args: {
+    issues: [
+      {
+        mark: Brand.Linear,
+        source: 'Linear',
+        key: 'DEV-67',
+        href: 'https://linear.app/kestrel/issue/DEV-67',
+        title: 'Refunds skip the rate limiter',
+        changes: [
+          { field: 'status', to: 'In Review' },
+          { field: 'comment', to: 'The limiter now counts refunds per partner. The change is in review as PR #1184.' },
+        ],
+      },
+    ],
+  },
+}
+
 /** Every field a tracker has: a milestone, a parent, people added and taken off, a due date and a new description. */
 export const EveryField: Story = {
   args: {

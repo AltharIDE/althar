@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { deflateSync } from 'node:zlib'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { launch, openFirstProject, reveal, say, sizeWindow, startTask, still, toConversation } from './support'
+import { expect, launch, type Loc } from './driver/driver'
+import { openFirstProject, say, startTask, toConversation } from './driver/flows'
 
 /*
  * A task's changed markdown file in a real window, with the fake agent: it
@@ -45,6 +46,12 @@ const chunk = (type: string, data: Buffer) => {
   return Buffer.concat([length, body, sum])
 }
 
+/** Scrolls to a part of the page, and waits until it is in view. */
+const reveal = async (what: Loc) => {
+  await what.scrollIntoViewIfNeeded()
+  await expect(what).toBeInViewport()
+}
+
 /** A flat-coloured picture, as a PNG. */
 const picture = (width: number, height: number, [red, green, blue]: readonly [number, number, number]) => {
   const head = Buffer.alloc(13)
@@ -68,10 +75,11 @@ test('a changed markdown file opens rendered from the change set and from the th
   write(repo, 'docs/guide.md', '# Guide\n')
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'Docs')
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, 1300, 900)
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1300, 900)
+    await openFirstProject(app, repo)
     await startTask(page, 'Document refunds', '[lead:finish]')
     const worktree = git(repo, 'worktree', 'list', '--porcelain')
       .split('\n\n')
@@ -103,16 +111,16 @@ test('a changed markdown file opens rendered from the change set and from the th
     await expect(changes.getByRole('group', { name: 'Added' }).first()).toContainText('partner budget')
     await expect(changes.getByRole('group', { name: 'Removed' })).toContainText('Refunds are paid by hand.')
     await expect(changes.getByRole('img', { name: 'Refund flow' })).toHaveAttribute('src', /^data:image\/png;base64,/)
-    await still(page)
-    await page.screenshot({ path: 'test-results/markdown-changes.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/markdown-changes.png', animations: 'disabled' })
 
     // Rendered is the page as it is now, to read: nothing marked, nothing it took out.
     await changes.getByRole('radio', { name: /Rendered/ }).click()
     await expect(changes.getByRole('heading', { name: 'kestrel' })).toBeVisible()
     await expect(changes.getByRole('group', { name: 'Added' })).toHaveCount(0)
     await expect(changes.getByRole('group', { name: 'Removed' })).toHaveCount(0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/markdown-rendered.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/markdown-rendered.png', animations: 'disabled' })
 
     // Source is its diff, a click away; M goes on, back to the page.
     await changes.getByRole('radio', { name: /Source/ }).click()
@@ -132,8 +140,8 @@ test('a changed markdown file opens rendered from the change set and from the th
     await expect(panel.getByRole('group', { name: 'Added' }).first()).toContainText('partner budget')
     await expect(panel.getByRole('img', { name: 'Refund flow' })).toHaveAttribute('src', /^data:image\/png;base64,/)
     await page.mouse.move(10, 400)
-    await still(page)
-    await page.screenshot({ path: 'test-results/markdown-panel.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/markdown-panel.png', animations: 'disabled' })
     await panel.focus()
     await page.keyboard.press('m')
     await expect(panel.getByRole('radio', { name: 'Source' })).toBeChecked()
@@ -141,7 +149,7 @@ test('a changed markdown file opens rendered from the change set and from the th
     // Source is what the task changed, as a diff: what it took out too.
     await expect(panel.getByRole('group', { name: 'README.md' })).toContainText('Refunds are paid by hand.')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -159,10 +167,11 @@ test('this repository’s own README, written mostly in HTML, opens as GitHub dr
   write(repo, 'README.md', readme)
   git(repo, 'add', '.')
   git(repo, 'commit', '-q', '-m', 'README')
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, 1300, 900)
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1300, 900)
+    await openFirstProject(app, repo)
     await startTask(page, 'Say it is early', '[lead:finish]')
     const worktree = git(repo, 'worktree', 'list', '--porcelain')
       .split('\n\n')
@@ -190,6 +199,12 @@ test('this repository’s own README, written mostly in HTML, opens as GitHub dr
       'src',
       /^data:image\/png;base64,/,
     )
+    // Drawn, not only there: as wide as the page, as `width="100%"` has it, and in its own shape (2560 by 800).
+    const shape = async (name: RegExp) => {
+      const box = await changes.getByRole('img', { name }).boundingBox()
+      return box === null ? null : { wide: Math.round(box.width), shape: Math.round((box.width / box.height) * 10) / 10 }
+    }
+    await expect.poll(() => shape(/Building software has never felt so fast/)).toEqual({ wide: 640, shape: 3.2 })
     // Its sections are headings, whatever the README says of itself now.
     const sections = [...readme.matchAll(/^## (.+)$/gm)].map((one) => one[1] ?? '')
     await expect(changes.getByRole('heading', { name: sections[0] ?? '' })).toBeVisible()
@@ -198,18 +213,18 @@ test('this repository’s own README, written mostly in HTML, opens as GitHub dr
     await expect(changes.getByRole('note', { name: 'Note' })).toContainText(opening)
     await expect(changes.getByRole('note', { name: 'Note' })).not.toContainText('[!NOTE]')
     await expect(changes.getByText(/<\/?(p|a|img|picture|table|td)\b/)).toHaveCount(0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/readme-top.png', scale: 'css', animations: 'disabled' })
-    await reveal(page, changes.getByRole('heading', { name: sections[1] ?? '' }))
+    await page.still()
+    await page.screenshot({ path: 'test-results/readme-top.png', animations: 'disabled' })
+    await reveal(changes.getByRole('heading', { name: sections[1] ?? '' }))
     await expect(changes.getByRole('img', { name: /The first screen/ })).toHaveAttribute('src', /^data:image\/jpeg;base64,/)
-    await page.screenshot({ path: 'test-results/readme-features.png', scale: 'css', animations: 'disabled' })
-    await reveal(page, changes.getByRole('note', { name: 'Note' }))
-    await page.screenshot({ path: 'test-results/readme-get-started.png', scale: 'css', animations: 'disabled' })
+    await page.screenshot({ path: 'test-results/readme-features.png', animations: 'disabled' })
+    await reveal(changes.getByRole('note', { name: 'Note' }))
+    await page.screenshot({ path: 'test-results/readme-get-started.png', animations: 'disabled' })
 
     // What the task changed is marked on the same page.
     await changes.getByRole('radio', { name: /Changes/ }).click()
     await expect(changes.getByRole('group', { name: 'Added' })).toContainText('It is early')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

@@ -312,6 +312,48 @@ export const AFailingCheck: Story = {
   },
 }
 
+/** Another task's review, open: the files it read, what it found, and Remove, which asks first. */
+export const AReviewRemoved: Story = {
+  args: {
+    parts: [
+      {
+        id: 'review',
+        icon: 'answer',
+        name: 'Review of #635',
+        detail: '2 findings',
+        facts: [['By', 'Sol']],
+        body: (
+          <PartLines
+            lines={[
+              ['apps/desktop/src/renderer/features/runs/pill/RunPill.tsx', '+42 −8'],
+              ['apps/desktop/build/icon.png', '', 'path'],
+              ['The address is cut before its port', 'Blocking', 'text'],
+              ['A run that ended keeps its spinner', 'Nit', 'text'],
+            ]}
+          />
+        ),
+        actions: [
+          { label: 'Open', onClick: fn(), icon: 'external' },
+          {
+            label: 'Remove',
+            onClick: fn(),
+            variant: 'quiet',
+            end: true,
+            confirm: { says: 'Its findings go with it.', keep: 'Keep it', go: 'Remove it' },
+          },
+        ],
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /Parts, 1/ }))
+    const body = within(document.body)
+    await userEvent.click(body.getByRole('button', { name: 'Review of #635' }))
+    await userEvent.click(body.getByRole('button', { name: 'Remove' }))
+    await expect(body.getByRole('button', { name: 'Remove it' })).toBeVisible()
+  },
+}
+
 /** Add: what a task can take on. */
 export const Add: Story = {
   play: async ({ canvasElement }) => {

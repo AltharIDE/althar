@@ -62,6 +62,8 @@ None of the six newer agents has run a signed-in contract run against its vendor
 
 ## The Node the adapters run on
 
+**Kept, 20 Dec 2026:** the bundled adapters stay on Node. The runtime is TypeScript and runs on Node too, in Electron's utility process or, under the native app and `apps/host`, on Node itself. Were it moved to Rust, which is planned and not begun ([the runtime in Rust](../plans/native/runtime.md)), Node would stay for the adapters and the fake agent alone, as separate processes as below. Writing our own adapters for Claude Code and Codex was weighed and not taken: it ties Althar to protocols their makers can change.
+
 The packaged app ships the official Node build, at Electron's own Node version. It sits at `Contents/Resources/node/bin/node` (`resources/node/bin/node` on Linux, `node.exe` on Windows), and the bundled adapters run on it. `scripts/node.ts` pins it by SHA-256, and packaging refuses an archive that doesn't match.
 
 - **Electron's `runAsNode` fuse is off,** so no process can run Althar's signed binary as Node, under Althar's identity and with the permissions the person gave Althar, such as the microphone.

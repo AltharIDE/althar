@@ -32,6 +32,9 @@ export const MovedAtALimit: Story = { args: strip(MOVED) }
 /** A step that went quiet, started afresh. */
 export const StartedAfresh: Story = { args: strip(RESTARTED) }
 
+/** What happened to one task, by its name. */
+export const OfATask: Story = { args: { ...strip(MOVED), task: 'rate-limit-refunds' } }
+
 /** Something across every project, which names no project. */
 export const Everywhere: Story = { args: strip(ANSWERED) }
 

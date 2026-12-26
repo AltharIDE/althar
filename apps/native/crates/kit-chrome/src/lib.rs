@@ -1,0 +1,51 @@
+//! The kit's chrome area, `packages/ui/src/chrome`: the window's bars, tabs, sheets and meters. It stands on
+//! `althar-kit` alone: areas never import each other (`packages/ui/layers.js`).
+//!
+//! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
+//! says how it is made from it and shown to match.
+//!
+//! A module still being written is behind its group's switch (`wip-<group>`, crates/kit/PORTING.md, "Rules"), so the
+//! crate everyone builds keeps compiling; the switch comes off a module once it compiles and passes clippy.
+
+pub mod abandon_task;
+pub mod attach_pull_request;
+pub mod back_crumb;
+pub mod chrome_button;
+pub mod finder;
+#[cfg(test)]
+mod harness;
+pub mod link_refused;
+pub mod load_meter;
+pub mod offline;
+pub mod pane_layout;
+pub mod plan_gauge;
+pub mod project_header;
+pub mod project_switcher;
+pub mod project_tabs;
+pub mod quit_work;
+pub mod reach_line;
+pub mod remove_project;
+pub mod report_problem;
+pub mod room_switch;
+pub mod run_button;
+pub mod run_place;
+mod sheet;
+pub mod sign_in_ends;
+pub mod status_line;
+pub mod task_header;
+pub mod task_menu;
+pub mod task_parts;
+pub mod task_waits;
+pub mod terminal_view;
+pub mod title_bar;
+pub mod update_ready;
+pub mod updates;
+pub mod window_buttons;
+pub mod window_drag;
+pub mod work_status;
+
+/// A handler told a yes or no: a part opened or closed, a switch turned.
+pub type OnBool = std::rc::Rc<dyn Fn(bool, &mut gpui_kit::Window, &mut gpui_kit::App)>;
+/// A handler told only that it happened.
+pub type OnPress = std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
+mod turning;

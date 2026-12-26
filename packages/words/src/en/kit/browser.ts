@@ -75,4 +75,18 @@ const commentBox: CommentBoxText = {
   remove: 'Remove',
 }
 
-export const browser = { pagePanel, pageLine, commentBox }
+/** A dialog the page shows (`alert`, `confirm`, `prompt`), drawn over it by the window until it is answered. */
+interface PageDialogText {
+  /** The dialog's name, for assistive technology: what kind it is. */
+  label: (kind: 'alert' | 'confirm' | 'prompt') => string
+  ok: string
+  cancel: string
+}
+
+const pageDialog: PageDialogText = {
+  label: (kind) => (kind === 'alert' ? 'The page says' : kind === 'confirm' ? 'The page asks' : 'The page asks for words'),
+  ok: 'OK',
+  cancel: 'Cancel',
+}
+
+export const browser = { pagePanel, pageLine, commentBox, pageDialog }

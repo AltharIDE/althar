@@ -273,6 +273,8 @@ const moved = (from: DOMRect, to: DOMRect) => Math.abs(from.left - to.left) >= 0
 const same = (one: DOMRect, other: DOMRect) => !moved(one, other)
 const resized = (from: DOMRect, to: DOMRect) => Math.abs(from.width - to.width) >= 1
 const changed = (from: DOMRect, to: DOMRect) => moved(from, to) || resized(from, to) || Math.abs(from.height - to.height) >= 1
+const exactly = (one: DOMRect, other: DOMRect) =>
+  one.left === other.left && one.top === other.top && one.width === other.width && one.height === other.height
 const offscreen = (r: DOMRect) => r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth
 
 const clear = (color: string) => color === 'transparent' || color === 'rgba(0, 0, 0, 0)'
@@ -298,12 +300,19 @@ const shift = (r: DOMRect, x: number, y: number) => new DOMRect(r.left + x, r.to
  * read of the page is in the window's px, a `translate` of ours in its own.
  * Within the app, 1; drawn smaller as a picture of the app (a page shows the
  * screen scaled down), a move read on the page is that much shorter in its
- * own px, and slid by the page's px it would overshoot and jump back.
+ * own px, and slid by the page's px it would overshoot and jump back. What
+ * the item itself is scaled by, still growing in, is no part of that: its
+ * `translate` goes by the page's px around it.
  */
-const scaleOf = (el: HTMLElement, r: DOMRect) => ({
-  x: el.offsetWidth > 0 ? r.width / el.offsetWidth : 1,
-  y: el.offsetHeight > 0 ? r.height / el.offsetHeight : 1,
-})
+const scaleOf = (el: HTMLElement, r: DOMRect) => {
+  const [across = 1, down = across] = getComputedStyle(el)
+    .scale.split(' ')
+    .map((one) => Number.parseFloat(one) || 1)
+  return {
+    x: el.offsetWidth > 0 ? r.width / (el.offsetWidth * across) : 1,
+    y: el.offsetHeight > 0 ? r.height / (el.offsetHeight * down) : 1,
+  }
+}
 
 interface Size {
   readonly w: number
@@ -333,6 +342,13 @@ const layer = () => {
 const lay = (el: HTMLElement, at: DOMRect, size: Size) => {
   el.removeAttribute('data-move')
   for (const named of [el, ...el.querySelectorAll('[id]')]) named.removeAttribute('id')
+  const k = put(el, at, size)
+  layer().append(el)
+  return k
+}
+
+/** Puts it there within the layer (lay), as again where that moved. */
+const put = (el: HTMLElement, at: DOMRect, size: Size) => {
   const k = { x: size.w > 0 ? at.width / size.w : 1, y: size.h > 0 ? at.height / size.h : 1 }
   // Laid out as it shows, to the px's rounding: the app's own, at 1.
   const drawn = Math.abs(k.x - 1) >= 0.02 || Math.abs(k.y - 1) >= 0.02
@@ -348,7 +364,6 @@ const lay = (el: HTMLElement, at: DOMRect, size: Size) => {
     boxSizing: 'border-box',
     ...(drawn ? { scale: `${k.x} ${k.y}` } : {}),
   })
-  layer().append(el)
   return drawn ? k : { x: 1, y: 1 }
 }
 
@@ -366,6 +381,16 @@ interface Running {
 
 /** What of ours is moving each item. */
 const running = new Map<HTMLElement, Running>()
+
+/** The item of `root` that shows at a point while its copy travels there, and where it shows: it is unseen in its own place till then. */
+export const travellingAt = (root: HTMLElement, x: number, y: number) => {
+  for (const [el, one] of [...running].toReversed()) {
+    if (el.style.visibility !== 'hidden' || !root.contains(el)) continue
+    const shown = one.shown()
+    if (x >= shown.left && x <= shown.right && y >= shown.top && y <= shown.bottom) return { el, shown }
+  }
+  return null
+}
 
 /** What a ListMotion set moving, each put away by calling it. */
 type Own = Set<() => void>
@@ -417,7 +442,10 @@ const slide = (own: Own, el: HTMLElement, from: DOMRect, to: DOMRect, above: boo
   )
 }
 
-/** Travels from where it stood, as a copy above the page, while it waits unseen in its new place. */
+/**
+ * Travels from where it stood, as a copy above the page, while it waits unseen in its new place. That place may move
+ * meanwhile, as a board's lane does that widens: the copy goes with it, so it lands where the item shows.
+ */
 const travel = (own: Own, el: HTMLElement, from: DOMRect, to: DOMRect) => {
   const twin = el.cloneNode(true) as HTMLElement
   lay(twin, to, sizeOf(el))
@@ -425,7 +453,16 @@ const travel = (own: Own, el: HTMLElement, from: DOMRect, to: DOMRect) => {
   const hidden = el.style.visibility
   el.style.visibility = 'hidden'
   const one = twin.animate([{ translate: `${from.left - to.left}px ${from.top - to.top}px` }, { translate: '0px 0px' }], MOTION.move)
+  let at = to
+  const follow = () => {
+    const now = el.getBoundingClientRect()
+    // Nowhere while its lane is folded away: the copy stays where it was going.
+    if (now.width > 0 && !exactly(at, now)) put(twin, (at = now), sizeOf(el))
+    frame = requestAnimationFrame(follow)
+  }
+  let frame = requestAnimationFrame(follow)
   journey(own, el, one, { to, shown: () => twin.getBoundingClientRect(), place: () => el.getBoundingClientRect() }, () => {
+    cancelAnimationFrame(frame)
     twin.remove()
     el.style.visibility = hidden
   })

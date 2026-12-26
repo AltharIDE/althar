@@ -122,6 +122,9 @@ export const OneAtATime: Story = {
 }
 
 /** Narrow: what is in, and what isn't in line yet, keep only their marks; opened, titles end in "…". */
+/** All merged and seen: it goes, and what it held stays still while it does. */
+export const Leaving: Story = { args: { leaving: true } }
+
 export const Narrow: Story = { render: (args) => <Edge {...args} width={380} /> }
 
 export const NarrowOpened: Story = {

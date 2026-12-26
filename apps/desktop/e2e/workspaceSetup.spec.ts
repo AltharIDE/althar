@@ -1,14 +1,15 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { API_VERSION } from '@althar/contracts'
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, still } from './support'
+import { expect, launch, type App, type Loc, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Connect a workspace, a first one, set up over SSH, in the real window with main's own setup: a fake OpenSSH plays the
@@ -30,7 +31,8 @@ case "$(basename "$0")" in
   ssh-add) exit 1 ;;
   sftp) cat > /dev/null; exit 0 ;;
 esac
-if [ "$1" = -G ]; then printf 'hostname vps.example.com\\nport 22\\nuserknownhostsfile %s\\n' "$state/known_hosts"; exit 0; fi
+# Its known hosts are the app's to read, by the system's own path where this sh has another.
+if [ "$1" = -G ]; then printf 'hostname vps.example.com\\nport 22\\nuserknownhostsfile %s\\n' "$(cygpath -m "$state/known_hosts" 2> /dev/null || echo "$state/known_hosts")"; exit 0; fi
 for last; do :; done
 # The workspace's own commands, as the app runs them to check and connect: on "the server", here.
 case "$last" in
@@ -53,7 +55,7 @@ case "$last" in
     looked ;;
   *"'status'"*)
     if [ ! -f "$state/started" ]; then ev setup failed ',"code":"SetupNotFound"'; exit 1; fi
-    info=$("$program/launcher" status --json) || exit 1
+    info=$("$program/launcher" status --json 2>> "$state/said") || { echo "status ended $?" >> "$state/said"; exit 1; }
     workspace=$(printf '%s' "$info" | field homeId)
     device=$(printf '%s' "$info" | field hostDeviceId)
     early="{\\"protocol\\":1,\\"step\\":\\"setup\\",\\"state\\":\\"started\\"},{\\"protocol\\":1,\\"step\\":\\"setup\\",\\"state\\":\\"done\\",\\"homeId\\":\\"$workspace\\"},{\\"protocol\\":1,\\"step\\":\\"start\\",\\"state\\":\\"started\\"}"
@@ -116,17 +118,58 @@ const release = () => {
   }
 }
 
-const shoot = async (page: Page, name: string, schemes: ReadonlyArray<'light' | 'dark'> = ['light', 'dark']) => {
+const shoot = async (page: Win, name: string, schemes: ReadonlyArray<'light' | 'dark'> = ['light', 'dark']) => {
   for (const scheme of schemes) {
-    await page.emulateMedia({ colorScheme: scheme })
-    await still(page)
-    await page.getByRole('dialog').screenshot({ path: `test-results/home-setup-${name}-${scheme}.png`, scale: 'css' })
+    await page.emulate({ colorScheme: scheme })
+    await page.still()
+    await page.getByRole('dialog').screenshot({ path: `test-results/home-setup-${name}-${scheme}.png` })
   }
-  await page.emulateMedia({ colorScheme: 'light' })
+  await page.emulate({ colorScheme: 'light' })
 }
+
+/** The programs of OpenSSH the app runs, each the script by its own name. */
+const OPENSSH = ['ssh', 'ssh-keyscan', 'ssh-add', 'sftp']
+
+/**
+ * Windows starts no script by its name: there each program is this one, which gives Git's own sh the script beside it, by its
+ * name, and the rest of its command line as it came, its streams its own. HOME is the spec's, for the script to keep to.
+ */
+const STARTER = String.raw`using System;
+using System.Diagnostics;
+using System.IO;
+
+static class Starter {
+  static int Main() {
+    string me = Process.GetCurrentProcess().MainModule.FileName;
+    string line = Environment.CommandLine;
+    int end = line.StartsWith("\"") ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');
+    string rest = end <= 0 || end >= line.Length ? "" : line.Substring(end);
+    string script = Path.ChangeExtension(me, null).Replace('\\', '/');
+    string sh = Path.Combine(Environment.GetEnvironmentVariable("ProgramFiles") ?? "C:\\Program Files", "Git\\bin\\sh.exe");
+    // Reading none as files (below), it takes a quote inside an argument doubled, never by the backslash it came with.
+    var start = new ProcessStartInfo(sh, "\"" + script + "\"" + rest.Replace("\\\"", "\"\"")) { UseShellExecute = false };
+    start.EnvironmentVariables["HOME"] = Path.GetDirectoryName(Path.GetDirectoryName(me)).Replace('\\', '/');
+    // Its sh would read an argument's * as files, and rewrite what looks like a path for the programs it runs.
+    start.EnvironmentVariables["MSYS"] = "noglob";
+    start.EnvironmentVariables["MSYS_NO_PATHCONV"] = "1";
+    using (var ran = Process.Start(start)) {
+      ran.WaitForExit();
+      return ran.ExitCode;
+    }
+  }
+}
+`
+const starter = resolve('test-results/openssh-starter.exe')
 
 const fixture = resolve('test-results/home-host.mjs')
 test.beforeAll(() => {
+  if (process.platform === 'win32') {
+    const source = resolve('test-results/openssh-starter.cs')
+    writeFileSync(source, STARTER)
+    rmSync(starter, { force: true })
+    const make = `Add-Type -Path '${source}' -OutputAssembly '${starter}' -OutputType ConsoleApplication`
+    execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', make], { stdio: 'pipe' })
+  }
   execFileSync('bun', ['build', 'e2e/workspaceHost.ts', '--target=node', `--outfile=${fixture}`], { stdio: 'pipe' })
 })
 
@@ -137,20 +180,21 @@ const start = async (env: Readonly<Record<string, string>> = {}) => {
   mkdirSync(projects)
   const tools = join(home, 'openssh')
   mkdirSync(tools)
-  writeFileSync(join(tools, 'ssh'), fakeSsh, { mode: 0o755 })
-  for (const name of ['ssh-keyscan', 'ssh-add', 'sftp']) symlinkSync(join(tools, 'ssh'), join(tools, name))
+  for (const name of OPENSSH) writeFileSync(join(tools, name), fakeSsh, { mode: 0o755 })
+  if (process.platform === 'win32') for (const name of OPENSSH) copyFileSync(starter, join(tools, `${name}.exe`))
   const signed = release()
   writeFileSync(join(home, 'release.pub'), signed.key)
-  const { electronApp, page } = await launch(home, {
+  const app = await launch(home, {
     ALTHAR_SSH_TOOLS: tools,
     ALTHAR_HOST_RELEASE_KEY: join(home, 'release.pub'),
     ALTHAR_HOST_RELEASE_MANIFEST: signed.manifest,
     ...env,
   })
-  await openFirstProject(electronApp, page, repository(projects))
+  const page = app.window
+  await openFirstProject(app, repository(projects))
   // Room for the whole dialog as its steps come, as a window of the person's has.
-  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 960))
-  const state = join(await electronApp.evaluate(() => process.env.HOME ?? ''), 'fake-server')
+  await page.setSize(1280, 960)
+  const state = join(home, 'fake-server')
   mkdirSync(state, { recursive: true })
   // What setup installs there: the fixture host, serving this app's own profile as the workspace.
   const profile = join(home, 'profile')
@@ -163,21 +207,27 @@ const start = async (env: Readonly<Record<string, string>> = {}) => {
   )
   await expect.poll(() => existsSync(join(profile, 'api/endpoint.json'))).toBe(true)
   const endpoint: { homeId: string } = JSON.parse(readFileSync(join(profile, 'api/endpoint.json'), 'utf8'))
-  return { home, electronApp, page, state, workspaceId: endpoint.homeId }
+  return { home, app, page, state, workspaceId: endpoint.homeId }
 }
 
-const openSetup = async (page: Page) => {
+/** A step of the setup, as it stands. */
+const step = (dialog: Loc, name: string, state: 'done' | 'failed') => dialog.marked('data-state', state).filter({ hasText: name })
+
+const openSetup = async (page: Win) => {
   await page.getByRole('button', { name: 'Computers', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Connect a workspace…', exact: true }).click()
 }
 
-const closing = async (electronApp: ElectronApplication, home: string) => {
-  await electronApp.close()
+const closing = async (app: App, home: string) => {
+  await app.close()
+  // What the fake server's workspace said where it wouldn't say how it stands, for who looks into a failure.
+  const said = join(home, 'fake-server', 'said')
+  if (existsSync(said)) writeFileSync(`test-results/home-setup-server-${Date.now()}.log`, readFileSync(said, 'utf8').slice(-20_000))
   rmSync(home, { recursive: true, force: true })
 }
 
 test('sets a first workspace up over SSH, as steps, from what a workspace is to its own window, light and dark', async () => {
-  const { home, electronApp, page, state, workspaceId } = await start()
+  const { home, app, page, state, workspaceId } = await start()
   try {
     writeFileSync(join(state, 'hold-get'), '')
     writeFileSync(join(state, 'hold-start'), '')
@@ -211,14 +261,12 @@ test('sets a first workspace up over SSH, as steps, from what a workspace is to 
     await page.keyboard.press('Escape')
     const chip = page.getByRole('button', { name: /^Setting up vps\.example\.com: Getting althar-host · 4\d%\. Show it$/ })
     await expect(chip).toBeVisible()
-    await still(page)
-    await chip.screenshot({ path: 'test-results/home-setup-7-chip.png', scale: 'css' })
-    rmSync(join(state, 'hold-get'))
+    await page.still()
+    await chip.screenshot({ path: 'test-results/home-setup-7-chip.png' })
+    // Pressed while it says so, then the download goes on.
     await chip.click()
-    await expect(dialog.getByText('Make it a workspace', { exact: true }).locator('xpath=ancestor::li')).toHaveAttribute(
-      'data-state',
-      'done',
-    )
+    rmSync(join(state, 'hold-get'))
+    await expect(step(dialog, 'Make it a workspace', 'done')).toBeVisible()
 
     // Set up: the workspace it made is read by the app's own check, over the same ssh, and is the one the setup reported.
     rmSync(join(state, 'hold-start'))
@@ -230,19 +278,17 @@ test('sets a first workspace up over SSH, as steps, from what a workspace is to 
     expect(existsSync(join(home, 'profile', 'home-setup.json'))).toBe(true)
 
     // Connect saves it and opens its window, over the connection the app makes to it; the setup is done with.
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
-    const remote = await opened
+    const remote = await app.opening(() => dialog.getByRole('button', { name: 'Connect', exact: true }).click())
     await expect(remote.getByRole('button', { name: 'My VPS, over SSH. Computers', exact: true })).toBeVisible()
-    expect(await remote.evaluate(async () => (await window.althar.workspaces!.state()).connection)).toBe('connected')
+    expect((await remote.connection()).state).toBe('connected')
     await expect.poll(() => existsSync(join(home, 'profile', 'home-setup.json'))).toBe(false)
     for (const scheme of ['light', 'dark'] as const) {
-      await remote.emulateMedia({ colorScheme: scheme })
-      await still(remote)
-      await remote.screenshot({ path: `test-results/home-setup-9-home-${scheme}.png`, scale: 'css' })
+      await remote.emulate({ colorScheme: scheme })
+      await remote.still()
+      await remote.screenshot({ path: `test-results/home-setup-9-home-${scheme}.png` })
     }
   } finally {
-    await closing(electronApp, home)
+    await closing(app, home)
   }
 })
 
@@ -254,7 +300,7 @@ test('on the home’s window, a new project finds a repository only on GitHub, a
   const web = join(remotes, 'web.git')
   execFileSync('git', ['clone', '--quiet', '--bare', source, api])
   execFileSync('git', ['clone', '--quiet', '--bare', source, web])
-  const { home, electronApp, page } = await start({ ALTHAR_FAKE_REMOTE_API: api, ALTHAR_FAKE_REMOTE_WEB: web, ALTHAR_FAKE_LIMITED: '1' })
+  const { home, app, page } = await start({ ALTHAR_FAKE_REMOTE_API: api, ALTHAR_FAKE_REMOTE_WEB: web, ALTHAR_FAKE_LIMITED: '1' })
   try {
     await openSetup(page)
     await page.getByRole('button', { name: 'Set one up', exact: true }).click()
@@ -265,9 +311,7 @@ test('on the home’s window, a new project finds a repository only on GitHub, a
     await dialog.getByRole('button', { name: 'Set it up', exact: true }).click()
     await dialog.getByRole('button', { name: 'Trust and continue', exact: true }).click()
     await dialog.getByLabel('Name', { exact: true }).fill('My VPS')
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
-    const remote = await opened
+    const remote = await app.opening(() => dialog.getByRole('button', { name: 'Connect', exact: true }).click())
     await expect(remote.getByRole('button', { name: 'My VPS, over SSH. Computers', exact: true })).toBeVisible()
 
     // A new project there: GitHub connected on the workspace, from the clone list, with a token.
@@ -291,20 +335,20 @@ test('on the home’s window, a new project finds a repository only on GitHub, a
     await expect(remote.getByRole('button', { name: 'Chosen kestrel/web' })).toBeVisible()
     await expect(remote.getByText('Create clones kestrel/web and kestrel/api.')).toBeVisible()
     await expect(remote.getByText('Only the repositories your GitHub token was given are listed.')).toBeVisible()
-    await still(remote)
-    await remote.screenshot({ path: 'test-results/home-clone-several.png', scale: 'css' })
+    await remote.still()
+    await remote.screenshot({ path: 'test-results/home-clone-several.png' })
     await remote.getByRole('button', { name: /^Create Kestrel/ }).click()
     await expect(remote.getByRole('heading', { name: 'Kestrel', level: 1 })).toBeVisible()
-    await still(remote)
-    await remote.screenshot({ path: 'test-results/home-clone-several-made.png', scale: 'css' })
+    await remote.still()
+    await remote.screenshot({ path: 'test-results/home-clone-several-made.png' })
   } finally {
-    await closing(electronApp, home)
+    await closing(app, home)
     rmSync(remotes, { recursive: true, force: true })
   }
 })
 
 test('stops on a trouble with what to do, stops when asked, and picks up again, light and dark', async () => {
-  const { home, electronApp, page, state, workspaceId } = await start()
+  const { home, app, page, state, workspaceId } = await start()
   try {
     // Trusted already, and the server can't download althar-host at first.
     writeFileSync(join(state, 'known_hosts'), '')
@@ -320,7 +364,7 @@ test('stops on a trouble with what to do, stops when asked, and picks up again, 
     // A trouble says what happened and what to do, with its ways out.
     await expect(dialog.getByText('vps.example.com can’t download althar-host.', { exact: true })).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Send it from here', exact: true })).toBeVisible()
-    await expect(dialog.getByText('Get althar-host', { exact: true }).locator('xpath=ancestor::li')).toHaveAttribute('data-state', 'failed')
+    await expect(step(dialog, 'Get althar-host', 'failed')).toBeVisible()
     await shoot(page, '10-trouble')
     rmSync(join(state, 'no-download'))
     await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
@@ -338,6 +382,6 @@ test('stops on a trouble with what to do, stops when asked, and picks up again, 
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect.poll(() => existsSync(join(home, 'profile', 'home-setup.json'))).toBe(false)
   } finally {
-    await closing(electronApp, home)
+    await closing(app, home)
   }
 })

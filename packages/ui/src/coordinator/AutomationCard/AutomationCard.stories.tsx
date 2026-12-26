@@ -269,8 +269,9 @@ function EventCard({
   )
 }
 
-/** Picks one of a menu's choices, from the button that opens it. */
+/** Picks one of a menu's choices, from the button that opens it, once the last menu has gone. */
 const pick = async (canvas: HTMLElement, button: string, choice: string) => {
+  await waitFor(() => expect(within(document.body).queryByRole('menu')).toBeNull())
   await userEvent.click(within(canvas).getByRole('button', { name: button }))
   await userEvent.click(await within(document.body).findByRole('menuitemradio', { name: choice }))
 }

@@ -1,0 +1,567 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 23:10:54 +0000
+Subject: [PATCH] Scrollbars and a growing field are measured in the display's
+ whole pixels
+
+---
+ gpui-base/src/input/base/element.rs | 31 ++++++++----
+ gpui-base/src/input/base/mode.rs    | 59 ++++++++++++++++++++++-
+ gpui-base/src/input/base/state.rs   | 11 ++++-
+ gpui/src/app.rs                     |  5 +-
+ gpui/src/elements/list.rs           |  2 +-
+ gpui/src/elements/mod.rs            |  5 +-
+ gpui/src/elements/scrollbars.rs     | 74 +++++++++++++++++++++++++----
+ gpui/src/window.rs                  | 44 ++++++++++++++---
+ 8 files changed, 197 insertions(+), 34 deletions(-)
+
+diff --git a/gpui-base/src/input/base/element.rs b/gpui-base/src/input/base/element.rs
+index 94746f9..69bfa3b 100644
+--- a/gpui-base/src/input/base/element.rs
++++ b/gpui-base/src/input/base/element.rs
+@@ -1126,6 +1126,12 @@ fn ceil_to_device_pixel(height: Pixels, scale_factor: f32) -> Pixels {
+     px((f32::from(height) * scale_factor).ceil() / scale_factor)
+ }
+ 
++/// How tall a field is whose rows are `content` tall: as they are, or at the scroll height it is held at.
++fn grown_height(mode: &LayoutMode, content: Pixels, scale_factor: f32) -> Pixels {
++    mode.scrolled_height(content, scale_factor)
++        .unwrap_or_else(|| ceil_to_device_pixel(content, scale_factor))
++}
++
+ /// Scrollable height for content of `content_height` in a viewport of
+ /// `viewport_height`. Content that occupies no more device pixels than the
+ /// viewport fits: layout snaps bounds to device pixels (and its f32 math can
+@@ -4152,7 +4158,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+             // nearest device pixel, which at fractional scales (e.g. 5/3)
+             // would make the box shorter than its rows.
+             style.min_size.height =
+-                ceil_to_device_pixel(rows * line_height, window.scale_factor()).into();
++                grown_height(&state.mode, rows * line_height, window.scale_factor()).into();
+         } else {
+             // For single-line inputs, the minimum height should be the line height
+             style.size.height = line_height.into();
+@@ -4168,7 +4174,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         // its full height in the first frame it is drawn.
+         let field = self.state.clone();
+         let scale_factor = window.scale_factor();
+-        let taken = cx.scrollbar_room() / window.page_zoom();
++        let taken = cx.scrollbar_room(window);
+         let layout_id = window.request_measured_layout(
+             style,
+             move |known_dimensions, available_space, _, cx| {
+@@ -4176,13 +4182,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+                     AvailableSpace::Definite(width) => Some(width),
+                     _ => None,
+                 });
+-                let rows = field.update(cx, |state, cx| {
++                let tall = field.update(cx, |state, cx| {
++                    let tall = |state: &InputBaseState<M>| {
++                        let rows = state.mode.max_rows().min(state.mode.rows());
++                        grown_height(&state.mode, rows * line_height, scale_factor)
++                    };
+                     if let Some(width) = width {
+                         state.display_map.ensure_text_prepared(&state.text, cx);
+                         // No gutter in auto grow; only a left scrollbar's
+                         // clearance comes off the width, as in prepaint.
+                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
+-                        let fits = state.mode.max_rows() as f64;
++                        let most = state.mode.max_rows() * line_height;
++                        let fits = match state.mode.scrolled_height(most, scale_factor) {
++                            Some(held) => f64::from(held / line_height),
++                            None => state.mode.max_rows() as f64,
++                        };
+                         Self::wrap_beside_scrollbar(
+                             state,
+                             width - reserved,
+@@ -4192,12 +4206,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+                         );
+                         state.mode.update_auto_grow(&state.display_map);
+                     }
+-                    state.mode.max_rows().min(state.mode.rows())
++                    tall(state)
+                 });
+-                size(
+-                    width.unwrap_or_default(),
+-                    ceil_to_device_pixel(rows * line_height, scale_factor),
+-                )
++                size(width.unwrap_or_default(), tall)
+             },
+         );
+         (layout_id, ())
+@@ -4278,7 +4289,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         let (text_origin_x, gutter_origin_x, reserved_width) =
+             Self::text_columns(&state, line_number_width, bounds.size.width, cx);
+         // A scrollbar beside the text has its room off the text's width once the rows overflow.
+-        let taken = cx.scrollbar_room() / window.page_zoom();
++        let taken = cx.scrollbar_room(window);
+         let room = if taken > px(0.) && state.is_multi_line() && state.soft_wrap {
+             let width = bounds.size.width - reserved_width;
+             let fits = f64::from(bounds.size.height / window.line_height());
+diff --git a/gpui-base/src/input/base/mode.rs b/gpui-base/src/input/base/mode.rs
+index e132194..6414982 100644
+--- a/gpui-base/src/input/base/mode.rs
++++ b/gpui-base/src/input/base/mode.rs
+@@ -2,7 +2,7 @@ use crate::input::InputModeKind;
+ use std::rc::Rc;
+ use std::{cell::RefCell, ops::Range};
+ 
+-use gpui::{Context, Window};
++use gpui::{Context, Pixels, Window};
+ use ropey::Rope;
+ 
+ use super::DisplayMap;
+@@ -23,6 +23,22 @@ pub(crate) struct HighlighterUpdate<'a> {
+     pub(super) force: bool,
+ }
+ 
++/// What a page's script holds a growing `<textarea>` at: its `scrollHeight`, no more than `most`.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct ScrollHeight {
++    /// The field's padding over its rows, which is in it.
++    pub above: Pixels,
++    pub most: Pixels,
++}
++
++impl ScrollHeight {
++    /// How tall rows of `content` are held: a `scrollHeight` is whole pixels of the display, then whole px.
++    fn of(self, content: Pixels, scale_factor: f32) -> Pixels {
++        let drawn = ((content + self.above) * scale_factor).round();
++        (drawn / scale_factor).round().min(self.most) - self.above
++    }
++}
++
+ /// How the input lays its text out: rows, growth, and the code-editor extras.
+ ///
+ /// This does not say what *kind* of input this is — that is fixed at the type
+@@ -37,6 +53,7 @@ pub(crate) enum LayoutMode {
+         rows: usize,
+         min_rows: usize,
+         max_rows: usize,
++        scrolled: Option<ScrollHeight>,
+     },
+     /// A code editor input mode.
+     CodeEditor {
+@@ -101,6 +118,19 @@ impl LayoutMode {
+             rows: min_rows,
+             min_rows,
+             max_rows,
++            scrolled: None,
++        }
++    }
++
++    /// How tall the scroll height it is held at makes its rows, of `content` for all it shows; `None` where it is as
++    /// tall as they are.
++    pub(super) fn scrolled_height(&self, content: Pixels, scale_factor: f32) -> Option<Pixels> {
++        match self {
++            LayoutMode::AutoGrow {
++                scrolled: Some(held),
++                ..
++            } => Some(held.of(content, scale_factor)),
++            _ => None,
+         }
+     }
+ 
+@@ -228,6 +258,7 @@ impl LayoutMode {
+                 rows,
+                 min_rows,
+                 max_rows,
++                ..
+             } => {
+                 *rows = new_rows.clamp(*min_rows, *max_rows);
+             }
+@@ -435,9 +466,10 @@ pub(super) fn replacement_input_edit(
+ 
+ #[cfg(test)]
+ mod tests {
++    use gpui::px;
+     use ropey::Rope;
+ 
+-    use super::replacement_input_edit;
++    use super::{ScrollHeight, replacement_input_edit};
+     use crate::input::{DiagnosticSet, Point, TabSize, mode::LayoutMode};
+ 
+     #[test]
+@@ -505,6 +537,29 @@ mod tests {
+         assert_eq!(mode.min_rows(), 1);
+     }
+ 
++    /// Read from Chromium: the `scrollHeight` of one to three lines of 13.5px at 1.55 under a px of padding, at three
++    /// scales, and of ten, held at 200px.
++    #[test]
++    fn a_field_held_at_its_scroll_height_is_as_tall_as_a_browsers() {
++        let held = ScrollHeight {
++            above: px(1.),
++            most: px(200.),
++        };
++        for (scale, rows, tall) in [
++            (1., 1., 22.),
++            (1., 2., 43.),
++            (1.25, 1., 22.),
++            (1.25, 2., 43.),
++            (1.25, 7., 147.),
++            (2., 1., 22.),
++            (2., 2., 43.),
++            (1.25, 10., 200.),
++        ] {
++            let content = px(13.5 * 1.55 * rows);
++            assert_eq!(held.of(content, scale) + px(1.), px(tall), "{rows} at {scale}");
++        }
++    }
++
+     #[test]
+     fn test_auto_grow() {
+         let mut mode = LayoutMode::auto_grow(2, 5);
+diff --git a/gpui-base/src/input/base/state.rs b/gpui-base/src/input/base/state.rs
+index 666bf34..afde706 100644
+--- a/gpui-base/src/input/base/state.rs
++++ b/gpui-base/src/input/base/state.rs
+@@ -34,7 +34,7 @@ use super::{
+     },
+     kind::InputModeKind,
+     mask_pattern::normalize_number_input,
+-    mode::LayoutMode,
++    mode::{LayoutMode, ScrollHeight},
+     selection::SelectionUnit,
+     undo_manager::{EditIntent, UndoManager},
+ };
+@@ -16639,6 +16639,15 @@ impl InputBaseState<crate::input::TextareaMode> {
+         self.mode = LayoutMode::auto_grow(min_rows, max_rows);
+         self
+     }
++
++    /// Grows as a page's script grows a `<textarea>`, by setting its height to its `scrollHeight` of no more than `most`:
++    /// whole px, with the `above` its padding puts over its rows in them. For a field that [`Self::auto_grow`] has grow.
++    pub fn grow_by_scroll_height(mut self, above: Pixels, most: Pixels) -> Self {
++        if let LayoutMode::AutoGrow { scrolled, .. } = &mut self.mode {
++            *scrolled = Some(ScrollHeight { above, most });
++        }
++        self
++    }
+ }
+ 
+ /// Methods that only a source-code editor offers.
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index 0620093..64c6fd6 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -2404,8 +2404,9 @@ impl App {
+ 
+     /// How wide a scrollbar beside content is, for what lays out its own: nothing where none is drawn, or over it.
+     /// In a window that is zoomed, that many of the screen's px ([`Window::page_zoom`]).
+-    pub fn scrollbar_room(&self) -> Pixels {
+-        crate::elements::scrollbar_gutter(&crate::Style::default(), 1., self).right(true)
++    pub fn scrollbar_room(&self, window: &Window) -> Pixels {
++        crate::elements::scrollbar_gutter(&crate::Style::default(), window.screen(), self)
++            .right(true)
+     }
+ 
+     /// Whether a click in a scrollbar's track goes to the spot clicked, as the person has set their Mac.
+diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
+index 48c7d58..60f5c18 100644
+--- a/gpui/src/elements/list.rs
++++ b/gpui/src/elements/list.rs
+@@ -1780,7 +1780,7 @@ impl Element for List {
+ 
+         // Its own content scrolls down whatever its style says, and has the room of a scrollbar taken from it here.
+         style.overflow = point(Overflow::Hidden, Overflow::Scroll);
+-        let gutter = scrollbars::gutter(&style, window.page_zoom(), cx);
++        let gutter = scrollbars::gutter(&style, window.screen(), cx);
+         let insets = content_insets(&style, bounds.size, window.rem_size());
+ 
+         let mut autoscroll = true;
+diff --git a/gpui/src/elements/mod.rs b/gpui/src/elements/mod.rs
+index f059e11..28039a5 100644
+--- a/gpui/src/elements/mod.rs
++++ b/gpui/src/elements/mod.rs
+@@ -27,10 +27,11 @@ pub use list::*;
+ pub(crate) use middle_scroll::MiddleScroll;
+ pub use scaled::*;
+ pub(crate) use scrollbars::{
+-    ScrollArea, ScrollsByKey, gutter as scrollbar_gutter, reserve as reserve_scrollbars,
++    Screen, ScrollArea, ScrollsByKey, gutter as scrollbar_gutter, reserve as reserve_scrollbars,
+ };
+ pub use scrollbars::{
+-    ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver, scrollbars_over,
++    ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver,
++    scrollbars_over,
+ };
+ pub use surface::*;
+ pub use svg::*;
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+index 0d2a50e..1b5845e 100644
+--- a/gpui/src/elements/scrollbars.rs
++++ b/gpui/src/elements/scrollbars.rs
+@@ -153,10 +153,27 @@ const AGAIN: Duration = Duration::from_millis(50);
+ const STAYS: Duration = Duration::from_millis(500);
+ const FADES: Duration = Duration::from_millis(250);
+ 
++/// What a window is drawn on, which scrollbars are measured by.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct Screen {
++    /// How many of its pixels are one of the window's px.
++    pub scale: f32,
++    /// How far the window is zoomed, which a scrollbar is not.
++    pub zoom: f32,
++}
++
++impl Screen {
++    /// `length` of the screen's px as the whole pixels it is drawn over, in the window's px: Chromium's theme rounds how
++    /// thick a scrollbar is, and how far in its thumb is, to the pixels of the display.
++    fn whole(self, length: f32) -> Pixels {
++        px((length * self.scale / self.zoom).round() / self.scale)
++    }
++}
++
+ /// The room scrollbars beside the content take, asked of the layout for a box that scrolls: nothing for overlays, for
+ /// one that shows none, or in an app that shows none. As thick on the screen however far the window is zoomed, as in
+ /// Chromium.
+-pub(crate) fn reserve(style: &mut Style, zoom: f32, cx: &App) {
++pub(crate) fn reserve(style: &mut Style, screen: Screen, cx: &App) {
+     if style.overflow.x != Overflow::Scroll && style.overflow.y != Overflow::Scroll {
+         return;
+     }
+@@ -167,7 +184,7 @@ pub(crate) fn reserve(style: &mut Style, zoom: f32, cx: &App) {
+     if size == ScrollbarSize::None || look == ScrollbarLook::Overlay {
+         return;
+     }
+-    let thick = px(look.thickness(size == ScrollbarSize::Thin) / zoom);
++    let thick = screen.whole(look.thickness(size == ScrollbarSize::Thin));
+     let gutter = style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto);
+     if look == ScrollbarLook::Hidden && gutter == ScrollbarGutter::Auto {
+         return;
+@@ -192,7 +209,7 @@ pub(crate) struct Gutter {
+ }
+ 
+ /// The room `style`'s vertical scrollbar takes: none for overlays, or in an app that shows none.
+-pub(crate) fn gutter(style: &Style, zoom: f32, cx: &App) -> Gutter {
++pub(crate) fn gutter(style: &Style, screen: Screen, cx: &App) -> Gutter {
+     let thick = (cx.scrollbars)
+         .filter(|(_, look)| *look != ScrollbarLook::Overlay)
+         .and_then(|(scrollbars, look)| match scrollbars.size_in(style) {
+@@ -200,7 +217,7 @@ pub(crate) fn gutter(style: &Style, zoom: f32, cx: &App) -> Gutter {
+             size => Some(look.thickness(size == ScrollbarSize::Thin)),
+         });
+     Gutter {
+-        thick: px(thick.unwrap_or(0.) / zoom),
++        thick: screen.whole(thick.unwrap_or(0.)),
+         when: style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto),
+         hidden: (cx.scrollbars).is_some_and(|(_, look)| look == ScrollbarLook::Hidden),
+     }
+@@ -312,7 +329,8 @@ impl Bar {
+             button
+         };
+         let track = (start + button, (length - 2. * button).max(0.));
+-        let long = round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin) * unit));
++        let long =
++            round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin) * unit));
+         let thumb = (max > 0. && long < track.1).then(|| {
+             let travel = track.1 - long;
+             let at = (offset * travel / max * scale).floor() / scale;
+@@ -374,11 +392,15 @@ impl Bar {
+     /// Where the thumb is painted: inside the length it moves by, and between the scrollbar's sides.
+     fn painted_thumb(&self, (start, long): (f32, f32), scale: f32) -> Bounds<Pixels> {
+         let of = |px: f32| px * self.unit;
+-        let whole = of(self.look.thickness(self.thin));
++        let screen = Screen {
++            scale,
++            zoom: 1. / self.unit,
++        };
++        let whole = f32::from(screen.whole(self.look.thickness(self.thin)));
+         match self.look {
+             ScrollbarLook::Classic => {
+-                let thick = of(if self.thin { 6. } else { 9. });
+-                self.piece((start, long), (whole - thick) / 2., thick)
++                let beside = f32::from(screen.whole(if self.thin { 2. } else { 3. }));
++                self.piece((start, long), beside, whole - 2. * beside)
+             }
+             ScrollbarLook::Beside => {
+                 let (near, far) = if self.thin { (2., 3.) } else { (4., 3.) };
+@@ -417,7 +439,7 @@ impl Bar {
+         }
+         let button = self.track.0 - f32::from(self.bounds.origin.along(self.axis));
+         if button > 0. {
+-            let whole = self.look.thickness(self.thin) * self.unit;
++            let whole = f32::from(self.bounds.size.along(self.axis.invert()));
+             for (arrow, start) in [
+                 (Part::Back, self.track.0 - button),
+                 (Part::Forward, self.track.0 + self.track.1),
+@@ -720,7 +742,7 @@ pub(crate) fn prepaint(
+     let thin = size == ScrollbarSize::Thin;
+     let color = style.scrollbar_color.unwrap_or(scrollbars.color);
+     let unit = 1. / window.page_zoom();
+-    let thick = px(look.thickness(thin) * unit);
++    let thick = window.screen().whole(look.thickness(thin));
+     let inside = scrolling.inside;
+     let both = shows(Axis::Vertical) && shows(Axis::Horizontal);
+     let scale = window.scale_factor();
+@@ -1865,6 +1887,38 @@ mod tests {
+         assert_eq!(long.thumb, Some((18., 17.)));
+     }
+ 
++    /// How thick Chromium draws a thin scrollbar and its thumb on a display of each scale, in the display's pixels: read
++    /// from headless Chromium.
++    #[test]
++    fn a_scrollbar_is_whole_pixels_thick_as_chromiums_is() {
++        for (scale, thick, thumb) in [
++            (1., 10., 6.),
++            (1.1, 11., 7.),
++            (1.25, 13., 7.),
++            (1.5, 15., 9.),
++            (1.75, 18., 10.),
++            (2., 20., 12.),
++            (3., 30., 18.),
++        ] {
++            let screen = Screen { scale, zoom: 1. };
++            let room = screen.whole(ScrollbarLook::Classic.thickness(true));
++            assert_eq!((f32::from(room) * scale).round(), thick, "at {scale}");
++            let drawn =
++                bar(ScrollbarLook::Classic, true, 0., 800.).painted_thumb((12., 44.), scale);
++            assert_eq!(
++                (f32::from(drawn.size.width) * scale).round(),
++                thumb,
++                "at {scale}"
++            );
++        }
++        // Zoomed, a window's scrollbar stays as thick on the screen.
++        let zoomed = Screen {
++            scale: 2.5,
++            zoom: 2.,
++        };
++        assert_eq!(zoomed.whole(10.) * 2.5, px(13.));
++    }
++
+     #[test]
+     fn the_pointer_meets_the_part_under_it() {
+         let bar = bar(ScrollbarLook::Classic, true, 300., 800.);
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index efc2289..0e2a0c9 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1764,6 +1764,8 @@ pub struct Window {
+     /// How far what is scaled or moved is drawn from there, its corner on a whole pixel
+     /// ([`Self::with_paint_corner`]); none in what isn't transformed, or is zoomed.
+     paint_shift: Option<Point<Pixels>>,
++    /// Whether what is painted is put by it where nothing scales it, too ([`Self::with_paint_on_pixel`]).
++    paint_on_pixel: bool,
+     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
+     sprite_rotation: TransformationMatrix,
+     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
+@@ -3271,6 +3273,7 @@ impl Window {
+             painted_opacity: 1.0,
+             paint_scale: PaintScale::default(),
+             paint_shift: None,
++            paint_on_pixel: false,
+             sprite_rotation: TransformationMatrix::unit(),
+             reported_first_baseline: None,
+             #[cfg(any(test, feature = "test-support"))]
+@@ -6312,7 +6315,7 @@ impl Window {
+         corner: Point<Pixels>,
+         f: impl FnOnce(&mut Self) -> R,
+     ) -> R {
+-        let previous = self.paint_shift;
++        let previous = (self.paint_shift, std::mem::take(&mut self.paint_on_pixel));
+         if self.paint_scale.is_identity() {
+             let scale_factor = self.scale_factor();
+             let whole = corner.map(|c| {
+@@ -6321,10 +6324,23 @@ impl Window {
+             self.paint_shift = Some(whole - corner);
+         }
+         let result = f(self);
+-        self.paint_shift = previous;
++        (self.paint_shift, self.paint_on_pixel) = previous;
+         result
+     }
+ 
++    /// As [`Self::with_paint_corner`], where nothing scales it or moves it by part of a pixel, too: each box in what `f`
++    /// paints is as wide wherever `corner` is, as Chromium draws what is under `will-change: transform`.
++    pub fn with_paint_on_pixel<R>(
++        &mut self,
++        corner: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.with_paint_corner(corner, |window| {
++            window.paint_on_pixel = window.paint_shift.is_some();
++            f(window)
++        })
++    }
++
+     /// Draws what `f` paints as under CSS's `zoom`, which lays its boxes out at the size they are drawn: none is put
+     /// on a whole pixel before it is scaled, whatever is transformed round it, and each is where it is drawn, its
+     /// borders whole too, but in what a transform draws.
+@@ -6335,6 +6351,7 @@ impl Window {
+         f: impl FnOnce(&mut Self) -> R,
+     ) -> R {
+         let shift = self.painted_shift();
++        let on_pixel = std::mem::take(&mut self.paint_on_pixel);
+         let (previous, scale) = (self.paint_shift.take(), self.paint_scale);
+         self.paint_scale.offset += shift;
+         self.paint_scale = self.paint_scale.then(PaintScale {
+@@ -6343,6 +6360,7 @@ impl Window {
+         });
+         let result = f(self);
+         (self.paint_shift, self.paint_scale) = (previous, scale);
++        self.paint_on_pixel = on_pixel;
+         result
+     }
+ 
+@@ -6572,7 +6590,8 @@ impl Window {
+     #[inline]
+     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+         if self.paint_scale.is_identity() {
+-            self.snap_bounds(bounds)
++            // Put on a pixel, it is snapped from there.
++            self.snap_bounds(Bounds::new(bounds.origin + self.painted_shift(), bounds.size))
+         } else {
+             let whole = 1. / self.scale_factor();
+             if self.paint_scale.zoomed {
+@@ -6590,10 +6609,15 @@ impl Window {
+         }
+     }
+ 
++    /// Whether what is painted is drawn where it is laid out, neither scaled nor put on a pixel.
++    fn paints_in_place(&self) -> bool {
++        self.paint_scale.is_identity() && !self.paint_on_pixel
++    }
++
+     /// How far what is painted now is put from where it is laid out, for the corner of what is scaled round it to be on
+     /// a whole pixel ([`Self::with_paint_corner`]): what is rounded to a pixel is rounded from there.
+     pub(crate) fn painted_shift(&self) -> Point<Pixels> {
+-        match self.paint_scale.is_identity() {
++        match self.paints_in_place() {
+             true => Point::default(),
+             false => self.paint_shift.unwrap_or_default(),
+         }
+@@ -6603,7 +6627,7 @@ impl Window {
+     /// pixel its corner is put on.
+     #[inline]
+     fn drawn_scale(&self) -> PaintScale {
+-        match self.paint_scale.is_identity() {
++        match self.paints_in_place() {
+             true => self.paint_scale,
+             false => PaintScale {
+                 offset: self.paint_scale.offset + self.painted_shift(),
+@@ -8180,7 +8204,7 @@ impl Window {
+         cx: &mut App,
+     ) -> LayoutId {
+         self.invalidator.debug_assert_prepaint();
+-        crate::elements::reserve_scrollbars(&mut style, self.page_zoom, cx);
++        crate::elements::reserve_scrollbars(&mut style, self.screen(), cx);
+ 
+         cx.layout_id_buffer.clear();
+         cx.layout_id_buffer.extend(children);
+@@ -8205,6 +8229,14 @@ impl Window {
+         })
+     }
+ 
++    /// What it is drawn on, as its scrollbars are measured.
++    pub(crate) fn screen(&self) -> crate::elements::Screen {
++        crate::elements::Screen {
++            scale: self.scale_factor(),
++            zoom: self.page_zoom,
++        }
++    }
++
+     /// The room a box's scrollbars took beside its content, once it is laid out.
+     pub(crate) fn scrollbar_room(&self, id: LayoutId) -> Size<Pixels> {
+         let scale_factor = self.scale_factor();

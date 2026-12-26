@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 18:35:03 +0000
+Subject: [PATCH] A field shows its start again once it is left
+
+What was typed past a one-line field's end left it scrolled there after focus moved on.
+Chromium puts it back at its start (`TextFieldInputType::HandleBlurEvent`).
+---
+ gpui-base/src/input/base/state.rs | 30 ++++++++++++++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/gpui-base/src/input/base/state.rs b/gpui-base/src/input/base/state.rs
+index 38f3b6c..8eb585f 100644
+--- a/gpui-base/src/input/base/state.rs
++++ b/gpui-base/src/input/base/state.rs
+@@ -4998,6 +4998,11 @@ impl<M: InputModeKind> InputBaseState<M> {
+             cursor.stop(cx);
+         });
+         self.clamp_number_value(window, cx);
++        // Chromium shows a field's start again once it isn't typed in
++        // (`TextFieldInputType::HandleBlurEvent`).
++        if self.is_single_line() {
++            self.reset_scroll_to_start();
++        }
+         cx.emit(InputEvent::Blur);
+         cx.notify();
+     }
+@@ -9447,6 +9452,31 @@ mod tests {
+         });
+     }
+ 
++    #[gpui::test]
++    fn a_field_shows_its_start_again_once_it_is_left(cx: &mut TestAppContext) {
++        let input_view = InputView::build(cx, |state| state);
++        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
++        let input = input_view.input;
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| {
++                state.focus(window, cx);
++                state.replace_text_in_range(None, &"a long value ".repeat(40), window, cx);
++            });
++        });
++        cx.run_until_parked();
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        let scrolled = |cx: &mut VisualTestContext| {
++            cx.update(|_, cx| input.read_with(cx, |state, _| state.scroll_handle.offset().x))
++        };
++        assert!(scrolled(&mut cx) < px(0.), "typed past its end");
++        cx.update(|window, cx| input.update(cx, |state, cx| state.on_blur(window, cx)));
++        cx.update(|window, cx| {
++            window.blur(cx);
++            window.draw(cx).clear(cx);
++        });
++        assert_eq!(scrolled(&mut cx), px(0.));
++    }
++
+     #[gpui::test]
+     fn test_number_input_clamp_on_blur(cx: &mut TestAppContext) {
+         let input_view = InputView::build(cx, |state| {

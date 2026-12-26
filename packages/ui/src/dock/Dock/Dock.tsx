@@ -35,7 +35,9 @@ export function Dock({ label, name, sub, call, onClose, children, className }: D
       className={cx(s.dock, className)}
       head={
         <span className={s.head}>
-          <span className={cx(s.name, call && s.call)}>{name}</span>
+          <span dir="auto" className={cx(s.name, call && s.call)}>
+            {name}
+          </span>
           {sub && <span className={s.sub}>{sub}</span>}
         </span>
       }
@@ -51,7 +53,9 @@ export function Dock({ label, name, sub, call, onClose, children, className }: D
 export function PeekHead({ title, lead }: { title: string; lead?: ReactNode }) {
   return (
     <>
-      <h2 className={s.title}>{title}</h2>
+      <h2 dir="auto" className={s.title}>
+        {title}
+      </h2>
       {lead && <p className={s.lead}>{lead}</p>}
     </>
   )

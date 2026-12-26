@@ -1,6 +1,6 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 import { useState, type ReactNode } from 'react'
-import { expect, fn, userEvent, within } from 'storybook/test'
+import { expect, fn, screen, userEvent, within } from 'storybook/test'
 
 import {
   decisionChange,
@@ -198,6 +198,13 @@ export const PanelMoved: Story = {
   },
 }
 
+/** Found by its file's name alone, where the message gave no folder: it says so. */
+export const PanelByName: Story = {
+  args: Peek.args,
+  decorators: [beside],
+  render: () => <Stateful found={{ ...limitsFound, name: 'limits.ts', byName: true }} where={TASK} />,
+}
+
 /** A long file, opened at lines named far down it: they show a third of the way down, as an editor puts a line it goes to. */
 export const PanelLong: Story = {
   args: Peek.args,
@@ -303,6 +310,8 @@ export const InAMessage: Story = {
     await expect(chip).toHaveAttribute('data-open')
     await userEvent.click(chip)
     await expect(chip).not.toHaveAttribute('data-open')
+    // Shut again before the pointer has rested on it: the peek is the pointer's, and still comes.
+    await expect(await screen.findByRole('dialog', { name: 'src/refunds/limits.ts:22–33' })).toBeInTheDocument()
   },
 }
 

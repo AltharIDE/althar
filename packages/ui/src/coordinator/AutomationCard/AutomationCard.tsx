@@ -14,10 +14,11 @@ import { Button } from '../../primitives/Button/Button'
 import { FieldArea, FieldError } from '../../primitives/Field/Field'
 import { KeyValues } from '../../primitives/KeyValues/KeyValues'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
+// Before the card's own parts, whose styles are laid over the plan card's.
+import l from '../TaskLaunch/TaskLaunch.module.css'
 import { type AutomationLabel, type AutomationMatch, type AutomationOnly, type AutomationStart, AutomationWhen } from './AutomationWhen'
 import { Pick } from './Pick'
 import { Row, Was } from './Row'
-import l from '../TaskLaunch/TaskLaunch.module.css'
 import s from './AutomationCard.module.css'
 
 /*

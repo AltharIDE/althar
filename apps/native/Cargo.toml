@@ -1,0 +1,111 @@
+# The native desktop app: GPUI in place of Electron's window and main process, a client of the same runtime
+# (docs/plans/native.md). A workspace of its own, so the worker's and the relay's pinned builds don't change.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The vendored crates are patched in below, never members: they keep their own manifests, lints and formatting.
+exclude = ["vendor"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+futures-lite = "=2.7.0"
+gpui-kit = "=1.0.0"
+indexmap = "=2.15.0"
+# Instants and time zones: the kit's clock (`althar_kit::clock`), and a story's dates.
+jiff = { version = "=1.1.1", features = ["serde"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+# Floats read exactly, as JavaScript reads them (serde_json's quicker way is a bit off for about one in twelve); and
+# unbounded depth: the contract's wire checks its own limit (64 values deep) as it reads, deeper than serde_json's own.
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "unbounded_depth"] }
+
+# GPUI as published, with the patches the kit needs (vendor/README.md says each, and why): letter-spacing, exact weights,
+# Chromium's line box, baseline, wrapping and ellipsis, a scale at paint time, and for tests the lines a frame painted.
+# gpui-base and gpui-component come with it, as their struct literals of GPUI's fonts and hitboxes need its new fields.
+[patch.crates-io]
+accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
+accesskit_macos = { path = "vendor/accesskit_macos" }
+cosmic-text = { path = "vendor/cosmic-text" }
+gpui = { path = "vendor/gpui" }
+gpui-base = { path = "vendor/gpui-base" }
+gpui-component = { path = "vendor/gpui-component" }
+gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
+markdown = { path = "vendor/markdown" }
+taffy = { path = "vendor/taffy" }
+
+[profile.release]
+strip = true
+# Only the workspace's own crates build incrementally; dependencies are built once.
+incremental = true
+# The vendored GPUI is a path dependency, which Cargo would build incrementally too: its caches ran to gigabytes for
+# every feature set the gallery and the app build it with. It changes only when a patch does.
+[profile.release.package."*"]
+incremental = false
+
+# What ships, and what the memory budget holds (apps/native/scripts/package, conformance/budget). The screens' crates are
+# most of the program, and run once a frame at most: built for size, less of it is read in. GPUI, layout and text stay
+# built for speed.
+[profile.dist]
+inherits = "release"
+incremental = false
+codegen-units = 1
+
+[profile.dist.package.althar-kit]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-board]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-browser]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-chrome]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-composer]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-coordinator]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-dock]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-files]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-home]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-outputs]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-reads]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-screens]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-setup]
+opt-level = "s"
+
+[profile.dist.package.althar-kit-thread]
+opt-level = "s"
+
+[profile.dist.package.althar-web-view]
+opt-level = "s"
+
+[profile.dist.package.althar-window]
+opt-level = "s"
+
+[profile.dist.package.althar-words]
+opt-level = "s"

@@ -3,10 +3,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, sizeWindow, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 // A real process, advanced by the spec rather than by a timer: every batch
 // arrives after the preceding one has reached the console through polling.
@@ -35,10 +36,11 @@ test('a real run crosses its output tail limit over several polls, follows, hold
   }
   execFileSync('git', ['add', '.'], { cwd: repo, env })
   execFileSync('git', ['commit', '-q', '-m', 'Serve output in batches'], { cwd: repo, env })
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, 1440, 1000)
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 1000)
+    await openFirstProject(app, repo)
     await page.getByRole('button', { name: 'Run', exact: true }).click()
     await page.getByRole('dialog', { name: 'What it runs' }).getByRole('button', { name: 'Run npm run dev' }).click()
     await page.keyboard.press('Escape')
@@ -48,10 +50,16 @@ test('a real run crosses its output tail limit over several polls, follows, hold
     const address = (await open.getAttribute('aria-label'))?.replace('Open ', '') ?? ''
     await card.getByRole('button', { name: 'Output' }).click()
     const output = page.getByRole('dialog', { name: 'Output of npm run dev' })
-    const printed = output.locator('pre')
-    const scroller = output.locator('[class*="scroll"]').first()
     await expect(output).toContainText(`http://${address}/`)
-    const gap = () => scroller.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))
+    const latest = output.getByRole('button', { name: 'Latest' })
+    /** Its lines as they are read: a long one is set over several, so spaces and breaks are left out. */
+    const read = (text: string) => text.replaceAll(/\s/g, '').match(/line\d{4}x+|FINALshutdown/g) ?? []
+    const printed = async () => read((await output.textContent()) ?? '')
+    /** How far the end of what it printed stands over the console's foot, once it follows. */
+    const foot = async (last: string) => {
+      const [box, line] = [await output.boundingBox(), await output.getByText(last).last().boundingBox()]
+      return box === null || line === null ? Number.NaN : box.y + box.height - (line.y + line.height)
+    }
     const line = (i: number) => `line ${String(i).padStart(4, '0')} ${'x'.repeat(117)}\n`
     let all = ''
     let count = 0
@@ -60,39 +68,51 @@ test('a real run crosses its output tail limit over several polls, follows, hold
       await fetch(`http://${address}/?count=${n}`)
       all += Array.from({ length: n }, (_, i) => line(count + i + 1)).join('')
       count += n
-      await expect.poll(() => printed.textContent()).toBe(tail())
+      await expect.poll(printed).toEqual(read(tail()))
     }
     await batch(160) // 20 KB: the address and earliest lines are already gone.
-    await expect.poll(gap).toBeLessThanOrEqual(1)
+    await expect(latest).toHaveCount(0)
+    await page.still()
+    const rests = await foot(line(count).slice(0, 9))
+    /** It follows: its last line stands as far over the console's foot as it first did, and there is no way down to offer. */
+    const follows = async () => {
+      await expect.poll(async () => Math.abs((await foot(line(count).slice(0, 9))) - rests)).toBeLessThanOrEqual(1)
+      await expect(latest).toHaveCount(0)
+    }
     await batch(8)
-    await expect.poll(gap).toBeLessThanOrEqual(1)
-    await still(page)
-    await output.screenshot({ path: 'test-results/run-output-following.png', scale: 'css' })
+    await follows()
+    await page.still()
+    await output.screenshot({ path: 'test-results/run-output-following.png' })
 
     // Keep a retained line at the same place while the head of the tail rolls off.
-    await scroller.hover()
+    await output.hover()
     await page.mouse.wheel(0, -600)
-    await expect(output.getByRole('button', { name: 'Latest' })).toBeVisible()
-    const anchor = await scroller.evaluate((el) => {
-      const top = el.getBoundingClientRect().top
-      const row = Array.from(el.querySelectorAll('pre > span')).find((one) => one.getBoundingClientRect().top >= top)
-      if (!row) throw new Error('No visible output line')
-      return { text: row.textContent ?? '', y: row.getBoundingClientRect().top }
-    })
+    await expect(latest).toBeVisible()
+    await page.still()
+    const middle = await output.boundingBox()
+    if (middle === null) throw new Error('The console is not laid out')
+    // The last of its lines that starts in the console's upper half, as the reader has it.
+    let anchor = { text: '', y: Number.POSITIVE_INFINITY }
+    for (let i = count; anchor.y > middle.y + middle.height / 2; i--) {
+      const text = line(i).slice(0, 9)
+      const found = output.getByText(text)
+      // One scrolled past the console's foot may not be there to ask.
+      const box = await found.boxNow()
+      if (i < 1) throw new Error('None of its lines shows')
+      if (box === null) continue
+      anchor = { text, y: box.y }
+    }
     await batch(8)
     await expect
-      .poll(async () => {
-        const row = printed.getByText(anchor.text.trim(), { exact: true })
-        return Math.abs((await row.boundingBox())!.y - anchor.y)
-      })
+      .poll(async () => Math.abs(((await output.getByText(anchor.text).boundingBox())?.y ?? Number.NaN) - anchor.y))
       .toBeLessThanOrEqual(1)
-    await expect(output.getByRole('button', { name: 'Latest' })).toBeVisible()
-    await still(page)
-    await output.screenshot({ path: 'test-results/run-output-scrolled.png', scale: 'css' })
-    await output.getByRole('button', { name: 'Latest' }).click()
-    await expect.poll(gap).toBeLessThanOrEqual(1)
+    await expect(latest).toBeVisible()
+    await page.still()
+    await output.screenshot({ path: 'test-results/run-output-scrolled.png' })
+    await latest.click()
+    await follows()
     await batch(8)
-    await expect.poll(gap).toBeLessThanOrEqual(1)
+    await follows()
 
     // Stop from the real card. Pressing outside the popover closes it; opening
     // the stopped card's console must retain the SIGTERM handler's last line.
@@ -100,16 +120,21 @@ test('a real run crosses its output tail limit over several polls, follows, hold
     await card.getByRole('button', { name: 'Stop npm run dev' }).click()
     await expect(card).toContainText('Stopped')
     await card.getByRole('button', { name: 'Output' }).click()
-    all += 'FINAL shutdown\n'
-    await expect.poll(() => printed.textContent()).toBe(tail())
-    await expect.poll(gap).toBeLessThanOrEqual(1)
-    await still(page)
-    await output.screenshot({ path: 'test-results/run-output-stopped.png', scale: 'css' })
+    // Windows ends a program without a word it could answer: what it had printed stays, and there is no last line.
+    const final = process.platform === 'win32' ? line(count).slice(0, 9) : 'FINAL shutdown'
+    if (process.platform !== 'win32') all += `${final}\n`
+    await expect.poll(printed).toEqual(read(tail()))
+    // Its end still shows, nearer the foot: nothing is being written under it any more.
+    await expect.poll(() => foot(final)).toBeGreaterThanOrEqual(0)
+    expect(await foot(final)).toBeLessThanOrEqual(rests + 1)
+    await expect(latest).toHaveCount(0)
+    await page.still()
+    await output.screenshot({ path: 'test-results/run-output-stopped.png' })
     writeFileSync(
       'test-results/run-output.json',
-      JSON.stringify({ printedBytes: all.length, keptBytes: tail().length, batches: [160, 8, 8, 8], finalLine: 'FINAL shutdown' }),
+      JSON.stringify({ printedBytes: all.length, keptBytes: tail().length, batches: [160, 8, 8, 8], finalLine: final }),
     )
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

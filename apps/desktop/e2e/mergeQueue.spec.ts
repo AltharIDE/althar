@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type Page, expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes, toConversation } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject, showPanes, say, connectGitHub, toConversation } from './driver/flows'
 
 /*
  * Merged on a branch that merges through its merge queue, a task's pull
@@ -27,15 +28,16 @@ const ready = async (frames: string | null, plan = '') => {
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
-  const { electronApp, page } = await launch(home, {
+  const app = await launch(home, {
     ALTHAR_FAKE_REMOTE: remote,
     ALTHAR_FAKE_QUEUE: '1',
     ALTHAR_FAKE_RULES: JSON.stringify({ requiredChecks: null, needs: [{ kind: 'merge_queue', state: 'met' }] }),
     ALTHAR_FAKE_HELD: JSON.stringify({ merge: answers }),
   })
+  const page = app.window
   if (frames !== null) mkdirSync(frames, { recursive: true })
-  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 820))
-  await openFirstProject(electronApp, page, repo)
+  await page.setSize(1280, 820)
+  await openFirstProject(app, repo)
   await connectGitHub(page)
   await say(page, `Cap parallel agents per machine. ${plan}[coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]`)
   // A small change starts at once.
@@ -47,11 +49,11 @@ const ready = async (frames: string | null, plan = '') => {
     .getByRole('radio', { name: /Outputs/ })
     .click()
   await page.getByRole('button', { name: 'Mark ready for review' }).click()
-  return { electronApp, page, answers }
+  return { app, page, answers }
 }
 
 /** Takes frames of `clip`, where `frames` is a folder to keep them in, until a few past when it is told to stop. */
-const filming = (page: Page, frames: string | null, clip: { x: number; y: number; width: number; height: number } | undefined) => {
+const filming = (page: Win, frames: string | null, clip: { x: number; y: number; width: number; height: number } | undefined) => {
   // The frames go on a moment past what was looked for, for the dot to arrive.
   const PAST = 25
   let last = frames === null ? 0 : 60
@@ -60,7 +62,6 @@ const filming = (page: Page, frames: string | null, clip: { x: number; y: number
     for (; took < last; took++)
       await page.screenshot({
         path: `${frames}/${String(took).padStart(3, '0')}.png`,
-        scale: 'css',
         ...(clip === undefined ? {} : { clip }),
       })
   })()
@@ -74,12 +75,12 @@ const framesOf = (name: string) => (process.env.ALTHAR_E2E_FRAMES === undefined 
 
 test('a merge into its merge queue goes up into it at once, while its host still holds the merge', async () => {
   const frames = framesOf('merge-queue')
-  const { electronApp, page, answers } = await ready(frames)
+  const { app, page, answers } = await ready(frames)
   try {
     const merge = page.getByRole('button', { name: 'Accept and merge' })
     await expect(merge).toBeEnabled()
     // Merge's change, in Outputs: what plays.
-    const card = page.locator('article').filter({ has: merge }).last()
+    const card = page.getByRole('article').filter({ has: merge }).last()
     const box = await card.boundingBox()
     const stop = filming(
       page,
@@ -93,13 +94,13 @@ test('a merge into its merge queue goes up into it at once, while its host still
     writeFileSync(answers, '')
     await expect(page.getByText('In the merge queue').first()).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('merged from its card in Needs you, it goes up into its merge queue on the board at once', async () => {
   const frames = framesOf('merge-queue-board')
-  const { electronApp, page, answers } = await ready(frames)
+  const { app, page, answers } = await ready(frames)
   try {
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await showPanes(page, { conversation: false, board: true })
@@ -120,19 +121,24 @@ test('merged from its card in Needs you, it goes up into its merge queue on the 
             height: 300,
           },
     )
+    // Its project's tab says something waits, and no longer does from the press.
+    const tab = (name: RegExp) => page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name })
+    await expect(tab(/^kestrel.*1 call waits on you/)).toBeVisible()
     await merge.click()
     // At work in its queue, GitHub still holding the merge.
     await expect(lane('Running').getByText('In the merge queue')).toBeVisible()
+    await expect(tab(/^kestrel/)).toBeVisible()
+    await expect(tab(/waits on you/)).toHaveCount(0)
     await stop()
     writeFileSync(answers, '')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('merged from its small change card in the thread, it goes up into its merge queue there at once', async () => {
   const frames = framesOf('merge-queue-thread')
-  const { electronApp, page, answers } = await ready(frames, '[coordinator:plan-small] ')
+  const { app, page, answers } = await ready(frames, '[coordinator:plan-small] ')
   try {
     await toConversation(page)
     const merge = page.getByRole('region', { name: 'Thread' }).getByRole('button', { name: 'Merge', exact: true }).last()
@@ -151,6 +157,6 @@ test('merged from its small change card in the thread, it goes up into its merge
     await stop()
     writeFileSync(answers, '')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

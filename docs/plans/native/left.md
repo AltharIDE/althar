@@ -1,0 +1,51 @@
+# What the native app doesn't do yet
+
+Found on 23 December by reading both apps whole, twice, side by side: each stand-in in the native crates, and each channel,
+host member, kit prop and view model of Electron's. A line is one thing a person can meet, with who has it in brackets.
+Whoever closes one takes its line out, with the comment in the code that said it. "To check" is one read in the code but
+not yet seen to happen. Automations are left out, as they are being moved to main's newer ones.
+
+## What a browser gives by itself
+
+- Ctrl+Backspace, Ctrl and an arrow and a double press take one character of Chinese or Japanese, where Chromium takes a word
+  (だけ): ICU's list of them is 2 MB, 1.3 MB in the download. No line breaks by it. [the person's to decide]
+- H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
+- Emoji are flat on Windows, without their newer font's gradients: DirectWrite gives the app its flat layers, and the others are a
+  tree of paints (COLR's second version) it would have to draw itself, or have Direct2D draw on Windows 11 alone. A swatch
+  alone (💱🏽) is hatched there where Chromium's thickened one is near black. [to do]
+- On a Mac whose language isn't Japanese, Chromium draws the Han of Japanese words in the Chinese font, so a long title is 2 px
+  wider there; natively they are the Japanese font's, as a reader has them. Two accents on one letter (n̂̃), and struck letters,
+  are a few px wider than Chromium's, which draws them in two fonts at once. [as it is]
+- On Windows, Home's heading and its composer's words are drawn with ClearType's coloured fringes, where Electron's are grey; the
+  tabs over them have fringes in both, and all weigh the same to 4%. Seen on Home alone, in light at 100%. Chromium probably
+  draws the page on a layer it can't tell is opaque, which nobody checked. Fringes are how Windows draws its own words. [as it is]
+
+## When something fails, or is unusual
+
+Found on 24 December by reading Electron's main process, its preload and the runtime's parent against the shell.
+
+- Dictation writes down what another app says through the speakers; Althar's own pages are silent meanwhile, where Electron's
+  play on ([native.md](../native.md) has it measured). [the person's to decide]
+- On Linux with no desktop portal there is no file picker, which is said with what to install, where Electron drew GTK's. Of
+  the Debian computers that say what they have (popcon, December 2026), 92 have a portal for every 100 with an X server. GTK's
+  would be a process of its own that loads GTK. [the person's to decide]
+- A link with a name in it (`https://me@host`) isn't opened, on purpose; Electron opened it. [the person's to decide]
+
+- A merge kept for later and put on hold doesn't hear that the person merged its pull request by hand: the task is Done, and the
+  merging pill still says "#1 sent back. On hold. It goes back in when you say." In both apps, as it is the runtime's: the card's
+  row is said from the held errand (`packages/runtime/src/coordinator/mergeLine.ts`, "On hold. It goes back in when you say."),
+  and the errand stays `paused` with its step `waiting` (`connections/errands/errands.ts`). Until its step is done when its pull
+  request merges, a notice's `errand` stays with the runtime too (`read/queries/items.ts`): passed on, the pill would say of the
+  others merged by hand that they wait. `e2e/taskMerge.spec.ts` ends where it shows. [to do, after the switch]
+
+## Once the branches rest
+
+Files of over 2,000 lines, to split by what each part does, as the composer's, the tabs', what a project runs and the pages beside
+were. Not while others work on them: every branch would merge each move.
+
+- `kit`: `css/el.rs`, `text/inline.rs`, `css/value.rs`, `primitives/menu.rs`, `primitives/overlay.rs`
+- `kit-outputs/src/change_view.rs`, `kit-board/src/next_line.rs`, `kit-thread/src/permission.rs`, `kit-thread/src/virtual_blocks.rs`,
+  `kit-setup/src/agent_catalog.rs`, `kit-coordinator/src/task_launch.rs`
+- `window`: `features/finder/finder.rs`, `views/window.rs`, `features/project/talk_view.rs`, `shared/thread/view.rs`,
+  `features/board/view.rs`
+- `shell/src/windows/chrome.rs`, `shell/src/windows/desktop.rs`, `app/src/hooks.rs`

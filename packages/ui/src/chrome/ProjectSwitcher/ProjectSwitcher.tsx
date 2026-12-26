@@ -117,7 +117,9 @@ export function ProjectSwitcher({
     <li key={p.id}>
       <button type="button" className={s.row} aria-current={p.id === current.id || undefined} onClick={() => pick(p.id)}>
         <span className={s.main}>
-          <span className={s.name}>{p.name}</span>
+          <span dir="auto" className={s.name}>
+            {p.name}
+          </span>
           {p.about && <span className={s.about}>{p.about}</span>}
         </span>
         <span className={s.meta}>

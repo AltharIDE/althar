@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { agents, type AgentDefinition } from '@althar/provider-adapters'
-import { codexLikeMeanings, fakeAgent, fileHolds } from '@althar/provider-adapters/testing'
+import { codexLikeMeanings, fakeAgent, fileHolds, fileScript } from '@althar/provider-adapters/testing'
 import { type AgentEntry, Agents } from '@althar/runtime'
 import { Layer } from 'effect'
 
@@ -43,7 +43,8 @@ const connection =
       }
 const serviceUrl = process.env.ALTHAR_FAKE_SERVICE
 
-const definition = ({ service, ...real }: AgentDefinition): AgentDefinition => ({
+// Its commands run in no sandbox, as a scripted agent starts none: what the real one's holds on a Mac still meets the rules.
+const definition = ({ service, holds: _holds, ...real }: AgentDefinition): AgentDefinition => ({
   ...real,
   ...(service === undefined || serviceUrl === undefined ? {} : { service: { name: service.name, url: serviceUrl } }),
   modes: { ask: 'ask', readOnly: 'read-only', reader: 'read-only' },
@@ -51,7 +52,7 @@ const definition = ({ service, ...real }: AgentDefinition): AgentDefinition => (
   signIn: {
     status: () => {
       if (unchecked.has(real.id)) throw new Error(`${real.name}’s status command isn’t there`)
-      return { command: 'true', args: [] }
+      return process.platform === 'win32' ? { command: 'cmd', args: ['/c', 'exit 0'] } : { command: 'true', args: [] }
     },
     read: () => !signedOut.has(real.id),
     paidBy: () => 'plan',
@@ -92,6 +93,10 @@ const failStart = process.env.ALTHAR_FAKE_FAIL_START
 const held = process.env.ALTHAR_FAKE_AGENT_HELD
 const heldMarkers = held === undefined ? undefined : fileHolds(JSON.parse(held) as Readonly<Record<string, string>>)
 
+/** A spec gives the agents' next turns by writing them to this file, as a script (`fileScript`). */
+const turnsFile = process.env.ALTHAR_FAKE_AGENT_SCRIPT
+const turns = turnsFile === undefined ? undefined : fileScript(turnsFile)
+
 /**
  * Every other agent the registry has, as it is, where ALTHAR_FAKE_EVERY_AGENT
  * is set: for what the window shows with all of them. None is started; where
@@ -122,6 +127,7 @@ export const fakeAgents = Layer.succeed(
             _tag: 'InProcess' as const,
             agent: fakeAgent({
               ...(heldMarkers === undefined ? {} : { holds: heldMarkers }),
+              ...(turns === undefined ? {} : { script: turns }),
               ...(own === undefined ? {} : { outOfUsage: own }),
               ...(slowStart === undefined ? {} : { slowStart }),
               ...(failStart === undefined

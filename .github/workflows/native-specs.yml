@@ -1,0 +1,418 @@
+name: native-specs
+
+# The end-to-end specs the two apps share (apps/desktop/e2e), run on the native app: on one system, asked for by
+# native.yml, which says when. The app and the runtime it starts are built once and handed to as many parts as the specs
+# take, so a part's minutes are its specs' alone, and each system's parts wait for its own build and no other's.
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: The runner, as `runs-on` names it.
+        type: string
+        required: true
+      specs:
+        description: The specs, by name, without their folder or `.spec.ts`.
+        type: string
+        required: true
+      parts:
+        description: The parts they are split into by file, as a JSON list ([1, 2]).
+        type: string
+        default: '[1, 2]'
+      web:
+        description: Whether a spec draws a page, a site's or a file's, which takes the app's web helper and CEF.
+        type: boolean
+        default: false
+      electron:
+        description: Whether a spec starts the Electron app too, before the native one, which takes all of it built and its binary.
+        type: boolean
+        default: false
+      beside:
+        description: Whether to run the specs on the Electron app too, after the native one, to see what differs.
+        type: boolean
+        default: false
+      words:
+        description: Which words both apps' windows are read with, a part each, instead of the specs.
+        type: string
+        default: ''
+      wander:
+        description: Whether to use the app at random for an hour from each seed the parts name, instead of the specs.
+        type: boolean
+        default: false
+      built:
+        description: The run whose build to take instead of making one, by its id.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Built (${{ inputs.os }})
+    if: ${{ !inputs.built }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
+      - run: rustup show
+      - if: inputs.electron
+        run: bun run build
+        working-directory: apps/desktop
+      # What draws a page: the helper, with the way in the specs reach a page's inside by, what the app puts in one, the
+      # viewer a file is shown in, and CEF as the app fetches it, from the cache native-web.yml keeps where it has one.
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends ninja-build
+      # As who runs it from the repository does (DEVELOPMENT.md, `bun run app`), so that command is tried on each system.
+      - run: bun run app --build --test-hooks
+        working-directory: apps/native
+      - id: cef
+        if: inputs.web
+        run: echo "data=${RUNNER_TEMP//\\//}/althar-data" >> "$GITHUB_OUTPUT"
+      - if: inputs.web
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.cef.outputs.data }}/web
+          key: native-web-cef-${{ runner.os == 'Linux' && 'linux64' || runner.os == 'macOS' && 'macosarm64' || 'windows64' }}-${{ hashFiles('apps/native/crates/web/src/install.rs') }}
+      - if: inputs.web
+        run: |
+          cargo run --locked --release -p althar-web --example install_cef -- "${{ steps.cef.outputs.data }}"
+          mv "${{ steps.cef.outputs.data }}/web" "$GITHUB_WORKSPACE/native-web"
+        working-directory: apps/native
+      # As one archive, which keeps that the app may be run.
+      - run: |
+          files=(apps/desktop/dist "apps/native/target/release/althar-native$EXE")
+          if [ "$WEB" = true ]; then files+=("apps/native/target/release/althar-web-helper$EXE" native-web); fi
+          # What names the app's own part of a crash's stack, where the build leaves it apart.
+          if [ -f apps/native/target/release/althar_native.pdb ]; then files+=(apps/native/target/release/althar_native.pdb); fi
+          tar -czf native-specs.tgz "${files[@]}"
+        env:
+          EXE: ${{ runner.os == 'Windows' && '.exe' || '' }}
+          WEB: ${{ inputs.web }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-specs-${{ inputs.os }}
+          path: native-specs.tgz
+          compression-level: 0
+          retention-days: 3
+
+  specs:
+    name: Specs (${{ inputs.os }}, ${{ matrix.part }})
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.built) }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: ${{ inputs.wander && 100 || inputs.words && 70 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts) }}
+    env:
+      ALTHAR_E2E_APP: native
+      ALTHAR_NATIVE_APP: ${{ github.workspace }}/apps/native/target/release/althar-native${{ startsWith(inputs.os, 'windows') && '.exe' || '' }}
+      # No one is at a runner's screen, so on a Mac the app comes to the front there as it does for a person.
+      ALTHAR_E2E_FOREGROUND: '1'
+      # Nor is it anyone's: its time zone and its proxy are changed under the app (thisComputer.spec.ts).
+      ALTHAR_E2E_THIS_COMPUTER: '1'
+      WEB: ${{ inputs.web }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: ${{ inputs.electron }}
+      # What the app draws with, what the driver finds its window and crops its pictures by, and the SSH daemon that stands in for a
+      # workspace's computer, without which those specs skip themselves.
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libfontconfig1
+          libfreetype6 libwayland-client0 libx11-xcb1 libglib2.0-bin gsettings-desktop-schemas mesa-vulkan-drivers xvfb xauth xclip xdotool x11-utils imagemagick dbus openssh-server
+      - if: inputs.electron && runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libgtk-3-0t64 libnotify4
+      # And what Chromium links, with its own sandbox let start, where a spec draws a page.
+      - if: inputs.web && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends xclip libnss3 libgbm1 libxkbcommon0 libasound2t64 \
+            libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+            libpango-1.0-0 libcairo2
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: runner.os == 'macOS'
+        run: command -v magick || brew install imagemagick
+      - if: runner.os == 'Windows'
+        run: command -v magick || choco install imagemagick -y --no-progress
+      # Its folder for what is temporary is said by a short name on Windows (`RUNNER~1`), which git's own paths don't match.
+      - if: runner.os == 'Windows'
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # Nor on a Mac, whose runner starts at 1024 by 768.
+      - if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: swift .github/scripts/larger-display.swift
+      # Nor has it a microphone: one that hears what the Mac plays, which the dictation of realEdge.spec.ts is tried by. Without it
+      # that one skips itself.
+      - if: runner.os == 'macOS' && contains(inputs.specs, 'realEdge')
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          brew install blackhole-2ch switchaudio-osx
+          sudo killall coreaudiod
+          for _ in $(seq 20); do SwitchAudioSource -a | grep -q 'BlackHole 2ch' && break; sleep 1; done
+          SwitchAudioSource -t output -s 'BlackHole 2ch'
+          SwitchAudioSource -t input -s 'BlackHole 2ch'
+          echo "ALTHAR_E2E_LOOPBACK=1" >> "$GITHUB_ENV"
+      # A window grows no larger than the screen on Windows, and a runner's starts smaller than the specs' windows.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-DisplayResolution
+      - uses: actions/download-artifact@v6
+        with:
+          name: native-specs-${{ inputs.os }}
+          run-id: ${{ inputs.built || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: tar -xzf native-specs.tgz
+      # Windows keeps what the app was as it crashed, read below: else all a spec has of it is the code it ended with.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\althar-native.exe'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force $key -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\crashed" | Out-Null
+          New-ItemProperty -Force $key -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+      # The running apps beside each other, their homes saying what is hard to draw (conformance/windows).
+      # They are seeded and read with node:sqlite, which the Bun the workspace is on hasn't.
+      - if: inputs.words
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: The windows, with hard words
+        if: inputs.words
+        working-directory: apps/native
+        # Git's own shell finds the git inside it first, which can't start a helper without the folders its command adds.
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export PATH="/c/Program Files/Git/cmd:$PATH"; fi
+          # `long@1.25` is those words at that many of the display's pixels to one of the window's.
+          scale=1; case $PART in *@*) scale=${PART#*@} ;; esac
+          # Windows' own display is put at that scale, and is 1080 of its pixels high.
+          size=1280x840; if [ "$RUNNER_OS" = Windows ] && [ "$scale" != 1 ]; then size=1280x760; fi
+          bun run windows --words "${PART%@*}" --sizes "$size" --themes light --scales "$scale"
+        env:
+          PART: ${{ matrix.part }}
+      - if: ${{ !cancelled() && inputs.words }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-windows-${{ inputs.os }}-${{ matrix.part }}
+          # But the engine the app fetched, and the homes.
+          path: |
+            apps/native/conformance/out
+            !apps/native/conformance/out/**/web/**
+            !apps/native/conformance/out/**/*.tar
+          retention-days: 7
+      # The app used at random: with its agents at work, then with none, where a window at rest is held to asking for nothing.
+      - name: An hour at random
+        if: inputs.wander
+        working-directory: apps/native
+        env:
+          SEED: ${{ matrix.part }}
+        run: |
+          if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"; fi
+          on=()
+          if [ "$RUNNER_OS" = Linux ]; then on=(xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session --); fi
+          if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
+          ${on[@]+"${on[@]}"} bun run wander --seed "$SEED" --steps 1000 --minutes 40 || failed=$?
+          ${on[@]+"${on[@]}"} bun run wander --quiet --seed "$SEED" --steps 1000 --minutes 20 || failed=$?
+          exit "${failed:-0}"
+      - if: ${{ !cancelled() && inputs.wander }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-wander-${{ inputs.os }}-${{ matrix.part }}
+          path: apps/native/conformance/out/wander
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: The specs
+        if: ${{ !inputs.words && !inputs.wander }}
+        working-directory: apps/desktop
+        env:
+          SPECS: ${{ inputs.specs }}
+          PART: ${{ matrix.part }}/${{ strategy.job-total }}
+          BESIDE: ${{ inputs.beside }}
+        run: |
+          if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"; fi
+          files=()
+          for spec in $SPECS; do
+            test -f "e2e/$spec.spec.ts" || { echo "::error::No spec e2e/$spec.spec.ts"; exit 1; }
+            files+=("e2e/$spec.spec.ts")
+          done
+          on=()
+          # Xvfb starts over as its last window goes, and refuses an app that starts just then: -noreset has it stay.
+          if [ "$RUNNER_OS" = Linux ]; then on=(xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session --); fi
+          # Git by its own way in: a shell of Git's finds first the one beneath, which on the short PATH the app is given finds
+          # no shell of its own to fetch with.
+          if [ "$RUNNER_OS" = Windows ]; then on=(env PATH="/c/Program Files/Git/cmd:$PATH"); fi
+          # A reporter that names each test: a run here is read for which passed on this system, and which it skipped.
+          ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off --reporter=list,github || failed=$?
+          if [ "$BESIDE" = true ]; then
+            ALTHAR_E2E_APP=electron ${on[@]+"${on[@]}"} bunx playwright test "${files[@]}" --shard="$PART" --trace off \
+              --reporter=list,github --output test-results/electron || failed=$?
+          fi
+          exit "${failed:-0}"
+      # A workspace paired, on the system's own keyring, by the native app and by the Electron one before it: apart from the
+      # rest and after them, as it changes which keychain is a Mac's own.
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
+        working-directory: apps/desktop
+        run: |
+          keychain="$RUNNER_TEMP/althar-native.keychain-db"
+          password="$(openssl rand -base64 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          echo "ALTHAR_E2E_ISOLATED_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          # The item both apps read, made before either is there to make its own, which the other would have to ask for: under
+          # the name both give it, open to both, each named by what it is as neither is signed by anyone (moves/sealing.ts).
+          electron="$(node -p 'require("electron")')"
+          cdhash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+          both="cdhash:$(cdhash "$electron"),cdhash:$(cdhash "$ALTHAR_NATIVE_APP")"
+          # The unpackaged Electron may ask under its own name before Althar's is said.
+          for application in Electron Althar; do
+            security add-generic-password -a "$application Key" -s "$application Safe Storage" -w "$(openssl rand -base64 24)" \
+              -T "$electron" -T "$ALTHAR_NATIVE_APP" "$keychain"
+            security set-generic-password-partition-list -S "$both" -s "$application Safe Storage" -k "$password" "$keychain" > /dev/null
+          done
+      - name: Pairing, on the system's keyring
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        run: |
+          if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE//\\//}/native-web"; fi
+          # In a folder of its own: Playwright empties the one it writes in, and the others' pictures are in the usual one.
+          pairing=(bunx playwright test e2e/pairing.spec.ts --trace off --reporter=list,github --output test-results/pairing)
+          case "$RUNNER_OS" in
+            Linux)
+              xvfb-run -a -s "-screen 0 1600x1000x24 -noreset" dbus-run-session -- bash -c \
+                'printf pw | gnome-keyring-daemon --unlock --components=secrets > /dev/null && exec "$@"' pairing "${pairing[@]}" ;;
+            Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${pairing[@]}" ;;
+            *) "${pairing[@]}" ;;
+          esac
+      - if: ${{ always() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'macOS' }}
+        run: security delete-keychain "$RUNNER_TEMP/althar-native.keychain-db" || true
+      # An agent's use of the computer, on the screen itself, as desktop.yml tries the Electron app's: two apps of the spec's own,
+      # one written in and one read, which are Electron's.
+      - if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends xfwm4 wmctrl
+      - name: Computer use, on the screen itself
+        if: ${{ !cancelled() && inputs.electron && !inputs.beside && matrix.part == 1 }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        env:
+          ALTHAR_TEST_NATIVE_COMPUTER: portable
+        run: |
+          computer=(bunx playwright test e2e/computerUse.spec.ts --trace off --reporter=list,github --output test-results/computer)
+          case "$RUNNER_OS" in
+            Linux)
+              dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1000x24' bash -e -c '
+                xfwm4 --compositor=on &
+                manager=$!
+                trap "kill $manager 2>/dev/null || true" EXIT
+                timeout 15 bash -c "until wmctrl -m > /dev/null 2>&1; do sleep 0.2; done"
+                "$@"' computer "${computer[@]}" ;;
+            Windows) env PATH="/c/Program Files/Git/cmd:$PATH" "${computer[@]}" ;;
+            *) "${computer[@]}" ;;
+          esac
+      # What the driver or a fake answers for the system in the specs above, asked of a desktop as a person has one: apart from
+      # them, whose bus must have no portal, as it would say the desktop's colours to each app that asks.
+      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        run: >-
+          sudo apt-get install -y --no-install-recommends openbox dunst xfce4-panel pulseaudio pulseaudio-utils
+          libglib2.0-bin at-spi2-core python3-gi gir1.2-atspi-2.0 python3-dbusmock xdg-desktop-portal xdg-desktop-portal-gtk
+      - name: On a real desktop
+        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        run: >-
+          bash scripts/onADesktop.sh
+          bunx playwright test e2e/realDesktop.spec.ts --trace off --reporter=list,github --output test-results/real-desktop
+      # And on Wayland, which most Linux desktops are: what is its own there, and what reaches the desktop another way than on
+      # X11; then on two screens of different fractional scales. The other specs drive the app within its own window.
+      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends sway foot grim wl-clipboard python3
+      - name: On Wayland
+        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        run: |
+          if [ "$WEB" = true ]; then export ALTHAR_NATIVE_WEB="${GITHUB_WORKSPACE}/native-web"; fi
+          bash scripts/onWayland.sh bunx playwright test e2e/{wayland,inTray,dragOut,computerUse}.spec.ts \
+            --trace off --reporter=list,github --output test-results/wayland
+          bash scripts/onWayland.sh --fractional bunx playwright test e2e/{wayland,inTray}.spec.ts \
+            --trace off --reporter=list,github --output test-results/wayland-fractional
+      # What the desktop itself answers there, as on X above.
+      - if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        run: sudo apt-get install -y --no-install-recommends mako-notifier foot
+      - name: On a real desktop, on Wayland
+        if: ${{ !cancelled() && matrix.part == 1 && runner.os == 'Linux' }}
+        working-directory: apps/desktop
+        timeout-minutes: 12
+        env:
+          ALTHAR_E2E_DESKTOP: wayland
+        run: >-
+          bash scripts/onADesktop.sh
+          bunx playwright test e2e/realDesktop.spec.ts --trace off --reporter=list,github --output test-results/real-desktop-wayland
+      - name: What the app was doing as it crashed
+        if: ${{ failure() && runner.os == 'Windows' }}
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $all = Get-ChildItem "$env:RUNNER_TEMP\crashed\*.dmp" -ErrorAction SilentlyContinue
+          if (-not $all) { 'No crash was kept.'; exit 0 }
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          if (-not (Test-Path $cdb)) {
+            Invoke-WebRequest https://go.microsoft.com/fwlink/?linkid=2272610 -OutFile sdk.exe
+            Start-Process -Wait ./sdk.exe -ArgumentList '/features OptionId.WindowsDesktopDebuggers /quiet /norestart'
+          }
+          $symbols = "srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols;$pwd\apps\native\target\release"
+          foreach ($one in $all | Select-Object -First 3) {
+            "==== $($one.Name)"
+            & $cdb -z $one.FullName -y $symbols -c '.lines -e; .exr -1; .ecxr; kn 60; ~*kn 20; q' 2>&1 | Select-Object -First 400
+          }
+      # The pictures the specs take, passed or not: what stands for a look at the app on a system no one here has.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-specs-${{ inputs.os }}-${{ matrix.part }}
+          path: apps/desktop/test-results
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,403 @@
+name: native-budget
+
+# The native app's memory beside Electron's (docs/plans/native.md, "C4. Budgets"; apps/native/conformance/budget): the
+# same seeded profile, each app brought to the same screen, what its window side holds sampled once it is still, and
+# the native app held to 45% of Electron's, and to 220 MB with ten tasks open. On Linux each page is counted once among
+# an app's own processes (so it runs as root, which alone may tell pages apart), and frames are drawn by the processor,
+# whose driver is counted with the app; macOS and Windows count as their own tools show a person, with ten tasks alone,
+# as a runner there costs far more. Then the frames the native app draws while nothing is asked of it, held to a budget
+# of their own. The figures are the run's summary, and its artifact.
+#
+# With `feel` ticked, how both feel to use instead (budget/README.md, "How it feels"), on the runners Linux's own machine
+# says nothing of: a Mac's, whose graphics card is a virtual machine's share of one, and Windows', which has none.
+#
+# Run by hand, from the branch the native port is checked from, and every week on main until the native app ships.
+on:
+  workflow_dispatch:
+    inputs:
+      feel:
+        description: How both apps feel to use, on a Mac and on Windows, in place of their memory
+        type: boolean
+        default: false
+      heads:
+        description: The native app as it was at these commits too, as a JSON list, by turns on one machine and without Electron's, to see which changed how it feels, with `feel`, or what it holds, on Linux, without.
+        type: string
+        default: ''
+      only:
+        description: With `heads`, the rows measured (dragging,resizing).
+        type: string
+        default: ''
+      systems:
+        description: With `heads`, the systems, as a JSON list.
+        type: string
+        default: '["macos-15"]'
+      sampled:
+        description: Only what holds the native app's main thread on a Mac as `only`'s rows are taken, by the system's own sampler, with the app a run of native-specs built, by that run's id.
+        type: string
+        default: ''
+  push:
+    branches: [claude/native-ci]
+  schedule:
+    - cron: '41 3 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-budget-${{ github.ref }}${{ inputs.feel && '-feel' || '' }}${{ inputs.heads && github.run_id || '' }}
+  cancel-in-progress: true
+
+jobs:
+  feel:
+    name: How both feel to use (${{ matrix.os }})
+    if: inputs.feel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.heads && inputs.systems || '["macos-15", "windows-2025"]') }}
+    runs-on: ${{ matrix.os }}
+    # Each of `heads` is a build more, 25 minutes on a Mac.
+    timeout-minutes: ${{ inputs.heads && 170 || 75 }}
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      # On Windows, Git by its own way in, as below.
+      ROOT: ${{ matrix.os == 'windows-2025' && 'env PATH="/c/Program Files/Git/cmd:$PATH"' || '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
+      - run: rustup show
+      - run: bun scripts/package/program.ts --features test-hooks
+      - run: bun run build
+        working-directory: apps/desktop
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - if: runner.os == 'Windows'
+        run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # Each built where this one was, so only what differs is built again; the harness stays this commit's.
+      - name: As it was
+        if: inputs.heads
+        env:
+          HEADS: ${{ inputs.heads }}
+        run: |
+          kept() { mkdir -p "$RUNNER_TEMP/heads" && cp -R target/dist "$RUNNER_TEMP/heads/$1"; }
+          kept now
+          for head in $(node -p 'JSON.parse(process.env.HEADS).join(" ")'); do
+            git fetch -q --depth 1 origin "$head"
+            # Whole, without the files that came since.
+            git checkout -qf "$head"
+            bun scripts/package/program.ts --features test-hooks
+            kept "$head"
+          done
+          git checkout -qf "$GITHUB_SHA"
+      - name: By turns
+        if: inputs.heads
+        timeout-minutes: 30
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          for turn in 1 2 3 4; do
+            for at in "$RUNNER_TEMP"/heads/*; do
+              program=$at/althar-native; [ "$RUNNER_OS" = Windows ] && program=$program.exe
+              echo "== $(basename "$at"), turn $turn"
+              eval "$ROOT bun run budget:feel --inside --app native ${ONLY:+--only $ONLY} --window 1000x640 --program '$program' --node '$(node -p process.execPath)'" || failed=1
+              mv conformance/out/budget/feel-native.log "conformance/out/budget/feel-$(basename "$at")-$turn.log" || true
+            done
+          done
+          exit "${failed:-0}"
+      # One app's end leaves the other's to be read all the same.
+      - name: Both apps
+        if: ${{ !inputs.heads }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          program=target/dist/althar-native; [ "$RUNNER_OS" = Windows ] && program=$program.exe
+          for app in electron native; do
+            eval "$ROOT bun run budget:feel --inside --app $app --window 1000x640 --program $program --shots --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/feel.txt" || failed=1
+            { echo '```'; cat "$RUNNER_TEMP/feel.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "${failed:-0}"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-feel-${{ matrix.os }}
+          path: apps/native/conformance/out/budget/feel*
+          if-no-files-found: ignore
+          retention-days: 14
+  # Two runners of a kind can say two megabytes apart of one build: which of several commits holds less is told on one.
+  turns:
+    name: What it holds at several commits (${{ matrix.scenario }})
+    if: ${{ inputs.heads && !inputs.feel }}
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [thread-282, ten-tasks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev xvfb xauth
+          mesa-vulkan-drivers xdotool imagemagick
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: rustup show
+      - run: bun scripts/package/program.ts --features test-hooks
+      - run: bun run build
+        working-directory: apps/desktop
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      # Each built where this one was, so only what differs is built again; the harness stays this commit's.
+      - name: As it was
+        env:
+          HEADS: ${{ inputs.heads }}
+        run: |
+          kept() { mkdir -p "$RUNNER_TEMP/heads/$1" && cp target/dist/althar-native "$RUNNER_TEMP/heads/$1/"; }
+          kept now
+          for head in $(node -p 'JSON.parse(process.env.HEADS).join(" ")'); do
+            git fetch -q --depth 1 origin "$head"
+            git checkout -q "$head" -- .
+            bun scripts/package/program.ts --features test-hooks
+            kept "$head"
+          done
+          git checkout -q "$GITHUB_SHA" -- .
+      - name: By turns
+        timeout-minutes: 60
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          out=conformance/out/budget
+          for turn in 1 2 3; do
+            for at in "$RUNNER_TEMP"/heads/*; do
+              head=$(basename "$at")
+              echo "== $head, turn $turn"
+              sudo -E env PATH="$PATH" HOME="$HOME" bun run budget "$SCENARIO" --app native --window 1100x800 --settle 40 --samples 1 --maps \
+                --node "$(node -p process.execPath)" -- "$at/althar-native" || failed=1
+              sudo mkdir -p "$out/turns/$head-$turn" && sudo cp "$out/$SCENARIO"/native*.{json,smaps} "$out/turns/$head-$turn/"
+            done
+          done
+          for phase in settled scrolled; do
+            kept=("$out"/turns/*/native-$phase.smaps)
+            [ -e "${kept[0]}" ] || continue
+            { echo '```'; echo "$SCENARIO, $phase"; bun conformance/budget/kinds.ts "${kept[@]}"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          exit "${failed:-0}"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-turns-${{ matrix.scenario }}
+          path: apps/native/conformance/out/budget/turns
+          if-no-files-found: ignore
+          retention-days: 14
+  sampled:
+    if: inputs.sampled
+    name: What holds the main thread (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - uses: actions/download-artifact@v6
+        with:
+          name: native-specs-macos-15
+          run-id: ${{ inputs.sampled }}
+          github-token: ${{ github.token }}
+      - run: tar -xzf native-specs.tgz
+      # Electron's app too, which the harness makes the profile with.
+      - run: bun run build
+        working-directory: apps/desktop
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      # How late a timer is there by itself, before and beside the app: the hand can be no better.
+      - run: |
+          clang -fobjc-arc -framework AppKit conformance/budget/timers.m -o "$RUNNER_TEMP/timers"
+          sysctl -n hw.ncpu; uptime; "$RUNNER_TEMP/timers"; uptime
+          top -l 2 -n 8 -o cpu -stats pid,command,cpu | tail -9
+        working-directory: apps/native
+      - env:
+          ONLY: ${{ inputs.only }}
+        working-directory: apps/native
+        run: |
+          for row in ${ONLY//,/ }; do
+            out=conformance/out/budget/sampled/$row; mkdir -p "$out"
+            ( n=0
+              while [ ! -f "$out/over" ]; do
+                app=$(pgrep -x althar-native | head -1)
+                if [ -n "$app" ]; then n=$((n + 1)); sample "$app" 1 1 -mayDie -file "$out/$(printf %03d $n).txt" >/dev/null 2>&1 || true; else sleep 0.5; fi
+              done ) &
+            ( sleep 25; echo "== beside $row"; top -l 2 -n 8 -o cpu -stats pid,command,cpu | tail -9; "$RUNNER_TEMP/timers" ) &
+            bun run budget:feel --inside --app native --only "$row" --rounds 12 --window 1000x640 --program target/release/althar-native --node "$(node -p process.execPath)" || failed=1
+            touch "$out/over"; wait
+          done
+          exit "${failed:-0}"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-sampled
+          path: apps/native/conformance/out/budget/sampled
+          retention-days: 7
+  memory:
+    if: ${{ !inputs.feel && !inputs.heads && !inputs.sampled }}
+    name: Memory beside Electron's (${{ matrix.scenario }}, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, scenario: thread-282 }
+          - { os: ubuntu-24.04, scenario: ten-tasks }
+          - { os: macos-15, scenario: ten-tasks }
+          - { os: windows-2025, scenario: ten-tasks }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      # As root on Linux, which tells only it what page another process holds.
+      WINDOW: ${{ matrix.os == 'macos-15' && '1000x640' || '1100x800' }}
+      # On Windows, Git by its own way in: a shell of Git's finds first the one beneath, which on the short PATH the app is
+      # given finds no shell of its own to fetch with.
+      ROOT: ${{ matrix.os == 'ubuntu-24.04' && 'sudo -E env PATH="$PATH" HOME="$HOME"' || matrix.os == 'windows-2025' && 'env PATH="/c/Program Files/Git/cmd:$PATH"' || '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev xvfb xauth
+          mesa-vulkan-drivers xdotool imagemagick
+      # Chromium's own sandbox, as the end-to-end run lets it start.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
+      - run: rustup show
+      # The program and its functions' order as the packages have them (scripts/order), with the hooks it is driven by.
+      - run: bun scripts/package/program.ts --features test-hooks
+      - run: bun run build
+        working-directory: apps/desktop
+      # The driver reads the store with `node:sqlite`, which the Bun the repository is pinned to lacks.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      # Its folder for what is temporary is said by a short name on Windows (`RUNNER~1`), which git's own paths don't match.
+      - if: runner.os == 'Windows'
+        run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      # A Mac's window is never larger than its screen, which a runner's is small: both apps are asked for one that fits.
+      - if: runner.os == 'macOS'
+        run: system_profiler SPDisplaysDataType | grep -i resolution || true
+      - name: Electron
+        run: eval "$ROOT bun run budget ${{ matrix.scenario }} --window $WINDOW --settle 40 --samples 3 --shots"
+      - name: The native app
+        run: >-
+          eval "$ROOT bun run budget ${{ matrix.scenario }} --app native --window $WINDOW --settle 40 --samples 3 --shots
+          --node '$(node -p process.execPath)'"
+      - name: Held to the budget
+        run: |
+          set -o pipefail
+          { echo '```'; bun run budget --compare ${{ matrix.scenario }}; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() }}
+        run: echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # How long each app takes to open and to take a press (budget/launch.ts), held to nothing.
+      - name: Launch
+        if: ${{ !cancelled() && matrix.scenario == 'ten-tasks' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          eval "$ROOT bun run budget:launch --window $WINDOW --node '$(node -p process.execPath)'" | tee "$RUNNER_TEMP/launch.txt" || failed=1
+          { echo '```'; cat "$RUNNER_TEMP/launch.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${failed:-0}"
+      # What two hours of a day leave in each app, played fast (budget/day.ts): held at rest, at each hour's end. Without web
+      # pages, whose engine isn't here. Ten minutes or so.
+      - name: A day
+        if: ${{ !cancelled() && matrix.scenario == 'thread-282' }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          eval "$ROOT bun run budget:day --hours 2 --only tasks,turns,screens,finder,window" | tee "$RUNNER_TEMP/day.txt" || failed=1
+          { echo '```'; sed -n '/^MiB/,$p' "$RUNNER_TEMP/day.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${failed:-0}"
+      # What its window draws and what that costs while nothing is asked of it (budget/frames.ts), a budget of its own.
+      # Five minutes or so. It says what it asks of the app as it asks it, in the log and not the summary, so where one stops
+      # answering the last line says at what; and what of the app still runs then is said after it.
+      - name: Frames while idle
+        id: frames
+        if: ${{ !cancelled() && matrix.scenario == 'ten-tasks' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          eval "$ROOT bun run budget:frames --window $WINDOW --node '$(node -p process.execPath)'" | tee "$RUNNER_TEMP/frames.txt" || failed=1
+          { echo '```'; cat "$RUNNER_TEMP/frames.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${failed:-0}"
+      - name: What of the app still runs, on Windows
+        if: ${{ !cancelled() && contains(fromJSON('["failure", "cancelled"]'), steps.frames.outcome) && runner.os == 'Windows' }}
+        timeout-minutes: 3
+        shell: powershell
+        run: |
+          Get-Process | Where-Object { $_.Name -match 'althar|node|bun' } | ForEach-Object {
+            $waits = $_.Threads | Group-Object ThreadState, WaitReason | ForEach-Object { "$($_.Count) $($_.Name)" }
+            "$($_.Name) $($_.Id): $([int]$_.CPU) s of the processor, responding $($_.Responding), threads: $($waits -join '; ')"
+          }
+          Get-ChildItem conformance/out/budget/frames*.log | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 40 }
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-budget-${{ matrix.scenario }}-${{ matrix.os }}
+          path: |
+            apps/native/conformance/out/budget/frames*
+            apps/native/conformance/out/budget/launch*
+            apps/native/conformance/out/budget/day.json
+            apps/native/conformance/out/budget/${{ matrix.scenario }}/*.json
+            apps/native/conformance/out/budget/${{ matrix.scenario }}/*.png
+            apps/native/conformance/out/budget/${{ matrix.scenario }}/*.log
+            ${{ runner.temp }}/althar-budget/**/profile/logs/*.log
+          if-no-files-found: ignore
+          retention-days: 14

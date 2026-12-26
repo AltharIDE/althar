@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { ADDRESSED, GATHERED, ON_BUCKET, ON_OUTERMOST, SENT } from '../../fixtures/work/lineComments'
+import { ADDRESSED, GATHERED, ON_BUCKET, ON_OUTERMOST, ON_THE_ROUTE, SENT } from '../../fixtures/work/lineComments'
 import { ROUTER_DIFF } from '../../fixtures/world/kestrel'
 import { You } from '../../thread/You/You'
 import { ChangeView, type ChangeViewProps, type ViewedFile } from '../ChangeView/ChangeView'
@@ -91,6 +91,19 @@ export const Empty: Story = {
   },
 }
 
+/** By key: the arrows go from number to number, and Shift takes the lines with them, the box under them. */
+export const ByKey: Story = {
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    body.getByRole('button', { name: 'Comment on line 22' }).focus()
+    await userEvent.keyboard('{ArrowDown}')
+    await expect(body.getByRole('button', { name: 'Comment on line 23' })).toHaveFocus()
+    await expect(body.queryByRole('textbox')).toBeNull()
+    await userEvent.keyboard('{ArrowUp}{Shift>}{ArrowDown}{/Shift}')
+    await waitFor(() => expect(body.getByRole('textbox', { name: 'Comment on lines 22–23' })).toHaveFocus())
+  },
+}
+
 /** Comments gathered before sending: each a note under its lines, numbered as its chip in the composer is; Send takes them all. */
 export const Gathering: Story = {
   args: { comments: GATHERED },
@@ -174,4 +187,16 @@ export const InTheThread: StoryObj = {
     await expect(canvas.getByRole('button', { name: 'Open src/refunds/router.ts, lines 22–23, in the diff' })).toBeInTheDocument()
     await expect(canvas.getByText("refunds.post('/', idempotent(createRefund))")).toBeInTheDocument()
   },
+}
+
+/** On more lines than its quote has room for: the first of them, and how many more there are. */
+export const LongQuote: StoryObj = {
+  parameters: { layout: 'padded' },
+  render: () => (
+    <div style={{ maxWidth: 680 }}>
+      <You at="2m" comments={[<CommentExcerpt key={ON_THE_ROUTE.id} comment={ON_THE_ROUTE} onOpen={() => {}} />]}>
+        One thing on the router.
+      </You>
+    </div>
+  ),
 }

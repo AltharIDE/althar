@@ -6,7 +6,7 @@ import { getDefaults, Lexer, type Token, Tokenizer, type Tokens } from 'marked'
  * table's short rows are filled out to its header, so three thousand narrow ones under a wide one are nine million cells; and
  * marks that never close are matched against all that follow them, time growing with the square of a paragraph. So past a
  * depth nobody writes to, and a table nobody reads, the text is shown as it was written, and a paragraph of many thousands
- * of letters is matched a stretch at a time.
+ * of letters is matched a stretch at a time. The native app reads by the same bounds (kit-reads/src/markdown).
  */
 
 /** How deep quotes and lists nest, and marks within marks; deeper, their text shows as written. */

@@ -175,6 +175,7 @@ export function BackCrumb({
                 heading(
                   <button
                     type="button"
+                    dir="auto"
                     className={s.rename}
                     aria-label={t.renameNamed(t.rename, title)}
                     title={title}

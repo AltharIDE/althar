@@ -255,6 +255,75 @@ describe('keeping the store current', () => {
     }),
   )
 
+  it.effect('waits for a read under way that it needs again, never asking it twice, in whichever order the reads land', () =>
+    Effect.gen(function* () {
+      for (const order of [undefined, <A>(held: ReadonlyArray<A>) => [...held].reverse()]) {
+        const { fake, sync, projectId, open } = yield* started
+        yield* held(sync, fake, { of: 'projects' })
+        fake.pauseReads()
+        yield* Effect.forkChild(sync.hold({ of: 'settled', projectId }))
+        yield* TestClock.adjust(GATHER + 4)
+        yield* Effect.forkChild(sync.hold(open))
+        yield* TestClock.adjust(GATHER + 4)
+        fake.resumeReads(order)
+        yield* idle(sync, fake)
+        yield* TestClock.adjust(AGAIN * 2)
+        assert.deepStrictEqual(
+          fake.asked().map((asks) => asks.map((ask) => ask.key.of)),
+          [['projects'], ['settled'], ['open']],
+        )
+      }
+    }),
+  )
+
+  it.effect('asks again at once for a read that landed behind one asked after it, never showing it failed', () =>
+    Effect.gen(function* () {
+      const { fake, sync, projectId, open } = yield* started
+      const settled: CollectionKey = { of: 'settled', projectId }
+      const failed: Array<boolean> = []
+      sync.store.subscribe(() => failed.push(sync.store.getSnapshot().collections.get(`settled:${projectId}`)?.failed === true))
+      fake.pauseReads()
+      yield* Effect.forkChild(sync.hold(settled))
+      yield* TestClock.adjust(GATHER + 4)
+      // The workspace moves on before the next read is asked, which then stands further on than the first.
+      fake.addTask(projectId, 'third')
+      yield* Effect.forkChild(sync.hold(open))
+      yield* TestClock.adjust(GATHER + 4)
+      fake.resumeReads((reads) => [...reads].reverse())
+      yield* idle(sync, fake)
+      assert.deepStrictEqual(
+        fake.asked().map((asks) => asks.map((ask) => ask.key.of)),
+        [['settled'], ['open'], ['settled']],
+      )
+      assert.strictEqual(failed.includes(true), false)
+      const view = sync.store.getSnapshot().collections.get(`settled:${projectId}`)
+      assert.deepStrictEqual([view?.stale, view?.members], [false, fake.fresh(settled)])
+    }),
+  )
+
+  it.effect('asks again at once for a board whose read was under way as a press waited out its time', () =>
+    Effect.gen(function* () {
+      const { fake, sync, projectId, first, second, open } = yield* started
+      yield* held(sync, fake, open)
+      const commandId = 'cmd_00000000000000000000000000000001'
+      yield* sync.press({ commandId, edits: [renaming(first, 'renamed')] }, Effect.void)
+      // The board is read again before the press waits out its time, and the read is held back past it.
+      yield* TestClock.adjust(WAITS.answered - GATHER * 2)
+      fake.pauseReads()
+      fake.rename(second, 'by another', { unknown: true })
+      fake.deliver()
+      yield* TestClock.adjust(GATHER * 3)
+      fake.resumeReads()
+      yield* idle(sync, fake)
+      assert.deepStrictEqual(
+        fake.asked().map((asks) => asks.map((ask) => ask.key.of)),
+        [['open'], ['open'], ['open']],
+      )
+      assert.deepStrictEqual(pick(sync.store.getSnapshot().collections.get(`open:${projectId}`)), { read: true, failed: false })
+      assert.deepStrictEqual(sync.store.getSnapshot().presses, [])
+    }),
+  )
+
   it.effect('reads the older page of a thread as a screen reaches its end', () =>
     Effect.gen(function* () {
       const { fake, sync, first } = yield* started

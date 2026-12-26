@@ -1,0 +1,56 @@
+[package]
+name = "althar-kit"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Althar's kit on gpui-base: the theme from althar-tokens, the fonts the web kit loads, and the components, area by
+# area as packages/ui's (docs/plans/native.md, "The kit").
+[dependencies]
+unicode-segmentation = "=1.14.0"
+althar-tokens = { path = "../tokens" }
+althar-words = { path = "../words" }
+gpui-kit.workspace = true
+# The light's grain, a picture made pixel by pixel (`foundations::light`), as GPUI takes one.
+image = { version = "=0.25.10", default-features = false, features = ["gif", "webp"] }
+# The clock relative times are read by (`clock`).
+jiff.workspace = true
+serde.workspace = true
+# Code coloured as Shiki colours it (`code`): vscode-textmate's tokenizer on a Rust Oniguruma, run over Shiki's own
+# grammars (assets/syntax), with no grammars or themes of its own.
+irosashi = { version = "=0.4.0", default-features = false }
+# Where a line may break (UAX #14) and where a letter ends, for inline text (`text::inline`): the segmenter GPUI's own
+# text wraps with.
+icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+unicode-bidi = "0.3.18"
+# A QR code, by Nayuki's encoder, as the web kit vendors it (`qrcodegen`).
+qrcodegen = "=1.8.0"
+# A link from outside read as a browser's URL reads it (`dom::safe_href`).
+url = "=2.5.9"
+
+# Its tests draw in GPUI's test app.
+[dev-dependencies]
+serde_json.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+# The inline tests' text system on a Mac, CoreText's, made off the main thread (`text::inline`'s tests).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = "=0.3.0"
+
+# And on Windows, DirectWrite's, which the headless platform doesn't make.
+[target.'cfg(windows)'.dev-dependencies]
+gpui_platform_windows = "=0.3.0"
+# What the system sees of a real window (`tests/panel.rs`): the window under a point, the screen's pixel, its styles.
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# What the conformance gallery reads of a frame: each part's accessibility node, and GPUI's record of the lines of text
+# it painted.
+test-support = ["gpui-kit/test-support"]

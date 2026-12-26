@@ -1,0 +1,266 @@
+//! `felt <what>`: a hand's movement made in the window, and when each frame after it was handed to the system
+//! (conformance/budget/inside.ts), where no program may look at the display or press on it, as on a Mac's runner. Its
+//! movements reach the window as the system's own events do, at the pace asked whatever the window has drawn, and nothing
+//! draws but the window's own frames:
+//!
+//! - `felt keys ["cmd-k", …]`: keys, one straight after another, or `felt send …`, left to do what they do; `felt type <every> <letters>`: a letter each so many ms;
+//! - `felt click <x> <y>`, `felt wheel <times> <every> <x> <y> <px>`, `felt drag <x> <y> <to x> <to y> <ms>`, whose Escape
+//!   puts back what it moved, `felt size <w> <h> <to w> <to h> <ms>`;
+//! - `felt wait <ms>`: until nothing is drawn, from then; `felt watch <ms>`: that long.
+//!
+//! The others answer once no frame came for a while after the last of it. Frames are in ms from when it began, the pointer
+//! already there and what it hovers drawn, and each letter from its key to its frame.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use gpui_kit::{
+    AnyWindowHandle, AsyncApp, Keystroke, PlatformInput, ScrollDelta, ScrollEvent, Window, point,
+    px, size,
+};
+use serde_json::{Value, json};
+
+use super::hand::pointer;
+use super::key::Pressed;
+
+/// Nothing drawn for this long is rest.
+const QUIET: Duration = Duration::from_millis(350);
+/// What a movement changes may take this long to begin to show.
+const FIRST: Duration = Duration::from_millis(1500);
+/// It is never waited for longer than this.
+const LONGEST: Duration = Duration::from_secs(15);
+/// Between two places of a pointer that is dragged, and two sizes of a window.
+const MOVES: Duration = Duration::from_millis(8);
+const SIZES: Duration = Duration::from_millis(16);
+
+/// When each frame was handed to the system since a movement began; none is kept while nothing asks.
+static FRAMES: Mutex<Option<Vec<Instant>>> = Mutex::new(None);
+
+/// A frame was handed to the system.
+pub fn drawn() {
+    if let Ok(mut frames) = FRAMES.lock()
+        && let Some(frames) = frames.as_mut()
+    {
+        frames.push(Instant::now());
+    }
+}
+
+fn begin() -> Instant {
+    if let Ok(mut frames) = FRAMES.lock() {
+        *frames = Some(Vec::new());
+    }
+    Instant::now()
+}
+
+fn last() -> Option<Instant> {
+    (FRAMES.lock().ok()).and_then(|frames| frames.as_ref().and_then(|all| all.last().copied()))
+}
+
+/// The window, and what is done in it.
+struct Hand<'a> {
+    window: AnyWindowHandle,
+    cx: &'a mut AsyncApp,
+}
+
+impl Hand<'_> {
+    fn does(&mut self, act: impl FnOnce(&mut Window, &mut gpui_kit::App)) -> Result<(), String> {
+        (self.cx)
+            .update(|cx| self.window.update(cx, |_, window, cx| act(window, cx)))
+            .map_err(|_| "the window has closed".to_owned())
+    }
+
+    fn sends(&mut self, event: PlatformInput) -> Result<(), String> {
+        self.does(|window, cx| {
+            window.dispatch_event(event, cx);
+        })
+    }
+
+    fn points(&mut self, does: &str, (x, y): (f32, f32), held: bool) -> Result<(), String> {
+        let button = held.then_some("left");
+        self.sends(pointer(does, point(px(x), px(y)), button)?)
+    }
+
+    fn presses(&mut self, key: &str) -> Result<(), String> {
+        let mut chars = key.chars();
+        let keystroke = match (chars.next(), chars.next()) {
+            (Some(letter), None) => Keystroke {
+                key: letter.to_string(),
+                key_char: Some(letter.to_string()),
+                ..Keystroke::default()
+            },
+            _ if key == "space" => Keystroke {
+                key: key.to_owned(),
+                key_char: Some(" ".to_owned()),
+                ..Keystroke::default()
+            },
+            _ => {
+                let os = self.cx.update(|cx| cx.platform_info().os);
+                Keystroke::parse_with_os(key, os).map_err(|why| why.to_string())?
+            }
+        };
+        let mut pressed = None;
+        self.does(|window, cx| {
+            pressed = Pressed::of(&keystroke, window);
+            if pressed.is_none() {
+                window.dispatch_keystroke(keystroke, cx);
+            }
+        })?;
+        if let Some(pressed) = pressed {
+            pressed.sent();
+        }
+        Ok(())
+    }
+
+    async fn waits(&self, lasts: Duration) {
+        super::timely::wait(lasts, self.cx).await;
+    }
+
+    /// Until `at`, or not at all where that has gone.
+    async fn until(&self, at: Instant) {
+        self.waits(at.saturating_duration_since(Instant::now()))
+            .await;
+    }
+
+    /// Until nothing has been drawn for a while, after what ended at `ended`.
+    async fn rests(&self, began: Instant, ended: Instant) {
+        loop {
+            let now = Instant::now();
+            let over = match last() {
+                Some(frame) => now >= frame.max(ended) + QUIET,
+                None => now >= ended + FIRST,
+            };
+            if over || now >= began + LONGEST {
+                return;
+            }
+            self.waits(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+/// How far `at` is through what lasts `ms` from `began`, from nothing to one.
+fn through(began: Instant, ms: f32) -> f32 {
+    (began.elapsed().as_secs_f32() * 1000. / ms).min(1.)
+}
+
+/// How long each letter took to its frame, the first handed to the system after its key was sent, in ms. A press's own time
+/// isn't it: a Mac types a letter once its key's event is over, which itself changed nothing.
+fn shown(sent: &[Instant], frames: &[Instant]) -> Vec<f64> {
+    (sent.iter())
+        .filter_map(|key| {
+            let frame = frames.iter().find(|frame| *frame >= key)?;
+            Some(frame.duration_since(*key).as_secs_f64() * 1000.)
+        })
+        .collect()
+}
+
+pub(super) async fn answer(
+    asked: &str,
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let (does, rest) = asked.split_once(' ').ok_or("felt what")?;
+    let numbers: Vec<f32> = rest
+        .split_whitespace()
+        .filter_map(|word| word.parse().ok())
+        .collect();
+    let mut hand = Hand { window, cx };
+    let mut began = begin();
+    let mut sent = Vec::new();
+    // How late each notch of the wheel left, in ms: by what held the window's thread.
+    let mut late = Vec::new();
+    match (does, numbers.as_slice()) {
+        ("keys" | "send", _) => {
+            let keys: Vec<String> =
+                serde_json::from_str(rest).map_err(|_| "which keys, as a JSON list")?;
+            for key in keys {
+                hand.presses(&key)?;
+            }
+        }
+        ("type", [every, ..]) => {
+            let typed = rest.split_whitespace().nth(1).ok_or("which letters")?;
+            let every = Duration::from_secs_f32(every / 1000.);
+            for (n, letter) in (0u32..).zip(typed.chars()) {
+                hand.until(began + every * n).await;
+                sent.push(Instant::now());
+                hand.presses(&letter.to_string())?;
+            }
+        }
+        ("click", &[x, y]) => {
+            hand.points("move", (x, y), false)?;
+            hand.waits(Duration::from_millis(400)).await;
+            began = begin();
+            hand.points("down", (x, y), true)?;
+            hand.points("up", (x, y), true)?;
+        }
+        ("wheel", &[times, every, x, y, by]) => {
+            hand.points("move", (x, y), false)?;
+            hand.waits(Duration::from_millis(300)).await;
+            began = begin();
+            for n in 0..times as u32 {
+                let due = began + Duration::from_secs_f32(every / 1000.) * n;
+                hand.until(due).await;
+                late.push(due.elapsed().as_secs_f64() * 1000.);
+                hand.sends(PlatformInput::Scroll(ScrollEvent {
+                    position: point(px(x), px(y)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+                    ..ScrollEvent::default()
+                }))?;
+            }
+        }
+        ("drag", &[x, y, to_x, to_y, ms]) => {
+            hand.points("move", (x, y), false)?;
+            hand.points("down", (x, y), true)?;
+            hand.waits(Duration::from_millis(300)).await;
+            began = begin();
+            loop {
+                let along = through(began, ms);
+                let at = (x + (to_x - x) * along, y + (to_y - y) * along);
+                hand.points("move", at, true)?;
+                if along >= 1. {
+                    break;
+                }
+                hand.waits(MOVES).await;
+            }
+        }
+        ("size", &[w, h, to_w, to_h, ms]) => loop {
+            let along = through(began, ms);
+            let asked = size(px(w + (to_w - w) * along), px(h + (to_h - h) * along));
+            hand.does(|window, _| window.resize(asked))?;
+            if along >= 1. {
+                break;
+            }
+            hand.waits(SIZES).await;
+        },
+        ("wait" | "watch", &[ms]) => {
+            hand.waits(Duration::from_secs_f32(ms / 1000.)).await;
+        }
+        _ => return Err(format!("no movement in {asked}")),
+    }
+    if !matches!(does, "watch" | "send") {
+        hand.rests(began, Instant::now()).await;
+    }
+    let frames = FRAMES.lock().ok().and_then(|mut frames| frames.take());
+    let letters = shown(&sent, frames.as_deref().unwrap_or_default());
+    // Put back, so nothing comes of the drag.
+    if let ("drag", &[.., x, y, _]) = (does, numbers.as_slice()) {
+        hand.presses("escape")?;
+        hand.points("up", (x, y), true)?;
+    }
+    let ms = |at: Instant| at.saturating_duration_since(began).as_secs_f64() * 1000.;
+    let frames: Vec<f64> = frames.unwrap_or_default().into_iter().map(ms).collect();
+    Ok(json!({ "frames": frames, "letters": letters, "late": late }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_letter_is_shown_by_the_first_frame_after_its_key() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let frames = [at(3), at(12), at(20), at(130)];
+        assert_eq!(shown(&[at(5), at(125)], &frames), [7., 5.]);
+        assert_eq!(shown(&[at(131)], &frames), [0.; 0], "none came");
+    }
+}

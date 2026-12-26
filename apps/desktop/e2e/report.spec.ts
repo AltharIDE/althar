@@ -4,10 +4,11 @@ import type { AddressInfo } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Logs on disk and Report a problem (DEV-61), as the person meets them: the
@@ -58,7 +59,7 @@ const fakeWorker = async () => {
 }
 
 /** Report a problem from the quick settings' foot, on every system. */
-const fromQuickSettings = async (page: Page) => {
+const fromQuickSettings = async (page: Win) => {
   await page.getByRole('button', { name: /^Althar settings/ }).click()
   await page.getByRole('dialog', { name: 'Quick settings' }).getByRole('button', { name: 'Report a problem' }).click()
 }
@@ -67,22 +68,24 @@ test('keeps logs, and reports a problem from the menu with the window, what goes
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   const worker = await fakeWorker()
-  const { electronApp, page } = await launch(home, { ALTHAR_REPORT_URL: worker.url })
+  const app = await launch(home, { ALTHAR_REPORT_URL: worker.url })
+  const page = app.window
   const logs = join(home, 'profile', 'logs')
   try {
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // The app's lifecycle and the runtime's are on disk, in the profile's own logs here.
     await expect.poll(() => readFileSync(join(logs, 'main.log'), 'utf8')).toContain('message="Runtime started"')
     await expect.poll(() => readFileSync(join(logs, 'runtime.log'), 'utf8')).toContain('message="Runtime ready"')
-    // A page's error nobody caught goes to main's log.
-    await page.evaluate(() => queueMicrotask(() => void Promise.reject(new Error('An error the window left'))))
-    await expect.poll(() => readFileSync(join(logs, 'main.log'), 'utf8')).toContain('An error the window left')
+    // A page's error nobody caught goes to main's log. The native window is no page: it has none to leave.
+    if (app.leaveError !== undefined) {
+      await app.leaveError('An error the window left')
+      await expect.poll(() => readFileSync(join(logs, 'main.log'), 'utf8')).toContain('An error the window left')
+    }
 
     // Help → Report a problem on a Mac; elsewhere the menu has no bar, and the quick settings' foot has it.
-    if (process.platform === 'darwin')
-      await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('report')?.click())
+    if (process.platform === 'darwin') await app.pressMenu('report')
     else await fromQuickSettings(page)
     const dialog = page.getByRole('dialog', { name: 'Report a problem' })
     await expect(dialog).toBeVisible()
@@ -126,8 +129,12 @@ test('keeps logs, and reports a problem from the menu with the window, what goes
     // The email is kept for the next report, asked for from the quick settings' foot.
     await fromQuickSettings(page)
     await expect(page.getByRole('textbox', { name: 'Email, if you’d like a reply' })).toHaveValue('dana@example.com')
+    // Closed, the keys are back on the gear, whose panel it was asked for in.
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Report a problem' })).toBeHidden()
+    await expect(page.getByRole('button', { name: /^Althar settings/ })).toBeFocused()
   } finally {
-    await electronApp.close()
+    await app.close()
     worker.close()
   }
 })

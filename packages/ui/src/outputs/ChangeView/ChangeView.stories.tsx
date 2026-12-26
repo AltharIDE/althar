@@ -4,6 +4,8 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { DiffLineKind } from '../../foundations/vocabulary'
 import { GONE_README_DIFF, NEW_README_DIFF, README_DIFF } from '../../fixtures/thread/diffs'
+import { FileViewer } from '../../files/FileViewer/FileViewer'
+import { chartBefore, chartNow } from '../../fixtures/files/viewed'
 import { ROUTER_DIFF } from '../../fixtures/world/kestrel'
 import { REVIEW_DIFFS, REVIEW_FILES, REVIEW_FINDINGS, REVIEW_FINDINGS_SETTLED, REVIEW_LOOSE } from '../../fixtures/thread/reviewFindings'
 import { Button } from '../../primitives/Button/Button'
@@ -450,4 +452,18 @@ export const MarkdownInHunks: Story = {
     await expect(body.queryByRole('radio', { name: /Rendered/ })).toBeNull()
     await expect(body.getByRole('group', { name: 'README.md' })).toBeInTheDocument()
   },
+}
+
+/** A picture the change touched, where the host shows files itself: as it was, and as it is, in place of a line saying it is no text. */
+function InAViewer(args: ChangeViewProps) {
+  return (
+    <ChangeView
+      {...args}
+      viewer={(file) => <FileViewer file={{ name: file.path, url: chartNow }} before={{ name: file.path, url: chartBefore }} />}
+    />
+  )
+}
+export const PictureChanged: Story = {
+  args: { selected: 'assets/limit.png', view: { state: 'ready', lines: [] } },
+  render: (args) => <InAViewer {...args} />,
 }

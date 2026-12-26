@@ -1,0 +1,194 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 01:59:15 +0000
+Subject: [PATCH] What the window takes for a moment goes back to the system
+
+A fade or a blur takes textures of the window's size. Let go of, they stood in blocks of up to 64 MB among what stays,
+which kept their pages for as long as the app was open. Blocks are 4 MB now, the least wgpu makes, so one empties and goes
+back whole; the glyphs' first texture is made with the atlas, not in the middle of a window's first fade; and what draws a
+blur, some 2 MB with a software driver, goes once none has shown for ten seconds.
+---
+ gpui_renderer_wgpu/src/backdrop.rs      | 26 +++++++++++++++++++---
+ gpui_renderer_wgpu/src/wgpu_atlas.rs    | 13 +++++++++--
+ gpui_renderer_wgpu/src/wgpu_context.rs  |  9 +++++++-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs | 29 +++++++++++++++++++++++--
+ 4 files changed, 69 insertions(+), 8 deletions(-)
+
+diff --git a/gpui_renderer_wgpu/src/backdrop.rs b/gpui_renderer_wgpu/src/backdrop.rs
+index c904c40..dec6a06 100644
+--- a/gpui_renderer_wgpu/src/backdrop.rs
++++ b/gpui_renderer_wgpu/src/backdrop.rs
+@@ -3,15 +3,22 @@
+ //! A frame that has one is drawn into a texture of its own, as a window's can't be read, a stretch at a time: what is
+ //! under the box, then the box from it, then the rest over it; then it is copied to the window. What is under a box is
+ //! halved until its blur is a few pixels wide, so the blur costs as little for a wide one as for a narrow one. All of it
+-//! is made when a box first shows, and its textures are let go with the last.
++//! is made when a box first shows, its textures are let go with the last, and the rest once none has shown for a while.
+ 
+ use std::cell::OnceCell;
++#[cfg(not(target_family = "wasm"))]
++use std::time::{Duration, Instant};
+ 
+ use gpui::{Backdrop, BackdropParams, BackdropPlan, BackdropStrip, DevicePixels, Size};
+ 
+ /// Written after either of the renderer's own shaders, whose functions it calls.
+ pub(crate) const SHADERS: &str = include_str!("shaders_backdrop.wgsl");
+ 
++/// How long after the last box its passes are kept for the next: made, they are some 2 MB with a software driver, and
++/// making them costs the frame that needs them.
++#[cfg(not(target_family = "wasm"))]
++pub(crate) const KEPT_FOR: Duration = Duration::from_secs(10);
++
+ struct Target {
+     texture: wgpu::Texture,
+     view: wgpu::TextureView,
+@@ -41,6 +48,9 @@ pub(crate) struct Backdrops {
+     uniforms: Vec<wgpu::Buffer>,
+     /// How many of `uniforms` this frame has taken.
+     taken: usize,
++    /// When the last box went, where none shows.
++    #[cfg(not(target_family = "wasm"))]
++    pub(crate) rests: Option<Instant>,
+ }
+ 
+ /// A box's blur as it was drawn, ready to be laid in it; or a copy of what was under a group, for each of its strips.
+@@ -121,6 +131,8 @@ impl Backdrops {
+             kept: Vec::new(),
+             uniforms: Vec::new(),
+             taken: 0,
++            #[cfg(not(target_family = "wasm"))]
++            rests: None,
+         }
+     }
+ 
+@@ -182,12 +194,16 @@ impl Backdrops {
+         self.format == format
+     }
+ 
+-    /// Lets go of the textures: no box shows.
+-    pub(crate) fn release(&mut self) {
++    /// Lets go of the textures: no box shows. Whether none has for so long that the rest may go too.
++    pub(crate) fn release(&mut self) -> bool {
+         self.frame = None;
+         self.levels.clear();
+         self.kept.clear();
+         self.uniforms.clear();
++        #[cfg(not(target_family = "wasm"))]
++        return self.rests.get_or_insert_with(Instant::now).elapsed() >= KEPT_FOR;
++        #[cfg(target_family = "wasm")]
++        false
+     }
+ 
+     /// Starts a frame `size` large with `count` boxes, and `kept` copies of what is under one: what it is drawn into,
+@@ -201,6 +217,10 @@ impl Backdrops {
+         direct: bool,
+     ) -> Option<wgpu::TextureView> {
+         self.taken = 0;
++        #[cfg(not(target_family = "wasm"))]
++        {
++            self.rests = None;
++        }
+         self.levels.truncate(count);
+         self.levels.resize_with(count, Levels::default);
+         self.kept.truncate(kept);
+diff --git a/gpui_renderer_wgpu/src/wgpu_atlas.rs b/gpui_renderer_wgpu/src/wgpu_atlas.rs
+index 78fc581..14183fc 100644
+--- a/gpui_renderer_wgpu/src/wgpu_atlas.rs
++++ b/gpui_renderer_wgpu/src/wgpu_atlas.rs
+@@ -111,11 +111,20 @@ impl WgpuAtlas {
+     }
+ 
+     pub fn from_context(context: &WgpuContext) -> Self {
+-        Self::new(
++        let atlas = Self::new(
+             context.device.clone(),
+             context.queue.clone(),
+             context.color_texture_format(),
+-        )
++        );
++        // Made first, beside what stays as long as it does. The glyphs' came as they were first drawn, which may be while
++        // the window fades in: it then held the memory of what that takes for a moment, whose block couldn't go.
++        atlas.state.lock().backend.push_texture(
++            DEFAULT_ATLAS_SIZE,
++            AtlasTextureKind::Monochrome,
++            false,
++            false,
++        );
++        atlas
+     }
+ 
+     /// Uploads what came since the last frame, and says into which tiles, in `uploaded`.
+diff --git a/gpui_renderer_wgpu/src/wgpu_context.rs b/gpui_renderer_wgpu/src/wgpu_context.rs
+index 59521b5..c2eb49e 100644
+--- a/gpui_renderer_wgpu/src/wgpu_context.rs
++++ b/gpui_renderer_wgpu/src/wgpu_context.rs
+@@ -128,6 +128,13 @@ pub struct CompositorGpuHint {
+     pub device_id: u32,
+ }
+ 
++/// Graphics memory comes in blocks of 4 MB, the least there are, and what is larger has one of its own. A texture of the
++/// window's size that a fade or a blur takes for a moment then goes back to the system with its block; `MemoryUsage`'s
++/// grow to 64 MB, and what went from among what stays there was held for as long as the app was open.
++const BLOCKS: wgpu::MemoryHints = wgpu::MemoryHints::Manual {
++    suballocated_device_memory_block_size: 4 * 1024 * 1024..4 * 1024 * 1024,
++};
++
+ impl WgpuContext {
+     #[cfg(not(target_family = "wasm"))]
+     pub fn new(
+@@ -477,7 +484,7 @@ impl WgpuContext {
+                 label: Some("gpui_device"),
+                 required_features,
+                 required_limits,
+-                memory_hints: wgpu::MemoryHints::MemoryUsage,
++                memory_hints: BLOCKS,
+                 trace: wgpu::Trace::Off,
+                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                 default_queue: wgpu::QueueDescriptor::default(),
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index b187a9d..71ef43c 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1958,8 +1958,8 @@ impl WgpuRendererCore {
+     /// none.
+     fn backdrops_for(&mut self, scene: &Scene) -> Option<Backdrops> {
+         if scene.backdrops.is_empty() {
+-            if let Some(backdrops) = &mut self.backdrops {
+-                backdrops.release();
++            if (self.backdrops.as_mut()).is_some_and(|backdrops| backdrops.release()) {
++                self.backdrops = None;
+             }
+             return None;
+         }
+@@ -3870,6 +3870,31 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// What a box is blurred with stays for the next, goes once none has shown for a while, and is made again.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn what_draws_a_backdrop_goes_once_none_has_shown_for_a_while() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid_quad(0., 0., 64., 64., gpui::red()));
++        scene.finish();
++        let mut blurred = Scene::default();
++        blurred.insert_primitive(solid_quad(0., 0., 64., 64., gpui::red()));
++        blurred.insert_primitive(backdrop(8., 8., 48., 48., 2.));
++        blurred.finish();
++        for _ in 0..2 {
++            let image = renderer.render_scene_to_image(&blurred, device_size(64, 64))?;
++            assert_pixel(&image, 32, 32, RED);
++            renderer.render_scene_to_image(&scene, device_size(64, 64))?;
++            let rests = (renderer.core.backdrops.as_mut()).and_then(|kept| kept.rests.as_mut());
++            let rests = rests.context("kept for the next")?;
++            *rests = rests.checked_sub(crate::backdrop::KEPT_FOR).context("a while ago")?;
++            renderer.render_scene_to_image(&scene, device_size(64, 64))?;
++            assert!(renderer.core.backdrops.is_none());
++        }
++        Ok(())
++    }
++
+     /// Its corners and its opacity, and one over another, which shows the first's blur.
+     #[cfg(target_os = "linux")]
+     #[test]

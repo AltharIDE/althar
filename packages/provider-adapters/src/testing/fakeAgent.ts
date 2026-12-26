@@ -1068,6 +1068,9 @@ const judges = (session: SessionState) => {
   return typeof fake === 'object' && fake !== null && 'tools' in fake && Array.isArray(fake.tools) && fake.tools.length === 0
 }
 
+/** What a model writes at a time: some four letters, as its tokens are, wherever they fall in a word or in Markdown. */
+const piecesOf = (words: string): ReadonlyArray<string> => words.match(/[\s\S]{1,4}/gu) ?? []
+
 /**
  * Plays a turn a test scripted (`script.ts`) for a session of this role: each act in order, then the turn's end, keeping
  * what it was given and what each call was answered, and where a call went otherwise than its act says. It reads nothing
@@ -1102,7 +1105,13 @@ const playTurn = async (
   try {
     for (const act of turn) {
       if ('say' in act) await aloud.say(act.say)
-      else if ('uses' in act) await aloud.step(act.uses)
+      else if ('writes' in act) {
+        for (const piece of piecesOf(act.writes)) {
+          if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
+          await aloud.say(piece)
+          await pause(act.every)
+        }
+      } else if ('uses' in act) await aloud.step(act.uses)
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
         const input = typeof act.input === 'function' ? act.input(given) : act.input
@@ -2364,6 +2373,19 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       if (text.includes('[signed-out]')) throw acp.RequestError.authRequired()
       // Its service busy, every time it is asked (`[overloaded]`): a failure tried again, as a service's is.
       if (text.includes('[overloaded]')) throw acp.RequestError.internalError({ details: 'The engine is currently overloaded' })
+      // A long answer, `[streams:40]` paragraphs of it, word by word as a model writes: a conversation in use (longUse.spec.ts).
+      const streams = [...text.matchAll(/\[streams:(\d+)\]/g)].at(-1)
+      if (streams?.[1] !== undefined) {
+        const about =
+          'says why **refunds** wrap the handler in `withPartnerLimit`, and what the limiter does with a partner that never picks up.'
+        for (let at = 1; at <= Number(streams[1]) && !session.cancelled; at++)
+          for (const word of `Paragraph ${at} of this answer ${about}\n\n`.split(/(?<= )/)) {
+            if (session.cancelled) break
+            await say(word)
+            await pause(30)
+          }
+        return session.cancelled ? { stopReason: 'cancelled' } : ended()
+      }
       // Slow to say its first word, as a model can be, where the prompt says so: `[answers-after:5s]` says nothing for five
       // seconds, then a sentence; `[thinks-after:5s]` and `[reads-after:5s]` first think aloud, or read a file, for a second and a
       // half; `[fails-after:5s]` gives up after them, as when Anthropic's API fails; `[ends-after:5s]` ends its turn having said

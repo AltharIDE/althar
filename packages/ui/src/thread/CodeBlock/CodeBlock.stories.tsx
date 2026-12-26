@@ -18,6 +18,15 @@ type Story = StoryObj<typeof meta>
 export const FromAFile: Story = {}
 /** The consumer names the editor it opens. */
 export const NamedEditor: Story = { args: { text: { open: 'Open in VS Code' } } }
+/** A comment to its line's end, and numbers, each in its own ink. */
+export const NumbersAndAComment: Story = {
+  args: {
+    file: 'src/refunds/limits.ts',
+    line: 13,
+    changed: [],
+    code: 'const LIMIT = 500 // a minute, shared\nconst WAIT = 1.5\n// past it, a refund waits',
+  },
+}
 /** A language the built-in colouring does not know: plain, unless the host passes its own highlighter. */
 export const OtherLanguage: Story = {
   args: { lang: 'Python', file: 'scripts/replay.py', line: 1, changed: [], code: 'def replay(day):\n    return run("pnpm replay", day)' },

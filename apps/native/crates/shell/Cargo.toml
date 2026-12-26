@@ -1,0 +1,192 @@
+# The shell of the native app: what Electron's main process does today, outside the window. For now, the runtime's host:
+# it starts Althar's runtime on the Node the app ships, speaks its control channel, and opens each window's connection.
+[package]
+name = "althar-shell"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# What the end-to-end tests stand in for: a computer that no driver drives (`computer::fake`). Never in a release.
+test-hooks = ["althar-words/pseudo"]
+
+[dependencies]
+# The wire's own reading of a frame (`wire::decode_json`): what the runtime's control messages are read with, as every
+# other client of the API reads its frames.
+althar-contract = { path = "../contract" }
+# What the app knows of workspaces elsewhere, as the window shares it: a workspace saved, a setup, a worker being added.
+althar-client = { path = "../client" }
+# What the shell says to the person, a notification's words, a keyring's refusal or a report's, in the app's language.
+althar-words = { path = "../words" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+# Chromium's OSCrypt, as Electron's safeStorage seals: AES with a key made by PBKDF2-HMAC-SHA1 (system/oscrypt.rs). Both
+# are in the lock already, the AES as oo7 has it.
+aes = "=0.9.4"
+sha1_smol = "=1.0.1"
+base64 = "=0.22.1"
+# A picture sent with a message, drawn smaller where it is large (places/pictures.rs): in the lock, with these kinds, as
+# GPUI's.
+image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+# Local times as the person's computer has them: when a season's icon ends, a report's name.
+jiff.workspace = true
+# Random ids, as Electron's main makes them with randomUUID: an install's, a request's, a keyring's new password; v7, as
+# PostHog's client makes an event's.
+indexmap.workspace = true
+uuid = { version = "=1.29.3", features = ["v4", "v7"] }
+# The words of a field to check the spelling of (spelling/mod.rs), each in one script; in the lock.
+unicode-script = "=0.5.9"
+# The app's own HTTPS, as Chromium's network was Electron's: updates, crash reports and usage data, and a report's
+# delivery. A small blocking client, on threads of the shell's own, with rustls on ring (in the lock) for TLS rather than
+# its default aws-lc, and the system's trust store as Chromium trusts it. ureq is new to the lock: nothing in it makes a
+# request off the web build (reqwest is only gpui-kit-assets' for wasm, and would bring tokio).
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "gzip", "socks-proxy"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+ring = "=0.17.14"
+# A release's addresses, read as the WHATWG URL standard does (workspaces/release.rs); the contract and the kit pin it.
+url = "=2.5.9"
+# Versions as electron-updater compares them, and the zip a report goes in, deflated as Node's zlib does.
+semver = "=1.0.28"
+# What a report and a crash report hide (diagnostics/mask.rs), as the desktop's masker finds it.
+regex = "=1.13.2"
+flate2 = "=1.1.11"
+crc32fast = "=1.5.6"
+# Where a panic was (diagnostics/crashes.rs), by address where the program has no symbols, which std's says nothing of. In
+# the lock.
+backtrace = "=0.3.77"
+# The futures a port returns (`althar_client::elsewhere::ports`), as the client has them; already in the lock.
+futures-lite = "=2.7.0"
+# The app's own connection to the runtime (`runtime_process::attention`), read with the API's client as a window's is,
+# and a workspace elsewhere's connection, driven on a thread of its own.
+async-io = "=2.7.0"
+# What lets a hold of this computer awake go, heard on the thread that waits on the bus for it; and what says a
+# workspace elsewhere's connection ended, or a host's check answered. In the lock, as zbus's.
+async-channel = "=2.5.0"
+# OpenSSH, or wsl.exe, held by the thread that drives its connection, and stopped with it.
+async-process = "=2.6.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+# The session bus, for the Secret Service, notifications, keeping the computer awake and the launcher's count: zbus and
+# oo7 with the features GPUI's Linux platform builds them with, so the app builds each once.
+[target.'cfg(target_os = "linux")'.dependencies]
+# PulseAudio's libraries, opened as someone dictates, so the app is built and starts without them.
+libloading = "=0.8.9"
+oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
+# The Hunspell dictionaries installed, which Chromium's checker reads (spelling/hunspell.rs): read in Rust, so there is no
+# library to build or to find, in whatever encoding each is.
+encoding_rs = "=0.8.44"
+spellbook = "=0.4.2"
+# `p2p` for the services its tests stand in for, with no session bus (system/kwallet.rs).
+zbus = { version = "=6.8.0", features = ["p2p"] }
+
+# The microphone, while someone dictates: Core Audio and WASAPI. Not on Linux, where it would need ALSA to build.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+cpal = "=0.18.2"
+
+# The Keychain, for sealing the runtime's secrets on a Mac; and Objective-C, for its login item, its notification centre
+# and its accent (in the lock as GPUI's Mac platform has them).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+# Its proxies, a script's among them, asked of CFNetwork (system/proxies/mac.rs): in the lock already.
+core-foundation = "=0.10.1"
+core-foundation-sys = "=0.8.7"
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "objc2-core-foundation",
+  "NSAccessibility",
+  "NSColor",
+  "NSColorSpace",
+  # Its spell checker (spelling/mac.rs), with what it takes of Foundation.
+  "NSSpellChecker",
+  # What it puts for what is typed, whose panel is a window's, and what reads aloud (words.rs).
+  "NSPanel",
+  "NSResponder",
+  "NSSpeechSynthesizer",
+  "NSWindow",
+  "block2",
+  "NSWorkspace",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "block2",
+  "NSArray",
+  "NSBundle",
+  "NSEnumerator",
+  "NSError",
+  "NSNotification",
+  "NSObject",
+  "NSOperation",
+  "NSOrthography",
+  "NSRange",
+  "NSString",
+  "NSTextCheckingResult",
+  "NSUserDefaults",
+] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "block2",
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationSound",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
+security-framework = "=3.7.0"
+
+# DPAPI, AES-GCM (ring's) and the Run key, for sealing and opening at login on Windows; its power, for keeping it awake;
+# and the runtime's launch, its control channel a named pipe on the C runtime's fd 3 (runtime/launch/windows.rs).
+[target.'cfg(windows)'.dependencies]
+# Its notifications (attention/toasts.rs), in the lock as GPUI's Windows platform has it.
+windows = { version = "=0.62.2", features = [
+  "Data_Xml_Dom",
+  "Devices_Enumeration",
+  "Foundation",
+  "UI_Notifications",
+  # Its spell checker (spelling/windows.rs).
+  "Win32_Globalization",
+  # Whether the computer is online (runtime_process/online.rs).
+  "Win32_Networking_NetworkListManager",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_System_WinRT",
+] }
+windows-registry = "=0.6.1"
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Networking_WinHttp",
+  "Win32_Security",
+  # Signing in to a proxy as the account Windows is signed in to (net_sign_in/windows.rs).
+  "Win32_Security_Authentication_Identity",
+  "Win32_Security_Credentials",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_IO",
+  "Win32_System_Kernel",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Power",
+  "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_Threading",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# The end-to-end test reads a window's connection with the app's own API client, on the executor it runs on.
+[dev-dependencies]
+# A profile of each test's own.
+tempfile = "=3.27.0"

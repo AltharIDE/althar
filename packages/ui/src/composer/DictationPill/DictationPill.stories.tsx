@@ -94,6 +94,16 @@ export const Opens: Story = {
   },
 }
 
+/** Opened before a word is heard: it says there are none yet. */
+export const OpensBeforeAWord: Story = {
+  args: { words: '' },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getAllByRole('button', { name: 'Show all of what you said' })[0]!)
+    await expect(c.getByRole('region', { name: TO })).toBeVisible()
+  },
+}
+
 /** Over another thread's composer, above its pills, covering none of them. */
 export const OverAComposer: Story = {
   decorators: [

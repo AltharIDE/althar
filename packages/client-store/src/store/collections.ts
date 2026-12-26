@@ -33,6 +33,11 @@ export interface Held {
   truncated: { readonly after: number } | null
   /** The newest read of its newest part, or of what moved in it, that landed, by the store's mark as it was asked. */
   readAfter: number
+  /**
+   * The newest read that moved it on but landed behind where the store stood, by its mark: it is out of date from a
+   * change the read came before, which a read asked now sees. 0 for none.
+   */
+  behindAfter: number
   /** A press that waited out its time waits for it to be read by a read asked after this mark; -1 for none. */
   checkAfter: number
   /** Its last read failed, or answered what this client can't use, or left it needing what it asked: it waits to be asked again. */
@@ -55,6 +60,7 @@ export const heldOf = (key: CollectionKey): Held => ({
   staleFrom: null,
   truncated: null,
   readAfter: 0,
+  behindAfter: 0,
   checkAfter: -1,
   failed: false,
   missing: false,

@@ -224,6 +224,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
         // What stopped it goes in main's log too, so a report of it carries it. A profile in use is the person's to put right, not an error.
         if (storeFailure?.stopped === 'held')
           logs.info('Profile is open in another Althar or the command line', { reason: storeFailure.reason })
+        else if (storeFailure?.stopped === 'newer')
+          logs.info('The store is a newer Althar’s', { reason: storeFailure.reason, version: storeFailure.version ?? 'unknown' })
         else if (storeFailure !== undefined)
           logs.error('Update couldn’t move the store', { stopped: storeFailure.stopped, reason: storeFailure.reason })
         for (const window of localWindows()) connect(window)

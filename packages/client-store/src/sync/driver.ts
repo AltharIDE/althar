@@ -114,8 +114,9 @@ export const makeSync = (workspace: Workspace, options: { readonly kept?: Kept; 
           }
           needs.push(need)
         }
-        // A read that fails shows as failed in the store, and is asked again.
-        if (needs.length > 0) yield* Effect.forkIn(Effect.ignore(loader.load(needs)), scope)
+        // Asked now, as they stand: what a read under way already asks waits for it. A read that fails shows as failed in
+        // the store, and is asked again.
+        if (needs.length > 0) yield* loader.ask(needs)
         if (waits && again === undefined)
           again = yield* Effect.forkIn(
             Effect.andThen(
@@ -142,7 +143,7 @@ export const makeSync = (workspace: Workspace, options: { readonly kept?: Kept; 
           for (const need of asked) {
             const still = store.needs(need.key)
             const same = still !== undefined && JSON.stringify(askOf(still, pages)) === JSON.stringify(askOf(need, pages))
-            if (failed || (same && !store.restartedSince(need.key, sent))) {
+            if (failed || (same && !store.overtaken(need.key, sent))) {
               stuck.set(collectionName(need.key), now)
               if (!failed) store.stuck(need.key)
             } else stuck.delete(collectionName(need.key))

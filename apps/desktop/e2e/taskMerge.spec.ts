@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes, toConversation, worktreeOf } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { connectGitHub, openFirstProject, say, showPanes, toConversation } from './driver/flows'
+import { worktreeOf } from './support'
 
 /*
  * One merge of a task's two pull requests, in a real window with the fake agent and the fake GitHub: asked for in the task's
@@ -18,7 +20,7 @@ import { connectGitHub, launch, openFirstProject, say, showPanes, toConversation
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>
   execFileSync('git', ['-c', 'user.name=Lead', '-c', 'user.email=lead@althar.test', ...args], { cwd, encoding: 'utf8' }).trim()
 
-const outputs = (page: Page) =>
+const outputs = (page: Win) =>
   page
     .getByRole('radiogroup', { name: 'Face' })
     .getByRole('radio', { name: /Outputs/ })
@@ -40,13 +42,14 @@ test('a task’s one merge, refused on the first of two: back with the person, t
   const refuses = join(home, 'refuses')
   writeFileSync(refuses, 'At least one approving review is required')
   const atWork = join(home, 'lead-goes-on')
-  const { electronApp, page } = await launch(home, {
+  const app = await launch(home, {
     ALTHAR_FAKE_AGENT_HELD: JSON.stringify({ '[lead:slowly]': atWork }),
     ALTHAR_FAKE_REMOTE_API: remotes.api ?? '',
     ALTHAR_FAKE_REMOTE_WEB: remotes.web ?? '',
     ALTHAR_FAKE_CHECKS: JSON.stringify([{ name: 'test', state: 'passed' }]),
     ALTHAR_FAKE_REFUSED: JSON.stringify({ merge: refuses }),
   })
+  const page = app.window
   /** A row of what Althar keeps, as its tools would give the lead its ids. */
   const kept = (sql: string) => {
     const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
@@ -59,8 +62,8 @@ test('a task’s one merge, refused on the first of two: back with the person, t
   const stops = page.getByRole('list', { name: 'In the order they merge' }).getByRole('listitem')
   const work = page.getByRole('region', { name: 'The project’s work' })
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, folder)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, folder)
     await connectGitHub(page)
 
     // Its plan changes both, and a pull request opens for each.
@@ -79,9 +82,8 @@ test('a task’s one merge, refused on the first of two: back with the person, t
     await page.getByRole('button', { name: 'Mark both ready for review' }).click()
     await expect(page.getByRole('button', { name: /^Accept and merge/ })).toBeVisible()
     await expect(stops).toHaveCount(2)
-    const order = await stops.allTextContents()
-    expect(order[0]).toMatch(/api/)
-    expect(order[1]).toMatch(/web/)
+    await expect(stops.nth(0)).toHaveText(/api/)
+    await expect(stops.nth(1)).toHaveText(/web/)
 
     // "Merge it": its lead asks for the one merge, and GitHub refuses the first.
     await toConversation(page)
@@ -101,6 +103,13 @@ test('a task’s one merge, refused on the first of two: back with the person, t
       kept(`SELECT group_concat(step_key || ' ' || state, ', ') FROM (SELECT step_key, state FROM errand_steps ORDER BY position)`)
     await expect.poll(merges).toBe('merge waiting, merge-2 waiting')
 
+    // Its thread's lines link the pull requests they name, and what was kept opens to the person's own words.
+    const thread = page.getByRole('region', { name: 'Thread' })
+    for (const name of ['PR #1', 'PR #2']) await expect(thread.getByRole('link', { name, exact: true })).toBeVisible()
+    await thread.getByRole('button', { name: /^Kept an errand/ }).click()
+    await thread.getByRole('button', { name: 'Details' }).click()
+    await expect(page.getByText(/You said: “Merge it once it’s green\.”/)).toBeVisible()
+
     // The task is the person's: why on the one it is stuck on, nothing said of the other, and the button there.
     await outputs(page)
     await expect(stops.nth(0)).toContainText('At least one approving review is required')
@@ -109,7 +118,7 @@ test('a task’s one merge, refused on the first of two: back with the person, t
     const press = page.getByRole('button', { name: /^Accept and merge/ })
     await expect(press).toBeEnabled()
     await page.mouse.move(1400, 300)
-    await page.screenshot({ path: 'test-results/task-merge-refused.png', scale: 'css', animations: 'disabled' })
+    await page.screenshot({ path: 'test-results/task-merge-refused.png', animations: 'disabled' })
     await page.getByRole('button', { name: 'Back to api' }).click()
     await showPanes(page, { conversation: false, board: true })
     await expect(work.getByText('Ready to accept')).toBeVisible()
@@ -127,8 +136,8 @@ test('a task’s one merge, refused on the first of two: back with the person, t
     await expect(page.getByRole('button', { name: /^Accept and merge|Don’t merge/ })).toHaveCount(0)
     await expect(page.getByText(/approving review/).filter({ visible: true })).toHaveCount(0)
     await page.mouse.move(1400, 300)
-    await page.screenshot({ path: 'test-results/task-merge-both-in.png', scale: 'css', animations: 'disabled' })
+    await page.screenshot({ path: 'test-results/task-merge-both-in.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

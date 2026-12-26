@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 08:51:43 +0000
+Subject: [PATCH] Where the pointer is now, asked of the system without a
+ frame
+
+---
+ gpui/src/window.rs | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 424584d..ba72c66 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -4430,6 +4430,12 @@ impl Window {
+         self.mouse_position
+     }
+ 
++    /// Where the pointer is now, relative to the window, as the system says when asked: [`Self::mouse_position`] is where
++    /// the window last heard it, and one that lets the pointer through hears none. Nothing is drawn for it.
++    pub fn pointer_now(&self) -> Point<Pixels> {
++        self.platform_window.mouse_position()
++    }
++
+     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
+     /// events will be routed to listeners that check this hitbox's `is_hovered` status,
+     /// regardless of actual hit testing. This enables drag operations that continue

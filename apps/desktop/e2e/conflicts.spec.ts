@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, launch, openFirstProject, projectSettings, startTask, still, toConversation, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, projectSettings, showPanes, backToWork, startTask, toConversation } from './driver/flows'
 
 /*
  * A conflict is never left without a word (ADR-030), in a real window with
@@ -28,10 +29,11 @@ test('a conflict its lead couldn’t resolve says why on its card and in its tas
   const projects = join(home, 'Projects')
   mkdirSync(projects)
   const repo = repository(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await (await electronApp.browserWindow(page)).evaluate((w) => w.setSize(1280, 820))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1280, 820)
+    await openFirstProject(app, repo)
     await startTask(page, 'Add a retry', '[lead:finish] [lead:edit] [lead:resolve-fails]')
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
 
@@ -46,11 +48,7 @@ test('a conflict its lead couldn’t resolve says why on its card and in its tas
     await expect(conflicts).toBeChecked()
     await page.getByRole('button', { name: 'Look for conflicts now' }).click()
     await expect(page.getByText('Looking…')).toBeVisible()
-    // The innermost of what holds both the switch and its note: the setting's row.
-    await page
-      .locator('*', { has: conflicts, hasText: 'Looking…' })
-      .last()
-      .screenshot({ path: 'test-results/conflicts-settings.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/conflicts-settings.png', animations: 'disabled' })
     await backToWork(page)
 
     // The lead couldn't resolve it: the card says why, and opens its task, as asking again from it asks what the lead couldn't do.
@@ -60,16 +58,16 @@ test('a conflict its lead couldn’t resolve says why on its card and in its tas
     await expect(card.getByText('Merge conflict')).toBeVisible()
     await expect(card.getByText(/The lead couldn’t resolve the conflict with main/)).toBeVisible()
     await expect(card.getByRole('button', { name: 'Resolve now' })).toHaveCount(0)
-    await still(page)
-    await card.screenshot({ path: 'test-results/conflicts-card.png', animations: 'disabled', scale: 'css' })
+    await page.still()
+    await card.screenshot({ path: 'test-results/conflicts-card.png', animations: 'disabled' })
 
     // In its task, over the composer, the same, with Resolve now.
     await card.click()
     await toConversation(page)
     const line = page.getByText(/The lead couldn’t resolve the conflict with main/).last()
     await expect(line).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: 'test-results/conflicts-task.png', animations: 'disabled', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/conflicts-task.png', animations: 'disabled' })
 
     // Resolve now asks the lead again, though neither main nor the branch moved: it can't, and says so once more.
     const said = page.getByText(/^Couldn.t settle the conflict: both sides change the same lines\.$/)
@@ -77,7 +75,7 @@ test('a conflict its lead couldn’t resolve says why on its card and in its tas
     await page.getByRole('button', { name: 'Resolve now' }).click()
     await expect.poll(() => said.count()).toBeGreaterThan(before)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -88,9 +86,9 @@ test('quitting while the lead merges a conflict keeps its merge and completes re
   let worktree = ''
   let mergedHead = ''
   try {
-    await openFirstProject(first.electronApp, first.page, repo)
-    await startTask(first.page, 'Add a retry', '[lead:finish] [lead:edit] [lead:resolve-hold]')
-    await expect(first.page.getByText('Ready', { exact: true })).toBeVisible()
+    await openFirstProject(first, repo)
+    await startTask(first.window, 'Add a retry', '[lead:finish] [lead:edit] [lead:resolve-hold]')
+    await expect(first.window.getByText('Ready', { exact: true })).toBeVisible()
     const task = git(repo, 'worktree', 'list', '--porcelain')
       .split('\n\n')
       .find((one) => one.includes('branch refs/heads/') && !one.includes('branch refs/heads/main'))
@@ -99,8 +97,8 @@ test('quitting while the lead merges a conflict keeps its merge and completes re
     writeFileSync(join(repo, 'change.txt'), 'main’s own change\n')
     git(repo, 'add', '-A')
     git(repo, 'commit', '-q', '-m', 'Main moves on')
-    await projectSettings(first.page, 'Tasks')
-    await first.page.getByRole('button', { name: 'Look for conflicts now' }).click()
+    await projectSettings(first.window, 'Tasks')
+    await first.window.getByRole('button', { name: 'Look for conflicts now' }).click()
     // The fake lead commits the conflict merge and holds its turn before reporting it done.
     await expect
       .poll(() => {
@@ -114,7 +112,7 @@ test('quitting while the lead merges a conflict keeps its merge and completes re
       .toBe(true)
     mergedHead = git(worktree, 'rev-parse', 'HEAD')
   } finally {
-    await first.electronApp.close()
+    await first.close()
   }
   const before = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
   try {
@@ -124,15 +122,15 @@ test('quitting while the lead merges a conflict keeps its merge and completes re
   }
   const again = await launch(home)
   try {
-    await again.page.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
-    await showPanes(again.page, { conversation: false, board: true })
-    const work = again.page.getByRole('region', { name: 'The project’s work' })
+    await again.window.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
+    await showPanes(again.window, { conversation: false, board: true })
+    const work = again.window.getByRole('region', { name: 'The project’s work' })
     const card = work.getByRole('region', { name: 'Needs you' }).getByRole('article').filter({ hasText: 'Add a retry' })
     await expect(card.getByText('Ready to accept', { exact: true })).toBeVisible()
     expect(git(worktree, 'rev-parse', 'HEAD')).toBe(mergedHead)
-    await card.screenshot({ path: 'test-results/restarts-merge-recovered.png', scale: 'css' })
+    await card.screenshot({ path: 'test-results/restarts-merge-recovered.png' })
   } finally {
-    await again.electronApp.close()
+    await again.close()
   }
   const after = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
   try {
