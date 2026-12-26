@@ -686,7 +686,18 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           if (at.shows || tries === TRIES) return { x: at.box.x + at.box.width / 2, y: at.box.y + at.box.height / 2, on: at.on }
         }
       }
+      /** Waits until it may be pressed, as Playwright does: a button waits while what was pressed before it is under way. */
+      const enabled = async (timeout = budget.medium) => {
+        const by = performance.now() + timeout
+        for (;;) {
+          const { found, tree: now } = await one(steps, false, timeout)
+          if (!('element' in found) || found.element.disabled !== true) return
+          if (performance.now() > by) throw new Error(`${what()} was disabled for ${timeout / 1000} s; ${shows(now)}`)
+          await sleep(LOOK)
+        }
+      }
       const click = async (options?: { readonly timeout?: number; readonly trial?: boolean }) => {
+        await enabled(options?.timeout)
         for (let tries = 1; ; tries++) {
           const { on, ...at } = await middle(options?.timeout)
           if (options?.trial === true) return
