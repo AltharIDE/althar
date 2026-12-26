@@ -149,7 +149,8 @@ const cutAt = async (what: string, cut: () => Promise<void>) => {
   const before = thereIn(place)
   const { code } = await install(before === first ? second : first, cut)
   let after = thereIn(place)
-  let how = after === before ? 'the old one' : 'the new one'
+  // Done before it could be cut, it says nothing of one cut short.
+  let how = after === before ? 'the old one' : code === 0 ? 'the new one, in before the cut' : 'the new one'
   if (typeof after === 'string' && !existsSync(place)) {
     // Between the two renames: the one moment nothing is in its place, which the next run mends.
     how = 'neither, and the old one beside'
@@ -165,7 +166,13 @@ for (let round = 0; round < ROUNDS; round += 1)
   await cutAt(`ended ${Math.round((100 * round) / ROUNDS)}% from the last file to the end`, () =>
     ready().then(() => sleep((last * round) / ROUNDS)),
   )
-check(`ended at ${2 * ROUNDS} moments, it left one of the two, whole`, failed === 0, JSON.stringify([...seen]))
+// It took as long as it did once: slower since, every moment was before the one took the other's place, so it is cut later still.
+let moments = 2 * ROUNDS
+for (let round = ROUNDS; !seen.has('the new one') && round < 4 * ROUNDS; round += 1, moments += 1)
+  await cutAt(`ended ${Math.round((100 * round) / ROUNDS)}% from the last file to the end`, () =>
+    ready().then(() => sleep((last * round) / ROUNDS)),
+  )
+check(`ended at ${moments} moments, it left one of the two, whole`, failed === 0, JSON.stringify([...seen]))
 check('before the one took the other’s place, and after', seen.has('the old one') && seen.has('the new one'), JSON.stringify([...seen]))
 process.stdout.write(`${[...seen].map(([how, times]) => `${how} ${times} times`).join(', ')}.\n`)
 

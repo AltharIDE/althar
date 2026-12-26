@@ -28,7 +28,16 @@ Var pid
     !insertmacro altharTried
     !insertmacro altharPutOff
   !endif
-  !insertmacro _CHECK_APP_RUNNING
+  !ifndef BUILD_UNINSTALLER
+    ${if} ${isUpdated}
+    ${andIf} ${isForceRun}
+      !insertmacro altharEnded
+    ${else}
+      !insertmacro _CHECK_APP_RUNNING
+    ${endIf}
+  !else
+    !insertmacro _CHECK_APP_RUNNING
+  !endif
 !macroend
 
 !ifndef BUILD_UNINSTALLER
@@ -70,6 +79,30 @@ Var pid
       SetErrorLevel 0
       Quit
     ${endIf}
+  ${endIf}
+!macroend
+
+; At a Restart Althar is ended, and once more where it was opened again meanwhile: electron-builder's own asks the person to close
+; it by hand after its second try, and waits for as long as they don't. One opened later still is ended as the two are traded
+; (inPlace.nsh), which says so where it can't be.
+!macro altharEnded
+  ${GetProcessInfo} 0 $pid $1 $2 $3 $4
+  ; It is quitting by itself.
+  Sleep 300
+  !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+  ${if} $R0 == 0
+    Sleep 1000
+    StrCpy $R1 0
+    ${do}
+      !insertmacro KILL_PROCESS "${APP_EXECUTABLE_FILENAME}" 1
+      !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+      IntOp $R1 $R1 + 1
+      ${if} $R0 != 0
+      ${orIf} $R1 > 4
+        ${exitDo}
+      ${endIf}
+      Sleep 500
+    ${loop}
   ${endIf}
 !macroend
 
