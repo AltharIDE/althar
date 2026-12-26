@@ -5,12 +5,6 @@ host member, kit prop and view model of Electron's. A line is one thing a person
 Whoever closes one takes its line out, with the comment in the code that said it. "To check" is one read in the code but
 not yet seen to happen. Automations are left out, as they are being moved to main's newer ones.
 
-## Home, the board, the edge and the finder
-
-
-## Settings and setting up
-
-
 ## What a browser gives by itself
 
 - Ctrl+Backspace, Ctrl and an arrow and a double press take one character of Chinese or Japanese, where Chromium takes a word
