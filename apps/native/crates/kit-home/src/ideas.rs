@@ -5,7 +5,7 @@
 //! what is asked) picks again from the same draw, and morphs. Pressed, it hands the idea to the consumer, which puts it
 //! in the composer.
 //!
-//! The web's words come and go through a blur too, which GPUI has none of for a part: here they fade, move and scale.
+//! With less motion nothing glides or blurs: what goes fades, and what comes fades in.
 
 use std::{
     cell::RefCell,
@@ -18,7 +18,7 @@ use std::{
 use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{ByScene, Moving},
+    foundations::{Blurred, Blurring, Blurs, ByScene, Moving},
     motion::{Moved, Timing, mix, now, reduced_motion},
     primitives::Pressable,
 };
@@ -127,6 +127,9 @@ const LEAVE: Timing = Timing {
     easing: Easing::CubicBezier(CubicBezier::new(0.4, 0., 0.8, 0.4)),
 };
 
+/// How wide the blur is that words come out of and go into, its deviation in px.
+const BLUR: f32 = 10.;
+
 /// The line's font size, which its words' moves are shares of.
 const EM: f32 = 30.;
 
@@ -174,6 +177,8 @@ struct Morph {
     gone: Vec<Gone>,
     /// Draws it again as the last word stands, where the scene moves them.
     ends: Option<Task<()>>,
+    /// The words as they are blurred, while any is on its way.
+    blurs: Blurs,
 }
 
 impl Morph {
@@ -216,6 +221,7 @@ impl Morph {
         let elapsed = now.saturating_duration_since(self.since?);
         if elapsed >= self.whole() {
             self.since = None;
+            self.blurs.clear();
             return None;
         }
         Some(elapsed)
@@ -251,6 +257,8 @@ struct Look {
     scale: f32,
     /// How much of the way from where it stood is left.
     left: f32,
+    /// How wide its blur is, its deviation in px; none for a word that is never through one.
+    blur: Option<f32>,
 }
 
 impl Look {
@@ -259,6 +267,7 @@ impl Look {
         down: 0.,
         scale: 1.,
         left: 0.,
+        blur: None,
     };
 
     /// Coming in, `progress` of the way; only faded with less motion.
@@ -273,6 +282,7 @@ impl Look {
                 down: mix(0.2 * EM, 0., progress),
                 scale: mix(0.94, 1., progress),
                 left: 0.,
+                blur: Some(mix(BLUR, 0., progress)),
             },
         }
     }
@@ -290,6 +300,7 @@ impl Look {
                 down: mix(0., -0.16 * EM, progress),
                 scale: mix(1., 0.96, progress),
                 left: 1.,
+                blur: Some(mix(0., BLUR, progress)),
             },
         }
     }
@@ -312,20 +323,25 @@ impl Look {
     fn draw(
         self,
         word: El,
-        moving: Option<Moving>,
+        moving: Option<Moves>,
+        blurs: Blurs,
         from: impl FnOnce(Point<Pixels>) -> Point<Pixels> + 'static,
     ) -> El {
         let word = match self.opacity {
-            opacity if opacity < 1. => {
+            opacity if opacity < 1. && self.blur.is_none() => {
                 let faded = StyleRefinement::default().opacity(opacity.max(0.));
                 word.refine(&faded)
             }
             _ => word,
         };
         word.around(move |word| {
-            let word = match moving {
-                Some(moving) => moving.draw(word).into_any_element(),
-                None => word,
+            let word = match (moving, self.blur) {
+                (Some(Moves::Glides(moving)), _) => moving.draw(word).into_any_element(),
+                (Some(Moves::Blurs(moving)), _) => moving.draw(word, &blurs).into_any_element(),
+                (None, Some(blur)) => {
+                    Blurred::held(word, blur, self.opacity, &blurs).into_any_element()
+                }
+                (None, None) => word,
             };
             Moved::new(word, point(px(0.), px(0.)), self.scale)
                 .placed(move |laid| {
@@ -337,9 +353,20 @@ impl Look {
     }
 }
 
+/// How the scene moves a word: where it glides or fades, or through a blur too.
+enum Moves {
+    Glides(Moving),
+    Blurs(Blurring),
+}
+
 impl Mover<'_> {
-    /// What has the scene move a word as `pose` says of it so long into the morph; none where the view does.
-    fn moving(self, pose: impl Fn(Duration) -> LoopPose + 'static) -> Option<Moving> {
+    /// What has the scene move a word as `look` says of it so long into the morph, `by` from where it is laid out to where
+    /// it stood; none where the view does.
+    fn moving(
+        self,
+        look: impl Fn(Duration) -> Look + 'static,
+        from: Point<Pixels>,
+    ) -> Option<Moves> {
         match self {
             Mover::View => None,
             Mover::Scene {
@@ -348,8 +375,19 @@ impl Mover<'_> {
                 whole,
                 window,
             } => {
-                let at = move |share: f32| pose(whole.mul_f32(share));
-                Some(Moving::once(by, since, whole, at, window))
+                let blurs = look(Duration::ZERO).blur.is_some();
+                let at = move |share: f32| look(whole.mul_f32(share));
+                Some(match blurs {
+                    true => {
+                        let pose =
+                            move |share| (at(share).pose(from), at(share).blur.unwrap_or(0.));
+                        Moves::Blurs(Blurring::once(by, since, whole, pose, window))
+                    }
+                    false => {
+                        let pose = move |share| at(share).pose(from);
+                        Moves::Glides(Moving::once(by, since, whole, pose, window))
+                    }
+                })
             }
         }
     }
@@ -455,11 +493,12 @@ fn sentence(
             (Some(elapsed), Mover::View) => (look(elapsed), None),
             (Some(_), Mover::Scene { .. }) => {
                 let from = kept.borrow().by.get(&key).copied().unwrap_or_default();
-                (Look::REST, mover.moving(move |at| look(at).pose(from)))
+                (Look::REST, mover.moving(look, from))
             }
         };
         let kept = kept.clone();
-        line.child(look.draw(word, moving, move |laid| {
+        let blurs = kept.borrow().blurs.clone();
+        line.child(look.draw(word, moving, blurs, move |laid| {
             let mut morph = kept.borrow_mut();
             morph.laid.insert(key.clone(), laid);
             if let Some(stood) = morph.from.remove(&key) {
@@ -484,11 +523,11 @@ fn sentence(
                     left: 1.,
                     ..Look::REST
                 };
-                let pose = move |at| look(at).pose(Point::default());
-                (stands, mover.moving(pose))
+                (stands, mover.moving(look, Point::default()))
             }
         };
-        look.draw(word, moving, move |laid| gone.at - laid)
+        let blurs = kept.borrow().blurs.clone();
+        look.draw(word, moving, blurs, move |laid| gone.at - laid)
     });
     line.child(
         el(&STYLES, "gone")

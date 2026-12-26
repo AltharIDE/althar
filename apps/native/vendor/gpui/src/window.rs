@@ -1769,13 +1769,15 @@ pub struct Window {
     /// Whether what is painted is put by it where nothing scales it, too ([`Self::with_paint_on_pixel`]).
     paint_on_pixel: bool,
     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
-    sprite_rotation: TransformationMatrix,
+    pub(crate) sprite_rotation: TransformationMatrix,
     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
     /// until layout takes it.
     pub(crate) reported_first_baseline: Option<Pixels>,
     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text: Option<Vec<PaintedText>>,
+    /// The letters painted, while a part's are asked for ([`Window::paint_letters`]).
+    pub(crate) letters: Option<Vec<crate::letters::Letter>>,
     /// The boxes and lines painted by the paint being traced ([`Window::trace_paint`]).
     pub(crate) traced: Option<Vec<Traced>>,
     /// What takes focus or scrolls in the frame, kept beside the lines ([`Window::kept_interactive`]).
@@ -3292,6 +3294,7 @@ impl Window {
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
             painted_text: None,
+            letters: None,
             traced: None,
             #[cfg(any(test, feature = "test-support"))]
             kept_interactive: Vec::new(),
@@ -6723,7 +6726,7 @@ impl Window {
     /// The scale as what is painted is drawn by it: its [`Self::paint_scale`], from the whole
     /// pixel its corner is put on.
     #[inline]
-    fn drawn_scale(&self) -> PaintScale {
+    pub(crate) fn drawn_scale(&self) -> PaintScale {
         match self.paints_in_place() {
             true => self.paint_scale,
             false => PaintScale {
@@ -7807,6 +7810,16 @@ impl Window {
             subpixel_rendering,
             dilation,
         };
+        if let Some(letters) = &mut self.letters {
+            letters.push(crate::letters::Letter {
+                params: RenderGlyphParams {
+                    subpixel_rendering: false,
+                    ..params.clone()
+                },
+                at: integer_origin,
+                color,
+            });
+        }
 
         let (raster_bounds, tile) =
             self.glyph_cache

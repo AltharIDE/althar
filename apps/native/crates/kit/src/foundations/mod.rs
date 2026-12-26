@@ -3,6 +3,7 @@
 //! words. One module per folder or file, exported here as its `index.ts` exports them; and [`picture`], what draws
 //! their SVG as a browser draws an inline `<svg>`.
 
+pub mod blurred;
 pub mod brands;
 pub mod code_host;
 pub mod device;
@@ -24,6 +25,7 @@ pub mod usage;
 pub mod vocabulary;
 pub mod vocabulary_text;
 
+pub use blurred::{Blurred, Blurring, Blurs};
 pub use brands::{Brand, BrandDrawing, BrandPath};
 pub use code_host::CodeHost;
 pub use halftone_mark::{HalftoneMark, HalftoneMarkProps};

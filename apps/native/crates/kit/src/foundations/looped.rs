@@ -106,6 +106,32 @@ impl Moving {
         }
     }
 
+    /// Not drawn until the scene moves it.
+    pub(super) fn hidden_at_rest(self) -> Self {
+        Self {
+            motion: self.motion.hidden_at_rest(),
+            ..self
+        }
+    }
+
+    /// Paints what fills `bounds`, moved so about `origin`, and whether the scene can: where not, it is drawn anew for each
+    /// frame from then on.
+    pub(super) fn paint(
+        &self,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+        window: &mut Window,
+        paint: impl FnOnce(&mut Window),
+    ) -> bool {
+        let moves = window.paint_looped(&self.motion, bounds, origin, paint);
+        if !moves {
+            self.by.0.set(false);
+            let view = window.current_view();
+            crate::observe::on_endless_frame(window, move |_, cx| cx.notify(view));
+        }
+        moves
+    }
+
     /// `child`, moved so about its middle, or [`MovedByScene::origin`].
     pub fn draw(self, child: impl IntoElement) -> MovedByScene {
         MovedByScene::new(child, self.motion, self.by)
@@ -282,13 +308,7 @@ impl Element for MovedByScene {
                 bounds.size.height * self.origin.y,
             );
         let child = &mut self.child;
-        let moves = window.paint_looped(&self.motion, bounds, origin, |window| {
-            child.paint(window, cx)
-        });
-        if !moves {
-            self.by.0.set(false);
-            let view = window.current_view();
-            crate::observe::on_endless_frame(window, move |_, cx| cx.notify(view));
-        }
+        let (motion, by) = (self.motion.clone(), self.by.clone());
+        Moving { motion, by }.paint(bounds, origin, window, |window| child.paint(window, cx));
     }
 }
