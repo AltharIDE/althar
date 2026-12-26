@@ -57,7 +57,8 @@ export const sealingWith = (
       return Effect.sync(() => void pending.delete(requestId))
     }).pipe(
       Effect.timeoutOrElse({
-        duration: Duration.seconds(15),
+        // Long enough for a person to be asked for their keychain's password, and to type it.
+        duration: Duration.seconds(60),
         orElse: () => Effect.fail(new SecretsUnavailable({ reason: said().keychain.noAnswer })),
       }),
     )
