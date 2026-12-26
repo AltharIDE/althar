@@ -246,12 +246,11 @@ struct Naming {
 impl RenderOnce for Naming {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.screens.automation_page;
-        let focused = Field::state(self.id.clone(), window, cx)
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
+        let line = Field::state(self.id.clone(), window, cx);
+        let focused = line.read(cx).focus_handle(cx).is_focused(window);
         let on = self.on;
         let field = Field::new(self.id)
+            .on_line(&line)
             .size(FieldSize::Large)
             .aria_label(t.name)
             .placeholder(t.name_placeholder)

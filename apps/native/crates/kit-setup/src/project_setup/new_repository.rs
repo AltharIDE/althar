@@ -180,6 +180,7 @@ impl RenderOnce for NewRepositoryFields {
             }
         }
         let mut name = Field::new(name_id)
+            .on_line(&line)
             .spell_check(false)
             .aria_label(t.name.clone())
             .default_value(self.name.to_string())
@@ -332,5 +333,33 @@ mod tests {
         let public = one(cx, Role::RadioButton, "Public");
         click(public.bounds.center(), cx);
         assert_eq!(*heard.visibilities.borrow(), [RepositoryVisibility::Public]);
+    }
+
+    /// A name given anew, as the folder picked says another, is what the field shows.
+    #[test]
+    fn a_name_given_anew_goes_in_the_field() {
+        let given = Rc::new(RefCell::new("kestrel"));
+        let mut app = app();
+        let cx = {
+            let given = given.clone();
+            open(&mut app, move |_, _| {
+                NewRepositoryFields::new(
+                    "new",
+                    Some(Vec::new()),
+                    None,
+                    *given.borrow(),
+                    RepositoryVisibility::Private,
+                )
+                .into_any_element()
+            })
+        };
+        assert_eq!(
+            one(cx, Role::TextInput, "Name").node.value(),
+            Some("kestrel")
+        );
+        *given.borrow_mut() = "heron";
+        frame(cx);
+        frame(cx);
+        assert_eq!(one(cx, Role::TextInput, "Name").node.value(), Some("heron"));
     }
 }
