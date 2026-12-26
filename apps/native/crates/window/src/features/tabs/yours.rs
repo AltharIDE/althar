@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use althar_client::Workspace;
+use althar_contract::ProjectSummary;
 use althar_store::wire::CollectionKey;
 
 use crate::data::boards::board_read;
@@ -18,6 +19,14 @@ pub struct Yours {
     workspace: Rc<Workspace>,
     merges: Merges,
     holds: Holds,
+}
+
+/// Whether the bar, `drawn` from the projects it was last, is behind `now`: said once for each, as it is drawn from them
+/// next. Asked for again meanwhile, it would be drawn without end.
+pub fn behind(drawn: &mut Option<Rc<Vec<ProjectSummary>>>, now: &Rc<Vec<ProjectSummary>>) -> bool {
+    let same = (drawn.as_ref()).is_some_and(|drawn| Rc::ptr_eq(drawn, now) || drawn == now);
+    *drawn = Some(now.clone());
+    !same
 }
 
 impl Yours {

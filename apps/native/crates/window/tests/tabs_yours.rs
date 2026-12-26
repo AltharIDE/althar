@@ -4,13 +4,14 @@
 mod support;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use althar_contract::{ErrorCode, ErrorCodeNotFound};
+use althar_contract::{ErrorCode, ErrorCodeNotFound, ProjectSummary, wire::Float};
 use althar_store::sync::GATHER;
 use althar_store::testing::ChangeOptions;
 use althar_store::wire::CollectionKey;
 use althar_window::data::merges::{Merge, Merges};
-use althar_window::features::tabs::yours::Yours;
+use althar_window::features::tabs::yours::{Yours, behind};
 use support::{Opened, opened};
 
 /// Runs the store until it reads nothing and the fake has nothing more to send.
@@ -90,4 +91,39 @@ fn counts_a_project_by_its_cards_from_a_merges_press_until_it_settles() {
     // The projects are as they were before the press: it is the bar's own count that moved.
     assert!(yours.recount(&mut shown), "and is again, refused");
     assert!(shown.is_empty(), "it is the runtime's");
+}
+
+/// The bar draws the projects as they stand, before the window has heard that they moved: where they are then as they were
+/// before, it is drawn again all the same, and once.
+#[test]
+fn the_bar_is_drawn_again_from_projects_that_went_back() {
+    let opened = opened();
+    let kestrel = opened.fake.add_project("kestrel", ChangeOptions::default());
+    opened.fake.deliver();
+    (opened.runtime).start(opened.workspace.synced().hold(CollectionKey::Projects));
+    idle(&opened);
+    let snapshot = opened.workspace.synced().snapshot();
+    let read = snapshot.projects[kestrel.as_str()]
+        .field("project")
+        .cloned();
+    let resting: ProjectSummary =
+        serde_json::from_value(read.expect("a project")).expect("a project");
+    let working = ProjectSummary {
+        working: Float(1.),
+        ..resting.clone()
+    };
+    let (before, meanwhile) = (Rc::new(vec![resting.clone()]), Rc::new(vec![working]));
+
+    let mut drawn = None;
+    assert!(behind(&mut drawn, &before), "nothing was drawn yet");
+    assert!(
+        !behind(&mut drawn, &before),
+        "asked for once, not without end"
+    );
+    // Drawn while its work was said to be under way.
+    drawn = Some(meanwhile);
+    let back = Rc::new(vec![resting]);
+    assert!(behind(&mut drawn, &back), "and it is back as it was");
+    assert!(!behind(&mut drawn, &back));
+    assert!(!behind(&mut drawn, &before), "the same, read again");
 }

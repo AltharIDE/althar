@@ -71,7 +71,7 @@ use crate::features::tabs::bar_end::BarEnd;
 use crate::features::tabs::link_drafts::Links;
 use crate::features::tabs::looks::Looks;
 use crate::features::tabs::warm::Warm;
-use crate::features::tabs::yours::Yours;
+use crate::features::tabs::yours::{Yours, behind};
 use crate::features::workspaces::report::Places;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
@@ -354,6 +354,8 @@ pub struct WindowView {
     waiting: HashMap<String, usize>,
     /// Its own workspace's projects as last told ([`ProjectsMoved`]).
     told: Option<ProjectsTold>,
+    /// The projects the bar was drawn from last, or is about to be.
+    barred: Option<Rc<Vec<ProjectSummary>>>,
     /// Where this computer's projects are on their code hosts, told with them, and what tells that one was read.
     places: Places,
     placed: Rc<dyn Fn()>,
@@ -476,6 +478,7 @@ impl WindowView {
             yours: None,
             waiting: HashMap::new(),
             told: None,
+            barred: None,
             places: Places::default(),
             placed: Rc::new(placed),
             _placing,
@@ -1283,8 +1286,9 @@ impl WindowView {
         let Some(projects) = self.projects_of(&self.on) else {
             return;
         };
-        // What was told may be the same again, where a merge was taken back, and the bar drawn since from another count.
-        if self.count_yours(cx) {
+        // What was told may be the same again, as where a merge was taken back, and the bar drawn since from another: it
+        // draws the store's as it stands, told of it yet or not.
+        if self.count_yours(cx) | behind(&mut self.barred, &projects) {
             cx.notify();
         }
         let same = |(told, waiting): &ProjectsTold| {
@@ -1292,11 +1296,6 @@ impl WindowView {
         };
         if self.told.as_ref().is_some_and(same) {
             return;
-        }
-        // The window's bar shows them.
-        let shown = |(told, waiting): &ProjectsTold| *told == projects && *waiting == self.waiting;
-        if !self.told.as_ref().is_some_and(shown) {
-            cx.notify();
         }
         if self.on == HERE
             && let Some(live) = self.live_of(HERE)
@@ -2508,6 +2507,7 @@ impl WindowView {
         }
         let bar = parts::part("bar", cx, |this, window, cx| {
             this.count_yours(cx);
+            this.barred = this.projects_of(&this.on);
             this.tabs(window, cx)
         });
         root.child(bar)
