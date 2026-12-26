@@ -5,11 +5,6 @@ host member, kit prop and view model of Electron's. A line is one thing a person
 Whoever closes one takes its line out, with the comment in the code that said it. "To check" is one read in the code but
 not yet seen to happen. Automations are left out, as they are being moved to main's newer ones.
 
-## The conversation
-
-- Back from a file opened inside a document beside the thread, the document's panel takes the focus; in Electron, the link
-  that opened it, as the document stays under the file, hidden. [talk]
-
 ## Home, the board, the edge and the finder
 
 - The words of the idea over Home's composer fade as they change; Electron's blur too, which GPUI has none of for a part. [window-home]
