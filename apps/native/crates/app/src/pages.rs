@@ -924,10 +924,10 @@ fn open_on(
         let opened = opening.await;
         let _ = shown.update(cx, |pane, cx| {
             pane.set_fetching(false, cx);
+            pane.watch(cx);
             if let Err(why) = opened {
                 pane.set_unopened(Some((why.into(), again)), cx);
             }
-            pane.watch(cx);
         });
     })
     .detach();

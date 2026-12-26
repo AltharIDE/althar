@@ -617,6 +617,8 @@ impl PagePane {
             let view = cx.new(|cx| PageView::watching(web, page, events, cx));
             self._watching = Some(cx.observe(&view, |_, _, cx| cx.notify()));
             self.page = Some(view);
+            // One is here: why one before it wasn't is said no more.
+            self.unopened = None;
         }
         cx.notify();
     }
