@@ -24,7 +24,7 @@ import { held, tree } from './memory'
 import { built, type Watcher, watched, windowOf } from './outside'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
-const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'resizing', 'streaming'] as const
+const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'resizing', 'streaming', 'glide'] as const
 
 const native = resolve(import.meta.dir, '../..')
 const { values } = parseArgs({
@@ -85,7 +85,7 @@ process.on('exit', () => screen?.stop())
 // The native app says how long its own thread was at each frame.
 process.env.GPUI_MEASUREMENTS = '1'
 
-const { seeded } = await import('./seed')
+const { seeded, GRAPHED } = await import('./seed')
 const { NATIVE_RUNTIME, nativeDriver } = await import('./native')
 const { electronDriver, go } = await import('./electron')
 
@@ -373,6 +373,70 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       'its CPU, ms a second': round(cpu),
       ...evenness([seen]),
     })
+  }
+  if (only.includes('glide')) {
+    const [x, y] = [Math.round(width * 0.6), Math.round(height * 0.5)]
+    const pid = hand.driver.root()
+    const measured = async (what: string, movement: string, lasts: number) => {
+      const seen: Seen[] = []
+      let [cpu, over] = [0, 0]
+      for (let n = 0; n < rounds; n++) {
+        const [before, from] = [spent(hand), performance.now()]
+        seen.push(await act(movement))
+        cpu += spent(hand) - before
+        over += performance.now() - from
+      }
+      const frames = seen.reduce((sum, one) => sum + one.frames.length, 0)
+      row(what, {
+        ...evenness(seen, lasts),
+        'frames of the display missed, of 60 a second': Math.max(0, Math.round((rounds * lasts) / FRAME) - frames),
+        'CPU, ms': round(cpu / rounds),
+        'CPU a frame, ms': round(cpu / Math.max(1, frames)),
+        'measured over, ms': round(over / rounds),
+      })
+      if (app === 'native')
+        for (const [name, all] of Object.entries(seen.at(-1)?.tried ?? {})) say(`    ${name.padEnd(90)} ${JSON.stringify(all)}`)
+      if (app === 'native' && process.platform === 'darwin') {
+        const into = join(out, `feel-sample-${what.replace(/\W+/g, '-')}.txt`)
+        const sampling = Bun.spawn(['sample', String(pid), String(Math.ceil(lasts / 1000)), '1', '-file', into], {
+          stdout: 'ignore',
+          stderr: 'ignore',
+        })
+        await Bun.sleep(400)
+        await act(movement)
+        await sampling.exited
+      }
+    }
+    const still = async (what: string) => {
+      const before = spent(hand)
+      const seen = await act('watch 5000')
+      row(`${what}, nothing asked of it for 5 s`, { 'frames shown': seen.frames.length, 'CPU, ms': round(spent(hand) - before) })
+      if (app === 'native') for (const [name, all] of Object.entries(seen.tried ?? {})) say(`    ${name.padEnd(90)} ${JSON.stringify(all)}`)
+    }
+    await open({ thread: thread(GRAPHED) })
+    await act('key g')
+    await rest()
+    await act('wait 3500')
+    await hand.driver.shot(join(out, `feel-${app}-graph.png`))
+    await still('the graph')
+    // As a trackpad sends them: 120 a second.
+    await measured('panning the graph', `pan 240 8.333 ${x} ${y} 4 2`, 2000)
+    await measured('dragging the graph', `drag ${x} ${height - 60} ${x - 260} ${height - 160} 2000`, 2000)
+    await measured('zooming the graph', `zoom 240 8.333 ${x} ${y} 0 1`, 2000)
+    await measured('hovering over the graph', `hover ${Math.round(width * 0.3)} ${y} ${width - 60} ${y} 2000`, 2000)
+    await hand.driver.shot(join(out, `feel-${app}-graph-after.png`))
+    await open({ thread: thread(long) })
+    await rest()
+    await still('the long thread')
+    await measured('scrolling the long thread', `pan 240 8.333 ${x} ${y} 0 -20`, 2000)
+    await measured('hovering over the long thread', `hover ${x} 120 ${x} ${height - 200} 2000`, 2000)
+    await open({ project })
+    await rest()
+    await still('the board')
+    const over = Math.round(width * 0.75)
+    await measured('scrolling the board', `pan 240 8.333 ${over} ${y} 0 12`, 2000)
+    await measured('hovering over the board', `hover ${over} 140 ${over} ${height - 80} 2000`, 2000)
+    await hand.driver.shot(join(out, `feel-${app}-board.png`))
   }
   row('memory held at the end', {
     MB: round(
