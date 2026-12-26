@@ -732,6 +732,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
         const { found } = await one(steps, false)
         const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'
+        // One that just came takes the keys a frame later: Tab, pressed before, would leave it.
+        for (let look = 0; look < STILL_FOR; look++) {
+          if (await has()) return
+          await sleep(STILL)
+        }
         for (let stop = 0; stop < STOPS; stop++) {
           if (await has()) return
           await ask(`key ${key}`)

@@ -53,7 +53,8 @@ const dialogs = () => {
 test('the Keychain’s question comes once the light has gone, and once', async () => {
   const root = mkdtempSync(join(tmpdir(), 'althar-keychain-e2e-'))
   chmodSync(root, 0o700)
-  repository(root)
+  // The one the host serves.
+  repository(root, 'remote-project')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const { start, invite } = await pairedHost(root)
   const host = await start()
