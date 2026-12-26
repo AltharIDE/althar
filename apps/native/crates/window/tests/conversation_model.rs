@@ -438,9 +438,10 @@ fn ahead_of_its_items() -> (Opened, Conversation<Talk>) {
         thread_id: thread.clone(),
     };
     opened.scope.detach(opened.workspace.synced().hold(items));
-    opened.runtime.run();
+    // What it holds is gathered a moment before it is read.
+    opened.runtime.adjust(100);
     opened.fake.deliver();
-    opened.runtime.run();
+    opened.runtime.adjust(100);
     let head = |held: bool, cursor: i64| json!({ "threadId": thread, "session": session(held), "cursor": cursor });
     let now = opened.fake.cursor();
     let conversation = talking(&opened, head(false, now), true);
