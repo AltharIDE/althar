@@ -147,6 +147,12 @@ features = [
     "v5",
 ]
 
+[target.'cfg(target_os = "windows")'.dependencies.unicode-script]
+version = "0.5"
+
+[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
+version = "1.10"
+
 [target.'cfg(target_os = "windows")'.dependencies.windows]
 version = "0.62"
 features = [
