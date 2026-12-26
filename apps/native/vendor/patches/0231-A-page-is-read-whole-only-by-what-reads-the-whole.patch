@@ -1,0 +1,1074 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 23:22:36 +0000
+Subject: [PATCH] A page is read whole only by what reads the whole
+
+A Mac's accessibility tree is activated by the first of any program to ask what has the focus: dictation, a launcher, a
+window manager; Windows' by an input method. From then on every list drew all its rows and nothing travelled as it
+scrolled, for good. The system now says who reads the tree (PlatformWindow::a11y_reader): the whole page is drawn only
+for a screen reader, or what says to the app that it reads it, asked after once a second while a tree is given; any other
+is given what is drawn. What scrolls travels under a tree, whose places are told as it rests. A tree not read whole that
+no one asks for in half a minute is let go of, and made again for the next to ask.
+---
+ accesskit_macos/src/adapter.rs      |  40 +++++++-
+ accesskit_macos/src/context.rs      |   9 +-
+ accesskit_macos/src/node.rs         |   2 +
+ accesskit_macos/src/subclass.rs     |  17 +++-
+ gpui/src/kept.rs                    | 146 ++++++++++++++++++++++++++++
+ gpui/src/platform.rs                |  18 ++++
+ gpui/src/platform/test/window.rs    |  13 +++
+ gpui/src/window.rs                  | 102 +++++++++++++++----
+ gpui/src/window/a11y.rs             |  69 ++++++++++++-
+ gpui_platform_macos/src/platform.rs |  54 +++++++++-
+ gpui_platform_macos/src/window.rs   |  15 +++
+ gpui_platform_windows/Cargo.toml    |   1 +
+ gpui_platform_windows/src/events.rs |   3 +-
+ gpui_platform_windows/src/window.rs | 102 ++++++++++++++++---
+ 14 files changed, 549 insertions(+), 42 deletions(-)
+
+diff --git a/accesskit_macos/src/adapter.rs b/accesskit_macos/src/adapter.rs
+index 0f894ce..efdebb3 100644
+--- a/accesskit_macos/src/adapter.rs
++++ b/accesskit_macos/src/adapter.rs
+@@ -19,7 +19,7 @@ use objc2::rc::{Id, WeakId};
+ use objc2_app_kit::NSView;
+ use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSPoint};
+ use std::fmt::{Debug, Formatter};
+-use std::{ffi::c_void, ptr::null_mut, rc::Rc};
++use std::{ffi::c_void, ptr::null_mut, rc::Rc, time::Instant};
+ 
+ const PLACEHOLDER_ROOT_ID: LocalNodeId = LocalNodeId(0);
+ 
+@@ -171,6 +171,41 @@ impl Adapter {
+         }
+     }
+ 
++    /// When anything last asked for something of the tree; none before anything has.
++    pub fn last_asked(&self) -> Option<Instant> {
++        match &self.state {
++            State::Inactive { .. } => None,
++            State::Placeholder {
++                placeholder_context,
++                ..
++            } => Some(placeholder_context.asked.get()),
++            State::Active(context) => Some(context.asked.get()),
++        }
++    }
++
++    /// Lets go of the tree, as before anything asked for it: the next to ask activates it anew.
++    pub fn deactivate(&mut self) {
++        let (context, is_view_focused, action_handler) = match &self.state {
++            State::Inactive { .. } => return,
++            State::Placeholder {
++                placeholder_context,
++                is_view_focused,
++                action_handler,
++            } => (placeholder_context, *is_view_focused, action_handler),
++            State::Active(context) => (
++                context,
++                context.tree.borrow().state().is_host_focused(),
++                &context.action_handler,
++            ),
++        };
++        self.state = State::Inactive {
++            view: context.view.clone(),
++            is_view_focused,
++            action_handler: Rc::clone(action_handler),
++            mtm: context.mtm,
++        };
++    }
++
+     fn get_or_init_context<H: ActivationHandler + ?Sized>(
+         &mut self,
+         activation_handler: &mut H,
+@@ -225,6 +260,7 @@ impl Adapter {
+         activation_handler: &mut H,
+     ) -> *mut NSArray<NSObject> {
+         let context = self.get_or_init_context(activation_handler);
++        context.asked.set(Instant::now());
+         let tree = context.tree.borrow();
+         let state = tree.state();
+         let node = state.root();
+@@ -250,6 +286,7 @@ impl Adapter {
+         activation_handler: &mut H,
+     ) -> *mut NSObject {
+         let context = self.get_or_init_context(activation_handler);
++        context.asked.set(Instant::now());
+         let tree = context.tree.borrow();
+         let state = tree.state();
+         if let Some(node) = state.focus() {
+@@ -285,6 +322,7 @@ impl Adapter {
+         };
+ 
+         let context = self.get_or_init_context(activation_handler);
++        context.asked.set(Instant::now());
+         let tree = context.tree.borrow();
+         let state = tree.state();
+         let root = state.root();
+diff --git a/accesskit_macos/src/context.rs b/accesskit_macos/src/context.rs
+index 687fcbc..1848080 100644
+--- a/accesskit_macos/src/context.rs
++++ b/accesskit_macos/src/context.rs
+@@ -11,7 +11,11 @@ use objc2::rc::{Id, WeakId};
+ use objc2_app_kit::*;
+ use objc2_foundation::MainThreadMarker;
+ use std::fmt::Debug;
+-use std::{cell::RefCell, rc::Rc};
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++    time::Instant,
++};
+ 
+ pub(crate) trait ActionHandlerNoMut {
+     fn do_action(&self, request: ActionRequest);
+@@ -37,6 +41,8 @@ pub(crate) struct Context {
+     pub(crate) action_handler: Rc<dyn ActionHandlerNoMut>,
+     platform_nodes: RefCell<HashMap<NodeId, Id<PlatformNode>>>,
+     pub(crate) mtm: MainThreadMarker,
++    /// When anything last asked for something of the tree.
++    pub(crate) asked: Cell<Instant>,
+ }
+ 
+ impl Debug for Context {
+@@ -64,6 +70,7 @@ impl Context {
+             action_handler,
+             platform_nodes: RefCell::new(HashMap::new()),
+             mtm,
++            asked: Cell::new(Instant::now()),
+         })
+     }
+ 
+diff --git a/accesskit_macos/src/node.rs b/accesskit_macos/src/node.rs
+index 763e001..51b5db0 100644
+--- a/accesskit_macos/src/node.rs
++++ b/accesskit_macos/src/node.rs
+@@ -29,6 +29,7 @@ use objc2_foundation::{
+     NSURL, ns_string,
+ };
+ use std::rc::{Rc, Weak};
++use std::time::Instant;
+ 
+ use crate::{context::Context, filters::filter, util::*};
+ 
+@@ -1364,6 +1365,7 @@ impl PlatformNode {
+         F: FnOnce(&Node, &Tree, &Rc<Context>) -> T,
+     {
+         let context = self.ivars().context.upgrade()?;
++        context.asked.set(Instant::now());
+         let tree = context.tree.borrow();
+         let state = tree.state();
+         let node = state.node_by_id(self.ivars().node_id)?;
+diff --git a/accesskit_macos/src/subclass.rs b/accesskit_macos/src/subclass.rs
+index a873f7c..a4f6adc 100644
+--- a/accesskit_macos/src/subclass.rs
++++ b/accesskit_macos/src/subclass.rs
+@@ -20,7 +20,7 @@ use objc2::{
+ };
+ use objc2_app_kit::{NSView, NSWindow};
+ use objc2_foundation::{NSArray, NSObject, NSPoint};
+-use std::{cell::RefCell, ffi::c_void, sync::Mutex};
++use std::{cell::RefCell, ffi::c_void, sync::Mutex, time::Instant};
+ 
+ use crate::{Adapter, event::QueuedEvents};
+ 
+@@ -254,6 +254,21 @@ impl SubclassingAdapter {
+         let mut state = self.associated.ivars().state.borrow_mut();
+         state.adapter.update_view_focus_state(is_focused)
+     }
++
++    /// When anything last asked for something of the tree; none before anything has.
++    pub fn last_asked(&self) -> Option<Instant> {
++        self.associated.ivars().state.borrow().adapter.last_asked()
++    }
++
++    /// Lets go of the tree, as before anything asked for it: the next to ask activates it anew.
++    pub fn deactivate(&mut self) {
++        self.associated
++            .ivars()
++            .state
++            .borrow_mut()
++            .adapter
++            .deactivate();
++    }
+ }
+ 
+ impl Drop for SubclassingAdapter {
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index f95cad1..c8a4dc7 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -3962,6 +3962,152 @@ lines"
+         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+     }
+ 
++    /// A list of twenty rows whose window's accessibility tree something may ask for, as `reader` says who.
++    fn asked_for(
++        cx: &mut TestAppContext,
++        reader: Option<crate::A11yReader>,
++    ) -> (usize, &mut VisualTestContext) {
++        let state = crate::ListState::new(20, crate::ListAlignment::Top, px(100.));
++        let (_, cx) = cx.add_window_view(|_, _| Listed(state));
++        cx.simulate_resize(size(px(100.), px(100.)));
++        let seen = rows_drawn(cx);
++        says(cx, reader);
++        cx.simulate_accessibility_activation();
++        cx.run_until_parked();
++        (seen, cx)
++    }
++
++    /// Has the system say who reads the tree.
++    fn says(cx: &mut VisualTestContext, reader: Option<crate::A11yReader>) {
++        cx.update(|window, _| {
++            let window = window.platform_window.as_test().unwrap();
++            window.0.lock().a11y_reader = reader;
++        });
++    }
++
++    fn rows_drawn(cx: &mut VisualTestContext) -> usize {
++        cx.update(|window, cx| {
++            window.draw(cx).clear(cx);
++            window.rendered_frame.hitboxes.len()
++        })
++    }
++
++    fn reader(whole: bool, quiet: u64) -> Option<crate::A11yReader> {
++        let quiet = Duration::from_secs(quiet);
++        Some(crate::A11yReader { whole, quiet })
++    }
++
++    #[gpui::test]
++    fn a_program_that_asks_for_the_focus_has_no_row_out_of_sight_drawn(cx: &mut TestAppContext) {
++        let (seen, cx) = asked_for(cx, reader(false, 0));
++        assert_eq!(rows_drawn(cx), seen);
++        cx.update(|window, _| {
++            assert!(window.is_a11y_active(), "it is given the tree all the same");
++            assert!(!window.is_read_whole());
++            assert!(window.a11y.platform_has() > 0);
++        });
++        // A screen reader started since is noticed, and read by.
++        says(cx, reader(true, 0));
++        cx.executor().advance_clock(Duration::from_secs(1));
++        cx.run_until_parked();
++        assert!(rows_drawn(cx) > seen);
++        // And stopped again.
++        says(cx, reader(false, 0));
++        cx.executor().advance_clock(Duration::from_secs(1));
++        cx.run_until_parked();
++        assert_eq!(rows_drawn(cx), seen);
++    }
++
++    #[gpui::test]
++    fn a_screen_reader_has_the_rows_out_of_sight_drawn_however_quiet_it_is(
++        cx: &mut TestAppContext,
++    ) {
++        for who in [reader(true, 600), None] {
++            let mut cx = cx.clone();
++            let (seen, cx) = asked_for(&mut cx, who);
++            assert!(rows_drawn(cx) > seen);
++            cx.executor().advance_clock(Duration::from_secs(120));
++            cx.run_until_parked();
++            assert!(rows_drawn(cx) > seen);
++            cx.update(|window, _| assert!(window.is_a11y_active()));
++        }
++    }
++
++    #[gpui::test]
++    fn a_tree_no_one_asks_for_any_more_is_let_go_of_until_the_next_does(cx: &mut TestAppContext) {
++        let (seen, cx) = asked_for(cx, reader(false, 29));
++        let let_go = |cx: &mut VisualTestContext| {
++            cx.executor().advance_clock(Duration::from_secs(1));
++            cx.run_until_parked();
++            rows_drawn(cx);
++            cx.update(|window, _| {
++                let times = window
++                    .platform_window
++                    .as_test()
++                    .unwrap()
++                    .0
++                    .lock()
++                    .a11y_let_go;
++                (times, window.is_a11y_active())
++            })
++        };
++        assert_eq!(let_go(cx), (0, true));
++        says(cx, reader(false, 30));
++        assert_eq!(let_go(cx), (1, false));
++        assert_eq!(rows_drawn(cx), seen);
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++        assert_eq!(let_go(cx), (1, false), "nothing is asked after it");
++        // Asked for again, it is given whole again: AccessKit has nothing of the one before.
++        says(cx, reader(false, 0));
++        cx.simulate_accessibility_activation();
++        cx.run_until_parked();
++        assert_eq!(rows_drawn(cx), seen);
++        cx.update(|window, _| assert!(window.a11y.platform_has() > 0));
++        assert_eq!(let_go(cx), (1, true));
++    }
++
++    #[gpui::test]
++    fn a_test_that_reads_the_tree_reads_it_whole_whoever_else_asks(cx: &mut TestAppContext) {
++        let (seen, cx) = asked_for(cx, reader(false, 60));
++        cx.update(|window, cx| window.read_accessibility_tree(cx));
++        cx.executor().advance_clock(Duration::from_secs(5));
++        cx.run_until_parked();
++        assert!(rows_drawn(cx) > seen);
++        cx.update(|window, _| assert!(window.is_a11y_active()));
++    }
++
++    #[gpui::test]
++    fn what_travels_does_under_a_tree_not_read_whole_and_says_where_it_is_once_it_rests(
++        cx: &mut TestAppContext,
++    ) {
++        let drawn = |cx: &mut VisualTestContext, rows: &Entity<Travels>| -> Vec<_> {
++            scrolls(rows, cx, 0.);
++            (0..20)
++                .map(|step| scrolls(rows, cx, 4. + 40. * step as f32))
++                .collect()
++        };
++        let mut without = cx.clone();
++        let (rows, plain) = travels(&mut without, 1.);
++        let expected = drawn(plain, &rows);
++        assert!(expected.iter().filter(|drawn| drawn.is_empty()).count() > 15);
++
++        let (rows, cx) = travels(cx, 1.);
++        says(cx, reader(false, 0));
++        cx.simulate_accessibility_activation();
++        cx.run_until_parked();
++        // The tree's first frame is drawn whole.
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        cx.update(|window, _| assert!(window.is_a11y_active()));
++        assert_eq!(drawn(cx, &rows), expected);
++        cx.executor().advance_clock(Duration::from_millis(300));
++        cx.run_until_parked();
++        cx.update(|window, cx| {
++            window.draw(cx).clear(cx);
++            assert!(window.is_a11y_active());
++        });
++        nothing_stale(&rows, cx, "at rest, its tree too");
++    }
++
+     /// Says whether focus shows, in a part.
+     struct Ringed(Rc<RefCell<Vec<bool>>>);
+ 
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 463c543..38ab68a 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -1121,6 +1121,16 @@ pub struct A11yCallbacks {
+     pub deactivation: Box<dyn Fn() + Send + 'static>,
+ }
+ 
++/// Who reads a window's accessibility tree, as far as the system says.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub struct A11yReader {
++    /// Whether it reads the whole page, what is scrolled out of sight with it, as a screen reader does. A program that
++    /// only asks what has the focus or what is at a point, as a launcher, dictation or a window manager does, doesn't.
++    pub whole: bool,
++    /// How long ago anything last asked for something of the tree.
++    pub quiet: Duration,
++}
++
+ /// The source of a platform frame request's timestamp.
+ #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
+ pub enum FrameRequestSource {
+@@ -1590,6 +1600,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     /// Inform the adapter of updated window bounds.
+     fn a11y_update_window_bounds(&self) {}
+ 
++    /// Who reads the tree. None where the system says itself as nothing does any more, and what reads it reads the whole.
++    fn a11y_reader(&self) -> Option<A11yReader> {
++        None
++    }
++
++    /// Lets go of the tree given: the next to ask activates it anew.
++    fn a11y_let_go(&self) {}
++
+     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+     fn as_test(&mut self) -> Option<&mut TestWindow> {
+         None
+diff --git a/gpui/src/platform/test/window.rs b/gpui/src/platform/test/window.rs
+index 2d765a2..82bbdbd 100644
+--- a/gpui/src/platform/test/window.rs
++++ b/gpui/src/platform/test/window.rs
+@@ -20,6 +20,9 @@ use std::{
+ 
+ pub(crate) struct TestWindowState {
+     a11y_callbacks: Option<crate::A11yCallbacks>,
++    /// Who reads the tree, as a test has the system say, and how often it was let go of.
++    pub(crate) a11y_reader: Option<crate::A11yReader>,
++    pub(crate) a11y_let_go: usize,
+     pub(crate) bounds: Bounds<Pixels>,
+     pub(crate) handle: AnyWindowHandle,
+     display: Rc<dyn PlatformDisplay>,
+@@ -122,6 +125,8 @@ impl TestWindow {
+         };
+         Self(Rc::new(Mutex::new(TestWindowState {
+             a11y_callbacks: None,
++            a11y_reader: None,
++            a11y_let_go: 0,
+             bounds: params.bounds,
+             display,
+             platform,
+@@ -443,6 +448,14 @@ impl PlatformWindow for TestWindow {
+         self.0.lock().panel.visible = visible;
+     }
+ 
++    fn a11y_reader(&self) -> Option<crate::A11yReader> {
++        self.0.lock().a11y_reader
++    }
++
++    fn a11y_let_go(&self) {
++        self.0.lock().a11y_let_go += 1;
++    }
++
+     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
+         self.0.lock().a11y_callbacks = Some(callbacks);
+     }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index a471dae..c0f812b 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1143,11 +1143,11 @@ pub(crate) struct PrepaintStateIndex {
+ }
+ 
+ impl PrepaintStateIndex {
+-    /// Whether what was prepainted from here to `end` put nothing over the window, and told assistive technology nothing.
++    /// Whether what was prepainted from here to `end` put nothing over the window. What it told assistive technology it tells
++    /// again as it is drawn where it comes to rest.
+     pub(crate) fn only_itself_to(&self, end: &Self) -> bool {
+         self.tooltips_index == end.tooltips_index
+             && self.deferred_draws_index == end.deferred_draws_index
+-            && self.a11y_index == end.a11y_index
+     }
+ 
+     /// Where it is, in a stretch copied from one that began at `was` to `now`.
+@@ -1195,7 +1195,6 @@ impl PaintIndex {
+     pub(crate) fn only_drawn_to(&self, end: &Self) -> bool {
+         self.input_handlers_index == end.input_handlers_index
+             && self.window_controls_index == end.window_controls_index
+-            && self.a11y_actions_index == end.a11y_actions_index
+     }
+ 
+     pub(crate) fn scene_to(&self, end: &Self) -> Range<usize> {
+@@ -1941,6 +1940,9 @@ pub(crate) struct InputRateTracker {
+     sustain_duration: Duration,
+ }
+ 
++/// How often who reads the accessibility tree is asked after, while something does.
++const A11Y_ASKED_AFTER: Duration = Duration::from_secs(1);
++
+ const FRAME_INTERVAL_TOLERANCE: Duration = Duration::from_millis(1);
+ 
+ /// Keeps throttled frames on a stable cadence despite callback delivery jitter.
+@@ -2171,7 +2173,11 @@ impl Window {
+ 
+     pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
+         if let Some(traced) = self.traced.as_mut() {
+-            traced.push(Traced { bounds, radius, text });
++            traced.push(Traced {
++                bounds,
++                radius,
++                text,
++            });
+         }
+     }
+ }
+@@ -2637,7 +2643,10 @@ impl Window {
+                 .spawn(async move {
+                     while activation_receiver.recv().await.is_ok() {
+                         handle
+-                            .update(&mut async_cx, |_, window, _| window.refresh_whole())
++                            .update(&mut async_cx, |_, window, cx| {
++                                window.follow_a11y_reader(cx);
++                                window.refresh_whole();
++                            })
+                             .with_context(|| {
+                                 format!(
+                                     "handling accessibility activation for window {:?}",
+@@ -4945,8 +4954,7 @@ impl Window {
+         style: &UnderlineStyle,
+     ) -> Bounds<ScaledPixels> {
+         let scale_factor = self.scale_factor();
+-        let mut origin =
+-            origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor)));
++        let mut origin = origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor)));
+         let thickness = self.snap_stroke(style.thickness);
+         let height = if style.is_spelling_mark() {
+             // The wave's middle is where Chromium was seen to put it at each scale, in a box
+@@ -5607,11 +5615,49 @@ impl Window {
+         self.refresh_whole();
+     }
+ 
++    /// Asks who reads the tree now and then while something does: a screen reader started later is given the whole page,
++    /// and a tree no one has asked for in a while is let go of, so no frame makes one for a program that asked once.
++    fn follow_a11y_reader(&mut self, cx: &mut App) {
++        if self.a11y.followed || self.platform_window.a11y_reader().is_none() {
++            return;
++        }
++        self.a11y.followed = true;
++        let window = self.handle;
++        cx.spawn(async move |cx| {
++            loop {
++                cx.background_executor().timer(A11Y_ASKED_AFTER).await;
++                let over = window.update(cx, |_, window, _| {
++                    let reader = window.platform_window.a11y_reader();
++                    if !window.a11y.is_wanted() || window.a11y.is_forgotten(reader) {
++                        window.a11y.let_go();
++                        window.platform_window.a11y_let_go();
++                        window.a11y.followed = false;
++                        // Nothing of the next frame is taken from one that had a tree.
++                        window.refresh_whole();
++                        return true;
++                    }
++                    if window.a11y.read_by(reader) {
++                        window.refresh_whole();
++                    }
++                    false
++                });
++                if over.unwrap_or(true) {
++                    return;
++                }
++            }
++        })
++        .detach();
++    }
++
+     fn draw_roots(&mut self, cx: &mut App) {
+         self.invalidator.set_phase(DrawPhase::Prepaint);
+         self.tooltip_bounds.take();
+ 
++        let was_active = self.a11y.is_active();
+         self.a11y.sync_active_flag();
++        if self.a11y.is_active() && !was_active {
++            self.a11y.read_by(self.platform_window.a11y_reader());
++        }
+         if self.a11y.is_active() {
+             self.a11y.begin_frame();
+         } else {
+@@ -6018,8 +6064,10 @@ impl Window {
+         range: Range<PrepaintStateIndex>,
+         copying: &mut crate::kept::Copying,
+     ) {
++        let scale = self.paint_scale().scale;
++        let by = (self.keeping.travel).map_or(Point::default(), |travel| travel.by * scale);
+         self.a11y
+-            .replay(range.start.a11y_index..range.end.a11y_index, self.focus);
++            .replay(range.start.a11y_index..range.end.a11y_index, self.focus, by);
+         let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
+         self.next_frame.stacked_hitboxes.marks.extend(
+             self.rendered_frame.stacked_hitboxes.marks
+@@ -6691,7 +6739,10 @@ impl Window {
+     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+         if self.paint_scale.is_identity() {
+             // Put on a pixel, it is snapped from there.
+-            self.snap_bounds(Bounds::new(bounds.origin + self.painted_shift(), bounds.size))
++            self.snap_bounds(Bounds::new(
++                bounds.origin + self.painted_shift(),
++                bounds.size,
++            ))
+         } else {
+             let whole = 1. / self.scale_factor();
+             if self.paint_scale.zoomed {
+@@ -7505,7 +7556,9 @@ impl Window {
+ 
+         let edges = quad.border_widths;
+         if !quad.background.is_transparent()
+-            || [edges.top, edges.right, edges.bottom, edges.left].iter().any(|width| *width > px(0.))
++            || [edges.top, edges.right, edges.bottom, edges.left]
++                .iter()
++                .any(|width| *width > px(0.))
+         {
+             self.trace(quad.bounds, quad.corner_radii.top_left, false);
+         }
+@@ -10497,15 +10550,15 @@ impl Window {
+         self.a11y.is_active()
+     }
+ 
+-    /// Whether something reads the whole page, what is scrolled out of sight with it: assistive
+-    /// technology, Tab as the person moves by it, or a test that keeps the text painted. What is drawn only as it nears the view
++    /// Whether something reads the whole page, what is scrolled out of sight with it: a screen
++    /// reader, but no program that only asks what has the focus ([`crate::A11yReader`]), Tab as the person moves by it, or a test that keeps the text painted. What is drawn only as it nears the view
+     /// (a list's rows) is then drawn that much further, as a browser has it on the page.
+     pub fn is_read_whole(&self) -> bool {
+         #[cfg(any(test, feature = "test-support"))]
+         if self.painted_text.is_some() {
+             return true;
+         }
+-        self.tabbing || self.is_a11y_active()
++        self.tabbing || self.a11y.reads_whole()
+     }
+ 
+     /// Words drawn at `bounds`, for assistive technology: called as what draws them is prepainted. GPUI's own text calls
+@@ -10610,6 +10663,8 @@ impl Window {
+ 
+     #[cfg(not(target_family = "wasm"))]
+     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
++        // What it is on may have been put where it is without being drawn there.
++        self.settle(cx);
+         // Take listeners out temporarily so the closures can borrow Window
+         // mutably, then restore them afterward.
+         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
+@@ -13560,9 +13615,13 @@ mod tests {
+                 .size_full()
+                 .child(row().id("a").track_focus(&self.0[0]))
+                 .child(row().id("b").track_focus(&self.0[1]))
+-                .child(row().id("keeps").on_mouse_down(crate::MouseButton::Left, |_, window, _| {
+-                    window.prevent_default()
+-                }))
++                .child(
++                    row()
++                        .id("keeps")
++                        .on_mouse_down(crate::MouseButton::Left, |_, window, _| {
++                            window.prevent_default()
++                        }),
++                )
+         }
+     }
+ 
+@@ -13586,7 +13645,10 @@ mod tests {
+         let (first, second, keeps, nothing) = (10., 30., 50., 90.);
+         assert!(!press(first, cx), "a press moved it");
+         assert!(!press(keeps, cx));
+-        assert!(!by_app(&b, cx), "the app's own move shows as what was there did");
++        assert!(
++            !by_app(&b, cx),
++            "the app's own move shows as what was there did"
++        );
+         cx.simulate_keystrokes("x");
+         assert!(press(keeps, cx), "a press that moves nothing keeps it");
+         assert!(by_app(&a, cx));
+@@ -14073,7 +14135,11 @@ mod tests {
+                 ("button", accesskit::Role::Button, cx.focus_handle()),
+                 ("radio", accesskit::Role::RadioButton, cx.focus_handle()),
+                 ("check", accesskit::Role::CheckBox, cx.focus_handle()),
+-                ("words", accesskit::Role::MultilineTextInput, cx.focus_handle()),
++                (
++                    "words",
++                    accesskit::Role::MultilineTextInput,
++                    cx.focus_handle(),
++                ),
+             ],
+         });
+         cx.simulate_accessibility_activation();
+diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
+index 270f75f..5e2e3cb 100644
+--- a/gpui/src/window/a11y.rs
++++ b/gpui/src/window/a11y.rs
+@@ -147,6 +147,12 @@ pub(crate) struct A11y {
+     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
+     /// determine whether we should actually send the finished [`TreeUpdate`].
+     active_this_frame: bool,
++    /// Whether what reads the tree reads the whole page ([`crate::A11yReader::whole`]).
++    whole: bool,
++    /// Whether a test reads it, which is told of the whole for good.
++    tested: bool,
++    /// Whether who reads it is asked after ([`crate::Window::follow_a11y_reader`]).
++    pub(crate) followed: bool,
+     /// Whether the last frame was read, and its tree sent: what [`Self::replay`] takes from.
+     was_sent: bool,
+     pub(crate) nodes: A11yNodeBuilder,
+@@ -177,6 +183,9 @@ pub(crate) struct A11y {
+     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
+ }
+ 
++/// How long nothing asks for the tree of a page not read whole before it is let go of, as Chromium lets go of its own.
++const FORGOTTEN: std::time::Duration = std::time::Duration::from_secs(30);
++
+ impl A11y {
+     pub(crate) fn new(
+         active_flag: Arc<AtomicBool>,
+@@ -187,6 +196,9 @@ impl A11y {
+             force_disabled,
+             active_flag,
+             active_this_frame: false,
++            whole: true,
++            tested: false,
++            followed: false,
+             was_sent: false,
+             nodes: A11yNodeBuilder::new(),
+             focus_ids: FxHashMap::default(),
+@@ -253,12 +265,19 @@ impl A11y {
+ 
+     /// Has the nodes logged in `range` of the last frame in this one's tree, where they are now: the platform has them, so
+     /// they aren't sent again.
+-    /// `focused` is where the focus is now.
+-    pub(crate) fn replay(&mut self, range: std::ops::Range<usize>, focused: Option<FocusId>) {
++    /// `focused` is where the focus is now, and `by` how far what they are of went from where it was drawn: the platform
++    /// is told as it is drawn there, once it rests.
++    pub(crate) fn replay(
++        &mut self,
++        range: std::ops::Range<usize>,
++        focused: Option<FocusId>,
++        by: Point<Pixels>,
++    ) {
+         for at in range {
+             let logged = self.nodes.last_log[at];
+             match logged {
+                 Logged::Push(id, bounds) => {
++                    let bounds = bounds + by;
+                     self.node_bounds.insert(id, bounds);
+                     self.nodes.replay_push(id, bounds);
+                 }
+@@ -320,6 +339,47 @@ impl A11y {
+         self.active_this_frame
+     }
+ 
++    /// Whether it is read, and the whole page with it.
++    pub(crate) fn reads_whole(&self) -> bool {
++        self.active_this_frame && (self.whole || self.tested)
++    }
++
++    /// Whether assistive technology asked for the tree, whatever this frame says.
++    pub(crate) fn is_wanted(&self) -> bool {
++        self.active_flag.load(Ordering::SeqCst)
++    }
++
++    /// Who reads it, as the system says now: whether that moves what is drawn.
++    pub(crate) fn read_by(&mut self, reader: Option<crate::A11yReader>) -> bool {
++        let whole = reader.is_none_or(|reader| reader.whole);
++        std::mem::replace(&mut self.whole, whole) != whole && !self.tested
++    }
++
++    /// Whether nothing has asked for the tree in a while, and it isn't read whole.
++    pub(crate) fn is_forgotten(&self, reader: Option<crate::A11yReader>) -> bool {
++        !self.tested && reader.is_some_and(|reader| !reader.whole && reader.quiet >= FORGOTTEN)
++    }
++
++    /// Nothing reads it any more: what it held goes, and the next frame makes none.
++    pub(crate) fn let_go(&mut self) {
++        self.active_flag.store(false, Ordering::SeqCst);
++        self.active_this_frame = false;
++        self.was_sent = false;
++        self.nodes = A11yNodeBuilder::new();
++        self.focus_ids = FxHashMap::default();
++        self.focus_roles = FxHashMap::default();
++        self.node_bounds = FxHashMap::default();
++        self.action_listeners = FxHashMap::default();
++        self.last_action_listeners = FxHashMap::default();
++        self.actions = Vec::new();
++        self.last_actions = Vec::new();
++        self.debug = debug::A11yDebug::default();
++        #[cfg(test)]
++        {
++            self.platform = FxHashMap::default();
++        }
++    }
++
+     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
+         let role = self.nodes.role_at(node_id).unwrap_or(Role::Unknown);
+         self.set_focusable_as(node_id, focus_id, role);
+@@ -439,6 +499,7 @@ impl A11y {
+     /// As where assistive technology asks for the tree.
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) fn activate(&mut self) {
++        self.tested = true;
+         self.active_flag.store(true, Ordering::SeqCst);
+     }
+ 
+@@ -1100,9 +1161,7 @@ impl A11yNodeBuilder {
+         }
+         // Left behind what the dialog covers, or gone with what had it in the dialog, focus is on the dialog.
+         let focus = match self.modals.last() {
+-            Some(modal)
+-                if focus == ROOT_NODE_ID || !nodes.iter().any(|(id, _)| *id == focus) =>
+-            {
++            Some(modal) if focus == ROOT_NODE_ID || !nodes.iter().any(|(id, _)| *id == focus) => {
+                 *modal
+             }
+             _ => focus,
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+index d0b9222..0dc7503 100644
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -35,8 +35,8 @@ use objc2_app_kit::{
+     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
+     NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
+     NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
+-    NSSavePanel, NSScroller, NSScrollerStyle, NSWindow, NSWorkspace, NSWorkspaceDidWakeNotification,
+-    NSWorkspaceWillSleepNotification,
++    NSSavePanel, NSScroller, NSScrollerStyle, NSWindow, NSWorkspace,
++    NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+ };
+ use objc2_foundation::{
+     NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSObject, NSProcessInfo, NSString,
+@@ -61,6 +61,51 @@ use strum::IntoEnumIterator as _;
+ 
+ const MAC_PLATFORM_IVAR: &CStr = c"platform";
+ static mut APP_CLASS: *const AnyClass = ptr::null();
++/// What assistive technology sets on an app it reads the whole of: VoiceOver the first, and others the second, as Chromium
++/// and Electron hear them.
++const READ_WHOLE: [&str; 2] = ["AXEnhancedUserInterface", "AXManualAccessibility"];
++/// Whether each is set.
++static SET: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
++
++/// Whether something reads the whole of the app's windows: VoiceOver, Switch Control, or what said so to the app. Dictation,
++/// launchers and window managers ask too, but only for what has the focus or what is at a point.
++pub(crate) fn is_read_whole() -> bool {
++    if SET.iter().any(|set| set.load(Ordering::Relaxed)) {
++        return true;
++    }
++    // SAFETY: The shared workspace answers both, since macOS 10.13.
++    unsafe {
++        let workspace = NSWorkspace::sharedWorkspace();
++        let voice_over: bool = msg_send![&*workspace, isVoiceOverEnabled];
++        let switch_control: bool = msg_send![&*workspace, isSwitchControlEnabled];
++        voice_over || switch_control
++    }
++}
++
++extern "C-unwind" fn accessibility_set_value(
++    this: &AnyObject,
++    _: Sel,
++    value: *mut AnyObject,
++    attribute: *mut AnyObject,
++) {
++    // SAFETY: AppKit gives an attribute's name and its value, or no value, both alive for the call; the class is an
++    // `NSApplication`, which takes the message too.
++    unsafe {
++        let name = (attribute.as_ref()).and_then(|name| name.downcast_ref::<NSString>());
++        let which = name.and_then(|name| {
++            let name = name.to_string();
++            READ_WHOLE.iter().position(|each| *each == name)
++        });
++        if let Some(which) = which {
++            let on = (value.as_ref())
++                .and_then(|value| value.downcast_ref::<objc2_foundation::NSNumber>())
++                .is_some_and(|value| value.as_bool());
++            SET[which].store(on, Ordering::Relaxed);
++        }
++        let _: () = msg_send![super(this, class!(NSApplication)), accessibilitySetValue: value, forAttribute: attribute];
++    }
++}
++
+ static mut APP_DELEGATE_CLASS: *const AnyClass = ptr::null();
+ 
+ #[ctor(unsafe)]
+@@ -70,6 +115,11 @@ unsafe fn build_classes() {
+             let mut decl = ClassBuilder::new(c"GPUIApplication", class!(NSApplication))
+                 .expect("failed to register GPUIApplication");
+             decl.add_ivar::<*mut c_void>(MAC_PLATFORM_IVAR);
++            decl.add_method(
++                sel!(accessibilitySetValue:forAttribute:),
++                accessibility_set_value
++                    as extern "C-unwind" fn(_, Sel, *mut AnyObject, *mut AnyObject),
++            );
+             decl.register()
+         }
+     };
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index 5803089..f735eb5 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -2729,6 +2729,21 @@ impl PlatformWindow for MacWindow {
+         }
+     }
+ 
++    fn a11y_reader(&self) -> Option<gpui::A11yReader> {
++        let asked =
++            (self.0.lock().accesskit_adapter.as_ref()).and_then(|adapter| adapter.last_asked());
++        Some(gpui::A11yReader {
++            whole: crate::platform::is_read_whole(),
++            quiet: asked.map_or(Duration::ZERO, |asked| asked.elapsed()),
++        })
++    }
++
++    fn a11y_let_go(&self) {
++        if let Some(adapter) = self.0.lock().accesskit_adapter.as_mut() {
++            adapter.deactivate();
++        }
++    }
++
+     fn a11y_update_window_bounds(&self) {
+         // macOS handles window bounds tracking automatically via NSAccessibility.
+     }
+diff --git a/gpui_platform_windows/Cargo.toml b/gpui_platform_windows/Cargo.toml
+index ca66d4e..37fc612 100644
+--- a/gpui_platform_windows/Cargo.toml
++++ b/gpui_platform_windows/Cargo.toml
+@@ -167,6 +167,7 @@ features = [
+     "Win32_System_Ole",
+     "Win32_System_Shutdown",
+     "Win32_System_Threading",
++    "Win32_UI_Accessibility",
+     "Win32_System_Variant",
+     "Win32_UI_Shell",
+     "Win32_UI_Shell_Common",
+diff --git a/gpui_platform_windows/src/events.rs b/gpui_platform_windows/src/events.rs
+index b28715e..9bc1b5c 100644
+--- a/gpui_platform_windows/src/events.rs
++++ b/gpui_platform_windows/src/events.rs
+@@ -1,4 +1,4 @@
+-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
++use std::{cell::Cell, rc::Rc, sync::atomic::Ordering, time::Instant};
+ 
+ use anyhow::Context as _;
+ use gpui_util::ResultExt;
+@@ -852,6 +852,7 @@ impl WindowsWindowInner {
+         let result = {
+             let mut a11y = self.state.a11y.borrow_mut();
+             let a11y = a11y.as_mut()?;
++            a11y.asked = Some(Instant::now());
+             a11y.adapter.handle_wm_getobject(
+                 accesskit_windows::WPARAM(wparam.0),
+                 accesskit_windows::LPARAM(lparam.0),
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+index fc9ea1d..bbbae90 100644
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -7,12 +7,13 @@ use std::{
+     rc::{Rc, Weak},
+     str::FromStr,
+     sync::{Arc, Once, atomic::AtomicBool},
+-    time::Duration,
++    time::{Duration, Instant},
+ };
+ 
+ use anyhow::{Context as _, Result};
+ use futures::channel::oneshot::{self, Receiver};
+ use gpui_util::ResultExt;
++use parking_lot::Mutex;
+ use raw_window_handle as rwh;
+ use smallvec::SmallVec;
+ use windows::{
+@@ -21,9 +22,17 @@ use windows::{
+         Graphics::Dwm::*,
+         Graphics::Gdi::*,
+         System::{
+-            Com::*, Diagnostics::Debug::MessageBeep, LibraryLoader::*, Ole::*, SystemServices::*,
++            Com::*,
++            Diagnostics::Debug::MessageBeep,
++            LibraryLoader::*,
++            Ole::*,
++            SystemServices::*,
++            Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
++        },
++        UI::{
++            Accessibility::UiaClientsAreListening, Controls::*, HiDpi::*,
++            Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*,
+         },
+-        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+     },
+     core::*,
+ };
+@@ -1179,14 +1188,8 @@ impl PlatformWindow for WindowsWindow {
+     }
+ 
+     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+-        let action_handler = A11yActionHandler(callbacks.action);
+-        let is_focused = unsafe { GetForegroundWindow() } == self.inner.hwnd;
+-
+-        let adapter = accesskit_windows::Adapter::new(
+-            accesskit_windows::HWND(self.inner.hwnd.0),
+-            is_focused,
+-            action_handler,
+-        );
++        let action: A11yAction = Arc::new(Mutex::new(callbacks.action));
++        let adapter = self.a11y_adapter(&action);
+ 
+         let activation_handler = A11yActivationHandler {
+             callback: callbacks.activation,
+@@ -1195,9 +1198,40 @@ impl PlatformWindow for WindowsWindow {
+         *self.state.a11y.borrow_mut() = Some(A11yState {
+             adapter,
+             activation_handler,
++            action,
++            asked: None,
+         });
+     }
+ 
++    fn a11y_reader(&self) -> Option<gpui::A11yReader> {
++        let asked = self.state.a11y.borrow().as_ref()?.asked;
++        // What asked for the window's tree holds its parts, and asks them without a word to the window: while anything
++        // listens to them, it is taken to be asking.
++        // SAFETY: It only asks UI Automation whether anything does.
++        let listening = unsafe { UiaClientsAreListening() }.as_bool();
++        Some(gpui::A11yReader {
++            whole: is_read_whole(),
++            quiet: match asked {
++                Some(asked) if !listening => asked.elapsed(),
++                _ => Duration::ZERO,
++            },
++        })
++    }
++
++    fn a11y_let_go(&self) {
++        let Some(action) = (self.state.a11y.borrow().as_ref()).map(|a11y| a11y.action.clone())
++        else {
++            return;
++        };
++        let adapter = self.a11y_adapter(&action);
++        // Dropped once nothing is borrowed: what holds its parts may be told as they go.
++        let was = (self.state.a11y.borrow_mut().as_mut()).map(|a11y| {
++            a11y.asked = None;
++            std::mem::replace(&mut a11y.adapter, adapter)
++        });
++        drop(was);
++    }
++
+     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+         let events = {
+             let mut a11y = self.state.a11y.borrow_mut();
+@@ -1222,6 +1256,48 @@ impl PlatformWindow for WindowsWindow {
+ pub(crate) struct A11yState {
+     pub(crate) adapter: accesskit_windows::Adapter,
+     pub(crate) activation_handler: A11yActivationHandler,
++    /// What hears its actions, for the adapter made after one let go of.
++    action: A11yAction,
++    /// When the window's tree was last asked for.
++    pub(crate) asked: Option<Instant>,
++}
++
++type A11yAction = Arc<Mutex<Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>>>;
++
++/// Whether a screen reader runs, which reads the whole of a window: NVDA and JAWS say so to the system, and Narrator by a
++/// mutex of its own. What else asks for a window's tree, as an input method does, only asks what has the focus.
++fn is_read_whole() -> bool {
++    let mut on = BOOL::default();
++    // SAFETY: `on` is the `BOOL` this call writes, and the mutex is closed as it is opened.
++    unsafe {
++        let said = SystemParametersInfoW(
++            SPI_GETSCREENREADER,
++            0,
++            Some((&raw mut on).cast()),
++            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
++        );
++        if said.is_ok() && on.as_bool() {
++            return true;
++        }
++        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("NarratorRunning")) {
++            Ok(narrator) => {
++                let _ = CloseHandle(narrator);
++                true
++            }
++            Err(_) => false,
++        }
++    }
++}
++
++impl WindowsWindow {
++    /// An adapter for the window, before anything has asked for its tree.
++    fn a11y_adapter(&self, action: &A11yAction) -> accesskit_windows::Adapter {
++        accesskit_windows::Adapter::new(
++            accesskit_windows::HWND(self.inner.hwnd.0),
++            unsafe { GetForegroundWindow() } == self.inner.hwnd,
++            A11yActionHandler(action.clone()),
++        )
++    }
+ }
+ 
+ pub(crate) struct A11yActivationHandler {
+@@ -1234,11 +1310,11 @@ impl accesskit::ActivationHandler for A11yActivationHandler {
+     }
+ }
+ 
+-struct A11yActionHandler(Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>);
++struct A11yActionHandler(A11yAction);
+ 
+ impl accesskit::ActionHandler for A11yActionHandler {
+     fn do_action(&mut self, request: accesskit::ActionRequest) {
+-        (self.0)(request);
++        (self.0.lock())(request);
+     }
+ }
+ 

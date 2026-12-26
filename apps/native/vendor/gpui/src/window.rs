@@ -1143,11 +1143,11 @@ pub(crate) struct PrepaintStateIndex {
 }
 
 impl PrepaintStateIndex {
-    /// Whether what was prepainted from here to `end` put nothing over the window, and told assistive technology nothing.
+    /// Whether what was prepainted from here to `end` put nothing over the window. What it told assistive technology it tells
+    /// again as it is drawn where it comes to rest.
     pub(crate) fn only_itself_to(&self, end: &Self) -> bool {
         self.tooltips_index == end.tooltips_index
             && self.deferred_draws_index == end.deferred_draws_index
-            && self.a11y_index == end.a11y_index
     }
 
     /// Where it is, in a stretch copied from one that began at `was` to `now`.
@@ -1195,7 +1195,6 @@ impl PaintIndex {
     pub(crate) fn only_drawn_to(&self, end: &Self) -> bool {
         self.input_handlers_index == end.input_handlers_index
             && self.window_controls_index == end.window_controls_index
-            && self.a11y_actions_index == end.a11y_actions_index
     }
 
     pub(crate) fn scene_to(&self, end: &Self) -> Range<usize> {
@@ -1941,6 +1940,9 @@ pub(crate) struct InputRateTracker {
     sustain_duration: Duration,
 }
 
+/// How often who reads the accessibility tree is asked after, while something does.
+const A11Y_ASKED_AFTER: Duration = Duration::from_secs(1);
+
 const FRAME_INTERVAL_TOLERANCE: Duration = Duration::from_millis(1);
 
 /// Keeps throttled frames on a stable cadence despite callback delivery jitter.
@@ -2171,7 +2173,11 @@ impl Window {
 
     pub(crate) fn trace(&mut self, bounds: Bounds<Pixels>, radius: Pixels, text: bool) {
         if let Some(traced) = self.traced.as_mut() {
-            traced.push(Traced { bounds, radius, text });
+            traced.push(Traced {
+                bounds,
+                radius,
+                text,
+            });
         }
     }
 }
@@ -2637,7 +2643,10 @@ impl Window {
                 .spawn(async move {
                     while activation_receiver.recv().await.is_ok() {
                         handle
-                            .update(&mut async_cx, |_, window, _| window.refresh_whole())
+                            .update(&mut async_cx, |_, window, cx| {
+                                window.follow_a11y_reader(cx);
+                                window.refresh_whole();
+                            })
                             .with_context(|| {
                                 format!(
                                     "handling accessibility activation for window {:?}",
@@ -4945,8 +4954,7 @@ impl Window {
         style: &UnderlineStyle,
     ) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
-        let mut origin =
-            origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor)));
+        let mut origin = origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor)));
         let thickness = self.snap_stroke(style.thickness);
         let height = if style.is_spelling_mark() {
             // The wave's middle is where Chromium was seen to put it at each scale, in a box
@@ -5607,11 +5615,49 @@ impl Window {
         self.refresh_whole();
     }
 
+    /// Asks who reads the tree now and then while something does: a screen reader started later is given the whole page,
+    /// and a tree no one has asked for in a while is let go of, so no frame makes one for a program that asked once.
+    fn follow_a11y_reader(&mut self, cx: &mut App) {
+        if self.a11y.followed || self.platform_window.a11y_reader().is_none() {
+            return;
+        }
+        self.a11y.followed = true;
+        let window = self.handle;
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(A11Y_ASKED_AFTER).await;
+                let over = window.update(cx, |_, window, _| {
+                    let reader = window.platform_window.a11y_reader();
+                    if !window.a11y.is_wanted() || window.a11y.is_forgotten(reader) {
+                        window.a11y.let_go();
+                        window.platform_window.a11y_let_go();
+                        window.a11y.followed = false;
+                        // Nothing of the next frame is taken from one that had a tree.
+                        window.refresh_whole();
+                        return true;
+                    }
+                    if window.a11y.read_by(reader) {
+                        window.refresh_whole();
+                    }
+                    false
+                });
+                if over.unwrap_or(true) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn draw_roots(&mut self, cx: &mut App) {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         self.tooltip_bounds.take();
 
+        let was_active = self.a11y.is_active();
         self.a11y.sync_active_flag();
+        if self.a11y.is_active() && !was_active {
+            self.a11y.read_by(self.platform_window.a11y_reader());
+        }
         if self.a11y.is_active() {
             self.a11y.begin_frame();
         } else {
@@ -6018,8 +6064,10 @@ impl Window {
         range: Range<PrepaintStateIndex>,
         copying: &mut crate::kept::Copying,
     ) {
+        let scale = self.paint_scale().scale;
+        let by = (self.keeping.travel).map_or(Point::default(), |travel| travel.by * scale);
         self.a11y
-            .replay(range.start.a11y_index..range.end.a11y_index, self.focus);
+            .replay(range.start.a11y_index..range.end.a11y_index, self.focus, by);
         let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
         self.next_frame.stacked_hitboxes.marks.extend(
             self.rendered_frame.stacked_hitboxes.marks
@@ -6691,7 +6739,10 @@ impl Window {
     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
         if self.paint_scale.is_identity() {
             // Put on a pixel, it is snapped from there.
-            self.snap_bounds(Bounds::new(bounds.origin + self.painted_shift(), bounds.size))
+            self.snap_bounds(Bounds::new(
+                bounds.origin + self.painted_shift(),
+                bounds.size,
+            ))
         } else {
             let whole = 1. / self.scale_factor();
             if self.paint_scale.zoomed {
@@ -7505,7 +7556,9 @@ impl Window {
 
         let edges = quad.border_widths;
         if !quad.background.is_transparent()
-            || [edges.top, edges.right, edges.bottom, edges.left].iter().any(|width| *width > px(0.))
+            || [edges.top, edges.right, edges.bottom, edges.left]
+                .iter()
+                .any(|width| *width > px(0.))
         {
             self.trace(quad.bounds, quad.corner_radii.top_left, false);
         }
@@ -10497,15 +10550,15 @@ impl Window {
         self.a11y.is_active()
     }
 
-    /// Whether something reads the whole page, what is scrolled out of sight with it: assistive
-    /// technology, Tab as the person moves by it, or a test that keeps the text painted. What is drawn only as it nears the view
+    /// Whether something reads the whole page, what is scrolled out of sight with it: a screen
+    /// reader, but no program that only asks what has the focus ([`crate::A11yReader`]), Tab as the person moves by it, or a test that keeps the text painted. What is drawn only as it nears the view
     /// (a list's rows) is then drawn that much further, as a browser has it on the page.
     pub fn is_read_whole(&self) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         if self.painted_text.is_some() {
             return true;
         }
-        self.tabbing || self.is_a11y_active()
+        self.tabbing || self.a11y.reads_whole()
     }
 
     /// Words drawn at `bounds`, for assistive technology: called as what draws them is prepainted. GPUI's own text calls
@@ -10610,6 +10663,8 @@ impl Window {
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+        // What it is on may have been put where it is without being drawn there.
+        self.settle(cx);
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.
         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
@@ -13560,9 +13615,13 @@ mod tests {
                 .size_full()
                 .child(row().id("a").track_focus(&self.0[0]))
                 .child(row().id("b").track_focus(&self.0[1]))
-                .child(row().id("keeps").on_mouse_down(crate::MouseButton::Left, |_, window, _| {
-                    window.prevent_default()
-                }))
+                .child(
+                    row()
+                        .id("keeps")
+                        .on_mouse_down(crate::MouseButton::Left, |_, window, _| {
+                            window.prevent_default()
+                        }),
+                )
         }
     }
 
@@ -13586,7 +13645,10 @@ mod tests {
         let (first, second, keeps, nothing) = (10., 30., 50., 90.);
         assert!(!press(first, cx), "a press moved it");
         assert!(!press(keeps, cx));
-        assert!(!by_app(&b, cx), "the app's own move shows as what was there did");
+        assert!(
+            !by_app(&b, cx),
+            "the app's own move shows as what was there did"
+        );
         cx.simulate_keystrokes("x");
         assert!(press(keeps, cx), "a press that moves nothing keeps it");
         assert!(by_app(&a, cx));
@@ -14073,7 +14135,11 @@ mod tests {
                 ("button", accesskit::Role::Button, cx.focus_handle()),
                 ("radio", accesskit::Role::RadioButton, cx.focus_handle()),
                 ("check", accesskit::Role::CheckBox, cx.focus_handle()),
-                ("words", accesskit::Role::MultilineTextInput, cx.focus_handle()),
+                (
+                    "words",
+                    accesskit::Role::MultilineTextInput,
+                    cx.focus_handle(),
+                ),
             ],
         });
         cx.simulate_accessibility_activation();

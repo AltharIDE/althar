@@ -3962,6 +3962,152 @@ lines"
         assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
     }
 
+    /// A list of twenty rows whose window's accessibility tree something may ask for, as `reader` says who.
+    fn asked_for(
+        cx: &mut TestAppContext,
+        reader: Option<crate::A11yReader>,
+    ) -> (usize, &mut VisualTestContext) {
+        let state = crate::ListState::new(20, crate::ListAlignment::Top, px(100.));
+        let (_, cx) = cx.add_window_view(|_, _| Listed(state));
+        cx.simulate_resize(size(px(100.), px(100.)));
+        let seen = rows_drawn(cx);
+        says(cx, reader);
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        (seen, cx)
+    }
+
+    /// Has the system say who reads the tree.
+    fn says(cx: &mut VisualTestContext, reader: Option<crate::A11yReader>) {
+        cx.update(|window, _| {
+            let window = window.platform_window.as_test().unwrap();
+            window.0.lock().a11y_reader = reader;
+        });
+    }
+
+    fn rows_drawn(cx: &mut VisualTestContext) -> usize {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.rendered_frame.hitboxes.len()
+        })
+    }
+
+    fn reader(whole: bool, quiet: u64) -> Option<crate::A11yReader> {
+        let quiet = Duration::from_secs(quiet);
+        Some(crate::A11yReader { whole, quiet })
+    }
+
+    #[gpui::test]
+    fn a_program_that_asks_for_the_focus_has_no_row_out_of_sight_drawn(cx: &mut TestAppContext) {
+        let (seen, cx) = asked_for(cx, reader(false, 0));
+        assert_eq!(rows_drawn(cx), seen);
+        cx.update(|window, _| {
+            assert!(window.is_a11y_active(), "it is given the tree all the same");
+            assert!(!window.is_read_whole());
+            assert!(window.a11y.platform_has() > 0);
+        });
+        // A screen reader started since is noticed, and read by.
+        says(cx, reader(true, 0));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(rows_drawn(cx) > seen);
+        // And stopped again.
+        says(cx, reader(false, 0));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(rows_drawn(cx), seen);
+    }
+
+    #[gpui::test]
+    fn a_screen_reader_has_the_rows_out_of_sight_drawn_however_quiet_it_is(
+        cx: &mut TestAppContext,
+    ) {
+        for who in [reader(true, 600), None] {
+            let mut cx = cx.clone();
+            let (seen, cx) = asked_for(&mut cx, who);
+            assert!(rows_drawn(cx) > seen);
+            cx.executor().advance_clock(Duration::from_secs(120));
+            cx.run_until_parked();
+            assert!(rows_drawn(cx) > seen);
+            cx.update(|window, _| assert!(window.is_a11y_active()));
+        }
+    }
+
+    #[gpui::test]
+    fn a_tree_no_one_asks_for_any_more_is_let_go_of_until_the_next_does(cx: &mut TestAppContext) {
+        let (seen, cx) = asked_for(cx, reader(false, 29));
+        let let_go = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            rows_drawn(cx);
+            cx.update(|window, _| {
+                let times = window
+                    .platform_window
+                    .as_test()
+                    .unwrap()
+                    .0
+                    .lock()
+                    .a11y_let_go;
+                (times, window.is_a11y_active())
+            })
+        };
+        assert_eq!(let_go(cx), (0, true));
+        says(cx, reader(false, 30));
+        assert_eq!(let_go(cx), (1, false));
+        assert_eq!(rows_drawn(cx), seen);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        assert_eq!(let_go(cx), (1, false), "nothing is asked after it");
+        // Asked for again, it is given whole again: AccessKit has nothing of the one before.
+        says(cx, reader(false, 0));
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        assert_eq!(rows_drawn(cx), seen);
+        cx.update(|window, _| assert!(window.a11y.platform_has() > 0));
+        assert_eq!(let_go(cx), (1, true));
+    }
+
+    #[gpui::test]
+    fn a_test_that_reads_the_tree_reads_it_whole_whoever_else_asks(cx: &mut TestAppContext) {
+        let (seen, cx) = asked_for(cx, reader(false, 60));
+        cx.update(|window, cx| window.read_accessibility_tree(cx));
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        assert!(rows_drawn(cx) > seen);
+        cx.update(|window, _| assert!(window.is_a11y_active()));
+    }
+
+    #[gpui::test]
+    fn what_travels_does_under_a_tree_not_read_whole_and_says_where_it_is_once_it_rests(
+        cx: &mut TestAppContext,
+    ) {
+        let drawn = |cx: &mut VisualTestContext, rows: &Entity<Travels>| -> Vec<_> {
+            scrolls(rows, cx, 0.);
+            (0..20)
+                .map(|step| scrolls(rows, cx, 4. + 40. * step as f32))
+                .collect()
+        };
+        let mut without = cx.clone();
+        let (rows, plain) = travels(&mut without, 1.);
+        let expected = drawn(plain, &rows);
+        assert!(expected.iter().filter(|drawn| drawn.is_empty()).count() > 15);
+
+        let (rows, cx) = travels(cx, 1.);
+        says(cx, reader(false, 0));
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        // The tree's first frame is drawn whole.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, _| assert!(window.is_a11y_active()));
+        assert_eq!(drawn(cx, &rows), expected);
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.is_a11y_active());
+        });
+        nothing_stale(&rows, cx, "at rest, its tree too");
+    }
+
     /// Says whether focus shows, in a part.
     struct Ringed(Rc<RefCell<Vec<bool>>>);
 

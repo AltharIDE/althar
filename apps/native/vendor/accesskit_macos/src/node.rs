@@ -29,6 +29,7 @@ use objc2_foundation::{
     NSURL, ns_string,
 };
 use std::rc::{Rc, Weak};
+use std::time::Instant;
 
 use crate::{context::Context, filters::filter, util::*};
 
@@ -1364,6 +1365,7 @@ impl PlatformNode {
         F: FnOnce(&Node, &Tree, &Rc<Context>) -> T,
     {
         let context = self.ivars().context.upgrade()?;
+        context.asked.set(Instant::now());
         let tree = context.tree.borrow();
         let state = tree.state();
         let node = state.node_by_id(self.ivars().node_id)?;
