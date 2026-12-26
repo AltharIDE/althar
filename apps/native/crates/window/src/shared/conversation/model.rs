@@ -28,6 +28,7 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::awaited::{Awaited, Awaiting};
 use super::on_its_way::{OnItsWay, message_on_its_way};
 use crate::model::{Scope, State, Task};
 use crate::shared::composer::attachments::{Outgoing, sent_with};
@@ -205,6 +206,8 @@ struct Inner<S: Head> {
     head: Watch<S>,
     talking: State<Talking>,
     shown: Cell<bool>,
+    /// The reads of its head its items wait for.
+    awaited: Awaited,
     /// The changes heard are gathered a moment before its head is read for them.
     gathering: RefCell<Option<Task>>,
     /// Its listener on the feed, and on what happens now.
@@ -252,6 +255,7 @@ impl<S: Head> Conversation<S> {
                 head,
                 talking: State::new(Talking::default(), scope),
                 shown: Cell::new(shown),
+                awaited: Awaited::new(scope),
                 gathering: RefCell::new(None),
                 hearing: Cell::new(None),
                 _now: RefCell::new(None),
@@ -321,6 +325,8 @@ impl<S: Head> Conversation<S> {
         let scope = self.inner.talking.scope().clone();
         let weak = Rc::downgrade(&self.inner);
         let clock = scope.clone();
+        // Its items wait from now for the head this moved, which the store may hear the items of before it is read.
+        let awaiting = self.inner.awaited.begin();
         *gathering = Some(scope.spawn(async move {
             clock.sleep(GATHER).await;
             let Some(inner) = weak.upgrade() else { return };
@@ -329,7 +335,7 @@ impl<S: Head> Conversation<S> {
             if let Some(done) = done {
                 done.detach();
             }
-            Conversation { inner }.read_head().await;
+            Conversation { inner }.read_awaited(awaiting).await;
         }));
     }
 
@@ -413,11 +419,21 @@ impl<S: Head> Conversation<S> {
 
     /// Reads the head again, at once: done once it is in.
     pub fn read_head(&self) -> BoxedLocal<()> {
+        self.read_awaited(self.inner.awaited.begin())
+    }
+
+    /// What its items wait for: they never show new work under the head before it.
+    pub fn awaited(&self) -> &Awaited {
+        &self.inner.awaited
+    }
+
+    fn read_awaited(&self, awaiting: Awaiting) -> BoxedLocal<()> {
         let reads = self.inner.workspace.reads().clone();
         let read = self.inner.of.head.clone();
         async move {
             // A read under way may have begun before what moved it.
             let _ = reads.fetch_since(&read, Lane::Immediate).await;
+            drop(awaiting);
         }
         .boxed_local()
     }

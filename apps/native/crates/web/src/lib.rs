@@ -69,8 +69,8 @@
 //!   library validation off, since Althar didn't sign the framework). With the hardened runtime and no entitlement
 //!   no page drew on Apple silicon: V8 couldn't reserve the memory its code goes in (on Intel one did). The
 //!   framework loaded all the same, both signatures being ad hoc, so whether a helper signed with Althar's Developer
-//!   ID loads it without the other entitlement CI can't show; nor notarization, what Gatekeeper makes of a framework
-//!   the app downloaded, or a page drawn by the helper of Althar's real bundle (`scripts/package`, whose check opens no page). On macOS CEF
+//!   ID loads it without the other entitlement CI can't show, nor what notarization changes. The package's check has the
+//!   app of Althar's real bundle, signed ad hoc, download the engine and its helper draw a page (`scripts/package/smoke.ts`). On macOS CEF
 //!   makes a key from the Mac's own key code and AppKit's characters, which the helper fills in, and leaves
 //!   Command+C and its kin to the app, which the helper carries out on the frame with the focus ([`mac_keys`]).
 
