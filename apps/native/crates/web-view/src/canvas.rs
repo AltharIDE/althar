@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use althar_kit::engine::Away;
 use althar_web::canvases::ground::{Ground, Laid, News};
 use althar_web::canvases::shown::{Canvases, Seen};
 use althar_web::canvases::views::CanvasTarget;
@@ -22,7 +23,7 @@ use gpui_kit::{
 };
 
 use crate::PageView;
-use crate::unopened::{Opens, unopened};
+use crate::unopened::{Opens, ended_unseen, unopened};
 use crate::waiting::{Place, Waiting};
 
 /// The size a canvas opens at before the window lays it out.
@@ -137,10 +138,24 @@ impl CanvasPage {
                         view.panned_by(Box::new(move |hold| ground.hold(hold)));
                     });
                 }
-                self.page = Some((view, page));
+                self.holds(view, page, cx);
             }
             Err(why) => self.failed = Some(why.words().into()),
         }
+    }
+
+    /// Its page opened: drawn from here on, or said not to be there, where it goes before it drew.
+    fn holds(&mut self, view: Entity<PageView>, page: PageId, cx: &mut Context<Self>) {
+        cx.observe(&view, |this, view, cx| {
+            let ours = this.page.as_ref().is_some_and(|(held, _)| *held == view);
+            if ours && ended_unseen(&view, cx) {
+                (this.page, this.ground) = (None, None);
+                this.failed = Some(Away::Start.words().into());
+                cx.notify();
+            }
+        })
+        .detach();
+        self.page = Some((view, page));
     }
 
     /// Opens it again, where it couldn't be: what was said of it goes at once.

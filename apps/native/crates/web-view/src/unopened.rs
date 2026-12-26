@@ -7,12 +7,20 @@ use althar_kit::primitives::{Button, ButtonSize};
 use althar_kit::theme::colour;
 use althar_words::words;
 use gpui_kit::{
-    App, ClickEvent, Context, Div, IntoElement, ParentElement, SharedString, Styled, Task, Window,
-    div, px,
+    App, ClickEvent, Context, Div, Entity, IntoElement, ParentElement, SharedString, Styled, Task,
+    Window, div, px,
 };
+
+use crate::{PageView, Standing};
 
 /// What opens a page: done as the pane is made, and once more by Try again.
 pub(crate) type Opens<T> = Rc<dyn Fn(&mut Context<T>) -> Task<()>>;
+
+/// Whether a page went before it drew anything, as its engine ended: nothing is left to wait for.
+pub(crate) fn ended_unseen(view: &Entity<PageView>, cx: &App) -> bool {
+    let view = view.read(cx);
+    *view.standing() == Standing::Gone && !view.drawn()
+}
 
 /// `failed` says what couldn't be opened, where `why` doesn't say it; `again`, pressed, opens it once more.
 pub(crate) fn unopened(

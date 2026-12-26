@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use althar_kit::engine::Away;
 use althar_kit::foundations::keys::primary_down;
 use althar_kit::{ActiveTheme as _, Appearance};
 use althar_web::protocol::PageId;
@@ -16,7 +17,7 @@ use gpui_kit::{
 };
 
 use crate::PageView;
-use crate::unopened::{Opens, unopened};
+use crate::unopened::{Opens, ended_unseen, unopened};
 use crate::waiting::{Place, Waiting};
 
 /// The size a file opens at before the window lays it out.
@@ -164,10 +165,24 @@ impl FilePage {
             Ok(page) => {
                 let shown = self.web.clone();
                 let view = cx.new(|cx| PageView::watching(shown, page, events, cx));
-                self.page = Some((view, page));
+                self.holds(view, page, cx);
             }
             Err(why) => self.failed = Some(why.words().into()),
         }
+    }
+
+    /// Its page opened: drawn from here on, or said not to be there, where it goes before it drew.
+    fn holds(&mut self, view: Entity<PageView>, page: PageId, cx: &mut Context<Self>) {
+        cx.observe(&view, |this, view, cx| {
+            let ours = this.page.as_ref().is_some_and(|(held, _)| *held == view);
+            if ours && ended_unseen(&view, cx) {
+                this.page = None;
+                this.failed = Some(Away::Start.words().into());
+                cx.notify();
+            }
+        })
+        .detach();
+        self.page = Some((view, page));
     }
 
     /// Opens it again, where it couldn't be: what was said of it goes at once.
@@ -239,6 +254,7 @@ impl Render for FilePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Heard;
     use gpui_kit::TestAppContext;
     use std::cell::Cell;
 
@@ -268,5 +284,31 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(asked.get(), 2);
         page.read_with(cx, |page, _| assert!(page.failed.is_some()));
+    }
+
+    /// A page whose engine ended before it drew isn't waited for: it says so, and can be tried again.
+    #[gpui_kit::test]
+    fn a_page_gone_before_it_drew_is_said_not_to_have_started(cx: &mut TestAppContext) {
+        cx.update(althar_kit::init);
+        let asks = |_: &mut App| (Task::ready(None), Task::ready(Err("No network.".into())));
+        let nowhere = std::env::temp_dir().join("althar-no-engine");
+        let web = Web::new(nowhere.join("helper"), nowhere.clone(), "test");
+        let page = {
+            let web = web.clone();
+            cx.new(|cx| FilePage::new(web, nowhere, asks, None, Rc::new(|_| ()), cx))
+        };
+        cx.run_until_parked();
+        let (_events, heard) = std::sync::mpsc::channel();
+        let view = cx.new(|cx| PageView::watching(web, 1, heard, cx));
+        page.update(cx, |page, cx| {
+            page.failed = None;
+            page.holds(view.clone(), 1, cx);
+        });
+        view.update(cx, |view, cx| view.heard(Heard::Page(PageEvent::Gone), cx));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert!(page.page.is_none());
+            assert_eq!(page.failed.as_deref(), Some(Away::Start.words()));
+        });
     }
 }
