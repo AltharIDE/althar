@@ -9,10 +9,9 @@
 //! What it draws is the edge's screen (`althar_window::features::edge`) on the kit's `Island`: how many calls wait, a call
 //! as it comes, and, opened as the pointer rests on it, what waits, answered there.
 //!
-//! **Nobody has seen it on a notch.** It is built of GPUI's own calls, the same on every system, and a build with the
-//! tests' hooks draws one round a notch it is told of (`ALTHAR_FAKE_NOTCH`), but a runner has no screen with one. To be
-//! confirmed on such a Mac: that the panel sits over the menu bar rather than under it (gpui.md 5.1, point 5), that it
-//! stays hidden when hidden as it is made, and that the island is centred on the notch.
+//! A runner's screen has no notch, so a build with the tests' hooks is told of one (`ALTHAR_FAKE_NOTCH`), and
+//! `e2e/island.spec.ts` reads from the Mac's window server where the panel is: over the menu bar as it opens, each time it
+//! shows again, and on a screen of another size (vendor patch 230). How it meets a real notch only such a Mac shows.
 //!
 //! The notch is looked for again 400 ms after the screens change, as Electron looks. GPUI can't move a window, so an
 //! island whose place changed is made again there, where Electron moves its own and keeps its page.
