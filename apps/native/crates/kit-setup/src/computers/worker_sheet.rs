@@ -826,18 +826,21 @@ fn sign_in_step(
                 step = step.child(
                     el(&STYLES, "pasteRow")
                         .child(
-                            el(&STYLES, "address").styling(
-                                Field::new(sub(id, "paste"))
-                                    .aria_label(steps.paste)
-                                    .placeholder(steps.paste_hint)
-                                    .default_value(kept.clone())
-                                    // Sent, the code goes from it.
-                                    .given_again_on(kept.clone())
-                                    .on_change(move |value, window, cx| {
-                                        typed.update(cx, |typed, _| *typed = value.to_string());
-                                        window.refresh();
-                                    }),
-                            ),
+                            el(&STYLES, "address")
+                                .style("flex", "1")
+                                .style("min-width", "0")
+                                .styling(
+                                    Field::new(sub(id, "paste"))
+                                        .aria_label(steps.paste)
+                                        .placeholder(steps.paste_hint)
+                                        .default_value(kept.clone())
+                                        // Sent, the code goes from it.
+                                        .given_again_on(kept.clone())
+                                        .on_change(move |value, window, cx| {
+                                            typed.update(cx, |typed, _| *typed = value.to_string());
+                                            window.refresh();
+                                        }),
+                                ),
                         )
                         .element(
                             Button::new(sub(id, "send"), steps.send)

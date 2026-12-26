@@ -109,6 +109,7 @@ pub struct Field {
     enter_sends: bool,
     /// Its spelling isn't checked (`spellCheck={false}`).
     unchecked: bool,
+    said_invalid: bool,
     on_secondary_enter: Option<Then>,
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
@@ -154,6 +155,7 @@ impl Field {
             on_secondary_enter: None,
             enter_sends: false,
             unchecked: false,
+            said_invalid: false,
             focus_when: None,
             attrs: Vec::new(),
             given_on: None,
@@ -207,6 +209,12 @@ impl Field {
 
     pub fn invalid(mut self, invalid: bool) -> Field {
         self.props.invalid = invalid;
+        self
+    }
+
+    /// Invalid to a screen reader and not to the eye, as an `aria-invalid` put on the web's field by its caller.
+    pub fn said_invalid(mut self, invalid: bool) -> Field {
+        self.said_invalid = invalid;
         self
     }
 
@@ -517,6 +525,7 @@ impl RenderOnce for Field {
         let large = self.props.size == FieldSize::Large && !self.area;
         let disabled = self.props.disabled || crate::control::fieldset_disabled(cx);
         let invalid = self.props.invalid;
+        let said_invalid = self.said_invalid;
         let rows = self.props.rows.unwrap_or(5);
         let font = if large { LARGE } else { SIZE };
         let line = if self.area { AREA_LINE } else { LINE };
@@ -724,7 +733,7 @@ impl RenderOnce for Field {
             .focus_when
             .as_ref()
             .is_some_and(|asked| asked.replace(false));
-        let first = self.props.invalid
+        let first = (invalid || said_invalid)
             && provided::<FirstInvalid>().is_some_and(|first| first.0.replace(false));
         if (asked || first) && !disabled {
             kept.focus(cx).focus(window, cx);
@@ -930,7 +939,7 @@ impl RenderOnce for Field {
             .children(grip)
             .aria(Aria {
                 disabled,
-                invalid,
+                invalid: invalid || said_invalid,
                 has_popup: self.combobox.then_some(crate::aria::HasPopup::Listbox),
                 ..Aria::default()
             })
