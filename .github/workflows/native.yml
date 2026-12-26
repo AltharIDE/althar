@@ -523,7 +523,7 @@ jobs:
         workspaces
         thisComputer systemChanges graphicsReset
         readAhead threadPlace zoom readAloud copiedWords conversationDay documentBeside threadStreams workSteps issueDrafts refusedWords
-        island
+        island engineItself
         ' }}
       # Windows takes longest, and a spec that fails there waits four minutes, twice.
       words: ${{ inputs.words || '' }}
