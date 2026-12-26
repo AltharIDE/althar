@@ -1186,14 +1186,64 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn zz_layout_line_emoji() {
+    fn zz_layout_line_probe() {
+        use core_foundation::{base::TCFType, dictionary::CFDictionary, number::CFNumber, string::CFString};
+        use core_text::font_descriptor::*;
         let fonts = AppleTextSystem::new();
-        for size in [9., 10., 11., 11.5, 12., 12.5, 13., 13.5, 14., 15., 16., 17., 18., 20., 22., 24., 26., 28., 32., 40.] {
-            for text in ["🏦", "🏦🧳📈🛒"] {
+        for (text, sizes) in [
+            ("🏦", &[9., 10., 11., 11.5, 12., 12.5, 13., 14., 15., 16., 18., 20., 22., 24., 26., 28., 32.][..]),
+            ("支付接口第一次调用失败", &[11., 13., 15., 20., 26.]),
+            ("できるようにして", &[13., 26.]),
+            ("제목을", &[13., 26.]),
+            ("العاسوق", &[13., 26.]),
+            ("บันทึก", &[13., 26.]),
+        ] {
+            for &size in sizes {
                 let run = FontRun { len: text.len(), font_id: fonts.font_id(&font("Helvetica Neue")).unwrap() };
                 let line = fonts.layout_line(text, px(size), &[run]);
-                let at: Vec<f32> = line.runs.iter().flat_map(|run| run.glyphs.iter()).map(|glyph| f32::from(glyph.position.x)).collect();
-                println!("EMOJI native {size} {} {at:?}", f32::from(line.width));
+                let state = fonts.0.read();
+                for run in &line.runs {
+                    let native = state.fonts[run.font_id.0].native_font().clone_with_font_size(size as f64);
+                    let glyphs: Vec<u16> = run.glyphs.iter().map(|glyph| glyph.id.0 as u16).collect();
+                    let mut advances = vec![core_graphics::geometry::CGSize::new(0., 0.); glyphs.len()];
+                    let sum = unsafe { native.get_advances_for_glyphs(0, glyphs.as_ptr(), advances.as_mut_ptr(), glyphs.len() as isize) };
+                    let units = state.fonts[run.font_id.0].metrics().units_per_em as f32;
+                    let design: f32 = glyphs.iter().map(|&id| state.advance(run.font_id, GlyphId(id as u32)).unwrap().width / units * size).sum();
+                    println!("PROBE width {text} {size} line {} font {sum} design {design} {}", f32::from(line.width), native.postscript_name());
+                }
+            }
+        }
+        for words in ["Helvetica Neue", ".AppleSystemUIFont", "Lilex"] {
+            if words == "Lilex" {
+                fonts.add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf"))]).unwrap();
+            }
+            for weight in [400., 500., 600., 700.] {
+                let mut asked = font(words);
+                asked.weight = gpui::FontWeight(weight);
+                let id = fonts.font_id(&asked).unwrap();
+                let native = fonts.0.read().fonts[id.0].native_font();
+                let traits = native.symbolic_traits();
+                println!("PROBE words {words} {weight} {} traits {traits:#x} weight {}", native.postscript_name(), native.all_traits().normalized_weight());
+                for family in ["Geeza Pro", "Lucida Grande", "Thonburi", "PingFang SC"] {
+                    let mut said = String::new();
+                    for (name, symbolic) in [("as is", Some(traits as i64)), ("masked", Some((traits & 0x63) as i64)), ("none", None)] {
+                        for weight in [0.0, 0.23, 0.3, 0.4] {
+                            let mut pairs = vec![(unsafe { CFString::wrap_under_get_rule(kCTFontWeightTrait) }, CFNumber::from(weight).as_CFType())];
+                            if let Some(symbolic) = symbolic {
+                                pairs.push((unsafe { CFString::wrap_under_get_rule(kCTFontSymbolicTrait) }, CFNumber::from(symbolic).as_CFType()));
+                            }
+                            let traits = CFDictionary::from_CFType_pairs(&pairs);
+                            let attributes = CFDictionary::from_CFType_pairs(&[
+                                (unsafe { CFString::wrap_under_get_rule(kCTFontFamilyNameAttribute) }, CFString::new(family).as_CFType()),
+                                (unsafe { CFString::wrap_under_get_rule(kCTFontTraitsAttribute) }, traits.as_CFType()),
+                            ]);
+                            let found = core_text::font::new_from_descriptor(&new_from_attributes(&attributes), 13.);
+                            said += &format!(" {name}/{weight}={}({:.2})", found.postscript_name(), found.all_traits().normalized_weight());
+                        }
+                    }
+                    println!("PROBE family {family}{said}");
+                    if words != "Helvetica Neue" || weight != 400. { if family == "Geeza Pro" { continue; } else { break; } }
+                }
             }
         }
     }

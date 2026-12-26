@@ -2503,10 +2503,10 @@ mod tests {
     fn a_letter_its_words_lack_is_drawn_in_chromiums_family() -> Result<()> {
         let platform_text_system = Arc::new(DirectWriteTextSystem::new()?);
         let drawn = |text: &str, family: &'static str, stack: &[&str], weight: f32| {
-            let mut font = font(family);
+            let mut font = gpui::font(family);
             font.weight = FontWeight(weight);
             let stack = stack.iter().map(|name| (*name).to_owned()).collect();
-            font.fallbacks = Some(FontFallbacks::from_fonts(stack));
+            font.fallbacks = Some(gpui::FontFallbacks::from_fonts(stack));
             let font_id = platform_text_system.font_id(&font)?;
             let run = FontRun {
                 len: text.len(),
