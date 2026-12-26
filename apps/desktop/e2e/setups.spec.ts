@@ -94,9 +94,11 @@ test('changes a repository’s setup in Running: kept, read back, and a refused 
     await files.getByRole('button', { name: 'Add a file' }).click()
     await file.fill('../secrets.env')
     await file.press('Enter')
-    await file.press('Escape')
     await expect(page.getByRole('alert')).toBeVisible()
     await listed(files, ['.env', '.env.local'])
+    // The field is there still, for the name put right.
+    await expect(file).toBeFocused()
+    await file.press('Escape')
     await page.still()
     await setup.screenshot({ path: '../../test-results/setups-refused.png' })
   } finally {

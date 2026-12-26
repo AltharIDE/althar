@@ -331,6 +331,7 @@ impl RenderOnce for Line {
             );
             let form = el(&STYLES, "line")
                 .tag("form")
+                .known_by(sub(&id, "form"))
                 .attr("data-editing", "")
                 .on_div(
                     div()
@@ -533,6 +534,8 @@ impl RenderOnce for Adding {
         };
         let form = el(&STYLES, "line")
             .tag("form")
+            // Known by what it is of: by how many lines are over it, its field would be another as one goes.
+            .known_by(sub(&id, "form"))
             .attr("data-editing", "")
             .on_div(
                 div()
@@ -1103,5 +1106,43 @@ mod tests {
         keys("escape", cx);
         leave(cx);
         assert_eq!(changes.borrow().len(), 2);
+    }
+
+    /// The field stays for the next line when what was added is refused: the lines go back, and why is said.
+    #[test]
+    fn a_line_refused_leaves_the_field_open_for_another() {
+        let shown = Rc::new(RefCell::new((setup(), None::<&'static str>)));
+        let mut app = app();
+        let drawn = shown.clone();
+        let cx = open(&mut app, move |_, _| {
+            let (setup, error) = drawn.borrow().clone();
+            let added = drawn.clone();
+            let mut timeline =
+                SetupTimeline::new("setup", Some(setup)).on_change(move |lines, window, _| {
+                    let mut shown = added.borrow_mut();
+                    shown.0.copy.clone_from(&lines.copy);
+                    window.refresh();
+                });
+            if let Some(error) = error {
+                timeline = timeline.error(error);
+            }
+            timeline.into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        press(cx, Some(FILES), "Add a file");
+        typed(cx, "../secrets.env");
+        keys("enter", cx);
+        frame(cx);
+        assert_eq!(shown.borrow().0.copy.len(), 2);
+        shown.borrow_mut().1 = Some("Name each file from the root");
+        cx.update(|window, _| window.refresh());
+        frame(cx);
+        shown.borrow_mut().0.copy.pop();
+        cx.update(|window, _| window.refresh());
+        frame(cx);
+        frame(cx);
+        typed(cx, ".env.local");
+        keys("enter", cx);
+        assert_eq!(shown.borrow().0.copy, strings(&[".env", ".env.local"]));
     }
 }
