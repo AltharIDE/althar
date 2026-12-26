@@ -2328,6 +2328,18 @@ impl Build {
             let holds = crate::primitives::overlay::focus_within(&handle, window, cx);
             (handle, holds)
         };
+        // What a component in it will ask, which is drawn after it: `.head:hover .collapse`, where `.collapse` is an
+        // IconButton's own. Its own parts have asked already.
+        let mut holders = Vec::new();
+        for part in &self.parts {
+            let foreign = matches!(part.host, Host::Styled(_))
+                || part.kids.iter().any(|kid| matches!(kid, Kid::Any { .. }));
+            let mut at = foreign.then_some(part.node);
+            while let Some(node) = at.filter(|node| !holders.contains(node)) {
+                holders.push(node);
+                at = self.tree.node(node).parent;
+            }
+        }
         let tree =
             Rc::get_mut(&mut self.tree).expect("a part's tree changes only before it is drawn");
         for part in &mut self.parts {
@@ -2335,6 +2347,14 @@ impl Build {
                 continue;
             };
             let node = tree.node_mut(part.node);
+            if holders.contains(&part.node) {
+                let by_others = (node.classes.iter())
+                    .filter_map(|(sheet, class)| Some((super::sheet::by_id(*sheet)?, class)))
+                    .fold(0, |asked, (sheet, class)| {
+                        asked | sheet.asked_for_others(class)
+                    });
+                node.asked.set(node.asked.get() | by_others);
+            }
             let asked = node.asked.get() & !part.supplied;
             let mut states = node.states;
             if asked & pointer != 0 {
@@ -5914,6 +5934,38 @@ mod tests {
         assert_eq!(at(160., 10.), ["auto", "face"]);
         assert_eq!(at(210., 10.), ["card", "face"]);
         assert_eq!(at(10., 60.), ["card", "face"]);
+    }
+
+    /// What shows while its holder is hovered shows where a component draws it too, which is drawn once its holder is: the
+    /// chevron of a lane's head, an IconButton.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_component_shows_as_what_holds_it_is_hovered() {
+        static BOARD: Module = Module::new("board/Board/Board.module.css");
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let chevron = el(&BOARD, "collapse").id("collapse").text("chevron");
+            el(&BOARD, "head")
+                .id("head")
+                .style("width", "200px")
+                .element(chevron.into_any_element())
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        let mut shown = |x: f32| {
+            cx.simulate_mouse_move(inside(x, 10.), None, Modifiers::none());
+            after(Duration::from_secs(1), cx);
+            after(Duration::from_secs(1), cx);
+            let lines = cx.update(|window, _| crate::observe::painted_text(window));
+            (lines.iter())
+                .find(|line| line.text.as_ref() == "chevron")
+                .map_or(0., |line| line.opacity)
+        };
+        assert_eq!(shown(350.), 0.);
+        // Over the head's empty end, and over the chevron itself.
+        assert_eq!(shown(150.), 1.);
+        assert_eq!(shown(10.), 1.);
+        assert_eq!(shown(350.), 0.);
     }
 
     /// A component drawn as an element of the tree hears the pointer as that element's rules say: the asides' × and +, whose
