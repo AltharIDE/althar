@@ -90,15 +90,15 @@ test('changes a repository’s setup in Running: kept, read back, and a refused 
     await page.still()
     await setup.screenshot({ path: '../../test-results/setups-kept.png' })
 
-    // A file outside the repository is refused, said, and the lines go back to what was kept.
+    // A file outside the repository is refused, said, and the lines go back to what was kept, the field open for another.
     await files.getByRole('button', { name: 'Add a file' }).click()
     await file.fill('../secrets.env')
     await file.press('Enter')
     await expect(page.getByRole('alert')).toBeVisible()
     await listed(files, ['.env', '.env.local'])
-    // The field is there still, for the name put right.
     await expect(file).toBeFocused()
     await file.press('Escape')
+    await expect(file).toHaveCount(0)
     await page.still()
     await setup.screenshot({ path: '../../test-results/setups-refused.png' })
   } finally {
