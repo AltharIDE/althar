@@ -367,7 +367,7 @@ impl RenderOnce for Select {
                     kept.leaves = None;
                 });
                 super::overlay::drop_focus(&content_focus, window, cx);
-                super::overlay::gives_back(Some(&trigger_focus), window);
+                super::overlay::gives_back(&trigger_focus, window);
                 let was = window.focused(cx);
                 select_kept.update(cx, |kept, _| kept.giving_back = Some(was));
             }
@@ -472,10 +472,10 @@ impl RenderOnce for Select {
         if (shown || !pop.shown)
             && let Some(was) = select_kept.update(cx, |kept, _| kept.giving_back.take())
         {
-            super::overlay::gives_back(None, window);
+            let last = super::overlay::has_gone(&trigger_focus, window);
             let now = window.focused(cx);
             let since = now.is_some() && now != was;
-            if !shown && !since && self.return_focus.as_ref().is_none_or(|back| back(cx)) {
+            if !shown && last && !since && self.return_focus.as_ref().is_none_or(|back| back(cx)) {
                 let trigger = trigger_focus.clone();
                 after_frame(window, cx, move |window, cx| {
                     give_focus_back(&trigger, window, cx);
@@ -1360,6 +1360,52 @@ mod tests {
             let shows = cx.update(|window, _| crate::control::focus_shows(window));
             assert_eq!(shows, typed);
         }
+    }
+
+    /// Chosen from while the one before is still leaving, a select has the focus back in its own field: the last to shut
+    /// gives it.
+    #[test]
+    fn two_chosen_from_at_once_leave_the_focus_in_the_last() {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            let select = |id: &'static str, label: &'static str| {
+                Select::new(id, options(5), Some("1".into())).label(label)
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(200.))
+                .child(select("first", "First"))
+                .child(select("last", "Last"))
+                .into_any_element()
+        });
+        let a_frame = Duration::from_millis(16);
+        for label in ["First", "Last"] {
+            let field = named(accesskit::Role::ComboBox, label, cx).bounds;
+            click(field.center(), cx);
+            for _ in 0..4 {
+                after(a_frame, cx);
+            }
+            // Its own: the first's list is still there, leaving.
+            let its = |node: &crate::observe::Node| {
+                node.node.role() == accesskit::Role::ListBoxOption
+                    && node.bounds.top() > field.top()
+            };
+            let option = nodes(cx).into_iter().rfind(its).expect("an option");
+            click(option.bounds.center(), cx);
+        }
+        for _ in 0..20 {
+            after(a_frame, cx);
+        }
+        // Enter opens the one with the focus.
+        keys("enter", cx);
+        after(a_frame, cx);
+        let first = named(accesskit::Role::ComboBox, "First", cx).node;
+        let last = named(accesskit::Role::ComboBox, "Last", cx).node;
+        assert_eq!(
+            (first.is_expanded(), last.is_expanded()),
+            (Some(false), Some(true))
+        );
     }
 
     /// A press of another button on its field shuts the open list, and the next press opens it: only the press that shuts
