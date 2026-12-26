@@ -2514,9 +2514,11 @@ mod tests {
             };
             let line = platform_text_system.layout_line(text, px(13.), &[run]);
             let state = platform_text_system.state.read();
-            let families: Vec<_> = (line.runs.iter())
+            let mut families: Vec<_> = (line.runs.iter())
                 .map(|run| state.fonts[run.font_id.0].font_family_h.to_string_lossy())
                 .collect();
+            // One family shapes hiragana and katakana apart.
+            families.dedup();
             anyhow::Ok((families, line.width.as_f32()))
         };
         let there = platform_text_system.all_font_names();

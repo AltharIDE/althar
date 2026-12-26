@@ -253,7 +253,19 @@ impl PlatformTextSystem for AppleTextSystem {
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
-        self.0.write().layout_line(text, font_size, font_runs)
+        self.layout_line_at(text, font_size, font_runs, 1.0)
+    }
+
+    fn layout_line_at(
+        &self,
+        text: &str,
+        font_size: Pixels,
+        font_runs: &[FontRun],
+        scale_factor: f32,
+    ) -> LineLayout {
+        self.0
+            .write()
+            .layout_line(text, font_size, font_runs, scale_factor)
     }
 
     fn recommended_rendering_mode(
@@ -757,7 +769,13 @@ impl AppleTextSystemState {
         font
     }
 
-    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+    fn layout_line(
+        &mut self,
+        text: &str,
+        font_size: Pixels,
+        font_runs: &[FontRun],
+        scale_factor: f32,
+    ) -> LineLayout {
         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
         let mut string = CFMutableAttributedString::new();
         let mut max_ascent = 0.0f32;
@@ -902,6 +920,11 @@ impl AppleTextSystemState {
                     .downcast::<CTFont>()
                     .unwrap()
             };
+            // An emoji's room is whole pixels of the display, as Chromium has it, not CoreText's, which are those of a
+            // display that isn't dense.
+            let emoji_width = (font.symbolic_traits() & kCTFontColorGlyphsTrait != 0
+                && font.family_name().contains("Apple Color Emoji"))
+            .then(|| emoji_width(f32::from(font_size) * scale_factor) / scale_factor);
             let font_id = self.id_for_native_font(font);
 
             let glyphs = match runs.last_mut() {
@@ -976,6 +999,10 @@ impl AppleTextSystemState {
                     index: ix_converter.utf8_ix,
                     is_emoji: self.is_emoji(font_id),
                 });
+                let room = (end - position.x) as f32;
+                if let Some(width) = emoji_width.filter(|_| room > 0.0) {
+                    unseen += room - width;
+                }
                 if is_mark {
                     unseen += (end - position.x) as f32;
                 }
@@ -1002,6 +1029,17 @@ fn core_text_weight(weight: f32) -> f64 {
         return 0.0;
     }
     WEIGHTS[((weight as usize - 50) / 100).min(8)]
+}
+
+/// How wide an emoji set at `size` of the display's pixels is, in them: Apple Color Emoji is drawn larger than it is asked
+/// for where it is small.
+fn emoji_width(size: f32) -> f32 {
+    let width = match size {
+        ..=16.0 => size * 1.25,
+        ..=24.0 => 20.0 + (size - 16.0) / 2.0,
+        _ => size,
+    };
+    width.round()
 }
 
 /// The room a font's own `trak` table gives each letter at `size`, as HarfBuzz reads it for a browser; CoreText gives it
@@ -1233,6 +1271,36 @@ mod tests {
     };
     use std::sync::Arc;
 
+    /// As Electron measured it at 1x and 2x, in the window's pixels.
+    #[test]
+    fn layout_line_gives_an_emoji_the_displays_whole_pixels() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font("Helvetica Neue")).unwrap();
+        let text = "🏦🧳";
+        let len = text.len();
+        for (size, one, two) in [
+            (9., 11., 10.5),
+            (10., 13., 11.),
+            (11., 14., 11.5),
+            (12., 15., 12.),
+            (13., 16., 13.),
+            (13.5, 17., 13.5),
+            (14., 18., 14.),
+            (16., 20., 16.),
+            (18., 21., 18.),
+            (22., 23., 22.),
+            (24., 24., 24.),
+            (40., 40., 40.),
+        ] {
+            for (scale, width) in [(1., one), (2., two)] {
+                let line = fonts.layout_line_at(text, px(size), &[FontRun { len, font_id }], scale);
+                assert_eq!(f32::from(line.width), width * 2., "{size} at {scale}");
+                let second = line.runs[0].glyphs[1].position.x;
+                assert_eq!(f32::from(second), width, "{size} at {scale}");
+            }
+        }
+    }
+
     #[test]
     fn zz_layout_line_probe() {
         for name in ["PingFangSC-Regular", "PingFangSC-Medium", "PingFangSC-Semibold", "HiraginoSans-W3", "AppleSDGothicNeo-Regular", "GeezaPro", "GeezaPro-Bold", "Thonburi", "LucidaGrande", "KohinoorDevanagari-Regular", "AppleSymbols", ".SFNS-Regular", "Menlo-Regular", "CourierNewPSMT", "Helvetica", "AppleColorEmoji"] {
@@ -1240,6 +1308,9 @@ mod tests {
             let said: Vec<String> = [9., 10., 11., 12., 12.5, 13., 13.5, 14., 15., 16., 18., 20., 24., 26., 28., 32., 36., 40.]
                 .map(|size: f32| format!("{size}:{:.4}", super::tracking(&font, size) / size)).to_vec();
             println!("PROBE trak {name} {} {}", font.postscript_name(), said.join(" "));
+            if let Some(table) = font.get_font_table(u32::from_be_bytes(*b"trak")) {
+                println!("PROBE table {name} {} units {} {:02x?}", table.len(), font.units_per_em(), &table.bytes()[..table.bytes().len().min(600)]);
+            }
         }
     }
 
@@ -1284,14 +1355,21 @@ mod tests {
             faces.collect::<Vec<_>>()
         };
         assert_eq!(drawn("العاسوق", 400.), ["GeezaPro"]);
-        for weight in [500., 700.] {
-            assert_eq!(drawn("العاسوق", weight), ["GeezaPro-Bold"], "{weight}");
-        }
+        assert_eq!(drawn("العاسوق", 700.), ["GeezaPro-Bold"]);
+        // A face made at a weight of its own is asked at it, as the app's are.
+        let mut words = font("Helvetica Neue");
+        words.weight = gpui::FontWeight(400.);
+        let font_id = fonts.font_id(&words).unwrap();
+        let mut state = fonts.0.write();
+        state.asked_weights.insert(font_id, 500.);
+        state.weighed_fallbacks.clear();
+        drop(state);
+        assert_eq!(drawn("العاسوق", 400.), ["GeezaPro-Bold"]);
+        assert_eq!(drawn("支付接口", 400.), ["PingFangSC-Medium"]);
         // A stretch between others is found where it is.
-        let faces = drawn("a العاسوق b", 500.);
+        let faces = drawn("a العاسوق b", 400.);
         assert_eq!(faces.first(), faces.last());
         assert!(faces.contains(&"GeezaPro-Bold".to_owned()), "{faces:?}");
-        assert_eq!(drawn("支付接口", 500.), ["PingFangSC-Medium"]);
     }
 
     #[test]
