@@ -1121,6 +1121,16 @@ pub struct A11yCallbacks {
     pub deactivation: Box<dyn Fn() + Send + 'static>,
 }
 
+/// Who reads a window's accessibility tree, as far as the system says.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct A11yReader {
+    /// Whether it reads the whole page, what is scrolled out of sight with it, as a screen reader does. A program that
+    /// only asks what has the focus or what is at a point, as a launcher, dictation or a window manager does, doesn't.
+    pub whole: bool,
+    /// How long ago anything last asked for something of the tree.
+    pub quiet: Duration,
+}
+
 /// The source of a platform frame request's timestamp.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
 pub enum FrameRequestSource {
@@ -1589,6 +1599,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 
     /// Inform the adapter of updated window bounds.
     fn a11y_update_window_bounds(&self) {}
+
+    /// Who reads the tree. None where the system says itself as nothing does any more, and what reads it reads the whole.
+    fn a11y_reader(&self) -> Option<A11yReader> {
+        None
+    }
+
+    /// Lets go of the tree given: the next to ask activates it anew.
+    fn a11y_let_go(&self) {}
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn as_test(&mut self) -> Option<&mut TestWindow> {

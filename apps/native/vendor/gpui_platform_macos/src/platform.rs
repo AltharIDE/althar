@@ -35,8 +35,8 @@ use objc2_app_kit::{
     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
     NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
     NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSSavePanel, NSScroller, NSScrollerStyle, NSWindow, NSWorkspace, NSWorkspaceDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSSavePanel, NSScroller, NSScrollerStyle, NSWindow, NSWorkspace,
+    NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
     NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSObject, NSProcessInfo, NSString,
@@ -61,6 +61,51 @@ use strum::IntoEnumIterator as _;
 
 const MAC_PLATFORM_IVAR: &CStr = c"platform";
 static mut APP_CLASS: *const AnyClass = ptr::null();
+/// What assistive technology sets on an app it reads the whole of: VoiceOver the first, and others the second, as Chromium
+/// and Electron hear them.
+const READ_WHOLE: [&str; 2] = ["AXEnhancedUserInterface", "AXManualAccessibility"];
+/// Whether each is set.
+static SET: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+/// Whether something reads the whole of the app's windows: VoiceOver, Switch Control, or what said so to the app. Dictation,
+/// launchers and window managers ask too, but only for what has the focus or what is at a point.
+pub(crate) fn is_read_whole() -> bool {
+    if SET.iter().any(|set| set.load(Ordering::Relaxed)) {
+        return true;
+    }
+    // SAFETY: The shared workspace answers both, since macOS 10.13.
+    unsafe {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let voice_over: bool = msg_send![&*workspace, isVoiceOverEnabled];
+        let switch_control: bool = msg_send![&*workspace, isSwitchControlEnabled];
+        voice_over || switch_control
+    }
+}
+
+extern "C-unwind" fn accessibility_set_value(
+    this: &AnyObject,
+    _: Sel,
+    value: *mut AnyObject,
+    attribute: *mut AnyObject,
+) {
+    // SAFETY: AppKit gives an attribute's name and its value, or no value, both alive for the call; the class is an
+    // `NSApplication`, which takes the message too.
+    unsafe {
+        let name = (attribute.as_ref()).and_then(|name| name.downcast_ref::<NSString>());
+        let which = name.and_then(|name| {
+            let name = name.to_string();
+            READ_WHOLE.iter().position(|each| *each == name)
+        });
+        if let Some(which) = which {
+            let on = (value.as_ref())
+                .and_then(|value| value.downcast_ref::<objc2_foundation::NSNumber>())
+                .is_some_and(|value| value.as_bool());
+            SET[which].store(on, Ordering::Relaxed);
+        }
+        let _: () = msg_send![super(this, class!(NSApplication)), accessibilitySetValue: value, forAttribute: attribute];
+    }
+}
+
 static mut APP_DELEGATE_CLASS: *const AnyClass = ptr::null();
 
 #[ctor(unsafe)]
@@ -70,6 +115,11 @@ unsafe fn build_classes() {
             let mut decl = ClassBuilder::new(c"GPUIApplication", class!(NSApplication))
                 .expect("failed to register GPUIApplication");
             decl.add_ivar::<*mut c_void>(MAC_PLATFORM_IVAR);
+            decl.add_method(
+                sel!(accessibilitySetValue:forAttribute:),
+                accessibility_set_value
+                    as extern "C-unwind" fn(_, Sel, *mut AnyObject, *mut AnyObject),
+            );
             decl.register()
         }
     };

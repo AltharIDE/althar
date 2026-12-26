@@ -11,7 +11,11 @@ use objc2::rc::{Id, WeakId};
 use objc2_app_kit::*;
 use objc2_foundation::MainThreadMarker;
 use std::fmt::Debug;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
 
 pub(crate) trait ActionHandlerNoMut {
     fn do_action(&self, request: ActionRequest);
@@ -37,6 +41,8 @@ pub(crate) struct Context {
     pub(crate) action_handler: Rc<dyn ActionHandlerNoMut>,
     platform_nodes: RefCell<HashMap<NodeId, Id<PlatformNode>>>,
     pub(crate) mtm: MainThreadMarker,
+    /// When anything last asked for something of the tree.
+    pub(crate) asked: Cell<Instant>,
 }
 
 impl Debug for Context {
@@ -64,6 +70,7 @@ impl Context {
             action_handler,
             platform_nodes: RefCell::new(HashMap::new()),
             mtm,
+            asked: Cell::new(Instant::now()),
         })
     }
 

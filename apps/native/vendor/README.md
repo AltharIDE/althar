@@ -979,6 +979,16 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     title back under the menu bar each time it is put in front, and a pop-up has one that isn't seen, so the island round a
     notch dropped under the bar once it had hidden and shown again. `constrainFrameRect:toScreen:` answers a pop-up's own place.
     One with no shadow, as the island, has no title at all, whose light line showed along its top.
+231. **A page is read whole only by what reads the whole** (`gpui`, `accesskit_macos`, `gpui_platform_macos`,
+    `gpui_platform_windows`). A Mac's accessibility tree is activated by the first of any program to ask what has the focus
+    (dictation, a launcher, a window manager), Windows' by an input method, and from then on every list drew all its rows
+    and nothing travelled as it scrolled (patch 181), for good. `PlatformWindow::a11y_reader` says who reads it: the page is
+    drawn whole (`Window::is_read_whole`) only for VoiceOver, Switch Control, or what sets `AXEnhancedUserInterface` or
+    `AXManualAccessibility` on the app, as Chromium and Electron hear them; on Windows for Narrator, or what says to the
+    system that it is a screen reader. It is asked after once a second while a tree is given, so one started later is
+    noticed. Any other program is given the tree of what is drawn, under which what scrolls travels, its places told as it
+    rests; and one no one asks for in half a minute is let go of, until the next to ask. Linux, where AT-SPI says itself
+    when something listens, reads the whole as before.
 
 ### What the patches don't do yet
 

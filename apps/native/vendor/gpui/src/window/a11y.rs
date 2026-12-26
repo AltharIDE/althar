@@ -147,6 +147,12 @@ pub(crate) struct A11y {
     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
     /// determine whether we should actually send the finished [`TreeUpdate`].
     active_this_frame: bool,
+    /// Whether what reads the tree reads the whole page ([`crate::A11yReader::whole`]).
+    whole: bool,
+    /// Whether a test reads it, which is told of the whole for good.
+    tested: bool,
+    /// Whether who reads it is asked after ([`crate::Window::follow_a11y_reader`]).
+    pub(crate) followed: bool,
     /// Whether the last frame was read, and its tree sent: what [`Self::replay`] takes from.
     was_sent: bool,
     pub(crate) nodes: A11yNodeBuilder,
@@ -177,6 +183,9 @@ pub(crate) struct A11y {
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
 }
 
+/// How long nothing asks for the tree of a page not read whole before it is let go of, as Chromium lets go of its own.
+const FORGOTTEN: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl A11y {
     pub(crate) fn new(
         active_flag: Arc<AtomicBool>,
@@ -187,6 +196,9 @@ impl A11y {
             force_disabled,
             active_flag,
             active_this_frame: false,
+            whole: true,
+            tested: false,
+            followed: false,
             was_sent: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
@@ -253,12 +265,19 @@ impl A11y {
 
     /// Has the nodes logged in `range` of the last frame in this one's tree, where they are now: the platform has them, so
     /// they aren't sent again.
-    /// `focused` is where the focus is now.
-    pub(crate) fn replay(&mut self, range: std::ops::Range<usize>, focused: Option<FocusId>) {
+    /// `focused` is where the focus is now, and `by` how far what they are of went from where it was drawn: the platform
+    /// is told as it is drawn there, once it rests.
+    pub(crate) fn replay(
+        &mut self,
+        range: std::ops::Range<usize>,
+        focused: Option<FocusId>,
+        by: Point<Pixels>,
+    ) {
         for at in range {
             let logged = self.nodes.last_log[at];
             match logged {
                 Logged::Push(id, bounds) => {
+                    let bounds = bounds + by;
                     self.node_bounds.insert(id, bounds);
                     self.nodes.replay_push(id, bounds);
                 }
@@ -318,6 +337,47 @@ impl A11y {
 
     pub(crate) fn is_active(&self) -> bool {
         self.active_this_frame
+    }
+
+    /// Whether it is read, and the whole page with it.
+    pub(crate) fn reads_whole(&self) -> bool {
+        self.active_this_frame && (self.whole || self.tested)
+    }
+
+    /// Whether assistive technology asked for the tree, whatever this frame says.
+    pub(crate) fn is_wanted(&self) -> bool {
+        self.active_flag.load(Ordering::SeqCst)
+    }
+
+    /// Who reads it, as the system says now: whether that moves what is drawn.
+    pub(crate) fn read_by(&mut self, reader: Option<crate::A11yReader>) -> bool {
+        let whole = reader.is_none_or(|reader| reader.whole);
+        std::mem::replace(&mut self.whole, whole) != whole && !self.tested
+    }
+
+    /// Whether nothing has asked for the tree in a while, and it isn't read whole.
+    pub(crate) fn is_forgotten(&self, reader: Option<crate::A11yReader>) -> bool {
+        !self.tested && reader.is_some_and(|reader| !reader.whole && reader.quiet >= FORGOTTEN)
+    }
+
+    /// Nothing reads it any more: what it held goes, and the next frame makes none.
+    pub(crate) fn let_go(&mut self) {
+        self.active_flag.store(false, Ordering::SeqCst);
+        self.active_this_frame = false;
+        self.was_sent = false;
+        self.nodes = A11yNodeBuilder::new();
+        self.focus_ids = FxHashMap::default();
+        self.focus_roles = FxHashMap::default();
+        self.node_bounds = FxHashMap::default();
+        self.action_listeners = FxHashMap::default();
+        self.last_action_listeners = FxHashMap::default();
+        self.actions = Vec::new();
+        self.last_actions = Vec::new();
+        self.debug = debug::A11yDebug::default();
+        #[cfg(test)]
+        {
+            self.platform = FxHashMap::default();
+        }
     }
 
     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
@@ -439,6 +499,7 @@ impl A11y {
     /// As where assistive technology asks for the tree.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn activate(&mut self) {
+        self.tested = true;
         self.active_flag.store(true, Ordering::SeqCst);
     }
 
@@ -1100,9 +1161,7 @@ impl A11yNodeBuilder {
         }
         // Left behind what the dialog covers, or gone with what had it in the dialog, focus is on the dialog.
         let focus = match self.modals.last() {
-            Some(modal)
-                if focus == ROOT_NODE_ID || !nodes.iter().any(|(id, _)| *id == focus) =>
-            {
+            Some(modal) if focus == ROOT_NODE_ID || !nodes.iter().any(|(id, _)| *id == focus) => {
                 *modal
             }
             _ => focus,

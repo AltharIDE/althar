@@ -19,7 +19,7 @@ use objc2::rc::{Id, WeakId};
 use objc2_app_kit::NSView;
 use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSPoint};
 use std::fmt::{Debug, Formatter};
-use std::{ffi::c_void, ptr::null_mut, rc::Rc};
+use std::{ffi::c_void, ptr::null_mut, rc::Rc, time::Instant};
 
 const PLACEHOLDER_ROOT_ID: LocalNodeId = LocalNodeId(0);
 
@@ -171,6 +171,41 @@ impl Adapter {
         }
     }
 
+    /// When anything last asked for something of the tree; none before anything has.
+    pub fn last_asked(&self) -> Option<Instant> {
+        match &self.state {
+            State::Inactive { .. } => None,
+            State::Placeholder {
+                placeholder_context,
+                ..
+            } => Some(placeholder_context.asked.get()),
+            State::Active(context) => Some(context.asked.get()),
+        }
+    }
+
+    /// Lets go of the tree, as before anything asked for it: the next to ask activates it anew.
+    pub fn deactivate(&mut self) {
+        let (context, is_view_focused, action_handler) = match &self.state {
+            State::Inactive { .. } => return,
+            State::Placeholder {
+                placeholder_context,
+                is_view_focused,
+                action_handler,
+            } => (placeholder_context, *is_view_focused, action_handler),
+            State::Active(context) => (
+                context,
+                context.tree.borrow().state().is_host_focused(),
+                &context.action_handler,
+            ),
+        };
+        self.state = State::Inactive {
+            view: context.view.clone(),
+            is_view_focused,
+            action_handler: Rc::clone(action_handler),
+            mtm: context.mtm,
+        };
+    }
+
     fn get_or_init_context<H: ActivationHandler + ?Sized>(
         &mut self,
         activation_handler: &mut H,
@@ -225,6 +260,7 @@ impl Adapter {
         activation_handler: &mut H,
     ) -> *mut NSArray<NSObject> {
         let context = self.get_or_init_context(activation_handler);
+        context.asked.set(Instant::now());
         let tree = context.tree.borrow();
         let state = tree.state();
         let node = state.root();
@@ -250,6 +286,7 @@ impl Adapter {
         activation_handler: &mut H,
     ) -> *mut NSObject {
         let context = self.get_or_init_context(activation_handler);
+        context.asked.set(Instant::now());
         let tree = context.tree.borrow();
         let state = tree.state();
         if let Some(node) = state.focus() {
@@ -285,6 +322,7 @@ impl Adapter {
         };
 
         let context = self.get_or_init_context(activation_handler);
+        context.asked.set(Instant::now());
         let tree = context.tree.borrow();
         let state = tree.state();
         let root = state.root();

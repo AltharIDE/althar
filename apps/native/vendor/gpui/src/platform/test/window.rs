@@ -20,6 +20,9 @@ use std::{
 
 pub(crate) struct TestWindowState {
     a11y_callbacks: Option<crate::A11yCallbacks>,
+    /// Who reads the tree, as a test has the system say, and how often it was let go of.
+    pub(crate) a11y_reader: Option<crate::A11yReader>,
+    pub(crate) a11y_let_go: usize,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
@@ -122,6 +125,8 @@ impl TestWindow {
         };
         Self(Rc::new(Mutex::new(TestWindowState {
             a11y_callbacks: None,
+            a11y_reader: None,
+            a11y_let_go: 0,
             bounds: params.bounds,
             display,
             platform,
@@ -441,6 +446,14 @@ impl PlatformWindow for TestWindow {
 
     fn set_visible(&self, visible: bool) {
         self.0.lock().panel.visible = visible;
+    }
+
+    fn a11y_reader(&self) -> Option<crate::A11yReader> {
+        self.0.lock().a11y_reader
+    }
+
+    fn a11y_let_go(&self) {
+        self.0.lock().a11y_let_go += 1;
     }
 
     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {

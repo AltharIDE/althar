@@ -7,12 +7,13 @@ use std::{
     rc::{Rc, Weak},
     str::FromStr,
     sync::{Arc, Once, atomic::AtomicBool},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result};
 use futures::channel::oneshot::{self, Receiver};
 use gpui_util::ResultExt;
+use parking_lot::Mutex;
 use raw_window_handle as rwh;
 use smallvec::SmallVec;
 use windows::{
@@ -21,9 +22,17 @@ use windows::{
         Graphics::Dwm::*,
         Graphics::Gdi::*,
         System::{
-            Com::*, Diagnostics::Debug::MessageBeep, LibraryLoader::*, Ole::*, SystemServices::*,
+            Com::*,
+            Diagnostics::Debug::MessageBeep,
+            LibraryLoader::*,
+            Ole::*,
+            SystemServices::*,
+            Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
         },
-        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{
+            Accessibility::UiaClientsAreListening, Controls::*, HiDpi::*,
+            Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*,
+        },
     },
     core::*,
 };
@@ -1179,14 +1188,8 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
-        let action_handler = A11yActionHandler(callbacks.action);
-        let is_focused = unsafe { GetForegroundWindow() } == self.inner.hwnd;
-
-        let adapter = accesskit_windows::Adapter::new(
-            accesskit_windows::HWND(self.inner.hwnd.0),
-            is_focused,
-            action_handler,
-        );
+        let action: A11yAction = Arc::new(Mutex::new(callbacks.action));
+        let adapter = self.a11y_adapter(&action);
 
         let activation_handler = A11yActivationHandler {
             callback: callbacks.activation,
@@ -1195,7 +1198,38 @@ impl PlatformWindow for WindowsWindow {
         *self.state.a11y.borrow_mut() = Some(A11yState {
             adapter,
             activation_handler,
+            action,
+            asked: None,
         });
+    }
+
+    fn a11y_reader(&self) -> Option<gpui::A11yReader> {
+        let asked = self.state.a11y.borrow().as_ref()?.asked;
+        // What asked for the window's tree holds its parts, and asks them without a word to the window: while anything
+        // listens to them, it is taken to be asking.
+        // SAFETY: It only asks UI Automation whether anything does.
+        let listening = unsafe { UiaClientsAreListening() }.as_bool();
+        Some(gpui::A11yReader {
+            whole: is_read_whole(),
+            quiet: match asked {
+                Some(asked) if !listening => asked.elapsed(),
+                _ => Duration::ZERO,
+            },
+        })
+    }
+
+    fn a11y_let_go(&self) {
+        let Some(action) = (self.state.a11y.borrow().as_ref()).map(|a11y| a11y.action.clone())
+        else {
+            return;
+        };
+        let adapter = self.a11y_adapter(&action);
+        // Dropped once nothing is borrowed: what holds its parts may be told as they go.
+        let was = (self.state.a11y.borrow_mut().as_mut()).map(|a11y| {
+            a11y.asked = None;
+            std::mem::replace(&mut a11y.adapter, adapter)
+        });
+        drop(was);
     }
 
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
@@ -1222,6 +1256,48 @@ impl PlatformWindow for WindowsWindow {
 pub(crate) struct A11yState {
     pub(crate) adapter: accesskit_windows::Adapter,
     pub(crate) activation_handler: A11yActivationHandler,
+    /// What hears its actions, for the adapter made after one let go of.
+    action: A11yAction,
+    /// When the window's tree was last asked for.
+    pub(crate) asked: Option<Instant>,
+}
+
+type A11yAction = Arc<Mutex<Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>>>;
+
+/// Whether a screen reader runs, which reads the whole of a window: NVDA and JAWS say so to the system, and Narrator by a
+/// mutex of its own. What else asks for a window's tree, as an input method does, only asks what has the focus.
+fn is_read_whole() -> bool {
+    let mut on = BOOL::default();
+    // SAFETY: `on` is the `BOOL` this call writes, and the mutex is closed as it is opened.
+    unsafe {
+        let said = SystemParametersInfoW(
+            SPI_GETSCREENREADER,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        if said.is_ok() && on.as_bool() {
+            return true;
+        }
+        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("NarratorRunning")) {
+            Ok(narrator) => {
+                let _ = CloseHandle(narrator);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+impl WindowsWindow {
+    /// An adapter for the window, before anything has asked for its tree.
+    fn a11y_adapter(&self, action: &A11yAction) -> accesskit_windows::Adapter {
+        accesskit_windows::Adapter::new(
+            accesskit_windows::HWND(self.inner.hwnd.0),
+            unsafe { GetForegroundWindow() } == self.inner.hwnd,
+            A11yActionHandler(action.clone()),
+        )
+    }
 }
 
 pub(crate) struct A11yActivationHandler {
@@ -1234,11 +1310,11 @@ impl accesskit::ActivationHandler for A11yActivationHandler {
     }
 }
 
-struct A11yActionHandler(Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>);
+struct A11yActionHandler(A11yAction);
 
 impl accesskit::ActionHandler for A11yActionHandler {
     fn do_action(&mut self, request: accesskit::ActionRequest) {
-        (self.0)(request);
+        (self.0.lock())(request);
     }
 }
 

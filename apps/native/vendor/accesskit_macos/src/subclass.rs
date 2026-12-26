@@ -20,7 +20,7 @@ use objc2::{
 };
 use objc2_app_kit::{NSView, NSWindow};
 use objc2_foundation::{NSArray, NSObject, NSPoint};
-use std::{cell::RefCell, ffi::c_void, sync::Mutex};
+use std::{cell::RefCell, ffi::c_void, sync::Mutex, time::Instant};
 
 use crate::{Adapter, event::QueuedEvents};
 
@@ -253,6 +253,21 @@ impl SubclassingAdapter {
     pub fn update_view_focus_state(&mut self, is_focused: bool) -> Option<QueuedEvents> {
         let mut state = self.associated.ivars().state.borrow_mut();
         state.adapter.update_view_focus_state(is_focused)
+    }
+
+    /// When anything last asked for something of the tree; none before anything has.
+    pub fn last_asked(&self) -> Option<Instant> {
+        self.associated.ivars().state.borrow().adapter.last_asked()
+    }
+
+    /// Lets go of the tree, as before anything asked for it: the next to ask activates it anew.
+    pub fn deactivate(&mut self) {
+        self.associated
+            .ivars()
+            .state
+            .borrow_mut()
+            .adapter
+            .deactivate();
     }
 }
 

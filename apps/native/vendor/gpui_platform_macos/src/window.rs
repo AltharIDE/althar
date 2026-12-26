@@ -2729,6 +2729,21 @@ impl PlatformWindow for MacWindow {
         }
     }
 
+    fn a11y_reader(&self) -> Option<gpui::A11yReader> {
+        let asked =
+            (self.0.lock().accesskit_adapter.as_ref()).and_then(|adapter| adapter.last_asked());
+        Some(gpui::A11yReader {
+            whole: crate::platform::is_read_whole(),
+            quiet: asked.map_or(Duration::ZERO, |asked| asked.elapsed()),
+        })
+    }
+
+    fn a11y_let_go(&self) {
+        if let Some(adapter) = self.0.lock().accesskit_adapter.as_mut() {
+            adapter.deactivate();
+        }
+    }
+
     fn a11y_update_window_bounds(&self) {
         // macOS handles window bounds tracking automatically via NSAccessibility.
     }
