@@ -198,6 +198,13 @@ export const PanelMoved: Story = {
   },
 }
 
+/** Found by its file's name alone, where the message gave no folder: it says so. */
+export const PanelByName: Story = {
+  args: Peek.args,
+  decorators: [beside],
+  render: () => <Stateful found={{ ...limitsFound, name: 'limits.ts', byName: true }} where={TASK} />,
+}
+
 /** A long file, opened at lines named far down it: they show a third of the way down, as an editor puts a line it goes to. */
 export const PanelLong: Story = {
   args: Peek.args,

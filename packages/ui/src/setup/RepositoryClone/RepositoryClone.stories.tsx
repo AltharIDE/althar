@@ -133,4 +133,9 @@ export const NoHostConnected: Story = {
 export const Reading: Story = { args: { repositories: null } }
 
 /** The same at night, one chosen. */
+/** One is a project of yours on another computer: said where, in place of when it was pushed. */
+export const OnAnotherComputer: Story = {
+  args: { repositories: CLONE_REPOSITORIES.map((one) => (one.id === 'gh:kestrel/mobile' ? { ...one, from: 'On runner-1' } : one)) },
+}
+
 export const Dark: Story = { args: { chosen: 'gh:kestrel/web' }, globals: { theme: 'dark' } }

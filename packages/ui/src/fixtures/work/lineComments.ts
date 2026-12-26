@@ -32,6 +32,24 @@ export const ON_OUTERMOST: ViewedComment = {
   line: 20,
 }
 
+/** On the whole of the refunds route: more lines than a message quotes. */
+export const ON_THE_ROUTE: ViewedComment = {
+  ...ON_BUCKET,
+  id: 'comment-route',
+  start: 18,
+  end: 24,
+  code: [
+    { kind: 'context', text: 'const refunds = new Router()' },
+    { kind: 'context', text: '' },
+    { kind: 'added', text: 'const limit = rateLimit({' },
+    { kind: 'added', text: "  bucket: 'partner'," },
+    { kind: 'added', text: "  retryAfter: 'seconds'," },
+    { kind: 'added', text: '})' },
+    { kind: 'context', text: '' },
+  ],
+  note: 'Make the limit once, in the charges module, and share it here.',
+}
+
 export const GATHERED: readonly ViewedComment[] = [ON_BUCKET, ON_OUTERMOST]
 
 export const SENT: readonly ViewedComment[] = GATHERED.map(({ n: _n, ...one }) => ({ ...one, state: 'sent', sentAt: '2m' }))

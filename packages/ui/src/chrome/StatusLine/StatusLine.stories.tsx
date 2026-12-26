@@ -98,10 +98,13 @@ export const EndedGoesAtOnce: Story = {
   },
 }
 
+/* The window's foot, which a raised drawer stands on. */
+const FOOT = { position: 'relative', flex: 'none' } as const
+
 /** The drawer, raised on the failed run: its output, with its ways out. */
 export const DrawerOnARun: Story = {
   render: (args) => (
-    <>
+    <div style={FOOT}>
       <StatusDrawer
         label="Runs and terminals drawer"
         height={360}
@@ -119,7 +122,7 @@ export const DrawerOnARun: Story = {
         <RunConsole command="bunx expo run:ios" output={{ text: IOS_OUTPUT }} running={false} exit={1} fill />
       </StatusDrawer>
       <StatusLine {...args} chosen="ios" />
-    </>
+    </div>
   ),
 }
 
@@ -153,9 +156,37 @@ function EchoTerminal() {
 
 export const DrawerOnATerminal: Story = {
   render: (args) => (
-    <>
+    <div style={FOOT}>
       <EchoTerminal />
       <StatusLine {...args} chosen="t1" />
-    </>
+    </div>
   ),
+}
+
+/** Finding in the terminal, by its key: what it found, and the ways it matches, one on. */
+export const FindingInATerminal: Story = {
+  ...DrawerOnATerminal,
+  play: async ({ canvasElement }) => {
+    const terminal = within(canvasElement).getByRole('textbox', { name: 'Terminal input' })
+    await userEvent.click(terminal)
+    await userEvent.keyboard('{Meta>}f{/Meta}')
+    const find = within(await within(canvasElement).findByRole('search', { name: 'Find in the terminal' }))
+    await userEvent.click(find.getByRole('button', { name: 'Match whole word' }))
+    await expect(find.getByRole('button', { name: 'Match whole word' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.type(find.getByRole('textbox'), 'install')
+    await expect(await find.findByText(/^\d of \d$/)).toBeInTheDocument()
+  },
+}
+export const FindingInATerminalDark: Story = { ...FindingInATerminal, globals: { theme: 'dark' } }
+
+/** Nothing in the terminal is what is looked for. */
+export const FoundNothingInATerminal: Story = {
+  ...DrawerOnATerminal,
+  play: async ({ canvasElement }) => {
+    const terminal = within(canvasElement).getByRole('textbox', { name: 'Terminal input' })
+    await userEvent.click(terminal)
+    await userEvent.keyboard('{Meta>}f{/Meta}')
+    const find = within(await within(canvasElement).findByRole('search', { name: 'Find in the terminal' }))
+    await userEvent.type(find.getByRole('textbox'), 'yarn')
+  },
 }

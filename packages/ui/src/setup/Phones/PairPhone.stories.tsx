@@ -100,3 +100,6 @@ export const Making: Story = { args: { state: { kind: 'making' } } }
 
 /** Narrow, as in a popover: the QR over what to check. */
 export const Narrow: Story = { args: { layout: 'narrow' } }
+
+/** Its workspace's certificate is larger than a QR holds: the picture says so, and the code to paste stays. */
+export const TooLongForAQr: Story = { args: { state: { kind: 'waiting', code: CODE, link: `${LINK}${'q'.repeat(3000)}`, left: 299_000 } } }

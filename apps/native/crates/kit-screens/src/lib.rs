@@ -21,7 +21,9 @@ pub mod whats_new;
 pub mod workspace_welcome;
 pub mod your_account;
 
-pub use account_door::{AccountDoor, AccountDoorStep, CloudAccountPanel, initials_of};
+pub use account_door::{
+    AccountDoor, AccountDoorStep, CloudAccountPanel, initials_of, sign_in_code_compact,
+};
 pub use artifacts::{
     ArtifactRow, ArtifactSaved, Artifacts, ArtifactsFilter, ArtifactsLayout, ArtifactsProps,
     SaveState,
