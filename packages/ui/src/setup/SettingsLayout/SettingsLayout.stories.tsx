@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import type { IconName } from '../../foundations/Icon/Icon'
+import { Button } from '../../primitives/Button/Button'
 import { SettingGroup, SettingList, SettingSwitch } from '../Preferences/Preferences'
 import { SettingsNav } from '../SettingsNav/SettingsNav'
 import { SettingsLayout } from './SettingsLayout'
@@ -73,4 +74,38 @@ export const Default: Story = {
     await userEvent.click(c.getByRole('button', { name: 'Notes' }))
     await expect(c.getByRole('heading', { level: 1, name: 'Notes' })).toBeVisible()
   },
+}
+
+/** A section with a press of its own, at its title's end. */
+export const WithAnAction: Story = {
+  render: () => (
+    <div style={{ height: '100vh' }}>
+      <SettingsLayout
+        section="skills"
+        title="Skills"
+        action={
+          <Button size="small" icon="plus" onClick={fn()}>
+            Add a skill
+          </Button>
+        }
+        side={
+          <SettingsNav
+            label="Settings"
+            groups={[
+              [
+                { id: 'skills', title: 'Skills', icon: 'agents' },
+                { id: 'general', title: 'General', icon: 'gear' },
+              ],
+            ]}
+            value="skills"
+            onChange={fn()}
+          />
+        }
+      >
+        <SettingList>
+          <SettingSwitch title="Release notes" note="Writes what changed, as the last ones were written." checked onChange={fn()} />
+        </SettingList>
+      </SettingsLayout>
+    </div>
+  ),
 }

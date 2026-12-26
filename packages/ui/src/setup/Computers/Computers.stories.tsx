@@ -441,6 +441,42 @@ export const WorkerSigningIn: Story = {
   },
 }
 
+/** Its agent signing in on the provider's page, which gives a code to paste back here. */
+export const WorkerSigningInInABrowser: Story = {
+  args: {
+    ...WorkerSigningIn.args,
+    signingIn: {
+      workerId: ADDED.id,
+      agent: 'claude-code',
+      step: { kind: 'browser', link: 'https://claude.ai/oauth/authorize?code=true', paste: true },
+    },
+    onPaste: fn(),
+  },
+}
+
+/** One worker updating: its strip says how far it is, step by step. */
+export const WorkerUpdating: Story = {
+  args: {
+    workers: { enabled: true, list: [{ ...WORKER_FREE, update: { state: 'running', to: '0.3.1', step: 'starting' } }, WORKER_AT_WORK] },
+    onUpdate: fn(),
+    onCancelUpdate: fn(),
+  },
+}
+
+/** Two workers' updates failed: the strip says so of both, and each says it at its own foot. */
+export const WorkerUpdatesFailed: Story = {
+  args: {
+    workers: {
+      enabled: true,
+      list: [
+        { ...WORKER_FREE, update: { state: 'failed', to: '0.3.1', message: 'The download stopped half way.' } },
+        { ...WORKER_AT_WORK, update: { state: 'failed', to: '0.3.1', message: 'Its disk is full.' } },
+      ],
+    },
+    onUpdate: fn(),
+  },
+}
+
 /** Signing Codex in on a worker that hasn't its program yet: it downloads to the worker first. */
 export const WorkerAgentDownloading: Story = {
   args: {

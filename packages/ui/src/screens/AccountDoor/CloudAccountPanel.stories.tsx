@@ -20,4 +20,10 @@ export const Code: Story = { args: { step: { kind: 'code', code: 'KX4-27Q', left
 
 export const RanOut: Story = { args: { step: { kind: 'ranOut', code: 'KX4-27Q' } } }
 
+/** The person said in the browser that the code didn’t match: it stopped, and starts again from here. */
+export const Stopped: Story = { args: { step: { kind: 'stopped' } } }
+
+/** The sign-in couldn't start: why, and the press again. */
+export const Failed: Story = { args: { step: { kind: 'failed', said: 'Althar’s account service didn’t answer.' } } }
+
 export const SignedIn: Story = { args: { step: { kind: 'signedIn', name: 'Mara Okafor', email: 'mara@kestrel.dev' } } }

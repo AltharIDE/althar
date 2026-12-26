@@ -4,7 +4,7 @@
 //! where the gallery is built with both areas.
 
 use althar_kit_chrome::status_line::{RunMark, RunWords, StatusDrawer, StatusItem, StatusLine};
-use gpui_kit::{AnyElement, App, IntoElement, Window};
+use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window};
 
 use crate::tree::{Props, Registry};
 
@@ -53,9 +53,9 @@ fn status_line(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
 }
 
 fn status_drawer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let title = props
-        .node("title")
-        .unwrap_or_else(|| gpui_kit::div().into_any_element());
+    // Each of its parts stands in the head's row, as a fragment's do on the web.
+    let title = (gpui_kit::div().flex().items_center().gap(gpui_kit::px(8.)))
+        .children(props.nodes("title"));
     let mut drawer = StatusDrawer::new(
         props.id(),
         props.get::<String>("label").unwrap_or_default(),

@@ -134,6 +134,13 @@ fn page(props: &Props, window: &mut Window, _: &mut App) -> AnyElement {
                 "GitHub".into(),
                 "Linked 2 December",
             ),
+            way(
+                "google",
+                WayKind::Google,
+                "Google".into(),
+                "Linked 9 December",
+            ),
+            way("apple", WayKind::Apple, "Apple".into(), "Linked 9 December"),
         ];
         let places = vec![
             place(

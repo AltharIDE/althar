@@ -4,8 +4,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit_files::{
-    NotebookCell, NotebookOutput, OpenTable, PageLink, PageSize, Pages, Readers, Reading, Sheet,
-    TextSpan, Trouble, Workbook,
+    NotebookCell, NotebookOutput, OpenTable, PageLink, PageSize, Pages, Progress, Readers, Reading,
+    Sheet, TextSpan, Trouble, Workbook,
 };
 
 /// The line that is a link.
@@ -170,9 +170,92 @@ pub fn viewed() -> Readers {
     }
 }
 
+/// The web's `chart`: a drawing of bars, as its own address.
+fn chart(bars: &[u32]) -> String {
+    let bars: String = (bars.iter().enumerate())
+        .map(|(at, bar)| {
+            let (x, y) = (40 + at * 82, 240 - bar);
+            format!(r##"<rect x="{x}" y="{y}" width="54" height="{bar}" fill="#b8652f"/>"##)
+        })
+        .collect();
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280"><rect width="480" height="280" fill="#f6f2ea"/>{bars}</svg>"##
+    );
+    format!(
+        "data:image/svg+xml,{}",
+        svg.replace('%', "%25").replace('#', "%23")
+    )
+}
+
+/// The notebook whose cells print what the other's don't (`PRINTED`).
+fn printed() -> althar_kit_files::Notebook {
+    let text = |text: &str, stderr| NotebookOutput::Text {
+        text: text.to_owned(),
+        stderr,
+    };
+    althar_kit_files::Notebook {
+        language: "python".to_owned(),
+        cells: vec![
+            NotebookCell::Raw("Kept as it is: refunds.csv, exported on 1 December.".to_owned()),
+            NotebookCell::Code {
+                count: Some(1),
+                text: "refunds.plot.bar()".to_owned(),
+                outputs: vec![
+                    text("24 days read\n", false),
+                    text("UserWarning: 2 rows have no partner\n", true),
+                    NotebookOutput::Picture {
+                        url: chart(&[60, 110, 90, 170, 200]),
+                        alt: "Refunds by day".to_owned(),
+                    },
+                ],
+            },
+            NotebookCell::Code {
+                count: Some(2),
+                text: "Markdown(summary)".to_owned(),
+                outputs: vec![NotebookOutput::Markdown(
+                    "**Globex** asked for the most, *1,204.50* in all.".to_owned(),
+                )],
+            },
+        ],
+    }
+}
+
+/// Readers of files with nothing in them (`emptyReaders`).
+fn empty() -> Readers {
+    Readers {
+        notebook: opening(Rc::new(althar_kit_files::Notebook {
+            language: "python".to_owned(),
+            cells: Vec::new(),
+        })),
+        table: opening(Rc::new(OpenTable {
+            head: Vec::new(),
+            rows: Vec::new(),
+        })),
+        sheet: opening(Rc::new(Workbook { sheets: Vec::new() })),
+        ..viewed()
+    }
+}
+
 /// The readers a story gives: a story that opens nothing says why by its own name.
 pub fn readers_of(story: &str) -> Readers {
-    if story.ends_with("--opening") {
+    if story.contains("--notebook-outputs") {
+        Readers {
+            notebook: opening(Rc::new(printed())),
+            ..viewed()
+        }
+    } else if story.ends_with("-empty") {
+        empty()
+    } else if story.ends_with("--opening-large") {
+        Readers {
+            sheet: Rc::new(|_, _| {
+                Reading::Pending(Some(Progress {
+                    read: 12_400_000.,
+                    total: 48_900_000.,
+                }))
+            }),
+            ..Readers::slow()
+        }
+    } else if story.ends_with("--opening") {
         Readers::slow()
     } else if story.contains("--damaged") {
         Readers::troubled(Trouble::Damaged)

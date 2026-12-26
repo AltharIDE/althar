@@ -7,7 +7,10 @@ use std::rc::{Rc, Weak};
 
 use althar_kit_chrome::terminal_view::TerminalView;
 use althar_terminal::{Options, Terminal};
-use gpui_kit::{AnyElement, App, IntoElement, Styled as _, Window};
+use gpui_kit::{
+    AnyElement, App, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Styled as _, Window, div,
+};
 
 use crate::tree::{Props, Registry};
 
@@ -27,9 +30,22 @@ pub fn register(registry: &mut Registry) {
 fn terminal_view(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let echo = window.use_keyed_state(props.id(), cx, |_, cx| echoing(cx));
     let session = echo.read(cx).session();
-    TerminalView::new(props.id(), session)
-        .auto_focus(props.get("autoFocus").unwrap_or_default())
-        .h_full()
+    let find = session.clone();
+    div()
+        .size_full()
+        // The stories are a Mac's whatever they are drawn on, and the terminal knows only its own system's keys.
+        .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+            if event.keystroke.modifiers.platform && event.keystroke.key == "f" {
+                find.ask_find();
+                window.refresh();
+                cx.stop_propagation();
+            }
+        })
+        .child(
+            TerminalView::new(props.id(), session)
+                .auto_focus(props.get("autoFocus").unwrap_or_default())
+                .h_full(),
+        )
         .into_any_element()
 }
 

@@ -134,6 +134,15 @@ export const Flowchart: Story = { args: { source: diagramMessage }, play: drawn 
 export const SequenceDiagram: Story = { args: { source: sequence }, play: drawn }
 /** Wider than the thread: it scrolls sideways, rather than shrinking until its words can't be read, and opens bigger. */
 export const WideDiagram: Story = { args: { source: wide }, play: drawn }
+/** Opened bigger: over the window, at twice its size or what the window has room for. */
+export const DiagramBigger: Story = {
+  args: { source: flowchart },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(await c.findByRole('button', { name: 'Open bigger' }))
+    await expect(await within(canvasElement.ownerDocument.body).findByRole('dialog')).toBeVisible()
+  },
+}
 /** One mermaid can't read: its source, with mermaid's error under it. */
 export const BrokenDiagram: Story = {
   args: { source: broken },

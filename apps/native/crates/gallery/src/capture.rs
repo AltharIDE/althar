@@ -150,6 +150,13 @@ pub fn run(options: Options) -> Result<()> {
     Ok(())
 }
 
+/// Closes a story's window. What a play left held is let go: a drag is the app's, not the window's, and would take the
+/// next story's first press for its drop.
+pub(crate) fn close(window: &mut Window, cx: &mut App) {
+    cx.stop_active_drag(window);
+    window.remove_window();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn capture(
     data: &Data,
@@ -233,7 +240,7 @@ fn capture(
         .capture_screenshot(window)
         .context("GPUI's offscreen renderer drew no picture")?;
     drop(running);
-    pixels.update_window(window, |_, window, _| window.remove_window())?;
+    pixels.update_window(window, |_, window, cx| close(window, cx))?;
     pixels.run_until_parked();
 
     let case = Case {
@@ -338,7 +345,7 @@ fn read_tree(
         )
     })?;
     tree.clone()
-        .update_window(window, |_, window, _| window.remove_window())?;
+        .update_window(window, |_, window, cx| close(window, cx))?;
     tree.run_until_parked();
     drop(running);
     // Its play stopped, played from its first frame as the held clock has it, where the web's settles first (a width
@@ -353,7 +360,7 @@ fn read_tree(
         clock::restart();
         played = plays::play(story, &drawing, root, tree, window, viewport)?.0;
         tree.clone()
-            .update_window(window, |_, window, _| window.remove_window())?;
+            .update_window(window, |_, window, cx| close(window, cx))?;
         tree.run_until_parked();
     }
     Ok(Read {

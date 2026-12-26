@@ -66,6 +66,12 @@ export const WhatItHas: Story = {
   },
 }
 
+/** The same page, while the workspace is still asked what it has. */
+export const WhatItHasAsking: Story = { ...WhatItHas, args: { needs: null } }
+
+/** Where an agent can't be signed in from here, the command that does it there stands on its row, to copy. */
+export const WhatItHasByCommand: Story = { ...WhatItHas, args: { onSignIn: undefined } }
+
 /** The card opened into the window: the arrival, with the ways in; focus is on its title. */
 export const Opened: Story = {
   play: async ({ canvasElement, args }) => {
