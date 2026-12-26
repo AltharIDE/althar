@@ -27,6 +27,8 @@ test('a real run crosses its output tail limit over several polls, follows, hold
   const repo = repository(home)
   writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.cjs' } }))
   writeFileSync(join(repo, 'serve.cjs'), SERVER)
+  // npm says there is a newer one as it ends, now and then, which would push a line off the tail's head.
+  writeFileSync(join(repo, '.npmrc'), 'update-notifier=false\n')
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: 'Test',
