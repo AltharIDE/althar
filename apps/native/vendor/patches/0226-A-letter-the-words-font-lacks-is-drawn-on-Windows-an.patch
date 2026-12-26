@@ -13,16 +13,156 @@ after what takes none is a sign of its own. What none of them has is left to Dir
 On a Mac the cascade's face was drawn as it was given, a family's regular beside words of 500: the family is asked again for the face
 nearest their weight, as Chromium asks it, whose nearest for Arabic is Geeza Pro's bold.
 ---
- gpui_platform_apple/src/text_system.rs        | 232 +++++++-
+ gpui/src/platform.rs                          |  10 +
+ gpui/src/text_system.rs                       |   1 +
+ gpui/src/text_system/line_layout.rs           |  18 +-
+ gpui_platform_apple/src/text_system.rs        | 314 ++++++++++-
  gpui_platform_windows/Cargo.toml              |   6 +
  .../src/chromium_fallback.rs                  | 524 ++++++++++++++++++
- gpui_platform_windows/src/direct_write.rs     | 217 +++++++-
+ gpui_platform_windows/src/direct_write.rs     | 219 +++++++-
  .../src/gpui_platform_windows.rs              |   1 +
- 5 files changed, 975 insertions(+), 5 deletions(-)
+ 8 files changed, 1084 insertions(+), 9 deletions(-)
  create mode 100644 gpui_platform_windows/src/chromium_fallback.rs
 
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 9687770..463c543 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -1751,6 +1751,16 @@ pub trait PlatformTextSystem: Send + Sync {
+     ) -> Result<(Size<DevicePixels>, Vec<u8>)>;
+     /// Layout a line of text with the given font runs.
+     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout;
++    /// The same for a window that draws at `scale_factor`, where a letter's room is of the display's whole pixels.
++    fn layout_line_at(
++        &self,
++        text: &str,
++        font_size: Pixels,
++        runs: &[FontRun],
++        _scale_factor: f32,
++    ) -> LineLayout {
++        self.layout_line(text, font_size, runs)
++    }
+     /// The size in device pixels the platform scales a font to that is set at `device_size` of them.
+     fn scaled_font_size(&self, device_size: f32) -> f32 {
+         device_size
+diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
+index e14ff97..9265c34 100644
+--- a/gpui/src/text_system.rs
++++ b/gpui/src/text_system.rs
+@@ -738,6 +738,7 @@ impl WindowTextSystem {
+     /// Tells the scale the window draws at, which says the size its fonts are set at.
+     pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
+         self.scale_factor.set(scale_factor);
++        self.line_layout_cache.set_scale_factor(scale_factor);
+     }
+ 
+     /// The size a font of `font_size` is set and drawn at on this window's display, as Chromium sets it and then as the
+diff --git a/gpui/src/text_system/line_layout.rs b/gpui/src/text_system/line_layout.rs
+index 5aa29f3..cb3cfc3 100644
+--- a/gpui/src/text_system/line_layout.rs
++++ b/gpui/src/text_system/line_layout.rs
+@@ -6,7 +6,7 @@ use itertools::Itertools;
+ use smallvec::SmallVec;
+ use std::{
+     borrow::Borrow,
+-    cell::RefCell,
++    cell::{Cell, RefCell},
+     cmp,
+     hash::{Hash, Hasher},
+     ops::Range,
+@@ -754,6 +754,8 @@ pub(crate) struct LineLayoutCache {
+     state: RefCell<LineLayoutCacheState>,
+     wrap_scratch: RefCell<WrapScratch>,
+     platform_text_system: Arc<dyn PlatformTextSystem>,
++    /// The scale its window draws at: a line set at another is another line.
++    scale_factor: Cell<Pixels>,
+     /// Advances when [`TextSystem::add_fonts`] successfully changes the font database.
+     font_generation: Arc<AtomicUsize>,
+     /// Records the generation represented by both frame caches.
+@@ -809,11 +811,16 @@ impl LineLayoutCache {
+             state: RefCell::default(),
+             wrap_scratch: RefCell::default(),
+             platform_text_system,
++            scale_factor: Cell::new(px(1.)),
+             font_generation,
+             cached_font_generation: AtomicUsize::new(cached_font_generation),
+         }
+     }
+ 
++    pub(crate) fn set_scale_factor(&self, scale_factor: f32) {
++        self.scale_factor.set(px(scale_factor));
++    }
++
+     pub fn layout_index(&self) -> LineLayoutIndex {
+         let font_generation = self.clear_if_font_generation_changed();
+         let state = self.state.borrow();
+@@ -908,6 +915,7 @@ impl LineLayoutCache {
+         let key = &CacheKeyRef {
+             text: text.as_ref(),
+             font_size,
++            scale_factor: self.scale_factor.get(),
+             runs,
+             wrap_width,
+             max_lines,
+@@ -971,6 +979,7 @@ impl LineLayoutCache {
+             let key = Arc::new(CacheKey {
+                 text,
+                 font_size,
++                scale_factor: self.scale_factor.get(),
+                 runs: SmallVec::from(runs),
+                 wrap_width,
+                 max_lines,
+@@ -1004,6 +1013,7 @@ impl LineLayoutCache {
+         let key = &CacheKeyRef {
+             text: text.as_ref(),
+             font_size,
++            scale_factor: self.scale_factor.get(),
+             runs,
+             wrap_width: None,
+             max_lines: None,
+@@ -1030,7 +1040,7 @@ impl LineLayoutCache {
+             let text = SharedString::from(text);
+             let mut layout = self
+                 .platform_text_system
+-                .layout_line(&text, font_size, runs);
++                .layout_line_at(&text, font_size, runs, self.scale_factor.get().as_f32());
+ 
+             if let Some(force_width) = force_width {
+                 apply_force_width_to_layout(&mut layout, force_width);
+@@ -1041,6 +1051,7 @@ impl LineLayoutCache {
+             let key = Arc::new(CacheKey {
+                 text,
+                 font_size,
++                scale_factor: self.scale_factor.get(),
+                 runs: SmallVec::from(runs),
+                 wrap_width: None,
+                 max_lines: None,
+@@ -1118,6 +1129,7 @@ trait AsCacheKeyRef {
+ struct CacheKey {
+     text: SharedString,
+     font_size: Pixels,
++    scale_factor: Pixels,
+     runs: SmallVec<[FontRun; 1]>,
+     wrap_width: Option<Pixels>,
+     max_lines: Option<usize>,
+@@ -1129,6 +1141,7 @@ struct CacheKey {
+ struct CacheKeyRef<'a> {
+     text: &'a str,
+     font_size: Pixels,
++    scale_factor: Pixels,
+     runs: &'a [FontRun],
+     wrap_width: Option<Pixels>,
+     max_lines: Option<usize>,
+@@ -1155,6 +1168,7 @@ impl AsCacheKeyRef for CacheKey {
+         CacheKeyRef {
+             text: &self.text,
+             font_size: self.font_size,
++            scale_factor: self.scale_factor,
+             runs: self.runs.as_slice(),
+             wrap_width: self.wrap_width,
+             max_lines: self.max_lines,
 diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
-index a3e7ed5..c12a97f 100644
+index a3e7ed5..1b84e15 100644
 --- a/gpui_platform_apple/src/text_system.rs
 +++ b/gpui_platform_apple/src/text_system.rs
 @@ -17,7 +17,8 @@ use core_text::{
@@ -56,7 +196,28 @@ index a3e7ed5..c12a97f 100644
              font_ids_by_postscript_name: FxHashMap::default(),
              font_ids_by_font_key: FxHashMap::default(),
              has_color_glyphs: Vec::new(),
-@@ -483,9 +491,112 @@ impl AppleTextSystemState {
+@@ -245,7 +253,19 @@ impl PlatformTextSystem for AppleTextSystem {
+     }
+ 
+     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+-        self.0.write().layout_line(text, font_size, font_runs)
++        self.layout_line_at(text, font_size, font_runs, 1.0)
++    }
++
++    fn layout_line_at(
++        &self,
++        text: &str,
++        font_size: Pixels,
++        font_runs: &[FontRun],
++        scale_factor: f32,
++    ) -> LineLayout {
++        self.0
++            .write()
++            .layout_line(text, font_size, font_runs, scale_factor)
+     }
+ 
+     fn recommended_rendering_mode(
+@@ -483,9 +503,112 @@ impl AppleTextSystemState {
          self.letter_spacings.push(self.letter_spacings[font_id.0]);
          self.fonts.push(font);
          self.weight_variants.insert(key, variant_id);
@@ -169,7 +330,21 @@ index a3e7ed5..c12a97f 100644
      fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
          Ok(size_from_vector2f(
              self.fonts[font_id.0].advance(glyph_id.0)?,
-@@ -653,6 +764,7 @@ impl AppleTextSystemState {
+@@ -646,13 +769,20 @@ impl AppleTextSystemState {
+         font
+     }
+ 
+-    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
++    fn layout_line(
++        &mut self,
++        text: &str,
++        font_size: Pixels,
++        font_runs: &[FontRun],
++        scale_factor: f32,
++    ) -> LineLayout {
+         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
+         let mut string = CFMutableAttributedString::new();
+         let mut max_ascent = 0.0f32;
          let mut max_descent = 0.0f32;
          // Where each run's text ends in UTF-16, with the run font's letter spacing.
          let mut spacings: Vec<(usize, f32)> = Vec::new();
@@ -177,7 +352,7 @@ index a3e7ed5..c12a97f 100644
  
          {
              let mut text = text;
-@@ -679,6 +791,7 @@ impl AppleTextSystemState {
+@@ -679,6 +809,7 @@ impl AppleTextSystemState {
                      f32::from(self.letter_spacings[run.font_id.0]),
                  ));
  
@@ -185,7 +360,7 @@ index a3e7ed5..c12a97f 100644
                  let font_metrics = font.metrics();
                  let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
                  max_ascent = max_ascent.max(font_metrics.ascent * font_scale);
-@@ -749,7 +862,10 @@ impl AppleTextSystemState {
+@@ -749,7 +880,10 @@ impl AppleTextSystemState {
              }
          }
          // Retrieve the glyphs from the shaped line, converting UTF16 offsets to UTF8 offsets.
@@ -197,7 +372,30 @@ index a3e7ed5..c12a97f 100644
          let glyph_runs = line.glyph_runs();
          let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
          let mut ix_converter = StringIndexConverter::new(text);
-@@ -879,6 +995,78 @@ impl AppleTextSystemState {
+@@ -786,6 +920,11 @@ impl AppleTextSystemState {
+                     .downcast::<CTFont>()
+                     .unwrap()
+             };
++            // An emoji's room is whole pixels of the display, as Chromium has it, not CoreText's, which are those of a
++            // display that isn't dense.
++            let emoji_width = (font.symbolic_traits() & kCTFontColorGlyphsTrait != 0
++                && font.family_name().contains("Apple Color Emoji"))
++            .then(|| emoji_width(f32::from(font_size) * scale_factor) / scale_factor);
+             let font_id = self.id_for_native_font(font);
+ 
+             let glyphs = match runs.last_mut() {
+@@ -860,6 +999,10 @@ impl AppleTextSystemState {
+                     index: ix_converter.utf8_ix,
+                     is_emoji: self.is_emoji(font_id),
+                 });
++                let room = (end - position.x) as f32;
++                if let Some(width) = emoji_width.filter(|_| room > 0.0) {
++                    unseen += room - width;
++                }
+                 if is_mark {
+                     unseen += (end - position.x) as f32;
+                 }
+@@ -879,6 +1022,89 @@ impl AppleTextSystemState {
      }
  }
  
@@ -208,6 +406,17 @@ index a3e7ed5..c12a97f 100644
 +        return 0.0;
 +    }
 +    WEIGHTS[((weight as usize - 50) / 100).min(8)]
++}
++
++/// How wide an emoji set at `size` of the display's pixels is, in them: Apple Color Emoji is drawn larger than it is asked
++/// for where it is small.
++fn emoji_width(size: f32) -> f32 {
++    let width = match size {
++        ..=16.0 => size * 1.25,
++        ..=24.0 => 20.0 + (size - 16.0) / 2.0,
++        _ => size,
++    };
++    width.round()
 +}
 +
 +/// The room a font's own `trak` table gives each letter at `size`, as HarfBuzz reads it for a browser; CoreText gives it
@@ -276,10 +485,40 @@ index a3e7ed5..c12a97f 100644
  /// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
  /// lacks the room of a space.
  fn is_direction_mark(character: char) -> bool {
-@@ -1045,6 +1233,16 @@ mod tests {
+@@ -1045,6 +1271,49 @@ mod tests {
      };
      use std::sync::Arc;
  
++    /// As Electron measured it at 1x and 2x, in the window's pixels.
++    #[test]
++    fn layout_line_gives_an_emoji_the_displays_whole_pixels() {
++        let fonts = AppleTextSystem::new();
++        let font_id = fonts.font_id(&font("Helvetica Neue")).unwrap();
++        let text = "🏦🧳";
++        let len = text.len();
++        for (size, one, two) in [
++            (9., 11., 10.5),
++            (10., 13., 11.),
++            (11., 14., 11.5),
++            (12., 15., 12.),
++            (13., 16., 13.),
++            (13.5, 17., 13.5),
++            (14., 18., 14.),
++            (16., 20., 16.),
++            (18., 21., 18.),
++            (22., 23., 22.),
++            (24., 24., 24.),
++            (40., 40., 40.),
++        ] {
++            for (scale, width) in [(1., one), (2., two)] {
++                let line = fonts.layout_line_at(text, px(size), &[FontRun { len, font_id }], scale);
++                assert_eq!(f32::from(line.width), width * 2., "{size} at {scale}");
++                let second = line.runs[0].glyphs[1].position.x;
++                assert_eq!(f32::from(second), width, "{size} at {scale}");
++            }
++        }
++    }
++
 +    #[test]
 +    fn zz_layout_line_probe() {
 +        for name in ["PingFangSC-Regular", "PingFangSC-Medium", "PingFangSC-Semibold", "HiraginoSans-W3", "AppleSDGothicNeo-Regular", "GeezaPro", "GeezaPro-Bold", "Thonburi", "LucidaGrande", "KohinoorDevanagari-Regular", "AppleSymbols", ".SFNS-Regular", "Menlo-Regular", "CourierNewPSMT", "Helvetica", "AppleColorEmoji"] {
@@ -287,13 +526,16 @@ index a3e7ed5..c12a97f 100644
 +            let said: Vec<String> = [9., 10., 11., 12., 12.5, 13., 13.5, 14., 15., 16., 18., 20., 24., 26., 28., 32., 36., 40.]
 +                .map(|size: f32| format!("{size}:{:.4}", super::tracking(&font, size) / size)).to_vec();
 +            println!("PROBE trak {name} {} {}", font.postscript_name(), said.join(" "));
++            if let Some(table) = font.get_font_table(u32::from_be_bytes(*b"trak")) {
++                println!("PROBE table {name} {} units {} {:02x?}", table.len(), font.units_per_em(), &table.bytes()[..table.bytes().len().min(600)]);
++            }
 +        }
 +    }
 +
      #[test]
      fn color_glyph_support_is_detected_from_tables() {
          let fonts = AppleTextSystem::new();
-@@ -1066,6 +1264,36 @@ mod tests {
+@@ -1066,6 +1335,43 @@ mod tests {
          assert!(state.is_emoji(color_id));
      }
  
@@ -317,14 +559,21 @@ index a3e7ed5..c12a97f 100644
 +            faces.collect::<Vec<_>>()
 +        };
 +        assert_eq!(drawn("العاسوق", 400.), ["GeezaPro"]);
-+        for weight in [500., 700.] {
-+            assert_eq!(drawn("العاسوق", weight), ["GeezaPro-Bold"], "{weight}");
-+        }
++        assert_eq!(drawn("العاسوق", 700.), ["GeezaPro-Bold"]);
++        // A face made at a weight of its own is asked at it, as the app's are.
++        let mut words = font("Helvetica Neue");
++        words.weight = gpui::FontWeight(400.);
++        let font_id = fonts.font_id(&words).unwrap();
++        let mut state = fonts.0.write();
++        state.asked_weights.insert(font_id, 500.);
++        state.weighed_fallbacks.clear();
++        drop(state);
++        assert_eq!(drawn("العاسوق", 400.), ["GeezaPro-Bold"]);
++        assert_eq!(drawn("支付接口", 400.), ["PingFangSC-Medium"]);
 +        // A stretch between others is found where it is.
-+        let faces = drawn("a العاسوق b", 500.);
++        let faces = drawn("a العاسوق b", 400.);
 +        assert_eq!(faces.first(), faces.last());
 +        assert!(faces.contains(&"GeezaPro-Bold".to_owned()), "{faces:?}");
-+        assert_eq!(drawn("支付接口", 500.), ["PingFangSC-Medium"]);
 +    }
 +
      #[test]
@@ -878,7 +1127,7 @@ index 0000000..543d97c
 +    }
 +}
 diff --git a/gpui_platform_windows/src/direct_write.rs b/gpui_platform_windows/src/direct_write.rs
-index 534879c..8105b9a 100644
+index 534879c..86a3374 100644
 --- a/gpui_platform_windows/src/direct_write.rs
 +++ b/gpui_platform_windows/src/direct_write.rs
 @@ -12,7 +12,7 @@ use smallvec::SmallVec;
@@ -1123,7 +1372,7 @@ index 534879c..8105b9a 100644
                  let text_range = DWRITE_TEXT_RANGE {
                      startPosition: units(&text[..cluster.start]),
                      length: units(&text[cluster]),
-@@ -2336,6 +2498,55 @@ mod tests {
+@@ -2336,6 +2498,57 @@ mod tests {
      use std::sync::Arc;
      use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STRETCH_NORMAL, DWRITE_TEXT_METRICS};
  
@@ -1143,9 +1392,11 @@ index 534879c..8105b9a 100644
 +            };
 +            let line = platform_text_system.layout_line(text, px(13.), &[run]);
 +            let state = platform_text_system.state.read();
-+            let families: Vec<_> = (line.runs.iter())
++            let mut families: Vec<_> = (line.runs.iter())
 +                .map(|run| state.fonts[run.font_id.0].font_family_h.to_string_lossy())
 +                .collect();
++            // One family shapes hiragana and katakana apart.
++            families.dedup();
 +            anyhow::Ok((families, line.width.as_f32()))
 +        };
 +        let there = platform_text_system.all_font_names();

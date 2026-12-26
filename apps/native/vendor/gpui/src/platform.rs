@@ -1751,6 +1751,16 @@ pub trait PlatformTextSystem: Send + Sync {
     ) -> Result<(Size<DevicePixels>, Vec<u8>)>;
     /// Layout a line of text with the given font runs.
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout;
+    /// The same for a window that draws at `scale_factor`, where a letter's room is of the display's whole pixels.
+    fn layout_line_at(
+        &self,
+        text: &str,
+        font_size: Pixels,
+        runs: &[FontRun],
+        _scale_factor: f32,
+    ) -> LineLayout {
+        self.layout_line(text, font_size, runs)
+    }
     /// The size in device pixels the platform scales a font to that is set at `device_size` of them.
     fn scaled_font_size(&self, device_size: f32) -> f32 {
         device_size
