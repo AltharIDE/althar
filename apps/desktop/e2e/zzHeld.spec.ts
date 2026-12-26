@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { readFileSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +16,7 @@ import { openFirstProject, showPanes, startTask, toConversation } from './driver
  * its row, and the other's own view says the same.
  */
 
-for (let again = 0; again < 4; again++)
+for (let again = 0; again < 45; again++)
   test(`${again} the slider keeps what was pressed`, async () => {
     test.setTimeout(480_000)
     const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -24,13 +25,14 @@ for (let again = 0; again < 4; again++)
     const app = await launch(home, { ALTHAR_FAKE_PRESSURE: 'memory' })
     const page = app.window
     let lost = 0
+    const load = again % 2 === 0 ? [] : [0, 1].map(() => spawn(process.execPath, ['-e', 'for (;;);']))
     try {
       await page.setSize(1440, 900)
       await openFirstProject(app, repository(projects))
       const settings = page.getByRole('dialog', { name: 'Quick settings' })
       const slider = settings.getByRole('slider', { name: 'Agents at once' })
       const at = () => slider.getAttribute('aria-valuenow')
-      for (let round = 0; round < 25; round++) {
+      for (let round = 0; round < 1; round++) {
         await page.getByRole('button', { name: /^Althar settings/ }).click()
         await slider.focus()
         const from = await at()
@@ -55,8 +57,9 @@ for (let again = 0; again < 4; again++)
         await page.keyboard.press('Escape')
         await expect(settings).toHaveCount(0)
       }
-      console.log(`ROUNDS 25, lost ${lost}`)
+      console.log(`ROUNDS 1, lost ${lost}`)
     } finally {
+      for (const one of load) one.kill()
       await app.close()
     }
   })
