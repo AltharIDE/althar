@@ -229,7 +229,7 @@ impl Away {
     ];
 
     /// The sentence that says it, as whoever asked for a page hears it.
-    fn words(self) -> &'static str {
+    pub fn words(self) -> &'static str {
         let said = &words().app.projects.page_view.engine;
         match self {
             Self::Network => said.network,

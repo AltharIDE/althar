@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 /// How long after the window has opened the question comes: what it opened onto is seen first.
 const BREATH: Duration = Duration::from_millis(1_200);
 
-/// The longest a question waits, whatever the window does: the runtime gives up on an answer after 15 seconds.
+/// The longest a question waits, whatever the window does: the runtime gives up on an answer after a minute.
 const MOST: Duration = Duration::from_secs(10);
 
 /// Until when questions wait, if they do.
