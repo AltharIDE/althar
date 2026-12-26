@@ -121,6 +121,7 @@ impl RenderOnce for CanvasChip {
                 let press = child("open");
                 let (host, pointer) = Pressable {
                     on_click: Some(Rc::new(move |_, window, cx| open(window, cx))),
+                    description: Some(t.open(&title).into()),
                     ..Pressable::new(
                         press.clone(),
                         t.open(&title).into(),

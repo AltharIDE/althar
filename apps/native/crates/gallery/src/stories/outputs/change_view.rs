@@ -21,6 +21,8 @@ pub fn register(registry: &mut Registry) {
     registry.component(MODULE, "ChangeView", change_view);
     registry.local(STORIES, "Choosing", choosing);
     registry.local(STORIES, "Reviewed", reviewed);
+    #[cfg(feature = "files")]
+    registry.local(STORIES, "InAViewer", in_a_viewer);
 }
 
 thread_local! {
@@ -149,6 +151,35 @@ fn choosing(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         },
         finding(props),
     )
+    .into_any_element()
+}
+
+/// The story's `InAViewer`: a picture's own viewer, on it as it was and as it is.
+#[cfg(feature = "files")]
+fn in_a_viewer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    use althar_kit_files::{FileViewer, FileViewerProps, ViewedFile};
+
+    let chart = |name: &str| {
+        let kept = DATA.with(|data| data.fixture(&format!("files/viewed#/{name}")));
+        let url = kept.ok().and_then(|url| serde_json::to_value(&url).ok());
+        url.and_then(|url| url.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    let (now, before) = (chart("chartNow"), chart("chartBefore"));
+    view(
+        props,
+        props.de::<ChangeViewProps>(),
+        selecting(props),
+        finding(props),
+    )
+    .viewer(move |file, _, _| {
+        let shown = FileViewerProps {
+            file: Some(ViewedFile::new(file.path.to_string(), now.clone())),
+            before: Some(ViewedFile::new(file.path.to_string(), before.clone())),
+            ..FileViewerProps::default()
+        };
+        Some(FileViewer::new("viewer", shown).into_any_element())
+    })
     .into_any_element()
 }
 

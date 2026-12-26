@@ -6,7 +6,6 @@
 //! worker, folded away under it.
 //!
 //! The strip's own `title` on its line (the whole line, where it is cut) isn't drawn: GPUI shows no tooltip of that kind.
-//! `StepTrack`'s name is the kit's words, not the fleet's title the web gives it.
 
 use std::rc::Rc;
 
@@ -134,10 +133,15 @@ impl RenderOnce for WorkerUpdateStrip {
             FleetState::Running => match &fleet.step {
                 Some(step) => {
                     let names = step.names.iter().map(String::as_str).collect::<Vec<_>>();
-                    end.child(el(&STYLES, "updateTrack").styling(StepTrack::new(
-                        sub(&id, "track"),
-                        track_of(&names, step.at, step.at, false),
-                    )))
+                    end.child(
+                        el(&STYLES, "updateTrack").styling(
+                            StepTrack::new(
+                                sub(&id, "track"),
+                                track_of(&names, step.at, step.at, false),
+                            )
+                            .label(fleet.title.clone()),
+                        ),
+                    )
                 }
                 None => end.child(
                     el(&STYLES, "updateCount").tag("span").text(

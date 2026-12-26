@@ -10,7 +10,7 @@ use althar_kit::foundations::vocabulary::Delivery;
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 #[cfg(feature = "composer")]
 use althar_kit_reads::shell::DocRef;
-use althar_kit_reads::shell::{ImageRef, ThreadShell, ThreadShellProvider};
+use althar_kit_reads::shell::{ImageRef, PictureSaved, ThreadShell, ThreadShellProvider};
 #[cfg(feature = "composer")]
 use althar_kit_thread::{
     doc_panel::{DocPanel, DocPanelProps},
@@ -76,6 +76,12 @@ pub fn register(registry: &mut Registry) {
                             }
                             None => open.call((of(&image),)),
                         }
+                    }));
+                }
+                if let Some(save) = value.handler("savePicture") {
+                    shell.save_picture = Some(Rc::new(move |image, _, _| {
+                        save.call(image.name.to_string());
+                        gpui_kit::Task::ready(PictureSaved::Saved)
                     }));
                 }
                 if let Some(open) = value.handler("openDoc") {

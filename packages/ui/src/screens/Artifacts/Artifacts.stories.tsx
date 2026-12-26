@@ -287,6 +287,16 @@ export const CardsFiltered: Story = {
   args: { ...Cards.args, filter: { saved: false, commented: true } },
 }
 
+/** As cards, and nothing is what is looked for. */
+export const CardsNoMatch: Story = {
+  args: Cards.args,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.type(c.getByRole('combobox', { name: 'Find an artifact' }), 'invoice')
+    await expect(await c.findByText('Nothing matches “invoice”.')).toBeInTheDocument()
+  },
+}
+
 /** As cards, with one its own chat is still drawing the first version of, first. */
 export const CardsDrawing: Story = {
   args: {

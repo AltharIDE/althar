@@ -5,11 +5,6 @@ host member, kit prop and view model of Electron's. A line is one thing a person
 Whoever closes one takes its line out, with the comment in the code that said it. "To check" is one read in the code but
 not yet seen to happen. Automations are left out, as they are being moved to main's newer ones.
 
-## The conversation
-
-- Back from a file opened inside a document beside the thread, the document's panel takes the focus; in Electron, the link
-  that opened it, as the document stays under the file, hidden. [talk]
-
 ## Home, the board, the edge and the finder
 
 
@@ -20,9 +15,6 @@ not yet seen to happen. Automations are left out, as they are being moved to mai
 
 - Ctrl+Backspace, Ctrl and an arrow and a double press take one character of Chinese or Japanese, where Chromium takes a word
   (だけ): ICU's list of them is 2 MB, 1.3 MB in the download. No line breaks by it. [the person's to decide]
-- A word longer than its line may break a letter sooner or later than in Chromium, which measures the letter at the break by
-  itself, and native with its kerning to the next. No other word is touched. [to do: shape the line's end again, in GPUI's
-  wrapping and the kit's inline text]
 - H.264 and AAC, so most .mp4 and .m4a files don't play ([shell.md](shell.md)): a licence. [the person's to decide]
 - On Windows, words no font of the kit has are drawn in other faces than Electron's: Japanese and Thai narrower, Arabic among
   monospaced words wider, so a title may be cut or wrap elsewhere. DirectWrite is asked for them by the app's own list; Chromium
