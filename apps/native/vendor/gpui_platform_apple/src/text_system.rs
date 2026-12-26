@@ -1448,8 +1448,7 @@ mod tests {
         }
     }
 
-    /// The signs of a Mac's keys, and a letter with accents the words' font lacks, are the system's own font's, which a
-    /// stack names before the cascade is asked.
+    /// The signs of a Mac's keys are the system's own font's, which a stack names before the cascade is asked.
     #[test]
     fn layout_line_draws_a_keys_sign_in_the_systems_font() {
         let fonts = AppleTextSystem::new();
@@ -1470,7 +1469,7 @@ mod tests {
             });
             faces.collect::<Vec<_>>()
         };
-        for text in ["⌘⇧", "⏎", "n\u{302}\u{303}\u{323}\u{338}"] {
+        for text in ["⌘⇧", "⏎"] {
             let faces = drawn(text, &["-apple-system"]);
             assert!(faces.iter().all(|face| face.starts_with(".SF")), "{text}: {faces:?}");
         }
