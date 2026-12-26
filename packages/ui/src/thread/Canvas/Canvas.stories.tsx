@@ -2,6 +2,7 @@ import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 import { useState, type ReactNode } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { STORE_SHOTS } from '../../fixtures/thread/artifacts'
 import { Button } from '../../primitives/Button/Button'
 import { Popover } from '../../primitives/Popover/Popover'
 import { Markdown } from '../Markdown/Markdown'
@@ -9,7 +10,7 @@ import { ThreadShellProvider } from '../Shell/Shell'
 import { ArtifactHead } from './ArtifactHead'
 import { BoardsControls, type BoardsTool, type BoardsView } from './BoardsControls'
 import { CanvasLine } from './CanvasLine'
-import { CanvasPanel } from './CanvasPanel'
+import { CanvasPagePlace, CanvasPanel } from './CanvasPanel'
 import { SaveToRepo } from './SaveToRepo'
 import s from './Canvas.module.css'
 
@@ -95,6 +96,20 @@ export const APage: Story = {
     fill: true,
     onReload: fn(),
     children: <iframe title="Sign-in page" className={s.page} style={{ border: 0, width: '100%' }} srcDoc={page} />,
+  },
+  decorators: [beside],
+}
+
+/* The page as it was, as its view gives it: a picture as large as its place, however that is shaped. */
+const STILL = STORE_SHOTS.replace(encodeURIComponent('viewBox'), `${encodeURIComponent('preserveAspectRatio="none" ')}viewBox`)
+
+/** A page with something of the window's over it: its view is aside, and a picture of it stands in its place. */
+export const APageAside: Story = {
+  args: {
+    title: 'Sign-in page',
+    fill: true,
+    onReload: fn(),
+    children: <CanvasPagePlace canvas="cnv_b" still={STILL} />,
   },
   decorators: [beside],
 }
@@ -240,6 +255,33 @@ export const ABoardsCanvas: Story = {
     await expect(c.getByRole('toolbar', { name: 'Tools' })).toBeInTheDocument()
     await expect(c.getByRole('button', { name: 'Pin 1' })).toBeInTheDocument()
   },
+}
+
+/** Beside a conversation it has no head: its name, the way to its room and the way out are among the boards' controls. */
+export const BoardsBesideAChat: Story = {
+  args: {
+    ...ABoardsCanvas.args,
+    comments: [],
+    children: (
+      <div className={s.page} style={{ background: 'var(--n-1)' }}>
+        <BoardsControls
+          pages={BOARDS}
+          view="every"
+          page={0}
+          board={{ page: 0, board: 0 }}
+          zoom={0.18}
+          tool="point"
+          chip={{ title: 'Gift a class', onOpen: fn(), onClose: fn(), onComment: fn() }}
+          onView={fn()}
+          onPage={fn()}
+          onStep={fn()}
+          onZoom={fn()}
+          onTool={fn()}
+        />
+      </div>
+    ),
+  },
+  decorators: [beside],
 }
 
 /** One board at a time, stepped through every page's boards. */

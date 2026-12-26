@@ -871,7 +871,7 @@ pub fn capture(
             .zip(nodes)
             .all(|(one, two)| one.role == two.role && one.name == two.name);
     cx.clone()
-        .update_window(window, |_, window, _| window.remove_window())?;
+        .update_window(window, |_, window, cx| crate::capture::close(window, cx))?;
     cx.run_until_parked();
     Ok(file(&recorder, played, settled, &here, !same, root, scale))
 }
@@ -1894,7 +1894,7 @@ mod tests {
             })
             .unwrap();
         tree.clone()
-            .update_window(window, |_, window, _| window.remove_window())
+            .update_window(window, |_, window, cx| crate::capture::close(window, cx))
             .unwrap();
         tree.run_until_parked();
         let root: Bounds<_> = root.get().unwrap_or_default();

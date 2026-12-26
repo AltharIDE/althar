@@ -398,7 +398,17 @@ impl RenderOnce for Diagram {
                     .observed()
                     .style("--dw", format!("{}px", drawn.width * BIGGER))
                     .style("--dh", format!("{}px", drawn.height * BIGGER))
-                    .child(drawing(&drawn, BIGGER))
+                    // As tall as the drawing where the room isn't: the web's automatic margins centre what fits, and never
+                    // push the start of what doesn't out of reach, as the layout engine's do.
+                    .child(
+                        El::new()
+                            .style("flex", "none")
+                            .style("align-self", "flex-start")
+                            .style("display", "flex")
+                            .style("min-width", "100%")
+                            .style("min-height", "100%")
+                            .child(drawing(&drawn, BIGGER)),
+                    )
                     .into_any_element()
             });
             let image = ImageRef {

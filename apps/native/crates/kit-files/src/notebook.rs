@@ -3,15 +3,20 @@
 
 use std::rc::Rc;
 
-use althar_kit::css::{El, Module, el};
+use althar_kit::{
+    css::{El, Module, el},
+    foundations::picture::Picture,
+};
+use althar_kit_reads::markdown::{CarriedImage, DrawImage, Markdown, MarkdownFile, MarkdownSize};
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement as _, Role,
-    StatefulInteractiveElement as _, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use crate::{
     bar::Viewed,
+    media::Drawing,
     readers::{Notebook, NotebookCell, NotebookOutput},
 };
 
@@ -43,6 +48,38 @@ impl NotebookView {
     }
 }
 
+/// Words as the thread's markdown draws a file's. The pictures they carry show; one they only name stays its words, since
+/// showing it would ask a server for it (the web's `CARRIED`).
+fn markdown(id: impl Into<ElementId>, source: &str) -> Markdown {
+    let carried: DrawImage<CarriedImage> = Rc::new(|image, _, _| {
+        picture(image.url.clone(), &image.url, &image.alt).into_any_element()
+    });
+    Markdown::new(id, source.to_owned())
+        .size(MarkdownSize::Panel)
+        .file(MarkdownFile {
+            carried: Some(carried),
+            ..MarkdownFile::default()
+        })
+}
+
+/// A picture held in its own address, at its own size, or as wide as there is room.
+fn picture(id: impl Into<ElementId>, url: &str, alt: &str) -> El {
+    let shown = el(&STYLES, "picture")
+        .tag("img")
+        .on(div().id(id).role(Role::Image).aria_label(alt.to_owned()))
+        .observed();
+    match Drawing::of(url) {
+        Some(drawing) => shown
+            .style("width", format!("{}px", drawing.width))
+            .style(
+                "aspect-ratio",
+                format!("{} / {}", drawing.width, drawing.height),
+            )
+            .element(div().size_full().child(Picture::new(drawing.svg).image())),
+        None => shown,
+    }
+}
+
 /// The extension a language's code is coloured by.
 fn extension_of(language: &str) -> &'static str {
     match language {
@@ -67,10 +104,9 @@ fn cell_el(
 ) -> El {
     let t = &words().kit.files.file_viewer;
     match cell {
-        NotebookCell::Markdown(source) => el(&STYLES, "words").child(markdown(
-            &(id.clone(), format!("words {at}")).into(),
-            source,
-        )),
+        NotebookCell::Markdown(source) => {
+            el(&STYLES, "words").element(markdown((id.clone(), format!("words {at}")), source))
+        }
         NotebookCell::Raw(text) => el(&STYLES, "raw").tag("pre").text(text.clone()),
         NotebookCell::Code {
             count,
@@ -88,8 +124,8 @@ fn cell_el(
                     cx,
                 )));
             }
-            for output in outputs {
-                boxed = boxed.child(output_el(id, at, output));
+            for (nth, output) in outputs.iter().enumerate() {
+                boxed = boxed.child(output_el(id, at, nth, output));
             }
             el(&STYLES, "code")
                 .child(
@@ -102,7 +138,7 @@ fn cell_el(
     }
 }
 
-fn output_el(id: &ElementId, at: usize, output: &NotebookOutput) -> El {
+fn output_el(id: &ElementId, at: usize, nth: usize, output: &NotebookOutput) -> El {
     let t = &words().kit.files.file_viewer;
     match output {
         NotebookOutput::Text { text, stderr } => {
@@ -110,16 +146,11 @@ fn output_el(id: &ElementId, at: usize, output: &NotebookOutput) -> El {
                 .tag("pre")
                 .text(text.strip_suffix('\n').unwrap_or(text).to_owned())
         }
-        NotebookOutput::Picture { url, alt } => el(&STYLES, "drawn").child(
-            el(&STYLES, "picture")
-                .tag("img")
-                .attr("alt", alt.clone())
-                .attr("src", url.clone()),
-        ),
-        NotebookOutput::Markdown(source) => el(&STYLES, "result").child(markdown(
-            &(id.clone(), format!("result {at}")).into(),
-            source,
-        )),
+        NotebookOutput::Picture { url, alt } => {
+            el(&STYLES, "drawn").child(picture((id.clone(), format!("drawn {at} {nth}")), url, alt))
+        }
+        NotebookOutput::Markdown(source) => el(&STYLES, "result")
+            .element(markdown((id.clone(), format!("result {at} {nth}")), source)),
         NotebookOutput::Table { head, rows } => {
             // How wide the words are set, near enough: a figure is wider than a letter, a stop narrower.
             let set = |text: &str| -> f32 {
@@ -197,7 +228,7 @@ fn output_el(id: &ElementId, at: usize, output: &NotebookOutput) -> El {
     }
 }
 
-use crate::notebook_parts::{code_lines, markdown};
+use crate::notebook_parts::code_lines;
 
 #[cfg(test)]
 mod tests {
@@ -281,7 +312,11 @@ mod tests {
                             text: "warned\n".into(),
                             stderr: true,
                         },
-                        NotebookOutput::Markdown("An *answer*".into()),
+                        NotebookOutput::Markdown("An *answer*, **bold**".into()),
+                        NotebookOutput::Picture {
+                            url: "data:image/svg+xml,%3Csvg width=\"40\" height=\"20\"/%3E".into(),
+                            alt: "Refunds by day".into(),
+                        },
                         NotebookOutput::Table {
                             head: vec!["partner".into(), "amount".into()],
                             rows: vec![vec!["Globex".into(), "1,204.50".into()]],
@@ -299,6 +334,19 @@ mod tests {
             assert!(says(cx, text), "{text}: {:?}", painted(cx));
         }
         assert_eq!(all(cx, Role::ColumnHeader).len(), 2);
+        assert!(
+            !painted(cx).iter().any(|text| text.contains('*')),
+            "its words are drawn as markdown: {:?}",
+            painted(cx)
+        );
+        let drawn = find(cx, Role::Image, "Refunds by day").expect("the picture it drew");
+        assert_eq!(
+            (
+                f32::from(drawn.bounds.size.width),
+                f32::from(drawn.bounds.size.height)
+            ),
+            (40., 20.)
+        );
     }
 
     #[test]
