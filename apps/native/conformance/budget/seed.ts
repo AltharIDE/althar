@@ -18,14 +18,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { launch, openFirstProject, planTask, shown, startTask, worktreeOf } from '../../../desktop/e2e/support'
+import { launch, openFirstProject, planTask, say as tells, shown, startTask, worktreeOf } from '../../../desktop/e2e/support'
 import { startupProfile } from '../../../desktop/e2e/startupProfile'
 import { author, repository } from '../../../desktop/tests/repository'
 import { conversation, markdown } from './conversation'
 import { HISTORY_TASK, README_TASK, type Scenario, SPIKE_TASK, TALKED_TASKS, TEN_TASKS } from './scenarios'
 
 /** Raised when how a profile is seeded changes, so a kept one is seeded again. */
-export const SEED_VERSION = 2
+export const GRAPHED = 'Weigh the whole change'
+export const SEED_VERSION = 3
 
 /** Windows' own, which knows a drive in a path; Git's, first on a runner's PATH, takes `D:` for another computer. */
 const TAR = process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
@@ -319,6 +320,10 @@ const SEEDS: Record<Scenario['seed'], (home: string) => Promise<Readonly<Record<
       await planTask(page, plan, '[lead:wait]')
       await page.getByRole('button', { name: 'Hold', exact: true }).last().click()
       await shown(page, 'Held', { exact: true }).first().waitFor()
+      await tells(page, `${GRAPHED} [coordinator:plan] [lead:finish] [lead:edit] [review:findings]`)
+      await page.getByRole('button', { name: 'Start now' }).last().click()
+      for (let tries = 0; tries < 90 && !finished(home, GRAPHED); tries++) await Bun.sleep(1000)
+      say(`the graphed task finished: ${finished(home, GRAPHED)}`)
     } finally {
       await electronApp.close()
     }
