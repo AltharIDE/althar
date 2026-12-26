@@ -2116,6 +2116,12 @@ impl PlatformWindow for MacWindow {
     fn set_shadow(&self, shadow: bool) {
         let window = self.0.lock().native_window;
         unsafe {
+            // A pop-up with no shadow is only what it draws: the title that isn't seen goes, and with it the light line
+            // AppKit draws along the top of a window that has one.
+            let style: NSWindowStyleMask = msg_send![window, styleMask];
+            if !shadow && style.contains(NSWindowStyleMask::NonactivatingPanel) {
+                let _: () = msg_send![window, setStyleMask: NSWindowStyleMask::NonactivatingPanel];
+            }
             let _: () = msg_send![window, setHasShadow: Bool::new(shadow)];
         }
     }
