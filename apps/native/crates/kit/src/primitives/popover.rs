@@ -341,7 +341,7 @@ impl RenderOnce for Popover {
                 // Once it has left: Radix's focus scope gives focus back as the panel unmounts, after its exit.
                 if took_focus && !interacted && kept.read(cx).trigger_tracks {
                     let left = window.focused(cx);
-                    super::overlay::gives_back(Some(&trigger_focus), window);
+                    super::overlay::gives_back(&trigger_focus, window);
                     kept.update(cx, |kept, _| {
                         kept.giving_back = true;
                         kept.left = left;
@@ -399,10 +399,7 @@ impl RenderOnce for Popover {
             };
             // Left for a dialog that is still to open, which has the focus then, it is the dialog that gives it back.
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
-            if wanted {
-                super::overlay::gives_back(None, window);
-            }
-            if !moved && wanted {
+            if wanted && super::overlay::has_gone(&trigger_focus, window) && !moved {
                 let trigger = trigger_focus.clone();
                 after_frame(window, cx, move |window, cx| {
                     give_focus_back(&trigger, window, cx);
