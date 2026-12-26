@@ -83,6 +83,7 @@ impl AutomationsModel {
         self.failed.set(None);
         let (read, settings) = (keys::automations(&self.project_id), keys::settings());
         let reads = self.workspace.reads();
+        let holds = (reads.hold(&read.key), reads.hold(&settings.key));
         reads.set(&read.key, move |was: Option<&AutomationsSnapshot>| {
             was.map(|was| AutomationsSnapshot {
                 all_paused: paused,
@@ -105,6 +106,7 @@ impl AutomationsModel {
                     extra: Default::default(),
                 })
                 .await;
+            drop(holds);
             let reads = workspace.reads();
             match kept {
                 Ok(_) => {

@@ -6,8 +6,9 @@ mod support;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use althar_client::reads::{Again, keys};
 use althar_contract::{
-    AppSettings, AppSettingsRunOutside, ErrorCode, ErrorCodeNotFound, ShipRoute,
+    AppSettings, AppSettingsRunOutside, ErrorCode, ErrorCodeNotFound, Lane, ShipRoute,
 };
 use althar_window::features::settings::choices::Choices;
 use serde_json::{Value, json};
@@ -126,6 +127,28 @@ fn a_number_of_ones_own_goes_back_to_the_machines() {
         one.asked("SetAgentsAtOnce"),
         [json!({ "count": 9 }), json!({ "count": null })]
     );
+}
+
+/// Two steps of the slider, a read of the settings begun between them: it brings what was there before the second, which
+/// a third step would then count from.
+#[test]
+fn a_read_begun_before_a_change_doesnt_put_the_old_number_back() {
+    let one = set();
+    let calls = &one.opened.calls;
+    calls.accept("SetAgentsAtOnce");
+    one.choices.set_at_once(Some(2));
+    one.opened.runtime.run();
+    // The feed says they changed, and they are being read as the next step is taken.
+    calls.hold("GetSettings");
+    let reads = one.opened.workspace.reads();
+    reads.invalidate(&keys::settings().key, Again::Shown, Lane::Immediate);
+    one.opened.runtime.run();
+    calls.hold("SetAgentsAtOnce");
+    one.choices.set_at_once(Some(3));
+    calls.let_go("GetSettings");
+    one.opened.runtime.run();
+    let read = serde_json::to_value(&one.now().agents_at_once).unwrap();
+    assert_eq!(read["count"].as_i64(), Some(3));
 }
 
 /// Ship's Make this my default: the way every Ship goes until another is chosen, or each task's own again.

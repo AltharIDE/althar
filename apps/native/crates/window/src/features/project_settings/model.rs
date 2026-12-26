@@ -556,6 +556,7 @@ impl ProjectSettingsModel {
             }
         });
         let read = keys::notes(&self.project_id);
+        let hold = self.workspace.reads().hold(&read.key);
         self.workspace
             .reads()
             .set::<Vec<ProjectNote>>(&read.key, |was| was.map(|was| next(was)));
@@ -572,6 +573,7 @@ impl ProjectSettingsModel {
                     }
                 });
             }
+            drop(hold);
             workspace
                 .reads()
                 .invalidate(&read.key, Again::Shown, Lane::Immediate);
