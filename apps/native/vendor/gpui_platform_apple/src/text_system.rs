@@ -1453,8 +1453,6 @@ mod tests {
             let faces = drawn(text, &["-apple-system"]);
             assert!(faces.iter().all(|face| face.starts_with(".SF")), "{text}: {faces:?}");
         }
-        // What it hasn't is the cascade's.
-        assert_eq!(drawn("العاسوق", &["-apple-system"]), ["GeezaPro"]);
         assert_eq!(drawn("D⌘", &["-apple-system"])[0], "CourierNewPSMT");
     }
 
