@@ -16,14 +16,21 @@
 //!   window's data folder, sealed by DPAPI, and AES-256-GCM; sealed `v10`.
 //!
 //! The keyring may ask the person (to unlock it), so asks are answered on a thread of their own, in order, never the
-//! window's ([`Sealing`]).
+//! window's ([`Sealing`]). It asks once, though the runtime's secrets and the workspaces' keys are opened on two threads
+//! ([`Shared`]), and not over the window as it opens ([`keyring_asks`](super::keyring_asks)).
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::sync::OnceLock;
 use std::sync::mpsc;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::keyring_asks;
 use super::oscrypt::{self, Format};
 use crate::runtime::{Hidden, Sealed};
 
@@ -130,6 +137,41 @@ pub struct PasswordKeyring<P> {
     refused: Option<(Instant, String)>,
 }
 
+/// The app's one keyring, where asking it may ask the person: whoever needs it second waits for the first's answer, and
+/// has that, a refusal too, rather than put the question again.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[derive(Clone)]
+struct Shared(Arc<Mutex<Box<dyn Keyring>>>);
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+impl Shared {
+    fn new(keyring: Box<dyn Keyring>) -> Shared {
+        Shared(Arc::new(Mutex::new(keyring)))
+    }
+
+    /// This app's, made as it is first needed.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn here(make: impl FnOnce() -> Box<dyn Keyring>) -> Shared {
+        static HERE: OnceLock<Shared> = OnceLock::new();
+        HERE.get_or_init(|| Shared::new(make())).clone()
+    }
+
+    fn held(&self) -> MutexGuard<'_, Box<dyn Keyring>> {
+        self.0.lock().unwrap_or_else(|held| held.into_inner())
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+impl Keyring for Shared {
+    fn seal(&mut self, plain: &str) -> Result<Vec<u8>, Failure> {
+        self.held().seal(plain)
+    }
+
+    fn open(&mut self, sealed: &[u8]) -> Result<String, Failure> {
+        self.held().open(sealed)
+    }
+}
+
 /// How long a keyring that refused isn't asked again for what opens by itself, as each question would be the person's to
 /// close again. What they do themselves, saving a sign-in, asks at once.
 const ASKS_AGAIN: Duration = Duration::from_secs(5 * 60);
@@ -223,6 +265,10 @@ impl SecretService {
                     continue;
                 }
                 if item.is_locked().await? {
+                    // What the person asks for themselves is asked at once.
+                    if !make {
+                        keyring_asks::wait();
+                    }
                     item.unlock(None).await?;
                 }
                 let secret = item.secret().await?;
@@ -271,7 +317,7 @@ pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
     if let Some(kwallet) = super::kwallet::KWallet::asked(crate::arguments().into_iter()) {
         return Box::new(PasswordKeyring::new(kwallet, b"v11", oscrypt::LINUX_ROUNDS));
     }
-    Box::new(secret_service())
+    Box::new(Shared::here(|| Box::new(secret_service())))
 }
 
 #[cfg(target_os = "linux")]
@@ -345,6 +391,10 @@ impl<P: Passwords> Keyring for PortalKeyring<P> {
     }
 }
 
+/// `errSecItemNotFound`: the Keychain keeps no password by that name yet.
+#[cfg(target_os = "macos")]
+const NOT_KEPT: i32 = -25300;
+
 /// The Keychain's password for the app: pairing.spec.ts tries it on a Mac.
 #[cfg(target_os = "macos")]
 pub struct Keychain {
@@ -355,11 +405,32 @@ pub struct Keychain {
 #[cfg(target_os = "macos")]
 impl Passwords for Keychain {
     fn password(&mut self, make: bool) -> Result<Option<String>, Failure> {
+        use security_framework::os::macos::keychain::SecKeychain;
         use security_framework::passwords::{get_generic_password, set_generic_password};
-        match get_generic_password(&self.service, &self.account) {
+        let read = || get_generic_password(&self.service, &self.account);
+        // First with no dialog: only where the Keychain won't answer without one does it wait to be put, unless the
+        // person asked for this themselves.
+        let quietly = SecKeychain::disable_user_interaction()
+            .ok()
+            .map(|_quiet| read());
+        let read = match quietly {
+            Some(read)
+                if read
+                    .as_ref()
+                    .map_or_else(|error| error.code() == NOT_KEPT, |_| true) =>
+            {
+                read
+            }
+            _ => {
+                if !make {
+                    keyring_asks::wait();
+                }
+                read()
+            }
+        };
+        match read {
             Ok(password) => Ok(Some(String::from_utf8_lossy(&password).into_owned())),
-            // errSecItemNotFound: none kept yet.
-            Err(error) if error.code() == -25300 => {
+            Err(error) if error.code() == NOT_KEPT => {
                 if !make {
                     return Ok(None);
                 }
@@ -409,7 +480,9 @@ pub fn system_keyring(_window: &std::path::Path) -> Box<dyn Keyring> {
         service: format!("{APP_NAME} Safe Storage"),
         account: format!("{APP_NAME} Key"),
     };
-    Box::new(PasswordKeyring::new(passwords, b"v10", oscrypt::MAC_ROUNDS))
+    Box::new(Shared::here(|| {
+        Box::new(PasswordKeyring::new(passwords, b"v10", oscrypt::MAC_ROUNDS))
+    }))
 }
 
 #[cfg(windows)]
@@ -635,6 +708,40 @@ mod tests {
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(keyring.seal("a new sign-in").is_err());
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn two_that_need_the_keyring_put_its_question_once() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        /// A keyring whose question stays open a moment, as the person's answer takes; `Err` where they close it.
+        struct Asked(std::sync::Arc<AtomicU32>, Result<(), ()>);
+        impl Passwords for Asked {
+            fn password(&mut self, _: bool) -> Result<Option<String>, Failure> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(30));
+                let closed = |()| Failure::NoKeyring("closed".into());
+                self.1.map(|()| Some("a password".into())).map_err(closed)
+            }
+        }
+        let key = oscrypt::key_from(b"a password", oscrypt::LINUX_ROUNDS);
+        let sealed = oscrypt::seal(b"v11", &key, b"the token");
+        for (answer, opened) in [
+            (Ok(()), Ok("the token".to_owned())),
+            (Err(()), Err(Failure::NoKeyring("closed".into()))),
+        ] {
+            let asked = std::sync::Arc::new(AtomicU32::new(0));
+            let keyring =
+                PasswordKeyring::new(Asked(asked.clone(), answer), b"v11", oscrypt::LINUX_ROUNDS);
+            let shared = Shared::new(Box::new(keyring));
+            let both = [shared.clone(), shared].map(|mut one| {
+                let sealed = sealed.clone();
+                std::thread::spawn(move || one.open(&sealed))
+            });
+            for one in both {
+                assert_eq!(one.join().unwrap(), opened);
+            }
+            assert_eq!(asked.load(Ordering::SeqCst), 1);
+        }
     }
 
     #[cfg(target_os = "linux")]

@@ -9,6 +9,7 @@ pub mod clipboard;
 #[cfg(target_os = "linux")]
 pub mod graphics;
 pub mod icons;
+pub mod keyring_asks;
 #[cfg(target_os = "linux")]
 mod kwallet;
 pub mod metered;
