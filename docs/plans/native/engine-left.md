@@ -1,15 +1,21 @@
 # Stories that differ from the web
 
-All 3,063 stories in light and dark at 1x, on 25 December, native at 45b19c4c0. The web was taken whole at 20780bac4, and the stories of each component
-changed since once more. The 387 with a dialog were counted again with patches 217 and 219: no other fails, and three new ones, which close one in view, pass. 2x was last counted whole at 34647db2d.
+All 3,117 stories both sides draw, in light and dark at 1x, on 26 December: native at 3e16ba052, the web taken whole on the same head. 2x was last
+counted whole at 34647db2d.
 
 | | pass | accepted | fail |
 | --- | --- | --- | --- |
-| light | 2,999 | 41 | 23 |
-| dark | 3,002 | 40 | 21 |
+| light | 3,044 | 45 | 28 |
+| dark | 3,043 | 48 | 26 |
 
-23 stories fail somewhere, all but two of them in both themes. What is accepted is in `conformance/accepted.json`, 56 entries, each with its reason; an
+28 stories fail somewhere, all but two of them in both themes. What is accepted is in `conformance/accepted.json`, 59 entries, each with its reason; an
 entry that only raises a threshold leaves its story counted as passing, so it isn't unused for that.
+
+The gallery draws from data written out of the stories (`bun run stories`, `bun run plays`), which git doesn't keep: write it anew after a merge, or a
+story that changed fails for its old data. Take the web on a quiet machine: two stories failed for a busy one, and passed taken again.
+
+Four of them were a fault of the web's own and are mended since: the small pictures of what an account brings (`screens-accountdoor`,
+`screens-accountdoor-cloudaccountpanel--signed-out`) were cut off, as two rules of one weight went by which file loaded last.
 
 ## The gallery's, not the app's (3)
 
@@ -18,6 +24,11 @@ entry that only raises a threshold leaves its story counted as passing, so it is
 - `screens-newproject--all-states`: its screens are drawn at `zoom: 0.62`, where Chromium rounds each font's height and each border at the smaller size:
   1.03 px by the foot, where 1 may be. The screen at its own size agrees.
 - `screens-welcome--coordinator`: the same words in the same place, given by native a word at a time and by the web a line at a time.
+
+## A line broken a letter apart (1)
+
+- `thread-question--long-words`: a word of 200 letters has one letter more in its third line on the web, which runs it 0.02 px past its room. Both allow a
+  64th of a pixel; where the rest comes from wasn't looked for.
 
 ## A frame early or late, or a part one side doesn't name (16)
 
@@ -28,8 +39,7 @@ Judged by their numbers, not by eye. Where no cause is said, it wasn't looked fo
 - `setup-plansandreviews--changed`: the content is 1 px down in one frame of the web's.
 - `primitives-segmented--choosing-by-keyboard`, `setup-taskpreviews-planpreview--changing-the-setting`: the segments glide by up to 4 px and by a
   thirtieth of one otherwise, on their way.
-- `outputs-shipbutton--guide-edits`, `--guide-no-reviewer`: the guide's switch glides 0.16 px otherwise and its options a step behind. The dialog it opens
-  vanished as it closed, as most did; it fades now (patch 219).
+- `outputs-shipbutton--guide-edits`, `--guide-no-reviewer`: the guide's switch glides 0.16 px otherwise and its options a step behind.
 - `screens-whatsnew--narrow`: two bars of the log are half a pixel narrower.
 - `outputs-whatitmade--amended-feature`, `setup-agenttabs--turned-off`, `setup-taskfolders--remove-asks-first`, `thread-code--on-the-workbench`: native goes on
   naming a part that the web has let go.
