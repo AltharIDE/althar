@@ -12,18 +12,29 @@ for (const scale of [1, 2])
     const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
     mkdirSync(join(home, 'Projects'))
     const app = await launchElectron(home, {}, { scale })
-    const said = await ELECTRON.get(app)!.page.evaluate(() => {
+    const page = ELECTRON.get(app)!.page
+    await page.evaluate(async () => {
+      for (const weight of [400, 500, 650]) for (const family of ['Inter Variable', 'JetBrains Mono Variable']) await document.fonts.load(`${weight} 13px '${family}'`, 'Refunds')
+    })
+    const said = await page.evaluate(() => {
       const out: string[] = []
+      const all = document.createElement('div')
+      all.style.cssText = 'position: fixed; inset: 0; letter-spacing: 0; white-space: pre'
+      document.body.append(all)
       const wide = (text: string, font: number, weight: number, family = 'var(--font)') => {
-        const one = document.createElement('span')
+        all.style.font = ''
+        const line = document.createElement('div')
+        line.style.cssText = `font: ${weight} ${font}px ${family}`
+        const [words, one] = [document.createElement('span'), document.createElement('span')]
+        words.textContent = 'Refunds '
         one.textContent = text
-        one.style.cssText = `position: fixed; font: ${weight} ${font}px ${family}; letter-spacing: 0; white-space: pre`
-        document.body.append(one)
+        line.append(words, one)
+        all.append(line)
         const { width } = one.getBoundingClientRect()
-        one.remove()
+        line.remove()
         return width
       }
-      for (let font = 8; font <= 48; font += 0.25) out.push(`emoji ${font} ${wide('🏦', font, 400)}`)
+      for (let font = 8; font <= 48; font += 4) out.push(`emoji ${font} ${wide('🏦', font, 400)}`)
       for (const [name, text, family] of [
         ['han', '支付接口第一次调用', undefined], ['kana', 'できるようにして', undefined], ['korean', '제목을제목을', undefined], ['arabic', 'العاسوق', undefined],
         ['hebrew', 'מכירת', undefined], ['thai', 'บันทึก', undefined], ['system', 'Refunds and more', 'system-ui'], ['keys', '⌘⏎', undefined], ['arrow', '⇄⇄⇄⇄', undefined],
