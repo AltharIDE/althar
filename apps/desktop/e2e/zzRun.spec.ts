@@ -27,6 +27,8 @@ for (let again = 0; again < 10; again++) test(`${again} ` + 'a real run crosses 
   const repo = repository(home)
   writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.cjs' } }))
   writeFileSync(join(repo, 'serve.cjs'), SERVER)
+  // npm says there is a newer one as it ends, now and then, which would push a line off the tail's head.
+  writeFileSync(join(repo, '.npmrc'), 'update-notifier=false\n')
   const env = {
     ...process.env,
     GIT_AUTHOR_NAME: 'Test',
