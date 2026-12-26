@@ -17,7 +17,9 @@ use althar_kit_reads::lightbox::Lightbox;
 use althar_kit_reads::markdown::MarkdownFile;
 use althar_kit_reads::shell::{DocRef, ImageRef, ShownFile, ThreadShell};
 use althar_kit_thread::doc_panel::{DocPanel, DocPanelProps};
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+};
 use jiff::Timestamp;
 
 use super::table_document::TableDocument;
@@ -271,16 +273,28 @@ impl ThreadHost {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        if let Some(panel) = self.0.code.panel(width, now, code, window, cx) {
-            return Some(panel);
+        let file = self.0.code.panel(width, now, code, window, cx);
+        let open = self.0.open.borrow().clone();
+        let under = open.map(|open| {
+            let panel = match open {
+                Open::Document(doc) => self.document(doc, version, window, cx),
+                Open::Table(table) => self.table(&table, version),
+                Open::File(file) => self.file(&file, version, window, cx),
+            };
+            self.0.code.over(panel)
+        });
+        match (file, under) {
+            // What is under a file stays, not drawn, as the web's `hidden`: how far down it is, and what in it had the
+            // focus, which Back gives back to the link pressed.
+            (Some(file), Some(under)) => Some(
+                div()
+                    .size_full()
+                    .child(file)
+                    .child(div().hidden().child(under))
+                    .into_any_element(),
+            ),
+            (file, under) => file.or(under),
         }
-        let open = self.0.open.borrow().clone()?;
-        let panel = match open {
-            Open::Document(doc) => self.document(doc, version, window, cx),
-            Open::Table(table) => self.table(&table, version),
-            Open::File(file) => self.file(&file, version, window, cx),
-        };
-        Some(self.0.code.over(panel))
     }
 
     fn opens_document(&self, doc: DocRef) {
