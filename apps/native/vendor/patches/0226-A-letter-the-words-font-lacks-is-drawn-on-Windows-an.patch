@@ -11,17 +11,20 @@ letters, a stretch of one script at a time. A cluster is one font's whole, so tw
 after what takes none is a sign of its own. What none of them has is left to DirectWrite.
 
 On a Mac the cascade's face was drawn as it was given, a family's regular beside words of 500: the family is asked again for the face
-nearest their weight, as Chromium asks it, whose nearest for Arabic is Geeza Pro's bold.
+nearest their weight, as Chromium asks it, whose nearest for Arabic is Geeza Pro's bold. PingFang's letters are set apart by its own
+`trak` table, which CoreText heeds in the system's fonts alone and HarfBuzz in all. And an emoji is as many of the display's whole
+pixels wide as Chromium's: CoreText's are those of a display that isn't dense, 17 wide at 13px where Chromium's is 13 on a Retina
+one. So a line is laid out for the scale its window draws at (`layout_line_at`).
 ---
  gpui/src/platform.rs                          |  10 +
  gpui/src/text_system.rs                       |   1 +
  gpui/src/text_system/line_layout.rs           |  18 +-
- gpui_platform_apple/src/text_system.rs        | 314 ++++++++++-
+ gpui_platform_apple/src/text_system.rs        | 355 +++++++++++-
  gpui_platform_windows/Cargo.toml              |   6 +
  .../src/chromium_fallback.rs                  | 524 ++++++++++++++++++
  gpui_platform_windows/src/direct_write.rs     | 219 +++++++-
  .../src/gpui_platform_windows.rs              |   1 +
- 8 files changed, 1084 insertions(+), 9 deletions(-)
+ 8 files changed, 1125 insertions(+), 9 deletions(-)
  create mode 100644 gpui_platform_windows/src/chromium_fallback.rs
 
 diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
@@ -162,7 +165,7 @@ index 5aa29f3..cb3cfc3 100644
              wrap_width: self.wrap_width,
              max_lines: self.max_lines,
 diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
-index a3e7ed5..1b84e15 100644
+index a3e7ed5..c69976a 100644
 --- a/gpui_platform_apple/src/text_system.rs
 +++ b/gpui_platform_apple/src/text_system.rs
 @@ -17,7 +17,8 @@ use core_text::{
@@ -175,10 +178,15 @@ index a3e7ed5..1b84e15 100644
          kCTFontWidthTrait,
      },
      line::CTLine,
-@@ -91,6 +92,11 @@ struct AppleTextSystemState {
+@@ -91,6 +92,16 @@ struct AppleTextSystemState {
      letter_spacings: Vec<Pixels>,
      /// A variable font's face made at an exact `wght`, by the face it was made from.
      weight_variants: FxHashMap<(FontId, u32), FontId>,
++    /// The scale a line was last set for.
++    scale_factor: f32,
++    /// Each font's `trak` table with its units to the em, where it has one that CoreText doesn't heed: it does the
++    /// system's own fonts', whose names start with a dot.
++    tracks: FxHashMap<FontId, Option<(Vec<u8>, f32)>>,
 +    /// The weight a face made at an exact one was asked at.
 +    asked_weights: FxHashMap<FontId, f32>,
 +    /// The face of a fallback's family nearest the weight of the words it stands among, by the fallback's name, the
@@ -187,21 +195,25 @@ index a3e7ed5..1b84e15 100644
      font_selections: FxHashMap<Font, FontId>,
      font_ids_by_postscript_name: FxHashMap<String, FontId>,
      font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
-@@ -114,6 +120,8 @@ impl AppleTextSystem {
+@@ -114,6 +125,10 @@ impl AppleTextSystem {
              font_selections: FxHashMap::default(),
              letter_spacings: Vec::new(),
              weight_variants: FxHashMap::default(),
++            scale_factor: 1.0,
++            tracks: FxHashMap::default(),
 +            asked_weights: FxHashMap::default(),
 +            weighed_fallbacks: FxHashMap::default(),
              font_ids_by_postscript_name: FxHashMap::default(),
              font_ids_by_font_key: FxHashMap::default(),
              has_color_glyphs: Vec::new(),
-@@ -245,7 +253,19 @@ impl PlatformTextSystem for AppleTextSystem {
+@@ -245,7 +260,21 @@ impl PlatformTextSystem for AppleTextSystem {
      }
  
      fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
 -        self.0.write().layout_line(text, font_size, font_runs)
-+        self.layout_line_at(text, font_size, font_runs, 1.0)
++        // Measured for no window, as where a line is broken, it is for the one that drew last.
++        let scale_factor = self.0.read().scale_factor;
++        self.layout_line_at(text, font_size, font_runs, scale_factor)
 +    }
 +
 +    fn layout_line_at(
@@ -211,13 +223,13 @@ index a3e7ed5..1b84e15 100644
 +        font_runs: &[FontRun],
 +        scale_factor: f32,
 +    ) -> LineLayout {
-+        self.0
-+            .write()
-+            .layout_line(text, font_size, font_runs, scale_factor)
++        let mut state = self.0.write();
++        state.scale_factor = scale_factor;
++        state.layout_line(text, font_size, font_runs, scale_factor)
      }
  
      fn recommended_rendering_mode(
-@@ -483,9 +503,112 @@ impl AppleTextSystemState {
+@@ -483,9 +512,130 @@ impl AppleTextSystemState {
          self.letter_spacings.push(self.letter_spacings[font_id.0]);
          self.fonts.push(font);
          self.weight_variants.insert(key, variant_id);
@@ -225,6 +237,24 @@ index a3e7ed5..1b84e15 100644
          variant_id
      }
  
++    /// The room a font's own `trak` table gives each letter at `size`, as HarfBuzz reads it for a browser: PingFang's are
++    /// set apart where they are small.
++    fn tracking(&mut self, font_id: FontId, size: f32) -> f32 {
++        const TRAK: u32 = u32::from_be_bytes(*b"trak");
++        let fonts = &self.fonts;
++        let known = self.tracks.entry(font_id).or_insert_with(|| {
++            let font = fonts[font_id.0].native_font();
++            if font.postscript_name().starts_with('.') {
++                return None;
++            }
++            let table = font.get_font_table(TRAK)?;
++            Some((table.bytes().to_vec(), font.units_per_em() as f32))
++        });
++        (known.as_ref())
++            .and_then(|(table, units)| Some(tracking_in(table, size)? / units * size))
++            .unwrap_or(0.0)
++    }
++
 +    /// A fallback at the weight of the words it stands among, as Chromium has it (`GetAlternateFontPlatformData`): the
 +    /// cascade gives a family's regular face for words a little heavier than it, and a browser asks the family again, whose
 +    /// nearest may be its bold. None where that is the face there is.
@@ -330,7 +360,7 @@ index a3e7ed5..1b84e15 100644
      fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
          Ok(size_from_vector2f(
              self.fonts[font_id.0].advance(glyph_id.0)?,
-@@ -646,13 +769,20 @@ impl AppleTextSystemState {
+@@ -646,13 +796,20 @@ impl AppleTextSystemState {
          font
      }
  
@@ -352,7 +382,7 @@ index a3e7ed5..1b84e15 100644
  
          {
              let mut text = text;
-@@ -679,6 +809,7 @@ impl AppleTextSystemState {
+@@ -679,6 +836,7 @@ impl AppleTextSystemState {
                      f32::from(self.letter_spacings[run.font_id.0]),
                  ));
  
@@ -360,7 +390,7 @@ index a3e7ed5..1b84e15 100644
                  let font_metrics = font.metrics();
                  let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
                  max_ascent = max_ascent.max(font_metrics.ascent * font_scale);
-@@ -749,7 +880,10 @@ impl AppleTextSystemState {
+@@ -749,7 +907,10 @@ impl AppleTextSystemState {
              }
          }
          // Retrieve the glyphs from the shaped line, converting UTF16 offsets to UTF8 offsets.
@@ -372,7 +402,7 @@ index a3e7ed5..1b84e15 100644
          let glyph_runs = line.glyph_runs();
          let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
          let mut ix_converter = StringIndexConverter::new(text);
-@@ -786,6 +920,11 @@ impl AppleTextSystemState {
+@@ -786,7 +947,16 @@ impl AppleTextSystemState {
                      .downcast::<CTFont>()
                      .unwrap()
              };
@@ -382,20 +412,27 @@ index a3e7ed5..1b84e15 100644
 +                && font.family_name().contains("Apple Color Emoji"))
 +            .then(|| emoji_width(f32::from(font_size) * scale_factor) / scale_factor);
              let font_id = self.id_for_native_font(font);
++            let tracking = match emoji_width {
++                Some(_) => 0.0,
++                None => self.tracking(font_id, f32::from(font_size)),
++            };
  
              let glyphs = match runs.last_mut() {
-@@ -860,6 +999,10 @@ impl AppleTextSystemState {
+                 Some(run) if run.font_id == font_id => &mut run.glyphs,
+@@ -860,6 +1030,12 @@ impl AppleTextSystemState {
                      index: ix_converter.utf8_ix,
                      is_emoji: self.is_emoji(font_id),
                  });
 +                let room = (end - position.x) as f32;
 +                if let Some(width) = emoji_width.filter(|_| room > 0.0) {
 +                    unseen += room - width;
++                } else if room > 0.0 {
++                    unseen -= tracking;
 +                }
                  if is_mark {
                      unseen += (end - position.x) as f32;
                  }
-@@ -879,6 +1022,89 @@ impl AppleTextSystemState {
+@@ -879,6 +1055,80 @@ impl AppleTextSystemState {
      }
  }
  
@@ -419,18 +456,6 @@ index a3e7ed5..1b84e15 100644
 +    width.round()
 +}
 +
-+/// The room a font's own `trak` table gives each letter at `size`, as HarfBuzz reads it for a browser; CoreText gives it
-+/// to the system's font alone.
-+fn tracking(font: &CTFont, size: f32) -> f32 {
-+    const TRAK: u32 = u32::from_be_bytes(*b"trak");
-+    let Some(table) = font.get_font_table(TRAK) else {
-+        return 0.0;
-+    };
-+    let table: &[u8] = &table;
-+    let units = font.units_per_em() as f32;
-+    tracking_in(table, size).map_or(0.0, |value| value / units * size)
-+}
-+
 +/// What a `trak` table's normal track says at `size`, in the font's units: between the sizes it names, on the line between
 +/// them.
 +fn tracking_in(table: &[u8], size: f32) -> Option<f32> {
@@ -442,9 +467,12 @@ index a3e7ed5..1b84e15 100644
 +    }
 +    let (tracks, sizes) = (usize::from(u16_at(across)?), usize::from(u16_at(across + 2)?));
 +    let sizes_at = usize::try_from(i32_at(across + 4)?).ok()?;
++    // The normal track, or the one there is.
++    let track = |ix: usize| across + 8 + ix * 8;
 +    let normal = (0..tracks)
-+        .map(|track| across + 8 + track * 8)
-+        .find(|&at| i32_at(at) == Some(0))?;
++        .map(track)
++        .find(|&at| i32_at(at) == Some(0))
++        .or((tracks == 1).then_some(track(0)))?;
 +    let values_at = usize::from(u16_at(normal + 6)?);
 +    let point = |ix: usize| {
 +        Some((
@@ -485,7 +513,7 @@ index a3e7ed5..1b84e15 100644
  /// A mark that says which way the words beside it are read, and is never seen. CoreText gives one its font
  /// lacks the room of a space.
  fn is_direction_mark(character: char) -> bool {
-@@ -1045,6 +1271,49 @@ mod tests {
+@@ -1045,6 +1295,66 @@ mod tests {
      };
      use std::sync::Arc;
  
@@ -519,23 +547,40 @@ index a3e7ed5..1b84e15 100644
 +        }
 +    }
 +
++    /// PingFang's letters are set apart by its own table, as Electron measured them at each size, in ems; Hiragino's, which has
++    /// none, stand as they are.
 +    #[test]
-+    fn zz_layout_line_probe() {
-+        for name in ["PingFangSC-Regular", "PingFangSC-Medium", "PingFangSC-Semibold", "HiraginoSans-W3", "AppleSDGothicNeo-Regular", "GeezaPro", "GeezaPro-Bold", "Thonburi", "LucidaGrande", "KohinoorDevanagari-Regular", "AppleSymbols", ".SFNS-Regular", "Menlo-Regular", "CourierNewPSMT", "Helvetica", "AppleColorEmoji"] {
-+            let font = core_text::font::new_from_name(name, 13.).unwrap();
-+            let said: Vec<String> = [9., 10., 11., 12., 12.5, 13., 13.5, 14., 15., 16., 18., 20., 24., 26., 28., 32., 36., 40.]
-+                .map(|size: f32| format!("{size}:{:.4}", super::tracking(&font, size) / size)).to_vec();
-+            println!("PROBE trak {name} {} {}", font.postscript_name(), said.join(" "));
-+            if let Some(table) = font.get_font_table(u32::from_be_bytes(*b"trak")) {
-+                println!("PROBE table {name} {} units {} {:02x?}", table.len(), font.units_per_em(), &table.bytes()[..table.bytes().len().min(600)]);
-+            }
++    fn layout_line_sets_letters_apart_by_their_fonts_table() {
++        let fonts = AppleTextSystem::new();
++        let font_id = fonts.font_id(&font("Helvetica Neue")).unwrap();
++        let width = |text: &str, size: f32| {
++            let run = FontRun {
++                len: text.len(),
++                font_id,
++            };
++            f32::from(fonts.layout_line(text, px(size), &[run]).width) / size
++        };
++        for (size, wide) in [
++            (9., 9.1984),
++            (12., 9.1895),
++            (13., 9.1803),
++            (16., 9.1802),
++            (18., 9.1710),
++            (24., 9.1172),
++            (32., 9.0811),
++            (40., 9.0617),
++        ] {
++            let is = width("支付接口第一次调用", size);
++            assert!((is - wide).abs() < 0.002, "{is} at {size}, not {wide}");
 +        }
++        let is = width("できるようにして", 13.);
++        assert!((is - 7.9405).abs() < 0.002, "{is}");
 +    }
 +
      #[test]
      fn color_glyph_support_is_detected_from_tables() {
          let fonts = AppleTextSystem::new();
-@@ -1066,6 +1335,43 @@ mod tests {
+@@ -1066,6 +1376,43 @@ mod tests {
          assert!(state.is_emoji(color_id));
      }
  
