@@ -1004,6 +1004,54 @@ fn core_text_weight(weight: f32) -> f64 {
     WEIGHTS[((weight as usize - 50) / 100).min(8)]
 }
 
+/// The room a font's own `trak` table gives each letter at `size`, as HarfBuzz reads it for a browser; CoreText gives it
+/// to the system's font alone.
+fn tracking(font: &CTFont, size: f32) -> f32 {
+    const TRAK: u32 = u32::from_be_bytes(*b"trak");
+    let Some(table) = font.get_font_table(TRAK) else {
+        return 0.0;
+    };
+    let table: &[u8] = &table;
+    let units = font.units_per_em() as f32;
+    tracking_in(table, size).map_or(0.0, |value| value / units * size)
+}
+
+/// What a `trak` table's normal track says at `size`, in the font's units: between the sizes it names, on the line between
+/// them.
+fn tracking_in(table: &[u8], size: f32) -> Option<f32> {
+    let u16_at = |at: usize| Some(u16::from_be_bytes(table.get(at..at + 2)?.try_into().ok()?));
+    let i32_at = |at: usize| Some(i32::from_be_bytes(table.get(at..at + 4)?.try_into().ok()?));
+    let across = usize::from(u16_at(6)?);
+    if across == 0 {
+        return None;
+    }
+    let (tracks, sizes) = (usize::from(u16_at(across)?), usize::from(u16_at(across + 2)?));
+    let sizes_at = usize::try_from(i32_at(across + 4)?).ok()?;
+    let normal = (0..tracks)
+        .map(|track| across + 8 + track * 8)
+        .find(|&at| i32_at(at) == Some(0))?;
+    let values_at = usize::from(u16_at(normal + 6)?);
+    let point = |ix: usize| {
+        Some((
+            i32_at(sizes_at + ix * 4)? as f32 / 65536.0,
+            f32::from(u16_at(values_at + ix * 2)? as i16),
+        ))
+    };
+    let mut before = point(0)?;
+    if size <= before.0 {
+        return Some(before.1);
+    }
+    for ix in 1..sizes {
+        let next = point(ix)?;
+        if size <= next.0 {
+            let along = (size - before.0) / (next.0 - before.0);
+            return Some(before.1 + (next.1 - before.1) * along);
+        }
+        before = next;
+    }
+    Some(before.1)
+}
+
 /// Whether a font has every letter of a stretch, but for the marks nobody sees.
 fn has_all(font: &CTFont, letters: &[u16]) -> bool {
     let letters: Vec<u16> = (letters.iter().copied())
@@ -1187,64 +1235,11 @@ mod tests {
 
     #[test]
     fn zz_layout_line_probe() {
-        use core_foundation::{base::TCFType, dictionary::CFDictionary, number::CFNumber, string::CFString};
-        use core_text::font_descriptor::*;
-        let fonts = AppleTextSystem::new();
-        for (text, sizes) in [
-            ("🏦", &[9., 10., 11., 11.5, 12., 12.5, 13., 14., 15., 16., 18., 20., 22., 24., 26., 28., 32.][..]),
-            ("支付接口第一次调用失败", &[11., 13., 15., 20., 26.]),
-            ("できるようにして", &[13., 26.]),
-            ("제목을", &[13., 26.]),
-            ("العاسوق", &[13., 26.]),
-            ("บันทึก", &[13., 26.]),
-        ] {
-            for &size in sizes {
-                let run = FontRun { len: text.len(), font_id: fonts.font_id(&font("Helvetica Neue")).unwrap() };
-                let line = fonts.layout_line(text, px(size), &[run]);
-                let state = fonts.0.read();
-                for run in &line.runs {
-                    let native = state.fonts[run.font_id.0].native_font().clone_with_font_size(size as f64);
-                    let glyphs: Vec<u16> = run.glyphs.iter().map(|glyph| glyph.id.0 as u16).collect();
-                    let mut advances = vec![core_graphics::geometry::CGSize::new(0., 0.); glyphs.len()];
-                    let sum = unsafe { native.get_advances_for_glyphs(0, glyphs.as_ptr(), advances.as_mut_ptr(), glyphs.len() as isize) };
-                    let units = state.fonts[run.font_id.0].metrics().units_per_em as f32;
-                    let design: f32 = glyphs.iter().map(|&id| state.advance(run.font_id, GlyphId(id as u32)).unwrap().width / units * size).sum();
-                    println!("PROBE width {text} {size} line {} font {sum} design {design} {}", f32::from(line.width), native.postscript_name());
-                }
-            }
-        }
-        for words in ["Helvetica Neue", ".AppleSystemUIFont", "Lilex"] {
-            if words == "Lilex" {
-                fonts.add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf"))]).unwrap();
-            }
-            for weight in [400., 500., 600., 700.] {
-                let mut asked = font(words);
-                asked.weight = gpui::FontWeight(weight);
-                let id = fonts.font_id(&asked).unwrap();
-                let native = fonts.0.read().fonts[id.0].native_font();
-                let traits = native.symbolic_traits();
-                println!("PROBE words {words} {weight} {} traits {traits:#x} weight {}", native.postscript_name(), native.all_traits().normalized_weight());
-                for family in ["Geeza Pro", "Lucida Grande", "Thonburi", "PingFang SC"] {
-                    let mut said = String::new();
-                    for (name, symbolic) in [("as is", Some(traits as i64)), ("masked", Some((traits & 0x63) as i64)), ("none", None)] {
-                        for weight in [0.0, 0.23, 0.3, 0.4] {
-                            let mut pairs = vec![(unsafe { CFString::wrap_under_get_rule(kCTFontWeightTrait) }, CFNumber::from(weight).as_CFType())];
-                            if let Some(symbolic) = symbolic {
-                                pairs.push((unsafe { CFString::wrap_under_get_rule(kCTFontSymbolicTrait) }, CFNumber::from(symbolic).as_CFType()));
-                            }
-                            let traits = CFDictionary::from_CFType_pairs(&pairs);
-                            let attributes = CFDictionary::from_CFType_pairs(&[
-                                (unsafe { CFString::wrap_under_get_rule(kCTFontFamilyNameAttribute) }, CFString::new(family).as_CFType()),
-                                (unsafe { CFString::wrap_under_get_rule(kCTFontTraitsAttribute) }, traits.as_CFType()),
-                            ]);
-                            let found = core_text::font::new_from_descriptor(&new_from_attributes(&attributes), 13.);
-                            said += &format!(" {name}/{weight}={}({:.2})", found.postscript_name(), found.all_traits().normalized_weight());
-                        }
-                    }
-                    println!("PROBE family {family}{said}");
-                    if words != "Helvetica Neue" || weight != 400. { if family == "Geeza Pro" { continue; } else { break; } }
-                }
-            }
+        for name in ["PingFangSC-Regular", "PingFangSC-Medium", "PingFangSC-Semibold", "HiraginoSans-W3", "AppleSDGothicNeo-Regular", "GeezaPro", "GeezaPro-Bold", "Thonburi", "LucidaGrande", "KohinoorDevanagari-Regular", "AppleSymbols", ".SFNS-Regular", "Menlo-Regular", "CourierNewPSMT", "Helvetica", "AppleColorEmoji"] {
+            let font = core_text::font::new_from_name(name, 13.).unwrap();
+            let said: Vec<String> = [9., 10., 11., 12., 12.5, 13., 13.5, 14., 15., 16., 18., 20., 24., 26., 28., 32., 36., 40.]
+                .map(|size: f32| format!("{size}:{:.4}", super::tracking(&font, size) / size)).to_vec();
+            println!("PROBE trak {name} {} {}", font.postscript_name(), said.join(" "));
         }
     }
 
