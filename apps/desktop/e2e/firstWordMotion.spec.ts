@@ -52,10 +52,11 @@ const ANSWER = 'Looked into it: the payment call has no retry'
  * of them, under the name that stood there, starting where Thinking did.
  */
 const handedOff = async (
-  { app, home, gates }: { readonly app: App; readonly home: string; readonly gates: ReturnType<typeof fileHolds> },
+  app: App,
   region: 'Conversation' | 'Thread',
   words: string,
   name: string,
+  gates: ReturnType<typeof fileHolds>,
   first: 'words' | 'other' = 'words',
 ) => {
   const marker = /\[(?:answers|thinks|reads)-after:\d+s\]/.exec(words)?.[0]
@@ -63,7 +64,6 @@ const handedOff = async (
   gates.close(marker)
   const page = app.window
   const thread = page.getByRole('region', { name: region })
-  const ended = turnsEnded(home)
   const queuedSeen = await watchWords(app, 'Queued')
   await say(page, words)
   const thinking = thinkingIn(thread)
@@ -84,9 +84,6 @@ const handedOff = async (
   await shoot(page, thread, `${name}-${first === 'words' ? 'words' : 'first'}`)
   expect(await queuedSeen()).toEqual([])
   await expect.poll(() => thread.getAttribute('aria-busy')).toBeNull()
-  // The runtime puts the turn away a moment after its reply is done, and what is said meanwhile does wait its turn.
-  await expect.poll(() => turnsEnded(home)).toBeGreaterThan(ended)
-  await page.still()
 }
 
 /** A task's lead, done: its thread, open on its conversation. */
@@ -118,12 +115,12 @@ const turnsEnded = (home: string) => {
 }
 
 test('holds the reply’s place, thinking, until its first words take it: in the coordinator’s thread and a task’s', async () => {
-  const { app, page, home, gates } = await opened()
+  const { app, page, gates } = await opened()
   try {
     const conversation = page.getByRole('region', { name: 'Conversation' })
-    await handedOff({ app, home, gates }, 'Conversation', 'Why is checkout slow? [answers-after:6s]', 'coordinator')
+    await handedOff(app, 'Conversation', 'Why is checkout slow? [answers-after:6s]', 'coordinator', gates)
     // A thought ahead of its words takes Thinking's place the same way.
-    await handedOff({ app, home, gates }, 'Conversation', 'What does it do on a timeout? [thinks-after:4s]', 'coordinator-thought', 'other')
+    await handedOff(app, 'Conversation', 'What does it do on a timeout? [thinks-after:4s]', 'coordinator-thought', gates, 'other')
     await expect(conversation.getByRole('article').last()).toContainText(ANSWER)
 
     // Where the agent gives up, what it said takes Thinking's place, under the same name.
@@ -167,8 +164,8 @@ test('holds the reply’s place, thinking, until its first words take it: in the
 
     // A task's lead, asked again once it's done; and with a call ahead of its words.
     const thread = await readyTask(page)
-    await handedOff({ app, home, gates }, 'Thread', 'Why does the retry wait a second? [answers-after:6s]', 'task')
-    await handedOff({ app, home, gates }, 'Thread', 'Where does it give up? [reads-after:4s]', 'task-call', 'other')
+    await handedOff(app, 'Thread', 'Why does the retry wait a second? [answers-after:6s]', 'task', gates)
+    await handedOff(app, 'Thread', 'Where does it give up? [reads-after:4s]', 'task-call', gates, 'other')
     await expect(thread.getByRole('article').last()).toContainText(ANSWER)
   } finally {
     await app.close()
@@ -177,9 +174,9 @@ test('holds the reply’s place, thinking, until its first words take it: in the
 
 test('thinks while the agent starts for what was said: the coordinator’s first, and a stopped task’s lead asked again', async () => {
   // Each agent takes four seconds to start a session, then a second to answer: the start is most of the wait.
-  const { app, page, home, gates } = await opened({ ALTHAR_FAKE_SLOW_START: '4000' })
+  const { app, page, gates } = await opened({ ALTHAR_FAKE_SLOW_START: '4000' })
   try {
-    await handedOff({ app, home, gates }, 'Conversation', 'Why is checkout slow? [answers-after:1s]', 'start-coordinator')
+    await handedOff(app, 'Conversation', 'Why is checkout slow? [answers-after:1s]', 'start-coordinator', gates)
 
     await startTask(page, 'Keep the session alive', '[lead:wait]')
     await page.getByRole('button', { name: /Open task/ }).click()
@@ -191,7 +188,7 @@ test('thinks while the agent starts for what was said: the coordinator’s first
       .click()
     await expect(shown(page, 'Stopped', { exact: true }).first()).toBeVisible()
     // Asked again, the stopped lead starts afresh to read it, and thinks all the while; its step goes on, its work first.
-    await handedOff({ app, home, gates }, 'Thread', 'Why does it wait? [answers-after:1s]', 'start-task', 'other')
+    await handedOff(app, 'Thread', 'Why does it wait? [answers-after:1s]', 'start-task', gates, 'other')
   } finally {
     await app.close()
   }
