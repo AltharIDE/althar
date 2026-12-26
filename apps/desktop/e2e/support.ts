@@ -269,13 +269,7 @@ export const launch = async (
     timeout: budget.medium,
     // Chromium refuses to run as root with its sandbox, as in a container: there, without it.
     // And Chromium's switches a spec asks for, as for a camera where the machine has none.
-    args: [
-      build,
-      ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
-      ...displaySwitches,
-      ...switches,
-      ...(process.env.ALTHAR_TRIAL_SCALE === undefined ? [] : [`--force-device-scale-factor=${process.env.ALTHAR_TRIAL_SCALE}`]),
-    ],
+    args: [build, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches, ...switches],
     ...(scheme === 'system' ? { colorScheme: null } : {}),
     env: own ? ownEnv(home, env) : appEnv(home, env),
   })
