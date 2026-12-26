@@ -14344,7 +14344,7 @@ D min-width 0
 D overflow hidden
 D text-overflow ellipsis
 D color var(--t-1)
-R - .drawRows code
+R - .drawCard .drawRows code
 D font-family var(--mono)
 D font-size 10.5px
 D color var(--t-3)
