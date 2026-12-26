@@ -18,7 +18,7 @@
     "classes": {
       "all": 5442,
       "named": 5183,
-      "drawn": 4877
+      "drawn": 4942
     },
     "motions": {
       "all": 158,
@@ -687,8 +687,7 @@
     "coordinator/TaskCard/TaskCard.module.css": {
       "classes": 29,
       "specs": ["abandon", "abandonMerged", "about"],
-      "stories": true,
-      "unreached": ["found"]
+      "stories": true
     },
     "coordinator/Issue/Pixels.module.css": {
       "classes": 1,
@@ -877,13 +876,13 @@
       "classes": 17,
       "specs": ["boards", "browser", "canvases"],
       "stories": true,
-      "unreached": ["status", "facts"]
+      "unreached": ["facts"]
     },
     "composer/MergingPill/MergingPill.module.css": {
       "classes": 32,
       "specs": ["taskMerge"],
       "stories": true,
-      "unreached": ["contents", "going"]
+      "unreached": ["contents"]
     },
     "composer/Commands/CommandPanel.module.css": {
       "classes": 21,
@@ -916,7 +915,7 @@
       "classes": 15,
       "specs": ["drafts", "looseDictation"],
       "stories": true,
-      "unreached": ["faint", "edit"]
+      "unreached": ["edit"]
     },
     "browser/PagePanel/PagePanel.module.css": {
       "classes": 18,
@@ -961,8 +960,7 @@
     "thread/ComputerUse/ComputerUse.module.css": {
       "classes": 18,
       "specs": ["computerUse", "inTray", "mustWork"],
-      "stories": true,
-      "unreached": ["save"]
+      "stories": true
     },
     "thread/ReviewOffer/ReviewOffer.module.css": {
       "classes": 5,
@@ -973,7 +971,7 @@
       "classes": 45,
       "specs": ["browser", "firstRun", "graph"],
       "stories": true,
-      "unreached": ["dragging", "edge"]
+      "unreached": ["edge"]
     },
     "thread/RateLimit/RateLimit.module.css": {
       "classes": 2,
@@ -1098,7 +1096,7 @@
       "classes": 46,
       "specs": ["canvases", "code", "documentBeside"],
       "stories": true,
-      "unreached": ["byName", "peek"]
+      "unreached": ["peek"]
     },
     "thread/Terminal/Terminal.module.css": {
       "classes": 14,
@@ -1123,20 +1121,17 @@
     "thread/Canvas/Canvas.module.css": {
       "classes": 52,
       "specs": ["artifactKept", "artifactThreads", "boardDownload"],
-      "stories": true,
-      "unreached": ["pageStill", "chipBare"]
+      "stories": true
     },
     "thread/Canvas/SaveToRepo.module.css": {
       "classes": 36,
       "specs": ["artifactKept", "boards"],
-      "stories": true,
-      "unreached": ["nameWrong", "quiet"]
+      "stories": true
     },
     "thread/Canvas/ArtifactPicture.module.css": {
       "classes": 17,
       "specs": ["artifactThreads"],
-      "stories": true,
-      "unreached": ["asks"]
+      "stories": true
     },
     "thread/Canvas/ArtifactHead.module.css": {
       "classes": 4,
@@ -1177,7 +1172,7 @@
       "classes": 20,
       "specs": ["abandon", "abandonMerged", "abandonUpNext"],
       "stories": true,
-      "unreached": ["bigDiagram", "fresh"]
+      "unreached": ["fresh"]
     },
     "thread/MergeLine/MergeLine.module.css": {
       "classes": 22,
@@ -1296,7 +1291,7 @@
       "classes": 19,
       "specs": [],
       "stories": true,
-      "unreached": ["dir", "number", "comment"]
+      "unreached": ["dir"]
     },
     "thread/ThreadNavigator/ThreadNavigator.module.css": {
       "classes": 6,
@@ -1534,8 +1529,7 @@
     "files/Sheet/Sheet.module.css": {
       "classes": 8,
       "specs": [],
-      "stories": true,
-      "unreached": ["none"]
+      "stories": true
     },
     "files/FileViewer/Bar.module.css": {
       "classes": 10,
@@ -1545,14 +1539,12 @@
     "files/FileViewer/FileViewer.module.css": {
       "classes": 9,
       "specs": [],
-      "stories": true,
-      "unreached": ["progress"]
+      "stories": true
     },
     "files/Notebook/Notebook.module.css": {
       "classes": 15,
       "specs": [],
-      "stories": true,
-      "unreached": ["raw", "aside", "drawn", "picture", "result", "empty"]
+      "stories": true
     },
     "files/Pages/Pages.module.css": {
       "classes": 8,
@@ -1568,8 +1560,7 @@
     "files/Rows/Rows.module.css": {
       "classes": 3,
       "specs": [],
-      "stories": true,
-      "unreached": ["empty"]
+      "stories": true
     },
     "files/Media/Media.module.css": {
       "classes": 6,
@@ -1601,7 +1592,7 @@
       "classes": 35,
       "specs": ["app", "diffColours", "escapeBack"],
       "stories": true,
-      "unreached": ["dir", "viewer"]
+      "unreached": ["dir"]
     },
     "outputs/ShipButton/ShipButton.module.css": {
       "classes": 15,
@@ -1611,14 +1602,12 @@
     "outputs/PostScreenshots/PostScreenshots.module.css": {
       "classes": 18,
       "specs": [],
-      "stories": true,
-      "unreached": ["missing"]
+      "stories": true
     },
     "outputs/LineComments/LineComments.module.css": {
       "classes": 25,
       "specs": ["diffColours", "sticks"],
-      "stories": true,
-      "unreached": ["more"]
+      "stories": true
     },
     "outputs/ChangeSet/ChangeTrack.module.css": {
       "classes": 19,
@@ -1711,8 +1700,7 @@
     "chrome/TerminalView/TerminalView.module.css": {
       "classes": 10,
       "specs": ["firstMinutes", "keyboardReaches", "lessMotion"],
-      "stories": true,
-      "unreached": ["find", "field", "options", "toggle", "on", "word", "count", "none"]
+      "stories": true
     },
     "chrome/QuitWork/QuitWork.module.css": {
       "classes": 1,
@@ -1760,7 +1748,7 @@
       "classes": 39,
       "specs": ["pageLink", "abandon", "abandonMerged"],
       "stories": true,
-      "unreached": ["sure", "done", "files", "path", "delta", "form", "plain"]
+      "unreached": ["done", "form"]
     },
     "chrome/RemoveProject/RemoveProject.module.css": {
       "classes": 2,
@@ -1889,7 +1877,7 @@
       "classes": 75,
       "specs": ["app", "asidesInPlace", "heldBack"],
       "stories": true,
-      "unreached": ["held", "hungMiddle"]
+      "unreached": ["hungMiddle"]
     },
     "setup/RepositoryClone/RepositoryClone.module.css": {
       "classes": 1,
@@ -1910,8 +1898,7 @@
     "setup/SettingsLayout/SettingsLayout.module.css": {
       "classes": 9,
       "specs": ["abandon", "abandonMerged", "about"],
-      "stories": true,
-      "unreached": ["action"]
+      "stories": true
     },
     "setup/Skills/Skills.module.css": {
       "classes": 24,
@@ -1937,8 +1924,7 @@
     "setup/Phones/PairPhone.module.css": {
       "classes": 26,
       "specs": ["featureFlags", "phoneApprovals", "phones"],
-      "stories": true,
-      "unreached": ["tooLong"]
+      "stories": true
     },
     "setup/Runnables/Runnables.module.css": {
       "classes": 23,
@@ -2052,8 +2038,7 @@
     "setup/Computers/Computers.module.css": {
       "classes": 112,
       "specs": ["computers", "featureFlags", "keyboardReaches"],
-      "stories": true,
-      "unreached": ["address", "pasteRow", "updateTrack", "releaseProblem"]
+      "stories": true
     },
     "setup/Accounts/AccountSignIn.module.css": {
       "classes": 22,
@@ -2068,20 +2053,17 @@
     "setup/AgentCatalog/AgentCatalog.module.css": {
       "classes": 6,
       "specs": ["agents"],
-      "stories": true,
-      "unreached": ["options"]
+      "stories": true
     },
     "setup/AgentCatalog/CatalogPicker.module.css": {
       "classes": 25,
       "specs": ["agents"],
-      "stories": false,
-      "unreached": ["problem", "placeholder", "placeholderMark", "placeholderWords"]
+      "stories": true
     },
     "setup/ProjectSetup/ProjectSetup.module.css": {
       "classes": 75,
       "specs": ["setupProject", "cloneInto", "homeWork"],
-      "stories": true,
-      "unreached": ["from", "zoneOver", "fieldsError"]
+      "stories": true
     },
     "setup/AboutAlthar/AboutAlthar.module.css": {
       "classes": 12,
@@ -2132,8 +2114,7 @@
     "setup/Relay/Relay.module.css": {
       "classes": 19,
       "specs": ["account", "relay", "featureFlags"],
-      "stories": true,
-      "unreached": ["bandUnder", "done"]
+      "stories": true
     },
     "setup/Relay/RelayWire.module.css": {
       "classes": 13,
@@ -2160,8 +2141,7 @@
     "screens/Welcome/Welcome.module.css": {
       "classes": 28,
       "specs": ["abandon", "abandonMerged", "abandonUpNext"],
-      "stories": true,
-      "unreached": ["over", "makerName"]
+      "stories": true
     },
     "screens/Welcome/Scenes.module.css": {
       "classes": 25,
@@ -2187,8 +2167,7 @@
     "screens/Artifacts/Artifacts.module.css": {
       "classes": 68,
       "specs": ["artifactKept", "artifactThreads", "boardPlace"],
-      "stories": true,
-      "unreached": ["noMatchLine"]
+      "stories": true
     },
     "screens/ComingNext/RoadmapPicture.module.css": {
       "classes": 73,
@@ -2203,8 +2182,7 @@
     "screens/WorkspaceWelcome/WorkspaceWelcome.module.css": {
       "classes": 83,
       "specs": [],
-      "stories": true,
-      "unreached": ["checking", "needState"]
+      "stories": true
     },
     "screens/ProjectRules/ProjectRules.module.css": {
       "classes": 23,
@@ -2220,8 +2198,7 @@
     "screens/YourAccount/YourAccount.module.css": {
       "classes": 41,
       "specs": ["account", "relay", "featureFlags"],
-      "stories": true,
-      "unreached": ["pictureOver", "providerMark"]
+      "stories": true
     },
     "screens/OpenFailed/OpenFailed.module.css": {
       "classes": 6,
@@ -2231,8 +2208,7 @@
     "screens/AccountDoor/AccountDoor.module.css": {
       "classes": 60,
       "specs": ["account", "relay", "settingsSections"],
-      "stories": true,
-      "unreached": ["againStart"]
+      "stories": true
     },
     "screens/NewProject/NewProject.module.css": {
       "classes": 46,

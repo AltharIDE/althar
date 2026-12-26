@@ -283,3 +283,20 @@ Their models, and the views where they ask or keep something, read handler by ha
 | A row of the chats at the home's side stood in a box of its own in their list, so each was its only child to a selector. | Nobody: the gallery's story put its focus on the row above. | It is the list's own, as on the web. |
 
 The one on a review's choices was Electron's too, and is mended in both; the rest are native's alone. Read after, whole: the project's conversation, home and its chats, automations and artifacts, their models and what their views ask or keep. Read in part: a task's rounds and standing, the board's cards, `kit-outputs`, `kit-board`, and `kit-thread`'s cards, searched for slices and for what is kept between frames. `kit-files`' notebook, media and bar were read whole. Not read: a task's graph.
+
+## The states no story showed
+
+The kit's classes native names that nothing had drawn (`conformance/ledger/unseen.ts`, `unshown`), each given a story on 26 December 2026 and drawn beside Electron's, in both themes. Each mend is held by its story, which differed before it.
+
+| What was wrong | What the person met | Now |
+| --- | --- | --- |
+| A diagram opened bigger than its room was centred in it, its start pushed out of reach. | A tall diagram's top cut off, with no way to scroll to it. | It starts at its start, and is centred where it fits. |
+| The field a sign-in's code is pasted in, on a worker, was as wide as the browser's plain one, not as its row. | A long code in a short field. | It fills its row. |
+| A new repository's name its host refused had a red edge, which Electron's hasn't. | A field that looked otherwise. | Its edge is a field's; it is invalid to a screen reader, and why is under it. |
+| A worker whose update failed said so in its button's name and in an alert inside it; the steps of an update were named Steps. | A screen reader said the failure twice, and not what the steps are of. | Once; and they are the update's, by its title. |
+| The way to a canvas's room, among the boards' controls, had no description. | Nothing said on it past its name. | As Electron's. |
+| Words in a terminal stood a pixel high on a screen of one pixel to a px. | Text a pixel off its cell. | They stand where xterm.js puts them. |
+| The text beside an open Session options moved two pixels from where it stood closed. | A line that shifted as it was pressed. | It stays. |
+| A notebook's words and its Markdown results were drawn as plain paragraphs, marks and all, and its pictures not at all. | Nobody: the app shows a notebook on its page for files, and only the gallery draws it so. | As the thread's markdown, with the drawings its cells hold. One held as a PNG is still an empty frame. |
+
+Electron's own, found beside them and left as they are, for the owner to decide: its terminal draws the match chosen as a grey selection, not in the amber Althar asks for; switching how a find matches leaves the matches and their count as they were; and in the dark a white line stands at the matches' room beside the scrollbar. Native does what was asked in each.
