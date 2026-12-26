@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_kit::ActiveTheme as _;
+use althar_kit::engine::Coming;
 use althar_kit::theme::{Appearance, Theme};
 use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnDiagram};
 use althar_shell::diagnostics::processes;
@@ -466,7 +467,10 @@ fn ensure_cef(core: &Core) -> Result<(), String> {
 
 /// Fetches CEF (blocking), saying how it stands as it comes: to `told`, and in words to whatever on show waits on it.
 fn fetch_cef(core: &Core, told: &mut dyn FnMut(State)) -> Result<(), String> {
-    let installer = installer(&core.data).ok_or_else(|| Why::Unsupported.words())?;
+    let Some(installer) = installer(&core.data) else {
+        say_engine(None);
+        return Err(Why::Unsupported.words().into());
+    };
     let fetched = installer.install(&mut |state| {
         say_engine(Some(&state));
         told(state);
@@ -477,18 +481,19 @@ fn fetch_cef(core: &Core, told: &mut dyn FnMut(State)) -> Result<(), String> {
 }
 
 /// Tells the window's thread how the engine's download stands; with none, that it is over.
-static SAYS_ENGINE: OnceLock<async_channel::Sender<Option<SharedString>>> = OnceLock::new();
+static SAYS_ENGINE: OnceLock<async_channel::Sender<Option<Coming>>> = OnceLock::new();
 
 fn say_engine(state: Option<&State>) {
-    let said = &althar_words::words().app.projects.page_view.engine;
-    let came = state.and_then(State::fraction);
-    let percent = came.map(|came| f64::from((came * 100.).floor()));
-    let words = percent.map(|percent| match state {
-        Some(State::Unpacking { .. }) => said.unpacking(percent).into(),
-        _ => said.downloading(percent).into(),
-    });
+    let coming = match state {
+        Some(&State::Downloading { got, total }) => Some(Coming::Getting { got, total }),
+        Some(State::Checking) => Some(Coming::Checking),
+        Some(&State::Unpacking { done, total }) => Some(Coming::Unpacking { done, total }),
+        // Asked for, and nothing come yet; what it ends in is said by none.
+        Some(State::Absent) => Some(Coming::Getting { got: 0, total: 0 }),
+        Some(State::Ready { .. } | State::Failed(_)) | None => None,
+    };
     if let Some(says) = SAYS_ENGINE.get() {
-        let _ = says.try_send(words);
+        let _ = says.try_send(coming);
     }
 }
 
@@ -499,12 +504,12 @@ fn hear_engine(cx: &mut App) {
         return;
     }
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Ok(mut words) = said.recv().await {
+        while let Ok(mut coming) = said.recv().await {
             // Only how it stands now matters: the megabytes said meanwhile are past.
             while let Ok(later) = said.try_recv() {
-                words = later;
+                coming = later;
             }
-            cx.update(|cx| althar_kit::engine::says(words, cx));
+            cx.update(|cx| althar_kit::engine::says(coming, cx));
         }
     })
     .detach();
@@ -886,7 +891,15 @@ fn open_on(
 ) -> Option<Entity<PagePane>> {
     let core = CORE.get()?;
     let pane = pane_beside(shown, owner, cx)?;
-    pane.update(cx, |pane, cx| pane.set_unopened(None, cx));
+    let fetching = !core.web.has_cef();
+    if fetching && althar_kit::engine::stands(cx).is_none() {
+        // Seen as it is asked for: the first byte is a while away.
+        althar_kit::engine::says(Some(Coming::Getting { got: 0, total: 0 }), cx);
+    }
+    pane.update(cx, |pane, cx| {
+        pane.set_unopened(None, cx);
+        pane.asks(&url, fetching, cx);
+    });
     let again: Act = {
         let (shown, url, owner) = (shown.clone(), url.clone(), owner.to_owned());
         Rc::new(move |_, cx| {
@@ -896,33 +909,21 @@ fn open_on(
     let (shown, owner) = (pane.downgrade(), owner.to_owned());
     let closes = (core.beside.as_ref()).map_or(0, |beside| beside.closes(&owner));
     cx.spawn(async move |cx: &mut AsyncApp| {
-        // The engine's download, said as it comes: off the window's thread, its progress heard on it.
-        let (tell, told) = async_channel::unbounded::<f32>();
+        // Off the window's thread, which hears how the engine's download stands (`say_engine`).
         let opening = cx.background_executor().spawn(async move {
             let cef = if core.web.has_cef() {
                 Ok(())
             } else {
-                fetch_cef(core, &mut |state| {
-                    if let Some(fraction) = state.fraction() {
-                        let _ = tell.send_blocking(fraction);
-                    }
-                })
+                fetch_cef(core, &mut |_| ())
             };
             cef.and_then(|()| match &core.beside {
                 Some(beside) => (beside.person_open_after(&owner, &url, closes)).map(|_| ()),
                 None => Err("Althar's in-page driver is missing from this build".into()),
             })
         });
-        let fetching = shown.clone();
-        let progress = cx.spawn(async move |cx: &mut AsyncApp| {
-            while let Ok(fraction) = told.recv().await {
-                let _ = fetching.update(cx, |pane, cx| pane.set_fetching(Some(fraction), cx));
-            }
-        });
         let opened = opening.await;
-        progress.await;
         let _ = shown.update(cx, |pane, cx| {
-            pane.set_fetching(None, cx);
+            pane.set_fetching(false, cx);
             if let Err(why) = opened {
                 pane.set_unopened(Some((why.into(), again)), cx);
             }

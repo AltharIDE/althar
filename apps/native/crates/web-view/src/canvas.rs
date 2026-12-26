@@ -22,7 +22,8 @@ use gpui_kit::{
 };
 
 use crate::PageView;
-use crate::unopened::{Opens, unopened, waits};
+use crate::unopened::{Opens, unopened};
+use crate::waiting::{Place, Waiting};
 
 /// The size a canvas opens at before the window lays it out.
 const UNSHOWN: (u32, u32) = (1280, 800);
@@ -40,6 +41,8 @@ pub struct CanvasPage {
     loads: Arc<AtomicU64>,
     /// Why it couldn't be drawn, where it couldn't.
     failed: Option<SharedString>,
+    /// What stands in its place while the browser engine comes.
+    waiting: Waiting,
     /// Opens it, asked for again by Try again.
     opens: Opens<Self>,
     _opening: Task<()>,
@@ -88,6 +91,7 @@ impl CanvasPage {
             ground: None,
             loads: Arc::default(),
             failed: None,
+            waiting: Waiting::default(),
             opens,
             _opening: opening,
         }
@@ -188,14 +192,26 @@ impl Drop for CanvasPage {
 }
 
 impl Render for CanvasPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shows = (self.page.as_ref()).is_some_and(|(view, _)| view.read(cx).drawn());
+        let failed_why = self.failed.clone();
+        let place = Place {
+            waits: self.page.is_none(),
+            shows,
+            failed: failed_why.as_deref(),
+        };
+        let scene = self.waiting.draw("canvas-engine", place, window, cx);
         let place = div().relative().size_full();
         if let Some((view, _)) = &self.page {
-            return place.child(div().absolute().inset_0().child(view.clone()));
+            return (place.child(div().absolute().inset_0().child(view.clone()))).children(scene);
         }
-        let Some(why) = self.failed.clone() else {
-            return place.children(waits(cx));
+        let Some(why) = failed_why else {
+            return place.children(scene);
         };
+        let again = cx.listener(|this, _: &(), _, cx| this.again(cx));
+        if let Some(scene) = scene {
+            return place.child(scene.on_again(move |window, cx| again(&(), window, cx)));
+        }
         let failed = words().kit.thread.canvas_panel.failed;
         let again = cx.listener(|this, _, _, cx| this.again(cx));
         place.child(unopened("canvas-again", Some(failed), why, again, cx))

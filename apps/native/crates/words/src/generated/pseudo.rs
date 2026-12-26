@@ -968,7 +968,14 @@ marked!(AppProjectsPageView: label viewports keeps keeps_project task_session pr
 marked!(AppProjectsPageViewViewports: fit desktop laptop tablet phone);
 marked!(AppProjectsPageViewKeeps: page quit task site);
 marked!(AppProjectsPageViewRefused: file scheme address);
-marked!(AppProjectsPageViewEngine: unsupported network checksum disk start);
+marked!(AppProjectsPageViewEngine: unsupported network checksum disk start coming away);
+marked!(AppProjectsPageViewEngineComing: title setting_up once stalled again);
+marked!(AppProjectsPageViewEngineAway: network checksum disk start unsupported);
+marked!(AppProjectsPageViewEngineAwayNetwork: title line);
+marked!(AppProjectsPageViewEngineAwayChecksum: title line);
+marked!(AppProjectsPageViewEngineAwayDisk: title line);
+marked!(AppProjectsPageViewEngineAwayStart: title line);
+marked!(AppProjectsPageViewEngineAwayUnsupported: title line);
 marked!(AppProjectsPageTab: comments);
 marked!(AppProjectsReport: by_mail update sent could_not_open could_not_send item value screens);
 marked!(AppProjectsReportSent: title line);

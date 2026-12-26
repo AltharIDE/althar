@@ -16,7 +16,8 @@ use gpui_kit::{
 };
 
 use crate::PageView;
-use crate::unopened::{Opens, unopened, waits};
+use crate::unopened::{Opens, unopened};
+use crate::waiting::{Place, Waiting};
 
 /// The size a file opens at before the window lays it out.
 const UNSHOWN: (u32, u32) = (800, 1000);
@@ -30,6 +31,8 @@ pub struct FilePage {
     dark: bool,
     /// Why it couldn't be opened, where it couldn't.
     failed: Option<SharedString>,
+    /// What stands in its place while the browser engine comes.
+    waiting: Waiting,
     /// Opens the file in its own app, where its kind has one here.
     opens_app: Option<OpensApp>,
     /// Hears the page ask for that.
@@ -89,6 +92,7 @@ impl FilePage {
             page: None,
             dark: is_dark(cx),
             failed: None,
+            waiting: Waiting::default(),
             opens_app,
             _hears: Task::ready(()),
             opens,
@@ -206,15 +210,27 @@ impl Drop for FilePage {
 }
 
 impl Render for FilePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow(cx);
+        let shows = (self.page.as_ref()).is_some_and(|(view, _)| view.read(cx).drawn());
+        let failed_why = self.failed.clone();
+        let place = Place {
+            waits: self.page.is_none(),
+            shows,
+            failed: failed_why.as_deref(),
+        };
+        let scene = self.waiting.draw("file-engine", place, window, cx);
         let place = div().relative().size_full();
         if let Some((view, _)) = &self.page {
-            return place.child(div().absolute().inset_0().child(view.clone()));
+            return (place.child(div().absolute().inset_0().child(view.clone()))).children(scene);
         }
-        let Some(why) = self.failed.clone() else {
-            return place.children(waits(cx));
+        let Some(why) = failed_why else {
+            return place.children(scene);
         };
+        let again = cx.listener(|this, _: &(), _, cx| this.again(cx));
+        if let Some(scene) = scene {
+            return place.child(scene.on_again(move |window, cx| again(&(), window, cx)));
+        }
         let again = cx.listener(|this, _, _, cx| this.again(cx));
         place.child(unopened("file-again", None, why, again, cx))
     }

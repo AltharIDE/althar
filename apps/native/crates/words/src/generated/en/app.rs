@@ -2965,6 +2965,37 @@ pub(crate) const APP: App = App {
                 start: "Althar’s built-in browser couldn’t start.",
                 downloading: crate::generated::en::app::projects_around::page_view_engine_downloading,
                 unpacking: crate::generated::en::app::projects_around::page_view_engine_unpacking,
+                coming: AppProjectsPageViewEngineComing {
+                    title: "Getting Althar’s browser",
+                    setting_up: "Setting up Althar’s browser",
+                    once: "Only the first time",
+                    of: crate::generated::en::app::projects_around::page_view_engine_coming_of,
+                    percent: crate::generated::en::app::projects_around::page_view_engine_coming_percent,
+                    stalled: "Waiting for the network",
+                    again: "It arrived damaged, so it’s coming again",
+                },
+                away: AppProjectsPageViewEngineAway {
+                    network: AppProjectsPageViewEngineAwayNetwork {
+                        title: "Althar’s browser didn’t download",
+                        line: "Check your connection. It carries on from where it stopped.",
+                    },
+                    checksum: AppProjectsPageViewEngineAwayChecksum {
+                        title: "Althar’s browser arrived damaged",
+                        line: "What came was thrown away. Try again to download it.",
+                    },
+                    disk: AppProjectsPageViewEngineAwayDisk {
+                        title: "Althar’s browser couldn’t be saved",
+                        line: "Check that this computer has room for it.",
+                    },
+                    start: AppProjectsPageViewEngineAwayStart {
+                        title: "Althar’s browser couldn’t start",
+                        line: "Try again, or open the page in your browser.",
+                    },
+                    unsupported: AppProjectsPageViewEngineAwayUnsupported {
+                        title: "Althar’s browser doesn’t run on this computer",
+                        line: "Pages open in your browser instead.",
+                    },
+                },
             },
             try_again: "Try again",
             reload: "Reload",
@@ -6729,6 +6760,16 @@ pub(crate) mod projects_around {
     /// `app.projects.pageView.download`
     pub(crate) fn page_view_download(name: &str) -> String {
         format!("{} wasn’t downloaded here.", name)
+    }
+
+    /// `app.projects.pageView.engine.coming.of`
+    pub(crate) fn page_view_engine_coming_of(got: f64, total: f64) -> String {
+        format!("{} of {} MB", crate::formats::EN_GB.number(got), crate::formats::EN_GB.number(total))
+    }
+
+    /// `app.projects.pageView.engine.coming.percent`
+    pub(crate) fn page_view_engine_coming_percent(percent: f64) -> String {
+        format!("{}%", crate::formats::EN_GB.number(percent))
     }
 
     /// `app.projects.pageView.engine.downloading`

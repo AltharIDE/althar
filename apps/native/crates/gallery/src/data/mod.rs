@@ -144,7 +144,16 @@ impl Data {
         }
         let path = self.root.join("stories").join(format!("{name}.json"));
         let file = read(&path)?;
-        let area = area_of(name, &file).with_context(|| format!("reading {}", path.display()))?;
+        let mut area =
+            area_of(name, &file).with_context(|| format!("reading {}", path.display()))?;
+        // What Electron has no counterpart of, and so no story: native's own, written by hand (`own/<area>.json`).
+        let own =
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/own")).join(format!("{name}.json"));
+        if self.root.ends_with("data") && own.is_file() {
+            let own = area_of(name, &read(&own)?)
+                .with_context(|| format!("reading {}", own.display()))?;
+            area.stories.extend(own.stories);
+        }
         let area = Rc::new(area);
         self.areas
             .borrow_mut()

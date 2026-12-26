@@ -1,0 +1,905 @@
+{
+  "format": 1,
+  "stories": [
+    {
+      "id": "browser-enginescene--waiting",
+      "title": "Browser/EngineScene",
+      "name": "Waiting",
+      "file": "own/browser/EngineScene",
+      "export": "Waiting",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 0,
+        "total": 0
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--a-tenth",
+      "title": "Browser/EngineScene",
+      "name": "A Tenth",
+      "file": "own/browser/EngineScene",
+      "export": "ATenth",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 13904000,
+        "total": 126400000
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--more-than-half",
+      "title": "Browser/EngineScene",
+      "name": "More Than Half",
+      "file": "own/browser/EngineScene",
+      "export": "MoreThanHalf",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 75840000,
+        "total": 126400000
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--unpacking",
+      "title": "Browser/EngineScene",
+      "name": "Unpacking",
+      "file": "own/browser/EngineScene",
+      "export": "Unpacking",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "done": 56880000,
+        "total": 126400000
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--no-network",
+      "title": "Browser/EngineScene",
+      "name": "No Network",
+      "file": "own/browser/EngineScene",
+      "export": "NoNetwork",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "away": "network",
+        "reached": 0.6
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--waiting-narrow",
+      "title": "Browser/EngineScene",
+      "name": "Waiting Narrow",
+      "file": "own/browser/EngineScene",
+      "export": "WaitingNarrow",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 0,
+        "total": 0
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 360,
+              "height": 700
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--a-tenth-narrow",
+      "title": "Browser/EngineScene",
+      "name": "A Tenth Narrow",
+      "file": "own/browser/EngineScene",
+      "export": "ATenthNarrow",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 13904000,
+        "total": 126400000
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 360,
+              "height": 700
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--more-than-half-narrow",
+      "title": "Browser/EngineScene",
+      "name": "More Than Half Narrow",
+      "file": "own/browser/EngineScene",
+      "export": "MoreThanHalfNarrow",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 75840000,
+        "total": 126400000
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 360,
+              "height": 700
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--unpacking-narrow",
+      "title": "Browser/EngineScene",
+      "name": "Unpacking Narrow",
+      "file": "own/browser/EngineScene",
+      "export": "UnpackingNarrow",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "done": 56880000,
+        "total": 126400000
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 360,
+              "height": 700
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--no-network-narrow",
+      "title": "Browser/EngineScene",
+      "name": "No Network Narrow",
+      "file": "own/browser/EngineScene",
+      "export": "NoNetworkNarrow",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "away": "network",
+        "reached": 0.6
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 360,
+              "height": 700
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--checking",
+      "title": "Browser/EngineScene",
+      "name": "Checking",
+      "file": "own/browser/EngineScene",
+      "export": "Checking",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "checking": true
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--stalled",
+      "title": "Browser/EngineScene",
+      "name": "Stalled",
+      "file": "own/browser/EngineScene",
+      "export": "Stalled",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 42976000,
+        "total": 126400000,
+        "stalled": true
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--coming-again",
+      "title": "Browser/EngineScene",
+      "name": "Coming Again",
+      "file": "own/browser/EngineScene",
+      "export": "ComingAgain",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 27808000,
+        "total": 126400000,
+        "again": true,
+        "reached": 1
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--unpacked",
+      "title": "Browser/EngineScene",
+      "name": "Unpacked",
+      "file": "own/browser/EngineScene",
+      "export": "Unpacked",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "done": 126400000,
+        "total": 126400000
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--opening",
+      "title": "Browser/EngineScene",
+      "name": "Opening",
+      "file": "own/browser/EngineScene",
+      "export": "Opening",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "opening": 0.3
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--damaged",
+      "title": "Browser/EngineScene",
+      "name": "Damaged",
+      "file": "own/browser/EngineScene",
+      "export": "Damaged",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "away": "damaged",
+        "reached": 1
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--no-room",
+      "title": "Browser/EngineScene",
+      "name": "No Room",
+      "file": "own/browser/EngineScene",
+      "export": "NoRoom",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "away": "disk",
+        "reached": 1.3
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--not-started",
+      "title": "Browser/EngineScene",
+      "name": "Not Started",
+      "file": "own/browser/EngineScene",
+      "export": "NotStarted",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "away": "start",
+        "reached": 2
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--not-here",
+      "title": "Browser/EngineScene",
+      "name": "Not Here",
+      "file": "own/browser/EngineScene",
+      "export": "NotHere",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "away": "unsupported"
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 900,
+              "height": 760
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    },
+    {
+      "id": "browser-enginescene--short",
+      "title": "Browser/EngineScene",
+      "name": "Short",
+      "file": "own/browser/EngineScene",
+      "export": "Short",
+      "component": {
+        "name": "EngineScene",
+        "module": "own/browser/EngineScene",
+        "entry": "althar-kit-browser",
+        "display": "block"
+      },
+      "args": {
+        "got": 75840000,
+        "total": 126400000
+      },
+      "defaults": {},
+      "argTypes": {},
+      "render": null,
+      "decorators": [
+        {
+          "$element": "div",
+          "props": {
+            "children": {
+              "$story": true
+            },
+            "style": {
+              "position": "relative",
+              "width": 620,
+              "height": 300
+            }
+          }
+        }
+      ],
+      "layout": "fullscreen",
+      "theme": "light",
+      "background": {
+        "name": "page",
+        "value": "var(--n-2)"
+      },
+      "viewport": null,
+      "parameters": {},
+      "globals": {},
+      "play": false
+    }
+  ]
+}

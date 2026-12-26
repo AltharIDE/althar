@@ -6,8 +6,10 @@
 
 #[cfg(test)]
 use althar_kit::harness;
+mod engine_scene;
 mod page_frame;
 mod page_panel;
 
+pub use engine_scene::{EngineScene, OPENS};
 pub use page_frame::*;
 pub use page_panel::*;
