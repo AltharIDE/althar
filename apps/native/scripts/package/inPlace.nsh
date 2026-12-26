@@ -120,7 +120,19 @@
     ${endIf}
     Sleep 500
   ${loop}
-  RMDir /r "$INSTDIR.old"
+  ; What of Althar's has just ended may hold a file of it a moment more; left, it is there until the next update.
+  StrCpy $R1 0
+  ${do}
+    RMDir /r "$INSTDIR.old"
+    ${ifNot} ${FileExists} "$INSTDIR.old\*.*"
+      ${exitDo}
+    ${endIf}
+    IntOp $R1 $R1 + 1
+    ${if} $R1 > 20
+      ${exitDo}
+    ${endIf}
+    Sleep 250
+  ${loop}
   ClearErrors
 
   SetOutPath "$INSTDIR"
