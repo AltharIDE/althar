@@ -958,6 +958,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         wheel: async (x, y) => void (await ask(`scroll ${pointer.x} ${pointer.y} ${-x} ${-y} pixels`)),
       },
       setSize: async (width, height, { below = false } = {}) => {
+        // One just opened in another's place comes forward once it has drawn, and has no size of its own until then.
+        await expect.poll(async () => (await windows()).find((one) => one.id === named.name)?.shown, { timeout: budget.medium }).toBe(true)
         await ask(`${below ? 'below' : 'resize'} ${width} ${height}`)
         // macOS keeps a window no taller than its screen has room for, which a runner's small one may not: there, as Electron's
         // driver does, the height it was given once it holds still.
