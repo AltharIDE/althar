@@ -92,6 +92,16 @@ impl Metrics {
         }
     }
 
+    /// How far under where a line of text puts itself in a cell its words go, to stand on the whole pixel of the screen
+    /// xterm.js puts them on: the letters' room centred in the cell, rounded down the screen, and their feet in it.
+    fn lowered(ascent: f32, descent: f32, height: f32, scale: f32) -> f32 {
+        let descent = descent.abs();
+        let letters = (Metrics::tall(ascent, descent) * scale - 0.01).ceil();
+        let top = ((height * scale - letters) / 2.0).round();
+        let stands = (top + letters - descent * scale + 0.01).floor() / scale;
+        stands - ((height - ascent - descent) / 2.0 + ascent)
+    }
+
     /// How many cells a place holds, the ruler's room left out.
     pub fn fits(&self, bounds: Bounds<Pixels>) -> Option<Size> {
         let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -405,7 +415,13 @@ impl Painter<'_, '_> {
             &[run],
             cell.map(px),
         );
-        let at = self.at(row, col);
+        let system = self.window.text_system();
+        let own = system.resolve_font(&font(false, false));
+        let ascent = f32::from(system.ascent(own, px(TYPE_SIZE)));
+        let descent = f32::from(system.descent(own, px(TYPE_SIZE)));
+        let scale = self.window.scale_factor();
+        let lowered = Metrics::lowered(ascent, descent, self.d.cell.height, scale);
+        let at = self.at(row, col) + point(px(0.0), px(lowered));
         let height = px(self.d.cell.height);
         let _ = line.paint(at, height, TextAlign::Left, None, self.window, self.cx);
     }
@@ -742,6 +758,17 @@ mod tests {
         assert_eq!((one.width, one.height), (7.0, 20.0));
         let two = Metrics::on_screen(7.5, tall, 2.0);
         assert_eq!((two.width, two.height), (7.5, 20.0));
+    }
+
+    /// JetBrains Mono at 12.5 px, whose words stood a pixel above xterm.js's on a screen of one pixel to a px.
+    #[test]
+    fn its_words_stand_on_the_pixel_the_webs_do() {
+        let (ascent, descent) = (12.75, 3.75);
+        let base = |height: f32| (height - ascent - descent) / 2.0 + ascent;
+        let stands = |scale| base(20.0) + Metrics::lowered(ascent, descent, 20.0, scale);
+        assert_eq!(base(20.0), 14.5);
+        assert_eq!(stands(1.0), 15.0);
+        assert_eq!(stands(2.0), 14.5);
     }
 
     #[test]
