@@ -442,7 +442,7 @@ impl RenderOnce for Menu {
                 // A press outside keeps focus where it went; otherwise it is given back once the menu has gone.
                 let restore = (!kept.read(cx).interacted_outside).then(|| window.focused(cx));
                 if restore.is_some() {
-                    super::overlay::gives_back(Some(&trigger_focus), window);
+                    super::overlay::gives_back(&trigger_focus, window);
                 }
                 kept.update(cx, |kept, _| kept.moved_on = false);
                 menu_kept.update(cx, |kept, _| {
@@ -465,7 +465,7 @@ impl RenderOnce for Menu {
         if !pop.shown
             && let Some(was) = menu_kept.update(cx, |kept, _| kept.restore.take())
         {
-            super::overlay::gives_back(None, window);
+            let last = super::overlay::has_gone(&trigger_focus, window);
             // Gone: focus goes back to its button, unless it was put somewhere since, as into another menu.
             let now = window.focused(cx);
             let since = match now.is_some() {
@@ -473,7 +473,7 @@ impl RenderOnce for Menu {
                 false => kept.read(cx).moved_on,
             };
             let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
-            if !since && wanted && kept.read(cx).trigger_tracks {
+            if last && !since && wanted && kept.read(cx).trigger_tracks {
                 let trigger = trigger_focus.clone();
                 after_frame(window, cx, move |window, cx| {
                     give_focus_back(&trigger, window, cx);

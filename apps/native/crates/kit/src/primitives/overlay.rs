@@ -1884,10 +1884,20 @@ pub(super) fn drop_focus(content: &FocusHandle, window: &mut Window, cx: &mut Ap
     }
 }
 
-/// A popover or a menu shut, whose focus goes back to `opener` once it has gone; or it has, or never will (`None`).
-pub(super) fn gives_back(opener: Option<&FocusHandle>, window: &Window) {
+/// A popover or a menu shut, whose focus goes back to `opener` once it has gone.
+pub(super) fn gives_back(opener: &FocusHandle, window: &Window) {
     let id = window.window_handle().window_id();
-    GIVES_BACK.set(opener.map(|opener| (id, opener.downgrade())));
+    GIVES_BACK.set(Some((id, opener.downgrade())));
+}
+
+/// What `opener` opened has gone, or never gives focus back. Whether the focus is its to give: not where another has shut
+/// since and is still leaving, as then that one gives it back.
+pub(super) fn has_gone(opener: &FocusHandle, window: &Window) -> bool {
+    let last = given_back(window).is_none_or(|last| last == opener.downgrade());
+    if last {
+        GIVES_BACK.set(None);
+    }
+    last
 }
 
 /// Where the focus is on its way back to, as something else opens before it is there.

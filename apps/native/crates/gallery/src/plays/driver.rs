@@ -194,6 +194,10 @@ impl<'a, H: Host> Driver<'a, H> {
             // longer than that is what Storybook waits for, and focus is put down after it, wherever it went.
             let mut shut_at = None;
             let mut given = false;
+            // Where what was there as the overlay was drawn shut stood then, and when any of it last moved: what the focus
+            // brings, as a tooltip or its button's own colours, isn't waited for.
+            let mut stood = HashMap::new();
+            let mut moved_at = None;
             let given_back = loop {
                 // Drawn once for where everything is now, and again for what still asks to go on from there: what has
                 // just ended is done with at its last frame, and what follows shows at the next.
@@ -212,6 +216,20 @@ impl<'a, H: Host> Driver<'a, H> {
                 }
                 if shut > 0 {
                     shut_at = Some(self.elapsed);
+                    stood = self.boxes()?;
+                } else if given {
+                    let now = self.boxes()?;
+                    for (id, was) in &mut stood {
+                        if let Some(at) = now.get(id).filter(|at| *at != was) {
+                            (*was, moved_at) = (*at, Some(self.elapsed));
+                        }
+                    }
+                    if shut_at.is_some_and(|at| {
+                        self.elapsed > at + WITH_IT
+                            && moved_at.is_none_or(|moved| moved <= at + WITH_IT)
+                    }) {
+                        break true;
+                    }
                 }
                 let now = self.page()?.focus;
                 if shut_at.is_some() && now != held {
