@@ -2879,7 +2879,6 @@ extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
     Bool::YES
 }
 
-/// YES, unless the window was made unfocusable.
 /// Where AppKit puts a window as it is put in front or its screen changes: a pop-up stays where it was put, in the menu
 /// bar's height too, under which any other window with a title is kept.
 extern "C" fn constrain_frame_rect(
@@ -2899,6 +2898,7 @@ extern "C" fn constrain_frame_rect(
     }
 }
 
+/// YES, unless the window was made unfocusable.
 extern "C" fn can_become_key_window(this: &AnyObject, _: Sel) -> Bool {
     let not_focusable = this
         .class()
