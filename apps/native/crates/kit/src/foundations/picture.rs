@@ -684,11 +684,9 @@ impl Picture {
         let _ = window.paint_image(bounds, bounds, self.corners, picture, 0, false);
     }
 
-    /// Whether the scale it is under isn't the one it was under as it was last drawn there.
-    fn passes(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
-        const MOST: usize = 256;
+    /// Whether the scale it is under isn't one a picture was under as it was last drawn there ([`Scales`]).
+    fn passes(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
         let mut hasher = DefaultHasher::new();
-        document(&self.svg).hash(&mut hasher);
         window
             .window_handle()
             .window_id()
@@ -697,14 +695,8 @@ impl Picture {
         [bounds.origin.x, bounds.origin.y, bounds.size.width]
             .map(|at| f32::from(at).to_bits())
             .hash(&mut hasher);
-        let (which, scale) = (hasher.finish(), window.paint_scale().scale.to_bits());
-        let was = noted::<Scales, _>(cx, |scales| {
-            if scales.0.len() >= MOST {
-                scales.0.clear();
-            }
-            scales.0.insert(which, scale)
-        });
-        let passes = was != Some(scale);
+        let (place, scale) = (hasher.finish(), window.paint_scale().scale);
+        let passes = noted::<Scales, _>(cx, |scales| scales.passes(place, scale));
         if passes {
             // Drawn once more, to find it stays.
             window.request_animation_frame();
@@ -742,7 +734,7 @@ impl Picture {
         let near = (0.9..=1.1).contains(&scaled.scale);
         // One that a scale goes through, as a dialog that opens has it, is stretched: drawn at each, a few cost the frame.
         // Where the scale is as it was, it stays, and it is drawn there.
-        if near && ((right - left) * (bottom - top) > LARGE || self.passes(bounds, window, cx)) {
+        if near && ((right - left) * (bottom - top) > LARGE || Self::passes(bounds, window, cx)) {
             return false;
         }
         if right <= left || bottom <= top {
@@ -830,9 +822,32 @@ impl Picture {
     }
 }
 
-/// The scale each picture was under as it was last drawn, by the picture and its place.
+/// The last two scales the pictures of each place were drawn under, the newer last. By the place and not by the picture: one
+/// that turns is another picture in each frame, always new, and would ask for the next for ever to find that it stays. Two,
+/// as an icon fades into another that stands over it at a scale of its own.
 #[derive(Default)]
-struct Scales(HashMap<u64, u32>);
+struct Scales(HashMap<u64, [f32; 2]>);
+
+impl Scales {
+    const MOST: usize = 256;
+
+    /// Whether `scale` is one that pictures at `place` go through, and not one they were drawn under already. What is new and
+    /// as large as it is laid out goes through none.
+    fn passes(&mut self, place: u64, scale: f32) -> bool {
+        if let Some(last) = self.0.get_mut(&place) {
+            let passes = !last.contains(&scale);
+            if passes {
+                *last = [last[1], scale];
+            }
+            return passes;
+        }
+        if self.0.len() >= Self::MOST {
+            self.0.clear();
+        }
+        self.0.insert(place, [scale; 2]);
+        scale != 1.
+    }
+}
 
 /// The largest square in the middle of `bounds`.
 fn squared(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
@@ -889,7 +904,23 @@ fn with_current_colour(svg: &str, current: Hsla) -> String {
 
 #[cfg(test)]
 mod square_tests {
-    use super::{Bounds, Picture, point, px, size, squared};
+    use super::{Bounds, Picture, Scales, point, px, size, squared};
+
+    /// Where nothing moves on, no frame is asked for: whatever is drawn there, and however many at once.
+    #[test]
+    fn a_picture_that_stays_goes_through_no_scale() {
+        let mut scales = Scales::default();
+        assert!(!scales.passes(1, 1.), "new, and at its size");
+        // A dialog that opens takes it through some, and it stays at the last.
+        assert!(scales.passes(2, 0.95));
+        assert!(scales.passes(2, 0.98));
+        assert!(scales.passes(2, 1.));
+        assert!(!scales.passes(2, 1.));
+        // Two over each other, each at its own.
+        let mut frame = || [scales.passes(3, 1.), scales.passes(3, 0.6)];
+        frame();
+        assert_eq!([frame(), frame()], [[false; 2]; 2]);
+    }
 
     /// Read from Chromium at a scale of 1.25, with a picture that fills its box: an `<svg>` 14px wide is 17.5 pixels of
     /// the 18 or 17 its box is snapped to, and an `<img>` all of them.
