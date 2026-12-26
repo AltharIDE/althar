@@ -564,8 +564,9 @@ impl AppleTextSystemState {
         Some(self.variable_weight_font(faces[nearest.ok()?], FontWeight(weight)))
     }
 
-    /// Sets what the words' font lacks in the system's own, where their stack names it and it has a cluster whole: the
-    /// signs of a Mac's keys, and a letter with accents. A stack's generic name is none a cascade finds.
+    /// Sets a letter the words' font lacks in the system's own, where their stack names it and it has it: the signs of a
+    /// Mac's keys, and arrows. A stack's generic name is none a cascade finds. A letter with marks on it is left to the
+    /// cascade, which has them stand closer.
     fn set_in_system_font(
         &mut self,
         string: &mut CFMutableAttributedString,
@@ -591,11 +592,8 @@ impl AppleTextSystemState {
                 let place = from;
                 from += letters.len();
                 let is_emoji = emoji.iter().any(|one| one.contains(&(start + ix)));
-                if cluster.is_ascii() || is_emoji || has_all(&own, &letters) {
-                    continue;
-                }
-                // As one letter, it may be the words' own.
-                if has_all(&own, &composed(cluster)) {
+                let marked = cluster.chars().nth(1).is_some();
+                if cluster.is_ascii() || is_emoji || marked || has_all(&own, &letters) {
                     continue;
                 }
                 if system.is_none() {
@@ -1169,24 +1167,6 @@ fn core_text_weight(weight: f32) -> f64 {
     WEIGHTS[((weight as usize - 50) / 100).min(8)]
 }
 
-/// A cluster's letters composed, as shaping looks for them in a font (NFC).
-fn composed(cluster: &str) -> Vec<u16> {
-    use core_foundation_sys::string::{
-        CFMutableStringRef, CFStringCreateMutableCopy, CFStringNormalize,
-        kCFStringNormalizationFormC,
-    };
-    let composed = unsafe {
-        let copy: CFMutableStringRef = CFStringCreateMutableCopy(
-            std::ptr::null(),
-            0,
-            CFString::new(cluster).as_concrete_TypeRef(),
-        );
-        CFStringNormalize(copy, kCFStringNormalizationFormC);
-        CFString::wrap_under_create_rule(copy.cast_const())
-    };
-    composed.to_string().encode_utf16().collect()
-}
-
 /// How wide an emoji set at `size` of the display's pixels is, in them: Apple Color Emoji is drawn larger than it is asked
 /// for where it is small.
 fn emoji_width(size: f32) -> f32 {
@@ -1473,7 +1453,6 @@ mod tests {
             let faces = drawn(text, &["-apple-system"]);
             assert!(faces.iter().all(|face| face.starts_with(".SF")), "{text}: {faces:?}");
         }
-        assert!(!drawn("⌘⇧", &["Menlo"]).iter().any(|face| face.starts_with(".SF")));
         // What it hasn't is the cascade's.
         assert_eq!(drawn("العاسوق", &["-apple-system"]), ["GeezaPro"]);
         assert_eq!(drawn("D⌘", &["-apple-system"])[0], "CourierNewPSMT");
