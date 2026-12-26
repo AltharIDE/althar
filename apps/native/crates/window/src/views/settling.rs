@@ -118,19 +118,32 @@ pub fn stale(window: &mut Window, cx: &mut App) -> Option<String> {
             eprintln!("a time turned in the window: {:?}", lines[1]);
             return None;
         }
-        Some(format!("{stale}; in {lines:?}"))
+        let said = lines.iter().map(|line| match line {
+            Ok(line) => format!("in {line:?}"),
+            Err(near) => format!("near {near:?}"),
+        });
+        let said: Vec<_> = said.collect();
+        Some(format!("{stale}; {}", said.join(", whole ")))
     })
 }
 
-/// The lines a whole frame has where what is stale was, and where it is.
+/// Where each of the two that differ stands, in the display's pixels: the first place in what the check says of it.
 #[cfg(feature = "test-hooks")]
-fn lines_at(stale: &str, window: &mut Window, cx: &mut App) -> Vec<Option<String>> {
+fn places(stale: &str) -> Vec<(f32, f32)> {
     static AT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"\}, bounds: Bounds \{ origin: Point \{ x: (-?[\d.]+) ?px \(scaled\), y: (-?[\d.]+)",
-        )
-        .expect("a pattern")
+        let one = r"(-?[\d.]+) ?px \(scaled\)";
+        regex::Regex::new(&format!(r"origin: Point \{{ x: {one}, y: {one}")).expect("a pattern")
     });
+    (stale.split("and drawn whole"))
+        .filter_map(|side| AT.captures(side))
+        .filter_map(|at| Some((at[1].parse().ok()?, at[2].parse().ok()?)))
+        .collect()
+}
+
+/// The words a whole frame has where what is stale was, and where it is: the line it is in, or for what is in none, as a
+/// picture or a box, those nearest it.
+#[cfg(feature = "test-hooks")]
+fn lines_at(stale: &str, window: &mut Window, cx: &mut App) -> Vec<Result<String, String>> {
     // Asked for its words, a window draws whole.
     let kept = window.keeps_painted_text();
     window.keep_painted_text(true);
@@ -138,15 +151,19 @@ fn lines_at(stale: &str, window: &mut Window, cx: &mut App) -> Vec<Option<String
     let painted = window.take_painted_text();
     window.keep_painted_text(kept);
     let scale = window.scale_factor();
-    (AT.captures_iter(stale))
-        .map(|at| {
-            let [x, y] = [1, 2].map(|side| at[side].parse().map_or(-1., |at: f32| at / scale));
+    (places(stale).into_iter())
+        .filter_map(|(x, y)| {
+            let at = point(px(x / scale), px(y / scale));
+            let away = |line: &gpui_kit::PaintedText| {
+                let near = at.clamp(&line.bounds.origin, &line.bounds.bottom_right());
+                f32::from(near.x - at.x).hypot(f32::from(near.y - at.y))
+            };
+            let line = (painted.iter()).min_by(|one, two| away(one).total_cmp(&away(two)))?;
             // A letter stands a little in from its line's edge, or past it.
-            let at = point(px(x), px(y));
-            (painted.iter())
-                .filter(|line| line.bounds.dilate(px(2.)).contains(&at))
-                .min_by_key(|line| line.text.len())
-                .map(|line| line.text.to_string())
+            Some(match away(line) <= 2. {
+                true => Ok(line.text.to_string()),
+                false => Err(line.text.to_string()),
+            })
         })
         .collect()
 }
@@ -223,6 +240,29 @@ fn checked() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is stale is found by where it is on the display, whatever it is: a letter's place in its atlas comes first.
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn what_is_stale_is_found_by_its_own_place() {
+        let of = |x: &str| {
+            format!(
+                "tile: AtlasTile {{ bounds: Bounds {{ origin: Point {{ x: 705 px (device), y: 224 px (device) }} }} }}, \
+                 bounds: Bounds {{ origin: Point {{ x: {x}px (scaled), y: 177px (scaled) }} }}, content_mask: ContentMask \
+                 {{ bounds: Bounds {{ origin: Point {{ x: 0px (scaled), y: 0px (scaled) }} }} }}"
+            )
+        };
+        let said = format!(
+            "glyph 1 of 2 is {}, and drawn whole, of 2, {}",
+            of("657"),
+            of("-3.5")
+        );
+        assert_eq!(places(&said), [(657., 177.), (-3.5, 177.)]);
+        assert_eq!(
+            places("quad 2 of 2 is None, and drawn whole, of 3, None"),
+            []
+        );
+    }
 
     #[cfg(feature = "test-hooks")]
     #[test]
