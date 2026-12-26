@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -43,6 +43,22 @@ test('collapses the lanes that don’t fit, and opens Needs you when something a
     await expect(work.getByText('Cache the rates')).toBeVisible()
     await expect(work.getByRole('button', { name: /^Expand/ })).toHaveCount(0)
     await work.screenshot({ path: 'test-results/lanes-wide.png' })
+
+    // A lane's chevron shows while the pointer is over its head.
+    const chevron = work.getByRole('button', { name: 'Collapse Needs you' })
+    const pictured = async (name: string) => {
+      await page.still()
+      await chevron.screenshot({ path: `test-results/lanes-chevron-${name}.png` })
+      return readFileSync(`test-results/lanes-chevron-${name}.png`)
+    }
+    const [head, at] = [await work.getByRole('heading', { name: 'Needs you' }).boundingBox(), await chevron.boundingBox()]
+    if (head === null || at === null) throw new Error('No lane to point at')
+    await page.mouse.move(head.x + 4, head.y + head.height + 200)
+    const away = await pictured('away')
+    await page.mouse.move(head.x + 4, head.y + head.height / 2)
+    expect((await pictured('shown')).equals(away)).toBe(false)
+    await page.mouse.move(head.x + 4, head.y + head.height + 200)
+    expect((await pictured('gone')).equals(away)).toBe(true)
 
     // At the window's narrowest, Settled collapses, rather than the board scrolling sideways.
     await sized(880)

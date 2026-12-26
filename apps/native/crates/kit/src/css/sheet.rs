@@ -13,7 +13,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use super::select::{self, Selector, Test};
+use super::select::{self, Compound, Selector, Test};
 
 /// The modules of `packages/ui/src` and `styles/base.css`.
 const COMPILED: &str = include_str!("compiled.txt");
@@ -113,6 +113,8 @@ pub struct Sheet {
     pub composes: Vec<(&'static str, &'static str, &'static str)>,
     /// Rules by a class of their last compound.
     by_class: HashMap<&'static str, Vec<u32>>,
+    /// The states a selector asks of an element of a class for another's look (`.head:hover .collapse`).
+    held: HashMap<&'static str, u16>,
     /// Rules whose last compound names no class of the module.
     pub loose: Vec<u32>,
     /// What it couldn't read, and why: a selector, a condition.
@@ -123,6 +125,11 @@ impl Sheet {
     /// The rules whose last compound names `class`.
     pub fn rules_of(&self, class: &str) -> &[u32] {
         self.by_class.get(class).map_or(&[], Vec::as_slice)
+    }
+
+    /// The states an element of `class` may be asked by what it holds or stands before.
+    pub fn asked_for_others(&self, class: &str) -> u16 {
+        self.held.get(class).copied().unwrap_or(0)
     }
 
     pub fn declarations_of(&self, range: &Range<u32>) -> &[Declaration] {
@@ -153,6 +160,7 @@ impl Sheet {
             keyframes: Vec::new(),
             composes: Vec::new(),
             by_class: HashMap::new(),
+            held: HashMap::new(),
             loose: Vec::new(),
             unread: Vec::new(),
         };
@@ -297,6 +305,18 @@ impl Sheet {
         let mut named = Vec::new();
         for rule in &sheet.rules {
             classes_of(&rule.selector, &mut named);
+            let last = rule.selector.parts.len().saturating_sub(1);
+            for compound in &rule.selector.parts[..last] {
+                let states = states_of(compound);
+                if states == 0 {
+                    continue;
+                }
+                let mut classes = Vec::new();
+                classes_in(compound, &mut classes);
+                for class in classes {
+                    *sheet.held.entry(class).or_default() |= states;
+                }
+            }
         }
         for class in named {
             sheet.by_class.entry(class).or_default();
@@ -313,19 +333,37 @@ impl Sheet {
 /// Every class of the module a selector names, wherever in it.
 fn classes_of(selector: &Selector, found: &mut Vec<&'static str>) {
     for compound in &selector.parts {
-        for test in &compound.tests {
-            match test {
-                Test::Class(name) => found.push(name),
-                Test::Is(list, _) | Test::Not(list) => {
-                    list.iter().for_each(|selector| classes_of(selector, found))
-                }
-                Test::Has(list) => list
-                    .iter()
-                    .for_each(|(_, selector)| classes_of(selector, found)),
-                _ => {}
+        classes_in(compound, found);
+    }
+}
+
+fn classes_in(compound: &Compound, found: &mut Vec<&'static str>) {
+    for test in &compound.tests {
+        match test {
+            Test::Class(name) => found.push(name),
+            Test::Is(list, _) | Test::Not(list) => {
+                list.iter().for_each(|selector| classes_of(selector, found))
             }
+            Test::Has(list) => list
+                .iter()
+                .for_each(|(_, selector)| classes_of(selector, found)),
+            _ => {}
         }
     }
+}
+
+/// The states `compound` asks of its element. What `:has()` asks, it asks of others.
+fn states_of(compound: &Compound) -> u16 {
+    (compound.tests.iter()).fold(0, |states, test| {
+        states
+            | match test {
+                Test::State(state) => *state as u16,
+                Test::Is(list, _) | Test::Not(list) => (list.iter())
+                    .filter_map(|selector| selector.parts.last())
+                    .fold(0, |states, compound| states | states_of(compound)),
+                _ => 0,
+            }
+    })
 }
 
 fn condition(text: &'static str) -> Option<Condition> {

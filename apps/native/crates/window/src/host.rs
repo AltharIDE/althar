@@ -238,6 +238,9 @@ pub trait Host {
     #[cfg(feature = "views")]
     fn draws(&self, _cx: &mut gpui_kit::App) {}
 
+    /// Its window has opened: the light and the mark have gone from over it, or none played. Said again as it is drawn.
+    fn opened(&self) {}
+
     /// Says how far a first run's welcome came, for the usage data the person leaves on (`host.welcomeUsage`).
     fn welcome_usage(&self, _milestone: WelcomeMilestone) {}
 
