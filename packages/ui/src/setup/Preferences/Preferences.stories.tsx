@@ -372,6 +372,24 @@ export const AgentsAtOnceSetting: Story = {
   },
 }
 
+/** The thumb held, on its way: the number it is on, not yet sent. */
+export const AgentsAtOnceHeld: Story = {
+  render: () => (
+    <SettingList>
+      <AtOnce />
+    </SettingList>
+  ),
+  play: async ({ canvasElement }) => {
+    const count = within(canvasElement).getByRole('slider', { name: 'Agents at once' })
+    const box = count.getBoundingClientRect()
+    await userEvent.pointer({
+      keys: '[MouseLeft>]',
+      target: count,
+      coords: { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 },
+    })
+  },
+}
+
 /** Compact, alone on a sheet, as the quick settings have it: one plain line, a step for each number, no scale. */
 export const AgentsAtOnceCompact: Story = {
   render: () => (

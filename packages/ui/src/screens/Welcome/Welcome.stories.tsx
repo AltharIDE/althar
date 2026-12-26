@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { FIRST_RUN, NONE_READY } from '../../fixtures/setup/setup'
 import { Brand } from '../../foundations/brands/brands'
@@ -141,6 +141,15 @@ export const Makers: Story = {
   },
 }
 
+/** One of them has no mark of its own, as an agent added by its command: its name stands in its place. */
+export const MakerByName: Story = {
+  args: {
+    defaultStep: 'makers',
+    still: true,
+    runtimes: [...EVERY_AGENT.slice(0, 2), { id: 'acp-goose', name: 'Goose', state: RuntimeState.Ready }],
+  },
+}
+
 /** Another maker's agent reviews the change; the lead fixes one finding and sets one aside; the pull request carries the review. */
 export const Review: Story = { args: { defaultStep: 'review' } }
 
@@ -244,6 +253,17 @@ export const Project: Story = {
     await expect(onCreate).toHaveBeenCalled()
     await waitFor(() => expect(c.getByRole('heading', { name: 'Pull requests' })).toBeVisible())
     await expect(c.queryByRole('button', { name: 'Back' })).toBeNull()
+  },
+}
+
+/** A folder held over it, to be dropped: the page says it can be. */
+export const HeldOver: Story = {
+  args: { toured: true, defaultStep: 'project', onDrop: fn() },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const dataTransfer = { types: ['Files'], files: [new File(['ref: refs/heads/main'], 'kestrel')] }
+    await fireEvent.dragEnter(c.getByRole('searchbox'), { dataTransfer })
+    await fireEvent.dragOver(c.getByRole('searchbox'), { dataTransfer })
   },
 }
 

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { fn } from 'storybook/test'
+import { fireEvent, fn, within } from 'storybook/test'
 
 import { Button } from '../../primitives/Button/Button'
 import { SettingsLayout } from '../../setup/SettingsLayout/SettingsLayout'
@@ -69,6 +69,8 @@ function Page({ state }: { state: State }) {
                 { id: 'cred_1', kind: 'passkey', title: 'iCloud Keychain', note: 'Added 2 December' },
                 { id: 'email', kind: 'email', title: t.codeByEmail, note: 'mara@kestrel.dev' },
                 { id: 'github', kind: 'github', title: 'GitHub', note: 'Linked 2 December' },
+                { id: 'google', kind: 'google', title: 'Google', note: 'Linked 9 December' },
+                { id: 'apple', kind: 'apple', title: 'Apple', note: 'Linked 9 December' },
               ]}
               onRemove={fn()}
               onAddPasskey={fn()}
@@ -124,6 +126,14 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const SignedIn: Story = {}
+/** A picture held over the person's own, to be dropped there: it says it changes it. */
+export const PictureHeldOver: Story = {
+  play: async ({ canvasElement }) => {
+    const picture = within(canvasElement).getByRole('button', { name: 'Change your picture' })
+    const dataTransfer = { types: ['Files'], files: [new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'me.svg')] }
+    await fireEvent.dragOver(picture, { dataTransfer })
+  },
+}
 export const DeletionScheduled: Story = { args: { state: 'scheduled' } }
 export const Deleting: Story = { args: { state: 'deleting' } }
 export const ConfirmingItsYou: Story = { args: { state: 'confirming' } }

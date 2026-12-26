@@ -28,6 +28,21 @@ export const Card: Story = {
   ),
 }
 
+/** On an earlier version of its page: the chip and the card say so, where the chip says its place otherwise. */
+export const OnAnEarlierVersion: Story = {
+  render: (args) => {
+    const comment = { ...first, status: 'On an earlier version' }
+    return (
+      <div style={{ display: 'grid', justifyItems: 'start', gap: 16 }}>
+        <CommentChip {...args} comment={comment} />
+        <div style={{ width: 316, padding: 12, background: 'var(--paper)', boxShadow: 'var(--lift-pop)', borderRadius: 10 }}>
+          <CommentCard comment={comment} />
+        </div>
+      </div>
+    )
+  },
+}
+
 /** Hovering the chip opens the card over it. */
 export const Hovered: Story = {
   decorators: [(Story) => <div style={{ paddingTop: 460 }}>{Story()}</div>],

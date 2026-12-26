@@ -350,3 +350,6 @@ export const AllStates: Story = {
 }
 
 export const ErrandWaiting: Story = { args: { errands: ['Merges once checks pass'] } }
+
+/** Gone to from elsewhere: lit a moment, so it is found. */
+export const Found: Story = { args: { found: true } }

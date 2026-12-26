@@ -56,6 +56,34 @@ export const SomewhereElse: Story = {
   },
 }
 
+/** A name no folder can have: marked as it is typed, and nothing to save to. */
+export const WrongName: Story = {
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const name = c.getByRole('textbox', { name: 'Its folder’s name' })
+    await userEvent.clear(name)
+    await userEvent.type(name, 'gift/a class')
+    await expect(name).toHaveAttribute('aria-invalid', 'true')
+  },
+}
+
+/** Somewhere else, the repository's folders still being read. */
+export const FoldersLoading: Story = {
+  args: { folders: null },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Somewhere else' }))
+  },
+}
+
+/** Somewhere else, and no folder is called what is looked for. */
+export const NoFolderFound: Story = {
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: 'Somewhere else' }))
+    await userEvent.type(c.getByRole('textbox', { name: 'Find a folder' }), 'receipts')
+  },
+}
+
 /** Saved, with a newer version to commit, its pull request linked. */
 export const Saved: Story = {
   args: {

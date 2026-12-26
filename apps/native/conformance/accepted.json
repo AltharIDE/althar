@@ -547,5 +547,45 @@
     "saying": ["*Phone*", "*Partners*", "a spot at *"],
     "reason": "A word longer than its line breaks a letter sooner or later: Chromium measures the letter at the break by itself, native with its kerning to the next (docs/plans/native/left.md)",
     "by": "native-audit-app"
+  },
+  {
+    "case": "chrome-statusline--*terminal*/*@*",
+    "component": "TerminalView",
+    "rules": ["texts", "boxes"],
+    "saying": ["native paints *", "textbox \"Terminal input\" *"],
+    "reason": "xterm draws its screen on a canvas, whose words no page can read, and puts what is typed into far off the page until something is typed; native's words are text, and what is typed into stands at the cursor. The pixels are compared",
+    "by": "native-p3-hunt-screens"
+  },
+  {
+    "case": "files-fileviewer--opening-large/*@*",
+    "component": "FileViewer",
+    "rules": ["motion"],
+    "saying": ["at * ms, part \"progress\" is drawn on the web and not on native"],
+    "reason": "The web says how far a file is from 100 ms on, so it is the last to come in; native's story has it from the first frame, with the rest",
+    "by": "native-p3-hunt-screens"
+  },
+  {
+    "case": "chrome-statusline--finding-in-a-terminal*/*@1",
+    "component": "TerminalView",
+    "rules": ["pixels"],
+    "saying": ["a spot at 1??, 2*", "a spot at 8??, 2*"],
+    "reason": "Electron's xterm draws the match chosen as a selection the window looked away from, grey, where Althar asks for its own amber (--terminal-match-chosen), and marks it along the scrollbar as any other; native draws what was asked (docs/plans/native/review.md)",
+    "by": "native-p3-hunt-screens"
+  },
+  {
+    "case": "chrome-statusline--*terminal*/dark@1",
+    "component": "TerminalView",
+    "rules": ["pixels"],
+    "saying": ["a spot at 875, 2*"],
+    "reason": "Electron's xterm draws the edge of the matches' room along the scrollbar white in the dark, though it is asked for none (overviewRulerBorder: transparent); native draws none (docs/plans/native/review.md)",
+    "by": "native-p3-hunt-screens"
+  },
+  {
+    "case": "thread-canvas-save-to-repo--folders-loading/*@*",
+    "component": "SaveToRepo",
+    "rules": ["tree"],
+    "saying": ["tree \"Folders in kiln\" *: states none → busy"],
+    "reason": "Both say aria-busy while the folders are read; Chromium's own account of the page gives it for what is live alone",
+    "by": "native-p3-hunt-screens"
   }
 ]

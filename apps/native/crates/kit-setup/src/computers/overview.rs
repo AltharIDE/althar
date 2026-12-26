@@ -452,7 +452,7 @@ fn release_line(worker: &ComputerWorker, quiet: Quiet) -> Option<(El, String)> {
     let said = short_update(Some(update), &worker.name)?;
     Some(match update {
         WorkerUpdateView::Failed { .. } => (
-            el(&STYLES, "releaseProblem").element(
+            el(&STYLES, "releaseProblem").styling(
                 althar_kit::primitives::Problem::new(
                     ElementId::from(SharedString::from(format!("release-{}", worker.id))),
                     said.clone(),
@@ -897,7 +897,10 @@ impl RenderOnce for Computers {
                     if let Some((_, free_said)) = &free {
                         said.push(free_said.clone());
                     }
-                    if let Some((_, words)) = &release {
+                    // What went wrong is an alert of its own, which a name leaves out.
+                    if let Some((_, words)) = &release
+                        && !matches!(one.update, Some(WorkerUpdateView::Failed { .. }))
+                    {
                         said.push(words.clone());
                     }
                     said.join(" ")

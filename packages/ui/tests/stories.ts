@@ -18,7 +18,8 @@ interface Runnable {
  * Fold is inert, which removes it from the accessibility tree in a browser;
  * Testing Library in jsdom does not know inert, so it still finds what is
  * inside. A click on a label forwards a pointer event jsdom cannot clone.
- * And jsdom lays nothing out, so a play that measures a size reads 0, as a drag along the tabs does.
+ * And jsdom lays nothing out, so a play that measures a size reads 0, as a drag along the tabs does. Nor has it a
+ * canvas for a terminal to draw on, and a terminal that isn't drawn takes no keys, its find's among them.
  */
 const BROWSER_ONLY = new Set<string>([
   'thread/ThreadNavigator/ThreadNavigator.stories.tsx#WithScreenshot',
@@ -40,6 +41,9 @@ const BROWSER_ONLY = new Set<string>([
   'composer/Composer/Composer.stories.tsx#EnterEndsDictationAtItsSize',
   'composer/Composer/Composer.stories.tsx#LongDictation',
   'composer/ModelPick/ModelPick.stories.tsx#CrowdedRow',
+  'chrome/StatusLine/StatusLine.stories.tsx#FindingInATerminal',
+  'chrome/StatusLine/StatusLine.stories.tsx#FindingInATerminalDark',
+  'chrome/StatusLine/StatusLine.stories.tsx#FoundNothingInATerminal',
   'chrome/ProjectTabs/ProjectTabs.stories.tsx#Reordering',
   'chrome/ProjectTabs/ProjectTabs.stories.tsx#MissedRelease',
   'board/NextLine/NextLine.stories.tsx#Dragging',

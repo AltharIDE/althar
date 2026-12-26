@@ -1,54 +1,10 @@
-//! What a notebook's cells are drawn with: its words as Markdown and its code as numbered lines, which the web takes
-//! from the thread's reading parts (`Markdown`, `CodeLines`). Until `althar-kit-reads` has them, a cell's words are
-//! headings and paragraphs, and its code is plain numbered lines.
+//! A notebook's code as numbered lines, which the web draws with the thread's `CodeLines`.
 
 use althar_kit::ActiveTheme as _;
 use althar_kit::css::{El, Module, el};
-use gpui_kit::{
-    App, ElementId, InteractiveElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Window, div,
-};
+use gpui_kit::{App, ElementId, SharedString, Window};
 
-static MARKDOWN: Module = Module::new("thread/Markdown/Markdown.module.css");
 static CODE: Module = Module::new("thread/Code/Code.module.css");
-
-/// Words as Markdown: `#` headings and paragraphs.
-pub fn markdown(id: &ElementId, source: &str) -> El {
-    let mut md = el(&MARKDOWN, "md file");
-    let mut paragraph: Vec<&str> = Vec::new();
-    let flush = |md: El, paragraph: &mut Vec<&str>| -> El {
-        if paragraph.is_empty() {
-            return md;
-        }
-        let text = paragraph.join(" ");
-        paragraph.clear();
-        md.child(El::new().tag("p").text(text))
-    };
-    for line in source.lines() {
-        let depth = line.chars().take_while(|c| *c == '#').count();
-        if (1..=6).contains(&depth) && line[depth..].starts_with(' ') {
-            md = flush(md, &mut paragraph);
-            let class = if depth == 1 { "title" } else { "heading" };
-            let title = line[depth + 1..].trim().to_owned();
-            md = md.child(
-                el(&MARKDOWN, class)
-                    .tag(["h3", "h3", "h4", "h5", "h6", "h6", "h6"][depth])
-                    .on(div()
-                        .id((id.clone(), format!("heading {}", title)))
-                        .role(Role::Heading)
-                        .aria_level((depth + 2).min(6))
-                        .aria_label(title.clone()))
-                    .observed()
-                    .text(title),
-            );
-        } else if line.trim().is_empty() {
-            md = flush(md, &mut paragraph);
-        } else {
-            paragraph.push(line.trim());
-        }
-    }
-    flush(md, &mut paragraph)
-}
 
 /// A colour as CSS writes it.
 fn css(colour: gpui_kit::Hsla) -> String {
