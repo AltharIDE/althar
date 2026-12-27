@@ -61,6 +61,12 @@ path = "tests/panel.rs"
 harness = false
 required-features = ["test-support"]
 
+[[test]]
+name = "turns"
+path = "tests/turns.rs"
+harness = false
+required-features = ["test-support"]
+
 [dependencies.gpui]
 version = "=0.3.0"
 default-features = false
