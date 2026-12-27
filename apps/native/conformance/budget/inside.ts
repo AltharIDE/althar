@@ -14,6 +14,8 @@ import type { NativeDriver } from './native'
 
 /** What is seen of an act: seen.c's answer. */
 export interface Seen {
+  /** What each part of the native app's frames took: temporary. */
+  readonly tried?: Record<string, object>
   readonly first: number | null
   readonly whole: number | null
   /** The first change outside what was pressed, and the last of all, as seen.c says them. */
@@ -58,12 +60,13 @@ const electronKey = (name: string) =>
 /** Acts in the native app, through its driver. */
 export const insideNative = (driver: NativeDriver) => {
   const felt = async (what: string) => {
-    const { frames, letters, late } = (await driver.ask(`felt ${what}`)) as {
+    const { frames, letters, late, tried } = (await driver.ask(`felt ${what}`)) as {
       frames: number[]
       letters: number[]
       late: number[]
+      tried: Record<string, object>
     }
-    return { ...seen(frames, letters), late }
+    return { ...seen(frames, letters), late, tried }
   }
   return async (what: string): Promise<Seen> => {
     const [does = '', ...rest] = what.split(' ')
@@ -166,6 +169,32 @@ export const insideElectron = async (driver: ElectronDriver) => {
       }
       return { input: undefined }
     }
+    if (act === 'pan' || act === 'zoom') {
+      mouse('mouseMoved', c, d)
+      await Bun.sleep(300)
+      await mark()
+      const began = performance.now()
+      const dy = numbers(rest)[5] ?? 0
+      for (let n = 0; n < a; n++) {
+        await until(began + n * b)
+        const way = n * 2 < a ? 1 : -1
+        mouse('mouseWheel', c, d, { deltaX: e * way, deltaY: dy * way, modifiers: act === 'zoom' ? 2 : 0 })
+      }
+      return { input: undefined }
+    }
+    if (act === 'hover') {
+      mouse('mouseMoved', a, b)
+      await Bun.sleep(300)
+      await mark()
+      const began = performance.now()
+      for (let along = 0; along < 1;) {
+        along = Math.min(1, (performance.now() - began) / e)
+        const way = 1 - Math.abs(((along * 4) % 2) - 1)
+        mouse('mouseMoved', a + (c - a) * way, b + (d - b) * way)
+        await Bun.sleep(8)
+      }
+      return { input: undefined }
+    }
     if (act === 'drag') {
       mouse('mouseMoved', a, b)
       mouse('mousePressed', a, b, LEFT)
@@ -210,7 +239,10 @@ export const insideElectron = async (driver: ElectronDriver) => {
     const { input, undo } = await does(what)
     const act = what.split(' ')[0]
     // Longer than any of its places takes to come, as what is still to come can't be asked: the frames past its rest are cut below.
-    if (act !== 'watch' && act !== 'send') await Bun.sleep(act === 'wheel' || act === 'type' || act === 'size' ? FIRST : FIRST + 1000)
+    if (act !== 'watch' && act !== 'send')
+      await Bun.sleep(
+        act === 'wheel' || act === 'pan' || act === 'zoom' || act === 'hover' || act === 'type' || act === 'size' ? FIRST : FIRST + 1000,
+      )
     const ended = new Promise((done) => cdp.once('Tracing.tracingComplete', done))
     await cdp.send('Tracing.end')
     await ended
