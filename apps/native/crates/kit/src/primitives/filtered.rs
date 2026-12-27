@@ -10,16 +10,17 @@ use gpui_kit::{
     LayoutId, Pixels, RenderImage, Style, Window, point, px,
 };
 
-/// A picture through its filters, and how far they reach past its edge, in its pixels.
+/// A picture through its filters, and how far they reach past its edge, in its pixels, `per_px` of them to a CSS px.
 pub(crate) struct Filtered {
     pub image: Arc<RenderImage>,
     pub reach: usize,
+    pub per_px: f32,
 }
 
-/// The pictures filtered so far, by picture, filter list and pixels to a CSS px.
+/// The pictures filtered so far, by picture, filter list and pixels to a CSS px; none yet of one that is being made.
 #[derive(Default)]
 struct Kept {
-    filtered: HashMap<(ImageId, usize, u32), Arc<Filtered>>,
+    filtered: HashMap<(ImageId, usize, u32), Option<Arc<Filtered>>>,
 }
 
 impl Global for Kept {}
@@ -27,24 +28,62 @@ impl Global for Kept {}
 /// How many filtered pictures are kept before they are all let go: far more than a screen of choices shows.
 const KEPT: usize = 256;
 
-/// `image` through `filters`, where a CSS px is `per_px` of its pixels: made once and kept.
+/// How many of its pixels a picture has where it is filtered as it is drawn; a larger one is decoded, shrunk and filtered
+/// off the window's thread.
+const AT_ONCE: usize = 128 * 128;
+/// How many pixels to a CSS px a large picture is shrunk to: as many as the densest displays have.
+const DENSE: f32 = 3.;
+
+/// `image` through `filters`, where a CSS px is `per_px` of its pixels: made once and kept. None while a large one is made,
+/// and what draws it is drawn again once it is.
 pub(crate) fn filtered(
     image: &Arc<RenderImage>,
     filters: &'static [Filter],
     per_px: f32,
+    window: &Window,
     cx: &mut App,
 ) -> Option<Arc<Filtered>> {
     let key = (image.id, filters.as_ptr() as usize, per_px.to_bits());
     if let Some(kept) = cx.default_global::<Kept>().filtered.get(&key) {
-        return Some(kept.clone());
+        return kept.clone();
     }
-    let made = Arc::new(filter(image, filters, per_px)?);
+    let size = image.size(0);
+    let large = size.width.0 as usize * size.height.0 as usize > AT_ONCE;
+    let made = if large {
+        let (image, view) = (image.clone(), window.current_view());
+        cx.spawn(async move |cx| {
+            let made = (cx.background_executor())
+                .spawn(async move { shrunk(&image, filters, per_px).map(Arc::new) })
+                .await;
+            cx.update(|cx| {
+                cx.default_global::<Kept>().filtered.insert(key, made);
+                cx.notify(view);
+            });
+        })
+        .detach();
+        None
+    } else {
+        Some(Arc::new(filter(image, filters, per_px)?))
+    };
     let kept = &mut cx.default_global::<Kept>().filtered;
     if kept.len() >= KEPT {
         kept.clear();
     }
     kept.insert(key, made.clone());
-    Some(made)
+    made
+}
+
+/// A large picture through its filters, at [`DENSE`] pixels to a CSS px where it has more.
+fn shrunk(image: &RenderImage, filters: &[Filter], per_px: f32) -> Option<Filtered> {
+    if per_px <= DENSE {
+        return filter(image, filters, per_px);
+    }
+    let size = image.size(0).map(|side| side.0 as u32);
+    let whole = image::RgbaImage::from_raw(size.width, size.height, image.as_bytes(0)?.into())?;
+    let fit = |side: u32| ((side as f32 * DENSE / per_px).round() as u32).max(1);
+    let small = image::imageops::thumbnail(&whole, fit(size.width), fit(size.height));
+    let small = RenderImage::new(vec![image::Frame::new(small)]);
+    filter(&small, filters, DENSE)
 }
 
 /// A picture's pixels, premultiplied, as red, green, blue and alpha from 0 to 1.
@@ -175,6 +214,7 @@ fn filter(image: &RenderImage, filters: &[Filter], per_px: f32) -> Option<Filter
     Some(Filtered {
         image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
         reach,
+        per_px,
     })
 }
 
@@ -281,12 +321,18 @@ impl Element for FilteredImage {
         let pixels = self.image.size(0).width.0 as f32;
         let per_px = pixels / self.width;
         let (image, bounds) = match self.filters.is_empty() {
-            true => (self.image.clone(), bounds),
+            true => {
+                // A large one is decoded at the size it is drawn, and there is nothing of it before.
+                if !self.image.play(bounds, window, cx) {
+                    return;
+                }
+                (self.image.clone(), bounds)
+            }
             false => {
-                let Some(filtered) = filtered(&self.image, self.filters, per_px, cx) else {
+                let Some(filtered) = filtered(&self.image, self.filters, per_px, window, cx) else {
                     return;
                 };
-                let reach = px(filtered.reach as f32 / per_px);
+                let reach = px(filtered.reach as f32 / filtered.per_px);
                 let bounds = Bounds::from_corners(
                     point(bounds.left() - reach, bounds.top() - reach),
                     point(bounds.right() + reach, bounds.bottom() + reach),
@@ -303,9 +349,14 @@ mod tests {
     use std::sync::Arc;
 
     use althar_tokens::{Filter, Rgba, Shadow};
-    use gpui_kit::RenderImage;
+    use gpui_kit::{
+        Context, Image, ImageFormat, IntoElement, ParentElement as _, Render, RenderImage,
+        TestAppContext, Window, div,
+    };
 
-    use super::filter;
+    use crate::primitives::AppPicture;
+
+    use super::{DENSE, Kept, filter, shrunk};
 
     /// A square of `side` pixels of opaque ink.
     fn ink(side: u32) -> Arc<RenderImage> {
@@ -350,6 +401,55 @@ mod tests {
         assert_eq!(&near[..3], &[215, 240, 255]);
         assert!(0 < near[3] && near[3] < 128, "{near:?}");
         assert!(far[3] < near[3], "{far:?} {near:?}");
+    }
+
+    /// A large picture is shrunk before it is filtered, its shadow as far as it was.
+    #[test]
+    fn a_large_picture_is_filtered_small() {
+        static HALF: [Filter; 1] = [Filter::Opacity(0.5)];
+        let small = shrunk(&ink(512), &HALF, 8.).unwrap();
+        assert_eq!(small.image.size(0).width.0, 192);
+        assert_eq!(small.per_px, DENSE);
+        assert_eq!(pixel(&small.image, 192, 90, 90), [20, 20, 20, 128]);
+    }
+
+    /// An app's icon in a tile and in the Dock.
+    struct Icons(Arc<Image>);
+
+    impl Render for Icons {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let picture = || {
+                let icon = self.0.clone();
+                AppPicture::new(56., move |window, cx| {
+                    icon.clone().use_render_image(window, cx)
+                })
+            };
+            div().child(picture()).child(picture().lifted())
+        }
+    }
+
+    /// An icon as an app has it, 512 pixels wide, is on screen in a tile and in the Dock.
+    #[gpui_kit::test]
+    fn a_large_picture_is_drawn(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(512, 512, image::Rgba([20, 20, 20, 255]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let icon = Arc::new(Image::from_bytes(ImageFormat::Png, bytes.into_inner()));
+        let (_, cx) = cx.add_window_view(|_, _| Icons(icon.clone()));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            // By the copies made of it, the size it is drawn at.
+            let whole = icon.clone().get_render_image(window, cx).unwrap();
+            let drawn = (0..4).any(|copy| window.has_image_frame_atlas_entry(whole.id, copy));
+            assert!(drawn, "in a tile");
+            let kept = &cx.global::<Kept>().filtered;
+            assert!(
+                kept.len() == 1 && kept.values().all(Option::is_some),
+                "in the Dock"
+            );
+        });
     }
 
     #[test]
