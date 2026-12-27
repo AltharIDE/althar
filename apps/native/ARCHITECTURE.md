@@ -112,6 +112,14 @@ All of them but the last three (189, 190, 191), and Taffy's two, were put on the
 
 Whether the projects have mended any of them since the pinned versions wasn't looked at: look before offering one. A patch offered is published under the owner's name, so the owner decides.
 
+Since that count, 232 and 233 mend another fault of GPUI's own: on a Mac, frames kept the main queue from its turn, and a window stood still for up to a second after a scroll. Neither has been tried alone on the crates as published.
+
+What the projects ask, read on 27 December 2026:
+
+- **GPUI** ([its guide](https://github.com/zed-industries/gpui/blob/main/CONTRIBUTING.md)): it has a repository of its own now, and takes no change to its public API without a discussion first. The author signs its Contributor License Agreement. An agent may write the code, open the pull request and mend its checks, but the author has to understand the work, and answers reviewers in their own words: one whose discussion reads as an agent's may be closed.
+- **GPUI Kit** ([its guide](https://github.com/longbridge/gpui-kit/blob/main/CONTRIBUTING.md)): welcomes code written with AI, all of it even, where the author has reviewed and tested it. One pull request does one thing.
+- **Taffy**, **cosmic-text** and **AccessKit**: not read yet.
+
 ## How each is checked
 
 Everything runs from `apps/native`, always `--release`, with one `CARGO_TARGET_DIR`.
