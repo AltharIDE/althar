@@ -11,6 +11,8 @@ the kit, the window's screens, the main process, the tests, GPUI and the sync
 plan, and two spikes that measured GPUI against the real window on the same
 thread.
 
+**Taking this over? Start with [the hand-off](native/handoff.md)**, of 27 December 2026: what there is, what is left, and what only a person can check.
+
 ## In short
 
 1. **The window and the main process become one native process**, written in

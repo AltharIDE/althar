@@ -4,12 +4,12 @@ How everyone goes from the Electron app to the native one, in order: what does e
 what no one has tried. Walked on 24 December 2026, nothing published. The reasons are in
 [Before the first release](../native.md#before-the-first-release) and [Moving from the Electron app](shell.md#moving-from-the-electron-app).
 
-**Where it stands.** 0.13.0 is out, from 7af5e89fd. It has none of what an update to the native app needs, and not the newest migration
-(0130, on the branch since 24 December), so it isn't the last Electron version. Below, that one is **0.14.0** and the first native one **0.15.0**; the numbers are the owner's.
+**Where it stands.** 0.13.1 is out, from 619df4e7b, since 26 December. It has the newest migration (0130), which 0.13.0 hasn't, but none of what an
+update to the native app needs, so it isn't the last Electron version. Below, that one is **0.14.0** and the first native one **0.15.0**; the numbers are the owner's.
 
 | | Who has it | Reads | Goes to |
 | --- | --- | --- | --- |
-| 0.13.0 and older | everyone today | `latest*.yml` | 0.14.0, then the native app at its next check, ten seconds after 0.14.0 opens |
+| 0.13.1 and older | everyone today | `latest*.yml` | 0.14.0, then the native app at its next check, ten seconds after 0.14.0 opens |
 | 0.14.0 | whoever updated | `althar*.yml` | the native app, tried first |
 | 0.14.0 where the native app can't open | macOS 13.0 to 13.4, glibc before 2.34, no driver to draw with | both | stays, and hears of 0.14.1 and later (below) |
 | The native app | | `althar*.yml` | the next version, whichever app it is |
@@ -37,8 +37,8 @@ content each Sunday. `release.json` names no version, so a release stays Electro
 
 ## 2. The last Electron release, 0.14.0
 
-**Before:** cut `release/0.13` at v0.13.0 (`gh workflow run cascade.yml -f cut=release/0.13 -f at=v0.13.0`). It isn't there yet, and
-until it is a 0.13.1 is cut from main, with all of the above in it.
+**Before:** cut `release/0.13` at v0.13.1 (`gh workflow run cascade.yml -f cut=release/0.13 -f at=v0.13.1`), before step 1. It isn't there yet, and
+until it is a 0.13.2 is cut from main, with all of the above in it.
 
 **It carries** what [the table](shell.md#moving-from-the-electron-app) lists, once step 1 is in: `channel.ts`,
 `runsHere.ts`, `trial.ts`, both names of each feed. And, found on this walk, `orPatches` in `channel.ts`: a computer the native app can't
@@ -47,8 +47,8 @@ open on is told of a later 0.14.x. Without it, no fix would ever reach those peo
 **How:** as any release, from main ([Cutting a release](../../../apps/desktop/README.md#cutting-a-release)). Publish it as the latest,
 then cut `release/0.14`. From here to 0.15.0 **main takes no migration**: `storeKnown.ts` refuses a native release whose store 0.14.0 can't open.
 
-**0.14.0 is the first version there is a way back to.** It has migration 0130, which 0.13.0 hasn't and the native app needs, so from
-the native app a person goes back to 0.14.0 or later, never to 0.13.0. And it is the first to say what stands in the way: opened on data
+**0.14.0 is the first version there is a tried way back to.** It has migration 0130, which 0.13.0 hasn't and the native app needs, so from
+the native app a person goes back to 0.14.0 or later, never to 0.13.0. 0.13.1 has 0130 too, so should open what the native app left; nobody has tried. And 0.14.0 is the first to say what stands in the way: opened on data
 a newer Althar moved on, it says "This Althar is older than your data", which version opened it last and where to download that one, and
 leaves the data as it is. The native app says the same.
 
@@ -191,14 +191,14 @@ since. A hole found in that mend since, at the very top of a thread, may have be
 
 ## What is left
 
-On 25 December:
+As of 27 December ([the hand-off](handoff.md) has it beside everything else):
 
 | Before | What | Who |
 | --- | --- | --- |
 | 1 | The two pull requests, made again from main as it is, and a whole `post-merge` on what they hold. It passed on the port's branch today, at 7cd7458e1 (run 51737292616) | the lead, then the owner |
 | 2 | `release/0.13`, which isn't cut; 0.14.0's notes and release | the owner |
 | 2 | Whether the Electron app goes on shipping the GLSL grammar, whose project states no licence; the native one leaves it out, so a shader in a C++ string has no colours | the owner |
-| 3 | A whole `native.yml` on the commit to be tagged. Today's at 761cc673d (run 51734481246) was cancelled before its end, with one job failed, "Native app on macOS": the test's own fault, mended since (it took a program caught as it started for one that held the runtime's pipe). `native-package`, `native-web` and `native-budget` have each passed since midnight, the last on that commit, its thread of 282 among it | the native sessions |
-| 3 | The numbers, the copy of the web engine, how long 0.14.x lives, what stops it | the owner |
+| 3 | A whole `native.yml`, `native-package`, `native-web` and `native-budget` on the commit to be tagged. All four last passed whole on the branch at a00e092ae, on 27 December (runs 52094354483, 52094359217, 52094361512 and 52094356898) | whoever tags it |
+| 3 | The numbers, how long 0.14.x lives, what stops it | the owner |
 | 3 | Whether a page of the web beside a conversation goes on reading from this computer and its network unasked, as Electron lets it (tried in Electron 44). It is looser than Chromium's own, which asks first: any site opened there can reach what is served on this computer, as far as each server lets it. Refusing would cost pages of the web that work with something here, a local API or a tool of the person's own, which work in Electron today; asking, a prompt the app doesn't have | the owner |
 | 3 | A Mac's real update, and the ten minutes by hand of [What each person gets](#4-what-each-person-gets) and [what only a person can try](../native.md#what-only-a-person-can-try), on the draft | the owner, or a tester |

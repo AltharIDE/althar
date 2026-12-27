@@ -1,5 +1,8 @@
 # The mends of Electron, for main
 
+**All 39 are on main,** in 0.13.1 (`619df4e7b`, 25 December), so nothing here is left to do. One found since isn't: `aca69080a` on
+`claude/fixes-0.13.1`, by which a graph's markers take the room their words do. What follows is how they were taken there.
+
 What was found in the Electron app and `packages/ui` while the native app was made, each a commit of its own with its test.
 They apply in this order to main at c7a466b34, by `git cherry-pick`, with a hand on four of them. "Nothing" means that one
 applies to that main by itself as well, whichever of the others are there.
