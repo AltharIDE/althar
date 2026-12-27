@@ -365,6 +365,12 @@ pub struct Process {
 type Output = Box<dyn Read + Send>;
 
 impl Process {
+    /// A process a test started itself.
+    #[cfg(all(test, unix))]
+    pub fn of(child: Child) -> Process {
+        Process { child }
+    }
+
     pub fn pid(&self) -> u32 {
         #[cfg(unix)]
         return self.child.id();

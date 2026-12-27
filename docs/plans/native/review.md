@@ -77,6 +77,9 @@ Windows showed one fault reading had not: a copied socket there keeps a time lim
 - **Quitting on a full disk** took ten seconds, waiting for room. One last try, and it goes.
 
 - **An unpacked AppImage opened while it quits** (a Linux with no FUSE) would have started without its files, which go with the one quitting. It has them unpacked again, in both apps.
+- **A runtime's last words, heard after its exit, or its first, before its start was told,** would have left Althar "opening" for ever, or
+  starting a runtime again, in place of saying why its store or profile can't be opened. A test met it once, on 27 December. It is heard to its end
+  before what follows is decided, and only once its start is told.
 
 ## Which Electron has too
 

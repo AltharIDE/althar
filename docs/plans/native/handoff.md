@@ -20,7 +20,7 @@ we are of it, how to work on it, and what is left, in the order it matters. Wher
 ### What passed
 
 The last whole round ran on `a00e092ae`. Since then the branch has taken the mends of two tests, a new functions' order, documents, a page of
-the site from main, and one change to the app: two mends of its updater (two profiles open at once, and an AppImage that never ends), which the packages were run again with.
+the site from main, and mends of two rare faults of its updater, which the packages were run again with, and of one in how it hears the runtime start and end.
 
 | Suite | Result | Run |
 | --- | --- | --- |

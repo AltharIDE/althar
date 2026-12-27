@@ -34,6 +34,9 @@ use crate::resources;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(20);
 /// How often the watching thread looks at the process, between what it's told.
 const LOOK: Duration = Duration::from_millis(250);
+/// How long a runtime that has exited is still heard, for what it said last: its pipe ends with it, unless what it started
+/// has it too.
+const LAST_WORDS: Duration = Duration::from_secs(2);
 /// How long a window waits for a runtime to be running, as between a crash and its restart.
 const CONNECT_WAIT: Duration = Duration::from_secs(30);
 /// The control channel's number on the pipe.
@@ -729,6 +732,9 @@ fn start(
             }
         })?;
     let launch = Arc::new(Launch::new(number, process.pid(), tell));
+    // Nothing it says is heard before the app knows it started: why it can't open its store, said first, would go
+    // under the start.
+    let (known, starts) = mpsc::channel::<()>();
     {
         let shared = shared.clone();
         let launch = launch.clone();
@@ -737,6 +743,7 @@ fn start(
         std::thread::Builder::new()
             .name("althar-runtime-hear".into())
             .spawn(move || {
+                let _ = starts.recv();
                 loop {
                     match read_channel(&mut reading) {
                         Ok(Some((CONTROL, body))) => match decode(&body) {
@@ -770,6 +777,7 @@ fn start(
         launch: number,
         pid: launch.pid,
     });
+    let _ = known.send(());
     Ok((launch, process))
 }
 
@@ -780,7 +788,8 @@ fn cut(shared: &Shared, pipe: &Pipe, error: &io::Error) {
     let _ = pipe.shutdown(Shutdown::Both);
 }
 
-/// Waits for a launch to exit: asked to stop, it has the grace to; cut off from the app, it has the same, as it stops.
+/// Waits for a launch to exit, and for all it said to be heard: what follows its exit hangs on it. Asked to stop, it has the
+/// grace to; cut off from the app, it has the same, as it stops.
 fn watch(
     shared: &Shared,
     launch: &Launch,
@@ -789,6 +798,7 @@ fn watch(
 ) -> Stopped {
     let mut kill_at: Option<Instant> = None;
     let mut killed = false;
+    let mut heard = false;
     loop {
         match commands.recv_timeout(LOOK) {
             Ok(Command::Shutdown) => {
@@ -797,6 +807,7 @@ fn watch(
                 kill_at.get_or_insert(Instant::now() + SHUTDOWN_GRACE);
             }
             Ok(Command::Ended(ended)) if ended == launch.number => {
+                heard = true;
                 kill_at.get_or_insert(Instant::now() + SHUTDOWN_GRACE);
             }
             Ok(Command::Ended(_))
@@ -804,7 +815,18 @@ fn watch(
             | Err(RecvTimeoutError::Disconnected) => {}
         }
         match process.exited() {
-            Ok(Some(code)) => return Stopped { code, killed },
+            Ok(Some(code)) => {
+                let by = Instant::now() + LAST_WORDS;
+                while !heard {
+                    // A stop asked for meanwhile has what it asks for: the app's state says what comes next.
+                    match commands.recv_timeout(by.saturating_duration_since(Instant::now())) {
+                        Ok(Command::Ended(ended)) => heard = ended == launch.number,
+                        Ok(Command::Shutdown) => {}
+                        Err(_) => break,
+                    }
+                }
+                return Stopped { code, killed };
+            }
             Ok(None) => {}
             Err(error) => shared.say(&format!("The runtime couldn't be waited on: {error}")),
         }
@@ -928,6 +950,29 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_runtime_that_has_exited_is_over_only_once_its_last_words_are_heard() {
+        let (shared, _events) = shared("last-words");
+        let (launch, _told) = launch(1);
+        let (own, commands) = mpsc::channel();
+        let child = std::process::Command::new("true").spawn().unwrap();
+        let mut process = Process::of(child);
+        let hears = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                // Well after the exit is seen.
+                std::thread::sleep(LOOK * 3);
+                shared.state().stopped = true;
+                let _ = own.send(Command::Ended(1));
+            })
+        };
+        let stopped = watch(&shared, &launch, &mut process, &commands);
+        assert!(shared.state().stopped);
+        assert_eq!(stopped.code, Some(0));
+        hears.join().unwrap();
     }
 
     #[test]
