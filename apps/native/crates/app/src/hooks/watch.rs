@@ -357,6 +357,7 @@ fn words(word: String, window: &mut Window) {
             for line in &lines {
                 if line.opacity > 0. && line.text.contains(&word) {
                     seen.push(line.text.to_string());
+                    althar_window::shared::items::model::trial_says("PAINTED".into());
                 }
             }
         }
@@ -373,6 +374,9 @@ pub fn watch_words(
     if let Ok(mut seen) = WORDS.lock() {
         seen.clear();
     }
+    if let Ok(mut all) = althar_window::shared::items::model::TRIAL.lock() {
+        all.clear();
+    }
     let already = WATCHING_WORDS.swap(true, Ordering::SeqCst);
     if !already {
         cx.update(|cx| window.update(cx, |_, window, _| words(word, window)))
@@ -383,7 +387,14 @@ pub fn watch_words(
 
 /// `words seen`: those lines.
 pub fn words_seen() -> Value {
-    json!({ "seen": WORDS.lock().map(|seen| seen.clone()).unwrap_or_default() })
+    let mut seen = WORDS.lock().map(|seen| seen.clone()).unwrap_or_default();
+    if let Ok(all) = althar_window::shared::items::model::TRIAL.lock() {
+        let first = all.first().map(|one| one.0);
+        if !seen.is_empty() {
+            seen.extend(all.iter().map(|(at, words)| format!("{} ms {words}", first.map_or(0, |first| at.duration_since(first).as_millis()))));
+        }
+    }
+    json!({ "seen": seen })
 }
 
 /// The picture last put on the Dock, as given to it.
