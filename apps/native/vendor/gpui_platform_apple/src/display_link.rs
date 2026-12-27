@@ -259,7 +259,7 @@ impl DisplayLinkFrames {
     /// Whether this tick's frame is to be drawn at the end of the main queue, since what waits there had no turn since
     /// the last one. The caller puts it there, and asks [`Self::take_handed`] once it comes up.
     pub fn hands_over(&self) -> bool {
-        self.turns.hands_over(main_queue()) && std::env::var_os("ALTHAR_TRIAL_UNMENDED").is_none()
+        self.turns.hands_over(main_queue())
     }
 
     /// Whether the frame put at the end of the main queue is still to be drawn there.

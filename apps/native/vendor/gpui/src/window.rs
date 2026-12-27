@@ -2897,7 +2897,7 @@ impl Window {
                 // The last frame is shown again only for the display's rate, which one that has all it can show keeps:
                 // to wait for it once more would hold up the frame that is wanted next.
                 let rests =
-                    high_rate_input && !should_draw && !has_more_to_show && present_waited.take() && std::env::var_os("ALTHAR_TRIAL_UNMENDED").is_none();
+                    high_rate_input && !should_draw && !has_more_to_show && present_waited.take();
                 let needs_present = has_more_to_show || high_rate_input && !rests;
                 if should_draw {
                     measure("frame duration", || {
@@ -5560,23 +5560,13 @@ impl Window {
 
     #[profiling::function]
     fn present(&mut self) {
-        crate::profiler::trial("a tree is given", f64::from(u8::from(self.is_a11y_active())));
-        crate::profiler::trial("read whole", f64::from(u8::from(self.is_read_whole())));
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
-<<<<<<< ours
         let asked = Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
         self.present_waited.set(asked.elapsed() >= PRESENT_WAITED);
-=======
-        let began = Instant::now();
-        self.platform_window.draw(&self.rendered_frame.scene);
-        if began.elapsed().as_millis() > 100 {
-            eprintln!("STALL present {} ms", began.elapsed().as_millis());
-        }
->>>>>>> theirs
         self.presses_took();
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
