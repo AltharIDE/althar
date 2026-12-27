@@ -237,17 +237,8 @@ jobs:
       - if: contains(inputs.tests, '--ignored')
         run: bunx vp build --config vite.node.config.ts
         working-directory: apps/desktop
-      - name: A plain layer
-        run: |
-          swiftc -O conformance/budget/plain.swift -o "$RUNNER_TEMP/plain"
-          echo "== alone"; "$RUNNER_TEMP/plain" 300
-          echo "== with two cores busy"
-          yes > /dev/null & one=$!; yes > /dev/null & two=$!
-          "$RUNNER_TEMP/plain" 300
-          kill $one $two
       # Its words split as a shell splits them, and nothing in them run by one.
-      - if: ${{ false }}
-        env:
+      - env:
           TESTS: ${{ inputs.tests }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
