@@ -5547,8 +5547,6 @@ impl Window {
 
     #[profiling::function]
     fn present(&mut self) {
-        crate::profiler::trial("a tree is given", f64::from(u8::from(self.is_a11y_active())));
-        crate::profiler::trial("read whole", f64::from(u8::from(self.is_read_whole())));
         #[cfg(feature = "profiler")]
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
