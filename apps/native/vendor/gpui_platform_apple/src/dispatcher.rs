@@ -15,7 +15,33 @@ use mach2::{
 use async_task::Runnable;
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSActivityOptions, NSObjectProtocol, NSProcessInfo, NSString, NSThread};
-use std::{ffi::c_void, ptr::NonNull, time::Duration};
+use std::{
+    ffi::c_void,
+    ptr::NonNull,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+
+/// What GPUI has given the main queue and it hasn't run yet.
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+/// How much of it the main queue has run.
+static RAN: AtomicUsize = AtomicUsize::new(0);
+
+/// How the main queue stands, for a frame to see that it takes no turn of it ([`crate::display_link::FrameTurns`]).
+pub(crate) fn main_queue() -> MainQueue {
+    MainQueue {
+        waits: WAITING.load(Ordering::Acquire) > 0,
+        ran: RAN.load(Ordering::Acquire),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MainQueue {
+    /// Whether something waits in it.
+    pub(crate) waits: bool,
+    /// How much it has run so far.
+    pub(crate) ran: usize,
+}
 
 pub struct AppleDispatcher;
 
@@ -50,8 +76,9 @@ impl PlatformDispatcher for AppleDispatcher {
 
     fn dispatch_on_main_thread(&self, runnable: RunnableVariant, _priority: Priority) {
         let context = runnable.into_raw().as_ptr() as *mut c_void;
+        WAITING.fetch_add(1, Ordering::AcqRel);
         unsafe {
-            DispatchQueue::main().exec_async_f(context, trampoline);
+            DispatchQueue::main().exec_async_f(context, main_trampoline);
         }
     }
 
@@ -187,6 +214,12 @@ fn set_audio_thread_priority() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+extern "C" fn main_trampoline(context: *mut c_void) {
+    WAITING.fetch_sub(1, Ordering::AcqRel);
+    RAN.fetch_add(1, Ordering::AcqRel);
+    trampoline(context);
 }
 
 extern "C" fn trampoline(context: *mut c_void) {
