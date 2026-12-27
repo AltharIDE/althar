@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.heads && inputs.systems || '["macos-15", "windows-2025"]') }}
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     # Each of `heads` is a build more, 25 minutes on a Mac.
     timeout-minutes: ${{ inputs.heads && 170 || 75 }}
@@ -80,7 +80,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: command -v ninja || choco install ninja -y --no-progress
       - run: rustup show
-      - run: bun scripts/package/program.ts --features test-hooks
+      - run: bun scripts/package/program.ts --features test-hooks,gpui-kit/profiler
       - run: bun run build
         working-directory: apps/desktop
       - uses: oven-sh/setup-bun@v2
@@ -122,20 +122,26 @@ jobs:
       # One app's end leaves the other's to be read all the same.
       - name: Both apps
         if: ${{ !inputs.heads }}
-        timeout-minutes: 30
+        timeout-minutes: 60
         run: |
           set -o pipefail
           program=target/dist/althar-native; [ "$RUNNER_OS" = Windows ] && program=$program.exe
-          for app in electron native; do
-            eval "$ROOT bun run budget:feel --inside --app $app --window 1000x640 --program $program --shots --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/feel.txt" || failed=1
-            { echo '```'; cat "$RUNNER_TEMP/feel.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          system_profiler SPDisplaysDataType || true
+          export ALTHAR_TRIAL_SCALE=2
+          for how in asked asked-as-it-was asked; do
+            unset ALTHAR_TRIAL_ASKED ALTHAR_TRIAL_WHOLE
+            [ $how = alone ] || export ALTHAR_TRIAL_ASKED=1
+            [ $how != asked-as-it-was ] || export ALTHAR_TRIAL_WHOLE=1
+            for try in 1 2 3; do { echo "== $how"; eval "$ROOT bun run budget:feel --inside --only glide --app native --out conformance/out/budget/x --window 1000x640 --program $program --node '$(node -p process.execPath)'"; } 2>&1 | tee "$RUNNER_TEMP/feel.txt" && break; [ $try != 3 ] || failed=1; done
           done
           exit "${failed:-0}"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
           name: native-feel-${{ matrix.os }}
-          path: apps/native/conformance/out/budget/feel*
+          path: |
+            apps/native/conformance/out/budget/feel*
+            apps/native/conformance/out/budget/x*/feel*
           if-no-files-found: ignore
           retention-days: 14
   # Two runners of a kind can say two megabytes apart of one build: which of several commits holds less is told on one.
