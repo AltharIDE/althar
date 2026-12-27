@@ -286,6 +286,10 @@ impl Placed for HomeWork {
     fn card(&self) -> &BoardTask {
         &self.task
     }
+
+    fn shared(&self) -> Arc<BoardTask> {
+        self.task.clone()
+    }
 }
 
 impl crate::features::board::lanes::InProject for HomeWork {

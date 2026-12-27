@@ -211,8 +211,8 @@ pub fn lanes_of(
 }
 
 /// The lanes over a board's tasks and calls, however they are held: a project's, or Home's across the projects.
-pub fn lanes_over(
-    tasks: &[BoardTask],
+pub fn lanes_over<T: Placed>(
+    tasks: &[T],
     calls: &[BoardCall],
     settled_total: f64,
     merging: &HashSet<String>,
@@ -226,7 +226,6 @@ pub fn lanes_over(
         .filter(|task| {
             task.artifact.is_none() || matches!(task.phase, TaskPhase::Running | TaskPhase::Waiting)
         })
-        .map(Arc::new)
         .collect();
     // A chat stays off the lanes, but for a call of its that waits on the person, and once it is settled.
     let aside = |task: &Task| is_aside(task) && task.artifact.is_none();

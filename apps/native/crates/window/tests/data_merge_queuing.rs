@@ -5,6 +5,7 @@
 mod support;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use althar_contract::{BoardTask, ChangeSummary, TaskPhase};
 use althar_store::testing::{BoardTask as Card, board_task};
@@ -64,7 +65,7 @@ fn set(ids: &[&str]) -> HashSet<String> {
     ids.iter().map(|id| (*id).to_owned()).collect()
 }
 
-fn steps(tasks: &[BoardTask]) -> Vec<(TaskPhase, Option<String>)> {
+fn steps(tasks: &[Arc<BoardTask>]) -> Vec<(TaskPhase, Option<String>)> {
     tasks
         .iter()
         .map(|task| (task.phase, task.step.clone()))
@@ -112,7 +113,7 @@ fn stands_in_its_queue_once_the_press_is_answered_though_its_read_still_says_ope
 fn is_at_work_in_its_merge_queue_on_the_board_not_merging_from_just_after_the_press() {
     let tasks = [ready("t1", &bound()), ready("t2", &plain())];
     let merging = set(&["t1", "t2"]);
-    let steps_of = |tasks: &[BoardTask]| -> Vec<Option<String>> {
+    let steps_of = |tasks: &[Arc<BoardTask>]| -> Vec<Option<String>> {
         tasks.iter().map(|task| task.step.clone()).collect()
     };
     assert_eq!(

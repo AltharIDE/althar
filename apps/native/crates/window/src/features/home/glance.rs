@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use althar_contract::{BoardCall, BoardTask, ProjectSummary};
+use althar_contract::{BoardCall, ProjectSummary};
 
 use super::needs::{AnsweredCall, EdgeWork, Need, ProjectRef, Saying, Waits, needs_of, work_of};
 use crate::data::boards::{HomeAsked, HomeWork};
@@ -53,14 +53,9 @@ pub struct HomeWaits {
 pub fn waits_of(home: Option<&HomeCards>, merging: &HashSet<String>) -> HomeWaits {
     let none = HomeCards::default();
     let home = home.unwrap_or(&none);
-    let cards: Vec<BoardTask> = home
-        .tasks
-        .iter()
-        .map(|work| BoardTask::clone(&work.task))
-        .collect();
     let calls: Vec<BoardCall> = home.calls.iter().map(|asked| asked.call.clone()).collect();
     // One being merged, or in its merge queue, is in progress, not waiting on the person, until it settles.
-    let lanes = lanes_over(&cards, &calls, 0., merging, &HashSet::new());
+    let lanes = lanes_over(&home.tasks, &calls, 0., merging, &HashSet::new());
     let project_of: HashMap<&str, &str> = home
         .tasks
         .iter()
@@ -84,7 +79,7 @@ pub fn waits_of(home: Option<&HomeCards>, merging: &HashSet<String>) -> HomeWait
         .chain(lanes.waiting.iter().map(|one| &one.task))
         .map(|task| (task.task_id.as_str(), task))
         .collect();
-    let merged = crate::data::merges::as_merging(&cards, merging, &HashSet::new());
+    let merged = crate::data::merges::as_merging(&home.tasks, merging, &HashSet::new());
     let standing: HashSet<usize> = standing_calls(&merged, &calls).into_iter().collect();
     HomeWaits {
         calls: home
@@ -104,7 +99,7 @@ pub fn waits_of(home: Option<&HomeCards>, merging: &HashSet<String>) -> HomeWait
             .filter(|(work, _)| placed.contains_key(work.task.task_id.as_str()))
             .map(|(work, task)| HomeWork {
                 project_id: work.project_id.clone(),
-                task: Arc::new(task),
+                task,
             })
             .collect(),
         waiting: yours_of(&lanes),
