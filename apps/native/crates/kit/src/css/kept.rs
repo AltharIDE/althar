@@ -203,7 +203,7 @@ mod tests {
     use super::*;
     use crate::harness::app;
     use crate::{
-        css::El,
+        css::{El, Module, el},
         foundations::IconName,
         primitives::{
             IconButton, Tooltip,
@@ -345,15 +345,22 @@ mod tests {
     struct Within {
         width: f32,
         part: &'static str,
+        /// Whether a style of the part's asks if its container is 180px wide at most.
+        asks: bool,
         drawn: Rc<Cell<usize>>,
     }
 
     impl Render for Within {
         fn render(&mut self, _: &mut Window, _: &mut Context<Within>) -> impl IntoElement {
-            let (drawn, width) = (self.drawn.clone(), self.part);
+            static CARD: Module = Module::new("board/BoardCard/BoardCard.module.css");
+            let (drawn, width, asks) = (self.drawn.clone(), self.part, self.asks);
             let part = kept("part", (), move |_, _| {
                 drawn.set(drawn.get() + 1);
-                El::new().style("height", "10px").style("width", width)
+                let part = match asks {
+                    true => el(&CARD, "kind"),
+                    false => El::new(),
+                };
+                part.style("height", "10px").style("width", width)
             });
             let container = El::new()
                 .id("container")
@@ -363,20 +370,23 @@ mod tests {
     }
 
     /// Text made larger, or a panel dragged, has each container another width, and what is in it draws again only where that
-    /// is something to it.
+    /// is something to it: past a width its own styles ask of it, and not one another screen's do.
     #[test]
     fn a_part_is_drawn_by_what_its_containers_queries_answer_or_by_a_size_it_reads() {
-        let drawn_by = |part: &'static str| {
+        let drawn_by = |part: &'static str, asks: bool| {
             let mut app = app();
             let drawn: Rc<Cell<usize>> = Rc::default();
             let count = drawn.clone();
             let (view, cx) = app.add_window_view(|_, _| Within {
-                width: 500.,
+                width: 200.,
                 part,
+                asks,
                 drawn: count,
             });
             draw(cx);
-            [510., 530.].map(|width| {
+            view.update(cx, |_, cx| cx.notify());
+            draw(cx);
+            [190., 170.].map(|width| {
                 drawn.set(0);
                 view.update(cx, |view, cx| {
                     view.width = width;
@@ -388,9 +398,9 @@ mod tests {
                 anew
             })
         };
-        // The kit asks whether one is wider than 520px, and nothing between 500 and 510.
-        assert_eq!(drawn_by("20px"), [false, true]);
-        assert_eq!(drawn_by("40cqi"), [true, true]);
+        assert_eq!(drawn_by("20px", false), [false, false]);
+        assert_eq!(drawn_by("20px", true), [false, true]);
+        assert_eq!(drawn_by("40cqi", false), [true, true]);
     }
 
     #[test]
