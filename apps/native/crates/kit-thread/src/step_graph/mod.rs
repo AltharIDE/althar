@@ -19,13 +19,17 @@
 
 pub mod layout;
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _, HasPopup},
     control::{Pointer, focus_handle},
-    css::{El, Module, el},
+    css::{self, El, Latest, Module, el},
     forced::{self, Kind},
     foundations::{Logo, picture, picture::Picture, vocabulary::GraphNodeState},
     observe::Observe as _,
@@ -139,7 +143,7 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnRound = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// A task's steps as a graph.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct StepGraph {
     id: ElementId,
     lanes: Vec<StepGraphLane>,
@@ -198,8 +202,10 @@ impl StepGraph {
 }
 
 impl RenderOnce for StepGraph {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.into_el(window, cx)
+    /// A part of its own: the canvas moved draws the graph, and none of the screen around it.
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let id = ElementId::from((self.id.clone(), "part"));
+        css::kept(id, Anew, move |window, cx| self.clone().into_el(window, cx))
     }
 }
 
@@ -214,6 +220,42 @@ struct Drag {
     moved: bool,
 }
 
+/// What is never what it was.
+struct Anew;
+
+impl PartialEq for Anew {
+    fn eq(&self, _: &Anew) -> bool {
+        false
+    }
+}
+
+/// What a card is drawn from. One whose report is open is drawn with the graph, as what the report says is its caller's.
+struct CardFrom {
+    step: StepGraphStep,
+    n: usize,
+    who: StepGraphWho,
+    place: layout::PlacedCard,
+    room: Option<Room>,
+    opened: bool,
+}
+
+impl PartialEq for CardFrom {
+    fn eq(&self, other: &CardFrom) -> bool {
+        !self.opened
+            && !other.opened
+            && (&self.step, self.n, &self.who, &self.place, &self.room)
+                == (&other.step, other.n, &other.who, &other.place, &other.room)
+    }
+}
+
+/// What a handler uses that changes without what it is on being drawn again.
+#[derive(Clone)]
+struct Now {
+    opened: Option<SharedString>,
+    on_open_change: Option<OnOpenChange>,
+    on_round: Option<OnRound>,
+}
+
 /// What the canvas keeps: its room, its view, which card is open, whether the person has moved it.
 #[derive(Default)]
 struct Kept {
@@ -226,20 +268,24 @@ struct Kept {
     drag: Option<Drag>,
     dragging: bool,
     /// The cards that had the focus as last drawn.
-    focused: std::collections::HashSet<String>,
+    focused: Rc<RefCell<HashSet<String>>>,
     /// Where the canvas is on screen, to take the wheel's point from.
     bounds_origin: (f64, f64),
     /// Each round's marker as measured: its width, and its "after"'s.
-    ghosts: HashMap<String, (f64, f64)>,
+    ghosts: Ghosts,
 }
+
+/// Each round's marker as measured. Not read from the canvas's own state, as the cards' focus isn't: what reads that is drawn
+/// again as the canvas moves.
+type Ghosts = Rc<RefCell<HashMap<String, (f64, f64)>>>;
 
 /// What the canvas's handlers need of how it was drawn.
 #[derive(Clone)]
 struct Env {
     kept: Entity<Kept>,
-    opened: Option<SharedString>,
+    focused: Rc<RefCell<HashSet<String>>>,
     controlled: bool,
-    on_open_change: Option<OnOpenChange>,
+    now: Latest<Now>,
 }
 
 impl Env {
@@ -251,7 +297,7 @@ impl Env {
                 kept.view = Some(next(view));
             }
         });
-        if self.opened.is_some() {
+        if self.now.get().opened.is_some() {
             self.open_step(None, window, cx);
         }
         window.refresh();
@@ -261,7 +307,8 @@ impl Env {
         if !self.controlled {
             self.kept.update(cx, |kept, _| kept.own = id.clone());
         }
-        if let Some(on) = &self.on_open_change {
+        let on = self.now.get().on_open_change.clone();
+        if let Some(on) = on {
             on(id, window, cx);
         }
         window.refresh();
@@ -314,11 +361,24 @@ impl IntoEl for StepGraph {
             let kept = kept.read(cx);
             (kept.room, kept.view, kept.dragging)
         };
+        // Drawn on whole pixels of the device, as what is moved as it was last drawn has to be.
+        let scale = f64::from(window.scale_factor());
+        let whole = |at: f64| (at * scale).round() / scale;
+        let view = view.map(|view| View {
+            x: whole(view.x),
+            y: whole(view.y),
+            ..view
+        });
+        let now = Now {
+            opened: opened.clone(),
+            on_open_change: self.on_open_change.clone(),
+            on_round: self.on_round.clone(),
+        };
         let env = Env {
             kept: kept.clone(),
-            opened: opened.clone(),
+            focused: kept.read(cx).focused.clone(),
             controlled: self.open.is_some(),
-            on_open_change: self.on_open_change.clone(),
+            now: Latest::of((id.clone(), "now"), now, window, cx),
         };
 
         let canvas_id: ElementId = (id.clone(), "canvas").into();
@@ -342,9 +402,10 @@ impl IntoEl for StepGraph {
         .pointer(pointer);
         if let Some(view) = view {
             section = section
-                .style("--dots", px_of(DOTS * view.k))
-                .style("--dots-x", px_of(view.x))
-                .style("--dots-y", px_of(view.y));
+                // Said here rather than by the sheet's variables, which every part in the canvas is drawn from.
+                // Both ways: one length alone leaves the other `auto`, which is all of the canvas.
+                .style("background-size", format!("{0}px {0}px", DOTS * view.k))
+                .style("background-position", format!("{}px {}px", view.x, view.y));
         }
         // The canvas's size, as drawn.
         section = section.element(room_canvas(kept.clone()));
@@ -365,8 +426,18 @@ impl IntoEl for StepGraph {
             section = section.child(under);
 
             // The world: the lines, and the cards.
-            let theme = cx.theme().tokens;
-            let svg = edges_svg(&layout, theme);
+            let edges = {
+                let lines = layout.clone();
+                css::kept(
+                    ElementId::from((id.clone(), "edges")),
+                    layout.clone(),
+                    move |_, cx| {
+                        let svg = edges_svg(&lines, cx.theme().tokens);
+                        div().size_full().child(Picture::new(svg))
+                    },
+                )
+                .travels(true)
+            };
             let mut cards = el(&STYLES, "cards")
                 .tag("ol")
                 .on(div().id((id.clone(), "cards")).role(Role::List))
@@ -411,69 +482,64 @@ impl IntoEl for StepGraph {
                     .style("width", px_of(CARD_W))
                     .style("height", px_of(CARD_H))
                     .observed();
-                item = match &self.detail {
-                    None => item.child(card.draw(None, window, cx)),
-                    Some(detail) => {
-                        let step_id = step.id.clone();
-                        let content = detail(&step.id, window, cx);
-                        let trigger_card = card;
-                        let popover = Popover::new(
-                            (
-                                id.clone(),
-                                SharedString::from(format!("popover-{}", step.id)),
-                            ),
-                            OpenWith(Box::new(move |opening| {
-                                (
-                                    crate::part::lazy(move |window, cx| {
-                                        trigger_card.draw(Some(opening), window, cx)
-                                    })
-                                    .into_any_element(),
-                                    true,
-                                )
-                            })),
-                            step.label.clone(),
-                        )
-                        .width(420.)
-                        .open(opened.as_ref() == Some(&step.id))
-                        .on_open_change({
-                            let env = env.clone();
-                            move |next, window, cx| {
-                                env.open_step(next.then(|| step_id.clone()), window, cx)
-                            }
-                        })
-                        .child(content);
-                        item.element(popover)
-                    }
+                let from = CardFrom {
+                    step: step.clone(),
+                    n: card.n,
+                    who: card.who.clone(),
+                    place: place.clone(),
+                    room,
+                    opened: card.opened,
                 };
+                let (id, detail) = (id.clone(), self.detail.clone());
+                item = item.element(
+                    css::kept(
+                        ElementId::from((
+                            id.clone(),
+                            SharedString::from(format!("kept-{}", step.id)),
+                        )),
+                        from,
+                        move |window, cx| match &detail {
+                            None => card.draw(None, window, cx).into_any_element(),
+                            Some(detail) => reported(&id, &card, detail, window, cx),
+                        },
+                    )
+                    // The canvas moved, it is put where it comes to be, not drawn again there in every frame.
+                    .travels(true),
+                );
                 cards = cards.child(item);
             }
             section = section.child(
+                // The web's `translate(x, y) scale(k)`, the way in the scale rather than before it: so what it scales
+                // about stays where it is as the canvas is moved, and what travels in it is drawn as it was.
                 el(&STYLES, "world")
-                    .style("width", px_of(layout.w))
-                    .style("height", px_of(layout.h))
-                    .style(
-                        "transform",
-                        format!("translate({}px, {}px) scale({})", view.x, view.y, view.k),
-                    )
+                    .style("transform", format!("scale({})", view.k))
                     .child(
-                        el(&STYLES, "edges")
-                            .tag("svg")
+                        El::new()
+                            .style("position", "absolute")
+                            .style("left", px_of(view.x / view.k))
+                            .style("top", px_of(view.y / view.k))
                             .style("width", px_of(layout.w))
                             .style("height", px_of(layout.h))
-                            .attr("aria-hidden", "true")
-                            .element(Picture::new(svg)),
-                    )
-                    .child(cards),
+                            .child(
+                                el(&STYLES, "edges")
+                                    .tag("svg")
+                                    .style("width", px_of(layout.w))
+                                    .style("height", px_of(layout.h))
+                                    .attr("aria-hidden", "true")
+                                    .element(edges),
+                            )
+                            .child(cards),
+                    ),
             );
 
             // Where each round starts, held at the top as the canvas moves.
+            let ghosts = kept.read(cx).ghosts.clone();
             let sizes: Vec<MarkerSize> = self
                 .rounds
                 .iter()
                 .map(|round| {
-                    let (marker, after) = kept
-                        .read(cx)
-                        .ghosts
+                    let (marker, after) = ghosts
+                        .borrow()
                         .get(round.id.as_ref())
                         .copied()
                         .unwrap_or((0., 0.));
@@ -524,7 +590,7 @@ impl IntoEl for StepGraph {
                     )
                         .into(),
                     round: round.clone(),
-                    on_round: self.on_round.clone(),
+                    now: self.on_round.is_some().then(|| env.now.clone()),
                     to_said: t.to_said,
                     after: slot.after,
                 };
@@ -551,7 +617,14 @@ impl IntoEl for StepGraph {
                     .observed()
                     .style("left", px_of(slot.left))
                     .style("width", px_of(MARKER_PAD + slot.width + 1.))
-                    .child(marker.draw(window, cx)),
+                    .element(
+                        css::kept(
+                            ElementId::from((marker.id.clone(), "kept")),
+                            (round.clone(), slot.after, marker.now.is_some()),
+                            move |window, cx| marker.clone().draw(window, cx),
+                        )
+                        .travels(true),
+                    ),
                 );
             }
             section = section.child(strip);
@@ -572,13 +645,13 @@ impl IntoEl for StepGraph {
                         // Its words are written out: `::before { content: attr() }` has no width to measure here.
                         El::new().tag("span").text(round.by.clone()),
                     )
-                    .element(measure_canvas(kept.clone(), key.clone(), false));
+                    .element(measure_canvas(ghosts.clone(), key.clone(), false));
                 if let Some(after) = &round.after {
                     marker = marker.child(
                         el(&STYLES, "after")
                             .tag("span")
                             .text(after.clone())
-                            .element(measure_canvas(kept.clone(), key, true)),
+                            .element(measure_canvas(ghosts.clone(), key, true)),
                     );
                 }
                 measure = measure.child(el(&STYLES, "").tag("li").child(marker));
@@ -609,7 +682,21 @@ impl IntoEl for StepGraph {
             section = section.child(gutter);
         }
 
-        section = section.child(controls(&env, room, &layout, view, &id, window, cx));
+        // How far it is zoomed is all of the view that they say.
+        let zoomed = view.map(|view| View {
+            x: 0.,
+            y: 0.,
+            ..view
+        });
+        let held = {
+            let (id, env, layout) = (id.clone(), env.clone(), layout.clone());
+            css::kept(
+                ElementId::from((id.clone(), "controls-part")),
+                (room, zoomed, layout.clone()),
+                move |window, cx| controls(&env, room, &layout, zoomed, &id, window, cx),
+            )
+        };
+        section = section.element(held);
 
         let host_env = env.clone();
         let host = div()
@@ -813,20 +900,18 @@ fn room_canvas(kept: Entity<Kept>) -> impl IntoElement {
 }
 
 /// A hidden marker's width (or its "after"'s), as drawn.
-fn measure_canvas(kept: Entity<Kept>, key: String, after: bool) -> impl IntoElement {
+fn measure_canvas(ghosts: Ghosts, key: String, after: bool) -> impl IntoElement {
     canvas(
-        move |bounds, window, cx| {
+        move |bounds, window, _| {
             let width = f64::from(f32::from(bounds.size.width));
-            let now = kept.read(cx).ghosts.get(&key).copied().unwrap_or((0., 0.));
+            let now = ghosts.borrow().get(&key).copied().unwrap_or((0., 0.));
             let next = if after {
                 (now.0, width)
             } else {
                 (width, now.1)
             };
             if now != next {
-                kept.update(cx, |kept, _| {
-                    kept.ghosts.insert(key.clone(), next);
-                });
+                ghosts.borrow_mut().insert(key.clone(), next);
                 window.refresh_before_shown();
             }
         },
@@ -920,6 +1005,37 @@ fn edges_svg(layout: &Layout, theme: &althar_tokens::Theme) -> String {
     svg
 }
 
+/// A card with the report it opens.
+fn reported(
+    id: &ElementId,
+    card: &Card,
+    detail: &Detail,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let step_id = card.step.id.clone();
+    let content = detail(&step_id, window, cx);
+    let (trigger_card, env) = (card.clone(), card.env.clone());
+    Popover::new(
+        (id.clone(), SharedString::from(format!("popover-{step_id}"))),
+        OpenWith(Box::new(move |opening| {
+            (
+                crate::part::lazy(move |window, cx| trigger_card.draw(Some(opening), window, cx))
+                    .into_any_element(),
+                true,
+            )
+        })),
+        card.step.label.clone(),
+    )
+    .width(420.)
+    .open(card.opened)
+    .on_open_change(move |next, window, cx| {
+        env.open_step(next.then(|| step_id.clone()), window, cx)
+    })
+    .child(content)
+    .into_any_element()
+}
+
 /// A step: its number, mark and time; its name; who made it and what it came to.
 #[derive(Clone)]
 struct Card {
@@ -1001,17 +1117,18 @@ impl Card {
         if let Some(opening) = opening {
             // Tabbed to, a card is brought into view: the person's move, which the canvas then keeps.
             let now = opening.focus.is_focused(window);
-            let was = self.env.kept.read(cx).focused.contains(step.id.as_ref());
+            let was = self.env.focused.borrow().contains(step.id.as_ref());
             if now != was {
+                let mut focused = self.env.focused.borrow_mut();
+                match now {
+                    true => focused.insert(step.id.to_string()),
+                    false => focused.remove(step.id.as_ref()),
+                };
+                drop(focused);
                 self.env.kept.update(cx, |kept, _| {
-                    if now {
-                        kept.focused.insert(step.id.to_string());
-                        if let (Some(room), Some(view)) = (self.room, kept.view) {
-                            kept.moved = true;
-                            kept.view = Some(showing(view, &self.place, room, 24.));
-                        }
-                    } else {
-                        kept.focused.remove(step.id.as_ref());
+                    if let (true, Some(room), Some(view)) = (now, self.room, kept.view) {
+                        kept.moved = true;
+                        kept.view = Some(showing(view, &self.place, room, 24.));
                     }
                 });
                 window.refresh();
@@ -1040,10 +1157,12 @@ impl Card {
 }
 
 /// A round's marker, over the lanes where it starts: who started it, and what was said on hover.
+#[derive(Clone)]
 struct Marker {
     id: ElementId,
     round: StepGraphRound,
-    on_round: Option<OnRound>,
+    /// Where it can be pressed, by whom that is heard.
+    now: Option<Latest<Now>>,
     to_said: &'static str,
     after: bool,
 }
@@ -1061,7 +1180,7 @@ impl Marker {
         if let Some(changed) = &round.changed {
             said = said.child(el(&STYLES, "changed").tag("span").text(changed.clone()));
         }
-        if self.on_round.is_some() {
+        if self.now.is_some() {
             said = said.child(el(&STYLES, "toSaid").tag("span").text(self.to_said));
         }
         let keep_after = self.after;
@@ -1092,10 +1211,10 @@ impl Marker {
             (Some(after), true) => format!("{} {}", round.by, after).into(),
             _ => round.by.clone(),
         };
-        let (id, on_round, round_id) = (self.id.clone(), self.on_round, round.id.clone());
+        let (id, now, round_id) = (self.id.clone(), self.now, round.id.clone());
         let trigger = OpenWith(Box::new(move |opening| {
             (
-                crate::part::lazy(move |window, cx| match on_round {
+                crate::part::lazy(move |window, cx| match now {
                     None => face(
                         el(&STYLES, "marker")
                             .tag("span")
@@ -1106,12 +1225,17 @@ impl Marker {
                                 .track_focus(&opening.focus.clone().tab_stop(true))),
                     )
                     .into_any_element(),
-                    Some(on) => {
+                    Some(now) => {
                         let described = (title != name).then(|| title.clone());
                         let pressable = Pressable {
                             focus: Some(opening.focus.clone()),
                             description: described,
-                            on_click: Some(Rc::new(move |_, window, cx| on(&round_id, window, cx))),
+                            on_click: Some(Rc::new(move |_, window, cx| {
+                                let on = now.get().on_round;
+                                if let Some(on) = on {
+                                    on(&round_id, window, cx);
+                                }
+                            })),
                             ..Pressable::new(id.clone(), name, forced::take(Kind::new("button")))
                         };
                         let (root, pointer) = pressable.build(window, cx);
@@ -1614,6 +1738,52 @@ mod window_tests {
         wheel(30., 10., Modifiers::none(), cx);
         assert_ne!(card("Implement", cx), at);
         assert_eq!(percent(cx), zoomed);
+    }
+
+    /// A graph of many steps is moved as it was drawn: a pan that drew each card again held up every frame of it.
+    #[test]
+    fn panned_it_moves_its_cards_and_draws_none_of_them_again() {
+        let (mut one, mut app) = (app(), app());
+        let drawn = Count::default();
+        let cx = open(&mut app, {
+            let drawn = drawn.clone();
+            move |_, _| {
+                let (drawn, said) = (drawn.clone(), detail());
+                let counted: super::Detail = Rc::new(move |id, window, cx| {
+                    drawn.bump();
+                    said(id, window, cx)
+                });
+                let graph = StepGraph::new("graph", lanes(), rounds(), steps()).detail(counted);
+                div()
+                    .w(px(1200.))
+                    .h(px(600.))
+                    .child(graph)
+                    .into_any_element()
+            }
+        });
+        frame(cx);
+        after(std::time::Duration::from_millis(600), cx);
+        let pan = |cx: &mut VisualTestContext| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(600.), px(400.)),
+                delta: ScrollDelta::Pixels(point(px(12.), px(7.))),
+                touch_phase: TouchPhase::Moved,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        // The first has the cards drawn past what shows of them, to have what comes into sight.
+        pan(cx);
+        let once = drawn.get();
+        (0..5).for_each(|_| pan(cx));
+        assert_eq!(drawn.get(), once);
+        // Rested, each is drawn where it is.
+        after(std::time::Duration::from_millis(400), cx);
+        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        // Read, a window draws all of itself: only now, or none of it would have travelled.
+        let now = card("Implement", cx);
+        let at = card("Implement", fresh(&mut one));
+        assert_eq!((now.0 - at.0, now.1 - at.1), (72., 42.));
     }
 
     fn drag(from: (f32, f32), to: (f32, f32), cx: &mut VisualTestContext) {

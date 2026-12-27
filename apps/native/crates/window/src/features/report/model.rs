@@ -112,7 +112,7 @@ impl ReportModel {
     }
 
     pub fn close(&self) {
-        if let Some(report) = self.open.update(Option::take) {
+        if let Some(report) = self.open.take() {
             self.host.close_report(&report.opened.report_id);
         }
     }

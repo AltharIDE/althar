@@ -206,3 +206,55 @@ fn the_way_back_to_an_unnamed_workspace_is_said_whole() {
     assert_eq!(shown(true), ["Use this workspace"]);
     assert_eq!(shown(false), ["Use This workspace"]);
 }
+
+/// The wait running down draws its ring and its bar, and none of the rest again: in a part itself, as a conversation's
+/// rows are.
+#[test]
+fn the_wait_running_down_draws_nothing_round_it() {
+    let props: TaskLaunchProps = serde_json::from_value(serde_json::json!({
+        "title": "Backfill idempotency keys",
+        "project": "Kestrel",
+        "wait": 10,
+    }))
+    .expect("props that read");
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counts = drawn.clone();
+    let mut app = althar_kit::harness::app();
+    let cx = althar_kit::harness::open(&mut app, move |_, _| {
+        let (counts, props) = (counts.clone(), props.clone());
+        css::kept("row", (), move |_, _| {
+            counts.set(counts.get() + 1);
+            TaskLaunch::new("launch", props.clone(), |_, _, _| div().into_any_element())
+        })
+        .into_any_element()
+    });
+    let frame = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        cx.run_until_parked();
+        // The bar along the foot, as wide as what is left.
+        cx.update(|window, _| {
+            let quads = window.painted_quads();
+            let bar = quads.iter().filter(|quad| {
+                let height = quad.bounds.size.height.as_f32();
+                (1.9..4.1).contains(&height) && !quad.background.is_transparent()
+            });
+            bar.map(|quad| quad.bounds.size.width.as_f32())
+                .fold(0., f32::max)
+        })
+    };
+    // Past what arrives with the card, and the first second gone.
+    for _ in 0..100 {
+        frame(cx);
+    }
+    let (mut moved, mut again) = (0, 0);
+    for _ in 0..60 {
+        let (was, before) = (frame(cx), drawn.get());
+        moved += usize::from(frame(cx) < was);
+        again += drawn.get() - before;
+    }
+    assert!(moved > 40, "the bar runs down: {moved} of 60");
+    assert!(again <= 2, "once a second: {again}");
+}

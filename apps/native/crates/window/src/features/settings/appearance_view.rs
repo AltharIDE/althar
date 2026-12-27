@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use althar_kit::css::{Module, el};
 use althar_kit::foundations::{EdgeSpot, Logo, ProjectInk};
-use althar_kit::primitives::{ChoiceOption, Choices, ChoicesLayout};
+use althar_kit::primitives::{AppPicture, ChoiceOption, Choices, ChoicesLayout};
 use althar_kit_home::{
     Brief, EdgeSheet, EdgeSheetProps, EdgeTone, EdgeWork, Island, IslandProps, NeedLine,
     NeedLineProps, NotchSize, ProjectRef,
@@ -21,7 +21,7 @@ use althar_kit_setup::edge_mini::EdgeMini;
 use althar_kit_setup::{EdgeHere, EdgePlaceOption, EdgePlaces, EdgeScene, SettingGroup};
 use althar_words::types::EdgeSpotText;
 use althar_words::words;
-use gpui_kit::{AnyElement, Image, ImageFormat, IntoElement, ParentElement, SharedString, img};
+use gpui_kit::{AnyElement, Image, ImageFormat, IntoElement, ParentElement, SharedString};
 
 use super::app_icon::AppIconModel;
 use super::edge_place::{EdgePlaceModel, Spot};
@@ -254,6 +254,10 @@ pub fn in_other_apps(model: &Rc<EdgePlaceModel>, home: Option<EdgeGlance>) -> Op
     )
 }
 
+/// How wide the app's icon is in a tile (`.picture`) and in the Dock over them (`.dockIcon`).
+const IN_A_TILE: f32 = 56.;
+const IN_THE_DOCK: f32 = 52.;
+
 /// An icon by the name Settings shows it under.
 fn icon_title(id: &str) -> &'static str {
     let t = &words().app.shared.app_icons;
@@ -273,8 +277,8 @@ fn icon_title(id: &str) -> &'static str {
     }
 }
 
-/// An icon's picture, read once.
-fn icon_picture(icon: &AppIconChoice) -> AnyElement {
+/// An icon's picture, `side` px wide, read once.
+fn icon_picture(icon: &AppIconChoice, side: f32) -> AppPicture {
     thread_local! {
         static PICTURES: RefCell<HashMap<&'static str, Arc<Image>>> = RefCell::default();
     }
@@ -283,7 +287,9 @@ fn icon_picture(icon: &AppIconChoice) -> AnyElement {
             .or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::Png, icon.picture.to_vec())))
             .clone()
     });
-    img(picture).into_any_element()
+    AppPicture::new(side, move |window, cx| {
+        picture.clone().use_render_image(window, cx)
+    })
 }
 
 /// The app's icon, where there is a Dock to show it in: the Dock as it will look, and the icons to choose from under it.
@@ -292,14 +298,21 @@ pub fn app_icon(model: &Rc<AppIconModel>) -> Option<AnyElement> {
     let chosen = chosen?;
     let t = &words().app.settings.setting;
     let options = (offered.iter())
-        .map(|icon| ChoiceOption::new(icon.id, icon_title(icon.id)).picture(icon_picture(icon)))
+        .map(|icon| {
+            ChoiceOption::new(icon.id, icon_title(icon.id)).picture(icon_picture(icon, IN_A_TILE))
+        })
         .collect();
     let choosing = model.clone();
     let icons = el(&STYLES, "icons")
-        .child(el(&STYLES, "dock").element(DockPreview::new(
-            chosen.id.to_string(),
-            icon_picture(&chosen),
-        )))
+        .child(
+            el(&STYLES, "dock").element(
+                DockPreview::new(
+                    chosen.id.to_string(),
+                    icon_picture(&chosen, IN_THE_DOCK).lifted(),
+                )
+                .icon(),
+            ),
+        )
         .element(
             Choices::new("app-icon", options, Some(chosen.id.into()))
                 .label(t.icon)

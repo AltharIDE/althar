@@ -62,11 +62,11 @@ pub fn held() -> bool {
 
 static SOFTWARE: OnceLock<bool> = OnceLock::new();
 
-/// The least time between two frames of what the scene moves alone ([`super::looped`]): 30 a second, less what they come
-/// early by, which its slow drifts and small wheels need no more than; 9 where the processor draws them, as each frame then
+/// The least time between two frames of what the scene moves alone ([`super::looped`]): 60 a second, less what they come
+/// early by, as smooth as a browser's; 9 where the processor draws them, as each frame then
 /// draws the window whole, some 25 ms of it, or twice that with Althar's light in view.
 pub fn pace(window: &Window) -> Duration {
-    Duration::from_millis(if software(window) { 110 } else { 28 })
+    Duration::from_millis(if software(window) { 110 } else { 14 })
 }
 
 /// How long words that come in wait for those after them, once some are shown: none with a graphics card; where the
@@ -90,12 +90,13 @@ pub(super) fn software(window: &Window) -> bool {
     })
 }
 
-/// Asks for the next frame of a loop that is drawn anew for each, its view and those round it with it: 30 a second, which
-/// is what a slow drift, a dash or a colour's round needs, and half what the display would have.
+/// Asks for the next frame of a loop that is drawn anew for each, its view and those round it with it: 60 a second, or 30
+/// where the processor draws the window.
 pub fn ask(window: &Window, cx: &App) {
     let view = window.current_view();
     // Less what a frame comes early by.
-    let due = cx.background_executor().now() + Duration::from_millis(28);
+    let every = Duration::from_millis(if software(window) { 28 } else { 14 });
+    let due = cx.background_executor().now() + every;
     wait(window, view, due);
 }
 
