@@ -1205,7 +1205,7 @@ impl MacWindow {
                         },
                         move || {
                             if let Some(window_state) = weak_state.upgrade() {
-                                display_link_frame(&window_state);
+                                display_link_tick(&window_state);
                             }
                         },
                     ))
@@ -3905,6 +3905,36 @@ extern "C" fn step(view: *mut c_void) {
         window_state.lock().request_frame_callback = Some(callback);
         native_views::check_pointer_after_frame(&window_state);
     }
+}
+
+/// The display link's tick: its frame drawn now, or at the end of the main queue where what waits there had no turn
+/// since the last one.
+fn display_link_tick(window_state: &Rc<Mutex<MacWindowState>>) {
+    let frames = match &window_state.lock().frame_source {
+        FrameSource::View(frames) => frames.clone(),
+        FrameSource::DisplayLink(_) => return,
+    };
+    if !frames.hands_over() {
+        display_link_frame(window_state);
+        return;
+    }
+    extern "C" fn queued(context: *mut c_void) {
+        // SAFETY: the pointer is of the box leaked below, which the main queue gives back once.
+        let state = unsafe { Box::from_raw(context as *mut Weak<Mutex<MacWindowState>>) };
+        let Some(window_state) = state.upgrade() else {
+            return;
+        };
+        let handed = match &window_state.lock().frame_source {
+            FrameSource::View(frames) => frames.take_handed(),
+            FrameSource::DisplayLink(_) => false,
+        };
+        if handed {
+            display_link_frame(&window_state);
+        }
+    }
+    let state = Box::into_raw(Box::new(Rc::downgrade(window_state)));
+    // SAFETY: a tick comes on the main thread, where the main queue runs too, so the state never leaves it.
+    unsafe { DispatchQueue::main().exec_async_f(state.cast(), queued) };
 }
 
 fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {

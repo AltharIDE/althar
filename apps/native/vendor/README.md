@@ -989,6 +989,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     noticed. Any other program is given the tree of what is drawn, under which what scrolls travels, its places told as it
     rests; and one no one asks for in half a minute is let go of, until the next to ask. Linux, where AT-SPI says itself
     when something listens, reads the whole as before.
+232. **Frames leave the main queue its turn on a Mac** (`gpui_platform_apple`, `gpui_platform_macos`). AppKit's run loop
+    looks at the display link before the main queue each time it goes round. Where frames took as long as the display shows
+    one, the link had always fired again, and nothing GPUI had been given ran while they followed each other: for a second
+    after a scroll, through which GPUI shows the last frame again to keep the display's rate and each waits for a drawable,
+    the window stood still. A frame that finds the main queue where the last one left it now goes to its end, but where the
+    queue doesn't run at all, as under a panel one of its own runs. `tests/turns.rs` has a window whose every frame is slow
+    and a task that must come to its turn.
 
 ### What the patches don't do yet
 

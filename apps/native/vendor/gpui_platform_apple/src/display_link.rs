@@ -1,3 +1,4 @@
+use crate::dispatcher::{MainQueue, main_queue};
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     rc::Retained,
@@ -198,6 +199,39 @@ impl FrameDemand {
     }
 }
 
+/// Whether the next frame is the display link's to draw, or first the turn of what waits in the main queue.
+///
+/// AppKit's run loop goes round once for each source it answers, and looks at the display link before the main queue
+/// each time. Where a frame takes as long as the display shows it, as one that waits for a drawable does, the link has
+/// fired again by then, and nothing given to the main queue runs for as long as frames follow each other: no task, no
+/// timer, no word from the runtime. So a frame that finds the queue where the last one left it goes to its end.
+#[derive(Default)]
+struct FrameTurns {
+    /// How much the main queue had run as the last tick came.
+    ran: Cell<usize>,
+    /// Whether a frame is at the end of the main queue.
+    handed: Cell<bool>,
+    /// Whether the main queue doesn't run at all, as under a panel run from one of its own: a frame waits for none then.
+    stuck: Cell<bool>,
+}
+
+impl FrameTurns {
+    /// Whether this tick's frame goes to the end of the main queue.
+    fn hands_over(&self, queue: MainQueue) -> bool {
+        let moved = self.ran.replace(queue.ran) != queue.ran;
+        let in_vain = self.handed.replace(false) && !moved;
+        self.stuck.set(!moved && (in_vain || self.stuck.get()));
+        let hands = queue.waits && !moved && !self.stuck.get();
+        self.handed.set(hands);
+        hands
+    }
+
+    /// Whether the frame that was handed over is still to be drawn.
+    fn take_handed(&self) -> bool {
+        self.handed.replace(false)
+    }
+}
+
 /// Demand-driven `CADisplayLink` frame state shared with GPUI's frame waker so
 /// that waking a paused link does not need to acquire a platform window lock.
 ///
@@ -206,6 +240,7 @@ impl FrameDemand {
 pub struct DisplayLinkFrames {
     link: RefCell<DisplayLink>,
     demand: FrameDemand,
+    turns: FrameTurns,
 }
 
 impl DisplayLinkFrames {
@@ -217,7 +252,19 @@ impl DisplayLinkFrames {
         Self {
             link: RefCell::new(DisplayLink::new_paused(main_thread, create, callback)),
             demand: FrameDemand::default(),
+            turns: FrameTurns::default(),
         }
+    }
+
+    /// Whether this tick's frame is to be drawn at the end of the main queue, since what waits there had no turn since
+    /// the last one. The caller puts it there, and asks [`Self::take_handed`] once it comes up.
+    pub fn hands_over(&self) -> bool {
+        self.turns.hands_over(main_queue())
+    }
+
+    /// Whether the frame put at the end of the main queue is still to be drawn there.
+    pub fn take_handed(&self) -> bool {
+        self.turns.take_handed() && self.demand.active.get()
     }
 
     pub fn resume(&self) {
@@ -329,6 +376,44 @@ mod tests {
         assert!(
             demand.should_pause_after_frame(),
             "an idle tick pauses the link"
+        );
+    }
+
+    #[test]
+    fn a_frame_goes_after_what_waits_in_the_main_queue_every_other_time_at_most() {
+        let turns = FrameTurns::default();
+        let queue = |waits, ran| MainQueue { waits, ran };
+        assert!(
+            !turns.hands_over(queue(true, 3)),
+            "it ran since the last tick"
+        );
+        assert!(turns.hands_over(queue(true, 3)), "it had no turn since");
+        assert!(turns.take_handed(), "drawn at the queue's end");
+        assert!(!turns.take_handed(), "and once");
+        assert!(!turns.hands_over(queue(true, 5)), "what waited has run");
+        assert!(!turns.hands_over(queue(false, 5)), "nothing waits");
+    }
+
+    #[test]
+    fn a_main_queue_that_does_not_run_stops_no_frame() {
+        let turns = FrameTurns::default();
+        let stuck = MainQueue {
+            waits: true,
+            ran: 0,
+        };
+        assert!(turns.hands_over(stuck));
+        for _ in 0..3 {
+            assert!(!turns.hands_over(stuck), "drawn by the tick");
+            assert!(!turns.take_handed(), "and by the queue no more");
+        }
+        let moves = MainQueue {
+            waits: true,
+            ran: 1,
+        };
+        assert!(!turns.hands_over(moves));
+        assert!(
+            turns.hands_over(moves),
+            "it runs again, and is waited for again"
         );
     }
 
