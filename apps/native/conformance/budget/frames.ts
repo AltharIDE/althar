@@ -1,6 +1,6 @@
 /*
  * What the native app's window draws while nothing is asked of it, held to a budget (budget/README.md): its views drawn
- * anew, the frames it shows and the processor's time over a few idle seconds, on each main screen, with work running in
+ * anew, the frames it shows and the processor's time over a few idle seconds, on each screen, with work running in
  * view, and with the window put away. A screen where nothing moves draws nothing. What moves for as long as work runs is
  * moved by the scene alone, its views drawn once (crates/kit/src/foundations/looped.rs), 60 frames a second at most. A
  * window no one can see shows none.
@@ -47,6 +47,8 @@ const RUNNING: Allowed = { drawn: 1, shown: 62, moves: 5, cpu: process.platform 
 const DRIFTING: Allowed = { drawn: 1, shown: 62, cpu: process.platform === 'darwin' ? 100 : 500 }
 /** The same where a run's window has to be made the active one, on Linux, whose runner draws every pixel itself. */
 const IN_FRONT: Allowed = { ...DRIFTING, cpu: 1000 }
+/** A computer's meters ease to each reading of what it is at, two in three seconds, a few frames each. */
+const READING: Allowed = { drawn: 16, shown: 16, cpu: 250 }
 /** A field's caret blinks, from three seconds after a word is typed until it comes to rest: twice a second, and nothing else. */
 const BLINKING: Allowed = { drawn: 3, shown: 3, moves: 1, cpu: process.platform === 'darwin' ? 100 : 250 }
 /** No one can see it. */
@@ -197,6 +199,25 @@ const saves = async (app: NativeDriver, home: string) => {
   say(`${saved ? 'ok  ' : 'FAIL'} a picture saved on this computer, offered as ${offered.join(', ') || 'nothing'}`)
 }
 
+/** Those of them something moves on: Althar's light drifts behind its own tab, and a computer's meters are read as they show. */
+const ALTHAR = "Althar's tab"
+const COMPUTERS = 'Settings, computers'
+
+/** The screens past the four a person is on most, by their addresses (crates/window/src/navigation/place.rs). */
+const screens = (project: string) => [
+  ...['board', 'both', 'automations', 'artifacts'].map((room) => [`A project, ${room}`, `#/projects/${project}?room=${room}`] as const),
+  ['A new automation', `#/projects/${project}?room=automations&automation=new`] as const,
+  ...['general', 'code', 'tasks', 'rules', 'running', 'instructions', 'notes'].map(
+    (section) => [`A project's settings, ${section}`, `#/projects/${project}?room=settings&section=${section}`] as const,
+  ),
+  ...`account agents mcp-servers skills instructions code-hosts tasks pull-requests computers this-mac notifications appearance
+    editor-and-browser about`
+    .split(/\s+/)
+    .map((section) => [`Settings, ${section}`, `#/settings/${section}`] as const),
+  ['A new project', '#/new'] as const,
+  [ALTHAR, '#/althar'] as const,
+]
+
 /** The step of the first run its main buttons end at, on a computer with no repository: its first project; and how far it came. */
 const FIRST_PROJECT = 6
 let reached = 0
@@ -258,6 +279,12 @@ try {
       }
       if (name === 'A project') await types(app)
     }
+    // Every other screen the window has, for less long: one that tells itself of a change as it draws is drawn without end.
+    for (const [name, address] of screens(project.id)) {
+      await app.ask(`go ${address}`)
+      await count(app, name, name === ALTHAR ? DRIFTING : name === COMPUTERS ? READING : STILL, 4000, 3)
+    }
+    await app.ask(`open thread ${task.threadId}`)
     await picture(app)
     await saves(app, facts.home)
     await app.ask('running')
