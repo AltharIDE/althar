@@ -644,10 +644,11 @@ A native release then, on a tag or by hand as any release is:
 What only the owner can settle, none of it needing a new secret:
 
 - **The version** `firstNative` names.
-- **Where the web engine comes from in years to come.** An installed app fetches it from CEF's CDN, which Althar doesn't run: a
-  build taken down there leaves whoever hasn't opened a page yet without pages, until an update pins another. A copy of Althar's
-  own would end that, and is some 800 MB a version to host.
 - **Approving the first draft only after an Electron app updated itself to it** on a Mac, by the item above.
+
+**The web engine stays on CEF's CDN**, the owner settled on 27 December. Althar doesn't run it, so a build taken down there would leave
+whoever hasn't opened a page yet without pages until an update pins another; but it still served its first builds that day, of May
+2016. Should that change, an update can point the app at a copy of Althar's own, some 800 MB a version.
 
 #### What only a person can try
 

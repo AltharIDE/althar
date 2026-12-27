@@ -82,8 +82,8 @@ with the next native release, whose `latest*.yml` names the newest Electron vers
      driver's reset (Win+Ctrl+Shift+B);
    - on a Mac with two graphics cards, the change from one to the other; on any, a real monitor rather than a virtual one.
 
-**The web engine** is fetched from CEF's CDN when a page is first opened; all four archives were there today. **The owner decides**
-whether to host a copy, some 800 MB a version, before a build is taken down there. Until then an app that hasn't fetched it depends on it.
+**The web engine** is fetched from CEF's CDN when a page is first opened; all four archives were there on 27 December, and so were
+its builds of 2016. The owner settled on staying there rather than hosting a copy, some 800 MB a version; an update can move the app to one.
 
 ## 4. What each person gets
 
