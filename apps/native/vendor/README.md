@@ -989,6 +989,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     noticed. Any other program is given the tree of what is drawn, under which what scrolls travels, its places told as it
     rests; and one no one asks for in half a minute is let go of, until the next to ask. Linux, where AT-SPI says itself
     when something listens, reads the whole as before.
+234. **An element's path is the one it was the last time it was drawn** (`gpui`). Each element with an id copied the ids of
+    all it is in as it was laid out, placed and painted, a tenth of a frame on a board. A `GlobalElementId` is its own id and
+    the path it is beneath, found again by its hash; its ids as a list are made where something asks for them.
+235. **Parts out of sight keep their old size while what they are in is sized** (`gpui`). A window sized over a board, or the
+    edge beside it dragged, drew every row of every lane anew at each width, most out of sight (177 to 192 ms between frames
+    on a full board with no graphics card). A part kept from frame to frame (patch 181) that is laid out otherwise than it was
+    drawn, and shows neither where it was nor where it goes, stays as it was drawn, moved; it is drawn at its new size as it
+    comes into sight, before a press is heard, or six a frame once sizing rests. A page read whole is drawn whole as before.
 
 ### What the patches don't do yet
 
