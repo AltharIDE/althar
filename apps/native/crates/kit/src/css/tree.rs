@@ -71,8 +71,11 @@ pub struct Node {
     pub worn: OnceCell<Rc<Worn>>,
 }
 
-/// The properties of an inline style that say where a box is, how large, and how it fades: its own, inherited by nothing.
-const OWN: [&str; 21] = [
+/// The properties of an inline style that say where a box is, how large, how it fades, and where its background is laid: its
+/// own, inherited by nothing.
+const OWN: [&str; 23] = [
+    "background-position",
+    "background-size",
     "bottom",
     "flex",
     "flex-basis",

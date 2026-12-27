@@ -1093,6 +1093,8 @@ pub struct DockPreview {
     name: SharedString,
     picture: AnyElement,
     size: f32,
+    /// The picture draws a shadow of its own.
+    lifted: bool,
 }
 
 impl DockPreview {
@@ -1101,8 +1103,15 @@ impl DockPreview {
         DockPreview {
             name: name.into(),
             picture: picture.into_any_element(),
+            lifted: false,
             size: 52.,
         }
+    }
+
+    /// The app's icon in its own pixels, over the shadow of its own shape rather than its box's.
+    pub fn icon(mut self) -> DockPreview {
+        self.lifted = true;
+        self
     }
 
     pub fn size(mut self, size: f32) -> DockPreview {
@@ -1137,6 +1146,7 @@ impl RenderOnce for DockPreview {
                             // The picture stands as the web's `<img>`, which `.dockIcon > img` sizes.
                             el(&STYLES, "dockIcon")
                                 .tag("span")
+                                .when(self.lifted, |icon| icon.style("filter", "none"))
                                 .when(bounces > 0, |icon| icon.class(&STYLES, "bounce"))
                                 .id(("dock-icon", bounces))
                                 .child(El::new().tag("img").styling(div().child(self.picture))),

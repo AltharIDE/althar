@@ -719,6 +719,37 @@ mod dictation {
         assert_eq!(during, after);
     }
 
+    /// What the empty field says while it listens goes as the first words arrive over it, and is back once they are gone.
+    #[test]
+    fn says_it_listens_until_words_arrive_and_never_under_them() {
+        let log = log();
+        set(&log, |log| log.dictation = Some(listening()));
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        let says = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| window.keep_painted_text(true));
+            frame(cx);
+            let lines = cx.update(|window, _| althar_kit::observe::painted_text(window));
+            // What the field itself holds is painted letter by letter.
+            let seen: String = (lines.iter())
+                .filter(|line| line.color.a * line.opacity > 0.01)
+                .map(|line| line.text.as_ref())
+                .collect();
+            (seen.contains("Listening…"), seen.contains("Hello"))
+        };
+        assert_eq!(says(cx), (true, false));
+        for (heard, says_it) in [(Some("Hello, hello"), false), (None, true)] {
+            set(&log, |log| {
+                log.dictation = Some(Dictation {
+                    interim: heard.map(Into::into),
+                    ..listening()
+                });
+            });
+            assert_eq!(says(cx), (says_it, !says_it));
+            assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
+        }
+    }
+
     /// The newest words arriving stay in sight; the wheel over the field scrolls them, further words then leave them
     /// where they are, and they are followed again from their end.
     #[test]

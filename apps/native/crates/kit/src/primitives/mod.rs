@@ -74,7 +74,7 @@ pub use branch_select::{
 pub use button::{Button, ButtonProps, ButtonSize, ButtonVariant};
 pub use check_list::{CheckItem, CheckList};
 pub use checks::{ChangeCheck, Checks, skipped_last};
-pub use choices::{ChoiceOption, Choices, ChoicesLayout};
+pub use choices::{AppPicture, ChoiceOption, Choices, ChoicesLayout};
 pub use code::Code;
 pub use copy_button::{Copied, CopyButton, CopyButtonProps, CopyText, CopyTone};
 pub use countdown_ring::CountdownRing;

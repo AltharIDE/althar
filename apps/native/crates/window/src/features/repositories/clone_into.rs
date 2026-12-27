@@ -305,7 +305,7 @@ impl CloneInto {
 /// Leaves a walk in for the list, stopping what it left under way.
 fn leave(connecting: &State<Option<Rc<Connect>>>) {
     // Taken out before it closes, as closing it says it changed.
-    let walk = connecting.update(Option::take);
+    let walk = connecting.take();
     if let Some(walk) = walk {
         walk.close();
     }
