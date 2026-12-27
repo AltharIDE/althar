@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process'
 import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 
 /*
@@ -142,17 +141,12 @@ export interface SmallDisk {
  * Empties the store's log into the store, and cuts it to nothing. Else the room it has already, as long as it ever was, takes a
  * short turn whole on a disk with none left, and there is nothing to say: Althar had what it needed.
  */
-export const emptyStoreLog = async (profile: string) => {
+export const emptyStoreLog = (profile: string) => {
   const store = new DatabaseSync(join(profile, 'althar.sqlite'))
   try {
     // For what reads it to be done.
     store.exec('PRAGMA busy_timeout = 30000')
-    // While Althar empties it itself, SQLite says so at once, however long it is told to wait.
-    const until = Date.now() + 30_000
-    while (store.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy !== 0) {
-      if (Date.now() > until) throw new Error('The store’s log is never free to empty')
-      await setTimeout(100)
-    }
+    if (store.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy !== 0) throw new Error('The store’s log is never free to empty')
   } finally {
     store.close()
   }

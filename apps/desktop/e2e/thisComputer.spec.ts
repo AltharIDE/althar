@@ -31,7 +31,7 @@ import { withFeatures } from './support'
 
 test.skip(!mayChange(), 'it changes the computer it runs on (scripts/inARoom.sh)')
 
-test.skip('says its times by the clock where the computer is, as that changes', async () => {
+test('says its times by the clock where the computer is, as that changes', async () => {
   test.skip(
     appKind() === 'electron',
     'Electron’s window says a time again only when something else draws it anew, so the old one stays until then',
@@ -72,7 +72,7 @@ test.skip('says its times by the clock where the computer is, as that changes', 
   }
 })
 
-test.skip('goes out by the computer’s proxy, as it is set, changed and taken away', async () => {
+test('goes out by the computer’s proxy, as it is set, changed and taken away', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   mkdirSync(join(home, 'Projects'))
   withFeatures(home, { accounts: true })
@@ -152,7 +152,7 @@ test.skip('goes out by the computer’s proxy, as it is set, changed and taken a
   }
 })
 
-test.skip('goes dark and light as the computer does', async () => {
+test('goes dark and light as the computer does', async () => {
   test.skip(process.platform === 'linux', 'a desktop says it by its portal, which the specs’ session has none of')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   mkdirSync(join(home, 'profile'), { recursive: true })
@@ -174,7 +174,7 @@ test.skip('goes dark and light as the computer does', async () => {
   }
 })
 
-for (let n = 0; n < 10; n++) test(`says what stopped a message on a full disk, ${n}`, async () => {
+test('says what stopped a message on a full disk, keeps its words, and takes them once there is', async () => {
   const disk = smallDisk(900)
   try {
     const home = join(disk.at, 'home')
@@ -183,7 +183,7 @@ for (let n = 0; n < 10; n++) test(`says what stopped a message on a full disk, $
     const { window: page } = app
     try {
       await openFirstProject(app, repository(join(home, 'Projects')))
-      await emptyStoreLog(join(home, 'profile'))
+      emptyStoreLog(join(home, 'profile'))
       disk.fill()
       await planTask(page, 'Redesign sign-in')
       // Whose words they are, git's or the store's, is by where the room ran out; they are said over the composer.
@@ -205,7 +205,7 @@ for (let n = 0; n < 10; n++) test(`says what stopped a message on a full disk, $
   }
 })
 
-test.skip('goes on in its window as the screen turns smaller under it, and larger again', async () => {
+test('goes on in its window as the screen turns smaller under it, and larger again', async () => {
   test.skip(process.platform === 'linux', 'a window manager’s to answer, which the specs’ display has none of')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home)
