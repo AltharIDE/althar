@@ -14,7 +14,7 @@ use althar_store::wire::KeptObject;
 use althar_window::shared::composer::unstarted_send::WAIT;
 use althar_window::shared::conversation::LiveThread;
 use althar_window::shared::conversation::model::{Conversation, ConversationOf, Head};
-use althar_window::shared::items::model::Sendings;
+use althar_window::shared::items::model::{Accepting, Sendings, Session, reading_locally_of};
 use futures_lite::future::FutureExt as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -235,6 +235,40 @@ fn what_was_sent_is_still_being_read_where_the_head_read_again_has_a_session() {
     // Nor is it put back later: the wait went with the absence.
     opened.runtime.adjust(WAIT * 2);
     assert!(drawn(&conversation, &live, &mut sendings));
+}
+
+#[test]
+fn what_was_sent_with_nothing_ahead_is_the_turns_that_runs_until_the_store_says_so_or_too_long_goes_by()
+ {
+    let opened = opened();
+    let (conversation, live, mut sendings) = sent(&opened);
+    opened.calls.answer("GetThread", |_| {
+        Ok(json!({ "threadId": "t1", "session": {
+            "id": "s1", "agentId": "claude-code", "agentName": "Claude Code", "model": "opus",
+            "effort": "high", "models": [], "held": true, "state": "active", "turnRunning": true,
+            "turnStartedAt": null, "turnEndedAt": null, "background": [], "account": null, "context": null,
+        } }))
+    });
+    opened.scope.detach(conversation.read_head());
+    opened.runtime.run();
+    let waiting = |live: &LiveThread, sendings: &Sendings| {
+        let running = Session {
+            turn_running: true,
+            held: true,
+            state: "active",
+        };
+        let accepting = Some(Accepting::Queued);
+        let shown = sendings.queue_shown(Some(running), false, accepting, &live.items());
+        let locally = reading_locally_of(Some(running), accepting, false);
+        sendings.queued_of(&live.items(), shown, locally).len()
+    };
+    assert!(drawn(&conversation, &live, &mut sendings));
+    assert_eq!(waiting(&live, &sendings), 0, "its turn runs");
+
+    // Behind another's turn after all, it waits in the queue.
+    opened.runtime.adjust(WAIT);
+    assert!(!drawn(&conversation, &live, &mut sendings));
+    assert_eq!(waiting(&live, &sendings), 1);
 }
 
 #[test]
