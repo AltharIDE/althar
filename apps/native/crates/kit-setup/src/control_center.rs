@@ -1095,6 +1095,7 @@ pub struct DockPreview {
     size: f32,
     /// The picture draws a shadow of its own.
     lifted: bool,
+    classes: Vec<(&'static Module, &'static str)>,
 }
 
 impl DockPreview {
@@ -1105,7 +1106,14 @@ impl DockPreview {
             picture: picture.into_any_element(),
             lifted: false,
             size: 52.,
+            classes: Vec::new(),
         }
+    }
+
+    /// A class of the module of what it stands in, as a `className` it is given.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> DockPreview {
+        self.classes.push((module, class));
+        self
     }
 
     /// The app's icon in its own pixels, over the shadow of its own shape rather than its box's.
@@ -1136,7 +1144,10 @@ impl RenderOnce for DockPreview {
                 .style("width", size.clone())
                 .style("height", size.clone())
         };
-        el(&STYLES, "desk").child(
+        let desk = (self.classes.iter()).fold(el(&STYLES, "desk"), |desk, (module, class)| {
+            desk.class(module, class)
+        });
+        desk.child(
             el(&STYLES, "dock")
                 .child(app("dockApp ghost"))
                 .child(app("dockApp ghost"))
