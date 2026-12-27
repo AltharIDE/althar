@@ -372,6 +372,8 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     await open.click()
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
     await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
+    // Loaded: what serves it goes with the runtime.
+    await expect.poll(() => inside.run<string>('document.title').catch(() => '')).toBe('Refunds')
 
     // The runtime stops and starts again (its run with it), and the window reloads: the page shows again beside the conversation, where it was.
     await app.crashRuntime()

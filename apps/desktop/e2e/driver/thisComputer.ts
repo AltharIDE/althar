@@ -139,14 +139,15 @@ export interface SmallDisk {
 
 /**
  * Empties the store's log into the store, and cuts it to nothing. Else the room it has already, as long as it ever was, takes a
- * short turn whole on a disk with none left, and there is nothing to say: Althar had what it needed.
+ * short turn whole on a disk with none left, and there is nothing to say: Althar had what it needed. Whether it did: while
+ * Althar empties it itself, SQLite says so at once, however long it is told to wait.
  */
 export const emptyStoreLog = (profile: string) => {
   const store = new DatabaseSync(join(profile, 'althar.sqlite'))
   try {
     // For what reads it to be done.
     store.exec('PRAGMA busy_timeout = 30000')
-    if (store.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy !== 0) throw new Error('The store’s log is never free to empty')
+    return store.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy === 0
   } finally {
     store.close()
   }

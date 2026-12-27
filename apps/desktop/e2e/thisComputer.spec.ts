@@ -183,7 +183,7 @@ test('says what stopped a message on a full disk, keeps its words, and takes the
     const { window: page } = app
     try {
       await openFirstProject(app, repository(join(home, 'Projects')))
-      emptyStoreLog(join(home, 'profile'))
+      await expect.poll(() => emptyStoreLog(join(home, 'profile'))).toBe(true)
       disk.fill()
       await planTask(page, 'Redesign sign-in')
       // Whose words they are, git's or the store's, is by where the room ran out; they are said over the composer.
