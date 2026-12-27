@@ -107,7 +107,7 @@ pub use preferences::{AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, FewerForNo
 pub use preferences::{
     BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,
     DictationSettingsProps, DictationSettingsText, EditorOption, LinksOpen, Microphone, ModelState,
-    OpenFilesIn,
+    OpenFilesIn, editor_letter,
 };
 pub use preferences::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,

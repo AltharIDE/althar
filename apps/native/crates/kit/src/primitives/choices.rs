@@ -48,6 +48,7 @@ pub struct AppPicture {
     side: f32,
     pixels: Pixels,
     lifted: bool,
+    before: Option<AnyElement>,
 }
 
 impl AppPicture {
@@ -59,7 +60,14 @@ impl AppPicture {
             side,
             pixels: Box::new(pixels),
             lifted: false,
+            before: None,
         }
+    }
+
+    /// What stands in its room until it is read, and for good where it can't be.
+    pub fn before(mut self, before: impl IntoElement) -> AppPicture {
+        self.before = Some(before.into_any_element());
+        self
     }
 
     /// In a Dock: over the shadow of its own shape (`drop-shadow(0 2px 2px var(--shadow))`), and with no edge.
@@ -108,11 +116,12 @@ impl RenderOnce for AppPicture {
                 width: width * fit,
                 height: height * fit,
             }
+            .into_any_element()
         });
         (div().size(px(self.side)).flex().flex_none())
             .items_center()
             .justify_center()
-            .children(picture)
+            .children(picture.or(self.before))
     }
 }
 
