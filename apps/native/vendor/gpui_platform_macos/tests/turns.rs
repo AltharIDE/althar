@@ -14,6 +14,17 @@ fn main() {
         WindowOptions, div, point, px, size,
     };
 
+    if std::env::var_os("TRIAL_CHILD").is_none() {
+        for unmended in [true, false, true, false] {
+            let mut own = std::process::Command::new(std::env::current_exe().unwrap());
+            own.env("TRIAL_CHILD", "1");
+            if unmended { own.env("ALTHAR_TRIAL_UNMENDED", "1"); }
+            eprintln!("RUN unmended {unmended}");
+            let _ = own.status();
+        }
+        return;
+    }
+
     static FRAMES: AtomicUsize = AtomicUsize::new(0);
 
     /// Every frame asks for the next, and takes longer than a display shows one.
