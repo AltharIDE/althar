@@ -458,7 +458,7 @@ impl RenderOnce for QuietLine {
 }
 
 impl RenderOnce for ProjectList {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let text = &words().kit.home.project_list;
         let projects = self.props.projects;
         let quiet_of = |p: &ProjectListItem| p.yours == 0 && p.tasks.is_empty();
