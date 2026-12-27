@@ -996,6 +996,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the window stood still. A frame that finds the main queue where the last one left it now goes to its end, but where the
     queue doesn't run at all, as under a panel one of its own runs. `tests/turns.rs` has a window whose every frame is slow
     and a task that must come to its turn.
+233. **The last frame isn't shown again to a display that has all it can show** (`gpui`). For a second after input the last
+    frame is shown again on each tick, to keep a display's rate from falling. Where showing it waits for the display to be
+    done with an earlier one, its rate is kept already, and the wait held up the frame wanted next: with patch 232 a board
+    under the wheel drew two frames in three on a Mac. Such a tick is let go by, and the one after it shows again.
 
 ### What the patches don't do yet
 

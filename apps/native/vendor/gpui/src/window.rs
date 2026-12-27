@@ -1832,6 +1832,8 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    /// Whether the last frame shown waited for the display ([`PRESENT_WAITED`]), which then has all it can show.
+    present_waited: Rc<Cell<bool>>,
     /// Whether the frame drawn last was for a key let go of, not to be shown yet, and asked for another as it was drawn: it
     /// is shown before that one is drawn ([`Window::dispatch_key_event`]).
     unshown: Rc<Cell<bool>>,
@@ -1942,6 +1944,9 @@ pub(crate) struct InputRateTracker {
 
 /// How often who reads the accessibility tree is asked after, while something does.
 const A11Y_ASKED_AFTER: Duration = Duration::from_secs(1);
+
+/// How long showing a frame takes where it waits for the display to be done with an earlier one.
+const PRESENT_WAITED: Duration = Duration::from_millis(4);
 
 const FRAME_INTERVAL_TOLERANCE: Duration = Duration::from_millis(1);
 
@@ -2551,6 +2556,7 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        let present_waited = Rc::new(Cell::new(false));
         let unshown = Rc::new(Cell::new(false));
         let scene_animation_interval = Rc::new(Cell::new(None::<Duration>));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
@@ -2721,6 +2727,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            let present_waited = present_waited.clone();
             let unshown = unshown.clone();
             let scene_animation_interval = scene_animation_interval.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
@@ -2884,10 +2891,14 @@ impl Window {
                 }
 
                 let should_draw = (invalidator.is_dirty() || force_render) && !shows_it;
-                let needs_present = request_frame_options.require_presentation
+                let has_more_to_show = request_frame_options.require_presentation
                     || needs_present.get()
-                    || scene_animation_interval.get().is_some()
-                    || high_rate_input;
+                    || scene_animation_interval.get().is_some();
+                // The last frame is shown again only for the display's rate, which one that has all it can show keeps:
+                // to wait for it once more would hold up the frame that is wanted next.
+                let rests =
+                    high_rate_input && !should_draw && !has_more_to_show && present_waited.take();
+                let needs_present = has_more_to_show || high_rate_input && !rests;
                 if should_draw {
                     measure("frame duration", || {
                         handle
@@ -2949,7 +2960,8 @@ impl Window {
                 // after this frame (the window was re-invalidated mid-draw, or
                 // animations scheduled next-frame callbacks), re-arm the frame
                 // source explicitly.
-                if invalidator.is_dirty()
+                if rests
+                    || invalidator.is_dirty()
                     || !next_frame_callbacks.borrow().is_empty()
                     || scene_animation_interval.get().is_some()
                 {
@@ -3353,6 +3365,7 @@ impl Window {
             presses: SmallVec::new(),
             pressed_on: None,
             pressed: 0,
+            present_waited,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -5551,7 +5564,9 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        let asked = Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
+        self.present_waited.set(asked.elapsed() >= PRESENT_WAITED);
         self.presses_took();
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
@@ -13263,6 +13278,40 @@ mod tests {
     /// rely on the frame waker firing whenever frame demand arises; a demand
     /// source that skips the waker shows up there as a window that silently
     /// stops repainting until unrelated activity wakes it.
+    #[gpui::test]
+    fn a_display_that_has_all_it_can_show_is_not_waited_for_again(cx: &mut TestAppContext) {
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let window = cx.add_window(|_, _| EmptyView);
+        let platform_window = cx.test_window(window.into());
+        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        window
+            .update(cx, |_, window, _| {
+                for _ in 0..12 {
+                    window.input_rate_tracker.borrow_mut().record_input();
+                }
+            })
+            .unwrap();
+        let mut shown = |waited, options| {
+            let count =
+                |cx: &mut TestAppContext| window.update(cx, |_, window, _| window.presented);
+            window
+                .update(cx, |_, window, _| window.present_waited.set(waited))
+                .unwrap();
+            let before = count(cx).unwrap();
+            platform_window.simulate_frame_request(options);
+            count(cx).unwrap() - before
+        };
+        let usual = RequestFrameOptions::default;
+        assert_eq!(shown(false, usual()), 1, "the display's rate is kept");
+        assert_eq!(shown(true, usual()), 0, "it has all it can show");
+        assert_eq!(shown(false, usual()), 1, "and is kept again after");
+        let asked = RequestFrameOptions {
+            require_presentation: true,
+            ..usual()
+        };
+        assert_eq!(shown(true, asked), 1, "one asked for is shown");
+    }
+
     #[gpui::test]
     fn test_frame_waker_fires_on_frame_demand(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| EmptyView);
