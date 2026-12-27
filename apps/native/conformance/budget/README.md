@@ -159,8 +159,8 @@ work running is wide there. Written to `out/budget/frames.json`.
 `bun run budget:feel` (`feel.ts`) times both apps as a person feels them, on one profile as full as a person's after months
 (`full` in `scenarios.ts`: 2,000 tasks and chats, 60 plans up next, conversations of some 280 items, a change of 40
 files): typing under a long conversation, a wheel's flick through it, opening a task never opened and going between two,
-the finder, a card dragged along its lane, a diff scrolled, the window sized over it, and an answer coming in to a
-coordinator. Both are timed alike and from outside, by `seen.c`: real keys and a real pointer in, through the display, and
+the finder, a card dragged along its lane, a full board scrolled, sized and its edge dragged, a diff scrolled, the window
+sized over it, and an answer coming in to a coordinator. Both are timed alike and from outside, by `seen.c`: real keys and a real pointer in, through the display, and
 the pixels that change on it, looked at every 3 ms. So a time is good to some 3 ms. It takes the display, so it brings its own (Xvfb):
 Linux alone. `--app native` times one of them beside what `out/budget/feel.json` has of the other, `--only finder,typing`
 some of it, and `--shots` saves what each row was taken on.

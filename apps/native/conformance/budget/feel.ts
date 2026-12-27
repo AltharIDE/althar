@@ -6,7 +6,7 @@
  * this machine, and before and after a change, not how fast either is on a screen of its own. Elsewhere, or with `--inside`,
  * from inside each app (inside.ts): when it handed each frame to the system, on whatever draws there, which it says.
  *
- *   bun conformance/budget/feel.ts [--app native,electron] [--only streaming,typing,flick,opening,finder,dragging,resizing]
+ *   bun conformance/budget/feel.ts [--app native,electron] [--only streaming,typing,flick,opening,finder,dragging,board,resizing]
  *     [--window 1440x900] [--rounds 3] [--out <dir>] [--program <native app>] [--shots] [--inside]
  *     [--node <path>] [--read]
  *
@@ -27,7 +27,7 @@ import { held, tree } from './memory'
 import { built, type Watcher, watched, windowOf } from './outside'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
-const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'resizing', 'streaming'] as const
+const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'board', 'resizing', 'streaming'] as const
 
 const native = resolve(import.meta.dir, '../..')
 const { values } = parseArgs({
@@ -331,6 +331,43 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     })
   }
 
+  /** The window brought to its less and back, each in a second, over what is on show. */
+  const sized = async () => {
+    hand.watch(lessWide, lessHigh)
+    const seen: Seen[] = []
+    begins()
+    for (let n = 0; n < rounds; n++) {
+      seen.push(await act(`size WINDOW ${width} ${height} ${lessWide} ${lessHigh} 1000`))
+      seen.push(await act(`size WINDOW ${lessWide} ${lessHigh} ${width} ${height} 1000`))
+    }
+    hand.watch(width, height)
+    return evenness(seen, 1000)
+  }
+
+  // A project's board beside its conversation: its lanes wheeled, the edge between the two taken aside and back, and sized.
+  if (only.includes('board')) {
+    await open({ project })
+    await rest()
+    const edge = await found(/^Width of the conversation$/)
+    const middleOf = Math.round(height / 2)
+    const wheeled: Seen[] = []
+    begins()
+    for (let n = 0; n < rounds; n++)
+      wheeled.push(await act(`wheel ${n % 2 === 0 ? 30 : -30} 16 ${Math.round((edge.x + width) / 2)} ${middleOf}`))
+    row('scrolling a board', evenness(wheeled))
+    const pulled: Seen[] = []
+    begins()
+    for (let n = 0; n < rounds * 2; n++) {
+      const [from, to] = n % 2 === 0 ? [edge.x, edge.x + 200] : [edge.x + 200, edge.x]
+      pulled.push(await act(`drag ${from} ${middleOf} ${to} ${middleOf} 1000`))
+      await rest()
+    }
+    await shot('divided')
+    row('dragging the board’s edge', evenness(pulled, 1000))
+    row('resizing over a board', await sized())
+    await rest()
+  }
+
   if (only.includes('resizing')) {
     await open({ thread: thread(long) })
     await rest()
@@ -346,15 +383,7 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     for (let n = 0; n < rounds; n++) over.push(await act(`wheel ${n % 2 === 0 ? 30 : -30} 16 ${x} ${y}`))
     row('scrolling a diff', evenness(over))
     // Within its least size: the window's edge moves by itself, whether or not the app has laid itself out to it.
-    hand.watch(lessWide, lessHigh)
-    const seen: Seen[] = []
-    begins()
-    for (let n = 0; n < rounds; n++) {
-      seen.push(await act(`size WINDOW ${width} ${height} ${lessWide} ${lessHigh} 1000`))
-      seen.push(await act(`size WINDOW ${lessWide} ${lessHigh} ${width} ${height} 1000`))
-    }
-    row('resizing over a diff', evenness(seen, 1000))
-    hand.watch(width, height)
+    row('resizing over a diff', await sized())
     await rest()
     await act('key Escape')
   }
@@ -470,7 +499,7 @@ const on = async (app: string) => {
             )
             if (one !== undefined) return middle(one.bounds)
           } else {
-            for (const role of name === 'combobox' ? [name] : (['button', 'radio', 'textbox'] as const)) {
+            for (const role of name === 'combobox' ? [name] : (['button', 'radio', 'textbox', 'separator'] as const)) {
               const box = await electron
                 .page()
                 .getByRole(role, name === 'combobox' ? {} : { name })

@@ -1,0 +1,400 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 06:15:35 +0000
+Subject: [PATCH 234/235] An element's path is the one it was the last time it
+ was drawn
+
+Each element with an id copied its whole path as it was laid out, placed and painted, each of its ancestors' ids cloned, and
+looked its state up by one: a tenth of a frame on a board. A path is its own id and the path it is beneath, found again by its
+hash and told from another by where it is.
+---
+ gpui/src/element.rs | 179 +++++++++++++++++++++++++++++++++++++-------
+ gpui/src/kept.rs    |   9 +--
+ gpui/src/window.rs  |  44 +++++------
+ 3 files changed, 177 insertions(+), 55 deletions(-)
+
+diff --git a/gpui/src/element.rs b/gpui/src/element.rs
+index 9a6adbe..80c9274 100644
+--- a/gpui/src/element.rs
++++ b/gpui/src/element.rs
+@@ -38,12 +38,14 @@ use crate::{
+     FocusHandle, InspectorElementId, LayoutId, Pixels, Point, Size, Style, Window,
+     util::FluentBuilder, window::with_element_arena,
+ };
+-use gpui_util::collections::FxHasher;
++use gpui_util::collections::{FxHashMap, FxHasher};
++use smallvec::SmallVec;
+ use std::{
+     any::Any,
++    cell::RefCell,
+     fmt::{self, Debug, Display},
+     mem, panic,
+-    sync::Arc,
++    sync::{Arc, OnceLock},
+ };
+ 
+ /// Implemented by types that participate in laying out and painting the contents of a window.
+@@ -225,16 +227,59 @@ pub trait ParentElement {
+ /// and recorded as accessed on every frame it is drawn, and each of those
+ /// hashes the whole path — every ancestor's id, string names byte by byte —
+ /// so on a deep tree the hashing alone was a visible share of a frame.
+-#[derive(Clone, Debug)]
++///
++/// It is the element's own id and the path it is beneath, so one of a deep tree is no larger than another.
++#[derive(Clone, Debug, Default)]
+ pub struct GlobalElementId {
+-    ids: Arc<[ElementId]>,
+-    hash: PathHash,
++    path: Option<Arc<Step>>,
++    pub(crate) hash: PathHash,
++}
++
++#[derive(Debug)]
++struct Step {
++    id: ElementId,
++    above: Option<Arc<Step>>,
++    /// The whole path, root first, once anything asks for it.
++    ids: OnceLock<Box<[ElementId]>>,
++}
++
++impl Step {
++    fn new(id: ElementId, above: Option<Arc<Step>>) -> Arc<Self> {
++        Arc::new(Self {
++            id,
++            above,
++            ids: OnceLock::new(),
++        })
++    }
++}
++
++/// The paths drawn lately, by their hash: one drawn again is the same one, told from another by where it is.
++#[derive(Default)]
++struct Paths {
++    by_hash: FxHashMap<PathHash, GlobalElementId>,
++    /// How many there are as those that nothing has any more are let go of.
++    full: usize,
++}
++
++/// How many paths are kept at least before any is let go of.
++const PATHS: usize = 4096;
++
++thread_local! {
++    static PATHS_DRAWN: RefCell<Paths> = RefCell::default();
++}
++
++/// Whether the one is the other.
++fn is_same<T>(one: &Option<Arc<T>>, other: &Option<Arc<T>>) -> bool {
++    match (one, other) {
++        (Some(one), Some(other)) => Arc::ptr_eq(one, other),
++        (one, other) => one.is_none() && other.is_none(),
++    }
+ }
+ 
+ /// The hash of an element id path. Every path hash is folded from [`PathHash::EMPTY`] with
+ /// [`PathHash::extend`], one id at a time, so the window can keep the hash of each prefix
+ /// of its id stack and never re-hash a path.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+ pub(crate) struct PathHash(u64);
+ 
+ impl PathHash {
+@@ -251,18 +296,63 @@ impl PathHash {
+ }
+ 
+ impl GlobalElementId {
++    /// The path of `ids`, made anew.
++    #[cfg(test)]
+     pub(crate) fn new(ids: &[ElementId]) -> Self {
+-        let hash = ids.iter().fold(PathHash::EMPTY, PathHash::extend);
+-        Self::with_hash(ids, hash)
++        ids.iter().fold(Self::default(), |above, id| Self {
++            hash: above.hash.extend(id),
++            path: Some(Step::new(id.clone(), above.path)),
++        })
+     }
+ 
+-    /// `ids` with its hash already known, as the window's id stack keeps it.
+-    pub(crate) fn with_hash(ids: &[ElementId], hash: PathHash) -> Self {
+-        debug_assert_eq!(hash, ids.iter().fold(PathHash::EMPTY, PathHash::extend));
+-        Self {
+-            ids: Arc::from(ids),
+-            hash,
++    /// The path of `id` in what is at `above`.
++    pub(crate) fn beneath(above: Option<&GlobalElementId>, id: ElementId) -> Self {
++        let (hash, above) = match above {
++            Some(above) => (above.hash.extend(&id), &above.path),
++            None => (PathHash::EMPTY.extend(&id), &None),
++        };
++        PATHS_DRAWN.with_borrow_mut(|paths| {
++            // Its hash alone could be another's.
++            if let Some(path) = paths.by_hash.get(&hash)
++                && let Some(step) = &path.path
++                && is_same(&step.above, above)
++                && step.id == id
++            {
++                return path.clone();
++            }
++            if paths.by_hash.len() >= paths.full {
++                let held = |path: &Arc<Step>| Arc::strong_count(path) > 1;
++                (paths.by_hash).retain(|_, path| path.path.as_ref().is_some_and(held));
++                paths.full = PATHS.max(paths.by_hash.len() * 2);
++            }
++            let path = Self {
++                path: Some(Step::new(id, above.clone())),
++                hash,
++            };
++            paths.by_hash.insert(hash, path.clone());
++            path
++        })
++    }
++
++    /// The element's own id, and those of the elements it is in, the nearest first.
++    pub(crate) fn up(&self) -> impl Iterator<Item = &ElementId> {
++        std::iter::successors(self.path.as_deref(), |step| step.above.as_deref())
++            .map(|step| &step.id)
++    }
++
++    /// The element's own id.
++    pub fn last(&self) -> Option<&ElementId> {
++        self.path.as_ref().map(|step| &step.id)
++    }
++
++    /// The paths of the elements it is in, the root's first, and its own.
++    pub(crate) fn down(&self) -> SmallVec<[GlobalElementId; 32]> {
++        let mut paths = SmallVec::with_capacity(self.len());
++        for id in self.iter() {
++            let path = Self::beneath(paths.last(), id.clone());
++            paths.push(path);
+         }
++        paths
+     }
+ 
+     pub(crate) fn accesskit_node_id(&self) -> accesskit::NodeId {
+@@ -270,23 +360,35 @@ impl GlobalElementId {
+     }
+ }
+ 
+-impl Default for GlobalElementId {
+-    fn default() -> Self {
+-        Self::new(&[])
+-    }
+-}
+-
++/// The ids of the elements it is in, the root's first, and its own.
+ impl std::ops::Deref for GlobalElementId {
+     type Target = [ElementId];
+ 
+     fn deref(&self) -> &Self::Target {
+-        &self.ids
++        let Some(step) = &self.path else { return &[] };
++        step.ids.get_or_init(|| {
++            let mut ids: Vec<_> = self.up().cloned().collect();
++            ids.reverse();
++            ids.into()
++        })
+     }
+ }
+ 
+ impl PartialEq for GlobalElementId {
+     fn eq(&self, other: &Self) -> bool {
+-        self.hash == other.hash && (Arc::ptr_eq(&self.ids, &other.ids) || self.ids == other.ids)
++        self.hash == other.hash && {
++            let mut steps = (self.path.as_ref(), other.path.as_ref());
++            loop {
++                match steps {
++                    (Some(one), Some(other)) if Arc::ptr_eq(one, other) => return true,
++                    (Some(one), Some(other)) if one.id == other.id => {
++                        steps = (one.above.as_ref(), other.above.as_ref());
++                    }
++                    (None, None) => return true,
++                    _ => return false,
++                }
++            }
++        }
+     }
+ }
+ 
+@@ -300,7 +402,7 @@ impl std::hash::Hash for GlobalElementId {
+ 
+ impl Display for GlobalElementId {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        for (i, element_id) in self.ids.iter().enumerate() {
++        for (i, element_id) in self.iter().enumerate() {
+             if i > 0 {
+                 write!(f, ".")?;
+             }
+@@ -435,7 +537,7 @@ impl<E: Element> Drawable<E> {
+             } => {
+                 if let Some(element_id) = self.element.id() {
+                     window.element_id_stack.push(element_id);
+-                    debug_assert_eq!(&**global_id.as_ref().unwrap(), &*window.element_id_stack);
++                    debug_assert_eq!(global_id, Some(window.element_id_stack.global_id()));
+                 }
+ 
+                 let bounds = window.layout_bounds(layout_id);
+@@ -551,7 +653,7 @@ impl<E: Element> Drawable<E> {
+             } => {
+                 if let Some(element_id) = self.element.id() {
+                     window.element_id_stack.push(element_id);
+-                    debug_assert_eq!(&**global_id.as_ref().unwrap(), &*window.element_id_stack);
++                    debug_assert_eq!(global_id, Some(window.element_id_stack.global_id()));
+                 }
+ 
+                 window.next_frame.dispatch_tree.set_active_node(node_id);
+@@ -915,6 +1017,33 @@ mod global_element_id_tests {
+         assert_eq!(GlobalElementId::default(), GlobalElementId::new(&[]));
+     }
+ 
++    /// A path drawn again is the same one, and one of the same hash, or beneath another, isn't.
++    #[test]
++    fn a_path_drawn_again_is_the_one_it_was() {
++        let walk = |ids: &[ElementId]| {
++            (ids.iter()).fold(None, |above: Option<GlobalElementId>, id| {
++                Some(GlobalElementId::beneath(above.as_ref(), id.clone()))
++            })
++        };
++        let first = walk(&path(8, 1)).expect("a path");
++        let again = walk(&path(8, 1)).expect("a path");
++        assert!(is_same(&first.path, &again.path));
++        assert_eq!(first, GlobalElementId::new(&path(8, 1)));
++        assert_ne!(first, walk(&path(8, 2)).expect("a path"));
++        // Another under its hash, as two paths' can be the same: each is still its own.
++        let other = GlobalElementId::new(&path(3, 9));
++        PATHS_DRAWN.with_borrow_mut(|paths| {
++            let path = paths.by_hash.get_mut(&first.hash).expect("it was drawn");
++            path.path = other.path.clone();
++        });
++        assert_eq!(walk(&path(8, 1)), Some(first));
++        // Nothing holds on to those of what is gone.
++        for leaf in 0..3 * PATHS as u64 {
++            walk(&path(1, leaf));
++        }
++        assert!(PATHS_DRAWN.with_borrow(|paths| paths.by_hash.len()) <= PATHS + 1);
++    }
++
+     /// A window of `items` columns of `depth` nested stateful divs — the
+     /// shape of a list of cards — drawn from scratch on every frame.
+     struct DeepStatefulTree {
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index c8a4dc7..cfa902e 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -193,7 +193,7 @@ impl Holding {
+         if self.0.is_empty() {
+             return None;
+         }
+-        key.0.iter().find_map(|id| match id {
++        key.0.up().find_map(|id| match id {
+             ElementId::View(view) => {
+                 let states = self.0.get(view)?.states.upgrade()?;
+                 let state = states.borrow_mut().remove(key);
+@@ -229,7 +229,7 @@ impl Holding {
+         }
+         if hidden {
+             for (key, state) in was.element_states.drain() {
+-                let hidden = key.0.iter().rev().find_map(|id| match id {
++                let hidden = key.0.up().find_map(|id| match id {
+                     ElementId::View(view) => self.0.get(view).filter(|held| !held.shown),
+                     _ => None,
+                 });
+@@ -1485,10 +1485,7 @@ impl Window {
+             let id = last.id.clone().expect("it was drawn");
+             (id, last.text_styles.clone(), last.rem_size)
+         };
+-        let mut path = crate::window::ElementIdStack::default();
+-        for id in id.iter() {
+-            path.push(id.clone());
+-        }
++        let path = crate::window::ElementIdStack::at(&id);
+         let path = mem::replace(&mut self.element_id_stack, path);
+         let styles = mem::replace(&mut self.text_style_stack, text_styles);
+         let open = mem::take(self.keeping.open.get_mut());
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index c0f812b..6442df1 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1028,48 +1028,44 @@ pub(crate) struct TooltipRequest {
+     tooltip: AnyTooltip,
+ }
+ 
+-/// The ids of the elements being drawn, root first, with the hash of every
+-/// prefix alongside: a [`GlobalElementId`] for the current element is then
+-/// the ids cloned out and the hash on top of the stack, without walking the
+-/// path — the ids of every ancestor, string names byte by byte — for each
+-/// element on every frame.
++/// The paths of the elements being drawn, root first: that of the current one, a [`GlobalElementId`], is on top. Each is the
++/// one it was the last time it was drawn ([`GlobalElementId::beneath`]), so neither is the path copied for each element of
++/// each frame, nor are two of them compared id by id.
+ #[derive(Clone, Default)]
+ pub(crate) struct ElementIdStack {
+-    ids: SmallVec<[ElementId; 32]>,
+-    hashes: SmallVec<[PathHash; 32]>,
++    paths: SmallVec<[GlobalElementId; 32]>,
+ }
+ 
+ impl ElementIdStack {
++    /// As it is while what is at `path` is drawn.
++    pub(crate) fn at(path: &GlobalElementId) -> Self {
++        Self { paths: path.down() }
++    }
++
+     pub(crate) fn push(&mut self, id: ElementId) {
+-        self.hashes.push(self.hash().extend(&id));
+-        self.ids.push(id);
++        let path = GlobalElementId::beneath(self.paths.last(), id);
++        self.paths.push(path);
+     }
+ 
+-    pub(crate) fn pop(&mut self) -> Option<ElementId> {
+-        self.hashes.pop();
+-        self.ids.pop()
++    pub(crate) fn pop(&mut self) {
++        self.paths.pop();
+     }
+ 
+     pub(crate) fn clear(&mut self) {
+-        self.ids.clear();
+-        self.hashes.clear();
++        self.paths.clear();
+     }
+ 
+     /// The hash of the whole path on the stack.
+     fn hash(&self) -> PathHash {
+-        self.hashes.last().copied().unwrap_or(PathHash::EMPTY)
++        self.paths.last().map_or(PathHash::EMPTY, |path| path.hash)
+     }
+ 
+     pub(crate) fn global_id(&self) -> GlobalElementId {
+-        GlobalElementId::with_hash(&self.ids, self.hash())
++        self.paths.last().cloned().unwrap_or_default()
+     }
+-}
+-
+-impl std::ops::Deref for ElementIdStack {
+-    type Target = [ElementId];
+ 
+-    fn deref(&self) -> &Self::Target {
+-        &self.ids
++    fn is_empty(&self) -> bool {
++        self.paths.is_empty()
+     }
+ }
+ 
+@@ -5891,7 +5887,7 @@ impl Window {
+     }
+ 
+     fn prepaint_deferred_draws(&mut self, cx: &mut App) {
+-        assert_eq!(self.element_id_stack.len(), 0);
++        assert!(self.element_id_stack.is_empty());
+ 
+         // Process deferred draws in multiple rounds to support nesting.
+         // Each round processes all current deferred draws, which may push new ones.
+@@ -5974,7 +5970,7 @@ impl Window {
+     /// Paints what is drawn over the window, and what is left of what was ([`crate::leaving`]), each at its priority. At
+     /// which level what is over all of that stacks.
+     fn paint_deferred_draws(&mut self, cx: &mut App) -> i32 {
+-        assert_eq!(self.element_id_stack.len(), 0);
++        assert!(self.element_id_stack.is_empty());
+         self.begin_leaving();
+ 
+         // Paint all deferred draws in priority order.
