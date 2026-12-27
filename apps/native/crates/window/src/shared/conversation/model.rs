@@ -640,6 +640,7 @@ impl<S: Head> Conversation<S> {
                 head.session().is_some_and(|session| session.turn_running)
                     || head.accepting() == Some(&CoordinatorSnapshotAccepting::Queued)
             });
+        crate::shared::items::model::trial_says(format!("SEND waits {waits} accepting {:?} session {:?}", head.as_ref().map(|h| h.accepting().map(|a| a.as_str().to_owned())), head.as_ref().map(|h| h.session().map(|s| (s.turn_running, s.held, s.state.clone())))));
         let sent = OnItsWay {
             queued: waits,
             interrupting: now
