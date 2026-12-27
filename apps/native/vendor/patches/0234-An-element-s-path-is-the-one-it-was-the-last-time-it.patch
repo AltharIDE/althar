@@ -8,13 +8,13 @@ Each element with an id copied its whole path as it was laid out, placed and pai
 looked its state up by one: a tenth of a frame on a board. A path is its own id and the path it is beneath, found again by its
 hash and told from another by where it is.
 ---
- gpui/src/element.rs | 179 +++++++++++++++++++++++++++++++++++++-------
+ gpui/src/element.rs | 185 ++++++++++++++++++++++++++++++++++++++------
  gpui/src/kept.rs    |   9 +--
  gpui/src/window.rs  |  44 +++++------
- 3 files changed, 177 insertions(+), 55 deletions(-)
+ 3 files changed, 183 insertions(+), 55 deletions(-)
 
 diff --git a/gpui/src/element.rs b/gpui/src/element.rs
-index 9a6adbe..80c9274 100644
+index 9a6adbe..850abef 100644
 --- a/gpui/src/element.rs
 +++ b/gpui/src/element.rs
 @@ -38,12 +38,14 @@ use crate::{
@@ -98,7 +98,7 @@ index 9a6adbe..80c9274 100644
  pub(crate) struct PathHash(u64);
  
  impl PathHash {
-@@ -251,18 +296,63 @@ impl PathHash {
+@@ -251,18 +296,68 @@ impl PathHash {
  }
  
  impl GlobalElementId {
@@ -111,14 +111,8 @@ index 9a6adbe..80c9274 100644
 +            hash: above.hash.extend(id),
 +            path: Some(Step::new(id.clone(), above.path)),
 +        })
-     }
- 
--    /// `ids` with its hash already known, as the window's id stack keeps it.
--    pub(crate) fn with_hash(ids: &[ElementId], hash: PathHash) -> Self {
--        debug_assert_eq!(hash, ids.iter().fold(PathHash::EMPTY, PathHash::extend));
--        Self {
--            ids: Arc::from(ids),
--            hash,
++    }
++
 +    /// The path of `id` in what is at `above`.
 +    pub(crate) fn beneath(above: Option<&GlobalElementId>, id: ElementId) -> Self {
 +        let (hash, above) = match above {
@@ -136,7 +130,12 @@ index 9a6adbe..80c9274 100644
 +            }
 +            if paths.by_hash.len() >= paths.full {
 +                let held = |path: &Arc<Step>| Arc::strong_count(path) > 1;
-+                (paths.by_hash).retain(|_, path| path.path.as_ref().is_some_and(held));
++                let mut left = usize::MAX;
++                // One gone lets go of the one it was beneath.
++                while paths.by_hash.len() < left {
++                    left = paths.by_hash.len();
++                    (paths.by_hash).retain(|_, path| path.path.as_ref().is_some_and(held));
++                }
 +                paths.full = PATHS.max(paths.by_hash.len() * 2);
 +            }
 +            let path = Self {
@@ -152,8 +151,14 @@ index 9a6adbe..80c9274 100644
 +    pub(crate) fn up(&self) -> impl Iterator<Item = &ElementId> {
 +        std::iter::successors(self.path.as_deref(), |step| step.above.as_deref())
 +            .map(|step| &step.id)
-+    }
-+
+     }
+ 
+-    /// `ids` with its hash already known, as the window's id stack keeps it.
+-    pub(crate) fn with_hash(ids: &[ElementId], hash: PathHash) -> Self {
+-        debug_assert_eq!(hash, ids.iter().fold(PathHash::EMPTY, PathHash::extend));
+-        Self {
+-            ids: Arc::from(ids),
+-            hash,
 +    /// The element's own id.
 +    pub fn last(&self) -> Option<&ElementId> {
 +        self.path.as_ref().map(|step| &step.id)
@@ -170,7 +175,7 @@ index 9a6adbe..80c9274 100644
      }
  
      pub(crate) fn accesskit_node_id(&self) -> accesskit::NodeId {
-@@ -270,23 +360,35 @@ impl GlobalElementId {
+@@ -270,23 +365,35 @@ impl GlobalElementId {
      }
  }
  
@@ -214,7 +219,7 @@ index 9a6adbe..80c9274 100644
      }
  }
  
-@@ -300,7 +402,7 @@ impl std::hash::Hash for GlobalElementId {
+@@ -300,7 +407,7 @@ impl std::hash::Hash for GlobalElementId {
  
  impl Display for GlobalElementId {
      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -223,7 +228,7 @@ index 9a6adbe..80c9274 100644
              if i > 0 {
                  write!(f, ".")?;
              }
-@@ -435,7 +537,7 @@ impl<E: Element> Drawable<E> {
+@@ -435,7 +542,7 @@ impl<E: Element> Drawable<E> {
              } => {
                  if let Some(element_id) = self.element.id() {
                      window.element_id_stack.push(element_id);
@@ -232,7 +237,7 @@ index 9a6adbe..80c9274 100644
                  }
  
                  let bounds = window.layout_bounds(layout_id);
-@@ -551,7 +653,7 @@ impl<E: Element> Drawable<E> {
+@@ -551,7 +658,7 @@ impl<E: Element> Drawable<E> {
              } => {
                  if let Some(element_id) = self.element.id() {
                      window.element_id_stack.push(element_id);
@@ -241,7 +246,7 @@ index 9a6adbe..80c9274 100644
                  }
  
                  window.next_frame.dispatch_tree.set_active_node(node_id);
-@@ -915,6 +1017,33 @@ mod global_element_id_tests {
+@@ -915,6 +1022,34 @@ mod global_element_id_tests {
          assert_eq!(GlobalElementId::default(), GlobalElementId::new(&[]));
      }
  
@@ -265,9 +270,10 @@ index 9a6adbe..80c9274 100644
 +            path.path = other.path.clone();
 +        });
 +        assert_eq!(walk(&path(8, 1)), Some(first));
-+        // Nothing holds on to those of what is gone.
++        // Nothing holds on to those of what is gone, however deep.
 +        for leaf in 0..3 * PATHS as u64 {
-+            walk(&path(1, leaf));
++            let deep = (0..8).map(|_| ElementId::Integer(leaf)).collect::<Vec<_>>();
++            walk(&deep);
 +        }
 +        assert!(PATHS_DRAWN.with_borrow(|paths| paths.by_hash.len()) <= PATHS + 1);
 +    }

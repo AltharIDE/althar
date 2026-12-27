@@ -577,6 +577,8 @@ pub(crate) struct Keeping {
     /// time once that rests.
     behind: Vec<Weak<Facts>>,
     hidden_at: Option<Instant>,
+    /// Whether all of them are being drawn as they are laid out, what is in them too.
+    catches_all: bool,
     /// How large the window was in the last frame.
     drawn_in: crate::Size<Pixels>,
     catching_up: Option<Task<()>>,
@@ -1292,7 +1294,7 @@ impl Window {
     /// as a window or what divides it is sized, a list has each of its rows as wide as it, however few are in sight. It is
     /// drawn as it is laid out as it comes into sight, or once that rests ([`Self::hides`]).
     fn hides_at(&self, facts: &Rc<Facts>, place: &Place, cx: &App) -> Option<Travel> {
-        if self.cut.is_some() || self.is_read_whole() {
+        if self.cut.is_some() || self.keeping.catches_all || self.is_read_whole() {
             return None;
         }
         let last = facts.last.borrow();
@@ -1318,8 +1320,13 @@ impl Window {
             return None;
         }
         let by = place.bounds.origin - was.bounds.origin;
+        // What is laid out under a mask of nothing may be painted whole, as what hears no pointer is.
         let shows = |bounds: Bounds<Pixels>, mask: &ContentMask<Pixels>| {
-            mask.bounds.intersects(&bounds.dilate(SHADOW))
+            let within = match mask.bounds.is_empty() {
+                true => Bounds::new(Point::default(), self.viewport_size),
+                false => mask.bounds,
+            };
+            within.intersects(&bounds.dilate(SHADOW))
         };
         if shows(was.bounds, &was.content_mask)
             || shows(was.bounds + by, &place.content_mask)
@@ -1497,7 +1504,9 @@ impl Window {
         let caught_up = self.catches_up(usize::MAX);
         if self.lands() || caught_up {
             self.draw_what_changed();
+            self.keeping.catches_all = true;
             self.draw(cx).clear(cx);
+            self.keeping.catches_all = false;
             self.needs_present.set(true);
         }
     }
@@ -4406,6 +4415,7 @@ lines"
         assert_eq!(resized(600., 900.), [1, 2]);
         assert_eq!(resized(500., 700.), [1, 2]);
     }
+
     /// A list as wide as its window, of rows whose words wrap, scrolled by what holds it.
     struct Wraps {
         scrolled: Pixels,
@@ -4418,7 +4428,10 @@ lines"
                 let drawn = self.drawn.clone();
                 kept(row, (), move |_, _| {
                     drawn.borrow_mut().push(row);
-                    let words = "words that take more lines the less wide it is ".repeat(2);
+                    let words = kept("words", (), |_, _| {
+                        let words = "words that take more lines the less wide it is ".repeat(2);
+                        div().w_full().child(words)
+                    });
                     (div().id("row").w_full().p_2().border_1())
                         .hover(|style| style.bg(rgb(0x0000ff)))
                         .child(words)
