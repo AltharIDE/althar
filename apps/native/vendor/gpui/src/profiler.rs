@@ -2313,13 +2313,3 @@ mod tests {
         });
     }
 }
-
-/// What a measuring build notes, by name: temporary.
-pub static TRIAL: std::sync::Mutex<Vec<(&'static str, f64)>> = std::sync::Mutex::new(Vec::new());
-
-/// Notes one.
-pub fn trial(name: &'static str, value: f64) {
-    if let Ok(mut all) = TRIAL.lock() {
-        all.push((name, value));
-    }
-}
