@@ -12,8 +12,8 @@ to its end.
  gpui_platform_apple/src/display_link.rs | 85 +++++++++++++++++++++++++
  gpui_platform_macos/Cargo.toml          |  6 ++
  gpui_platform_macos/src/window.rs       | 32 +++++++++-
- gpui_platform_macos/tests/turns.rs      | 77 ++++++++++++++++++++++
- 5 files changed, 234 insertions(+), 3 deletions(-)
+ gpui_platform_macos/tests/turns.rs      | 76 ++++++++++++++++++++++
+ 5 files changed, 233 insertions(+), 3 deletions(-)
  create mode 100644 gpui_platform_macos/tests/turns.rs
 
 diff --git a/gpui_platform_apple/src/dispatcher.rs b/gpui_platform_apple/src/dispatcher.rs
@@ -272,10 +272,10 @@ index f735eb5..9674f89 100644
      let mut lock = window_state.lock();
 diff --git a/gpui_platform_macos/tests/turns.rs b/gpui_platform_macos/tests/turns.rs
 new file mode 100644
-index 0000000..21a1bd7
+index 0000000..054f05e
 --- /dev/null
 +++ b/gpui_platform_macos/tests/turns.rs
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,76 @@
 +//! What waits on the main thread has its turn between frames, however long each takes. Only a real window's display link
 +//! and AppKit's own run loop show it, so this one is an app with a `main` of its own.
 +
@@ -332,20 +332,19 @@ index 0000000..21a1bd7
 +        cx.spawn(async move |cx| {
 +            // The app's start is no part of it.
 +            cx.background_executor().timer(Duration::from_secs(1)).await;
-+            let (began, frames) = (Instant::now(), FRAMES.load(Ordering::Relaxed));
-+            let (mut worst, mut turns) = (Duration::ZERO, 0);
++            let (began, before) = (Instant::now(), FRAMES.load(Ordering::Relaxed));
++            let (mut most, mut turns) = (0, 0);
 +            while began.elapsed() < LASTS {
-+                let due = Instant::now() + EVERY;
++                let frames = FRAMES.load(Ordering::Relaxed);
 +                cx.background_executor().timer(EVERY).await;
-+                worst = worst.max(due.elapsed());
++                most = most.max(FRAMES.load(Ordering::Relaxed) - frames);
 +                turns += 1;
 +            }
-+            let frames = FRAMES.load(Ordering::Relaxed) - frames;
-+            println!("{turns} turns over {frames} frames, the latest {worst:?} late");
-+            let fair = worst < Duration::from_millis(250);
-+            // Without a window, or with frames that don't follow each other, nothing would be shown by it.
-+            let drawn = frames > 80;
-+            std::process::exit(if fair && drawn { 0 } else { 1 });
++            let frames = FRAMES.load(Ordering::Relaxed) - before;
++            println!("{turns} turns over {frames} frames, {most} at most before one");
++            // Counted in frames, which take as long as the machine will: two, and some for the timer to end in. Without a
++            // window, or with frames that don't follow each other, there would be hardly any.
++            std::process::exit(if most <= 5 && frames > 15 { 0 } else { 1 });
 +        })
 +        .detach();
 +    });
