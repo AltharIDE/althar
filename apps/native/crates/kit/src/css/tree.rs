@@ -71,9 +71,9 @@ pub struct Node {
     pub worn: OnceCell<Rc<Worn>>,
 }
 
-/// The properties of an inline style that say where a box is, how large, how it fades, and where its background is laid: its
-/// own, inherited by nothing.
-const OWN: [&str; 23] = [
+/// The properties of an inline style that say where a box is and what it holds, how large it is, how it fades, and where its
+/// background is laid: its own, inherited by nothing.
+const OWN: [&str; 24] = [
     "background-position",
     "background-size",
     "bottom",
@@ -83,6 +83,7 @@ const OWN: [&str; 23] = [
     "grid-template-rows",
     "height",
     "inset",
+    "justify-content",
     "left",
     "margin",
     "margin-bottom",
@@ -134,7 +135,7 @@ impl Node {
             .hash(hasher);
         if let Some((name, size)) = &self.container {
             name.hash(hasher);
-            super::resolve::as_container(&self.classes, (name.as_deref(), *size), hasher);
+            super::resolve::as_container(&self.classes, *size, hasher);
         }
     }
 

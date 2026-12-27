@@ -51,8 +51,8 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
     ("kit/src/primitives/choices.rs", "LIFTS", Cache),
     // Said as a style in them is worked out, once for good: a copy's was, when it was drawn.
+    ("kit/src/css/resolve.rs", "ASKED", Stays),
     ("kit/src/css/resolve.rs", "MEASURED", Stays),
-    ("kit/src/css/resolve.rs", "QUERIES", Cache),
     ("kit/src/css/resolve.rs", "STYLES", Cache),
     // What a box measured, told where it is laid out: a copy stands as large as it did.
     ("kit/src/css/room.rs", "Rooms", Stays),

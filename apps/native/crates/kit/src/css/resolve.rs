@@ -17,7 +17,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
 };
@@ -134,44 +134,46 @@ fn compare(cmp: Cmp, value: f32, to: f32) -> bool {
 }
 
 type Classes = Vec<(u16, &'static str)>;
-/// The container a `@container` asks, where it names one, and one thing it asks of it.
-type Query = (Option<&'static str>, Term);
 
 thread_local! {
-    /// What the sheets' `@container`s ask, of as many sheets.
-    static QUERIES: RefCell<(usize, Rc<[Query]>)> = RefCell::new((0, Rc::new([])));
+    /// What the `@container`s of what is in a container have asked of it, by the container's classes.
+    static ASKED: RefCell<HashMap<Classes, Vec<Term>>> = RefCell::default();
     /// The containers, by their classes, whose size itself something in them has read (`cqw`).
     static MEASURED: RefCell<HashSet<Classes>> = RefCell::default();
 }
 
 /// What the size of a container of the `classes` is to what is in it, for a part there to be told it changed: what each
-/// query answers, and the size itself only where something in one of its classes reads it. One a few pixels wider is mostly
-/// the same to all it holds.
-pub fn as_container(
-    classes: &[(u16, &'static str)],
-    (name, size): (Option<&str>, (f32, f32)),
-    hasher: &mut impl Hasher,
-) {
-    let queries = QUERIES.with_borrow_mut(|(sheets, queries)| {
-        let count = sheet::count();
-        if *sheets != count {
-            (*sheets, *queries) = (count, sheet::container_queries().into());
+/// query asked in one of its classes answers, and the size itself only where something in one reads it. One a few pixels
+/// wider is mostly the same to all it holds, and one past a width that another screen's queries go by is too.
+pub fn as_container(classes: &[(u16, &'static str)], size: (f32, f32), hasher: &mut impl Hasher) {
+    ASKED.with_borrow(|all| {
+        for term in all.get(classes).into_iter().flatten() {
+            match *term {
+                Term::Width(cmp, to) => compare(cmp, size.0, to).hash(hasher),
+                Term::Height(cmp, to) => compare(cmp, size.1, to).hash(hasher),
+                _ => {}
+            }
         }
-        queries.clone()
     });
-    for (asked, term) in &*queries {
-        if asked.is_some_and(|asked| name != Some(asked)) {
-            continue;
-        }
-        match *term {
-            Term::Width(cmp, to) => compare(cmp, size.0, to).hash(hasher),
-            Term::Height(cmp, to) => compare(cmp, size.1, to).hash(hasher),
-            _ => {}
-        }
-    }
     if MEASURED.with_borrow(|all| all.contains(classes)) {
         size_key(size).hash(hasher);
     }
+}
+
+/// Says that `terms` are asked of a container of the `classes`.
+fn asks(classes: &[(u16, &'static str)], terms: &[Term]) {
+    ASKED.with_borrow_mut(|all| {
+        let had = all.get(classes);
+        if had.is_some_and(|had| terms.iter().all(|term| had.contains(term))) {
+            return;
+        }
+        let had = all.entry(classes.to_vec()).or_default();
+        for term in terms {
+            if !had.contains(term) {
+                had.push(*term);
+            }
+        }
+    });
 }
 
 /// Says that the size itself of a container of the `classes` is read, not only what its queries answer.
@@ -215,6 +217,7 @@ fn holds(
                     if let Some((own, size)) = &parent.container
                         && name.is_none_or(|name| own.as_deref() == Some(name))
                     {
+                        asks(&parent.classes, terms);
                         return terms.iter().all(|own| term(own, &|| *size));
                     }
                     above = parent.parent;
