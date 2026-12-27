@@ -1,0 +1,354 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: v <v@v>
+Date: Sun, 27 Dec 2026 04:04:50 +0000
+Subject: [PATCH] Frames leave the main queue its turn on a Mac
+
+GPUI shows the last frame again on each tick for a second after input, and a present waits for a drawable: the display
+link had fired again by the end of each, and AppKit's run loop, which looks at it first, never came to the main queue.
+Nothing GPUI had been given ran for that second. A frame that finds the main queue where the last one left it now goes
+to its end.
+---
+ gpui_platform_apple/src/dispatcher.rs   | 37 ++++++++++-
+ gpui_platform_apple/src/display_link.rs | 85 +++++++++++++++++++++++++
+ gpui_platform_macos/Cargo.toml          |  6 ++
+ gpui_platform_macos/src/window.rs       | 32 +++++++++-
+ gpui_platform_macos/tests/turns.rs      | 76 ++++++++++++++++++++++
+ 5 files changed, 233 insertions(+), 3 deletions(-)
+ create mode 100644 gpui_platform_macos/tests/turns.rs
+
+diff --git a/gpui_platform_apple/src/dispatcher.rs b/gpui_platform_apple/src/dispatcher.rs
+index acddceb..88039b9 100644
+--- a/gpui_platform_apple/src/dispatcher.rs
++++ b/gpui_platform_apple/src/dispatcher.rs
+@@ -15,7 +15,33 @@ use mach2::{
+ use async_task::Runnable;
+ use objc2::{rc::Retained, runtime::ProtocolObject};
+ use objc2_foundation::{NSActivityOptions, NSObjectProtocol, NSProcessInfo, NSString, NSThread};
+-use std::{ffi::c_void, ptr::NonNull, time::Duration};
++use std::{
++    ffi::c_void,
++    ptr::NonNull,
++    sync::atomic::{AtomicUsize, Ordering},
++    time::Duration,
++};
++
++/// What GPUI has given the main queue and it hasn't run yet.
++static WAITING: AtomicUsize = AtomicUsize::new(0);
++/// How much of it the main queue has run.
++static RAN: AtomicUsize = AtomicUsize::new(0);
++
++/// How the main queue stands, for a frame to see that it takes no turn of it ([`crate::display_link::FrameTurns`]).
++pub(crate) fn main_queue() -> MainQueue {
++    MainQueue {
++        waits: WAITING.load(Ordering::Acquire) > 0,
++        ran: RAN.load(Ordering::Acquire),
++    }
++}
++
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct MainQueue {
++    /// Whether something waits in it.
++    pub(crate) waits: bool,
++    /// How much it has run so far.
++    pub(crate) ran: usize,
++}
+ 
+ pub struct AppleDispatcher;
+ 
+@@ -50,8 +76,9 @@ impl PlatformDispatcher for AppleDispatcher {
+ 
+     fn dispatch_on_main_thread(&self, runnable: RunnableVariant, _priority: Priority) {
+         let context = runnable.into_raw().as_ptr() as *mut c_void;
++        WAITING.fetch_add(1, Ordering::AcqRel);
+         unsafe {
+-            DispatchQueue::main().exec_async_f(context, trampoline);
++            DispatchQueue::main().exec_async_f(context, main_trampoline);
+         }
+     }
+ 
+@@ -189,6 +216,12 @@ fn set_audio_thread_priority() -> anyhow::Result<()> {
+     Ok(())
+ }
+ 
++extern "C" fn main_trampoline(context: *mut c_void) {
++    WAITING.fetch_sub(1, Ordering::AcqRel);
++    RAN.fetch_add(1, Ordering::AcqRel);
++    trampoline(context);
++}
++
+ extern "C" fn trampoline(context: *mut c_void) {
+     let runnable =
+         unsafe { Runnable::<RunnableMeta>::from_raw(NonNull::new_unchecked(context as *mut ())) };
+diff --git a/gpui_platform_apple/src/display_link.rs b/gpui_platform_apple/src/display_link.rs
+index 823bb64..f830b20 100644
+--- a/gpui_platform_apple/src/display_link.rs
++++ b/gpui_platform_apple/src/display_link.rs
+@@ -1,3 +1,4 @@
++use crate::dispatcher::{MainQueue, main_queue};
+ use objc2::{
+     DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+     rc::Retained,
+@@ -198,6 +199,39 @@ impl FrameDemand {
+     }
+ }
+ 
++/// Whether the next frame is the display link's to draw, or first the turn of what waits in the main queue.
++///
++/// AppKit's run loop goes round once for each source it answers, and looks at the display link before the main queue
++/// each time. Where a frame takes as long as the display shows it, as one that waits for a drawable does, the link has
++/// fired again by then, and nothing given to the main queue runs for as long as frames follow each other: no task, no
++/// timer, no word from the runtime. So a frame that finds the queue where the last one left it goes to its end.
++#[derive(Default)]
++struct FrameTurns {
++    /// How much the main queue had run as the last tick came.
++    ran: Cell<usize>,
++    /// Whether a frame is at the end of the main queue.
++    handed: Cell<bool>,
++    /// Whether the main queue doesn't run at all, as under a panel run from one of its own: a frame waits for none then.
++    stuck: Cell<bool>,
++}
++
++impl FrameTurns {
++    /// Whether this tick's frame goes to the end of the main queue.
++    fn hands_over(&self, queue: MainQueue) -> bool {
++        let moved = self.ran.replace(queue.ran) != queue.ran;
++        let in_vain = self.handed.replace(false) && !moved;
++        self.stuck.set(!moved && (in_vain || self.stuck.get()));
++        let hands = queue.waits && !moved && !self.stuck.get();
++        self.handed.set(hands);
++        hands
++    }
++
++    /// Whether the frame that was handed over is still to be drawn.
++    fn take_handed(&self) -> bool {
++        self.handed.replace(false)
++    }
++}
++
+ /// Demand-driven `CADisplayLink` frame state shared with GPUI's frame waker so
+ /// that waking a paused link does not need to acquire a platform window lock.
+ ///
+@@ -206,6 +240,7 @@ impl FrameDemand {
+ pub struct DisplayLinkFrames {
+     link: RefCell<DisplayLink>,
+     demand: FrameDemand,
++    turns: FrameTurns,
+ }
+ 
+ impl DisplayLinkFrames {
+@@ -217,9 +252,21 @@ impl DisplayLinkFrames {
+         Self {
+             link: RefCell::new(DisplayLink::new_paused(main_thread, create, callback)),
+             demand: FrameDemand::default(),
++            turns: FrameTurns::default(),
+         }
+     }
+ 
++    /// Whether this tick's frame is to be drawn at the end of the main queue, since what waits there had no turn since
++    /// the last one. The caller puts it there, and asks [`Self::take_handed`] once it comes up.
++    pub fn hands_over(&self) -> bool {
++        self.turns.hands_over(main_queue())
++    }
++
++    /// Whether the frame put at the end of the main queue is still to be drawn there.
++    pub fn take_handed(&self) -> bool {
++        self.turns.take_handed() && self.demand.active.get()
++    }
++
+     pub fn resume(&self) {
+         self.demand.active.set(true);
+         self.link.borrow().set_paused(false);
+@@ -332,6 +379,44 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_frame_goes_after_what_waits_in_the_main_queue_every_other_time_at_most() {
++        let turns = FrameTurns::default();
++        let queue = |waits, ran| MainQueue { waits, ran };
++        assert!(
++            !turns.hands_over(queue(true, 3)),
++            "it ran since the last tick"
++        );
++        assert!(turns.hands_over(queue(true, 3)), "it had no turn since");
++        assert!(turns.take_handed(), "drawn at the queue's end");
++        assert!(!turns.take_handed(), "and once");
++        assert!(!turns.hands_over(queue(true, 5)), "what waited has run");
++        assert!(!turns.hands_over(queue(false, 5)), "nothing waits");
++    }
++
++    #[test]
++    fn a_main_queue_that_does_not_run_stops_no_frame() {
++        let turns = FrameTurns::default();
++        let stuck = MainQueue {
++            waits: true,
++            ran: 0,
++        };
++        assert!(turns.hands_over(stuck));
++        for _ in 0..3 {
++            assert!(!turns.hands_over(stuck), "drawn by the tick");
++            assert!(!turns.take_handed(), "and by the queue no more");
++        }
++        let moves = MainQueue {
++            waits: true,
++            ran: 1,
++        };
++        assert!(!turns.hands_over(moves));
++        assert!(
++            turns.hands_over(moves),
++            "it runs again, and is waited for again"
++        );
++    }
++
+     #[test]
+     fn early_draws_cap_at_one_present_until_next_tick() {
+         let demand = FrameDemand::default();
+diff --git a/gpui_platform_macos/Cargo.toml b/gpui_platform_macos/Cargo.toml
+index cdfdcbb..c3ea534 100644
+--- a/gpui_platform_macos/Cargo.toml
++++ b/gpui_platform_macos/Cargo.toml
+@@ -61,6 +61,12 @@ path = "tests/panel.rs"
+ harness = false
+ required-features = ["test-support"]
+ 
++[[test]]
++name = "turns"
++path = "tests/turns.rs"
++harness = false
++required-features = ["test-support"]
++
+ [dependencies.gpui]
+ version = "=0.3.0"
+ default-features = false
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index f735eb5..9674f89 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -1205,7 +1205,7 @@ impl MacWindow {
+                         },
+                         move || {
+                             if let Some(window_state) = weak_state.upgrade() {
+-                                display_link_frame(&window_state);
++                                display_link_tick(&window_state);
+                             }
+                         },
+                     ))
+@@ -3907,6 +3907,36 @@ extern "C" fn step(view: *mut c_void) {
+     }
+ }
+ 
++/// The display link's tick: its frame drawn now, or at the end of the main queue where what waits there had no turn
++/// since the last one.
++fn display_link_tick(window_state: &Rc<Mutex<MacWindowState>>) {
++    let frames = match &window_state.lock().frame_source {
++        FrameSource::View(frames) => frames.clone(),
++        FrameSource::DisplayLink(_) => return,
++    };
++    if !frames.hands_over() {
++        display_link_frame(window_state);
++        return;
++    }
++    extern "C" fn queued(context: *mut c_void) {
++        // SAFETY: the pointer is of the box leaked below, which the main queue gives back once.
++        let state = unsafe { Box::from_raw(context as *mut Weak<Mutex<MacWindowState>>) };
++        let Some(window_state) = state.upgrade() else {
++            return;
++        };
++        let handed = match &window_state.lock().frame_source {
++            FrameSource::View(frames) => frames.take_handed(),
++            FrameSource::DisplayLink(_) => false,
++        };
++        if handed {
++            display_link_frame(&window_state);
++        }
++    }
++    let state = Box::into_raw(Box::new(Rc::downgrade(window_state)));
++    // SAFETY: a tick comes on the main thread, where the main queue runs too, so the state never leaves it.
++    unsafe { DispatchQueue::main().exec_async_f(state.cast(), queued) };
++}
++
+ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
+     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
+     let mut lock = window_state.lock();
+diff --git a/gpui_platform_macos/tests/turns.rs b/gpui_platform_macos/tests/turns.rs
+new file mode 100644
+index 0000000..054f05e
+--- /dev/null
++++ b/gpui_platform_macos/tests/turns.rs
+@@ -0,0 +1,76 @@
++//! What waits on the main thread has its turn between frames, however long each takes. Only a real window's display link
++//! and AppKit's own run loop show it, so this one is an app with a `main` of its own.
++
++#[cfg(target_os = "macos")]
++fn main() {
++    use std::{
++        rc::Rc,
++        sync::atomic::{AtomicUsize, Ordering},
++        time::{Duration, Instant},
++    };
++
++    use gpui::{
++        AppContext as _, Application, Bounds, Context, IntoElement, Render, Window, WindowBounds,
++        WindowOptions, div, point, px, size,
++    };
++
++    static FRAMES: AtomicUsize = AtomicUsize::new(0);
++
++    /// Every frame asks for the next, and takes longer than a display shows one.
++    struct Slow;
++
++    impl Render for Slow {
++        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            FRAMES.fetch_add(1, Ordering::Relaxed);
++            std::thread::sleep(Duration::from_millis(25));
++            window.request_animation_frame();
++            div()
++        }
++    }
++
++    const LASTS: Duration = Duration::from_secs(4);
++    const EVERY: Duration = Duration::from_millis(20);
++
++    // What the app's own thread never comes to is said from another.
++    std::thread::spawn(|| {
++        std::thread::sleep(LASTS * 5);
++        eprintln!(
++            "a task never had its turn, over {} frames",
++            FRAMES.load(Ordering::Relaxed)
++        );
++        std::process::exit(1);
++    });
++    Application::with_platform(Rc::new(gpui_platform_macos::MacPlatform::new(false))).run(|cx| {
++        let bounds = Bounds::new(point(px(100.), px(100.)), size(px(400.), px(300.)));
++        cx.open_window(
++            WindowOptions {
++                window_bounds: Some(WindowBounds::Windowed(bounds)),
++                ..Default::default()
++            },
++            |_, cx| cx.new(|_| Slow),
++        )
++        .detach();
++        cx.activate(true);
++        cx.spawn(async move |cx| {
++            // The app's start is no part of it.
++            cx.background_executor().timer(Duration::from_secs(1)).await;
++            let (began, before) = (Instant::now(), FRAMES.load(Ordering::Relaxed));
++            let (mut most, mut turns) = (0, 0);
++            while began.elapsed() < LASTS {
++                let frames = FRAMES.load(Ordering::Relaxed);
++                cx.background_executor().timer(EVERY).await;
++                most = most.max(FRAMES.load(Ordering::Relaxed) - frames);
++                turns += 1;
++            }
++            let frames = FRAMES.load(Ordering::Relaxed) - before;
++            println!("{turns} turns over {frames} frames, {most} at most before one");
++            // Counted in frames, which take as long as the machine will: two, and some for the timer to end in. Without a
++            // window, or with frames that don't follow each other, there would be hardly any.
++            std::process::exit(if most <= 5 && frames > 15 { 0 } else { 1 });
++        })
++        .detach();
++    });
++}
++
++#[cfg(not(target_os = "macos"))]
++fn main() {}
