@@ -392,6 +392,7 @@ impl Sendings {
         accepting: Option<Accepting>,
         items: &[ThreadItem],
     ) -> bool {
+        trial_says(format!("shown? session {:?} sending {sending} accepting {accepting:?}", session.map(|s| s.turn_running)));
         (sending && accepting == Some(Accepting::Queued))
             || session.is_some_and(|session| session.turn_running)
             || (session.is_none()
@@ -413,6 +414,7 @@ impl Sendings {
         if !shown {
             return Vec::new();
         }
+        for item in items.iter().filter(|item| waits_unclaimed(item)) { trial_says(format!("waits {} {:?} local {reading_locally}", id_of(item), user_message(item).and_then(|m| m.input.clone()))); }
         items
             .iter()
             .filter_map(|item| {
@@ -449,6 +451,13 @@ impl Sendings {
                 })
             })
             .collect()
+    }
+}
+
+pub static TRIAL: std::sync::Mutex<Vec<(std::time::Instant, String)>> = std::sync::Mutex::new(Vec::new());
+pub fn trial_says(words: String) {
+    if let Ok(mut all) = TRIAL.lock() {
+        if all.last().map(|last| &last.1) != Some(&words) { all.push((std::time::Instant::now(), words)); }
     }
 }
 
