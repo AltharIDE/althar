@@ -69,3 +69,34 @@ pub(crate) fn utf8(text: &str, range: Range<usize>) -> Range<usize> {
     };
     at(range.start)..at(range.end)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::super::Spelling;
+
+    /// The words of `text` this Mac's own checker finds wrong, once it has answered for each.
+    fn wrong(spelling: &Spelling, text: &str) -> Vec<String> {
+        spelling.misspelled(text);
+        let by = Instant::now() + Duration::from_secs(60);
+        while spelling.answers.words().values().any(Option::is_none) {
+            assert!(Instant::now() < by, "it never answered for {text:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let wrong = spelling.misspelled(text).into_iter();
+        wrong.map(|word| text[word].to_owned()).collect()
+    }
+
+    /// It says what language it takes a text to be in as well, of all of it: no word is wrong for that.
+    #[test]
+    fn a_text_spelled_right_has_no_word_wrong_and_one_that_isnt_has_that_word_alone() {
+        let (spelling, _found) = Spelling::of_the_computer(Vec::new());
+        assert_eq!(wrong(&spelling, "Hello, hello, hello."), [""; 0]);
+        assert_eq!(wrong(&spelling, "Helllo there, hello."), ["Helllo"]);
+        assert_eq!(
+            wrong(&spelling, "Add a retry to the checkout call."),
+            [""; 0]
+        );
+    }
+}
