@@ -19,19 +19,19 @@ we are of it, how to work on it, and what is left, in the order it matters. Wher
 
 ### What passed
 
-The last whole round ran on `a00e092ae`. Since then the branch has taken the mends of two tests, a new functions' order, documents, a page of
-the site from main, and mends of two rare faults of its updater, which the packages were run again with, and of one in how it hears the runtime start and end.
+The specs last ran whole on `807f4b45c`, the packages on `65615618c`, and web content and memory on `a00e092ae`. Between the three the app
+changed only in rare faults of its updater, and in how it hears the runtime start and end.
 
 | Suite | Result | Run |
 | --- | --- | --- |
-| End-to-end, macOS | 377 passed, 2 of them on a second try, 34 skipped | [native](https://github.com/AltharIDE/althar/actions/runs/52094354483) |
+| End-to-end, macOS | 379 passed, 34 skipped | [native](https://github.com/AltharIDE/althar/actions/runs/52159198204) |
 | End-to-end, Windows | 371 passed, 42 skipped | the same |
 | End-to-end, Linux | 421 passed, 37 skipped | the same |
 | Packages: installed, opened, updated, moved to from Electron, taken away | passed on all three | [native-package](https://github.com/AltharIDE/althar/actions/runs/52145366214), on `65615618c` |
 | Web pages and canvases | passed on all three | [native-web](https://github.com/AltharIDE/althar/actions/runs/52094361512) |
 | Memory beside Electron's | passed on all three | [native-budget](https://github.com/AltharIDE/althar/actions/runs/52094356898) |
 
-- **The two second tries** were the tests' own faults, and are mended: each then passed first time in four more runs on a Mac.
+- **None needed a second try.**
 - **What is skipped** is mostly what a system hasn't got (the menu bar off a Mac, a Linux desktop's settings portal), or what a runner can't do.
 - **Rust's own tests** passed on Linux that morning: 1,959 of the kit's, 1,811 of the window's, the client's and the store's.
 - **The kit beside the web's** (26 December): 3,117 stories compared at 1x. In light 3,044 pass, 45 are accepted with a reason and 28 differ; in dark
