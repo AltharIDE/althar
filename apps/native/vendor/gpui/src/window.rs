@@ -8949,7 +8949,10 @@ impl Window {
         self.window_profiler.begin_input(event.kind_name());
         match event {
             PlatformInput::Scroll(_) => {}
-            PlatformInput::MouseMove(_) | PlatformInput::MouseUp(_) => self.settle_in_sight(cx),
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseUp(_)
+            | PlatformInput::MouseExited(_)
+            | PlatformInput::ModifiersChanged(_) => self.settle_in_sight(cx),
             _ => self.settle(cx),
         }
         self.press_came(&event, cx);

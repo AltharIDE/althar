@@ -322,7 +322,12 @@ impl GlobalElementId {
             }
             if paths.by_hash.len() >= paths.full {
                 let held = |path: &Arc<Step>| Arc::strong_count(path) > 1;
-                (paths.by_hash).retain(|_, path| path.path.as_ref().is_some_and(held));
+                let mut left = usize::MAX;
+                // One gone lets go of the one it was beneath.
+                while paths.by_hash.len() < left {
+                    left = paths.by_hash.len();
+                    (paths.by_hash).retain(|_, path| path.path.as_ref().is_some_and(held));
+                }
                 paths.full = PATHS.max(paths.by_hash.len() * 2);
             }
             let path = Self {
@@ -1037,9 +1042,10 @@ mod global_element_id_tests {
             path.path = other.path.clone();
         });
         assert_eq!(walk(&path(8, 1)), Some(first));
-        // Nothing holds on to those of what is gone.
+        // Nothing holds on to those of what is gone, however deep.
         for leaf in 0..3 * PATHS as u64 {
-            walk(&path(1, leaf));
+            let deep = (0..8).map(|_| ElementId::Integer(leaf)).collect::<Vec<_>>();
+            walk(&deep);
         }
         assert!(PATHS_DRAWN.with_borrow(|paths| paths.by_hash.len()) <= PATHS + 1);
     }
