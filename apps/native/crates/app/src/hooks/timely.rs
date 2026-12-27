@@ -10,29 +10,16 @@ use gpui_kit::AsyncApp;
 pub(super) async fn wait(lasts: Duration, cx: &AsyncApp) {
     #[cfg(target_os = "macos")]
     if !lasts.is_zero() {
-        let (ends, ended) = async_channel::bounded::<std::time::Instant>(1);
+        let (ends, ended) = async_channel::bounded::<()>(1);
         // A thread for each: a hand waits a few hundred times at most, and only in the specs' build.
         let waits = std::thread::Builder::new()
             .name("hand".into())
             .spawn(move || {
-                let asked = std::time::Instant::now();
                 if mac::wait(lasts) {
-                    let late = asked.elapsed().saturating_sub(lasts);
-                    if late.as_millis() > 200 {
-                        eprintln!("STALL the hand's own timer of {lasts:?} ended {late:?} late");
-                    }
-                    let _ = ends.try_send(std::time::Instant::now());
+                    let _ = ends.try_send(());
                 }
             });
-        if waits.is_ok()
-            && let Ok(woke) = ended.recv().await
-        {
-            if woke.elapsed().as_millis() > 200 {
-                eprintln!(
-                    "STALL the hand's timer had ended {:?} before the window's thread went on",
-                    woke.elapsed()
-                );
-            }
+        if waits.is_ok() && ended.recv().await.is_ok() {
             return;
         }
     }
