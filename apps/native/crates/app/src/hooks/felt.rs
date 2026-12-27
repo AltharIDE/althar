@@ -15,7 +15,6 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use gpui_kit::profiler::{self, FrameEvent, FrameTimingCollector, journal};
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Keystroke, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent,
     Window, point, px, size,
@@ -36,95 +35,6 @@ const MOVES: Duration = Duration::from_millis(8);
 const SIZES: Duration = Duration::from_millis(16);
 
 /// When each frame was handed to the system since a movement began; none is kept while nothing asks.
-static TRIED: Mutex<Option<FrameTimingCollector>> = Mutex::new(None);
-static VIEWS: Mutex<Option<journal::ForegroundJournalCollector>> = Mutex::new(None);
-
-fn spread(mut all: Vec<f64>) -> Value {
-    all.sort_by(f64::total_cmp);
-    let at = |share: f64| {
-        all.get(((all.len() as f64 - 1.) * share) as usize)
-            .copied()
-            .unwrap_or(0.)
-    };
-    let round = |n: f64| (n * 100.).round() / 100.;
-    json!({ "n": all.len(), "median": round(at(0.5)), "p95": round(at(0.95)), "most": round(at(1.)), "sum": round(all.iter().sum()) })
-}
-
-/// What each part of the frames since took, by name.
-fn tried() -> Value {
-    let mut by: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
-    let ms = |lasted: Duration| lasted.as_secs_f64() * 1000.;
-    let events = (TRIED.lock().ok())
-        .and_then(|mut all| all.as_mut().map(FrameTimingCollector::collect_unseen));
-    for event in events.unwrap_or_default() {
-        match event {
-            FrameEvent::Draw(frame) => {
-                let mut says =
-                    |name: &str, value: f64| by.entry(name.into()).or_default().push(value);
-                says("draw ms", ms(frame.draw_duration()));
-                says(
-                    "draw: render and ask for layout ms",
-                    ms(frame.phases.request_layout),
-                );
-                says("draw: layout and prepaint ms", ms(frame.phases.prepaint));
-                says("draw: paint ms", ms(frame.phases.paint));
-                says(
-                    "draw: outside its phases ms",
-                    ms(frame.draw_duration())
-                        - ms(frame.phases.request_layout)
-                        - ms(frame.phases.prepaint)
-                        - ms(frame.phases.paint),
-                );
-                says("asked for, times a frame", frame.invalidations as f64);
-                says(
-                    "display's refresh ms",
-                    frame.refresh_interval.map_or(0., ms),
-                );
-                if let (Some(work), Some(missed)) = (
-                    frame.work(frame.draw_end),
-                    frame.missed_refreshes(frame.draw_end),
-                ) {
-                    says("signal to drawn ms", ms(work));
-                    says("refreshes missed before it is handed over", missed as f64);
-                }
-            }
-            FrameEvent::Present(frame) => by
-                .entry("present ms".into())
-                .or_default()
-                .push(ms(frame.present_duration())),
-        }
-    }
-    let entries = (VIEWS.lock().ok())
-        .and_then(|mut all| all.as_mut().map(|all| all.collect_unseen().entries));
-    for entry in entries.unwrap_or_default() {
-        let journal::ForegroundJournalEntry::Event(event) = entry else {
-            continue;
-        };
-        let (name, lasted) = match event {
-            journal::ForegroundEvent::View(view) => (
-                format!("view {} {}", view.name, view.phase.as_str()),
-                view.self_duration,
-            ),
-            journal::ForegroundEvent::Input(_) => ("input event ms".to_owned(), event.duration()),
-            journal::ForegroundEvent::TaskPoll(_) => (
-                "a task on the window's thread ms".to_owned(),
-                event.duration(),
-            ),
-            _ => continue,
-        };
-        by.entry(name).or_default().push(ms(lasted));
-    }
-    if let Ok(mut all) = profiler::TRIAL.lock() {
-        for (name, value) in all.drain(..) {
-            by.entry(name.to_owned()).or_default().push(value);
-        }
-    }
-    by.into_iter()
-        .map(|(name, all)| (name, spread(all)))
-        .collect::<serde_json::Map<_, _>>()
-        .into()
-}
-
 static FRAMES: Mutex<Option<Vec<Instant>>> = Mutex::new(None);
 
 /// How long the window's thread had worked as a movement began.
@@ -155,63 +65,7 @@ pub fn drawn() {
     }
 }
 
-/// Asks the window's thread for a word each 20 ms from a thread of its own, and where none comes for 300 ms has the system
-/// say what every thread of the app does: temporary.
-fn watched(cx: &mut AsyncApp) {
-    static WATCHING: std::sync::Once = std::sync::Once::new();
-    WATCHING.call_once(|| {
-        let (asks, asked) = async_channel::unbounded::<Instant>();
-        static ANSWERED: Mutex<Option<Instant>> = Mutex::new(None);
-        cx.spawn(async move |_| {
-            while let Ok(at) = asked.recv().await {
-                if at.elapsed().as_millis() > 200 {
-                    eprintln!("STALL the window's thread answered after {:?}", at.elapsed());
-                }
-                if let Ok(mut answered) = ANSWERED.lock() {
-                    *answered = Some(Instant::now());
-                }
-            }
-        })
-        .detach();
-        let _ = std::thread::Builder::new().name("watcher".into()).spawn(move || {
-            let (mut said, mut samples) = (false, 0);
-            loop {
-                let slept = Instant::now();
-                std::thread::sleep(Duration::from_millis(20));
-                if slept.elapsed().as_millis() > 200 {
-                    eprintln!("STALL the watcher itself slept {:?} for 20 ms", slept.elapsed());
-                }
-                let _ = asks.try_send(Instant::now());
-                let quiet = ANSWERED.lock().ok().and_then(|at| *at).map_or(Duration::ZERO, |at| at.elapsed());
-                if quiet.as_millis() < 300 {
-                    said = false;
-                } else if !said && samples < 0 {
-                    said = true;
-                    samples += 1;
-                    eprintln!("STALL the window's thread has been quiet for {quiet:?}: sample {samples}");
-                    let _ = std::process::Command::new("sample")
-                        .args([std::process::id().to_string(), "1".into(), "1".into(), "-file".into(), format!("/tmp/feel-stall-{samples}.txt")])
-                        .stdout(std::process::Stdio::null())
-                        .spawn();
-                }
-            }
-        });
-    });
-}
-
 fn begin() -> Instant {
-    profiler::set_trace_enabled(true);
-    if let Ok(mut all) = TRIED.lock() {
-        *all = Some(FrameTimingCollector::new());
-    }
-    if let Ok(mut all) = VIEWS.lock()
-        && let Some(all) = all.as_mut()
-    {
-        all.collect_unseen();
-    }
-    if let Ok(mut all) = profiler::TRIAL.lock() {
-        all.clear();
-    }
     if let Ok(mut frames) = FRAMES.lock() {
         *frames = Some(Vec::new());
     }
@@ -332,12 +186,6 @@ pub(super) async fn answer(
         .split_whitespace()
         .filter_map(|word| word.parse().ok())
         .collect();
-    if let Ok(mut all) = VIEWS.lock()
-        && all.is_none()
-    {
-        *all = Some(cx.update(|cx| cx.foreground_journal().collector()));
-    }
-    watched(cx);
     let mut hand = Hand { window, cx };
     let mut began = begin();
     let mut sent = Vec::new();
@@ -396,42 +244,6 @@ pub(super) async fn answer(
                 }))?;
             }
         }
-        ("pan" | "zoom", &[times, every, x, y, dx, dy]) => {
-            hand.points("move", (x, y), false)?;
-            hand.waits(Duration::from_millis(300)).await;
-            began = begin();
-            for n in 0..times as u32 {
-                let due = began + Duration::from_secs_f32(every / 1000.) * n;
-                hand.until(due).await;
-                late.push(due.elapsed().as_secs_f64() * 1000.);
-                // There and back.
-                let way = if n * 2 < times as u32 { 1. } else { -1. };
-                hand.sends(PlatformInput::Scroll(ScrollEvent {
-                    position: point(px(x), px(y)),
-                    delta: ScrollDelta::Pixels(point(px(-dx * way), px(-dy * way))),
-                    modifiers: gpui_kit::Modifiers {
-                        control: does == "zoom",
-                        ..Default::default()
-                    },
-                    ..ScrollEvent::default()
-                }))?;
-            }
-        }
-        ("hover", &[x, y, to_x, to_y, ms]) => {
-            hand.points("move", (x, y), false)?;
-            hand.waits(Duration::from_millis(300)).await;
-            began = begin();
-            loop {
-                // There and back, twice.
-                let along = through(began, ms);
-                let way = 1. - ((along * 4.) % 2. - 1.).abs();
-                hand.points("move", (x + (to_x - x) * way, y + (to_y - y) * way), false)?;
-                if along >= 1. {
-                    break;
-                }
-                hand.waits(MOVES).await;
-            }
-        }
         ("drag", &[x, y, to_x, to_y, ms]) => {
             hand.points("move", (x, y), false)?;
             hand.points("down", (x, y), true)?;
@@ -467,7 +279,6 @@ pub(super) async fn answer(
     let frames = FRAMES.lock().ok().and_then(|mut frames| frames.take());
     let since = WORKED.lock().map_or(Duration::ZERO, |since| *since);
     let cpu = worked().map(|now| now.saturating_sub(since).as_secs_f64() * 1000.);
-    let tried = tried();
     let letters = shown(&sent, frames.as_deref().unwrap_or_default());
     // Put back, so nothing comes of the drag.
     if let ("drag", &[.., x, y, _]) = (does, numbers.as_slice()) {
@@ -476,7 +287,7 @@ pub(super) async fn answer(
     }
     let ms = |at: Instant| at.saturating_duration_since(began).as_secs_f64() * 1000.;
     let frames: Vec<f64> = frames.unwrap_or_default().into_iter().map(ms).collect();
-    Ok(json!({ "frames": frames, "letters": letters, "late": late, "cpu": cpu, "tried": tried }))
+    Ok(json!({ "frames": frames, "letters": letters, "late": late, "cpu": cpu }))
 }
 
 #[cfg(test)]

@@ -499,23 +499,7 @@ impl MetalRenderer {
         if layer.framebufferOnly() == reads_drawable {
             layer.setFramebufferOnly(!reads_drawable);
         }
-        let trial = gpui::profiler::trial;
-        let mut ledger = ledger::Frame::asked();
-        ledger.transaction = self.presents_with_transaction;
-        ledger.framebuffer_only = layer.framebufferOnly();
-        ledger.backdrops = scene.backdrops.len();
-        ledger.layer = std::ptr::from_ref::<CAMetalLayer>(&layer) as usize;
-        let took = |since: std::time::Instant| since.elapsed().as_secs_f64() * 1000.;
-        let asked = std::time::Instant::now();
-        let got = layer.nextDrawable();
-        trial("metal next drawable ms", took(asked));
-        ledger.given = ledger::now();
-        ledger.none = got.is_none();
-        let ledger = ledger::keep(ledger);
-        if took(asked) > 100. || got.is_none() {
-            eprintln!("STALL next drawable {:.0} ms, {}", took(asked), if got.is_none() { "none" } else { "given" });
-        }
-        let Some(drawable) = got else {
+        let Some(drawable) = layer.nextDrawable() else {
             log::error!(
                 "failed to retrieve next drawable, drawable size: {:?}",
                 layer.drawableSize()
@@ -530,17 +514,6 @@ impl MetalRenderer {
             (texture.height() as i32).into(),
         );
 
-        trial("scene quads", scene.quads.len() as f64);
-        trial("scene shadows", scene.shadows.len() as f64);
-        trial("scene paths", scene.paths.len() as f64);
-        trial("scene path tiles", scene.paths.iter().map(PaintedPath::tile_count).sum::<usize>() as f64);
-        trial("scene underlines", scene.underlines.len() as f64);
-        trial("scene glyphs and icons", scene.monochrome_sprites.len() as f64);
-        trial("scene pictures", scene.polychrome_sprites.len() as f64);
-        trial("scene backdrops, a pass more each", scene.backdrops.len() as f64);
-        trial("scene batches", scene.batches().count() as f64);
-        trial("drawable px", f64::from(i32::from(viewport_size.width)) * f64::from(i32::from(viewport_size.height)));
-        let encoding = std::time::Instant::now();
         let command_buffer = match self.render_frame(scene, &drawable.texture(), viewport_size) {
             Ok(command_buffer) => command_buffer,
             Err(error) => {
@@ -549,27 +522,6 @@ impl MetalRenderer {
             }
         };
 
-        trial("metal encode ms", took(encoding));
-        {
-            let done = RcBlock::new(move |done: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-                // SAFETY: Metal gives the completed buffer, alive for this call.
-                let done = unsafe { done.as_ref() };
-                let gpu = (done.GPUEndTime() - done.GPUStartTime()) * 1000.;
-                ledger::note(ledger, |frame| (frame.completed, frame.gpu) = (ledger::now(), gpu));
-            });
-            let shown = RcBlock::new(move |shown: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
-                // SAFETY: As above, of the drawable.
-                let at = unsafe { shown.as_ref() }.presentedTime();
-                ledger::note(ledger, |frame| (frame.presented, frame.dropped) = (ledger::now(), at == 0.));
-            });
-            // SAFETY: Metal copies both live blocks, which hold a number alone.
-            unsafe {
-                command_buffer.addCompletedHandler(RcBlock::as_ptr(&done));
-                drawable.addPresentedHandler(RcBlock::as_ptr(&shown));
-            }
-        }
-        let committing = std::time::Instant::now();
-        trial("in a transaction", f64::from(u8::from(self.presents_with_transaction)));
         if self.presents_with_transaction {
             command_buffer.commit();
             command_buffer.waitUntilScheduled();
@@ -577,11 +529,6 @@ impl MetalRenderer {
         } else {
             command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
             command_buffer.commit();
-        }
-        trial("metal commit ms", took(committing));
-        ledger::note(ledger, |frame| frame.committed = ledger::now());
-        if took(encoding) > 100. {
-            eprintln!("STALL encode and commit {:.0} ms", took(encoding));
         }
     }
 
@@ -621,13 +568,10 @@ impl MetalRenderer {
         let atlas_frame = self.sprite_atlas.begin_frame();
         let frame_resources = Cell::new(Some((writer.finish(), surface_textures, atlas_frame)));
         let block = RcBlock::new(
-            move |done: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                 if let Some((instance_buffer, _surface_textures, atlas_frame)) =
                     frame_resources.take()
                 {
-                    // SAFETY: Metal gives the completed buffer, alive for this call.
-                    let done = unsafe { done.as_ref() };
-                    gpui::profiler::trial("gpu ms", (done.GPUEndTime() - done.GPUStartTime()) * 1000.);
                     drop(atlas_frame);
                     instance_buffer_pool.lock().release(instance_buffer);
                 }
@@ -2111,74 +2055,5 @@ mod tests {
         command_buffer.waitUntilCompleted();
         assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
         assert_eq!(read_texture_to_image(&target_texture).unwrap(), image);
-    }
-}
-
-/// What became of each frame, said around one that waited long: temporary.
-mod ledger {
-    use std::sync::{Mutex, OnceLock};
-    use std::time::Instant;
-
-    pub fn now() -> f64 {
-        static BEGAN: OnceLock<Instant> = OnceLock::new();
-        BEGAN.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
-    }
-
-    #[derive(Clone, Debug, Default)]
-    pub struct Frame {
-        number: usize,
-        asked: f64,
-        pub given: f64,
-        pub committed: f64,
-        pub completed: f64,
-        pub presented: f64,
-        pub gpu: f64,
-        pub none: bool,
-        pub dropped: bool,
-        pub transaction: bool,
-        pub framebuffer_only: bool,
-        pub backdrops: usize,
-        pub layer: usize,
-    }
-
-    impl Frame {
-        pub fn asked() -> Frame {
-            Frame { asked: now(), ..Frame::default() }
-        }
-    }
-
-    static FRAMES: Mutex<(usize, Vec<Frame>, usize)> = Mutex::new((0, Vec::new(), 0));
-
-    pub fn keep(mut frame: Frame) -> usize {
-        let Ok(mut kept) = FRAMES.lock() else { return 0 };
-        kept.0 += 1;
-        frame.number = kept.0;
-        let (waited, number) = (frame.given - frame.asked, frame.number);
-        kept.1.push(frame);
-        let over = kept.1.len().saturating_sub(24);
-        kept.1.drain(..over);
-        if waited > 100. {
-            kept.2 = number + 6;
-        }
-        if kept.2 == number {
-            kept.2 = 0;
-            for one in kept.1.iter().rev().take(16).rev() {
-                let since = |at: f64| if at == 0. { "never".to_owned() } else { format!("{:.1}", at - one.asked) };
-                eprintln!(
-                    "STALL frame {} asked at {:.1}: given {}{}, committed {}, completed {} (gpu {:.1}), presented {}{}, transaction {}, framebuffer only {}, backdrops {}, layer {:x}",
-                    one.number, one.asked, since(one.given), if one.none { " NONE" } else { "" }, since(one.committed), since(one.completed),
-                    one.gpu, since(one.presented), if one.dropped { " DROPPED" } else { "" }, one.transaction, one.framebuffer_only, one.backdrops, one.layer & 0xffffff
-                );
-            }
-        }
-        number
-    }
-
-    pub fn note(number: usize, say: impl FnOnce(&mut Frame)) {
-        if let Ok(mut kept) = FRAMES.lock()
-            && let Some(frame) = kept.1.iter_mut().find(|frame| frame.number == number)
-        {
-            say(frame);
-        }
     }
 }

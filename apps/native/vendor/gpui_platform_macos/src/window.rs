@@ -2730,9 +2730,6 @@ impl PlatformWindow for MacWindow {
     }
 
     fn a11y_reader(&self) -> Option<gpui::A11yReader> {
-        if std::env::var_os("ALTHAR_TRIAL_WHOLE").is_some() {
-            return None;
-        }
         let asked =
             (self.0.lock().accesskit_adapter.as_ref()).and_then(|adapter| adapter.last_asked());
         Some(gpui::A11yReader {
@@ -2788,11 +2785,6 @@ impl rwh::HasDisplayHandle for MacWindow {
 }
 
 fn get_scale_factor(native_window: *mut AnyObject) -> f32 {
-    static TRIAL: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
-    let trial = TRIAL.get_or_init(|| std::env::var("ALTHAR_TRIAL_SCALE").ok()?.parse().ok());
-    if let Some(scale) = trial {
-        return *scale;
-    }
     let factor = unsafe {
         let screen: *mut AnyObject = msg_send![native_window, screen];
         if screen.is_null() {
@@ -3922,17 +3914,10 @@ fn display_link_tick(window_state: &Rc<Mutex<MacWindowState>>) {
         FrameSource::View(frames) => frames.clone(),
         FrameSource::DisplayLink(_) => return,
     };
-    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    let idle = LAST.lock().map(|at| at.elapsed());
     if !frames.hands_over() {
-        let began = std::time::Instant::now();
         display_link_frame(window_state);
-        eprintln!("TICK direct after {idle:.1?}, took {:.1?}", began.elapsed());
-        *LAST.lock() = Some(std::time::Instant::now());
         return;
     }
-    eprintln!("TICK hands over after {idle:.1?}");
-    *LAST.lock() = Some(std::time::Instant::now());
     extern "C" fn queued(context: *mut c_void) {
         // SAFETY: the pointer is of the box leaked below, which the main queue gives back once.
         let state = unsafe { Box::from_raw(context as *mut Weak<Mutex<MacWindowState>>) };
@@ -3943,13 +3928,9 @@ fn display_link_tick(window_state: &Rc<Mutex<MacWindowState>>) {
             FrameSource::View(frames) => frames.take_handed(),
             FrameSource::DisplayLink(_) => false,
         };
-        let idle = LAST.lock().map(|at| at.elapsed());
         if handed {
-            let began = std::time::Instant::now();
             display_link_frame(&window_state);
-            eprintln!("QUEUE after {idle:.1?}, took {:.1?}", began.elapsed());
-            *LAST.lock() = Some(std::time::Instant::now());
-        } else { eprintln!("QUEUE nothing"); }
+        }
     }
     let state = Box::into_raw(Box::new(Rc::downgrade(window_state)));
     // SAFETY: a tick comes on the main thread, where the main queue runs too, so the state never leaves it.
@@ -3963,7 +3944,6 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     };
     let frames = frames.clone();
-    gpui::profiler::trial("display link tick", 1.);
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };

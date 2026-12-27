@@ -14,17 +14,6 @@ fn main() {
         WindowOptions, div, point, px, size,
     };
 
-    if std::env::var_os("TRIAL_CHILD").is_none() {
-        for unmended in [true, false, true, false] {
-            let mut own = std::process::Command::new(std::env::current_exe().unwrap());
-            own.env("TRIAL_CHILD", "1");
-            if unmended { own.env("ALTHAR_TRIAL_UNMENDED", "1"); }
-            eprintln!("RUN unmended {unmended}");
-            let _ = own.status();
-        }
-        return;
-    }
-
     static FRAMES: AtomicUsize = AtomicUsize::new(0);
 
     /// Every frame asks for the next, and takes longer than a display shows one.
@@ -65,20 +54,19 @@ fn main() {
         cx.spawn(async move |cx| {
             // The app's start is no part of it.
             cx.background_executor().timer(Duration::from_secs(1)).await;
-            let (began, frames) = (Instant::now(), FRAMES.load(Ordering::Relaxed));
-            let (mut worst, mut turns) = (Duration::ZERO, 0);
+            let (began, before) = (Instant::now(), FRAMES.load(Ordering::Relaxed));
+            let (mut most, mut turns) = (0, 0);
             while began.elapsed() < LASTS {
-                let due = Instant::now() + EVERY;
+                let frames = FRAMES.load(Ordering::Relaxed);
                 cx.background_executor().timer(EVERY).await;
-                worst = worst.max(due.elapsed());
+                most = most.max(FRAMES.load(Ordering::Relaxed) - frames);
                 turns += 1;
             }
-            let frames = FRAMES.load(Ordering::Relaxed) - frames;
-            println!("{turns} turns over {frames} frames, the latest {worst:?} late");
-            let fair = worst < Duration::from_millis(250);
-            // Without a window, or with frames that don't follow each other, nothing would be shown by it.
-            let drawn = frames > 80;
-            std::process::exit(if fair && drawn { 0 } else { 1 });
+            let frames = FRAMES.load(Ordering::Relaxed) - before;
+            println!("{turns} turns over {frames} frames, {most} at most before one");
+            // Counted in frames, which take as long as the machine will: two, and some for the timer to end in. Without a
+            // window, or with frames that don't follow each other, there would be hardly any.
+            std::process::exit(if most <= 5 && frames > 15 { 0 } else { 1 });
         })
         .detach();
     });
