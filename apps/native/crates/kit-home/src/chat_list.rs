@@ -14,7 +14,7 @@ use std::rc::Rc;
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
     control::focus_handle,
-    css::{Module, Near, State, el},
+    css::{self, Module, Near, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     motion::list_motion::{Lists, Options, list_motion},
@@ -364,7 +364,23 @@ fn rows(
         .iter()
         .map(|chat| {
             let current = open == Some(&chat.id);
-            let item = row(list, chat, current, ways, window, cx);
+            // Drawn again only when what it reads changed, as a project's row is.
+            let says = (
+                chat.clone(),
+                current,
+                [
+                    ways.on_open.is_some(),
+                    ways.on_pin.is_some(),
+                    ways.on_archive.is_some(),
+                ],
+            );
+            let item = {
+                let (list, chat, ways) = (list.clone(), chat.clone(), ways.clone());
+                let kept_as = ElementId::from((list.clone(), chat.id.clone()));
+                css::kept((kept_as, "kept"), says, move |window, cx| {
+                    row(&list, &chat, current, &ways, window, cx)
+                })
+            };
             // As it fades where it stood, drawn with nothing to press.
             let (list, still) = (list.clone(), chat.clone());
             let copy = move |window: &mut Window, cx: &mut App| {

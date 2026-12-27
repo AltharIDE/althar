@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use althar_kit::{
     control::focus_handle,
-    css::{El, Module, State, el},
+    css::{self, El, Module, State, el},
     forced::{self, Kind},
     foundations::{IconName, ProjectMark, mod_key, vocabulary::TaskStatus},
     primitives::{
@@ -202,15 +202,41 @@ fn off_of(tasks: &[ProjectListTask], why: Option<&QueuedWords>) -> String {
     .join(" · ")
 }
 
-/// A project's row: a `li`, its button (or words where it can't be opened) and, over its end, its menu.
-fn row(
+/// All a row reads: its project, what is off in it, and which things it does.
+#[derive(Clone, PartialEq)]
+struct Says {
+    project: ProjectListItem,
+    off: String,
+    does: [bool; 4],
+}
+
+/// [`row`], drawn again only when what it reads changed: the list is drawn with the whole home, as anything in it moves.
+fn kept_row(
     list: &ElementId,
-    p: &ProjectListItem,
+    project: ProjectListItem,
     ways: &RowWays,
     queued: Option<&QueuedWords>,
-    window: &mut Window,
-    cx: &mut App,
-) -> El {
+) -> impl IntoElement + use<> {
+    let says = Says {
+        off: off_of(&project.tasks, queued),
+        does: [
+            ways.on_open_project.is_some(),
+            ways.on_talk.is_some(),
+            ways.on_project_settings.is_some(),
+            ways.on_remove_project.is_some(),
+        ],
+        project,
+    };
+    let kept_as = ElementId::from((list.clone(), says.project.id.clone()));
+    let (list, ways, of) = (list.clone(), ways.clone(), says.clone());
+    css::kept((kept_as, "kept"), says, move |window, cx| {
+        row(&list, &of, &ways, window, cx)
+    })
+}
+
+/// A project's row: a `li`, its button (or words where it can't be opened) and, over its end, its menu.
+fn row(list: &ElementId, says: &Says, ways: &RowWays, window: &mut Window, cx: &mut App) -> El {
+    let p = &says.project;
     let text = &words().kit.home.project_list;
     let id: ElementId = (list.clone(), p.id.clone()).into();
     let within = focus_handle(&(id.clone(), "within").into(), window, cx);
@@ -222,9 +248,8 @@ fn row(
         || ways.on_project_settings.is_some()
         || ways.on_remove_project.is_some();
     let quiet = p.yours == 0 && p.tasks.is_empty();
-    let off = off_of(&p.tasks, queued);
-    let said = if !off.is_empty() {
-        Some(off)
+    let said = if !says.off.is_empty() {
+        Some(says.off.clone())
     } else if !p.tasks.is_empty() {
         Some(text.in_progress(p.tasks.len() as f64))
     } else {
@@ -449,20 +474,17 @@ impl RenderOnce for ProjectList {
             .collect();
         let quiet: Vec<&ProjectListItem> = projects.iter().filter(|p| quiet_of(p)).collect();
         let fold = projects.len() > QUIET_FOLD;
-        let rows = |name: &'static str,
-                    shown: Vec<&ProjectListItem>,
-                    window: &mut Window,
-                    cx: &mut App| {
-            el(&STYLES, "rows")
-                .tag("ul")
-                .on(div().id((self.id.clone(), name)).role(Role::List))
-                .observed()
-                .children(
-                    shown
-                        .into_iter()
-                        .map(|p| row(&self.id, p, &self.ways, self.queued.as_ref(), window, cx))
-                        .collect::<Vec<_>>(),
-                )
+        let rows = |name: &'static str, shown: Vec<&ProjectListItem>| {
+            let rows = shown
+                .into_iter()
+                .map(|p| kept_row(&self.id, p.clone(), &self.ways, self.queued.as_ref()));
+            rows.fold(
+                el(&STYLES, "rows")
+                    .tag("ul")
+                    .on(div().id((self.id.clone(), name)).role(Role::List))
+                    .observed(),
+                |list, row| list.element(row),
+            )
         };
         let head = el(&STYLES, "head")
             .tag("header")
@@ -494,9 +516,9 @@ impl RenderOnce for ProjectList {
         if !fold {
             first.extend(quiet.iter().copied());
         }
-        let mut scroll = el(&STYLES, "scroll").child(rows("rows", first, window, cx));
+        let mut scroll = el(&STYLES, "scroll").child(rows("rows", first));
         if fold && !quiet.is_empty() {
-            let inside = rows("quiet-rows", quiet.clone(), window, cx);
+            let inside = rows("quiet-rows", quiet.clone());
             let (name, line_id) = (
                 SharedString::from(text.quiet(quiet.len() as f64)),
                 (self.id.clone(), "quiet-line"),
