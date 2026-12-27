@@ -16,7 +16,7 @@
 //! above and the theme), so an element whose state hasn't changed costs its selectors and one lookup a frame.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -218,7 +218,7 @@ fn holds(
                         && name.is_none_or(|name| own.as_deref() == Some(name))
                     {
                         asks(&parent.classes, terms);
-                        return terms.iter().all(|own| term(own, &|| *size));
+                        return terms.iter().all(|own| term(own, &|| size.get()));
                     }
                     above = parent.parent;
                 }
@@ -324,7 +324,8 @@ fn container_size(tree: &Tree, node: u32, pseudo: bool, media: &Media) -> (f32, 
     };
     while let Some(at) = above {
         let at = tree.node(at);
-        if let Some((_, (width, height))) = at.container {
+        if let Some((_, size)) = &at.container {
+            let (width, height) = size.get();
             if across.is_none() || (at.container_block && down.is_none()) {
                 reads_size(&at.classes);
             }
@@ -1202,7 +1203,7 @@ mod tests {
         let row = |tree: &mut Tree, width: f32| {
             let mut results = node("div", &MODELS, &["results"]);
             results.attrs.push(("data-context".into(), "".into()));
-            results.container = Some((None, (width, 300.)));
+            results.container = Some((None, Rc::new(Cell::new((width, 300.)))));
             let results = tree.add(Some(root), results);
             let above = tree.node(root).vars.clone();
             let (css, vars) = resolve(tree, results, None, &above, &media, false);

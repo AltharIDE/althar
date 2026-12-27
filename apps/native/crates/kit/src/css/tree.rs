@@ -42,8 +42,9 @@ pub struct Node {
     pub settled: bool,
     /// Whether it holds text of its own, for `:empty`.
     pub has_text: bool,
-    /// Its size, where it is a container whose size is known (`container-type`), and its `container-name`.
-    pub container: Option<(Option<SharedString>, (f32, f32))>,
+    /// Its size, where it is a container whose size is known (`container-type`), and its `container-name`: the size as it is
+    /// last measured, for what is drawn in it without it being drawn again.
+    pub container: Option<(Option<SharedString>, Rc<Cell<(f32, f32)>>)>,
     /// Whether its height is a container's too (`container-type: size`): what `cqh` is a share of.
     pub container_block: bool,
     /// The states a selector asked of it: those that matter to how it, or something under it, looks.
@@ -135,7 +136,7 @@ impl Node {
             .hash(hasher);
         if let Some((name, size)) = &self.container {
             name.hash(hasher);
-            super::resolve::as_container(&self.classes, *size, hasher);
+            super::resolve::as_container(&self.classes, size.get(), hasher);
         }
     }
 

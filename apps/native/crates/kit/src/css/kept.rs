@@ -197,7 +197,7 @@ mod tests {
     use gpui_kit::{
         AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
         MouseButton, ParentElement as _, Render, Role, StatefulInteractiveElement as _,
-        Styled as _, TestAppContext, VisualTestContext, div, point, px,
+        Styled as _, TestAppContext, VisualTestContext, canvas, div, point, px,
     };
 
     use super::*;
@@ -401,6 +401,60 @@ mod tests {
         assert_eq!(drawn_by("20px", false), [false, false]);
         assert_eq!(drawn_by("20px", true), [false, true]);
         assert_eq!(drawn_by("40cqi", false), [true, true]);
+    }
+
+    /// A part in a container as wide as it is given, which asks how wide that is once it is told to.
+    struct AsksLater {
+        width: f32,
+        asks: Entity<bool>,
+        shows: Rc<Cell<bool>>,
+    }
+
+    impl Render for AsksLater {
+        fn render(&mut self, _: &mut Window, _: &mut Context<AsksLater>) -> impl IntoElement {
+            static CARD: Module = Module::new("board/BoardCard/BoardCard.module.css");
+            let (asks, shows) = (self.asks.clone(), self.shows.clone());
+            let part = kept("part", (), move |_, cx| {
+                let shows = shows.clone();
+                let part = match *asks.read(cx) {
+                    true => el(&CARD, "kind"),
+                    false => El::new(),
+                };
+                part.element(canvas(|_, _, _| (), move |_, _, _, _| shows.set(true)).size(px(10.)))
+            });
+            let container = El::new()
+                .id("container")
+                .style("container-type", "inline-size");
+            div().w(px(self.width)).child(container.element(part))
+        }
+    }
+
+    /// A panel opens beside a container in which nothing asks of its width, so nothing is drawn again; then what is in it does.
+    #[test]
+    fn what_first_asks_a_container_is_answered_by_how_wide_it_is_now() {
+        let mut app = app();
+        let asks = app.update(|cx| cx.new(|_| false));
+        let shows: Rc<Cell<bool>> = Rc::default();
+        let (given, seen) = (asks.clone(), shows.clone());
+        let (view, cx) = app.add_window_view(|_, _| AsksLater {
+            width: 400.,
+            asks: given,
+            shows: seen,
+        });
+        draw(cx);
+        view.update(cx, |view, cx| {
+            view.width = 170.;
+            cx.notify();
+        });
+        draw(cx);
+        shows.set(false);
+        asks.update(cx, |asks, cx| {
+            *asks = true;
+            cx.notify();
+        });
+        draw(cx);
+        assert!(!shows.get(), "a kind shows in a card as narrow as 170px");
+        nothing_is_stale(cx);
     }
 
     #[test]

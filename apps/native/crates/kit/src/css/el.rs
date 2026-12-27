@@ -1836,7 +1836,7 @@ enum Spot {
 /// viewport's.
 struct Measured {
     /// Told anew without a word to what read it, where it is the same to all it holds ([`resolve::as_container`]).
-    size: Cell<(f32, f32)>,
+    size: Rc<Cell<(f32, f32)>>,
     known: bool,
 }
 
@@ -2160,15 +2160,15 @@ impl Build {
                             ElementId::from((key, "css-container")),
                             cx,
                             |_, _| Measured {
-                                size: Cell::new(
+                                size: Rc::new(Cell::new(
                                     CONTAINERS
                                         .with_borrow(|all| all.get(classes).copied())
                                         .unwrap_or(viewport),
-                                ),
+                                )),
                                 known: false,
                             },
                         );
-                        let size = measured.read(cx).size.get();
+                        let size = measured.read(cx).size.clone();
                         self.parts[at].measured = Some(measured);
                         size
                     }
@@ -2178,7 +2178,7 @@ impl Build {
                             "container-type (a container with no id, nor under one: its queries measure the viewport)"
                                 .to_owned(),
                         );
-                        value::viewport_read(self.media.viewport)
+                        Rc::new(Cell::new(value::viewport_read(self.media.viewport)))
                     }
                 };
                 // `padding-inline: min(14px, 12%)`: a share of the room it is given, which it fills, no more than a length.
@@ -2192,7 +2192,7 @@ impl Build {
                     let css = Rc::make_mut(&mut css);
                     for (side, share) in [(1, right), (3, left)] {
                         css.padding[side] =
-                            Some(match share * size.0 / (1. - right - left) >= most {
+                            Some(match share * size.get().0 / (1. - right - left) >= most {
                                 true => Len::Px(most),
                                 false => Len::Percent(share),
                             });
@@ -3864,10 +3864,8 @@ impl Build {
                         }
                         let steps = was.known && is_a_step(had.0, size.0);
                         measured.update(cx, |was, _| {
-                            *was = Measured {
-                                size: Cell::new(size),
-                                known: true,
-                            }
+                            was.size.set(size);
+                            was.known = true;
                         });
                         CONTAINERS.with_borrow_mut(|all| all.insert(classes, size));
                         match (stands, steps) {
