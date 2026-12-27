@@ -16,7 +16,7 @@
 //! above and the theme), so an element whose state hasn't changed costs its selectors and one lookup a frame.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -1203,7 +1203,7 @@ mod tests {
         let row = |tree: &mut Tree, width: f32| {
             let mut results = node("div", &MODELS, &["results"]);
             results.attrs.push(("data-context".into(), "".into()));
-            results.container = Some((None, Rc::new(Cell::new((width, 300.)))));
+            results.container = Some((None, Rc::new(std::cell::Cell::new((width, 300.)))));
             let results = tree.add(Some(root), results);
             let above = tree.node(root).vars.clone();
             let (css, vars) = resolve(tree, results, None, &above, &media, false);
