@@ -56,6 +56,8 @@ fn drawn(path: &Path) -> Option<Vec<u8>> {
     use objc2_foundation::{NSDictionary, NSString};
 
     autoreleasepool(|_| {
+        // The app itself where this is a link to it, as Xcode's is where several are kept: a link's own has an arrow on it.
+        let path = path.canonicalize().ok()?;
         let path = NSString::from_str(path.to_str()?);
         let icon = NSWorkspace::sharedWorkspace().iconForFile(&path);
         let all = NSBitmapImageRep::imageRepsWithData(&*icon.TIFFRepresentation()?);
@@ -102,5 +104,16 @@ mod tests {
         let png = drawn(Path::new(FINDER)).expect("Finder's icon");
         let picture = image::load_from_memory(&png).expect("a PNG");
         assert!(picture.width() >= 128, "{}", picture.width());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_link_to_an_app_is_drawn_as_the_app_without_a_links_arrow() {
+        let link = std::env::temp_dir().join(format!("althar-link-{}.app", std::process::id()));
+        std::os::unix::fs::symlink(FINDER, &link).expect("a link");
+        let drawn_by_link = drawn(&link);
+        std::fs::remove_file(&link).expect("the link gone");
+        assert!(drawn_by_link.is_some());
+        assert!(drawn_by_link == drawn(Path::new(FINDER)));
     }
 }
