@@ -1,0 +1,385 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 06:15:35 +0000
+Subject: [PATCH 235/235] Parts out of sight keep their old size while what
+ they are in is sized
+
+A window sized over a board, or the edge beside it dragged, drew every row of every lane anew at each width, most of them out
+of sight. Those stay as they were drawn, moved, and are drawn at their new width a few at a time once it rests, or as they come
+into sight.
+---
+ gpui/src/kept.rs   | 255 ++++++++++++++++++++++++++++++++++++++++++++-
+ gpui/src/window.rs |  11 +-
+ 2 files changed, 259 insertions(+), 7 deletions(-)
+
+diff --git a/gpui/src/kept.rs b/gpui/src/kept.rs
+index cfa902e..c479c43 100644
+--- a/gpui/src/kept.rs
++++ b/gpui/src/kept.rs
+@@ -137,6 +137,9 @@ const REACH: Pixels = px(600.);
+ const MOVING: Duration = Duration::from_millis(200);
+ /// How long what travelled has to rest to be drawn where it is.
+ const RESTS: Duration = Duration::from_millis(80);
++/// How many parts out of sight are drawn in a frame, once what laid them out otherwise rests, and how long after another.
++const BEHIND: usize = 6;
++const NEXT: Duration = Duration::from_millis(16);
+ 
+ /// How a part goes from where the last frame drew it to where this one has it.
+ #[derive(Clone, Copy)]
+@@ -280,6 +283,8 @@ pub(crate) struct Facts {
+     stands: Cell<bool>,
+     /// Whether it is drawn anew for being elsewhere.
+     moved_from: Cell<bool>,
++    /// Whether it is out of sight, and as it was drawn where it was laid out otherwise ([`Window::hides_at`]).
++    hidden: Cell<bool>,
+     /// Draws it, where it can be drawn with nothing around it drawn.
+     draw: RefCell<Option<Draw>>,
+     last: RefCell<Last>,
+@@ -568,6 +573,15 @@ pub(crate) struct Keeping {
+     adrift: Vec<Weak<Facts>>,
+     travelled_at: Option<Instant>,
+     resting: Option<Task<()>>,
++    /// The parts out of sight laid out otherwise than they were drawn, when the last was, and what draws them a few at a
++    /// time once that rests.
++    behind: Vec<Weak<Facts>>,
++    hidden_at: Option<Instant>,
++    /// Whether all of them are being drawn as they are laid out, what is in them too.
++    catches_all: bool,
++    /// How large the window was in the last frame.
++    drawn_in: crate::Size<Pixels>,
++    catching_up: Option<Task<()>>,
+     /// Whether a button of the pointer is down: what it holds may follow what scrolls under it.
+     pub(crate) pressing: bool,
+ }
+@@ -584,8 +598,9 @@ struct Alone {
+ 
+ impl Keeping {
+     /// Ends the frame.
+-    pub(crate) fn finish(&mut self) {
++    pub(crate) fn finish(&mut self, drawn_in: crate::Size<Pixels>) {
+         self.frame += 1;
++        self.drawn_in = drawn_in;
+         self.notified.clear();
+         self.spent.clear();
+         self.alone.clear();
+@@ -695,6 +710,7 @@ impl Facts {
+             travels: Cell::default(),
+             stands: Cell::default(),
+             moved_from: Cell::default(),
++            hidden: Cell::default(),
+             draw: RefCell::default(),
+             last: RefCell::default(),
+         })
+@@ -709,6 +725,7 @@ impl Facts {
+     fn begin(&self, window: &Window) {
+         self.owes.set(false);
+         self.stands.set(false);
++        self.hidden.set(false);
+         let mut last = self.last.borrow_mut();
+         let (painted, restless) = (mem::take(&mut last.painted), last.restless);
+         let (id, around) = (last.id.take(), last.around.take());
+@@ -1273,6 +1290,123 @@ impl Window {
+         })
+     }
+ 
++    /// How the part `facts`, laid out otherwise than it was drawn, goes to `place` as it is, where neither shows any of it:
++    /// as a window or what divides it is sized, a list has each of its rows as wide as it, however few are in sight. It is
++    /// drawn as it is laid out as it comes into sight, or once that rests ([`Self::hides`]).
++    fn hides_at(&self, facts: &Rc<Facts>, place: &Place, cx: &App) -> Option<Travel> {
++        if self.cut.is_some() || self.keeping.catches_all || self.is_read_whole() {
++            return None;
++        }
++        let last = facts.last.borrow();
++        let was = last.place.as_ref()?;
++        // As large, it is moved alone, as what scrolls does, which [`Kept::travels`] is for: but beside what is sized.
++        let beside = || {
++            let now = cx.background_executor().now();
++            self.keeping.drawn_in != self.viewport_size
++                || (self.keeping.hidden_at)
++                    .is_some_and(|at| now.saturating_duration_since(at) < RESTS)
++        };
++        if place.bounds.size == was.bounds.size && (place.offset != was.offset || !beside()) {
++            return None;
++        }
++        let there = Place {
++            bounds: place.bounds,
++            offset: place.offset,
++            content_mask: place.content_mask,
++            rounded_mask: place.rounded_mask,
++            ..was.clone()
++        };
++        if there != *place {
++            return None;
++        }
++        let by = place.bounds.origin - was.bounds.origin;
++        // What is laid out under a mask of nothing may be painted whole, as what hears no pointer is.
++        let shows = |bounds: Bounds<Pixels>, mask: &ContentMask<Pixels>| {
++            let within = match mask.bounds.is_empty() {
++                true => Bounds::new(Point::default(), self.viewport_size),
++                false => mask.bounds,
++            };
++            within.intersects(&bounds.dilate(SHADOW))
++        };
++        if shows(was.bounds, &was.content_mask)
++            || shows(was.bounds + by, &place.content_mask)
++            || shows(place.bounds, &place.content_mask)
++        {
++            return None;
++        }
++        let record = self.rendered_frame.records.get(facts.record)?;
++        let paint = record.paint.as_ref()?;
++        if !record.prepaint.start.only_itself_to(&record.prepaint.end)
++            || !paint.start.only_drawn_to(&paint.end)
++            || !(self.rendered_frame.scene).can_move(paint.start.scene_to(&paint.end))
++        {
++            return None;
++        }
++        let scale = self.scale_factor() * place.paint_scale.scale;
++        Some(Travel {
++            by,
++            cut: place.content_mask,
++            drawn: by.map(|by| ScaledPixels((by.0 * scale).round())),
++            shows: Bounds::default(),
++        })
++    }
++
++    /// The part `facts` is out of sight, and not drawn as it is laid out: it is once what did that rests.
++    fn hides(&mut self, facts: &Rc<Facts>, cx: &mut App) {
++        // Drawn past what showed of it, it was as it was laid out then.
++        facts.last.borrow_mut().drawn_in = None;
++        self.keeping.hidden_at = Some(cx.background_executor().now());
++        if !facts.hidden.replace(true) {
++            self.keeping.behind.push(Rc::downgrade(facts));
++        }
++        if self.keeping.catching_up.is_some() {
++            return;
++        }
++        let window = self.handle;
++        self.keeping.catching_up = Some(cx.spawn(async move |cx| {
++            let mut wait = RESTS;
++            loop {
++                cx.background_executor().timer(wait).await;
++                let done = window.update(cx, |_, window, cx| {
++                    let now = cx.background_executor().now();
++                    let since = (window.keeping.hidden_at)
++                        .map_or(RESTS, |at| now.saturating_duration_since(at));
++                    if since < RESTS {
++                        wait = RESTS - since;
++                        return false;
++                    }
++                    wait = NEXT;
++                    if window.catches_up(BEHIND) {
++                        window.draw_what_changed();
++                    }
++                    let done = window.keeping.behind.is_empty();
++                    if done {
++                        window.keeping.catching_up = None;
++                    }
++                    done
++                });
++                if done.unwrap_or(true) {
++                    return;
++                }
++            }
++        }));
++    }
++
++    /// Has as many as `most` of the parts out of sight that aren't drawn as they are laid out drawn so in the next frame:
++    /// whether there is any.
++    fn catches_up(&mut self, most: usize) -> bool {
++        let mut drawn = 0;
++        while drawn < most
++            && let Some(part) = self.keeping.behind.pop()
++        {
++            if let Some(part) = part.upgrade().filter(|part| part.hidden.get()) {
++                part.spoil();
++                drawn += 1;
++            }
++        }
++        drawn > 0
++    }
++
+     /// Prepaints the part `facts` as the last frame has it, at `place`.
+     fn prepaint_moved(&mut self, facts: &Rc<Facts>, place: Place, travel: Travel, cx: &mut App) {
+         let (by, outer) = (travel.by, place.rounded_mask);
+@@ -1320,8 +1454,6 @@ impl Window {
+         last.place = Some(place);
+         last.travelled = Some(travel);
+         drop(last);
+-        self.keeping.adrift.push(Rc::downgrade(facts));
+-        self.has_moved(cx);
+     }
+ 
+     /// Something that travels has: it is drawn where it is once it rests.
+@@ -1369,6 +1501,18 @@ impl Window {
+     /// Draws what was put where it wasn't drawn ([`Kept::travels`]) there now, for what reads where things are. The window
+     /// does before anything but the wheel is heard.
+     pub fn settle(&mut self, cx: &mut App) {
++        let caught_up = self.catches_up(usize::MAX);
++        if self.lands() || caught_up {
++            self.draw_what_changed();
++            self.keeping.catches_all = true;
++            self.draw(cx).clear(cx);
++            self.keeping.catches_all = false;
++            self.needs_present.set(true);
++        }
++    }
++
++    /// [`Self::settle`], but for what is out of sight: for a move of the pointer, which only what shows is under.
++    pub(crate) fn settle_in_sight(&mut self, cx: &mut App) {
+         if self.lands() {
+             self.draw_what_changed();
+             self.draw(cx).clear(cx);
+@@ -1883,7 +2027,10 @@ impl Window {
+         {
+             let mut last = facts.last.borrow_mut();
+             let scale = self.scale_factor();
+-            if !(last.painted).stands_by(&painted, last.place.as_ref(), scale) {
++            if facts.hidden.get() {
++                // Out of sight, it is painted by nothing.
++                last.painted = painted;
++            } else if !(last.painted).stands_by(&painted, last.place.as_ref(), scale) {
+                 last.restless = 2;
+                 last.painted = painted;
+                 self.keeping.again.push(facts.view);
+@@ -2036,6 +2183,15 @@ impl<K: PartialEq + 'static> Element for Kept<K> {
+                     && let Some(travel) = window.travel_to(&facts, &place)
+                 {
+                     window.prepaint_moved(&facts, place, travel, cx);
++                    window.keeping.adrift.push(Rc::downgrade(&facts));
++                    window.has_moved(cx);
++                    return (None, held);
++                }
++                if window.shape_stands(&facts)
++                    && let Some(travel) = window.hides_at(&facts, &place, cx)
++                {
++                    window.prepaint_moved(&facts, place, travel, cx);
++                    window.hides(&facts, cx);
+                     return (None, held);
+                 }
+                 // Moved, or cut otherwise: drawn anew, on the layout it has.
+@@ -4259,4 +4415,95 @@ lines"
+         assert_eq!(resized(600., 900.), [1, 2]);
+         assert_eq!(resized(500., 700.), [1, 2]);
+     }
++
++    /// A list as wide as its window, of rows whose words wrap, scrolled by what holds it.
++    struct Wraps {
++        scrolled: Pixels,
++        drawn: Rc<RefCell<Vec<usize>>>,
++    }
++
++    impl Render for Wraps {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let rows = (0..30).map(|row| {
++                let drawn = self.drawn.clone();
++                kept(row, (), move |_, _| {
++                    drawn.borrow_mut().push(row);
++                    let words = kept("words", (), |_, _| {
++                        let words = "words that take more lines the less wide it is ".repeat(2);
++                        div().w_full().child(words)
++                    });
++                    (div().id("row").w_full().p_2().border_1())
++                        .hover(|style| style.bg(rgb(0x0000ff)))
++                        .child(words)
++                })
++            });
++            div().size_full().relative().overflow_hidden().child(
++                div()
++                    .absolute()
++                    .top(-self.scrolled)
++                    .left_0()
++                    .w_full()
++                    .children(rows),
++            )
++        }
++    }
++
++    #[gpui::test]
++    fn a_row_out_of_sight_is_drawn_as_wide_as_its_list_once_that_rests_or_it_shows(
++        cx: &mut TestAppContext,
++    ) {
++        let drawn = Rc::<RefCell<Vec<_>>>::default();
++        let into = drawn.clone();
++        let (rows, cx) = cx.add_window_view(|_, _| Wraps {
++            scrolled: px(0.),
++            drawn: into,
++        });
++        cx.simulate_resize(size(px(500.), px(300.)));
++        cx.run_until_parked();
++        cx.executor().advance_clock(Duration::from_secs(1));
++        cx.run_until_parked();
++        let taken = || {
++            let mut taken = mem::take(&mut *drawn.borrow_mut());
++            taken.sort_unstable();
++            taken.dedup();
++            taken
++        };
++        taken();
++        for width in [460., 420., 380.] {
++            cx.simulate_resize(size(px(width), px(300.)));
++            cx.run_until_parked();
++            let now = taken();
++            assert!(now.contains(&0) && now.len() < 10, "at {width}: {now:?}");
++        }
++        // Come into sight before it rests, a row is drawn as it is laid out.
++        rows.update(cx, |rows, cx| {
++            rows.scrolled = px(900.);
++            cx.notify();
++        });
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        let now = taken();
++        assert!(now.contains(&10) && !now.contains(&29), "{now:?}");
++        for width in [420., 460.] {
++            cx.simulate_resize(size(px(width), px(300.)));
++            cx.run_until_parked();
++        }
++        assert!(cx.update(|window, cx| window.stale_in_frame(cx)).is_some());
++        for _ in 0..30 {
++            cx.executor().advance_clock(RESTS);
++            cx.run_until_parked();
++        }
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++
++        // A press has them all drawn first; the pointer moved, none.
++        taken();
++        cx.simulate_resize(size(px(500.), px(300.)));
++        cx.run_until_parked();
++        let resized = taken();
++        let over = point(px(20.), px(20.));
++        cx.simulate_mouse_move(over, None, crate::Modifiers::default());
++        assert!(taken().len() < 5);
++        cx.simulate_mouse_down(over, crate::MouseButton::Left, crate::Modifiers::default());
++        assert!(taken().len() + resized.len() >= 30);
++        assert_eq!(cx.update(|window, cx| window.stale_in_frame(cx)), None);
++    }
+ }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 6442df1..a513ee2 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -5395,7 +5395,7 @@ impl Window {
+             }
+         }
+         self.dirty_views.clear();
+-        self.keeping.finish();
++        self.keeping.finish(self.viewport_size);
+         self.next_frame.window_active = self.active.get();
+ 
+         // Register requested input handler with the platform window.
+@@ -8947,8 +8947,13 @@ impl Window {
+     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+         #[cfg(feature = "profiler")]
+         self.window_profiler.begin_input(event.kind_name());
+-        if !matches!(event, PlatformInput::Scroll(_)) {
+-            self.settle(cx);
++        match event {
++            PlatformInput::Scroll(_) => {}
++            PlatformInput::MouseMove(_)
++            | PlatformInput::MouseUp(_)
++            | PlatformInput::MouseExited(_)
++            | PlatformInput::ModifiersChanged(_) => self.settle_in_sight(cx),
++            _ => self.settle(cx),
+         }
+         self.press_came(&event, cx);
+         if self.middle_scroll_hears(&event, cx) {

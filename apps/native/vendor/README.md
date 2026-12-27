@@ -1000,6 +1000,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     frame is shown again on each tick, to keep a display's rate from falling. Where showing it waits for the display to be
     done with an earlier one, its rate is kept already, and the wait held up the frame wanted next: with patch 232 a board
     under the wheel drew two frames in three on a Mac. Such a tick is let go by, and the one after it shows again.
+234. **An element's path is the one it was the last time it was drawn** (`gpui`). Each element with an id copied the ids of
+    all it is in as it was laid out, placed and painted, a tenth of a frame on a board. A `GlobalElementId` is its own id and
+    the path it is beneath, found again by its hash; its ids as a list are made where something asks for them.
+235. **Parts out of sight keep their old size while what they are in is sized** (`gpui`). A window sized over a board, or the
+    edge beside it dragged, drew every row of every lane anew at each width, most out of sight (177 to 192 ms between frames
+    on a full board with no graphics card). A part kept from frame to frame (patch 181) that is laid out otherwise than it was
+    drawn, and shows neither where it was nor where it goes, stays as it was drawn, moved; it is drawn at its new size as it
+    comes into sight, before a press is heard, or six a frame once sizing rests. A page read whole is drawn whole as before.
 
 ### What the patches don't do yet
 

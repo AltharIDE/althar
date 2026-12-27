@@ -197,13 +197,13 @@ mod tests {
     use gpui_kit::{
         AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
         MouseButton, ParentElement as _, Render, Role, StatefulInteractiveElement as _,
-        Styled as _, TestAppContext, VisualTestContext, div, point, px,
+        Styled as _, TestAppContext, VisualTestContext, canvas, div, point, px,
     };
 
     use super::*;
     use crate::harness::app;
     use crate::{
-        css::El,
+        css::{El, Module, el},
         foundations::IconName,
         primitives::{
             IconButton, Tooltip,
@@ -345,15 +345,22 @@ mod tests {
     struct Within {
         width: f32,
         part: &'static str,
+        /// Whether a style of the part's asks if its container is 180px wide at most.
+        asks: bool,
         drawn: Rc<Cell<usize>>,
     }
 
     impl Render for Within {
         fn render(&mut self, _: &mut Window, _: &mut Context<Within>) -> impl IntoElement {
-            let (drawn, width) = (self.drawn.clone(), self.part);
+            static CARD: Module = Module::new("board/BoardCard/BoardCard.module.css");
+            let (drawn, width, asks) = (self.drawn.clone(), self.part, self.asks);
             let part = kept("part", (), move |_, _| {
                 drawn.set(drawn.get() + 1);
-                El::new().style("height", "10px").style("width", width)
+                let part = match asks {
+                    true => el(&CARD, "kind"),
+                    false => El::new(),
+                };
+                part.style("height", "10px").style("width", width)
             });
             let container = El::new()
                 .id("container")
@@ -363,20 +370,23 @@ mod tests {
     }
 
     /// Text made larger, or a panel dragged, has each container another width, and what is in it draws again only where that
-    /// is something to it.
+    /// is something to it: past a width its own styles ask of it, and not one another screen's do.
     #[test]
     fn a_part_is_drawn_by_what_its_containers_queries_answer_or_by_a_size_it_reads() {
-        let drawn_by = |part: &'static str| {
+        let drawn_by = |part: &'static str, asks: bool| {
             let mut app = app();
             let drawn: Rc<Cell<usize>> = Rc::default();
             let count = drawn.clone();
             let (view, cx) = app.add_window_view(|_, _| Within {
-                width: 500.,
+                width: 200.,
                 part,
+                asks,
                 drawn: count,
             });
             draw(cx);
-            [510., 530.].map(|width| {
+            view.update(cx, |_, cx| cx.notify());
+            draw(cx);
+            [190., 170.].map(|width| {
                 drawn.set(0);
                 view.update(cx, |view, cx| {
                     view.width = width;
@@ -388,9 +398,63 @@ mod tests {
                 anew
             })
         };
-        // The kit asks whether one is wider than 520px, and nothing between 500 and 510.
-        assert_eq!(drawn_by("20px"), [false, true]);
-        assert_eq!(drawn_by("40cqi"), [true, true]);
+        assert_eq!(drawn_by("20px", false), [false, false]);
+        assert_eq!(drawn_by("20px", true), [false, true]);
+        assert_eq!(drawn_by("40cqi", false), [true, true]);
+    }
+
+    /// A part in a container as wide as it is given, which asks how wide that is once it is told to.
+    struct AsksLater {
+        width: f32,
+        asks: Entity<bool>,
+        shows: Rc<Cell<bool>>,
+    }
+
+    impl Render for AsksLater {
+        fn render(&mut self, _: &mut Window, _: &mut Context<AsksLater>) -> impl IntoElement {
+            static CARD: Module = Module::new("board/BoardCard/BoardCard.module.css");
+            let (asks, shows) = (self.asks.clone(), self.shows.clone());
+            let part = kept("part", (), move |_, cx| {
+                let shows = shows.clone();
+                let part = match *asks.read(cx) {
+                    true => el(&CARD, "kind"),
+                    false => El::new(),
+                };
+                part.element(canvas(|_, _, _| (), move |_, _, _, _| shows.set(true)).size(px(10.)))
+            });
+            let container = El::new()
+                .id("container")
+                .style("container-type", "inline-size");
+            div().w(px(self.width)).child(container.element(part))
+        }
+    }
+
+    /// A panel opens beside a container in which nothing asks of its width, so nothing is drawn again; then what is in it does.
+    #[test]
+    fn what_first_asks_a_container_is_answered_by_how_wide_it_is_now() {
+        let mut app = app();
+        let asks = app.update(|cx| cx.new(|_| false));
+        let shows: Rc<Cell<bool>> = Rc::default();
+        let (given, seen) = (asks.clone(), shows.clone());
+        let (view, cx) = app.add_window_view(|_, _| AsksLater {
+            width: 400.,
+            asks: given,
+            shows: seen,
+        });
+        draw(cx);
+        view.update(cx, |view, cx| {
+            view.width = 170.;
+            cx.notify();
+        });
+        draw(cx);
+        shows.set(false);
+        asks.update(cx, |asks, cx| {
+            *asks = true;
+            cx.notify();
+        });
+        draw(cx);
+        assert!(!shows.get(), "a kind shows in a card as narrow as 170px");
+        nothing_is_stale(cx);
     }
 
     #[test]

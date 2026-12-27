@@ -17,7 +17,7 @@ pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, Setti
 pub use sections::{
     BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,
     DictationSettingsProps, DictationSettingsText, EditorOption, LinksOpen, Microphone, ModelState,
-    OpenFilesIn,
+    OpenFilesIn, editor_letter,
 };
 pub use settings::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
