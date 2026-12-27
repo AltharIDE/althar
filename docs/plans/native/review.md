@@ -25,7 +25,7 @@ Most were found by reading. The run's secret given to a page was also seen on th
 | Opening Althar while it quit was heard by the one quitting, and opened nothing; after five seconds of it, a second Althar opened with no lock on the profile. | Althar closed and didn't come back, or two wrote over each other. | The launch waits for the first to go, and takes its place. |
 | A restart into an update that can't go in opens nothing | No, by reading electron-updater: it installs before it quits, and stays open where that fails | |
 | One environment variable or argument that isn't Unicode ended Althar as it started. | No window, at each launch. | Left out, or read without that letter. |
-| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | `4f72f39a1` |
+| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | `6e69c40bc` |
 
 ## Freezes, or grows without end
 
@@ -63,7 +63,7 @@ Most were found by reading. The run's secret given to a page was also seen on th
 
 ## Tried on
 
-At `82be570b5` and the fixes after it: post-merge whole; the engine's live tests on Linux and Windows; the shell's tests, the app's move from Electron and its window's tests on all three systems; every spec on Linux and Windows, one of them (`diffColours`) after a field's limit lost elsewhere was put back. On a Mac, every spec but `diffColours`, which that run had from before its fix.
+At `59c939183` and the fixes after it: post-merge whole; the engine's live tests on Linux and Windows; the shell's tests, the app's move from Electron and its window's tests on all three systems; every spec on Linux and Windows, one of them (`diffColours`) after a field's limit lost elsewhere was put back. On a Mac, every spec but `diffColours`, which that run had from before its fix.
 
 The package is made and opens on all three.
 
@@ -84,14 +84,14 @@ Read in its code, but where it says otherwise. The commits are on this branch an
 
 | Fault | In Electron | For main |
 | --- | --- | --- |
-| Preferences that can't be read written over, and put in place before they are on the disk | Yes | `c82d7b9cb` |
-| `known_hosts` written anew; a key that can't be kept leaves "Running" for ever | Yes | `9516ce823` |
-| A worker's preview whose page crashed says nothing | Yes: a blank window | `00fe474b0` |
-| Quitting on a full disk waits ten seconds | Yes, once it has the reserve | `bf62996d3`, after `20a47e0a0` and `bf14d1e89`; the count pinned in `errorSentences.test.ts` is 98 there |
-| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | `4f72f39a1` |
-| Althar opened while it quits: heard by the one quitting, and nothing opens | Yes; never a second one, as Chromium keeps the lock. A runtime that ignored being told to stop also outlived it, holding the profile | `e7230cf62`, after `3db23ed94` |
-| A screenshot's or a canvas's page that crashes is waited for until its time runs out | Yes | `a4a131c22` |
-| A terminal's repeats and marks without end hold the window | Yes, and worse: 15 bytes held it for as long as it was watched, 40 seconds | `f3163e08f` |
+| Preferences that can't be read written over, and put in place before they are on the disk | Yes | `87ec17fff` |
+| `known_hosts` written anew; a key that can't be kept leaves "Running" for ever | Yes | `9cec31772` |
+| A worker's preview whose page crashed says nothing | Yes: a blank window | `10811f2c8` |
+| Quitting on a full disk waits ten seconds | Yes, once it has the reserve | `de235a291`, after `cb2526dc5` and `1002dc987`; the count pinned in `errorSentences.test.ts` is 98 there |
+| Trying again on a profile in use starts nothing once the runtime that said so has gone | Yes | `6e69c40bc` |
+| Althar opened while it quits: heard by the one quitting, and nothing opens | Yes; never a second one, as Chromium keeps the lock. A runtime that ignored being told to stop also outlived it, holding the profile | `06a712f4a`, after `ca39b77b5` |
+| A screenshot's or a canvas's page that crashes is waited for until its time runs out | Yes | `bb9ddeca8` |
+| A terminal's repeats and marks without end hold the window | Yes, and worse: 15 bytes held it for as long as it was watched, 40 seconds | `65433fd78` |
 | Two profiles share the updater's folder | Yes | None: electron-updater's own |
 | A restart into an update that can't go in opens nothing | No, by reading electron-updater: it installs before it quits, and stays open where that fails | |
 | The runtime left holding the profile after a crash | No: tried on Linux with a lead at work, it ends 51 ms after the app is killed. Not tried elsewhere | |

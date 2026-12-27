@@ -1,7 +1,7 @@
 # Stories that differ from the web
 
-All 3,117 stories both sides draw, in light and dark at 1x, on 26 December: native at 3e16ba052, the web taken whole on the same head. 2x was last
-counted whole at 34647db2d.
+All 3,117 stories both sides draw, in light and dark at 1x, on 26 December: native at 9d4aa1397, the web taken whole on the same head. 2x was last
+counted whole at 8eab2ec56.
 
 | | pass | accepted | fail |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ About 10 parts in 255 apart, in a few pixels; in the switch, four pixels of its 
 
 ## At 1.1x, 1.25x and 1.5x
 
-All 3,040 stories in light, native at 0fa707710 and the web's pictures taken anew: 42 failed at 1.25x and 56 at 1.5x, 31 of them at both; two at 1.5x are mended since. Many are at 1x
+All 3,040 stories in light, native at edc64b17b and the web's pictures taken anew: 42 failed at 1.25x and 56 at 1.5x, 31 of them at both; two at 1.5x are mended since. Many are at 1x
 too. At 1.1x, 139 failed at a head of the night before; it wasn't counted again. What differs there and not at 1x or 2x:
 
 - In the gallery alone: a mermaid sequence is 14 px taller (`thread-markdown--diagram-dark`, `--sequence-diagram`, `thread-docpanel--with-diagrams`, at

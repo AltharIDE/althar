@@ -179,12 +179,12 @@ whoever shares them. **The owner decides** what is bad enough to stop, before pu
 - Those who can't leave Electron would have heard of no patch (step 2).
 - **The trial never started the runtime,** the one failure nobody could be reached after. It does now.
 - **Half of main's checks had never run on the branch,** nor Electron's end-to-end run. On 24 December `post-merge` passed whole there for the
-  first time, at bf14d1e89 (run 51660703343).
+  first time, at 1002dc987 (run 51660703343).
 - **What the person sent and its answer could come in out of view,** in the Electron app, with no scrolling of theirs. Two faults: the
   browser's own move up was taken for the reader's (`endsSeen`, packages/ui/src/lib/dom/ends.ts), and earlier turns put back a place the
   thread had left (`EarlierTurns.tsx`, as main has it). `threadPlace` and `sentPictures` failed on them now and then.
 - **Killed outright, either app left what watches the desktop's settings running,** Electron's its crash handler too. The Electron app's
-  mend, e735bb26d with its test's in 38f0adacc, can go to main by itself.
+  mend, 167219178 with its test's in 7247529ae, can go to main by itself.
 
 **Not explained.** `scrollKeys` failed both its tries in one run, just after the first mend of the thread's end, and in none of the runs before or
 since. A hole found in that mend since, at the very top of a thread, may have been why: it never failed where it could be looked at.
@@ -195,10 +195,10 @@ On 25 December:
 
 | Before | What | Who |
 | --- | --- | --- |
-| 1 | The two pull requests, made again from main as it is, and a whole `post-merge` on what they hold. It passed on the port's branch today, at f98e87270 (run 51737292616) | the lead, then the owner |
+| 1 | The two pull requests, made again from main as it is, and a whole `post-merge` on what they hold. It passed on the port's branch today, at 7cd7458e1 (run 51737292616) | the lead, then the owner |
 | 2 | `release/0.13`, which isn't cut; 0.14.0's notes and release | the owner |
 | 2 | Whether the Electron app goes on shipping the GLSL grammar, whose project states no licence; the native one leaves it out, so a shader in a C++ string has no colours | the owner |
-| 3 | A whole `native.yml` on the commit to be tagged. Today's at 742d18834 (run 51734481246) was cancelled before its end, with one job failed, "Native app on macOS": the test's own fault, mended since (it took a program caught as it started for one that held the runtime's pipe). `native-package`, `native-web` and `native-budget` have each passed since midnight, the last on that commit, its thread of 282 among it | the native sessions |
+| 3 | A whole `native.yml` on the commit to be tagged. Today's at 761cc673d (run 51734481246) was cancelled before its end, with one job failed, "Native app on macOS": the test's own fault, mended since (it took a program caught as it started for one that held the runtime's pipe). `native-package`, `native-web` and `native-budget` have each passed since midnight, the last on that commit, its thread of 282 among it | the native sessions |
 | 3 | The numbers, the copy of the web engine, how long 0.14.x lives, what stops it | the owner |
 | 3 | Whether a page of the web beside a conversation goes on reading from this computer and its network unasked, as Electron lets it (tried in Electron 44). It is looser than Chromium's own, which asks first: any site opened there can reach what is served on this computer, as far as each server lets it. Refusing would cost pages of the web that work with something here, a local API or a tool of the person's own, which work in Electron today; asking, a prompt the app doesn't have | the owner |
 | 3 | A Mac's real update, and the ten minutes by hand of [What each person gets](#4-what-each-person-gets) and [what only a person can try](../native.md#what-only-a-person-can-try), on the draft | the owner, or a tester |
