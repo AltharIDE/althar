@@ -7,9 +7,9 @@ use althar_contract::{
     AgentsAtOnceMachine, AppSettingsRunOutside, AppSettingsSendMidTurn, PlansAndReviewsRoundsOut,
 };
 use althar_kit::css::{El, Module, el};
-use althar_kit::foundations::picture::addressed;
+use althar_kit::foundations::picture::of_address;
 use althar_kit::foundations::{Icon, IconName, picture::Picture};
-use althar_kit::primitives::{Problem, Segmented, SegmentedOption};
+use althar_kit::primitives::{AppPicture, Problem, Segmented, SegmentedOption};
 use althar_kit::seal::SealFacts;
 use althar_kit_chrome::update_ready::UpdateReady;
 use althar_kit_setup::new_project_defaults::{NewProjectDefaults, account_strategies};
@@ -312,9 +312,11 @@ pub fn editor_and_browser(
                 found
                     .into_iter()
                     .map(|one| EditorOption {
-                        picture: picture_of(&one.id)
-                            .and_then(|address| addressed(&address))
-                            .map(IntoElement::into_any_element),
+                        picture: picture_of(&one.id).map(|address| {
+                            // `.editors img`.
+                            AppPicture::new(44., move |window, cx| of_address(&address, window, cx))
+                                .into_any_element()
+                        }),
                         value: one.id.into(),
                         label: one.name.into(),
                     })

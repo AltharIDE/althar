@@ -2,7 +2,7 @@
  * What the native app's window draws while nothing is asked of it, held to a budget (budget/README.md): its views drawn
  * anew, the frames it shows and the processor's time over a few idle seconds, on each main screen, with work running in
  * view, and with the window put away. A screen where nothing moves draws nothing. What moves for as long as work runs is
- * moved by the scene alone, its views drawn once (crates/kit/src/foundations/looped.rs), 30 frames a second at most. A
+ * moved by the scene alone, its views drawn once (crates/kit/src/foundations/looped.rs), 60 frames a second at most. A
  * window no one can see shows none.
  *
  *   bun conformance/budget/frames.ts [--window 1100x800] [--for 10] [--node <path>] [--out <dir>] [-- <command…>]
@@ -38,14 +38,13 @@ const STILL: Allowed = { drawn: 1, shown: 1, cpu: 30 }
  * Work runs: its views aren't drawn for it. A frame costs a little of the processor where a graphics card draws it; Linux's
  * and Windows' runners have none, and there it draws every pixel itself, 9 frames a second.
  */
-const RUNNING: Allowed = { drawn: 1, shown: 32, moves: 5, cpu: process.platform === 'darwin' ? 250 : 1000 }
+const RUNNING: Allowed = { drawn: 1, shown: 62, moves: 5, cpu: process.platform === 'darwin' ? 250 : 1000 }
 /**
  * Home's light drifts while its window is the active one, and rests otherwise, as the runners' mostly is: the scene moves it,
- * and its views stay as drawn. The light asks for 30 frames a second, and an idea that turns there, a second and a half of
- * every 24, moves at the display's own rate: 34.5 a second over the ten where one does, at 60 a second. The owner wants both
- * as they look.
+ * and its views stay as drawn. The light asks for 60 frames a second, as an idea does that turns there, a second and a half of
+ * every 24. The owner wants both as they look.
  */
-const DRIFTING: Allowed = { drawn: 1, shown: 36, cpu: process.platform === 'darwin' ? 100 : 500 }
+const DRIFTING: Allowed = { drawn: 1, shown: 62, cpu: process.platform === 'darwin' ? 100 : 500 }
 /** The same where a run's window has to be made the active one, on Linux, whose runner draws every pixel itself. */
 const IN_FRONT: Allowed = { ...DRIFTING, cpu: 1000 }
 /** A field's caret blinks, from three seconds after a word is typed until it comes to rest: twice a second, and nothing else. */

@@ -45,7 +45,7 @@ use althar_kit::{
 };
 use althar_words::{args::KitComposerComposerKeys, types::ComposerText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, ExternalPaths, Focusable as _, InteractiveElement as _,
+    AnyElement, App, ElementId, ExternalPaths, Focusable as _, Hsla, InteractiveElement as _,
     IntoElement, KeyDownEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Window,
     base::input::{
@@ -272,6 +272,15 @@ impl Composer {
     }
 }
 
+/// The field's own letters where others are drawn over them. The field takes none at all for a colour it wasn't given, and
+/// draws its own.
+const CLEAR: Hsla = Hsla {
+    h: 0.,
+    s: 0.,
+    l: 0.,
+    a: 0.0001,
+};
+
 /// The composer's words, with its keys as the system draws them.
 pub fn text() -> ComposerText {
     words().kit.composer.composer(&KitComposerComposerKeys {
@@ -321,13 +330,13 @@ impl RenderOnce for Composer {
         state.update(cx, |input, _| {
             input.set_editor_style(InputEditorStyle {
                 foreground: if interim.is_some() {
-                    gpui_kit::transparent_black()
+                    CLEAR
                 } else {
                     colour(theme.t_1)
                 },
                 // `.recording textarea::placeholder`: Listening… in the second ink; clear under the words arriving.
                 muted_foreground: if interim.is_some() {
-                    gpui_kit::transparent_black()
+                    CLEAR
                 } else {
                     colour(if recording_now { theme.t_2 } else { theme.t_3 })
                 },
@@ -417,7 +426,7 @@ impl RenderOnce for Composer {
         if interim.is_none() && (machine.picked_command().is_some() || !machine.picked.is_empty()) {
             state.update(cx, |input, _| {
                 input.set_editor_style(InputEditorStyle {
-                    foreground: gpui_kit::transparent_black(),
+                    foreground: CLEAR,
                     // `.recording textarea::placeholder`: Listening… in the second ink.
                     muted_foreground: colour(if recording_now { theme.t_2 } else { theme.t_3 }),
                     caret: colour(theme.t_1),

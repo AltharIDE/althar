@@ -5,18 +5,19 @@
 //!
 //! - `felt keys ["cmd-k", …]`: keys, one straight after another, or `felt send …`, left to do what they do; `felt type <every> <letters>`: a letter each so many ms;
 //! - `felt click <x> <y>`, `felt wheel <times> <every> <x> <y> <px>`, `felt drag <x> <y> <to x> <to y> <ms>`, whose Escape
-//!   puts back what it moved, `felt size <w> <h> <to w> <to h> <ms>`;
+//!   puts back what it moved, `felt pinch <times> <every> <x> <y> <share>`, `felt size <w> <h> <to w> <to h> <ms>`;
 //! - `felt wait <ms>`: until nothing is drawn, from then; `felt watch <ms>`: that long.
 //!
 //! The others answer once no frame came for a while after the last of it. Frames are in ms from when it began, the pointer
-//! already there and what it hovers drawn, and each letter from its key to its frame.
+//! already there and what it hovers drawn, and each letter from its key to its frame; `cpu` is how long the window's own
+//! thread worked meanwhile, in ms.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyWindowHandle, AsyncApp, Keystroke, PlatformInput, ScrollDelta, ScrollEvent, Window, point,
-    px, size,
+    AnyWindowHandle, AsyncApp, Keystroke, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent,
+    Window, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -36,6 +37,25 @@ const SIZES: Duration = Duration::from_millis(16);
 /// When each frame was handed to the system since a movement began; none is kept while nothing asks.
 static FRAMES: Mutex<Option<Vec<Instant>>> = Mutex::new(None);
 
+/// How long the window's thread had worked as a movement began.
+static WORKED: Mutex<Duration> = Mutex::new(Duration::ZERO);
+
+/// How long this thread has worked, which is the window's; `None` where the system doesn't say.
+fn worked() -> Option<Duration> {
+    #[cfg(unix)]
+    {
+        let mut spent = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: it writes the time it is asked for where it is told to, and nothing else.
+        let said = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut spent) };
+        (said == 0).then(|| Duration::new(spent.tv_sec as u64, spent.tv_nsec as u32))
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// A frame was handed to the system.
 pub fn drawn() {
     if let Ok(mut frames) = FRAMES.lock()
@@ -48,6 +68,9 @@ pub fn drawn() {
 fn begin() -> Instant {
     if let Ok(mut frames) = FRAMES.lock() {
         *frames = Some(Vec::new());
+    }
+    if let (Ok(mut since), Some(now)) = (WORKED.lock(), worked()) {
+        *since = now;
     }
     Instant::now()
 }
@@ -207,6 +230,20 @@ pub(super) async fn answer(
                 }))?;
             }
         }
+        ("pinch", &[times, every, x, y, by]) => {
+            hand.points("move", (x, y), false)?;
+            hand.waits(Duration::from_millis(300)).await;
+            began = begin();
+            for n in 0..times as u32 {
+                hand.until(began + Duration::from_secs_f32(every / 1000.) * n)
+                    .await;
+                hand.sends(PlatformInput::Pinch(PinchEvent {
+                    position: point(px(x), px(y)),
+                    delta: by,
+                    ..PinchEvent::default()
+                }))?;
+            }
+        }
         ("drag", &[x, y, to_x, to_y, ms]) => {
             hand.points("move", (x, y), false)?;
             hand.points("down", (x, y), true)?;
@@ -240,6 +277,8 @@ pub(super) async fn answer(
         hand.rests(began, Instant::now()).await;
     }
     let frames = FRAMES.lock().ok().and_then(|mut frames| frames.take());
+    let since = WORKED.lock().map_or(Duration::ZERO, |since| *since);
+    let cpu = worked().map(|now| now.saturating_sub(since).as_secs_f64() * 1000.);
     let letters = shown(&sent, frames.as_deref().unwrap_or_default());
     // Put back, so nothing comes of the drag.
     if let ("drag", &[.., x, y, _]) = (does, numbers.as_slice()) {
@@ -248,7 +287,7 @@ pub(super) async fn answer(
     }
     let ms = |at: Instant| at.saturating_duration_since(began).as_secs_f64() * 1000.;
     let frames: Vec<f64> = frames.unwrap_or_default().into_iter().map(ms).collect();
-    Ok(json!({ "frames": frames, "letters": letters, "late": late }))
+    Ok(json!({ "frames": frames, "letters": letters, "late": late, "cpu": cpu }))
 }
 
 #[cfg(test)]

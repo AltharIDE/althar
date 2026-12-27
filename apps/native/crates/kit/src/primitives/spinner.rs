@@ -149,8 +149,8 @@ fn wheel(
     );
 }
 
-/// How many places it is drawn at on its way round, which the scene shows in turn: 30 a second.
-const TURNS: usize = 24;
+/// How many places it is drawn at on its way round, which the scene shows in turn: 60 a second.
+const TURNS: usize = 48;
 
 /// The wheel `turn` of the way round, `side` px across, as a picture.
 fn drawn(side: f32, ring: f32, track: Hsla, head: Hsla, turn: f32) -> Picture {
