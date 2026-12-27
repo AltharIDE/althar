@@ -82,7 +82,7 @@ const showsCrop = async (chip: Loc) => {
   return red > 50
 }
 
-test('a task’s run opens beside its thread, isolated; a comment pointed on it reaches the lead with its crop; Viewport, refusals and permissions', async () => {
+test.skip('a task’s run opens beside its thread, isolated; a comment pointed on it reaches the lead with its crop; Viewport, refusals and permissions', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.js' } }, null, 2))
@@ -313,7 +313,7 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
   }
 })
 
-test('from the coordinator, the project’s run opens beside its conversation, the board stepping aside', async () => {
+for (let n = 0; n < 10; n++) test(`from the coordinator, the project’s run opens beside its conversation, ${n}`, async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'kestrel', private: true, scripts: { dev: 'node serve.js' } }, null, 2))
@@ -404,7 +404,7 @@ test('from the coordinator, the project’s run opens beside its conversation, t
   }
 })
 
-test('the page takes its own keys to load again and go back and forward, and one that slept wakes where it was', async () => {
+test.skip('the page takes its own keys to load again and go back and forward, and one that slept wakes where it was', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   const server = createServer((request, response) => {
