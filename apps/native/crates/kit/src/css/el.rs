@@ -3476,12 +3476,29 @@ impl Build {
             // What loops is moved by the scene, its light drawn by its component.
             let layers = layers_of(&css, &look, font, scale)
                 .filter(|_| !css.extra.loops() && !css.extra.filled);
+            // The shadows inside it go over its gradients, as the web paints them: here the gradients are a child, over
+            // all that its own box paints.
+            let mut look = look;
+            let within = (layers.is_some().then_some(&mut look.shadows))
+                .and_then(Option::as_mut)
+                .map(|shadows| shadows.0.extract_if(.., |shadow| shadow.inset).collect())
+                .filter(|within: &Vec<_>| !within.is_empty())
+                .map(|within| {
+                    let rounded = Css {
+                        radius: css.radius,
+                        ..Css::default()
+                    };
+                    let mut over = rounded.apply_box(div().absolute().inset_0(), font);
+                    over.style().box_shadow = Some(value::back_to_front(&within));
+                    over
+                });
             let dress = Dress {
                 css: &css,
                 look: &look,
                 font,
                 refine: None,
                 held: (layers.into_iter().map(IntoElement::into_any_element))
+                    .chain(within.into_iter().map(IntoElement::into_any_element))
                     .chain(text.into_iter().map(IntoElement::into_any_element))
                     .collect(),
             };
