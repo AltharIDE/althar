@@ -2730,9 +2730,6 @@ impl PlatformWindow for MacWindow {
     }
 
     fn a11y_reader(&self) -> Option<gpui::A11yReader> {
-        if std::env::var_os("ALTHAR_TRIAL_WHOLE").is_some() {
-            return None;
-        }
         let asked =
             (self.0.lock().accesskit_adapter.as_ref()).and_then(|adapter| adapter.last_asked());
         Some(gpui::A11yReader {
@@ -2788,11 +2785,6 @@ impl rwh::HasDisplayHandle for MacWindow {
 }
 
 fn get_scale_factor(native_window: *mut AnyObject) -> f32 {
-    static TRIAL: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
-    let trial = TRIAL.get_or_init(|| std::env::var("ALTHAR_TRIAL_SCALE").ok()?.parse().ok());
-    if let Some(scale) = trial {
-        return *scale;
-    }
     let factor = unsafe {
         let screen: *mut AnyObject = msg_send![native_window, screen];
         if screen.is_null() {
@@ -3922,7 +3914,6 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     };
     let frames = frames.clone();
-    gpui::profiler::trial("display link tick", 1.);
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
