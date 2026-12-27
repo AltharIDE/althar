@@ -120,7 +120,7 @@ impl FirstCard {
     /// The walk ended: back to the rows, each host asked again.
     fn end(&self) {
         // Taken out before it closes, as closing it says it changed.
-        let Some(walk) = self.walking.update(Option::take) else {
+        let Some(walk) = self.walking.take() else {
             return;
         };
         walk.close();

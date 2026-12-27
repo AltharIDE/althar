@@ -622,7 +622,7 @@ impl AutomationsScreen {
 impl Render for AutomationsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<AutomationsScreen>) -> impl IntoElement {
         // Made: its page, where the one that made it is still open.
-        if let Some((opened, id)) = self.made.update(Option::take)
+        if let Some((opened, id)) = self.made.take()
             && opened == self.opened
         {
             self.open(&id, cx);

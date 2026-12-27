@@ -331,7 +331,7 @@ impl ProjectSettingsScreen {
         self.ruling.set(RulesLook::default());
         self.running.set(RunningLook::default());
         self.runs.show(None);
-        if let Some(panel) = self.cloning.update(Option::take) {
+        if let Some(panel) = self.cloning.take() {
             panel.put_away();
         }
         cx.notify();
@@ -483,7 +483,7 @@ impl ProjectSettingsScreen {
             &self.cloning,
             move |_, _| {
                 // Open, it is put away; put away, or never opened, it opens.
-                let open = cloning.update(Option::take).filter(|panel| !panel.done());
+                let open = cloning.take().filter(|panel| !panel.done());
                 match open {
                     Some(panel) => panel.put_away(),
                     None => cloning.set(Some(CloneInto::new(

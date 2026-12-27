@@ -942,7 +942,7 @@ impl NewProjectModel {
 /// Leaves a walk in for what was there before it, stopping what it left under way.
 fn leave(connecting: &State<Option<Rc<Connect>>>, refocus: &Cell<bool>) {
     // Taken out before it closes, as closing it says it changed.
-    let left = connecting.update(Option::take);
+    let left = connecting.take();
     if let Some(left) = left {
         refocus.set(true);
         left.close();
