@@ -259,7 +259,7 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   },
   screenshot: async (options) => {
     await before(page, 'shot')
-    await page.screenshot({ ...options, scale: 'device' })
+    await page.screenshot({ ...options, scale: 'css' })
   },
   kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
   keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
