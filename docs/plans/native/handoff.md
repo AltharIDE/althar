@@ -20,14 +20,14 @@ we are of it, how to work on it, and what is left, in the order it matters. Wher
 ### What passed
 
 The last whole round ran on `a00e092ae`. Since then the branch has taken the mends of two tests, a new functions' order, documents, a page of
-the site from main, and one change to the app: two mends of its updater (two profiles open at once, and an AppImage that never ends).
+the site from main, and one change to the app: two mends of its updater (two profiles open at once, and an AppImage that never ends), which the packages were run again with.
 
 | Suite | Result | Run |
 | --- | --- | --- |
 | End-to-end, macOS | 377 passed, 2 of them on a second try, 34 skipped | [native](https://github.com/AltharIDE/althar/actions/runs/52094354483) |
 | End-to-end, Windows | 371 passed, 42 skipped | the same |
 | End-to-end, Linux | 421 passed, 37 skipped | the same |
-| Packages: installed, opened, updated, moved to from Electron, taken away | passed on all three | [native-package](https://github.com/AltharIDE/althar/actions/runs/52094359217) |
+| Packages: installed, opened, updated, moved to from Electron, taken away | passed on all three | [native-package](https://github.com/AltharIDE/althar/actions/runs/52145366214), on `65615618c` |
 | Web pages and canvases | passed on all three | [native-web](https://github.com/AltharIDE/althar/actions/runs/52094361512) |
 | Memory beside Electron's | passed on all three | [native-budget](https://github.com/AltharIDE/althar/actions/runs/52094356898) |
 
