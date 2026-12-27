@@ -36,6 +36,14 @@ pub struct EditorOption {
     pub picture: Option<AnyElement>,
 }
 
+/// An editor by its first letter: where it has no icon, or until that is read.
+pub fn editor_letter(label: &str) -> AnyElement {
+    el(&STYLES, "letter")
+        .tag("span")
+        .text(label.chars().take(1).collect::<String>())
+        .into_any_element()
+}
+
 /// Which editor a file opens in, by the editors' own icons; where none was found, said so, with a way to look again.
 #[derive(IntoElement)]
 pub struct OpenFilesIn {
@@ -129,11 +137,7 @@ impl RenderOnce for OpenFilesIn {
                 let option = ChoiceOption::new(editor.value, editor.label.clone());
                 match editor.picture {
                     Some(picture) => option.picture(picture),
-                    None => option.picture(
-                        el(&STYLES, "letter")
-                            .tag("span")
-                            .text(editor.label.chars().take(1).collect::<String>()),
-                    ),
+                    None => option.picture(editor_letter(&editor.label)),
                 }
             })
             .collect();

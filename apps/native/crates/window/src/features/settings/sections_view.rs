@@ -24,7 +24,7 @@ use althar_kit_setup::{
     LinksOpen, NotificationPermission, NotificationSettings, NotificationSound, NotificationWords,
     NotifyChoices, NotifyPermission, OpenFilesIn, PlansAndReviews, PlansAndReviewsValue,
     ReviewSeal, ReviewSealSample, RoundsOut, SettingGroup, SettingList, SettingRow, SettingSwitch,
-    Storage, StorageFigure, StoragePlaceRow,
+    Storage, StorageFigure, StoragePlaceRow, editor_letter,
 };
 use althar_words::args::Machine;
 use althar_words::words;
@@ -315,6 +315,7 @@ pub fn editor_and_browser(
                         picture: picture_of(&one.id).map(|address| {
                             // `.editors img`.
                             AppPicture::new(44., move |window, cx| of_address(&address, window, cx))
+                                .before(editor_letter(&one.name))
                                 .into_any_element()
                         }),
                         value: one.id.into(),

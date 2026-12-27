@@ -1028,48 +1028,44 @@ pub(crate) struct TooltipRequest {
     tooltip: AnyTooltip,
 }
 
-/// The ids of the elements being drawn, root first, with the hash of every
-/// prefix alongside: a [`GlobalElementId`] for the current element is then
-/// the ids cloned out and the hash on top of the stack, without walking the
-/// path — the ids of every ancestor, string names byte by byte — for each
-/// element on every frame.
+/// The paths of the elements being drawn, root first: that of the current one, a [`GlobalElementId`], is on top. Each is the
+/// one it was the last time it was drawn ([`GlobalElementId::beneath`]), so neither is the path copied for each element of
+/// each frame, nor are two of them compared id by id.
 #[derive(Clone, Default)]
 pub(crate) struct ElementIdStack {
-    ids: SmallVec<[ElementId; 32]>,
-    hashes: SmallVec<[PathHash; 32]>,
+    paths: SmallVec<[GlobalElementId; 32]>,
 }
 
 impl ElementIdStack {
-    pub(crate) fn push(&mut self, id: ElementId) {
-        self.hashes.push(self.hash().extend(&id));
-        self.ids.push(id);
+    /// As it is while what is at `path` is drawn.
+    pub(crate) fn at(path: &GlobalElementId) -> Self {
+        Self { paths: path.down() }
     }
 
-    pub(crate) fn pop(&mut self) -> Option<ElementId> {
-        self.hashes.pop();
-        self.ids.pop()
+    pub(crate) fn push(&mut self, id: ElementId) {
+        let path = GlobalElementId::beneath(self.paths.last(), id);
+        self.paths.push(path);
+    }
+
+    pub(crate) fn pop(&mut self) {
+        self.paths.pop();
     }
 
     pub(crate) fn clear(&mut self) {
-        self.ids.clear();
-        self.hashes.clear();
+        self.paths.clear();
     }
 
     /// The hash of the whole path on the stack.
     fn hash(&self) -> PathHash {
-        self.hashes.last().copied().unwrap_or(PathHash::EMPTY)
+        self.paths.last().map_or(PathHash::EMPTY, |path| path.hash)
     }
 
     pub(crate) fn global_id(&self) -> GlobalElementId {
-        GlobalElementId::with_hash(&self.ids, self.hash())
+        self.paths.last().cloned().unwrap_or_default()
     }
-}
 
-impl std::ops::Deref for ElementIdStack {
-    type Target = [ElementId];
-
-    fn deref(&self) -> &Self::Target {
-        &self.ids
+    fn is_empty(&self) -> bool {
+        self.paths.is_empty()
     }
 }
 
@@ -5412,7 +5408,7 @@ impl Window {
             }
         }
         self.dirty_views.clear();
-        self.keeping.finish();
+        self.keeping.finish(self.viewport_size);
         self.next_frame.window_active = self.active.get();
 
         // Register requested input handler with the platform window.
@@ -5906,7 +5902,7 @@ impl Window {
     }
 
     fn prepaint_deferred_draws(&mut self, cx: &mut App) {
-        assert_eq!(self.element_id_stack.len(), 0);
+        assert!(self.element_id_stack.is_empty());
 
         // Process deferred draws in multiple rounds to support nesting.
         // Each round processes all current deferred draws, which may push new ones.
@@ -5989,7 +5985,7 @@ impl Window {
     /// Paints what is drawn over the window, and what is left of what was ([`crate::leaving`]), each at its priority. At
     /// which level what is over all of that stacks.
     fn paint_deferred_draws(&mut self, cx: &mut App) -> i32 {
-        assert_eq!(self.element_id_stack.len(), 0);
+        assert!(self.element_id_stack.is_empty());
         self.begin_leaving();
 
         // Paint all deferred draws in priority order.
@@ -8966,8 +8962,13 @@ impl Window {
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
-        if !matches!(event, PlatformInput::Scroll(_)) {
-            self.settle(cx);
+        match event {
+            PlatformInput::Scroll(_) => {}
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseUp(_)
+            | PlatformInput::MouseExited(_)
+            | PlatformInput::ModifiersChanged(_) => self.settle_in_sight(cx),
+            _ => self.settle(cx),
         }
         self.press_came(&event, cx);
         if self.middle_scroll_hears(&event, cx) {

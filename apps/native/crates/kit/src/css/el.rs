@@ -1836,7 +1836,7 @@ enum Spot {
 /// viewport's.
 struct Measured {
     /// Told anew without a word to what read it, where it is the same to all it holds ([`resolve::as_container`]).
-    size: Cell<(f32, f32)>,
+    size: Rc<Cell<(f32, f32)>>,
     known: bool,
 }
 
@@ -2160,15 +2160,15 @@ impl Build {
                             ElementId::from((key, "css-container")),
                             cx,
                             |_, _| Measured {
-                                size: Cell::new(
+                                size: Rc::new(Cell::new(
                                     CONTAINERS
                                         .with_borrow(|all| all.get(classes).copied())
                                         .unwrap_or(viewport),
-                                ),
+                                )),
                                 known: false,
                             },
                         );
-                        let size = measured.read(cx).size.get();
+                        let size = measured.read(cx).size.clone();
                         self.parts[at].measured = Some(measured);
                         size
                     }
@@ -2178,7 +2178,7 @@ impl Build {
                             "container-type (a container with no id, nor under one: its queries measure the viewport)"
                                 .to_owned(),
                         );
-                        value::viewport_read(self.media.viewport)
+                        Rc::new(Cell::new(value::viewport_read(self.media.viewport)))
                     }
                 };
                 // `padding-inline: min(14px, 12%)`: a share of the room it is given, which it fills, no more than a length.
@@ -2192,7 +2192,7 @@ impl Build {
                     let css = Rc::make_mut(&mut css);
                     for (side, share) in [(1, right), (3, left)] {
                         css.padding[side] =
-                            Some(match share * size.0 / (1. - right - left) >= most {
+                            Some(match share * size.get().0 / (1. - right - left) >= most {
                                 true => Len::Px(most),
                                 false => Len::Percent(share),
                             });
@@ -3841,7 +3841,6 @@ impl Build {
             // holds is as it was to them.
             let block = css.extra.container_block == Some(true);
             let classes = self.tree.node(part.node).classes.clone();
-            let name = css.extra.container_name.clone();
             held.push(
                 canvas(
                     move |bounds, window, cx| {
@@ -3855,7 +3854,7 @@ impl Build {
                         let to_them = |(across, down): (f32, f32)| {
                             let size = (across, if block { down } else { had.1 });
                             let mut hasher = DefaultHasher::new();
-                            resolve::as_container(&classes, (name.as_deref(), size), &mut hasher);
+                            resolve::as_container(&classes, size, &mut hasher);
                             hasher.finish()
                         };
                         let stands = had == size || to_them(had) == to_them(size);
@@ -3865,10 +3864,8 @@ impl Build {
                         }
                         let steps = was.known && is_a_step(had.0, size.0);
                         measured.update(cx, |was, _| {
-                            *was = Measured {
-                                size: Cell::new(size),
-                                known: true,
-                            }
+                            was.size.set(size);
+                            was.known = true;
                         });
                         CONTAINERS.with_borrow_mut(|all| all.insert(classes, size));
                         match (stands, steps) {
@@ -7190,7 +7187,7 @@ mod tests {
     }
 
     /// A container is laid out twice before it first shows, by its own width the second time; another of its classes is taken
-    /// to be as wide, so where it is it is laid out once. And one that only grows down the page isn't laid out again, as no
+    /// to be as wide, so where it is, or where what it holds is the same, it is laid out once. And one that only grows down the page isn't laid out again, as no
     /// query of it goes by its height.
     #[test]
     fn a_new_container_starts_as_wide_as_the_last_of_its_classes() {
@@ -7201,6 +7198,7 @@ mod tests {
             let (at, drawn) = (at.clone(), drawn.clone());
             move |_, _| {
                 drawn.set(drawn.get() + 1);
+                static CARD: Module = Module::new("board/BoardCard/BoardCard.module.css");
                 let (which, width, height) = at.get();
                 El::new()
                     .style("width", format!("{width}px"))
@@ -7208,6 +7206,8 @@ mod tests {
                         el(&TABS, "body")
                             .id(("container", which))
                             .style("container-type", "inline-size")
+                            // It isn't shown in one 180px wide or less.
+                            .child(el(&CARD, "kind"))
                             .child(El::new().style("height", format!("{height}px"))),
                     )
                     .into_any_element()
@@ -7222,8 +7222,9 @@ mod tests {
         draws(0, 540., 100.);
         assert_eq!(draws(0, 540., 100.), 1);
         assert_eq!(draws(1, 540., 100.), 1, "as wide as the one before");
-        assert_eq!(draws(2, 300., 100.), 2, "of another width");
-        assert_eq!(draws(2, 300., 400.), 1, "taller alone");
+        assert_eq!(draws(2, 300., 100.), 1, "the same to what it holds");
+        assert_eq!(draws(3, 170., 100.), 2, "of another width");
+        assert_eq!(draws(3, 170., 400.), 1, "taller alone");
     }
 
     /// What is pressed is let go of though a control in it keeps the click to itself: RepositoryPick's row, with a
