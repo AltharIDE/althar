@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use althar_client::{Calls, Failed, Workspace, command_id};
 use althar_contract::{
@@ -23,6 +24,7 @@ use althar_contract::{
 use futures_lite::future::{BoxedLocal, FutureExt};
 
 use crate::model::Scope;
+use crate::shared::tasks::waiting::Placed;
 
 /// How long a merge that went through shows as merging while its pull request still reads open: the runtime asks its
 /// host for that long.
@@ -590,14 +592,15 @@ pub fn merge_standing_of(
 /// Tasks as the board and the home place them: one ready whose merge is under way, or whose pull request is in its merge
 /// queue, is at work, out of Needs you, until it is settled or the queue takes it out. One of `queuing`, going into its
 /// queue, is in it from just after the press.
-pub fn as_merging(
-    tasks: &[BoardTask],
+pub fn as_merging<T: Placed>(
+    tasks: &[T],
     merging: &HashSet<String>,
     queuing: &HashSet<String>,
-) -> Vec<BoardTask> {
+) -> Vec<Arc<BoardTask>> {
     tasks
         .iter()
-        .map(|task| {
+        .map(|placed| {
+            let task = placed.card();
             if task.phase == TaskPhase::Ready
                 && (queued_to_merge(task) || merging.contains(&task.task_id))
             {
@@ -619,9 +622,9 @@ pub fn as_merging(
                 at_work.reconnects = None;
                 at_work.continues = Some(false);
                 at_work.in_line = Some(false);
-                at_work
+                Arc::new(at_work)
             } else {
-                task.clone()
+                placed.shared()
             }
         })
         .collect()

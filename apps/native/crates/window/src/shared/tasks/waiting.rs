@@ -4,6 +4,7 @@
 //! lanes, Home, the edge and the tabs all count by.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use althar_contract::ChangeSummary;
 use althar_contract::ChangeSummaryState;
@@ -310,6 +311,11 @@ pub fn issues_word_of(issues: Option<&BoardTaskIssues>) -> &'static str {
 /// What of a task's card placing it reads (`Placed`): a board's task, or Home's, which is one with its project.
 pub trait Placed {
     fn card(&self) -> &BoardTask;
+
+    /// The card, to hold: the same one where it is held already.
+    fn shared(&self) -> Arc<BoardTask> {
+        Arc::new(self.card().clone())
+    }
 }
 
 impl Placed for BoardTask {
@@ -493,8 +499,12 @@ impl Placed for &BoardTask {
     }
 }
 
-impl Placed for std::sync::Arc<BoardTask> {
+impl Placed for Arc<BoardTask> {
     fn card(&self) -> &BoardTask {
         self
+    }
+
+    fn shared(&self) -> Arc<BoardTask> {
+        self.clone()
     }
 }
