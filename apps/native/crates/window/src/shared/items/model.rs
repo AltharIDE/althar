@@ -464,13 +464,18 @@ fn waits_unclaimed(item: &ThreadItem) -> bool {
         })
 }
 
-/// Whether a locally sent first message can be starting this thread's absent session.
+/// Whether what was sent with nothing ahead of it can be what the agent reads though the store still has it waiting: it is
+/// starting this thread's absent session, or it is the turn that runs. A thread's head may say its turn runs a moment before
+/// the store hears what the turn took, and the message stood in the queue between the two.
 pub fn reading_locally_of(
     session: Option<Session<'_>>,
     accepting: Option<Accepting>,
     kept: bool,
 ) -> bool {
-    session.is_none() && accepting == Some(Accepting::Now) && !kept
+    !kept
+        && session.map_or(accepting == Some(Accepting::Now), |session| {
+            session.turn_running
+        })
 }
 
 /// Whether a place in the coordinator's thread is in the view the window shows, by its mark: a whole view takes every
