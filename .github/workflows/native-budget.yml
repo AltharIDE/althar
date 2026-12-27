@@ -44,7 +44,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-budget-hunt-${{ github.run_id }}-${{ github.ref }}${{ inputs.feel && '-feel' || '' }}${{ inputs.heads && github.run_id || '' }}
+  group: native-budget-${{ github.ref }}${{ inputs.feel && '-feel' || '' }}${{ inputs.heads && github.run_id || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -54,10 +54,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: ${{ fromJSON(inputs.heads && inputs.systems || '["macos-15", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     # Each of `heads` is a build more, 25 minutes on a Mac.
-    timeout-minutes: 150
+    timeout-minutes: ${{ inputs.heads && 170 || 75 }}
     defaults:
       run:
         working-directory: apps/native
@@ -90,8 +90,9 @@ jobs:
         run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       # Each built where this one was, so only what differs is built again; the harness stays this commit's.
       - name: As it was
+        if: inputs.heads
         env:
-          HEADS: '["0967f95ab51c0bf973df7558002b7a501fc0c4e4"]'
+          HEADS: ${{ inputs.heads }}
         run: |
           kept() { mkdir -p "$RUNNER_TEMP/heads" && cp -R target/dist "$RUNNER_TEMP/heads/$1"; }
           kept now
@@ -121,22 +122,13 @@ jobs:
       # One app's end leaves the other's to be read all the same.
       - name: Both apps
         if: ${{ !inputs.heads }}
-        timeout-minutes: 70
+        timeout-minutes: 30
         run: |
           set -o pipefail
           program=target/dist/althar-native; [ "$RUNNER_OS" = Windows ] && program=$program.exe
-          export ALTHAR_TRIAL_SCALE=2
-          for turn in 1 2; do
-            for at in electron "$RUNNER_TEMP"/heads/*; do
-              app=native; build=$at/althar-native; [ "$at" = electron ] && app=electron && build=$program
-              name=$(basename "$at" | cut -c1-9)
-              echo "== $name, turn $turn"
-              for only in board home; do
-                eval "$ROOT bun run budget:feel --inside --only $only --app $app --window 1000x640 --program '$build' --node '$(node -p process.execPath)'" 2>&1 || failed=1
-                cp conformance/out/budget/feel-native.log "conformance/out/budget/feel-$name-$turn-$only.log" || true
-              done
-              cp conformance/out/budget/feel-$app-home.png "conformance/out/budget/feel-home-$name-$turn.png" || true
-            done
+          for app in electron native; do
+            eval "$ROOT bun run budget:feel --inside --app $app --window 1000x640 --program $program --shots --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/feel.txt" || failed=1
+            { echo '```'; cat "$RUNNER_TEMP/feel.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           done
           exit "${failed:-0}"
       - if: ${{ !cancelled() }}

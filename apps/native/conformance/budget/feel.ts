@@ -51,7 +51,7 @@ const [width = 0, height = 0] = values.window.split('x').map(Number)
 /** The size the window is brought to and back: no less than its least. */
 const [lessWide, lessHigh] = [Math.max(880, width - 440), Math.max(600, height - 200)]
 const rounds = Number(values.rounds)
-const only: ReadonlyArray<string> = values.only.split(',')
+const only = values.only.split(',')
 const program = resolve(
   values.program ??
     join(
@@ -344,24 +344,6 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
     return evenness(seen, 1000)
   }
 
-  if (only.includes('home')) {
-    // From its log's start: its launch's frames too.
-    const drawn = () => [...readFileSync(log, 'utf8').matchAll(/frame phases: asked (\S+), laid out (\S+), painted (\S+);/g)].map(([, ...of]) => of.join(' + '))
-    if (app === 'native') {
-      const all = drawn()
-      say(`  frames until it was ready: ${all.length}: ${all.join(', ')}`)
-      begins()
-    }
-    const before = spent(hand)
-    const seen = await act('watch 15000')
-    const cpu = round(spent(hand) - before)
-    const ready = app === 'native' ? drawn() : []
-    row('Home, 15 s from its launch', { ...evenness([seen]), 'CPU, ms': cpu })
-    if (app === 'native') say(`  every frame since its launch: ${ready.length}: ${ready.join(', ')}`)
-    await hand.driver.shot(join(out, `feel-${app}-home.png`))
-    return
-  }
-
   // A project's board beside its conversation: its lanes wheeled, the edge between the two taken aside and back, and sized.
   if (only.includes('board')) {
     await open({ project })
@@ -463,7 +445,7 @@ const on = async (app: string) => {
   try {
     await driver.launch()
     // What the runtime reads as it starts, and the window hears of, is over: each finds 2,000 rows to index.
-    if (!only.includes('home')) await Bun.sleep(12_000)
+    await Bun.sleep(12_000)
     await driver.roles()
     if (electron === undefined) await driven.ask('motion full')
     // Something reads the window, as a Mac's dictation or a launcher does, from here on.
