@@ -25,6 +25,9 @@ use super::{
 /// The sheet number a global class is kept under (`.ch-root`, what a module reads with `:global()`).
 pub const GLOBAL: u16 = u16::MAX;
 
+/// How large a container was the last time it was measured.
+pub type LastSize = Cell<(f32, f32)>;
+
 /// An element of a [`Tree`].
 #[derive(Default)]
 pub struct Node {
@@ -44,7 +47,7 @@ pub struct Node {
     pub has_text: bool,
     /// Its size, where it is a container whose size is known (`container-type`), and its `container-name`: the size as it is
     /// last measured, for what is drawn in it without it being drawn again.
-    pub container: Option<(Option<SharedString>, Rc<Cell<(f32, f32)>>)>,
+    pub container: Option<(Option<SharedString>, Rc<LastSize>)>,
     /// Whether its height is a container's too (`container-type: size`): what `cqh` is a share of.
     pub container_block: bool,
     /// The states a selector asked of it: those that matter to how it, or something under it, looks.
