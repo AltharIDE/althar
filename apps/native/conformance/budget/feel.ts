@@ -27,7 +27,7 @@ import { held, tree } from './memory'
 import { built, type Watcher, watched, windowOf } from './outside'
 import { scenarioNamed, TALKED_TASKS } from './scenarios'
 
-const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'resizing', 'streaming'] as const
+const ROWS = ['typing', 'flick', 'opening', 'finder', 'dragging', 'resizing', 'streaming', 'glide'] as const
 
 const native = resolve(import.meta.dir, '../..')
 const { values } = parseArgs({
@@ -89,7 +89,7 @@ process.on('exit', () => screen?.stop())
 // The native app says how long its own thread was at each frame.
 process.env.GPUI_MEASUREMENTS = '1'
 
-const { seeded } = await import('./seed')
+const { seeded, GRAPHED } = await import('./seed')
 const { NATIVE_RUNTIME, nativeDriver } = await import('./native')
 const { electronDriver, go } = await import('./electron')
 
@@ -378,6 +378,232 @@ const taken = async (app: string, hand: Hand, facts: Awaited<ReturnType<typeof s
       ...evenness([seen]),
     })
   }
+  if (only.includes('glide')) {
+    /** The longest a movement went with nothing new shown: the round that is told of is the worst of them. */
+    const gapOf = ({ frames }: Seen) => Math.max(0, ...frames.map((at, i) => at - (frames[i - 1] ?? at)))
+    let stalls = 0
+    const stalled = () => {
+      const all =
+        app === 'native'
+          ? readFileSync(log, 'utf8')
+              .split('\n')
+              .filter((line) => line.startsWith('STALL'))
+          : []
+      for (const line of all.slice(stalls)) say(`    ${line}`)
+      stalls = all.length
+    }
+    const [x, y] = [Math.round(width * 0.6), Math.round(height * 0.5)]
+    const pid = hand.driver.root()
+    // What a launcher or dictation does: asks what has the focus, about once a second.
+    const lists = `tell application "System Events" to get count of (UI elements of UI elements of window 1 of (first process whose unix id is ${pid}))`
+    const asker =
+      process.env.ALTHAR_TRIAL_ASKED === undefined
+        ? undefined
+        : Bun.spawn(
+            [
+              'bash',
+              '-c',
+              'while kill -0 "$1" 2>/dev/null; do osascript -e "$2" >> "$3" 2>&1; sleep 0.8; done',
+              'asker',
+              String(process.pid),
+              lists,
+              join(out, 'feel-asked.txt'),
+            ],
+            { stdout: 'inherit', stderr: 'inherit' },
+          )
+    if (asker !== undefined) {
+      Bun.spawnSync(['osascript', '-e', 'tell application "System Events" to launch'])
+      await Bun.sleep(4000)
+      const said = Bun.spawnSync(['osascript', '-e', lists])
+      say(
+        `  asked: ${said.stdout.toString().trim()} ${said.stderr.toString().trim()}; the asker is ${asker.exitCode === null ? 'at it' : 'gone'}`,
+      )
+      await Bun.sleep(3000)
+    }
+    const measured = async (what: string, movement: string, lasts: number) => {
+      const seen: Seen[] = []
+      let [cpu, over] = [0, 0]
+      for (let n = 0; n < rounds; n++) {
+        const [before, from] = [spent(hand), performance.now()]
+        seen.push(await act(movement))
+        cpu += spent(hand) - before
+        over += performance.now() - from
+      }
+      const frames = seen.reduce((sum, one) => sum + one.frames.length, 0)
+      stalled()
+      row(what, {
+        ...evenness(seen, lasts),
+        'frames of the display missed, of 60 a second': Math.max(0, Math.round((rounds * lasts) / FRAME) - frames),
+        'CPU, ms': round(cpu / rounds),
+        'CPU a frame, ms': round(cpu / Math.max(1, frames)),
+        'measured over, ms': round(over / rounds),
+      })
+      if (app === 'native')
+        for (const [name, all] of Object.entries(seen.toSorted((one, other) => gapOf(other) - gapOf(one))[0]?.tried ?? {}))
+          say(`    ${name.padEnd(90)} ${JSON.stringify(all)}`)
+      if (app === 'native' && process.platform === 'darwin') {
+        const into = join(out, `feel-sample-${what.replace(/\W+/g, '-')}.txt`)
+        const sampling = Bun.spawn(['sample', String(pid), String(Math.ceil(lasts / 1000)), '1', '-file', into], {
+          stdout: 'ignore',
+          stderr: 'ignore',
+        })
+        await Bun.sleep(400)
+        await act(movement)
+        await sampling.exited
+      }
+    }
+    const still = async (what: string) => {
+      const before = spent(hand)
+      const seen = await act('watch 5000')
+      row(`${what}, nothing asked of it for 5 s`, { 'frames shown': seen.frames.length, 'CPU, ms': round(spent(hand) - before) })
+      if (app === 'native') for (const [name, all] of Object.entries(seen.tried ?? {})) say(`    ${name.padEnd(90)} ${JSON.stringify(all)}`)
+    }
+    /** The window's corner taken by the screen's own pointer and moved in and back, as a person resizes it. */
+    const EDGE = `
+import ctypes, json, subprocess, sys, time
+cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+class Point(ctypes.Structure): _fields_ = [('x', ctypes.c_double), ('y', ctypes.c_double)]
+cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, Point, ctypes.c_uint32]
+cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+said = subprocess.run(['osascript', '-l', 'JavaScript', '-', sys.argv[1]], capture_output=True, text=True, input="""
+  ObjC.import('CoreGraphics')
+  function run([pid]) {
+    const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID)))
+    const own = all.filter((one) => one.kCGWindowOwnerPID === Number(pid) && one.kCGWindowLayer === 0).map((one) => one.kCGWindowBounds)
+    return JSON.stringify(own.map((at) => [at.X, at.Y, at.Width, at.Height]))
+  }""").stdout
+x, y, w, h = max(json.loads(said), key=lambda at: at[2] * at[3])
+if len(sys.argv) > 2: print(json.dumps([x, y, w, h])); raise SystemExit
+def post(kind, px, py): cg.CGEventPost(0, cg.CGEventCreateMouseEvent(None, kind, Point(px, py), 0))
+cx, cy = x + w - 2, y + h - 2
+post(5, cx, cy); time.sleep(0.4); post(1, cx, cy); time.sleep(0.1)
+print('GO', flush=True)
+began = time.time()
+while (t := (time.time() - began) / 2) < 1:
+    way = 1 - abs(2 * t - 1)
+    post(6, cx - 110 * way, cy - 40 * way)
+    time.sleep(0.008)
+post(6, cx, cy); post(2, cx, cy)
+`
+    if (process.env.ALTHAR_TRIAL_HUNT !== undefined) {
+      // The same two movements again and again: how often nothing new shows for most of a second.
+      const WHEEL = `
+import ctypes, sys, time
+cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+class Point(ctypes.Structure): _fields_ = [('x', ctypes.c_double), ('y', ctypes.c_double)]
+cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, Point, ctypes.c_uint32]
+cg.CGEventCreateScrollWheelEvent2.restype = ctypes.c_void_p
+cg.CGEventCreateScrollWheelEvent2.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32]
+cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+cg.CGEventPost(0, cg.CGEventCreateMouseEvent(None, 5, Point(float(sys.argv[1]), float(sys.argv[2])), 0)); time.sleep(0.3)
+print('GO', flush=True)
+began = time.time()
+for n in range(240):
+    time.sleep(max(0, began + n / 120 - time.time()))
+    cg.CGEventPost(0, cg.CGEventCreateScrollWheelEvent2(None, 0, 1, int(sys.argv[3]) * (1 if n < 120 else -1), 0, 0))
+`
+      const real = async (dy: number, x: number, y: number) => {
+        const hands = Bun.spawn(['python3', '-c', WHEEL, String(x), String(y), String(dy)], { stdout: 'pipe', stderr: 'inherit' })
+        await hands.stdout.getReader().read()
+        const seen = await act('watch 2000')
+        await hands.exited
+        return seen
+      }
+      const where = () => JSON.parse(Bun.spawnSync(['python3', '-c', EDGE, String(pid), 'where']).stdout.toString()) as [number, number, number, number]
+      const hunt = async (what: string, movement: string | (() => Promise<Seen>)) => {
+        let [frames, long, longest] = [0, 0, 0]
+        for (let n = 0; n < 30; n++) {
+          const one = typeof movement === 'string' ? await act(movement) : await movement()
+          stalled()
+          const within = { ...one, frames: one.frames.filter((at) => at <= 2000) }
+          frames += within.frames.length
+          longest = Math.max(longest, gapOf(within))
+          if (gapOf(within) > 300) {
+            long++
+            say(
+              `    HELD ${Math.round(gapOf(within))} ms in round ${n + 1}, the wheel left ${Math.round(Math.max(0, ...(one.late ?? [])))} ms late`,
+            )
+            if (app === 'native')
+              for (const [name, all] of Object.entries(one.tried ?? {}))
+                if (name.endsWith('ms')) say(`      ${name.padEnd(60)} ${JSON.stringify(all)}`)
+          }
+        }
+        row(what, { 'frames shown, of 3,600': frames, 'rounds of 30 held over 300 ms': long, 'longest, ms': round(longest) })
+      }
+      await open({ project })
+      await rest()
+      await hunt('the board scrolled 30 times', `pan 240 8.333 ${Math.round(width * 0.75)} ${y} 0 12`)
+      await open({ thread: thread(long) })
+      await rest()
+      await hunt('the long thread scrolled 30 times', `pan 240 8.333 ${x} ${y} 0 -20`)
+      if (process.platform === 'darwin') {
+        const [left, top, w, h] = where()
+        await hunt('the long thread by the real wheel 30 times', () => real(20, left + w * 0.6, top + h * 0.5))
+        await open({ project })
+        await rest()
+        await hunt('the board by the real wheel 30 times', () => real(-12, left + w * 0.75, top + h * 0.5))
+      }
+      return
+    }
+    const resized = async (what: string) => {
+      const seen: Seen[] = []
+      const before = spent(hand)
+      let least = ''
+      for (let n = 0; n < rounds; n++) {
+        const hands = Bun.spawn(['python3', '-c', EDGE, String(pid)], { stdout: 'pipe', stderr: 'inherit' })
+        const said = hands.stdout.getReader()
+        await said.read()
+        const watching = act('watch 2000')
+        if (n === 0) {
+          await Bun.sleep(950)
+          least = Bun.spawnSync(['python3', '-c', EDGE, String(pid), 'where'])
+            .stdout.toString()
+            .trim()
+        }
+        seen.push(await watching)
+        await hands.exited
+        await Bun.sleep(1500)
+      }
+      const frames = seen.reduce((sum, one) => sum + one.frames.length, 0)
+      stalled()
+      say(`  halfway its window is ${least}`)
+      row(what, { ...evenness(seen, 2000), 'CPU a frame, ms': round((spent(hand) - before) / Math.max(1, frames)) })
+      if (app === 'native')
+        for (const [name, all] of Object.entries(seen.toSorted((one, other) => gapOf(other) - gapOf(one))[0]?.tried ?? {}))
+          say(`    ${name.padEnd(90)} ${JSON.stringify(all)}`)
+    }
+    await open({ thread: thread(GRAPHED) })
+    await act('key g')
+    await rest()
+    await act('wait 3500')
+    await hand.driver.shot(join(out, `feel-${app}-graph.png`))
+    // Over its first lane of cards.
+    await measured('hovering over the graph', `hover ${Math.round(width * 0.25)} 215 ${width - 60} 215 2000`, 2000)
+    await measured('panning the graph', `pan 240 8.333 ${x} ${y} 4 2`, 2000)
+    await measured('zooming the graph', `zoom 240 8.333 ${x} ${y} 0 1`, 2000)
+    await measured('dragging the graph', `drag ${x} ${height - 90} ${x - 260} ${height - 190} 2000`, 2000)
+    await hand.driver.shot(join(out, `feel-${app}-graph-after.png`))
+    await open({ project })
+    await rest()
+    await measured('scrolling the board', `pan 240 8.333 ${Math.round(width * 0.75)} ${y} 0 12`, 2000)
+    const divider = await at(/^Width of the conversation/)
+    await measured('dragging the divider beside the board', `drag ${divider.x} ${divider.y} ${divider.x + 150} ${divider.y} 2000`, 2000)
+    await rest()
+    await resized('resizing by its corner over the board')
+    await click(/^Automations/)
+    await rest()
+    await hand.driver.shot(join(out, `feel-${app}-automations.png`))
+    await still('the automations page')
+    await measured('scrolling the automations page', `pan 240 8.333 ${x} ${y} 0 8`, 2000)
+    await click(/^Tasks/)
+    await open({ thread: thread(long) })
+    await rest()
+    await measured('scrolling the long thread', `pan 240 8.333 ${x} ${y} 0 -20`, 2000)
+    await resized('resizing by its corner over the long thread')
+    asker?.kill()
+  }
   row('memory held at the end', {
     MB: round(
       tree(hand.driver.root())
@@ -470,7 +696,7 @@ const on = async (app: string) => {
             )
             if (one !== undefined) return middle(one.bounds)
           } else {
-            for (const role of name === 'combobox' ? [name] : (['button', 'radio', 'textbox'] as const)) {
+            for (const role of name === 'combobox' ? [name] : (['button', 'radio', 'textbox', 'separator'] as const)) {
               const box = await electron
                 .page()
                 .getByRole(role, name === 'combobox' ? {} : { name })
