@@ -410,6 +410,16 @@ impl SvgRenderer {
 }
 
 fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {
+    let began = std::time::Instant::now();
+    let done = rasterize_tree_timed(tree, size);
+    crate::profiler::trial("svg raster ms", began.elapsed().as_secs_f64() * 1000.);
+    if let Ok(drawn) = &done {
+        crate::profiler::trial("svg raster px", f64::from(drawn.width()) * f64::from(drawn.height()));
+    }
+    done
+}
+
+fn rasterize_tree_timed(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {
     // Cap the size of the rendered pixmap to avoid texture allocation panics
     // Related issue: #56466
     const MAX_SIZE: f32 = 8192.0;
