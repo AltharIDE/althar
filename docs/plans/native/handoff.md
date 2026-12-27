@@ -34,8 +34,8 @@ the site from main: nothing that changes what the app does.
 - **The two second tries** were the tests' own faults, and are mended: each then passed first time in four more runs on a Mac.
 - **What is skipped** is mostly what a system hasn't got (the menu bar off a Mac, a Linux desktop's settings portal), or what a runner can't do.
 - **Rust's own tests** passed on Linux that morning: 1,959 of the kit's, 1,811 of the window's, the client's and the store's.
-- **The kit beside the web's** (26 December): 6,126 pictures of 3,063 stories compared at 1x, in light and dark. 6,001 pass, 81 are accepted with
-  a reason, 44 differ: most by a frame early or late, the gallery's own drawing, or a spot barely seen. [Each is listed](engine-left.md).
+- **The kit beside the web's** (26 December): 3,117 stories compared at 1x. In light 3,044 pass, 45 are accepted with a reason and 28 differ; in dark
+  3,043, 48 and 26. They differ mostly by a frame early or late, the gallery's own drawing, or a spot barely seen. [Each is listed](engine-left.md).
 
 ### Memory
 
@@ -49,7 +49,6 @@ On GitHub's runners, 27 December, in MB. The limit, 45% of Electron's, is on wha
 | A conversation of 282 items, Linux | 341 | 136 | 40% | 455 | 399 |
 
 - **The runtime is now the larger part.** So the whole app's saving is smaller than the window's: about a third on a Mac, a quarter on Windows.
-
 - **Each system counts its own way,** so compare across a row, never down a column. Linux leaves out the software graphics driver, which only a
   computer with no graphics card needs. With it native holds 211 with ten tasks, and the figures with the runtime have it in.
 - **With a web page open native is the heavier,** by a Chromium of its own, which goes 30 seconds after the page is closed.
@@ -193,7 +192,7 @@ app where only specs changed since.
 1. **Try it by hand,** as above. Nothing after this is worth doing on an app its owner hasn't used for a day.
 2. **Cut a branch for Electron's patches first,** so a fix to 0.13 can still go out without the native app's code:
    `gh workflow run cascade.yml -f cut=release/0.13 -f at=v0.13.1`. It isn't cut yet.
-3. **Land it in two pull requests,** `land/shared` (621 files, what both apps share) and then `land/native` (3,944). Releases stay Electron's after it.
+3. **Land it in two pull requests,** `land/shared` (some 620 files, what both apps share) and then `land/native` (some 3,900). Releases stay Electron's after it.
 4. **Release 0.14.0, the last Electron version.** It is the bridge: it alone knows how to try the native app unseen, and stay where it can't open. From
    there to 0.15.0, main takes no database migration.
 5. **Release 0.15.0,** the first native one: a pull request that sets `firstNative` in `apps/native/release.json`, the four suites whole on that
