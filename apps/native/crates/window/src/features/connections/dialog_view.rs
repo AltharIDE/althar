@@ -150,7 +150,7 @@ impl ConnectDialog {
     }
 
     pub fn close(&self) {
-        let open = self.open.update(Option::take);
+        let open = self.open.take();
         if let Some(walk) = open.and_then(|open| open.walk) {
             walk.close();
         }

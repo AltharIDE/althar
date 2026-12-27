@@ -1519,7 +1519,7 @@ impl Render for TaskScreen {
 
 /// Ends a walk in to a service, taken out before it closes, as closing it says it changed.
 fn end_walk(connecting: &State<Option<Rc<Connect>>>) {
-    if let Some(walk) = connecting.update(Option::take) {
+    if let Some(walk) = connecting.take() {
         walk.close();
     }
 }

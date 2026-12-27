@@ -14,7 +14,7 @@ use std::{
 
 use althar_kit::{
     aria::{Aria, AriaExt as _, HasPopup, Live},
-    css::{El, Module, el},
+    css::{self, El, Module, el},
     dom::{Rhythm, on_screen},
     forced::{self, Kind},
     foundations::{
@@ -41,7 +41,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -1906,7 +1906,14 @@ impl RenderOnce for TaskLaunch {
         } else {
             let mut foot = foot.child(noted(self.foot_note.take(), estimate()));
             if !held {
-                foot = foot.element(CountdownRing::new(named(&id, "ring"), share));
+                // Each a part of its own, here and the bar: it moves for as long as the wait is, and the card and the
+                // conversation it is in stay as they were drawn.
+                let ring = named(&id, "ring");
+                foot = foot.element(css::kept(
+                    named(&id, "ring-part"),
+                    share.to_bits(),
+                    move |_, _| CountdownRing::new(ring.clone(), share),
+                ));
             }
             foot = foot.child(el(&STYLES, "when").tag("span").text(when));
             // That it starts on its own is said once, when it is first seen; the region stays.
@@ -1927,14 +1934,27 @@ impl RenderOnce for TaskLaunch {
                 .disabled(props.start_disabled || started),
             );
             if !held {
-                foot = foot.child(
-                    el(&STYLES, "bar")
-                        .tag("i")
-                        // Kept, so its width eases from where it was (`transition: width`).
-                        .id(named(&id, "bar"))
-                        .style("--left", share.to_string())
-                        .attr("aria-hidden", "true"),
-                );
+                let bar = named(&id, "bar");
+                foot = foot.element(css::kept(
+                    named(&id, "bar-part"),
+                    share.to_bits(),
+                    move |_, _| {
+                        let bar = el(&STYLES, "bar")
+                            .tag("i")
+                            // Kept, so its width eases from where it was (`transition: width`).
+                            .id(bar.clone())
+                            .style("--left", share.to_string())
+                            .attr("aria-hidden", "true");
+                        // In a strip as long as the foot: a part that grew itself would have what is round it drawn too.
+                        div()
+                            .absolute()
+                            .left_0()
+                            .bottom_0()
+                            .w_full()
+                            .h(px(2.))
+                            .child(bar)
+                    },
+                ));
             }
             foot
         };

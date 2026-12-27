@@ -63,7 +63,7 @@ impl AccountRemoval {
 
     /// Sends the one waiting on to the runtime, now.
     fn send(&self) {
-        let now = self.removing.update(Option::take);
+        let now = self.removing.take();
         if let Some(now) = now {
             self.start.remove_account(&now.account_id);
         }

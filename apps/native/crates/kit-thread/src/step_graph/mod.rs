@@ -403,7 +403,8 @@ impl IntoEl for StepGraph {
         if let Some(view) = view {
             section = section
                 // Said here rather than by the sheet's variables, which every part in the canvas is drawn from.
-                .style("background-size", px_of(DOTS * view.k))
+                // Both ways: one length alone leaves the other `auto`, which is all of the canvas.
+                .style("background-size", format!("{0}px {0}px", DOTS * view.k))
                 .style("background-position", format!("{}px {}px", view.x, view.y));
         }
         // The canvas's size, as drawn.

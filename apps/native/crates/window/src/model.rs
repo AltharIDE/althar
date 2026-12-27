@@ -285,6 +285,18 @@ impl<T: 'static> State<T> {
     }
 }
 
+impl<T: 'static> State<Option<T>> {
+    /// What it holds, taken from it, telling the view only where it held something: one that takes as it draws would
+    /// otherwise be drawn again for ever.
+    pub fn take(&self) -> Option<T> {
+        let taken = self.inner.value.borrow_mut().take();
+        if taken.is_some() {
+            self.inner.scope.changed();
+        }
+        taken
+    }
+}
+
 impl<T: Clone + 'static> State<T> {
     /// A copy of it.
     pub fn cloned(&self) -> T {
@@ -325,6 +337,9 @@ mod tests {
         assert_eq!(changes.get(), 1);
         assert!(!state.update_if(|_| false));
         assert_eq!(changes.get(), 1, "nothing changed, nothing told");
+        let held = State::new(Some(1), &scope);
+        assert_eq!((held.take(), changes.get()), (Some(1), 2));
+        assert_eq!((held.take(), changes.get()), (None, 2));
 
         let ticking = state.downgrade();
         let sleeps = scope.clone();
