@@ -28,7 +28,9 @@ pub fn asking(answers: Answers) -> impl Fn(Ask) {
                   _: NSInteger| {
                 // SAFETY: AppKit's, which holds for the block's call.
                 let results = unsafe { results.as_ref() };
+                // The language it takes the text to be in is a result too, of all of it, whether it is asked for or not.
                 let wrong: Vec<Range<usize>> = (results.iter())
+                    .filter(|result| result.resultType() == NSTextCheckingType::Spelling)
                     .map(|result| {
                         let range = result.range();
                         utf8(&ask.text, range.location..range.location + range.length)

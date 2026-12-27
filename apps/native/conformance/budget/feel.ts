@@ -8,7 +8,10 @@
  *
  *   bun conformance/budget/feel.ts [--app native,electron] [--only streaming,typing,flick,opening,finder,dragging,resizing]
  *     [--window 1440x900] [--rounds 3] [--out <dir>] [--program <native app>] [--shots] [--inside]
- *     [--node <path>]
+ *     [--node <path>] [--read]
+ *
+ * With `--read` something asks the native app what its window holds, as dictation and launchers do on a Mac: it is slower then
+ * only by what that costs.
  *
  * Written to out/budget/feel.json, or feel-inside.json, each app's beside what is there of the other's, and printed as a table.
  */
@@ -38,6 +41,7 @@ const { values } = parseArgs({
     shots: { type: 'boolean', default: false },
     inside: { type: 'boolean', default: process.platform !== 'linux' },
     node: { type: 'string' },
+    read: { type: 'boolean', default: false },
   },
 })
 const inside = values.inside
@@ -415,6 +419,8 @@ const on = async (app: string) => {
     await Bun.sleep(12_000)
     await driver.roles()
     if (electron === undefined) await driven.ask('motion full')
+    // Something reads the window, as a Mac's dictation or a launcher does, from here on.
+    if (values.read && electron === undefined) await driven.ask('aloud')
     // A window that isn't the active one is drawn 30 times a second at most by the native app, which isn't what is timed.
     const id = process.platform === 'linux' ? await windowOf(app, width, height) : undefined
     if (inside && electron === undefined) {

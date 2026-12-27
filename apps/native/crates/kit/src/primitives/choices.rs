@@ -7,12 +7,14 @@
 //! filter to draw a part through, so a decoded picture ([`ChoiceOption::image`]) has the filter put on its own pixels,
 //! once, and kept ([`super::filtered`]); a picture made of parts ([`ChoiceOption::picture`]) is drawn as it is.
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+use althar_tokens::{Filter, Shadow};
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    KeyUpEvent, RenderImage, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, accesskit, div, prelude::FluentBuilder as _,
+    KeyUpEvent, ParentElement as _, RenderImage, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, div,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -35,6 +37,84 @@ static STYLES: Module = Module::new("primitives/Choices/Choices.module.css");
 
 /// A tile's room for its picture, square.
 const PICTURE: f32 = 56.;
+
+/// What gives a picture's pixels as it is drawn: none until they are read.
+type Pixels = Box<dyn Fn(&mut Window, &mut App) -> Option<Arc<RenderImage>>>;
+
+/// An app's icon in a tile, as the `<img>` the web has there: as large as its room, its shape kept, through the theme's
+/// `--icon-edge`. The room is its own from the first, before it is read.
+#[derive(IntoElement)]
+pub struct AppPicture {
+    side: f32,
+    pixels: Pixels,
+    lifted: bool,
+}
+
+impl AppPicture {
+    pub fn new(
+        side: f32,
+        pixels: impl Fn(&mut Window, &mut App) -> Option<Arc<RenderImage>> + 'static,
+    ) -> AppPicture {
+        AppPicture {
+            side,
+            pixels: Box::new(pixels),
+            lifted: false,
+        }
+    }
+
+    /// In a Dock: over the shadow of its own shape (`drop-shadow(0 2px 2px var(--shadow))`), and with no edge.
+    pub fn lifted(mut self) -> AppPicture {
+        self.lifted = true;
+        self
+    }
+}
+
+/// The shadow of an icon in a Dock, one list for each theme's colour, kept: a picture filtered is known by its list.
+fn lift(colour: althar_tokens::Rgba) -> &'static [Filter] {
+    thread_local! {
+        static LIFTS: RefCell<Vec<(althar_tokens::Rgba, &'static [Filter])>> = const { RefCell::new(Vec::new()) };
+    }
+    LIFTS.with_borrow_mut(|lifts| {
+        if let Some((_, lift)) = lifts.iter().find(|(of, _)| *of == colour) {
+            return *lift;
+        }
+        let lift: &'static [Filter] = Box::leak(Box::new([Filter::DropShadow(Shadow {
+            x: 0.,
+            y: 2.,
+            blur: 2.,
+            spread: 0.,
+            colour,
+            inset: false,
+        })]));
+        lifts.push((colour, lift));
+        lift
+    })
+}
+
+impl RenderOnce for AppPicture {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let tokens = cx.theme().tokens;
+        let filters = match self.lifted {
+            true => lift(tokens.shadow),
+            false => tokens.icon_edge(),
+        };
+        let picture = (self.pixels)(window, cx).map(|image| {
+            let size = image.size(0);
+            let (width, height) = (size.width.0 as f32, size.height.0 as f32);
+            let fit = (self.side / width).min(self.side / height);
+            FilteredImage {
+                image,
+                filters,
+                width: width * fit,
+                height: height * fit,
+            }
+        });
+        (div().size(px(self.side)).flex().flex_none())
+            .items_center()
+            .justify_center()
+            .children(picture)
+    }
+}
 
 /// One choice: its value, its title, what choosing it means, and what it looks like (a tile's picture).
 pub struct ChoiceOption {

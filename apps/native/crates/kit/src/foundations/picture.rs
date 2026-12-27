@@ -66,32 +66,45 @@ fn drawn(src: &str, still: bool) -> Option<gpui_kit::Img> {
     if !src.starts_with("althar-picture://") {
         return None;
     }
+    let taken = taking(src, still);
+    Some(gpui_kit::img(taken))
+}
+
+/// The picture at an address of Althar's own as [`addressed`] draws it, for what draws its pixels itself: none until it is
+/// read.
+pub fn of_address(src: &str, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+    src.starts_with("althar-picture://")
+        .then(|| taking(src, false)(window, cx)?.ok())
+        .flatten()
+}
+
+/// What reads the picture at `src`, each time it is drawn.
+fn taking(
+    src: &str,
+    still: bool,
+) -> impl Fn(&mut Window, &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> + 'static {
     let src = SharedString::from(src.to_owned());
-    Some(gpui_kit::img(
-        move |window: &mut Window,
-              cx: &mut App|
-              -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
-            let now = cx.background_executor().now();
-            if !cx.default_global::<Read>().0.contains_key(&src) {
-                let item = ImageCacheItem::new(&Resource::Uri(src.clone().into()), cx);
-                let read = cx.default_global::<Read>();
-                read.make_room(now);
-                read.0.insert(src.clone(), (item, now));
-            }
-            let (item, last) = cx.default_global::<Read>().0.get_mut(&src)?;
-            *last = now;
-            let picture = item.use_image(window)?;
-            if !still {
-                return Some(picture);
-            }
-            Some(picture.map(|picture| {
-                let stills = &mut cx.default_global::<Read>().1;
-                (stills.entry(src.clone()))
-                    .or_insert_with(|| first_frame(&picture).unwrap_or(picture))
-                    .clone()
-            }))
-        },
-    ))
+    move |window: &mut Window, cx: &mut App| -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let now = cx.background_executor().now();
+        if !cx.default_global::<Read>().0.contains_key(&src) {
+            let item = ImageCacheItem::new(&Resource::Uri(src.clone().into()), cx);
+            let read = cx.default_global::<Read>();
+            read.make_room(now);
+            read.0.insert(src.clone(), (item, now));
+        }
+        let (item, last) = cx.default_global::<Read>().0.get_mut(&src)?;
+        *last = now;
+        let picture = item.use_image(window)?;
+        if !still {
+            return Some(picture);
+        }
+        Some(picture.map(|picture| {
+            let stills = &mut cx.default_global::<Read>().1;
+            (stills.entry(src.clone()))
+                .or_insert_with(|| first_frame(&picture).unwrap_or(picture))
+                .clone()
+        }))
+    }
 }
 
 /// The frame a picture stands at, by itself: its first, where it hasn't been played.

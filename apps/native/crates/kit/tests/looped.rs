@@ -241,7 +241,7 @@ fn a_window_glides_over_what_stands_still(cx: &mut TestAppContext) {
     assert_eq!(drawn.get(), before);
 }
 
-/// Home stands still but for its light, in the frames of what turns: 30 a second, less what they come early by.
+/// Home stands still but for its light, in the frames of what turns: 60 a second, less what they come early by.
 #[gpui_kit::test]
 fn the_light_drifts_with_what_turns_and_draws_nothing_round_it(cx: &mut TestAppContext) {
     let (drawn, cx) = shown(cx, |_, _| {
@@ -256,6 +256,6 @@ fn the_light_drifts_with_what_turns_and_draws_nothing_round_it(cx: &mut TestAppC
     }
     let before = drawn.get();
     let (_, next) = after(cx, 3000);
-    assert_eq!(next, Some(Duration::from_millis(28)));
+    assert_eq!(next, Some(Duration::from_millis(14)));
     assert_eq!(drawn.get(), before);
 }

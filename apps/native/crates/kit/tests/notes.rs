@@ -49,6 +49,7 @@ const KNOWN: &[(&str, &str, Why)] = &[
     ("kit/src/css/el.rs", "ROOT", Within),
     ("kit/src/css/reached.rs", "SEEN", Stays),
     ("kit/src/css/resolve.rs", "FRAMES", Cache),
+    ("kit/src/primitives/choices.rs", "LIFTS", Cache),
     // Said as a style in them is worked out, once for good: a copy's was, when it was drawn.
     ("kit/src/css/resolve.rs", "MEASURED", Stays),
     ("kit/src/css/resolve.rs", "QUERIES", Cache),
