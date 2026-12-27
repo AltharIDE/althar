@@ -371,6 +371,8 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     await showPanes(page, { conversation: true, board: true })
     await open.click()
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
+    // Loaded before its server goes with the runtime: one that hadn't has nothing to show, and no title.
+    await expect.poll(() => inside.run<string>('document.title')).toBe('Refunds')
     await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
 
     // The runtime stops and starts again (its run with it), and the window reloads: the page shows again beside the conversation, where it was.

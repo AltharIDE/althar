@@ -144,9 +144,13 @@ export interface SmallDisk {
 export const emptyStoreLog = (profile: string) => {
   const store = new DatabaseSync(join(profile, 'althar.sqlite'))
   try {
-    // For what reads it to be done.
-    store.exec('PRAGMA busy_timeout = 30000')
-    if (store.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy !== 0) throw new Error('The store’s log is never free to empty')
+    // For what reads it to be done. SQLite doesn't wait for another who empties it, as the runtime does by itself, so that is asked again.
+    store.exec('PRAGMA busy_timeout = 5000')
+    const until = Date.now() + 30_000
+    while (store.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy !== 0) {
+      if (Date.now() > until) throw new Error('The store’s log is never free to empty')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+    }
   } finally {
     store.close()
   }
