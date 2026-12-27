@@ -1146,7 +1146,8 @@ impl RenderOnce for DockPreview {
                             // The picture stands as the web's `<img>`, which `.dockIcon > img` sizes.
                             el(&STYLES, "dockIcon")
                                 .tag("span")
-                                .when(self.lifted, |icon| icon.style("filter", "none"))
+                                // `.dockIcon`'s `drop-shadow()` is kept as its box's shadow, which this takes off.
+                                .when(self.lifted, |icon| icon.style("box-shadow", "none"))
                                 .when(bounces > 0, |icon| icon.class(&STYLES, "bounce"))
                                 .id(("dock-icon", bounces))
                                 .child(El::new().tag("img").styling(div().child(self.picture))),
