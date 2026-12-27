@@ -363,7 +363,7 @@ pub struct ThreadSource<'a> {
     pub reading: bool,
     /// The person just sent again what wasn't sent: it shows as on its way, not as not sent.
     pub resending: bool,
-    /// A locally sent first message is starting an absent session.
+    /// What was sent with nothing ahead of it may be what is read now (`reading_locally_of`).
     pub reading_locally: bool,
     /// When the agent's last turn ended, by the runtime's clock.
     pub turn_ended: Option<&'a str>,
@@ -650,13 +650,9 @@ pub fn blocks_at_work(
                 let claimed = flag(|input| input.claimed);
                 let unsent = flag(|input| input.unsent);
                 let interrupting = input.is_some_and(|input| input.interrupting);
+                let locally = source.reading_locally && sendings.locally_reading(item);
                 if state == Some(&UserMessageItemInputState::Withdrawn)
-                    || (queue
-                        && queued
-                        && !held
-                        && !interrupting
-                        && !claimed
-                        && !(source.reading_locally && sendings.locally_reading(item)))
+                    || (queue && queued && !held && !interrupting && !claimed && !locally)
                 {
                     continue;
                 }
@@ -667,7 +663,7 @@ pub fn blocks_at_work(
                     Delivery::Held
                 } else if queued && unsent && !source.resending {
                     Delivery::NotSent
-                } else if queued && !claimed && (interrupting || !source.reading) {
+                } else if queued && !claimed && (interrupting || !(source.reading || locally)) {
                     if interrupting {
                         Delivery::Interrupting
                     } else {

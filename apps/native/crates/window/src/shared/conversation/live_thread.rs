@@ -342,10 +342,13 @@ impl LiveThread {
         if !Rc::ptr_eq(&was, items) {
             sendings.followed(&was, items);
         }
-        let absent = conversation.session_absent();
+        // With no session nothing reads it, and a turn that runs may be another's; one idle or starting reads it next.
+        let untaken = conversation
+            .session()
+            .is_none_or(|session| session.turn_running);
         // Read again, its head may have the session that was waited for.
         let released = self.released.take();
-        if absent {
+        if untaken {
             sendings.release(&released);
         }
         let mut unstarted = self.unstarted.borrow_mut();
@@ -367,7 +370,7 @@ impl LiveThread {
                 },
             )
         }))
-        .see(absent, items, sendings);
+        .see(untaken, items, sendings);
         if !sendings.reads() {
             *unstarted = None;
         }
