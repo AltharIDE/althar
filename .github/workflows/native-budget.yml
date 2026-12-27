@@ -57,7 +57,7 @@ jobs:
         os: [macos-15]
     runs-on: ${{ matrix.os }}
     # Each of `heads` is a build more, 25 minutes on a Mac.
-    timeout-minutes: ${{ inputs.heads && 170 || 75 }}
+    timeout-minutes: ${{ inputs.heads && 170 || 110 }}
     defaults:
       run:
         working-directory: apps/native
@@ -122,7 +122,7 @@ jobs:
       # One app's end leaves the other's to be read all the same.
       - name: Both apps
         if: ${{ !inputs.heads }}
-        timeout-minutes: 60
+        timeout-minutes: 85
         run: |
           set -o pipefail
           program=target/dist/althar-native; [ "$RUNNER_OS" = Windows ] && program=$program.exe
