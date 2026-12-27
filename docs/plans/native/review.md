@@ -138,8 +138,8 @@ Two faults native's reader had whatever was sent went with these: markdown-rs lo
 
 ## Left
 
-- **Two profiles share the updater's folder**: one's download can take away the other's.
-- **An AppImage's install as Althar quits** is waited for with no limit.
+- **Two profiles share the updater's folder**: one downloads at a time now, and the other takes what it brought. Still, one that finds
+  a newer version than the other holds ready takes that away: the other stays as it is as it quits, and looks again when next open.
 - **A call called off as its request goes out** is sent: nothing can call back what has left. One called off before is never sent, though its connection was made.
 
 ## The window and the kits

@@ -31,6 +31,8 @@ pub const OWNER: &str = "AltharIDE";
 pub const REPO: &str = "althar";
 /// The updater's cache folder, as electron-builder names it for the app (`althar-updater`).
 pub const CACHE_NAME: &str = "althar-updater";
+/// What an Althar holds in that folder while it writes there.
+const LOCK: &str = "in-use";
 
 /// Where the feed is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +185,16 @@ impl Updater {
 
     fn pending(&self) -> PathBuf {
         self.cache.join("pending")
+    }
+
+    /// The updater's folder for this Althar alone, until what it gives is dropped: every profile's is the same, so one's
+    /// download would take away what another's was writing. It waits for the other, whose end, however it ends, lets go;
+    /// `None` where the disk knows no locks, which goes on as if alone.
+    fn alone(&self) -> Option<fs::File> {
+        fs::create_dir_all(&self.cache).ok()?;
+        let held = fs::File::create(self.cache.join(LOCK)).ok()?;
+        held.lock().ok()?;
+        Some(held)
     }
 
     /// The update already downloaded, where it is the one the feed names: electron-updater keeps one between launches.
@@ -338,8 +350,10 @@ impl UpdaterPort for Updater {
         let file = self.installs.file_of(&found.files, &self.arch)?;
         updates.available(&found.version);
         let url = feed::resolve(&folder, &file.url);
+        let alone = self.alone();
         let downloaded = self.download(&url, file, &found.version)?;
         let staged = self.installs.ready(&downloaded, &found.version)?;
+        drop(alone);
         *self.staged.lock().unwrap_or_else(|held| held.into_inner()) = Some(staged);
         updates.staged();
         Ok(())
@@ -499,6 +513,62 @@ mod tests {
         );
         // Once installed, quitting again installs nothing more.
         updater.install_on_quit().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn waits_for_another_profile_s_download_and_takes_what_it_brought() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("cache");
+        let name = "Althar-0.4.0-x86_64.AppImage";
+        let (sha512, _) = sha512_of(&mut "new".as_bytes(), |_| Ok(())).unwrap();
+        let feed =
+            format!("version: 0.4.0\nfiles:\n  - url: {name}\n    sha512: {sha512}\n    size: 3\n");
+        // The feed alone: a download of its own would fail.
+        let folder = serve(vec![("althar-linux.yml", feed.into_bytes())]);
+        let updater = |running: &str| {
+            Arc::new(Updater::new(
+                Source::Feed(folder.clone()),
+                "0.3.0",
+                "x64",
+                cache.clone(),
+                Installs::AppImage {
+                    running: home.path().join(running),
+                },
+            ))
+        };
+        // The other profile's, halfway through its download.
+        let other = updater("other.AppImage");
+        let held = other.alone().unwrap();
+        let pending = cache.join("pending");
+        fs::create_dir_all(&pending).unwrap();
+        let coming = pending.join(format!("temp-{name}"));
+        fs::write(&coming, "ne").unwrap();
+
+        let ours = updater("Althar.AppImage");
+        let (said, hears) = std::sync::mpsc::channel();
+        std::thread::spawn(move || said.send(Updating::new(ours, |_| {}).check()));
+        assert!(
+            hears
+                .recv_timeout(std::time::Duration::from_millis(500))
+                .is_err(),
+            "it waits"
+        );
+        assert_eq!(fs::read_to_string(&coming).unwrap(), "ne");
+
+        fs::write(&coming, "new").unwrap();
+        fs::rename(&coming, pending.join(name)).unwrap();
+        let info = json!({ "fileName": name, "sha512": sha512 });
+        fs::write(pending.join("update-info.json"), info.to_string()).unwrap();
+        drop(held);
+        assert_eq!(
+            hears
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .unwrap(),
+            super::super::Update::Ready {
+                version: "0.4.0".into()
+            }
+        );
     }
 
     #[test]

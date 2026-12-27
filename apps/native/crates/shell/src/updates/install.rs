@@ -10,6 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use super::difference::Base;
 use super::feed::FeedFile;
@@ -538,8 +539,21 @@ fn take_place(new: &Path, place: &Path) -> io::Result<()> {
 
 /// Puts the AppImage downloaded in place of the one that runs, as electron-updater's AppImageUpdater does: the new one put
 /// where it goes, then run to integrate itself, `APPIMAGE_SILENT_INSTALL` set; opened as
-/// the new version where `run_after`, else run to install alone and waited for. Where it went.
+/// the new version where `run_after`, else run to install alone and waited for, as long as `INTEGRATES`. Where it went.
 pub fn install_appimage(
+    running: &Path,
+    downloaded: &Path,
+    run_after: bool,
+) -> Result<PathBuf, String> {
+    install_appimage_within(INTEGRATES, running, downloaded, run_after)
+}
+
+/// How long Althar, quitting, waits for the new AppImage to have integrated itself: it is in place by then, so one that
+/// never ends only kept Althar from ending.
+const INTEGRATES: Duration = Duration::from_secs(30);
+
+fn install_appimage_within(
+    limit: Duration,
     running: &Path,
     downloaded: &Path,
     run_after: bool,
@@ -559,11 +573,15 @@ pub fn install_appimage(
     if run_after {
         after_this(&destination, &[], &[("APPIMAGE_SILENT_INSTALL", "true")])?;
     } else {
-        Command::new(&destination)
+        let mut integrates = Command::new(&destination)
             .env("APPIMAGE_SILENT_INSTALL", "true")
             .env("APPIMAGE_EXIT_AFTER_INSTALL", "true")
-            .status()
+            .spawn()
             .map_err(said)?;
+        let by = Instant::now() + limit;
+        while integrates.try_wait().map_err(said)?.is_none() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     Ok(destination)
 }
@@ -604,6 +622,23 @@ mod tests {
         let now = install_appimage(&versioned, &gone, false).unwrap();
         assert_eq!(now, apps.join("Althar-0.4.0.AppImage"));
         assert!(!versioned.exists() && now.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_appimage_that_never_ends_doesnt_keep_althar_from_quitting() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = tempfile::tempdir().unwrap();
+        let running = home.path().join("Althar.AppImage");
+        fs::write(&running, "old").unwrap();
+        let new = home.path().join("Althar-0.4.0.AppImage");
+        fs::write(&new, "#!/bin/sh\nexec sleep 20\n").unwrap();
+        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+        let from = Instant::now();
+        let limit = Duration::from_millis(200);
+        install_appimage_within(limit, &running, &new, false).unwrap();
+        assert!(from.elapsed() < Duration::from_secs(10));
+        assert!(fs::read_to_string(&running).unwrap().contains("sleep"));
     }
 
     #[cfg(unix)]

@@ -19,8 +19,8 @@ we are of it, how to work on it, and what is left, in the order it matters. Wher
 
 ### What passed
 
-The last whole round ran on `a00e092ae`. Since then the branch has taken the mends of two tests, a new functions' order, documents, and a page of
-the site from main: nothing that changes what the app does.
+The last whole round ran on `a00e092ae`. Since then the branch has taken the mends of two tests, a new functions' order, documents, a page of
+the site from main, and one change to the app: two mends of its updater (two profiles open at once, and an AppImage that never ends).
 
 | Suite | Result | Run |
 | --- | --- | --- |
@@ -227,7 +227,8 @@ app where only specs changed since.
 - **Small gaps beside Electron** are in [what the native app doesn't do yet](left.md), a line each.
 - **Faults the runtime has, in both apps:** no worker can be added where IPv6 is off, "Copy to this computer" leaves out what a worker hasn't
   committed, Home waits for git after a launch ([both told here](../native.md#where-it-stands)), and a merge on hold doesn't hear that it was merged by hand.
-- **Three faults of the updater's,** unlikely and unmended: [the review's last list](review.md#left).
+- **One fault of the updater's,** unlikely: with two profiles open, one's newer update takes away the one the other held ready
+  ([the review's last list](review.md#left)).
 - **Home redraws with every change of the store.** What it draws is kept, so it costs little, but it could be asked for less.
 - **Some 20 files of over 2,000 lines** wait to be split, by what each part does, once nobody else is on them. `left.md` names them.
 - **The pull request is too large for GitHub** to run every workflow on, which is why it lands as two.
