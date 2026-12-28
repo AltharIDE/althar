@@ -20,7 +20,7 @@ hyper = { workspace = true, features = ["client", "http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
 reqwest = { workspace = true, features = ["rustls-no-provider", "stream"] }
-rmcp = { workspace = true, features = ["server", "transport-streamable-http-server"] }
+rmcp = { workspace = true, features = ["client", "server", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 serde = { workspace = true, features = ["derive"] }
 # An object's fields in the order they came, as JavaScript keeps them: what an agent sent is kept and sent on as it was.
 serde_json = { workspace = true, features = ["preserve_order"] }
@@ -29,6 +29,8 @@ rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-native-certs.workspace = true
 ryu-js.workspace = true
 sha2.workspace = true
+# What `rmcp` names an event of a server's by, where a client of one's own hands it on.
+sse-stream.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }

@@ -2,13 +2,17 @@ import { readFileSync } from 'node:fs'
 
 import { Effect } from 'effect'
 
+import { nativeAgent } from '../../src/native/agent'
+import { copilotProvider, type CopilotSend } from '../../src/native/copilot'
+import type { NativeProcessHooks } from '../../src/native/tools'
 import { agents } from '../../src/registry/registry'
 import { signInCheck, signOut } from '../../src/signIn/signIn'
 import { type SignInFlowEvent, startSignInFlow } from '../../src/signIn/signInFlow'
 import { readAgentUsage } from '../../src/usage/usage'
 import { usageReader } from '../../src/usage/usageRead'
 import { readOpenCodeCredentials, readOpenCodeGoUsage } from '../../src/usage/usageSources'
-import type { Question, SignInQuestion, UsageQuestion } from './bothClients'
+import type { NativeQuestion, Question, SignInQuestion, UsageQuestion } from './bothClients'
+import { heardOf } from './heardCases'
 
 /*
  * The TypeScript's end of a question both clients are asked (`bothClients.ts`): a program of its own, on the Node the app
@@ -62,6 +66,48 @@ const signIn = async (asked: SignInQuestion): Promise<unknown> => {
   return { over, said, opened }
 }
 
+/** What Copilot is sent, as the runtime sends it (`packages/runtime/src/agents/accounts/copilot.ts`). */
+const send: CopilotSend = (path, input) =>
+  fetch(`https://api.githubcopilot.com${path}`, {
+    method: input.body === undefined ? 'GET' : 'POST',
+    signal: input.signal,
+    headers: {
+      accept: 'application/json',
+      'user-agent': 'Althar/1.2.3',
+      authorization: 'Bearer made-up-for-a-test',
+      'content-type': 'application/json',
+      'X-GitHub-Api-Version': '2026-08-01',
+      'Openai-Intent': 'conversation-edits',
+      'X-Interaction-Type': input.compaction ? 'conversation-compaction' : 'conversation-agent',
+      'x-initiator': input.initiator ?? 'agent',
+      ...(input.sessionId ? { 'X-Interaction-Id': input.sessionId } : {}),
+      ...(input.vision ? { 'Copilot-Vision-Request': 'true' } : {}),
+      ...(path === '/v1/messages' ? { 'anthropic-version': '2023-06-01' } : {}),
+    },
+    ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
+  }).catch(() => {
+    throw new Error('GitHub Copilot could not be reached. Check your connection and try again.')
+  })
+
+const native = async (asked: NativeQuestion): Promise<unknown> => {
+  const recorded: Array<unknown> = []
+  let next = 0
+  const processes: NativeProcessHooks = {
+    starting: async (command) => {
+      recorded.push(['starting', command])
+      return `child-${(next += 1)}`
+    },
+    started: async (id, { pid }) => void recorded.push(['started', id, pid > 0]),
+    stopped: async (id, report) => void recorded.push(['stopped', id, report?.survivors ?? null]),
+  }
+  const agent = nativeAgent(copilotProvider(send), { ...asked.options, processes })
+  const heard = await Effect.runPromise(heardOf({ ...asked.case, agent: {} }, undefined, agent))
+  return { heard, recorded }
+}
+
+const answered = (asked: Question) =>
+  'usage' in asked ? usage(asked.usage) : 'signIn' in asked ? signIn(asked.signIn) : native(asked.native)
+
 const asked = JSON.parse(readFileSync(0, 'utf8')) as Question
-const answer = 'usage' in asked ? await usage(asked.usage) : await signIn(asked.signIn)
+const answer = await answered(asked)
 process.stdout.write(JSON.stringify(answer ?? null), () => process.exit(0))

@@ -20,8 +20,13 @@ fn plain(path: PathBuf) -> PathBuf {
 }
 
 /// `fs.realpathSync(path)`.
+pub(crate) fn real_or(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(plain)
+}
+
+/// As `real_or`, none where there is none.
 pub(crate) fn real(path: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(path).ok().map(plain)
+    real_or(path).ok()
 }
 
 /// The folder of a package as the code in `from` finds it: in the nearest `node_modules` up from there, by its real path.

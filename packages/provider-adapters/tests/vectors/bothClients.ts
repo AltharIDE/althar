@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { AgentId } from '../../src/registry/registry'
+import type { HeardCase } from './heardCases'
 import { program } from './rustClient'
 
 /*
@@ -41,7 +42,18 @@ export type SignInQuestion =
       readonly listens?: number
     }
 
-export type Question = { readonly usage: UsageQuestion } | { readonly signIn: SignInQuestion }
+/** A conversation with Althar's own agent, its model Copilot's: how it is set up, and what is done with it. */
+export interface NativeQuestion {
+  readonly options?: {
+    readonly env?: Home
+    readonly skills?: string
+    readonly untrusted?: boolean
+    readonly offline?: boolean
+  }
+  readonly case: Omit<HeardCase, 'agent'>
+}
+
+export type Question = { readonly usage: UsageQuestion } | { readonly signIn: SignInQuestion } | { readonly native: NativeQuestion }
 
 const answered = (command: string, args: ReadonlyArray<string>, question: Question, env: Record<string, string>): Promise<unknown> =>
   new Promise((resolve, reject) => {

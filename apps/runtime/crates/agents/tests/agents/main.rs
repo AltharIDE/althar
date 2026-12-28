@@ -7,6 +7,8 @@ mod connection;
 mod driven;
 mod failures;
 #[cfg(unix)]
+mod native;
+#[cfg(unix)]
 mod processes;
 mod registry;
 #[cfg(unix)]

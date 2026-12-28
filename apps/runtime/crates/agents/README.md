@@ -12,6 +12,7 @@ How the runtime talks to coding agents in Rust: what `packages/provider-adapters
 | `servers` | The person's servers and skills: as an agent says them as it works, and as each keeps them on this computer, read, written (`keepers`, `edit_in_place`) and found | `servers/*`, and `editInPlace` of the runtime's `mcpSync.ts` |
 | `usage` | What an account has left of its plan: as Claude Code says it while it works, as an agent's own channel answers (`channel`, `opencode`), and from a provider's address with the account's token (`reader`), which only `credentials` ever takes out of a file or the keychain | `usage/*` |
 | `sign_in` | An account's sign-in: whether it is in, signing it in inside Althar by its agent's own login (`flow`, and `claude`, `codex` and `acp` for how each is spoken to), signing it out, and the way out of its own a login on a Mac needs (`proxy`, which finds addresses by `names` and `nameservers`) | `signIn/*` |
+| `native` | Althar's own agent, in this process: its turns, its tools and the person's servers (`tools`, which `rmcp` speaks to), at the other end of `Transport::InProcess`; and Copilot's models, asked by Chat Completions, Responses or Messages (`copilot`, whose `http` alone holds the account's credential) | `native/*`, and what `accounts/copilot.ts` of the runtime sends |
 | `web`, `secret` | What Althar asks of the network itself, by the person's proxy and the certificates this computer trusts, and a token that prints as "a secret" | Node's `fetch` as the app starts it |
 | `json`, `dates`, `paths`, `system` | JSON, dates and paths as JavaScript reads and writes them, and the computer that is asked of | |
 
@@ -31,13 +32,15 @@ The runtime asks an entry, never an agent's id.
 - **A request asks for no packed answer.** Node's `fetch` says `accept-encoding`; every other header is the same, by name and value.
 - **A proxy Althar can't use sends nothing.** One that isn't `http:` or `https:`, such as `socks5:`, is no reply, never a request past it.
 - **`NODE_EXTRA_CA_CERTS` isn't read,** as it is Node's own: the computer's certificates are, and `SSL_CERT_FILE` and `SSL_CERT_DIR` on Linux.
+- **Copilot is asked only at Copilot's own addresses.** Each request looks at the address again, and one that answers with another place isn't followed; the TypeScript's `fetch` follows, without the credential.
+- **A stream cut off, and an answer that isn't JSON, are said in Althar's words.** V8's say a piece of what was sent back.
+- **A file that isn't text is never edited,** and a pipe no one writes to reads as empty. The TypeScript writes the first back with its odd bytes replaced, and waits on the second for ever.
+- **The person's servers are spoken to by `rmcp`.** A line of a server's that is no message is passed over, and one that is too long fails its call alone, where the TypeScript's SDK ends the server; what a tool answers isn't held against its output's schema; a server that sends a read elsewhere is followed only within its own origin; and what goes wrong is said by its status, never by the page or the address, either of which may hold a key.
 - **Windows has no keeper.** A Job Object of the kit's holds each tree.
 
-## Still the TypeScript's
+## Still the runtime's
 
-| What | Where it goes |
-| --- | --- |
-| Native Copilot's loop (`native/*`) | `native`, at the other end of `Transport::InProcess` |
+Copilot's account: its sign-in by a code, its renewal and where it is kept (`packages/runtime/src/agents/accounts/copilot.ts`), which `native` asks for by `KeepsCredential`. The real agents (`tests/agents`) are run against the Rust once a session can be started whole.
 
 ## Checks
 
@@ -60,7 +63,7 @@ The two clients with the same agents, each a process, and with one server that p
 ```sh
 cargo build -p althar-agents --example heard
 cd packages/provider-adapters
-ALTHAR_RUST_AGENT_CLIENT=$(git rev-parse --show-toplevel)/target/debug/examples/heard bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts tests/vectors/usageLive.test.ts tests/vectors/signInLive.test.ts --maxWorkers=1
+ALTHAR_RUST_AGENT_CLIENT=$(git rev-parse --show-toplevel)/target/debug/examples/heard bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts tests/vectors/usageLive.test.ts tests/vectors/signInLive.test.ts tests/vectors/nativeLive.test.ts --maxWorkers=1
 ```
 
 `.github/workflows/runtime.yml` runs all of it.

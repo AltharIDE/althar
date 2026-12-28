@@ -74,6 +74,8 @@ agent-client-protocol-schema = { version = "=1.26.1", default-features = false }
 
 # The Model Context Protocol's own SDK: the tools Althar serves its agents (the plan's 1.8).
 rmcp = { version = "=3.17.0", default-features = false }
+# The events `rmcp`'s HTTP client reads, by the crate it names them from.
+sse-stream = "=0.2.6"
 
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"

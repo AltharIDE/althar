@@ -22,6 +22,9 @@ const KEPT: Duration = Duration::from_secs(4);
 /// How long a connection has to open, as Node gives one.
 const OPENS_WITHIN: Duration = Duration::from_secs(10);
 
+/// How many redirects are followed.
+const REDIRECTS: usize = 5;
+
 /// No answer: no network, a proxy that can't be used, a time limit reached, a stream cut off. Never why, as an error of
 /// the network's own can name what was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -38,6 +41,8 @@ struct Shared {
     proxies: Arc<RwLock<Proxies>>,
     /// Made at the first request: reading the certificates this computer trusts takes a while on a Mac.
     client: OnceLock<Option<reqwest::Client>>,
+    /// One that follows a redirect, within the origin it asked.
+    within_origin: OnceLock<Option<reqwest::Client>>,
 }
 
 impl Web {
@@ -47,6 +52,7 @@ impl Web {
             shared: Arc::new(Shared {
                 proxies: Arc::new(RwLock::new(proxies)),
                 client: OnceLock::new(),
+                within_origin: OnceLock::new(),
             }),
         }
     }
@@ -61,18 +67,53 @@ impl Web {
     }
 
     /// The client requests are made with: none where it couldn't be made.
-    pub(crate) async fn client(&self) -> Result<reqwest::Client, NoReply> {
-        if let Some(made) = self.shared.client.get() {
+    async fn client(&self) -> Result<reqwest::Client, NoReply> {
+        self.made(|shared| &shared.client, Policy::none).await
+    }
+
+    /// The client a server of the person's is asked with: it follows a redirect that keeps what was asked, and only to
+    /// where the server is, as what signs a request in is the server's alone. None where the address's proxy can't be
+    /// used.
+    pub(crate) async fn client_within_origin(&self, url: &str) -> Result<reqwest::Client, NoReply> {
+        self.usable(&reqwest::Url::parse(url).map_err(|_| NoReply)?)?;
+        let policy = || {
+            Policy::custom(|attempt| {
+                let from = attempt.previous().last();
+                let kept = matches!(attempt.status().as_u16(), 307 | 308);
+                let within = from.is_some_and(|from| within_origin(from, attempt.url()));
+                if kept && within && attempt.previous().len() <= REDIRECTS {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            })
+        };
+        self.made(|shared| &shared.within_origin, policy).await
+    }
+
+    async fn made(
+        &self,
+        which: fn(&Shared) -> &OnceLock<Option<reqwest::Client>>,
+        redirects: fn() -> Policy,
+    ) -> Result<reqwest::Client, NoReply> {
+        if let Some(made) = which(&self.shared).get() {
             return made.clone().ok_or(NoReply);
         }
         let shared = Arc::clone(&self.shared);
         let made = move || {
-            let make = || client(&shared.proxies);
-            shared.client.get_or_init(make).clone()
+            let make = || client(&shared.proxies, redirects());
+            which(&shared).get_or_init(make).clone()
         };
         // Reads the system's certificates.
         let made = tokio::task::spawn_blocking(made).await;
         made.ok().flatten().ok_or(NoReply)
+    }
+
+    /// Whether an address can be asked: never past the person's proxy because Althar can't read which it is.
+    fn usable(&self, url: &reqwest::Url) -> Result<(), NoReply> {
+        let proxies = self.shared.proxies.read();
+        let proxies = proxies.unwrap_or_else(PoisonError::into_inner);
+        proxies.to(url).map(drop).map_err(|_| NoReply)
     }
 
     /// Sends a request and gives the answer once its head has come, whatever its status.
@@ -80,17 +121,7 @@ impl Web {
         &self,
         request: reqwest::Request,
     ) -> Result<reqwest::Response, NoReply> {
-        let usable = self
-            .shared
-            .proxies
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .to(request.url())
-            .is_ok();
-        if !usable {
-            // Never past the person's proxy because Althar can't read which it is.
-            return Err(NoReply);
-        }
+        self.usable(request.url())?;
         let client = self.client().await?;
         client.execute(request).await.map_err(|_| NoReply)
     }
@@ -109,7 +140,16 @@ pub(crate) fn bearer(token: &Secret) -> Result<HeaderValue, NoReply> {
     Ok(value)
 }
 
-fn client(proxies: &Arc<RwLock<Proxies>>) -> Option<reqwest::Client> {
+/// Whether an address is where another is: the same scheme, host and port, or its `https:` form.
+fn within_origin(from: &reqwest::Url, to: &reqwest::Url) -> bool {
+    let safer = from.scheme() == "http" && to.scheme() == "https";
+    let place = from.host_str() == to.host_str()
+        && (from.origin() == to.origin()
+            || (safer && from.port().is_none() && to.port().is_none()));
+    place && from.username() == to.username() && from.password() == to.password()
+}
+
+fn client(proxies: &Arc<RwLock<Proxies>>, redirects: Policy) -> Option<reqwest::Client> {
     let proxies = Arc::clone(proxies);
     let by = move |url: &reqwest::Url| {
         let proxies = proxies.read().unwrap_or_else(PoisonError::into_inner);
@@ -129,7 +169,7 @@ fn client(proxies: &Arc<RwLock<Proxies>>) -> Option<reqwest::Client> {
         .http1_only()
         .no_proxy()
         .proxy(reqwest::Proxy::custom(by))
-        .redirect(Policy::none())
+        .redirect(redirects)
         .referer(false)
         .retry(reqwest::retry::never())
         .connect_timeout(OPENS_WITHIN)

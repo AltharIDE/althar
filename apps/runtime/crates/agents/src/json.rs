@@ -250,6 +250,13 @@ pub fn over(mut under: Fields, over: Fields) -> Fields {
     under
 }
 
+/// A number JavaScript worked out, as JSON writes it: a whole one with no point.
+pub(crate) fn number_value(double: f64) -> Value {
+    let mut value = Number::from_f64(double).map_or(Value::Null, Value::Number);
+    whole(&mut value);
+    value
+}
+
 /// `Number(text)`, of a text with something in it, where that is a finite number.
 pub(crate) fn number_in(text: &str) -> Option<f64> {
     let text = althar_kit::js::trim(text);

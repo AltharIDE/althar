@@ -7,6 +7,7 @@ pub mod connection;
 mod dates;
 pub mod failures;
 pub mod json;
+pub mod native;
 pub mod paths;
 pub mod processes;
 pub mod programs;
