@@ -21,6 +21,7 @@ use crate::code_hosts::gitlab::{GITLAB_HOSTING, GitLab, access_gitlab};
 use crate::credentials::AdapterOptions;
 use crate::http::{Fetch, without_trailing_slashes};
 use crate::model::{CodeHost, Hosting, Product, Service, Tracker};
+use crate::trackers::linear::{Linear, access_linear};
 
 /// A product's hosted service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,6 +242,14 @@ fn host_alone(made: impl CodeHost + 'static) -> Adapter {
     }
 }
 
+/// An adapter that is a tracker alone.
+fn tracker_alone(made: impl Tracker + 'static) -> Adapter {
+    Adapter {
+        host: None,
+        tracker: Some(Arc::new(made)),
+    }
+}
+
 /// An adapter that is a code host and a tracker.
 fn both(made: impl CodeHost + Tracker + 'static) -> Adapter {
     let made = Arc::new(made);
@@ -429,6 +438,8 @@ static LINEAR_INFO: ProductInfo = ProductInfo {
         prefixes: &["lin_api_"],
         ..plain(Product::Linear, Service::Linear, "Linear").token
     },
+    make: Some(|options| tracker_alone(Linear::new(&options))),
+    access: Some(access_linear),
     ..plain(Product::Linear, Service::Linear, "Linear")
 };
 

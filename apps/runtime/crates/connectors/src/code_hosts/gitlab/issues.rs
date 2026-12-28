@@ -89,17 +89,8 @@ impl Fixed {
         let also: Vec<String> = also.collect();
         Choice {
             also: (!also.is_empty()).then_some(also),
-            ..choice(self.id.to_owned(), self.name.to_owned())
+            ..Choice::new(self.id, self.name)
         }
-    }
-}
-
-fn choice(id: String, name: String) -> Choice {
-    Choice {
-        id,
-        name,
-        also: None,
-        within: None,
     }
 }
 
@@ -450,7 +441,7 @@ impl GitLab {
                 let labels: Vec<LabelAnswer> = self.pages(&at).await?;
                 let labels = labels.into_iter();
                 Ok(labels
-                    .map(|label| choice(label.name.clone(), label.name))
+                    .map(|label| Choice::new(label.name.clone(), label.name))
                     .collect())
             }
             // The project's people, its groups' included, found by a name where one is given.
@@ -465,7 +456,7 @@ impl GitLab {
                 let people: Vec<User> = self.pages(&at).await?;
                 let person = |user: User| Choice {
                     also: Some(vec![user.username.clone()]),
-                    ..choice(
+                    ..Choice::new(
                         user.id.to_string(),
                         user.name.flatten().unwrap_or(user.username),
                     )
@@ -478,7 +469,7 @@ impl GitLab {
                 let milestones: Vec<OpenMilestone> = self.pages(&at).await?;
                 let milestones = milestones.into_iter();
                 Ok(milestones
-                    .map(|one| choice(one.id.to_string(), one.title))
+                    .map(|one| Choice::new(one.id.to_string(), one.title))
                     .collect())
             }
             ChosenField::Project => Err(refusal(IssueField::Project, otherwise)),

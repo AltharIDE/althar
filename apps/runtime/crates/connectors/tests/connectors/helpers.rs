@@ -12,6 +12,10 @@ use althar_connectors::shape::Shape;
 use althar_connectors::trackers::jira::text::{
     AdfNode, adf_of, markdown_of_adf, markdown_of_wiki, wiki_of,
 };
+use althar_connectors::trackers::linear;
+use althar_connectors::trackers::linear::resources::{
+    LinearResource, linear_relation_change, linear_relations_request,
+};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 use url::form_urlencoded::Serializer;
@@ -207,12 +211,40 @@ fn of_bitbucket(step: &Step) -> Option<Value> {
     }
 }
 
+fn of_linear(step: &Step) -> Option<Value> {
+    let input = &step.input;
+    let at = |at: usize| input.get(at).and_then(Value::as_str);
+    match step.call.as_str() {
+        "filterOf" => ok(linear::filter_of(&read(&input[0]))),
+        "linearResourceRequest" => {
+            let resource: LinearResource = read(&input[0]);
+            let given = &input[2];
+            let (id, fields) = (given["id"].as_str(), |name: &str| given[name].as_object());
+            ok(match at(1)? {
+                "list" => {
+                    let limit = given.get("limit").map(read);
+                    resource.list(given["cursor"].as_str(), limit, fields("filter"))
+                }
+                "read" => resource.read(id),
+                _ => resource.save(id, fields("data")),
+            })
+        }
+        "linearRelationsRequest" => ok(linear_relations_request(at(0)?, read(&input[1]), at(2))),
+        "linearRelationChange" => {
+            let kind = read(&input[2]);
+            ok(linear_relation_change(at(0)?, at(1)?, kind, at(3)))
+        }
+        _ => None,
+    }
+}
+
 impl Play for Helpers {
     fn play<'a>(&'a self, step: &'a Step) -> BoxFuture<'a, Option<Value>> {
         Box::pin(async move {
             match step.call.as_str() {
                 "accessGitHub" => self.access(github::access_github, &step.input[0]).await,
                 "accessGitLab" => self.access(gitlab::access_gitlab, &step.input[0]).await,
+                "accessLinear" => self.access(linear::access_linear, &step.input[0]).await,
                 "accessBitbucketCloud" => {
                     let access = cloud::access_bitbucket_cloud;
                     self.access(access, &step.input[0]).await
@@ -225,7 +257,8 @@ impl Play for Helpers {
                     .or_else(|| of_github(step))
                     .or_else(|| of_gitlab(step))
                     .or_else(|| of_bitbucket(step))
-                    .or_else(|| of_jira(step)),
+                    .or_else(|| of_jira(step))
+                    .or_else(|| of_linear(step)),
             }
         })
     }

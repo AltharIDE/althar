@@ -178,7 +178,9 @@ impl Stage {
         // follows none.
         let form = wanted.headers.get("content-type").and_then(Value::as_str)
             == Some("application/x-www-form-urlencoded");
-        let manual = form || wanted.redirect.as_deref() == Some("manual");
+        // One that is an error is a redirect the Rust is shown, and takes for no success.
+        let told = matches!(wanted.redirect.as_deref(), Some("manual" | "error"));
+        let manual = form || told;
         let pairs = [
             ("method", wanted.method.clone(), request.method.clone()),
             ("url", wanted.url.clone(), request.url.clone()),

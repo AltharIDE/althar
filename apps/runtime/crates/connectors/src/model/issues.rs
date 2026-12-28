@@ -252,6 +252,18 @@ pub struct Choice {
     pub within: Option<String>,
 }
 
+impl Choice {
+    /// One that answers to its name alone.
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            also: None,
+            within: None,
+        }
+    }
+}
+
 /// An issue another is part of, as `Tracker::issue` read it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParentIssue {

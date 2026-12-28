@@ -137,15 +137,6 @@ pub(super) fn no_field(field: IssueField) -> Option<&'static str> {
     })
 }
 
-fn choice(id: String, name: String) -> Choice {
-    Choice {
-        id,
-        name,
-        also: None,
-        within: None,
-    }
-}
-
 impl IssueAnswer {
     /// Whether it is a pull request, which GitHub lists among issues.
     pub(super) fn is_pull(&self) -> bool {
@@ -393,7 +384,7 @@ impl GitHub {
                 let labels: Vec<NameAnswer> = self.pages(&at).await?;
                 let labels = labels.into_iter();
                 Ok(labels
-                    .map(|label| choice(label.name.clone(), label.name))
+                    .map(|label| Choice::new(label.name.clone(), label.name))
                     .collect())
             }
             // Those GitHub lets it be assigned to: the repository's people.
@@ -414,14 +405,16 @@ impl GitHub {
                 let milestones: Vec<OpenMilestone> = self.pages(&at).await?;
                 let milestones = milestones.into_iter();
                 Ok(milestones
-                    .map(|one| choice(one.number.to_string(), one.title))
+                    .map(|one| Choice::new(one.number.to_string(), one.title))
                     .collect())
             }
             // The owner's boards still open: a repository's issue goes on any of its owner's.
             ChosenField::Project => {
                 let boards = self.boards(owner).await?.into_iter();
                 let open = boards.filter(|board| !board.closed);
-                Ok(open.map(|board| choice(board.id, board.title)).collect())
+                Ok(open
+                    .map(|board| Choice::new(board.id, board.title))
+                    .collect())
             }
             ChosenField::Type => self.types_of(owner).await,
             ChosenField::Cycle => Err(Self::no_choice(IssueField::Cycle)),
@@ -450,7 +443,7 @@ impl GitHub {
             .into_iter()
             .filter(|kind| kind.is_enabled != Some(false));
         Ok(on
-            .map(|kind| choice(kind.name.clone(), kind.name))
+            .map(|kind| Choice::new(kind.name.clone(), kind.name))
             .collect())
     }
 
