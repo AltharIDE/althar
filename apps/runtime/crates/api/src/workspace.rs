@@ -352,3 +352,112 @@ impl Following {
         events
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORKSPACE: &str = "ws_1";
+
+    /// A log whose changes from `oldest` to `head` are kept, each at the cursor ten times its place.
+    fn log(log: &str, oldest: i64, head: i64) -> LogHead {
+        let kept = head >= oldest && head > 0;
+        LogHead {
+            log: log.to_owned(),
+            archived: false,
+            head,
+            head_cursor: kept.then_some(head * 10),
+            head_checkpoint: kept.then(|| format!("c{head}")),
+            first_cursor: kept.then_some(oldest * 10),
+            oldest: kept.then_some(oldest),
+        }
+    }
+
+    fn at(log: &str, sequence: i64, checkpoint: Option<&str>) -> FeedPosition {
+        wire_position(WORKSPACE, log, sequence, checkpoint)
+    }
+
+    fn begun(logs: &[LogHead], positions: &[FeedPosition]) -> Begun {
+        let kept = |name: &str, sequence: i64| {
+            let log = logs.iter().find(|log| log.log == name)?;
+            let there = log.oldest.is_some_and(|oldest| oldest <= sequence) && sequence <= log.head;
+            there.then(|| (sequence * 10, format!("c{sequence}")))
+        };
+        begin_from(WORKSPACE, 100, logs, positions, |log, sequence| {
+            Ok::<_, std::convert::Infallible>(kept(log, sequence))
+        })
+        .unwrap()
+    }
+
+    /// Each log said to be read again, by why.
+    fn said(begun: &Begun) -> Vec<(String, Why)> {
+        let one = |event: &HeardEvent| match event {
+            HeardEvent::SnapshotRequired(event) => (event.log.clone(), event.why.clone()),
+            other => panic!("{other:?} before any change"),
+        };
+        begun.said.iter().map(one).collect()
+    }
+
+    #[test]
+    fn goes_on_from_the_earliest_place_held() {
+        let logs = [log("", 1, 9), log("p1", 1, 6), log("p2", 1, 3)];
+        let held = [
+            at("", 9, Some("c9")),
+            at("p1", 4, Some("c4")),
+            at("p2", 3, Some("c3")),
+        ];
+        let begun = begun(&logs, &held);
+        assert_eq!(said(&begun), []);
+        assert_eq!(begun.start, 30);
+        let sent = [("", 9), ("p1", 4), ("p2", 3)].map(|(log, at)| (log.to_owned(), at));
+        assert_eq!(begun.sent, HashMap::from(sent));
+    }
+
+    #[test]
+    fn reads_a_log_from_its_first_change_where_nothing_of_it_is_held() {
+        let begun = begun(&[log("", 1, 9)], &[at("", 0, None)]);
+        assert_eq!(said(&begun), []);
+        assert_eq!((begun.start, begun.sent[""]), (9, 0));
+    }
+
+    #[test]
+    fn says_each_place_it_cannot_go_on_from_and_follows_the_log_from_its_head() {
+        for (position, why) in [
+            (at("p1", 7, Some("c7")), Why::Elsewhere),
+            (at("p1", 2, Some("c2")), Why::TooOld),
+            (at("p1", 0, None), Why::TooOld),
+            (at("p1", 5, Some("another's")), Why::Mismatch),
+            (at("p1", 5, None), Why::Mismatch),
+        ] {
+            let begun = begun(&[log("p1", 3, 6)], std::slice::from_ref(&position));
+            assert_eq!(said(&begun), [("p1".to_owned(), why)], "{position:?}");
+            assert_eq!((begun.start, begun.sent["p1"]), (100, 6), "{position:?}");
+        }
+    }
+
+    #[test]
+    fn says_a_log_of_no_project_here_is_elsewhere() {
+        let begun = begun(&[], &[at("p9", 1, Some("c1"))]);
+        assert_eq!(said(&begun), [("p9".to_owned(), Why::Elsewhere)]);
+        assert!(begun.sent.is_empty());
+    }
+
+    #[test]
+    fn says_a_log_with_changes_that_is_not_held_unless_it_began_since_or_is_archived() {
+        let archived = LogHead {
+            archived: true,
+            ..log("old", 1, 4)
+        };
+        let since = LogHead {
+            first_cursor: Some(101),
+            ..log("new", 1, 2)
+        };
+        let begun = begun(&[log("p1", 1, 6), log("none", 1, 0), archived, since], &[]);
+        assert_eq!(said(&begun), [("p1".to_owned(), Why::Unheld)]);
+        let sent = [("p1", 6), ("none", 0), ("old", 4), ("new", 0)];
+        assert_eq!(
+            begun.sent,
+            HashMap::from(sent.map(|(log, at)| (log.to_owned(), at)))
+        );
+    }
+}

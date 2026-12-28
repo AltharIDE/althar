@@ -1,10 +1,11 @@
-//! A project's canvases (packages/runtime/src/coordinator/canvases/canvases.ts, `list` and `get`), and where each is saved in
+//! A project's canvases (packages/runtime/src/coordinator/canvases/canvases.ts, `list`, `get` and `text`), and where each is saved in
 //! a repository (canvasSaves.ts, `saved`).
 
-use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
-use althar_wire::generated::{CanvasDetail, CanvasSummary};
+use althar_rt_store::{Artifacts, ReadError};
+use althar_wire::generated::{CanvasDetail, CanvasSummary, CanvasText};
 use rusqlite::{Connection, Row};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::json::{made, parse};
@@ -71,6 +72,81 @@ pub fn get(connection: &Connection, canvas_id: &str) -> Result<CanvasDetail, Rea
         "comments": comments(connection, canvas_id)?,
     });
     made(|| format!("the canvas {canvas_id}"), detail)
+}
+
+/// The bytes of a Markdown, Mermaid or SVG entry the window reads to draw, at most (`CANVAS_LIMITS.text`).
+const TEXT_READ: f64 = (2 * 1024 * 1024) as f64;
+
+/// A version of a canvas, as its files are found: by its manifest, and the file drawn first.
+pub struct Drawn {
+    manifest: String,
+    entry: String,
+    /// What a refusal names it by.
+    named: String,
+}
+
+/// A version's manifest, as the artifact store keeps it (`CanvasManifest`).
+#[derive(Deserialize)]
+struct Manifest {
+    #[serde(rename = "entry")]
+    _entry: String,
+    files: Vec<ManifestFile>,
+}
+
+#[derive(Deserialize)]
+struct ManifestFile {
+    path: String,
+    sha256: String,
+    size: f64,
+    #[serde(rename = "type")]
+    _type: String,
+}
+
+/// The version a client reads the text of.
+pub fn drawn(connection: &Connection, canvas_id: &str, version: f64) -> Result<Drawn, ReadError> {
+    first(
+        connection,
+        "SELECT id FROM canvases WHERE id = ?1",
+        [canvas_id],
+        |_| Ok(()),
+    )?
+    .ok_or_else(|| ReadError::not_found("canvas", canvas_id))?;
+    let named = format!("{canvas_id}:{version}");
+    let found = first(
+        connection,
+        "SELECT v.manifest, v.entry FROM canvas_versions v WHERE v.canvas_id = ?1 AND v.number = ?2",
+        (canvas_id, version),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let Some((manifest, entry)) = found else {
+        return Err(ReadError::not_found("canvas_version", named));
+    };
+    Ok(Drawn {
+        manifest,
+        entry,
+        named,
+    })
+}
+
+/// The text of the file a version draws first (`text`), as its manifest has it: none kept, or one longer than the window
+/// draws, isn't there.
+pub fn text(drawn: Drawn, artifacts: &Artifacts) -> Result<CanvasText, ReadError> {
+    let found = || {
+        let manifest: Manifest =
+            serde_json::from_value(parse(&artifacts.text(&drawn.manifest)?)).ok()?;
+        let entry = manifest
+            .files
+            .into_iter()
+            .find(|file| file.path == drawn.entry)
+            .filter(|entry| entry.size <= TEXT_READ)?;
+        Some(CanvasText {
+            text: artifacts.text(&entry.sha256)?,
+            path: entry.path,
+            bytes: entry.size.into(),
+            extra: Default::default(),
+        })
+    };
+    found().ok_or_else(|| ReadError::not_found("canvas_text", drawn.named.as_str()))
 }
 
 /// A canvas as its list shows it, by its latest version; none for one with none.

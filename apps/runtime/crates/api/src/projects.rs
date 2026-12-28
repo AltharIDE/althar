@@ -3,15 +3,17 @@
 
 use althar_rt_read::{automations, canvases, devices, project, search, tasks};
 use althar_wire::generated::{
-    AutomationSnapshot, AutomationsSnapshot, CanvasDetail, CanvasSummary, ClientPage, FoundTasks,
-    GetAutomationPayload, GetAutomationsPayload, GetCanvasPayload, GetInstructionsPayload,
-    GetPinsPayload, GetProjectNotesPayload, GetProjectPulsePayload, GetProjectTrackerPayload,
-    Instructions, ListCanvasesPayload, ListClientDevicesPayload, ListTasksPayload, ProjectNote,
-    ProjectPulse, ProjectTracker, SearchTasksPayload, TaskList,
+    AutomationSnapshot, AutomationsSnapshot, CanvasDetail, CanvasSummary, CanvasText, ClientPage,
+    FoundTasks, GetAutomationPayload, GetAutomationsPayload, GetCanvasPayload,
+    GetInstructionsPayload, GetPinsPayload, GetProjectNotesPayload, GetProjectPulsePayload,
+    GetProjectTrackerPayload, Instructions, ListCanvasesPayload, ListClientDevicesPayload,
+    ListTasksPayload, ProjectNote, ProjectPulse, ProjectTracker, ReadCanvasTextPayload,
+    SearchTasksPayload, TaskList,
 };
 use althar_wire::server::Answered;
 
-use crate::{Asked, read};
+use crate::errors::read_failed;
+use crate::{Asked, lane, read};
 
 /// `ListTasks`.
 pub async fn list_tasks(asked: Asked<ListTasksPayload>) -> Answered<TaskList> {
@@ -112,4 +114,18 @@ pub async fn list_client_devices(asked: Asked<ListClientDevicesPayload>) -> Answ
         devices::clients(connection, payload.after.as_deref(), payload.limit)
     })
     .await
+}
+
+/// `ReadCanvasText`.
+pub async fn read_canvas_text(
+    (services, caller, payload): Asked<ReadCanvasTextPayload>,
+) -> Answered<CanvasText> {
+    let read = services.queries.read_kept(
+        lane(&caller),
+        move |connection, _| {
+            canvases::drawn(connection, &payload.canvas_id, payload.version.into())
+        },
+        canvases::text,
+    );
+    read.await.map_err(read_failed("ReadCanvasText"))
 }

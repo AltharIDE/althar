@@ -20,6 +20,7 @@ pub mod home;
 pub mod items;
 mod json;
 pub mod objects;
+pub mod output;
 pub mod project;
 pub mod projects;
 pub mod search;
@@ -28,7 +29,7 @@ pub mod tasks;
 use std::sync::Arc;
 
 use althar_kit::clock::SharedClock;
-use althar_rt_store::{Config, Cpu, Instance, Lane, ReadError, Reads};
+use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, ReadError, Reads};
 
 /// A reader's connection, as a read is given it.
 pub use rusqlite::Connection;
@@ -68,6 +69,20 @@ impl Queries {
         let reading = self.reading.clone();
         self.reads
             .run(lane, move |connection| read(connection, &reading))
+            .await
+    }
+
+    /// Runs a read, then what reads the artifacts it found: they wait on the disk, so once the reader is given back.
+    pub async fn read_kept<F: Send + 'static, T: Send + 'static>(
+        &self,
+        lane: Lane,
+        read: impl FnOnce(&Connection, &Reading) -> Result<F, ReadError> + Send + 'static,
+        kept: impl FnOnce(F, &Artifacts) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, ReadError> {
+        let found = self.read(lane, read).await?;
+        let config = self.reading.config.clone();
+        self.cpu
+            .run(lane, move || kept(found, &config.artifacts))
             .await
     }
 }

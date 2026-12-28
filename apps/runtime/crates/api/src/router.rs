@@ -46,6 +46,7 @@ served! {
     answer GetOlderSettled => home::get_older_settled;
     answer GetThreadItem => threads::get_thread_item;
     answer GetThreadItems => threads::get_thread_items;
+    answer ReadOutput => threads::read_output;
     answer GetCollections => threads::get_collections;
     answer ListTasks => projects::list_tasks;
     answer GetPins => projects::get_pins;
@@ -57,6 +58,7 @@ served! {
     answer GetAutomation => projects::get_automation;
     answer ListCanvases => projects::list_canvases;
     answer GetCanvas => projects::get_canvas;
+    answer ReadCanvasText => projects::read_canvas_text;
     answer SearchTasks => projects::search_tasks;
     answer ListClientDevices => projects::list_client_devices;
     stream Watch => workspace::watch;

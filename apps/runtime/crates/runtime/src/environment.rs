@@ -56,6 +56,11 @@ impl Environment {
     pub fn backups(&self) -> PathBuf {
         self.profile.join("backups")
     }
+
+    /// Where the bytes the record names are kept.
+    pub fn artifacts(&self) -> PathBuf {
+        self.profile.join("artifacts")
+    }
 }
 
 /// The version of Althar that opened a profile's store last, kept beside it (`lastOpenedBy`); none where none said, or

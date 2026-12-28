@@ -6,9 +6,11 @@ use std::collections::HashSet;
 use althar_rt_read::cards::Cards;
 use althar_rt_read::collections;
 use althar_rt_read::items::item_shown;
+use althar_rt_read::output;
 use althar_rt_store::ReadError;
 use althar_wire::generated::{
-    CollectionsRead, GetCollectionsPayload, GetThreadItemPayload, GetThreadItemsPayload, ThreadItem,
+    CollectionsRead, GetCollectionsPayload, GetThreadItemPayload, GetThreadItemsPayload,
+    OutputText, ReadOutputPayload, ThreadItem,
 };
 use althar_wire::server::Answered;
 
@@ -66,4 +68,16 @@ pub async fn get_collections(
             collections::collections(connection, reading, &payload.collections)
         });
     read.await.map_err(read_failed("GetCollections"))
+}
+
+/// `ReadOutput`.
+pub async fn read_output(
+    (services, caller, payload): Asked<ReadOutputPayload>,
+) -> Answered<OutputText> {
+    let read = services.queries.read_kept(
+        lane(&caller),
+        move |connection, _| output::output(connection, &payload.thread_id, &payload.item_id),
+        output::text,
+    );
+    read.await.map_err(read_failed("ReadOutput"))
 }

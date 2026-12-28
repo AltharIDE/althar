@@ -1,10 +1,14 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
+import { artifactsOf } from './compare'
 import type { Busy } from './seeds'
 
 /*
  * What a project's own screens show, written straight into a store that is closed: pins, notes, instructions, a tracker,
- * automations with their runs, canvases with their comments, and paired devices. Each in more than one state, so each branch
+ * automations with their runs, canvases with their files and comments, what commands printed, and paired devices. Each in more than one state, so each branch
  * of what reads them is taken; the store's own checks hold every row, and what a row points at is there.
  */
 
@@ -167,9 +171,40 @@ export const keepAll = ({ database, projects, tasks, coordinator }: Busy) => {
   }
 
   const digest = (number: number) => number.toString(16).padStart(64, '0')
+  const artifacts = artifactsOf(database)
+  /** Bytes kept as the artifact store keeps them, by their digest. */
+  const kept = (bytes: string | Uint8Array) => {
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    mkdirSync(join(artifacts, sha256.slice(0, 2)), { recursive: true })
+    writeFileSync(join(artifacts, sha256.slice(0, 2), sha256), bytes)
+    return sha256
+  }
+  const drawn = (bytes: string | Uint8Array, size = bytes.length) => ({
+    path: 'index.md',
+    sha256: kept(bytes),
+    size,
+    type: 'text/markdown',
+  })
+  const marked = Uint8Array.of(0xef, 0xbb, 0xbf, 0x61, 0xe2, 0x82, 0x7a, 0xff, 0xed, 0xa0, 0x80)
+  const other_ = { path: 'a.css', sha256: digest(1), size: 1, type: 'text/css' }
+  /** What each version drawn keeps: its text, one that is part no text, and each way there is none to read. */
+  const manifests = [
+    { entry: 'index.md', files: [other_, drawn('# Words\n\nAnd “more”: 🙂\r\n')] },
+    { entry: 'index.md', files: [drawn(marked, 11.5)] },
+    { entry: 'index.md', files: [drawn('Two of a path'), drawn('the second')], more: 1 },
+    { entry: 'index.md', files: [drawn('As much as is drawn', 2 * 1024 * 1024)] },
+    { entry: 'index.md', files: [drawn('More than is drawn', 2 * 1024 * 1024 + 1)] },
+    { entry: 'index.md', files: [other_] },
+    { entry: 'index.md', files: [{ ...drawn('No bytes'), sha256: digest(1) }] },
+    { entry: 'index.md', files: [{ ...drawn('No type'), type: undefined }] },
+    { files: [drawn('No entry')] },
+    { entry: 'index.md', files: [drawn('One wrong beside it'), { path: 'b' }] },
+  ].map((manifest) => kept(JSON.stringify(manifest)))
+  manifests.push(kept('{"entry":'), kept('null'), digest(1), kept('7'), kept('{"entry":"x","entry":"index.md","files":[],"files":null}'))
+  let drawing = 0
   const repository = one('SELECT id FROM repository_bindings WHERE project_id = ?', first)
   const said = one('SELECT id FROM user_inputs')
-  for (const [index, versions] of [3, 1, 2, 0].entries()) {
+  for (const [index, versions] of [14, 1, 2, 0].entries()) {
     const canvas = id('cnv', index + 1)
     put('canvases', {
       id: canvas,
@@ -188,7 +223,7 @@ export const keepAll = ({ database, projects, tasks, coordinator }: Busy) => {
         canvas_id: canvas,
         number,
         base: number === 1 ? null : number - 1,
-        manifest: digest(number),
+        manifest: index === 0 ? (manifests[drawing++] ?? '') : (manifests[number + 12] ?? ''),
         entry: 'index.md',
         entry_sha256: digest(number + 9),
         kind: 'markdown',
@@ -263,6 +298,34 @@ export const keepAll = ({ database, projects, tasks, coordinator }: Busy) => {
       problem: last === null ? 'No way to push.' : null,
     })
 
+  // What commands printed, whole, cut short, partly no text, and kept nowhere or under what is no digest.
+  const outputs = [
+    { sha256: kept('done\n'), dropped: 0 },
+    { sha256: kept(marked), dropped: 12_345 },
+    { sha256: kept(''), dropped: 0.5 },
+    { sha256: kept('Said, not run') },
+    { sha256: kept('No count') },
+    { sha256: digest(1), dropped: 0 },
+    { sha256: 'no digest', dropped: 0 },
+    { sha256: 7, dropped: 0 },
+    { sha256: null },
+    null,
+  ]
+  const session = one('SELECT id FROM provider_sessions LIMIT 1')
+  const top = Number(one('SELECT max(sequence) FROM thread_items WHERE thread_id = ?', coordinator))
+  for (const [index, output] of outputs.entries())
+    put('thread_items', {
+      id: id('item', index),
+      project_id: first,
+      thread_id: coordinator,
+      sequence: top + index + 1,
+      kind: index === 3 ? 'agent_message' : 'tool_call',
+      tool_call_id: index === 3 ? null : `kept-${index}`,
+      provider_session_id: session,
+      content: JSON.stringify({ title: 'Ran it', output }),
+      created_at: at(index),
+    })
+
   for (let index = 1; index <= 5; index += 1) {
     const paired = id('dev', index)
     put('devices', { id: paired, name: `Phone ${index}`, created_at: at(index) })
@@ -281,6 +344,7 @@ export const keepAll = ({ database, projects, tasks, coordinator }: Busy) => {
   return {
     automations: schedules.map((_, index) => id('auto', index + 1)),
     canvases: [1, 2, 3, 4].map((number) => id('cnv', number)),
+    outputs: outputs.map((_, index) => id('item', index)),
     devices: [1, 2, 3, 4, 5].map((number) => id('dev', number)),
   }
 }

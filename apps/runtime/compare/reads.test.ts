@@ -344,6 +344,16 @@ describe('a store of what each project keeps beside its tasks', () => {
       for (const automationId of [...kept.automations, 'auto_gone'])
         yield* same(runtimes, 'GetAutomation', (client) => client.GetAutomation({ automationId }), withoutCursor)
       for (const canvasId of [...kept.canvases, 'cnv_gone']) yield* same(runtimes, 'GetCanvas', (client) => client.GetCanvas({ canvasId }))
+      const versions = [...Array.from({ length: 15 }, (_, index) => index + 1), 0, 1.5, -1, 1e21]
+      for (const [canvasId, version] of [
+        ...versions.map((version) => [kept.canvases[0] ?? '', version] as const),
+        ...kept.canvases.map((canvasId) => [canvasId, 2] as const),
+        ['cnv_gone', 1] as const,
+      ])
+        yield* same(runtimes, 'ReadCanvasText', (client) => client.ReadCanvasText({ canvasId, version }))
+      for (const itemId of [...kept.outputs, 'item_gone'])
+        for (const threadId of [store.coordinator, 'thr_gone'])
+          yield* same(runtimes, 'ReadOutput', (client) => client.ReadOutput({ threadId, itemId }))
       for (const limit of [1, 2, 5, 100]) yield* same(runtimes, 'ListClientDevices', (client) => client.ListClientDevices({ limit }))
       for (const after of kept.devices)
         yield* same(runtimes, 'ListClientDevices', (client) => client.ListClientDevices({ after: after as never, limit: 2 }))

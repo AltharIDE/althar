@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { MessageChannel } from 'node:worker_threads'
 import type { Duplex } from 'node:stream'
@@ -31,6 +31,9 @@ export const clientOver = (port: PortLike) =>
 
 export type Client = Effect.Success<ReturnType<typeof clientOver>>
 
+/** Where a seeded store's artifacts are kept: beside it, as a profile has them. */
+export const artifactsOf = (database: string) => join(dirname(database), 'artifacts')
+
 /** The TypeScript runtime over a store, settled, and a window's client of it, until the scope closes. */
 const typescript = (database: string, worktreeRoot: string) =>
   Effect.gen(function* () {
@@ -44,6 +47,7 @@ const typescript = (database: string, worktreeRoot: string) =>
         secrets: Secrets.memory(),
         connectors: fakeConnectors({}),
         accountsRoot: folder('accounts'),
+        artifactsRoot: artifactsOf(database),
         agentsRoot: folder('agents'),
         busy: { machine: ROOMY },
         checksAppear: Duration.zero,
@@ -193,6 +197,8 @@ export const both = (seeded: Seeded) =>
       const from = new DatabaseSync(seeded.database, { readOnly: true })
       await backup(from, join(profile, 'althar.sqlite'))
       from.close()
+      const artifacts = artifactsOf(seeded.database)
+      if (existsSync(artifacts)) cpSync(artifacts, artifactsOf(join(profile, 'althar.sqlite')), { recursive: true })
     })
     const { runtime, client } = yield* rust(profile, seeded.worktreeRoot)
     return { ts, rs: client, runtime, profile, database: seeded.database, compared: new Map<string, number>() }

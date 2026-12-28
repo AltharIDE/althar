@@ -13,7 +13,7 @@ use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{OpenError, Options, Store};
 use althar_rt_api::{Api, Services};
 use althar_rt_read::{Queries, Reading};
-use althar_rt_store::{Config, Instance, Lane, ReadError, Reads};
+use althar_rt_store::{Artifacts, Config, Instance, Lane, ReadError, Reads};
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use tokio::sync::watch;
 
@@ -70,6 +70,7 @@ impl Runtime {
         let instance = Arc::new(instance);
         let config = Config {
             worktree_root: environment.worktrees.clone(),
+            artifacts: Artifacts::new(environment.artifacts()),
             app_version: environment.app_version.clone(),
         };
         let reading = Reading {
