@@ -11,10 +11,14 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+althar-domain = { path = "../domain" }
 jiff.workspace = true
 # Named only to hold SQLite's version: the one Node 24's `node:sqlite` has (the workspace's pin says why).
 libsqlite3-sys = { workspace = true, features = ["bundled"] }
+ring.workspace = true
 rusqlite = { workspace = true, features = ["backup", "bundled"] }
+ryu-js.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }

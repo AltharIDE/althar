@@ -1,0 +1,233 @@
+//! JSON as the TypeScript runtime writes it, byte for byte: what either runtime wrote is read, compared as text and
+//! digested by the other (docs/plans/native/runtime.md, 1.5). [`Json`] keeps an object's fields in the order they are
+//! given, as a JavaScript object does; [`Json::text`] is `JSON.stringify`, and [`Json::canonical`] the store's
+//! `canonicalJson`, whose keys are sorted (packages/persistence-sqlite/src/writes/canonicalJson.ts).
+
+use std::cmp::Ordering;
+
+use ring::digest::{SHA256, digest};
+use serde_json::Value;
+
+/// A JSON value whose objects keep the order of their fields.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Json {
+    /// `null`.
+    Null,
+    /// `true` or `false`.
+    Bool(bool),
+    /// A number, which JavaScript has one kind of.
+    Number(f64),
+    /// Text.
+    Text(String),
+    /// An array.
+    List(Vec<Json>),
+    /// An object, its fields in the order they were given.
+    Fields(Vec<(String, Json)>),
+}
+
+/// An object of fields in the order given, each a name and what converts into [`Json`]. One given with `if`, as
+/// `"onto" if onto`, is left out where it is none, as a field JavaScript has as `undefined` is.
+#[macro_export]
+macro_rules! fields {
+    ($($name:literal $(if $maybe:expr)? $(=> $value:expr)?),* $(,)?) => {{
+        #[allow(unused_mut)]
+        let mut fields: Vec<(String, $crate::json::Json)> = Vec::new();
+        $(
+            $(if let Some(value) = $maybe { fields.push(($name.to_owned(), $crate::json::Json::from(value))); })?
+            $(fields.push(($name.to_owned(), $crate::json::Json::from($value)));)?
+        )*
+        $crate::json::Json::Fields(fields)
+    }};
+}
+
+impl Json {
+    /// `JSON.stringify` of it.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out, false);
+        out
+    }
+
+    /// `canonicalJson` of it: each object's keys sorted, so equal values always make equal text.
+    pub fn canonical(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out, true);
+        out
+    }
+
+    fn write(&self, out: &mut String, sorted: bool) {
+        match self {
+            Json::Null => out.push_str("null"),
+            Json::Bool(true) => out.push_str("true"),
+            Json::Bool(false) => out.push_str("false"),
+            Json::Number(number) => out.push_str(&number_text(*number)),
+            Json::Text(text) => write_text(out, text),
+            Json::List(items) => {
+                out.push('[');
+                for (at, item) in items.iter().enumerate() {
+                    if at > 0 {
+                        out.push(',');
+                    }
+                    item.write(out, sorted);
+                }
+                out.push(']');
+            }
+            Json::Fields(fields) => {
+                out.push('{');
+                for (at, (name, value)) in in_order(fields, sorted).into_iter().enumerate() {
+                    if at > 0 {
+                        out.push(',');
+                    }
+                    write_text(out, name);
+                    out.push(':');
+                    value.write(out, sorted);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+/// An object's fields as JavaScript gives them: those named as an array's places are first, by number, then the rest in
+/// the order they were given, or sorted by their UTF-16 units, as `<` compares two texts.
+fn in_order(fields: &[(String, Json)], sorted: bool) -> Vec<&(String, Json)> {
+    let mut ordered: Vec<&(String, Json)> = fields.iter().collect();
+    ordered.sort_by(|(a, _), (b, _)| match (place(a), place(b)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) if sorted => a.encode_utf16().cmp(b.encode_utf16()),
+        (None, None) => Ordering::Equal,
+    });
+    ordered
+}
+
+/// The array place a key names, written as JavaScript writes one: `0`, `17`, never `017`, at most 2^32 - 2.
+fn place(key: &str) -> Option<u32> {
+    let whole = key == "0" || !key.starts_with('0');
+    let digits = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit());
+    (whole && digits)
+        .then(|| key.parse().ok())
+        .flatten()
+        .filter(|place| *place != u32::MAX)
+}
+
+/// A number as JavaScript writes it; one JSON can't say is `null`.
+fn number_text(number: f64) -> String {
+    if !number.is_finite() {
+        return "null".to_owned();
+    }
+    ryu_js::Buffer::new().format_finite(number).to_owned()
+}
+
+/// A text as JSON, escaped as `JSON.stringify` escapes it: the quote, the backslash and what comes before a space.
+fn write_text(out: &mut String, text: &str) {
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            control if control < ' ' => {
+                out.push_str("\\u00");
+                for digit in [u32::from(control) >> 4, u32::from(control) & 0xF] {
+                    out.push(char::from_digit(digit, 16).unwrap_or('0'));
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+}
+
+/// SHA-256 of a text, as 64 lowercase hex digits (`sha256Hex`).
+pub fn sha256_hex(text: &str) -> String {
+    let digest = digest(&SHA256, text.as_bytes());
+    let digit = |nibble: u8| char::from_digit(u32::from(nibble), 16).unwrap_or('0');
+    (digest.as_ref().iter())
+        .flat_map(|byte| [digit(byte >> 4), digit(byte & 0xF)])
+        .collect()
+}
+
+/// A digest of the environment a child is started with, for its process record: which variables, and their values, so a
+/// process either runtime started is known by the other (`environmentDigest`, packages/provider-adapters).
+pub fn environment_digest<'a>(variables: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let mut variables: Vec<(&str, &str)> = variables.into_iter().collect();
+    variables.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+    let entries = (variables.into_iter())
+        .map(|(name, value)| Json::List(vec![name.into(), value.into()]))
+        .collect();
+    sha256_hex(&Json::List(entries).text())
+}
+
+/// An object read by serde_json has its keys sorted, not as they came: [`Json::canonical`] of it is what it was, and
+/// [`Json::text`] only where nobody compares the order.
+impl From<Value> for Json {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Null => Json::Null,
+            Value::Bool(flag) => Json::Bool(flag),
+            Value::Number(number) => Json::Number(number.as_f64().unwrap_or(f64::NAN)),
+            Value::String(text) => Json::Text(text),
+            Value::Array(items) => Json::List(items.into_iter().map(Json::from).collect()),
+            Value::Object(fields) => Json::Fields(
+                (fields.into_iter())
+                    .map(|(name, value)| (name, Json::from(value)))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl From<bool> for Json {
+    fn from(flag: bool) -> Self {
+        Json::Bool(flag)
+    }
+}
+
+impl From<f64> for Json {
+    fn from(number: f64) -> Self {
+        Json::Number(number)
+    }
+}
+
+impl From<i64> for Json {
+    fn from(number: i64) -> Self {
+        Json::Number(number as f64)
+    }
+}
+
+impl From<&str> for Json {
+    fn from(text: &str) -> Self {
+        Json::Text(text.to_owned())
+    }
+}
+
+impl From<String> for Json {
+    fn from(text: String) -> Self {
+        Json::Text(text)
+    }
+}
+
+impl From<&String> for Json {
+    fn from(text: &String) -> Self {
+        Json::Text(text.clone())
+    }
+}
+
+impl<T: Into<Json>> From<Vec<T>> for Json {
+    fn from(items: Vec<T>) -> Self {
+        Json::List(items.into_iter().map(Into::into).collect())
+    }
+}
+
+/// None is `null`; a field that is to be left out where it is none is given with `if` (`fields!`).
+impl<T: Into<Json>> From<Option<T>> for Json {
+    fn from(maybe: Option<T>) -> Self {
+        maybe.map_or(Json::Null, Into::into)
+    }
+}

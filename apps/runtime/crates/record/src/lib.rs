@@ -14,6 +14,10 @@
 //! - **The readers** ([`Store::read`]): two lanes, one for what the person waits on and one for the rest, each a thread
 //!   with a read-only connection of its own, eight statements in flight and thirty-two held.
 //!
+//! - **The ledger** ([`ledger`]): what every write goes through: rows and their revisions, facts, the client feed with
+//!   what caused each change, commands' receipts and their digests ([`json`]).
+//! - **States** ([`states`]): each state with a lifecycle, written by its own module and nowhere else.
+//!
 //! No work logic lives here: the cloud's sync service can link it as the runtime does (the plan's 1.10).
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -22,14 +26,18 @@ pub mod backups;
 pub mod dump;
 mod error;
 mod files;
+pub mod json;
+pub mod ledger;
 mod maintenance;
 pub mod migrations;
 mod open;
 mod owner;
 mod readers;
+pub mod states;
 mod writer;
 
 pub use error::{OpenError, StoreError};
+pub use ledger::{Cause, Change, Envelope, Fact, Ledger, Making, Set, WriteError, Writing};
 pub use maintenance::MAINTENANCE_SUFFIX;
 pub use migrations::{MIGRATIONS_TABLE, Migration};
 pub use open::{Clock, Location, Options, PREPARED, Store};

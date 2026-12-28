@@ -65,10 +65,14 @@ dependencies = [
 name = "althar-record"
 version = "0.0.0"
 dependencies = [
+ "althar-domain",
  "jiff",
  "libsqlite3-sys",
+ "ring",
  "rusqlite",
  "rustix",
+ "ryu-js",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

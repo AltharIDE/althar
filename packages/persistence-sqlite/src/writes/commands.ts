@@ -11,6 +11,10 @@ interface Receipt {
   readonly result: string
 }
 
+/** A command's digest, as its receipt keeps it: what it is, whom it is for and what it says, so its id can't come again with something else. */
+export const payloadDigest = (command: Pick<CommandEnvelope, 'commandType' | 'onBehalfOfActorId' | 'payload'>) =>
+  sha256Hex(canonicalJson({ commandType: command.commandType, onBehalfOf: command.onBehalfOfActorId ?? null, payload: command.payload }))
+
 /**
  * Runs commands exactly once (docs/architecture/02). A command runs in one
  * transaction with its receipt. Receipts are kept per actor: a retry of the
@@ -45,14 +49,12 @@ export class Commands extends Context.Service<
       }) =>
         Effect.gen(function* () {
           const { envelope } = options
-          const payloadDigest = sha256Hex(
-            canonicalJson({ commandType: envelope.commandType, onBehalfOf: envelope.onBehalfOfActorId ?? null, payload: envelope.payload }),
-          )
+          const digest = payloadDigest(envelope)
           const [previous] = yield* sql<Receipt>`
             SELECT command_type, payload_digest, result FROM command_receipts
             WHERE actor_id = ${envelope.actorId} AND command_id = ${envelope.commandId}`
           if (previous !== undefined) {
-            if (previous.commandType !== envelope.commandType || previous.payloadDigest !== payloadDigest) {
+            if (previous.commandType !== envelope.commandType || previous.payloadDigest !== digest) {
               return yield* new CommandIdReused({ commandId: envelope.commandId })
             }
             return yield* Schema.decodeUnknownEffect(options.result)(JSON.parse(previous.result))
@@ -67,7 +69,7 @@ export class Commands extends Context.Service<
             onBehalfOfActorId: envelope.onBehalfOfActorId ?? null,
             commandType: envelope.commandType,
             schemaVersion: envelope.schemaVersion,
-            payloadDigest,
+            payloadDigest: digest,
             deviceId: envelope.deviceId,
             projectId: options.projectId ?? null,
             aggregateId: envelope.aggregateId ?? null,

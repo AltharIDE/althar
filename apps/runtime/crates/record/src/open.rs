@@ -222,9 +222,27 @@ impl Store {
         R: Send + 'static,
         E: From<StoreError> + Send + 'static,
     {
+        self.write_then(body, |_| ()).await
+    }
+
+    /// Runs `body` as [`Store::write`] does, then `committed`, still on the writer's thread, once its transaction is, and
+    /// before whoever asked goes on: what tells others the store has grown, so it does nothing but pass it on.
+    pub(crate) async fn write_then<R, E>(
+        &self,
+        body: impl FnOnce(&Transaction<'_>) -> Result<R, E> + Send + 'static,
+        committed: impl FnOnce(&R) + Send + 'static,
+    ) -> Result<R, E>
+    where
+        R: Send + 'static,
+        E: From<StoreError> + Send + 'static,
+    {
         self.inner
             .writer
-            .run(move |connection| transaction(connection, body))
+            .run(move |connection| {
+                let given = transaction(connection, body)?;
+                committed(&given);
+                Ok(given)
+            })
             .await
             .map_err(E::from)?
     }

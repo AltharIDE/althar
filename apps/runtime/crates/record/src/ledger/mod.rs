@@ -1,0 +1,155 @@
+//! The operational record and the client change feed (packages/persistence-sqlite/src/writes; docs/architecture/07):
+//! every write of the runtime's is a [`Ledger::write`], one transaction on the writer's thread, given a [`Writing`],
+//! through which rows are made and changed, facts recorded and changes said, each with what caused it. A change is on the
+//! feed in the transaction that makes it, and whoever listens is told once that is committed.
+
+mod error;
+mod feed;
+mod making;
+mod receipts;
+mod rows;
+mod statement;
+
+use std::cell::Cell;
+use std::sync::Arc;
+
+use rusqlite::{Connection, Transaction};
+
+pub use error::WriteError;
+pub use feed::{Change, Fact};
+pub use making::{Making, Now};
+pub use receipts::Envelope;
+#[doc(hidden)]
+pub use rows::may_set;
+pub use rows::{Set, Table};
+pub use statement::Statement;
+
+use crate::open::Store;
+
+/// What a change made now is caused by (`ChangeCause`): the actor making it, and the command it answers, where one is. It is
+/// given to the writes a command's handler makes as it is answered; what is written after, or by Althar's own work, is
+/// given none, and names nobody but the actor of the facts it records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cause {
+    /// Who makes it.
+    pub actor_id: String,
+    /// The command being answered.
+    pub command_id: Option<String>,
+}
+
+type Told = Arc<dyn Fn() + Send + Sync>;
+
+/// The record as the runtime writes it. Cloning it shares it.
+#[derive(Clone)]
+pub struct Ledger {
+    store: Store,
+    making: Making,
+    grown: Told,
+}
+
+impl Ledger {
+    /// The record in `store`, its rows made with `making`. `grown` is told each time the feed grows, once what was added is
+    /// committed and before whoever wrote it goes on: on the writer's thread, so it only passes it on.
+    pub fn new(store: Store, making: Making, grown: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            store,
+            making,
+            grown: Arc::new(grown),
+        }
+    }
+
+    /// The clock, the ids and the moves' policy its rows are made with.
+    pub fn making(&self) -> &Making {
+        &self.making
+    }
+
+    /// The store it writes to.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Writes with `body` in one transaction, caused by `cause`: committed where it gives `Ok`, rolled back where it gives
+    /// `Err` or panics. `body` is synchronous, so nothing awaits while it holds the writer.
+    pub async fn write<R, E>(
+        &self,
+        cause: Option<Cause>,
+        body: impl FnOnce(&Writing<'_>) -> Result<R, E> + Send + 'static,
+    ) -> Result<R, E>
+    where
+        R: Send + 'static,
+        E: From<WriteError> + Send + 'static,
+    {
+        let (making, grown) = (self.making.clone(), self.grown.clone());
+        self.store
+            .write_then(
+                move |transaction| {
+                    let writing = Writing {
+                        transaction,
+                        making: &making,
+                        cause,
+                        fed: Cell::new(false),
+                    };
+                    let given = body(&writing).map_err(Failed::Body)?;
+                    Ok((given, writing.fed.get()))
+                },
+                move |(_, fed)| {
+                    if *fed {
+                        grown();
+                    }
+                },
+            )
+            .await
+            .map(|(given, _)| given)
+            .map_err(|failed| match failed {
+                Failed::Body(error) => error,
+                Failed::Store(error) => E::from(WriteError::Store(error)),
+            })
+    }
+}
+
+/// How a write failed: its body did, or the store did around it.
+enum Failed<E> {
+    Body(E),
+    Store(crate::error::StoreError),
+}
+
+impl<E> From<crate::error::StoreError> for Failed<E> {
+    fn from(error: crate::error::StoreError) -> Self {
+        Failed::Store(error)
+    }
+}
+
+/// One write transaction, as a body writes in it.
+pub struct Writing<'t> {
+    pub(crate) transaction: &'t Transaction<'t>,
+    pub(crate) making: &'t Making,
+    cause: Option<Cause>,
+    /// Whether anything was put on the feed.
+    fed: Cell<bool>,
+}
+
+impl Writing<'_> {
+    /// The time as a column has it.
+    pub fn timestamp(&self) -> Result<String, WriteError> {
+        self.making.timestamp()
+    }
+
+    /// A new id of the kind `K`.
+    pub fn id<K: althar_domain::Kind>(&self) -> Result<String, WriteError> {
+        self.making.id::<K>()
+    }
+
+    /// Reads the store as it stands in this transaction, what it wrote itself included. A read that writes fails the
+    /// transaction: what is written goes through this, so the tables with a module of their own are written by it alone.
+    pub fn read<T, E: From<WriteError>>(
+        &self,
+        read: impl FnOnce(&Connection) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let before = self.transaction.total_changes();
+        let given = read(self.transaction)?;
+        if self.transaction.total_changes() != before {
+            return Err(WriteError::WroteInARead.into());
+        }
+        Ok(given)
+    }
+}
