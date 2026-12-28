@@ -456,6 +456,9 @@ interface Turn {
   recovering: boolean
 }
 
+/** How long an agent has to answer that a session closed, or that what it left running stopped. */
+const CLOSES_WITHIN = Duration.seconds(2)
+
 /** What reaches a session from the agent, in the order it arrived. */
 type Inbound =
   | { readonly _tag: 'Update'; readonly update: acp.SessionUpdate }
@@ -888,7 +891,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               // What it left running is stopped first: it runs in a process group of its own, which stopping the agent's misses.
               for (const id of leftRunning.get(response.sessionId) ?? []) {
                 if (connection.signal.aborted) break
-                yield* Effect.ignore(stopBackground(response.sessionId, id).pipe(Effect.timeout(Duration.seconds(2))))
+                yield* Effect.ignore(stopBackground(response.sessionId, id).pipe(Effect.timeout(CLOSES_WITHIN)))
               }
               leftRunning.delete(response.sessionId)
               sessions.delete(response.sessionId)
@@ -897,8 +900,15 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               for (const key of calls.keys()) if (key.startsWith(`${response.sessionId}\u0000`)) calls.delete(key)
               yield* Queue.shutdown(state.inbox)
               if (info.closeSession && !connection.signal.aborted) {
+                // One that never answers is let go of all the same: whoever closes it stops its process next.
                 yield* Effect.ignore(
-                  call('session/close', () => connection.agent.request(acp.methods.agent.session.close, { sessionId: response.sessionId })),
+                  call('session/close', (signal) =>
+                    connection.agent.request(
+                      acp.methods.agent.session.close,
+                      { sessionId: response.sessionId },
+                      { cancellationSignal: signal },
+                    ),
+                  ).pipe(Effect.timeout(CLOSES_WITHIN)),
                 )
               }
             }),

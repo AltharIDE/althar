@@ -171,6 +171,21 @@ describe('AgentConnection', () => {
     })
   })
 
+  // An agent stuck as it closes would else hold what lets go of it for good, and never be stopped.
+  it.live('lets go of a session whose agent never answers that it closed', () => {
+    const subject: ContractSubject = {
+      ...fake,
+      transport: () => ({ _tag: 'InProcess', agent: fakeAgent({ beforeClose: () => new Promise<void>(() => {}) }) }),
+    }
+    return withConnection(subject, (connection) =>
+      Effect.gen(function* () {
+        const closing = yield* Effect.forkChild(Effect.scoped(connection.newSession({ cwd: '/tmp', mode: 'ask' })))
+        const closed = yield* Effect.raceFirst(Effect.as(Fiber.join(closing), true), Effect.as(Effect.sleep('4 seconds'), false))
+        assert.isTrue(closed)
+      }),
+    )
+  })
+
   it.live('hears what an agent hands back: output in chunks and whole, pictures, links and the files it writes', () =>
     Effect.gen(function* () {
       const { events } = yield* turn(scenarios.handsBack)
