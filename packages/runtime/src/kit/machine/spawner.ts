@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process'
+import { statSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
+import { win32 } from 'node:path'
 import { Worker } from 'node:worker_threads'
 
 import { Context } from 'effect'
@@ -86,6 +88,52 @@ export const reachesRemote = (args: ReadonlyArray<string>) => {
   if (['fetch', 'push', 'pull', 'clone', 'ls-remote', 'fetch-pack', 'send-pack'].includes(name)) return true
   return (name === 'remote' && ['update', 'show', 'prune'].includes(then ?? '')) || (name === 'submodule' && then === 'update')
 }
+
+const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile() === true
+
+/**
+ * Where a command named without its folder is on Windows, on the PATH it is given alone; undefined where it isn't there.
+ * Left to look for it, Node looks in the folder the command runs in first, where a `git.exe` that came with someone's
+ * repository would run in place of git. One named by its path is as it is.
+ */
+export const programOnWindows = (command: string, env: Command['env'], there: (path: string) => boolean = isFile): string | undefined => {
+  if (/[\\/:]/.test(command)) return command
+  const name = Object.keys(env)
+    .toSorted()
+    .find((key) => key.toUpperCase() === 'PATH')
+  const folders = ((name === undefined ? process.env.PATH : env[name]) ?? '').split(';').map((folder) => folder.replaceAll('"', ''))
+  const names = [...(command.includes('.') ? [command] : []), `${command}.com`, `${command}.exe`]
+  // One that isn't absolute would be read from the folder the command runs in.
+  for (const folder of folders.filter((each) => /^([a-z]:[\\/]|[\\/]{2})/i.test(each)))
+    for (const each of names) if (there(win32.join(folder, each))) return win32.join(folder, each)
+  return undefined
+}
+
+/** What was found, by the command and the PATH it was found on: a look at the disk for each folder, made once. */
+const found = new Map<string, string>()
+
+/** The command as it starts here: by its path on Windows, or undefined where it isn't on its PATH. */
+const located = (command: Command): Command | undefined => {
+  if (process.platform !== 'win32') return command
+  const key = JSON.stringify([command.command, Object.entries(command.env).filter(([name]) => name.toUpperCase() === 'PATH')])
+  const program = found.get(key) ?? programOnWindows(command.command, command.env)
+  if (program === undefined) return undefined
+  found.set(key, program)
+  return { ...command, command: program }
+}
+
+/** A command that isn't on its PATH, as Node says it. */
+const notFound = (command: string): Started => ({
+  result: Promise.resolve({
+    code: null,
+    signal: null,
+    error: { message: `spawn ${command} ENOENT`, code: 'ENOENT' },
+    stdout: '',
+    stderr: '',
+    over: false,
+  }),
+  stop: () => undefined,
+})
 
 /*
  * The runner, in the worker: it takes commands, runs as many at once as it's told in each lane (the person's or the
@@ -236,15 +284,17 @@ const runnerNow = (cap: number) => {
 export const runnersMade = () => made
 
 /** Starts a command on the runner thread, or here where there can be none. */
-export const startApart = (command: Command, cap = AT_ONCE): Started => {
-  if (here) return startHere(command)
+export const startApart = (asked: Command, cap = AT_ONCE): Started => {
+  if (here) return startHere(asked)
+  const command = located(asked)
+  if (command === undefined) return notFound(asked.command)
   let at: ReturnType<typeof runnerNow>
   try {
     at = runnerNow(cap)
   } catch (error) {
     here = true
     console.warn(`Commands start on the runtime's thread: ${error instanceof Error ? error.message : String(error)}`)
-    return startHere(command)
+    return startHere(asked)
   }
   const id = (ids += 1)
   const result = new Promise<Ended>((resolve) => at.waiting.set(id, resolve))
@@ -269,7 +319,9 @@ export const startApart = (command: Command, cap = AT_ONCE): Started => {
 }
 
 /** A command started on this thread, as the runner would start it: where no worker can be made. */
-export const startHere = (command: Command): Started => {
+export const startHere = (asked: Command): Started => {
+  const command = located(asked)
+  if (command === undefined) return notFound(asked.command)
   const out: Array<Buffer> = []
   const err: Array<Buffer> = []
   let size = 0

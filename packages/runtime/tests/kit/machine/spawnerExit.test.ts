@@ -33,7 +33,7 @@ it.each(['gone', 'running', 'denied', 'recorded'] as const)(
     let running: ReturnType<typeof startHere>
     try {
       Object.defineProperty(process, 'platform', { value: 'win32' })
-      running = startHere({ command: 'command', args: [], env: {}, detached: false, max: 1024 })
+      running = startHere({ command: 'C:\\command.exe', args: [], env: {}, detached: false, max: 1024 })
       running.stop()
       expect(child.kill).toHaveBeenCalledTimes(state === 'gone' || state === 'recorded' ? 0 : 1)
       // Node's exit callback catches up after cancellation. A descendant still owns the write ends.
