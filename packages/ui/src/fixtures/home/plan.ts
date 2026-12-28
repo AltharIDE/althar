@@ -68,30 +68,29 @@ export const CODEX_NEARLY: PlanAgent = {
   ],
 }
 
-/** Codex's one account signed out: its last numbers saved, but no work can start on it. */
+/** Codex's one account signed out: its numbers went with its sign-in, and no work can start on it. */
 export const CODEX_SIGNED_OUT: PlanAgent = {
   ...CODEX_PLENTY,
   left: 0,
+  limit: '',
+  until: null,
   stopped: 'Signed out',
   accounts: [
     {
       id: 'codex-work',
       name: null,
-      age: 'Last read 3 hours ago',
+      age: null,
       fault: 'Signed out. Sign in again to read usage.',
       stale: true,
       signedOut: true,
-      windows: [
-        { id: 'five_hour', label: '5 hours', left: 80, until: '11:00' },
-        { id: 'weekly', label: 'Week', left: 74, until: 'Sun 18:12' },
-      ],
+      windows: [],
     },
   ],
 }
 
 /**
- * Codex on two accounts: Plus has room, so work goes there and its five hours are the figure; Main is signed out, its last
- * month saved.
+ * Codex on two accounts: Plus has room, so work goes there and its five hours are the figure; Main is signed out, with
+ * no numbers.
  */
 export const CODEX_MAIN_SIGNED_OUT: PlanAgent = {
   ...CODEX_PLENTY,
@@ -122,13 +121,10 @@ export const CODEX_MAIN_SIGNED_OUT: PlanAgent = {
     {
       id: 'codex-main',
       name: 'Main',
-      age: 'Last read 1h ago',
+      age: null,
       fault: 'Signed out. Sign in again to read usage.',
-      stale: true,
       signedOut: true,
-      windows: [
-        { id: 'monthly', label: 'Month', left: 81, until: '22 Dec', resets: 'in 24d 9h', resetsTitle: 'Resets 22 Dec 22:49 · in 24d 9h' },
-      ],
+      windows: [],
     },
   ],
 }
@@ -151,10 +147,7 @@ export const CLAUDE_UNREAD: PlanAgent = {
   ],
 }
 
-/**
- * Both of Codex's accounts signed out the same way (its sign-in expired): said once, above them, and their last week drawn
- * quieter, with how old it is.
- */
+/** Both of Codex's accounts signed out the same way (its sign-in expired): said once, with none of their numbers. */
 export const CODEX_EXPIRED: PlanAgent = {
   ...CODEX_PLENTY,
   left: 0,
@@ -166,13 +159,10 @@ export const CODEX_EXPIRED: PlanAgent = {
   accounts: ['Main', 'Pro'].map((name) => ({
     id: `codex-${name.toLowerCase()}`,
     name,
-    age: 'Last read 20m ago',
+    age: null,
     fault: null,
-    stale: true,
     signedOut: true,
-    windows: [
-      { id: 'weekly', label: 'Week', left: 51, until: 'Mon 11:00', resets: 'in 3d 23h', resetsTitle: 'Resets Mon 11:00 · in 3d 23h' },
-    ],
+    windows: [],
   })),
 }
 
@@ -360,6 +350,68 @@ export const OPENCODE_GO_SIGN_IN: PlanAgent = {
   stopped: 'Signed out',
   signIn: true,
   accounts: [{ id: 'opencode-usual', name: null, age: null, fault: 'OpenCode Go needs signing in again.', signedOut: true, windows: [] }],
+}
+
+/** OpenCode Go with its key alone, out for days as a turn on it said: nothing reads its usage, and it is out all the same. */
+export const OPENCODE_GO_OUT: PlanAgent = {
+  ...OPENCODE_GO_CONNECTED,
+  connected: undefined,
+  limit: 'usage limit',
+  until: 'Fri 09:00',
+  accounts: OPENCODE_GO_CONNECTED.accounts.map((account) => ({ ...account, limited: 'Out of usage. Resets Fri 09:00, in 2d 18h.' })),
+}
+
+/** Junie out, with no reset time given: that it isn't known, and when Althar tries it again. */
+export const JUNIE_OUT: PlanAgent = {
+  id: 'junie',
+  name: 'Junie',
+  brand: Brand.Junie,
+  left: 0,
+  limit: 'usage limit, no reset time',
+  until: null,
+  account: null,
+  accounts: [
+    {
+      id: 'junie-usual',
+      name: null,
+      age: null,
+      fault: 'Junie shows its JetBrains AI credits only in its own /stats, not to other apps.',
+      limited: 'Out of usage, with no reset time given. Tried again at 15:40.',
+      windows: [],
+    },
+  ],
+}
+
+/** Two accounts, Work out since its last reading: its windows, from before, are drawn quieter under that. Personal takes the work. */
+export const CLAUDE_ONE_OUT: PlanAgent = {
+  ...CLAUDE_PLENTY,
+  left: 41,
+  limit: 'weekly limit',
+  until: 'Fri 09:00',
+  account: 'Personal',
+  accounts: [
+    {
+      id: 'claude-personal',
+      name: 'Personal',
+      age: null,
+      fault: null,
+      windows: [
+        { id: 'five_hour', label: '5 hours', left: 80, until: '15:40', resets: 'in 50m', resetsTitle: 'Resets 15:40 · in 50m' },
+        { id: 'weekly', label: 'Week', left: 41, until: 'Fri 09:00', resets: 'in 1d 18h', resetsTitle: 'Resets Fri 09:00 · in 1d 18h' },
+      ],
+    },
+    {
+      id: 'claude-work',
+      name: 'Work',
+      age: null,
+      fault: null,
+      limited: 'Out of usage. Resets 17:00, in 2h 10m.',
+      windows: [
+        { id: 'five_hour', label: '5 hours', left: 4, until: '17:00', resets: 'in 2h 10m', resetsTitle: 'Resets 17:00 · in 2h 10m' },
+        { id: 'weekly', label: 'Week', left: 52, until: 'Mon 09:00', resets: 'in 3d 18h', resetsTitle: 'Resets Mon 09:00 · in 3d 18h' },
+      ],
+    },
+  ],
 }
 
 /** 40% through the week with 65% left: use is a little under the clock's pace, so the fill runs past the tick (at the 60% of the week left). */

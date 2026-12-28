@@ -99,8 +99,8 @@ function Window({ window, quiet, t }: { window: PlanWindow; quiet: boolean; t: P
 
 function Windows({ account, t }: { account: PlanAccount; t: PlanPeekText }) {
   if (account.windows.length === 0) return null
-  // The last good reading, which a failed read or a sign-in gone left: faded, whatever is left.
-  const quiet = account.stale === true || account.signedOut === true
+  // The last good reading, which a failed read, a sign-in gone or running out since left: faded, whatever is left.
+  const quiet = account.stale === true || account.signedOut === true || account.limited !== undefined
   return (
     <ul className={s.windows}>
       {account.windows.map((window) => (
@@ -122,6 +122,10 @@ const standing = (agent: PlanAgent, account: PlanAccount) => {
 
 /** A read that failed and tries again by itself, over figures it left; else why there are none, or none fresh. */
 const noteIcon = (account: PlanAccount): IconName => (account.stale === true ? 'reload' : 'info')
+
+/** That an account ran out, first, as it is what stops work on it. */
+const Limited = ({ account }: { account: PlanAccount }) =>
+  account.limited === undefined || account.signedOut === true ? null : <Note icon="clock">{account.limited}</Note>
 
 /** An account, where it is the agent's only one: its windows, under what is wrong. */
 function Only({ agent, account, t, onSignIn }: { agent: PlanAgent; account: PlanAccount; t: PlanPeekText; onSignIn: SignIn | undefined }) {
@@ -145,6 +149,7 @@ function Only({ agent, account, t, onSignIn }: { agent: PlanAgent; account: Plan
           {t.signedOut}
         </Problem>
       )}
+      <Limited account={account} />
       {note !== null && (
         <Note icon={noteIcon(account)} age={account.age}>
           {note}
@@ -185,6 +190,7 @@ function Card({ agent, account, t, onSignIn }: { agent: PlanAgent; account: Plan
           {note === null && account.age !== null && <span className={s.age}>{account.age}</span>}
         </div>
       )}
+      <Limited account={account} />
       {note !== null && (
         <Note icon={noteIcon(account)} age={account.age}>
           {note}
@@ -200,12 +206,14 @@ function Detail({ agent, t, onSignIn }: { agent: PlanAgent; t: PlanPeekText; onS
   const [only] = agent.accounts
   const several = agent.accounts.length > 1
   // Nothing read of it: every account without windows, and nothing said of why but a sign-in the row puts right.
-  const nothing = agent.accounts.every((account) => account.windows.length === 0 && (account.fault === null || agent.stopped !== undefined))
+  const nothing = agent.accounts.every(
+    (account) => account.windows.length === 0 && account.limited === undefined && (account.fault === null || agent.stopped !== undefined),
+  )
   return (
     <>
       {/* What every account shares, said once; a sign-in that stops the agent is the row's own button. */}
       {agent.fault !== undefined && agent.stopped === undefined && <Note icon="reload">{agent.fault}</Note>}
-      {nothing && <Note icon="info">{t.nothingRead}</Note>}
+      {nothing && <Note icon="info">{agent.stopped === undefined ? t.nothingRead : t.signInToRead}</Note>}
       {!nothing &&
         (several
           ? agent.accounts.map((account) => <Card key={account.id} agent={agent} account={account} t={t} onSignIn={onSignIn} />)

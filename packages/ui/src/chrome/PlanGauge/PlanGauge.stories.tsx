@@ -3,6 +3,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import {
   CLAUDE_AHEAD,
+  CLAUDE_ONE_OUT,
   CLAUDE_PLENTY,
   CLAUDE_RATE_LIMITED,
   CLAUDE_RESETS,
@@ -15,8 +16,10 @@ import {
   CODEX_PLENTY,
   CODEX_SIGNED_OUT,
   COPILOT_MONTH,
+  JUNIE_OUT,
   OPENCODE_GO,
   OPENCODE_GO_CONNECTED,
+  OPENCODE_GO_OUT,
   OPENCODE_GO_SIGN_IN,
 } from '../../fixtures/home/plan'
 import { Brand } from '../../foundations/brands/brands'
@@ -78,7 +81,7 @@ export const Open: Story = {
 /* Signed out, as the app gives it: put right from its row. */
 const CODEX_OUT = { ...CODEX_SIGNED_OUT, signIn: true }
 
-/** Codex signed out, its last 80% saved: the figure is Claude Code's, which can run, and Codex's row signs it in again. */
+/** Codex signed out, its numbers gone with its sign-in: the figure is Claude Code's, which can run, and Codex's row signs it in again. */
 export const SignedOut: Story = {
   args: { agents: [CLAUDE_PLENTY, CODEX_OUT], defaultOpen: true, onSignIn: fn() },
   play: async ({ args, canvasElement }) => {
@@ -88,17 +91,17 @@ export const SignedOut: Story = {
     ).toBeInTheDocument()
     await userEvent.click(page.getByRole('button', { name: 'Sign in again' }))
     await expect(args.onSignIn).toHaveBeenCalledWith(CODEX_SIGNED_OUT.id)
-    // Its saved numbers stay in its detail, faded, with how old: the row's button says why it runs nothing, once.
+    // None of its last numbers stay in its detail: only how to see them again.
     await userEvent.click(page.getByRole('button', { name: /^Codex/ }))
     await expect(page.queryByText('Signed out. Sign in again to read usage.')).toBeNull()
-    await expect(page.getByText('80%')).toBeInTheDocument()
-    await expect(page.getByText('Last read 3 hours ago')).toBeInTheDocument()
+    await expect(page.getByText('Sign in again to see its usage.')).toBeInTheDocument()
+    await expect(page.queryByText(/Last read|%$/)).toBeNull()
   },
 }
 
 /**
  * Codex on two accounts, Main signed out: work goes to Plus, whose figure the row shows. Opened, Main's card is on the
- * danger wash, Signed out with its own Sign in, its last month faded with how old it is.
+ * danger wash, Signed out with its own Sign in, and no numbers.
  */
 export const AccountSignedOut: Story = {
   args: { agents: [CODEX_MAIN_SIGNED_OUT, CLAUDE_PLENTY], defaultOpen: true, onSignIn: fn() },
@@ -107,7 +110,7 @@ export const AccountSignedOut: Story = {
     await userEvent.click(page.getByRole('button', { name: /^Codex/ }))
     const main = within(page.getByRole('group', { name: 'Main' }))
     await expect(main.getByRole('alert')).toHaveTextContent('Main Signed out')
-    await expect(main.getByText('Last read 1h ago')).toBeInTheDocument()
+    await expect(main.queryByText(/Last read|%/)).toBeNull()
     await expect(within(page.getByRole('group', { name: 'Plus' })).queryByRole('alert')).toBeNull()
     await userEvent.click(main.getByRole('button', { name: 'Sign in' }))
     await expect(args.onSignIn).toHaveBeenCalledWith(CODEX_MAIN_SIGNED_OUT.id, 'codex-main')
@@ -145,7 +148,7 @@ export const ResetsTwoAccounts: Story = {
   },
 }
 
-/** Codex's sign-in expired, on both its accounts: the row's Sign in again says it, once, and each card has its last week faded with how old. */
+/** Codex's sign-in expired, on both its accounts: the row's Sign in again says it, once, with none of their numbers. */
 export const ReadingFailed: Story = {
   args: { agents: [CLAUDE_PLENTY, CODEX_EXPIRED], defaultOpen: true, onSignIn: fn() },
   play: async () => {
@@ -153,7 +156,7 @@ export const ReadingFailed: Story = {
     await userEvent.click(page.getByRole('button', { name: /^Codex/ }))
     await expect(page.queryByText('Signed out. Sign in again to read usage.')).toBeNull()
     await expect(page.queryAllByRole('alert')).toHaveLength(0)
-    await expect(page.getAllByText('Last read 20m ago')).toHaveLength(2)
+    await expect(page.getAllByText('Sign in again to see its usage.')).toHaveLength(1)
     await expect(page.queryByTitle(/of the way through/)).toBeNull()
   },
 }
@@ -275,16 +278,49 @@ export const OpenCodeGoConnected: Story = {
   },
 }
 
-/** OpenCode Go's key refused: its row's button signs it in again; opened, it says nothing was read. */
+/** OpenCode Go's key refused: its row's button signs it in again; opened, it says how to see its usage. */
 export const OpenCodeGoSignIn: Story = {
   args: { agents: [CLAUDE_PLENTY, OPENCODE_GO_SIGN_IN], defaultOpen: true, onSignIn: fn() },
   play: async ({ args }) => {
     const page = within(document.body)
     await userEvent.click(page.getByRole('button', { name: /^OpenCode Go/ }))
-    await expect(page.getByText('No usage read yet.')).toBeInTheDocument()
+    await expect(page.getByText('Sign in again to see its usage.')).toBeInTheDocument()
     await expect(page.queryByText('OpenCode Go needs signing in again.')).toBeNull()
     await userEvent.click(page.getByRole('button', { name: 'Sign in again' }))
     await expect(args.onSignIn).toHaveBeenCalledWith('opencode')
+  },
+}
+
+/**
+ * Out of usage, as a turn on them said, though nothing reads either's usage: OpenCode Go with its reset, and Junie, whose
+ * reset no one gave, with when it is tried again.
+ */
+export const OutUnread: Story = {
+  args: { agents: [OPENCODE_GO_OUT, JUNIE_OUT, CLAUDE_PLENTY], defaultOpen: true },
+  play: async ({ canvasElement }) => {
+    const page = within(document.body)
+    await expect(
+      within(canvasElement).getByRole('button', { name: 'Plan usage: OpenCode Go has 0% left, until Fri 09:00' }),
+    ).toBeInTheDocument()
+    await expect(page.getByText('Usage limit · until Fri 09:00')).toBeInTheDocument()
+    await expect(page.getByText('Usage limit, no reset time')).toBeInTheDocument()
+    await userEvent.click(page.getByRole('button', { name: /^OpenCode Go/ }))
+    await userEvent.click(page.getByRole('button', { name: /^Junie/ }))
+    await expect(page.getByText('Out of usage. Resets Fri 09:00, in 2d 18h.')).toBeInTheDocument()
+    await expect(page.getByText('Out of usage, with no reset time given. Tried again at 15:40.')).toBeInTheDocument()
+    // Nothing to put right: it is said, not raised.
+    await expect(page.queryAllByRole('alert')).toHaveLength(0)
+  },
+}
+
+/** One account out since its last reading: said first on its card, over numbers from before, while the other takes the work. */
+export const AccountOut: Story = {
+  args: { agents: [CLAUDE_ONE_OUT, CODEX_PLENTY], defaultOpen: true },
+  play: async () => {
+    const page = within(document.body)
+    await userEvent.click(page.getByRole('button', { name: /^Claude Code/ }))
+    await expect(within(page.getByRole('group', { name: 'Work' })).getByText('Out of usage. Resets 17:00, in 2h 10m.')).toBeInTheDocument()
+    await expect(within(page.getByRole('group', { name: 'Personal' })).queryByText(/Out of usage/)).toBeNull()
   },
 }
 

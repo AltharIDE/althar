@@ -435,6 +435,80 @@ describe('what the window says of a plan', () => {
     expect(screen.queryByText('80% left')).toBeNull()
   })
 
+  it('keeps an account whose sign-in ended for its Sign in, with none of its numbers, and leaves out one never read', () => {
+    const fault = { kind: 'sign_in_again' as const, message: 'Signed out. Sign in again to read usage.' }
+    const gone = usageAccount({ source: null, observedAt: null, plan: null, windows: [], fault, lapsed: true })
+    const [codex] = planOf(planUsage([gone]), NOW).agents
+    expect(codex).toMatchObject({ stopped: 'Signed out', signIn: true, accounts: [{ windows: [], age: null }] })
+    expect(planOf(planUsage([{ ...gone, lapsed: undefined }]), NOW).agents).toEqual([])
+    render(<PlanGauge agents={planOf(planUsage([gone]), NOW).agents} defaultOpen onSignIn={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Codex/ }))
+    expect(screen.getByText('Sign in again to see its usage.')).toBeTruthy()
+    // Beside one still signed in, it has its card, last.
+    const both = planOf(planUsage([gone, codexSide]), NOW).agents[0]
+    expect([both?.stopped, both?.accounts.map((one) => [one.name, one.signedOut])]).toEqual([
+      undefined,
+      [
+        ['side', undefined],
+        ['work', true],
+      ],
+    ])
+  })
+
+  describe('an account a turn found out of usage', () => {
+    const DAYS = '2026-10-19T09:00:00.000Z'
+    const key = usageAccount({
+      agentId: 'opencode',
+      agentName: 'OpenCode',
+      accountId: 'acc_opencode',
+      paidBy: 'key',
+      source: null,
+      observedAt: null,
+      plan: null,
+      windows: [],
+    })
+
+    it('is out until its reset, though nothing reads its usage, and gone from the bar by the window’s own clock after', () => {
+      const out = { ...key, limit: { resetsAt: DAYS, checksAt: DAYS } }
+      const [agent] = planOf(planUsage([out]), NOW).agents
+      expect(agent).toMatchObject({ name: 'OpenCode', left: 0, limit: 'usage limit', until: clock(DAYS, NOW) })
+      expect(agent?.stopped ?? agent?.connected ?? agent?.unread).toBeUndefined()
+      expect(agent?.accounts[0]?.limited).toBe(`Out of usage. Resets ${clock(DAYS, NOW)}, in 3d 22h.`)
+      expect(planOf(planUsage([out]), new Date('2026-10-19T09:00:01.000Z')).agents).toEqual([])
+      // Not out, a key has no row at all, as before.
+      expect(planOf(planUsage([key]), NOW).agents).toEqual([])
+    })
+
+    it('says that no reset is known, and when it is tried again, never as its reset', () => {
+      const again = '2026-10-15T11:05:00.000Z'
+      const [agent] = planOf(planUsage([{ ...key, limit: { resetsAt: null, checksAt: again } }]), NOW).agents
+      expect(agent).toMatchObject({ left: 0, limit: 'usage limit, no reset time', until: null })
+      expect(agent?.accounts[0]?.limited).toBe(`Out of usage, with no reset time given. Tried again at ${clock(again, NOW)}.`)
+    })
+
+    it('is out over a reading from before that had room, and says nothing twice where its window shows it', () => {
+      const [before] = planOf(planUsage([{ ...codexWork, limit: { resetsAt: DAYS, checksAt: DAYS } }]), NOW).agents
+      expect([before?.left, before?.limit, before?.accounts[0]?.windows.length]).toEqual([0, 'usage limit', codexWork.windows.length])
+      const full = usageAccount({ windows: [{ kind: 'five_hour', label: null, usedPercent: 100, resetsAt: RESET }] })
+      const [shown] = planOf(planUsage([{ ...full, limit: { resetsAt: RESET, checksAt: RESET } }]), NOW).agents
+      expect([shown?.left, shown?.limit, shown?.accounts[0]?.limited]).toEqual([0, 'five-hour limit', undefined])
+    })
+
+    it('leaves the figure to the agent’s account with room, and never says an agent is out that another account can run', () => {
+      const work = { ...codexWork, limit: { resetsAt: DAYS, checksAt: DAYS } }
+      const [codex] = planOf(planUsage([work, codexSide]), NOW).agents
+      expect([codex?.left, codex?.account]).toEqual([50, 'side'])
+      expect(codex?.accounts.map((one) => [one.name, one.limited === undefined])).toEqual([
+        ['side', true],
+        ['work', false],
+      ])
+      const other = { ...key, accountId: 'acc_other', accountName: 'Other' }
+      const [open] = planOf(planUsage([{ ...key, limit: { resetsAt: DAYS, checksAt: DAYS } }, other]), NOW).agents
+      expect(open).toMatchObject({ connected: 'Connected' })
+      expect(open?.accounts.map((one) => one.id)).toEqual(['acc_opencode'])
+    })
+  })
+
   it('says how old numbers are only once they are old, and why a read failed that the person can act on', () => {
     const old = usageAccount({
       observedAt: '2026-10-15T08:00:00.000Z',

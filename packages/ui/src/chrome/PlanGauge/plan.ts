@@ -42,8 +42,10 @@ export interface PlanAccount {
   fault: string | null
   /** Its windows are the last good reading, which a read since failed to renew: drawn quieter, with how old they are. */
   stale?: boolean
-  /** Its sign-in has gone: no work starts on it until it is signed in again, and its windows are the last read. */
+  /** Its sign-in has gone: no work starts on it until it is signed in again. */
   signedOut?: boolean
+  /** That it ran out, and until when, in a sentence, where no window of its says so: its windows, if any, are from before. */
+  limited?: string
   windows: readonly PlanWindow[]
 }
 
@@ -66,9 +68,8 @@ export interface PlanAgent {
   /** Why every account's numbers are missing or old, where it is the same for all: said once, above them, and not under each. */
   fault?: string
   /**
-   * Why no work can start on it, though numbers of its accounts are saved:
-   * Signed out. Its figure then counts for nothing: it is said in place of
-   * one, and the gauge and the peek's level go by the agents that can run.
+   * Why no work can start on it: Signed out. It has no figure: this is said
+   * in place of one, and the gauge and the peek's level go by the agents that can run.
    */
   stopped?: string
   /**
