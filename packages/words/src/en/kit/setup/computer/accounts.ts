@@ -53,7 +53,7 @@ const accounts: AccountsText = {
   key: 'per use',
   signedOut: 'Signed out',
   checking: 'Checking…',
-  out: (back) => (back === null ? 'no reset time given' : `until ${back}`),
+  out: (back) => (back === null ? 'out, no reset time given' : `until ${back}`),
   ends: (at) => `sign-in ends by ${at}`,
   signIn: 'Sign in',
   signInAgain: 'Sign in again',
