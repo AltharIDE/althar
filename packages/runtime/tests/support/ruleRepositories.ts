@@ -14,24 +14,18 @@ export interface Repository {
 }
 
 const PACKAGES = [
-  ...['@playwright/test', 'playwright', 'playwright-core', 'electron', 'vitest', 'jest', 'expo', 'react-native', 'react-native-macos'],
-  ...['@react-native-community/cli', '@capacitor/ios', '@capacitor/android', 'puppeteer', 'cypress', 'node-gyp', 'better-sqlite3'],
-  ...['react', 'vp', 'storybook', 'tsx'],
-]
+  ['@playwright/test', 'playwright', 'playwright-core', 'electron', 'vitest', 'jest', 'expo', 'react-native', 'react-native-macos'],
+  ['@react-native-community/cli', '@capacitor/ios', '@capacitor/android', 'puppeteer', 'cypress', 'node-gyp', 'better-sqlite3'],
+  ['react', 'vp', 'storybook', 'tsx'],
+].flat()
 const SCRIPTS = [
-  ...['dev', 'dev:web', 'start', 'serve', 'test', 'test:e2e', 'testing', 'e2e', 'playwright', 'screenshots', 'build', 'ios', 'ios:device'],
-  ...['ioslint', 'android', 'android:debug', 'install', 'postinstall', 'prepare', '10', '2', 'été'],
-]
+  ['dev', 'dev:web', 'start', 'serve', 'test', 'test:e2e', 'testing', 'e2e', 'playwright', 'screenshots', 'build', 'ios', 'ios:device'],
+  ['ioslint', 'android', 'android:debug', 'install', 'postinstall', 'prepare', '10', '2', 'été'],
+].flat()
 const BODIES = [
-  ...['vite', 'vitest run', 'playwright test shots', 'node scripts/e2e.ts', 'electron .', 'bun run build && electron .', 'bun test'],
-  ...[
-    'cd web && vp dev',
-    'test -d node_modules || npx jest',
-    'if not exist node_modules npm ci',
-    '(tsx a.ts; vp test run)',
-    'expo run:ios',
-  ],
-  ...[
+  ['vite', 'vitest run', 'playwright test shots', 'node scripts/e2e.ts', 'electron .', 'bun run build && electron .', 'bun test'],
+  ['cd web && vp dev', 'test -d node_modules || npx jest', 'if not exist node_modules npm ci', '(tsx a.ts; vp test run)', 'expo run:ios'],
+  [
     'cap run ios --target x',
     'cap sync',
     'react-native run-android',
@@ -42,36 +36,19 @@ const BODIES = [
     'a\u00a0b\tc',
     'xcodebuild\nopen .',
   ],
-  ...['./gradlew test', '/usr/bin/vitest', '[ -f x ] && jest', 'IF NOT EXIST x\ty', '&&||;', 'playwright', 'react-native run-ios'],
-]
+  ['./gradlew test', '/usr/bin/vitest', '[ -f x ] && jest', 'IF NOT EXIST x\ty', '&&||;', 'playwright', 'react-native run-ios'],
+].flat()
 const FILES = [
-  ...[
-    'bun.lock',
-    'bun.lockb',
-    'pnpm-lock.yaml',
-    'yarn.lock',
-    'package-lock.json',
-    '.yarnrc.yml',
-    'pyproject.toml',
-    'uv.lock',
-    'Cargo.toml',
-  ],
-  ...['go.mod', 'Gemfile', 'requirements.txt', 'gradlew', 'build.gradle.kts', 'android/settings.gradle', 'android/build.gradle'],
-  ...['app/src/main/AndroidManifest.xml', 'android/src/main/AndroidManifest.xml', 'Podfile', 'ios/Podfile', 'ios/App/Podfile'],
-  ...[
-    'apps/ios/Podfile',
-    'apps/other/Podfile',
-    'Podfile/keep',
-    'node_modules/x/Podfile',
-    '.hidden/Podfile',
-    'App.xcodeproj/project.pbxproj',
-  ],
-  ...['mac/App.xcworkspace/contents', 'ios/A/B.xcodeproj/p', 'App.xcodeproj', 'node_modules/.bin/vp', 'node_modules/.bin/tsx'],
-]
+  ['bun.lock', 'bun.lockb', 'pnpm-lock.yaml', 'yarn.lock', 'package-lock.json', '.yarnrc.yml', 'pyproject.toml', 'uv.lock', 'Cargo.toml'],
+  ['go.mod', 'Gemfile', 'requirements.txt', 'gradlew', 'build.gradle.kts', 'android/settings.gradle', 'android/build.gradle'],
+  ['app/src/main/AndroidManifest.xml', 'android/src/main/AndroidManifest.xml', 'Podfile', 'ios/Podfile', 'ios/App/Podfile'],
+  ['apps/ios/Podfile', 'apps/other/Podfile', 'Podfile/keep', 'node_modules/x/Podfile', '.hidden/Podfile', 'App.xcodeproj/project.pbxproj'],
+  ['mac/App.xcworkspace/contents', 'ios/A/B.xcodeproj/p', 'App.xcodeproj', 'node_modules/.bin/vp', 'node_modules/.bin/tsx'],
+].flat()
 const WORKSPACES: ReadonlyArray<unknown> = [
-  ...[['apps/*'], ['apps/**', 'packages/*'], ['apps/web'], ['apps/web/'], ['!apps/web', 'packages/*/'], { packages: ['apps/*'] }],
-  ...[{ packages: 'apps/*' }, 'apps/*', ['/*'], ['*'], ['./packages/a', 'packages/*'], [7, null, 'apps/*'], ['../side'], ['']],
-]
+  [['apps/*'], ['apps/**', 'packages/*'], ['apps/web'], ['apps/web/'], ['!apps/web', 'packages/*/'], { packages: ['apps/*'] }],
+  [{ packages: 'apps/*' }, 'apps/*', ['/*'], ['*'], ['./packages/a', 'packages/*'], [7, null, 'apps/*'], ['../side'], ['']],
+].flat()
 const PLACES = ['apps/web', 'apps/mobile', 'apps/ios', 'packages/a', 'packages/B', 'packages/é', 'packages/b', '../side']
 
 /** Every folder a file is in. */
@@ -117,14 +94,14 @@ export const repositoriesOf = (seed: number, count: number): ReadonlyArray<Repos
 
 /** Git remotes, whole and broken. */
 export const REMOTES = [
-  ...[
+  [
     'git@github.com:acme/shop.git',
     'https://github.com/acme/shop',
     'ssh://git@GitHub.com:22/acme/shop.git',
     'https://GITLAB.com/a/b/c.git/',
   ],
-  ...['https://bitbucket.org/acme/shop.git', 'https://git.acme.dev/shop.git', 'git@git.acme.dev:shop.git', 'git@Git.Acme.dev:a/b'],
-  ...[
+  ['https://bitbucket.org/acme/shop.git', 'https://git.acme.dev/shop.git', 'git@git.acme.dev:shop.git', 'git@Git.Acme.dev:a/b'],
+  [
     '/srv/git/shop.git',
     '../shop',
     'C:\\work\\shop',
@@ -135,8 +112,8 @@ export const REMOTES = [
     'shop:a',
     '',
   ],
-  ...['ftp://files.acme.dev/a/b', 'git+ssh://git@acme.dev/a/b', 'https://', 'https://[::1]/a/b', 'https://user:pass@github.com/a/b?x#y'],
-  ...[
+  ['ftp://files.acme.dev/a/b', 'git+ssh://git@acme.dev/a/b', 'https://', 'https://[::1]/a/b', 'https://user:pass@github.com/a/b?x#y'],
+  [
     '  git@github.com:a/b  ',
     ' github.com:a',
     'github.com:a b/c',
@@ -144,22 +121,15 @@ export const REMOTES = [
     'https://bücher.example/a/b',
     'ssh://Bücher.example/a/b',
   ],
-  ...[
+  [
     'https://github.com/a%2Fb',
     'https://github.com/%zz/b',
     'https://github.com/%ff/b',
     'https://github.com/%2',
     'https://github.com/a%2Fb%2',
   ],
-  ...[
-    'https://github.com/a%2fb.git/',
-    'http://127.1/a/b',
-    'http://0x7f.1/a',
-    'https://github.com./a/b',
-    'GIT@GITHUB.COM:A/B',
-    'x://y.dev/z',
-  ],
-  ...[
+  ['https://github.com/a%2fb.git/', 'http://127.1/a/b', 'http://0x7f.1/a', 'https://github.com./a/b', 'GIT@GITHUB.COM:A/B', 'x://y.dev/z'],
+  [
     'x1://y.dev/z',
     '1.2.3.4:a/b',
     'host.dev:/srv/a/b.git',
@@ -167,7 +137,7 @@ export const REMOTES = [
     'git@github.com:acme/.git',
     'https://github.com/a/b.git.git',
   ],
-  ...[
+  [
     'https://github.com:99999/a/b',
     'https://git hub.com/a/b',
     'git://github.com/a/b',
@@ -175,5 +145,5 @@ export const REMOTES = [
     'ssh:///a/b',
     'http:///github.com/a/b',
   ],
-  ...['kafé.dev:a/b', 'a.b:c', '.:a', 'a.:b', '\u00a0git@github.com:a/b', 'https:github.com/a/b', 'https:/\\github.com/a/b://'],
-]
+  ['kafé.dev:a/b', 'a.b:c', '.:a', 'a.:b', '\u00a0git@github.com:a/b', 'https:github.com/a/b', 'https:/\\github.com/a/b://'],
+].flat()

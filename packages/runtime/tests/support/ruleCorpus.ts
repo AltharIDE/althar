@@ -93,10 +93,12 @@ export const commandsOf = (seed: number, count: number, others: ReadonlyArray<st
   const heredoc = (depth: number): string => {
     const end = pick(['EOF', "'EOF'", '"EOF"', '-EOF', "- 'E F'", '\\EOF', "-'X'", '-\tX'])
     const bare = end.replace(/^-\s*/, '').replace(/['"\\]/g, '')
-    const reader = pick([
-      ...['cat', 'bash', 'sh -s', 'python3 -', 'cat > src/a.ts', 'cat > ~/x', 'tee x', 'git commit -F -', 'node', 'psql', 'xargs rm'],
-      ...['sudo tee /etc/x', 'while read x; do rm $x; done'],
-    ])
+    const reader = pick(
+      [
+        ['cat', 'bash', 'sh -s', 'python3 -', 'cat > src/a.ts', 'cat > ~/x', 'tee x', 'git commit -F -', 'node', 'psql', 'xargs rm'],
+        ['sudo tee /etc/x', 'while read x; do rm $x; done'],
+      ].flat(),
+    )
     const after = often(0.2) ? ` | ${pick(LINES)}` : ''
     const inside = often(0.2) ? "$(id) `id` '\n" : ''
     return `${reader} <<${end}${after}\n${line(depth - 1)}\n${inside}${often(0.1) ? 'E' : bare}\n${often(0.4) ? line(0) : ''}`
@@ -130,7 +132,7 @@ export const commandsOf = (seed: number, count: number, others: ReadonlyArray<st
     return text
   }
   const broken = (text: string): string => {
-    let read = [...text]
+    let read = Array.from(text)
     for (let times = 1 + below(3); times > 0; times -= 1) {
       const at = below(read.length + 1)
       const kind = below(5)
@@ -152,9 +154,9 @@ export const commandsOf = (seed: number, count: number, others: ReadonlyArray<st
 }
 
 const HOSTS = [
-  ...['https://example.com/x', 'http://localhost:3000', 'example.com', 'api.example.com:443', 'https://user@evil.example/', '//x.example'],
-  ...['ftp://h/x', 'not a url', 'https://EXAMPLE.com.', 'http://10.0.0.1', 'http://[fe80::1]', ''],
-]
+  ['https://example.com/x', 'http://localhost:3000', 'example.com', 'api.example.com:443', 'https://user@evil.example/', '//x.example'],
+  ['ftp://h/x', 'not a url', 'https://EXAMPLE.com.', 'http://10.0.0.1', 'http://[fe80::1]', ''],
+].flat()
 export type Tool = Pick<PermissionRequest, 'title' | 'kind' | 'rawInput' | 'paths'>
 
 /** Requests that run no command, from a seed: an agent's own tools, on paths and addresses. */
