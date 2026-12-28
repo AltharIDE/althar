@@ -72,8 +72,20 @@ export const project = {
     sso: ({ remote, host }: Remote) => `${host} wants you signed in to its organization’s single sign-on before ${remote} can be cloned.`,
     not_found: ({ remote, host }: Remote) =>
       host === '' ? `${remote} isn’t a repository’s address.` : `${host} has no ${remote} that Althar can see.`,
+    unreachable: ({ remote, host }: Remote) =>
+      host === ''
+        ? `Althar couldn’t connect to clone ${remote}. Check your connection, then try again.`
+        : `Althar couldn’t reach ${host} to clone ${remote}. Check your connection, then try again.`,
     failed: ({ remote, host }: Remote) => `${remote} couldn’t be cloned from ${host}.`,
     unknown: () => undefined,
+  },
+
+  /** The computer the work is on has no git, by its system: how to get it there. An app open on Windows doesn't see what was installed since. */
+  gitMissing: {
+    macos: 'Althar needs git, which isn’t installed. Run xcode-select --install in a terminal, then try again.',
+    windows: 'Althar needs git, which isn’t installed. Get it from git-scm.com/downloads/win, then start Althar again.',
+    linux: 'Althar needs git, which isn’t installed. Install it as git-scm.com/downloads/linux says for your system, then try again.',
+    unknown: undefined,
   },
 
   /** Why a project's repository couldn't be put on a host, by why. */

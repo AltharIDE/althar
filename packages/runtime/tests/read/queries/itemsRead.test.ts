@@ -30,6 +30,47 @@ const contentOf = (kind: string, content: unknown) => {
   return item?.kind === kind ? (item.content as unknown as Record<string, unknown>) : undefined
 }
 
+describe('a step of the work, as its thread shows it', () => {
+  const notice = (step: unknown) => contentOf('notice', { source: 'runtime', severity: 'info', title: 'New change · lanes', step })
+
+  it('is told whole, so it is drawn as a row with its ways on: who split a change, what one waits for, a helper’s own thread', () => {
+    const steps = [
+      { kind: 'new_change', name: 'lanes', branch: 'althar/lanes', toward: 'althar/board', by: 'lead', waits: 'board' },
+      { kind: 'shipped', name: 'lanes', branch: 'PR #12', toward: null },
+      { kind: 'merged', name: 'lanes', branch: 'PR #12', toward: null },
+      { kind: 'joined', name: 'lanes', branch: 'board', toward: null },
+      { kind: 'dropped', name: 'spike', branch: 'althar/spike', toward: null },
+      { kind: 'helper', name: 'Read it', branch: 'on the task’s change', toward: null, thread: 'thr_1' },
+    ]
+    for (const step of steps) assert.deepStrictEqual(notice(step)?.step, step)
+  })
+
+  it('leaves a line plain where it marks none, or one kept without what its row says', () => {
+    for (const step of [undefined, {}, { kind: 'helper', name: 'Read it' }]) assert.notProperty(notice(step), 'step')
+  })
+})
+
+describe('what a line of Althar’s is built on, as its thread shows it', () => {
+  const said = { source: 'runtime', severity: 'warning', title: 'PR #12 left the merge queue: test failed.' }
+
+  it('is told with it: its links, the ends of the logs, and the details folded under it', () => {
+    const more = {
+      links: [
+        { label: 'PR #12', url: 'https://github.com/meridian/api/pull/12' },
+        { label: 'test', url: 'https://github.com/meridian/api/runs/1', at: 32 },
+      ],
+      logs: [{ name: 'test', url: 'https://github.com/meridian/api/runs/1', log: '1 failed', missing: null }],
+      details: '$ bun install\nerror: no lockfile',
+    }
+    assert.deepInclude(contentOf('notice', { ...said, ...more }), more)
+  })
+
+  it('names none of them where the line has none, or what was kept can’t be read as one', () => {
+    for (const kept of [{}, { links: [], logs: [], details: '' }, { links: [{ label: 'PR #12' }], logs: [{}] }])
+      assert.doesNotHaveAnyKeys(contentOf('notice', { ...said, ...kept }), ['links', 'logs', 'details'])
+  })
+})
+
 describe('a repository’s setup, as its thread shows it', () => {
   it('says how it ended: when, its code, whether it ran out of time or was stopped, and its last line', () => {
     assert.deepStrictEqual(
@@ -56,6 +97,27 @@ describe('a repository’s setup, as its thread shows it', () => {
       ended: { at: 'u', code: null, timedOut: false, stopped: false, last: null },
     })
     assert.deepInclude(contentOf('setup', {}), { repository: '', command: '', startedAt: '', ended: null })
+  })
+})
+
+describe('what is heard of a pull request, as its thread shows it', () => {
+  const heard = { source: 'github', kind: 'comment', from: 'coderabbitai[bot]', where: 'PR #1', text: 'The retry has no limit.' }
+
+  it('says which review bot spoke, and whether the project trusts it, so it can be trusted from there', () => {
+    const bot = { login: 'coderabbitai[bot]', name: 'CodeRabbit', trusted: false }
+    assert.deepInclude(contentOf('arrival', { ...heard, bot }), { bot })
+    assert.deepInclude(contentOf('arrival', { ...heard, bot: { ...bot, trusted: true } }), { bot: { ...bot, trusted: true } })
+  })
+
+  it('names no bot where none spoke, or where the item doesn’t say which', () => {
+    assert.notProperty(contentOf('arrival', heard), 'bot')
+    assert.notProperty(contentOf('arrival', { ...heard, bot: { name: 'CodeRabbit' } }), 'bot')
+  })
+
+  it('names the checks that failed though none requires them, where there are any', () => {
+    const checks = { ...heard, kind: 'checks', failing: [] }
+    assert.deepInclude(contentOf('arrival', { ...checks, optional: ['Workers Builds'] }), { failing: [], optional: ['Workers Builds'] })
+    assert.notProperty(contentOf('arrival', { ...checks, optional: [] }), 'optional')
   })
 })
 

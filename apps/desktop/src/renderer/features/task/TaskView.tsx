@@ -132,6 +132,7 @@ import { reachOf, reachText, ReviewCard, reviewedUnfurl } from './thread/ReviewC
 import { usePostTeamReviews } from '../settings/tasks/usePostTeamReviews'
 import { useSendMidTurn } from '../settings/tasks/useSendMidTurn'
 import { HeldLimit } from './calls/LimitCall'
+import { useAfresh } from './calls/useAfresh'
 import { StuckCall } from './calls/StuckCall'
 import { coordinatorSigned } from '../../shared/thread/signed'
 import { countsDown, StartedOf, type StartedReading, startedBy, startedIn, useStartedBoard } from './thread/Started'
@@ -510,6 +511,8 @@ function LiveRounds({
   const rounds = useMemo(() => {
     const { session } = snapshot
     const held = snapshot.task.reconnects ?? null
+    // Its step waits on the person with no agent on it, as one whose agent stopped twice does: nobody reads what was asked.
+    const alone = session === null && (snapshot.task.phase === 'waiting' || snapshot.task.phase === 'stopped')
     const thread = [
       ...openingOf(snapshot),
       // The thread in rounds: each ask, its lead's acknowledgement, its work in one line, and its result, which ends it (ADR-042).
@@ -520,7 +523,7 @@ function LiveRounds({
           turnStarted: session?.turnStartedAt ?? null,
           // What no agent is on its way to read isn't being read, unless the person just sent it again.
           reading:
-            (pending || !snapshot.items.some((item) => item.kind === 'user_message' && item.input?.unsent === true)) &&
+            (pending || !(alone || snapshot.items.some((item) => item.kind === 'user_message' && item.input?.unsent === true))) &&
             readingNow(session, pending, snapshot.task.queued !== null || snapshot.task.waits !== null, snapshot.accepting),
           resending: pending,
           readingLocally: readingLocallyOf(session, snapshot.accepting, snapshot.task.queued !== null || snapshot.task.waits !== null),
@@ -651,6 +654,8 @@ export function TaskView({
   const [commanding, setCommanding] = useState<string | null>(null)
   const [savingWorkerCopy, setSavingWorkerCopy] = useState(false)
   const [goalNote, setGoalNote] = useState<string | null>(null)
+  // What the person changed the goal to, where that didn't hold: there again to save.
+  const [goalUnsent, setGoalUnsent] = useState<string | undefined>(undefined)
   // Goals are set from any window of the person's, one on another computer too, where its home says it takes them: one of
   // an older release took none from it.
   const setsGoals = goalsSet(client)
@@ -686,6 +691,7 @@ export function TaskView({
   const [outputOf, setOutputOf] = useState<string | null>(null)
   // Abandoning it asks first, saying what happens to its worktree and branch, and offering to close its pull requests.
   const [abandoning, setAbandoning] = useState(false)
+  const afresh = useAfresh()
   // A move to where its lead's model isn't offered: the person picks one that is, first.
   const [movingTo, setMovingTo] = useState<{ readonly place: string; readonly name: string; readonly model: string } | null>(null)
   // Its plan's team, while nothing of it has begun, as its project's board reads it; and its dialog, open.
@@ -1095,10 +1101,10 @@ export function TaskView({
     if (waiting !== null) return model.handOver(waiting, body, outgoing)
     return now ? model.sendNow(body, outgoing) : model.send(body, undefined, outgoing)
   }
-  const send = (body: string, now: boolean) => {
-    setDraft('')
+  /** Said for the person, apart from the composer, where they may be writing. */
+  const say = (body: string) => {
     if (waiting !== null) who.keep()
-    return deliver(body, now)
+    return deliver(body, false)
   }
   /**
    * A goal command, typed whole or done from the composer's /goal: set, changed, paused, resumed or cleared at once, never
@@ -1132,6 +1138,7 @@ export function TaskView({
     const starts = goal.action === 'set' || goal.action === 'resume'
     const lead = starts ? (waiting ?? (session?.held === true ? undefined : (chosen ?? undefined))) : undefined
     if (starts && waiting !== null) who.keep()
+    setGoalUnsent(undefined)
     void model.setGoal(goal, lead, () => {
       setDraft((current) => withQueued(current, body))
       if (starts && waiting !== null) who.giveBack(waiting)
@@ -1651,8 +1658,16 @@ export function TaskView({
                   ? {
                       onPause: () => void model.setGoal({ action: 'pause' }),
                       onResume: () => void model.setGoal({ action: 'resume' }, session?.held === true ? undefined : (chosen ?? undefined)),
-                      onEdit: (objective: string) => void model.setGoal({ action: 'edit', objective }),
-                      onClear: () => void model.setGoal({ action: 'clear' }),
+                      onEdit: (objective: string) => {
+                        setGoalUnsent(undefined)
+                        void model.setGoal({ action: 'edit', objective }, undefined, () => setGoalUnsent(objective))
+                      },
+                      ...(goalUnsent === undefined ? {} : { unsent: goalUnsent }),
+                      onPutBack: () => setGoalUnsent(undefined),
+                      onClear: () => {
+                        setGoalUnsent(undefined)
+                        void model.setGoal({ action: 'clear' })
+                      },
                     }
                   : {})}
               />
@@ -1766,6 +1781,7 @@ export function TaskView({
     snapshot.task.workerId == null
       ? undefined
       : (workers.find((one) => one.workerId === snapshot.task.workerId) ?? { workerId: snapshot.task.workerId })
+  const heldAs = `${snapshot.task.waits?.agentId}:${snapshot.task.waits?.until}`
   // A stuck step's call, answered in the conversation or where the Graph face opens it.
   const stuckCall = (request: AttentionRequest) =>
     request.stuck === null ? null : (
@@ -1901,7 +1917,7 @@ export function TaskView({
       {snapshot.attention.map((request) =>
         request.kind === 'checkout' && request.checkout !== undefined ? (
           <CheckoutAsk
-            key={request.id}
+            key={afresh.keyOf(request.id)}
             repository={request.checkout.repository}
             holdup={request.checkout.holdup}
             files={request.checkout.files}
@@ -1909,20 +1925,20 @@ export function TaskView({
             // A step a newer workspace names that this window doesn't know reads as changes: it still waits for them.
             midway={request.checkout.midway === 'unknown' ? undefined : request.checkout.midway}
             branch={request.checkout.branch}
-            onAnswer={(answer) => void model.answerCheckout(request.id, answer)}
+            onAnswer={(answer) => afresh.follow(request.id, model.answerCheckout(request.id, answer))}
           />
         ) : null,
       )}
       {/* Held for a usage limit with nothing asked of the person: another model can carry it on now, or it keeps waiting. */}
       {snapshot.task.waits !== null && snapshot.attention.length === 0 && (
         <HeldLimit
-          key={`${snapshot.task.waits.agentId}:${snapshot.task.waits.until}`}
+          key={afresh.keyOf(heldAs)}
           waits={snapshot.task.waits}
           step={snapshot.task.step === 'review' || snapshot.task.step === 'settle' ? snapshot.task.step : 'implement'}
           agents={model.agents}
           agentName={agentName}
-          onHandOver={(to) => void model.handOverHeld(to)}
-          {...(snapshot.task.step === 'review' ? { onSkip: () => void model.skipReview() } : {})}
+          onHandOver={(to) => afresh.follow(heldAs, model.handOverHeld(to))}
+          {...(snapshot.task.step === 'review' ? { onSkip: () => afresh.follow(heldAs, model.skipReview()) } : {})}
         />
       )}
       {permissionCalls(snapshot.attention.filter((request) => request.kind === 'permission'))}
@@ -1992,7 +2008,7 @@ export function TaskView({
                 maxLength={TITLE_LENGTH}
                 editing={renaming}
                 onEditingChange={setRenaming}
-                onRename={(title) => void model.rename(title)}
+                onRename={model.rename}
                 onBack={onBack}
               />
             </TitleBar>
@@ -2074,7 +2090,7 @@ export function TaskView({
                   // oxlint-disable-next-line althar/press-at-once -- What the note says is what the fetch found; the card is busy from the press.
                   onBringIn={(url) =>
                     void model.mergeNote(url).then((note) => {
-                      if (note !== null) void send(note, false)
+                      if (note !== null) void say(note)
                     })
                   }
                   onMarkReady={(url) => void model.markReady(url)}
@@ -2103,7 +2119,7 @@ export function TaskView({
                   // So is a conflict to settle, in words the lead acts on.
                   onResolve={() => {
                     model.dismissConflict()
-                    void send(text.resolve(conflictsOf(model.conflict ?? '', snapshot.task.here)), false)
+                    void say(text.resolve(conflictsOf(model.conflict ?? '', snapshot.task.here)))
                   }}
                 />
               </ThreadShellProvider>
@@ -2405,6 +2421,7 @@ export function TaskView({
           {changes.open && (
             <ChangeView
               lights="space"
+              memory={`changes:${snapshot.task.id}`}
               branch={snapshot.task.branch ?? ''}
               {...(snapshot.task.baseRef === null ? {} : { base: snapshot.task.baseRef.replace(/^origin\//, '') })}
               files={[

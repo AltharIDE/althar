@@ -267,7 +267,7 @@ export function Row({
     >
       <span className={s.icon}>{icon}</span>
       <span className={s.main}>
-        <span className={s.title} data-title="">
+        <span dir="auto" className={s.title} data-title="">
           {title}
         </span>
         {facts !== undefined && <span className={s.facts}>{facts}</span>}
@@ -336,7 +336,7 @@ export function EntryRow({
       }
       passage={
         passage && !said && found?.passage != null ? (
-          <span className={s.passage}>
+          <span dir="auto" className={s.passage}>
             <Marked parts={found.passage} />
           </span>
         ) : undefined

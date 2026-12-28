@@ -10,6 +10,8 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  /* a project's name is whole, but for one so long that the title would have no room */
+  max-width: min(240px, 20vw);
   height: 26px;
   padding: 0 8px;
   margin-left: -4px;
@@ -30,8 +32,15 @@
   transform: scale(var(--scale-press));
 }
 .arrow {
+  flex: none;
   transform: scaleX(-1);
   color: var(--t-2);
+}
+.to {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sep {
   color: var(--t-3);

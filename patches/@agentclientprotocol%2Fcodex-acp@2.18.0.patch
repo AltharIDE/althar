@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index f025601..c81b236 100755
+index 632a29c..8798458 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -33662,16 +33662,49 @@ function stripShellPrefix(command) {
+@@ -33706,16 +33706,49 @@ function stripShellPrefix(command) {
    if (!shell) return command;
    const withoutShell = command.slice(shell[0].length);
    if (withoutShell.startsWith("-")) return command;
@@ -61,7 +61,7 @@ index f025601..c81b236 100755
  }
  
  // src/AcpV2SessionUpdate.ts
-@@ -40378,7 +40411,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40817,7 +40850,7 @@ var CodexAcpClient = class _CodexAcpClient {
        input: input2,
        // Codex loads named profiles from cwd. Only the execution environment needs the real path.
        ...resolvedCwd ? { environments: [{ environmentId: LOCAL_ENVIRONMENT_ID, cwd: resolvedCwd, runtimeWorkspaceRoots }] } : { runtimeWorkspaceRoots },
@@ -70,7 +70,7 @@ index f025601..c81b236 100755
        summary: disableSummary ? "none" : "auto",
        effort,
        model: modelId.model,
-@@ -40404,7 +40437,7 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -40843,7 +40876,7 @@ var CodexAcpClient = class _CodexAcpClient {
      return null;
    }
    async setPermissionMode({ sessionId, cwd, resolvedCwd }, mode) {
@@ -79,7 +79,7 @@ index f025601..c81b236 100755
    }
    async setCollaborationMode(sessionId, mode, currentModelId) {
      await this.codexClient.threadSettingsUpdate({
-@@ -40666,6 +40699,16 @@ function sessionPermissionSettings(mode, cwd, resolvedCwd) {
+@@ -41104,6 +41137,16 @@ function sessionPermissionSettings(mode, cwd, resolvedCwd) {
    resolveWorkspaceAlias(cwd, resolvedCwd);
    return { ...mode.permissionSettings, cwd };
  }
@@ -96,7 +96,7 @@ index f025601..c81b236 100755
  function readAdditionalDirectories({ cwd, additionalDirectories, _meta }) {
    if (additionalDirectories == null) {
      const roots = _meta?.["additionalRoots"];
-@@ -47034,6 +47077,7 @@ function sameNetworkAmendment(left, right) {
+@@ -47390,6 +47433,7 @@ function sameNetworkAmendment(left, right) {
  function commandDecisionOptions(params) {
    const decisions = parseAvailableCommandDecisions(params);
    if (!decisions) return void 0;
@@ -104,7 +104,7 @@ index f025601..c81b236 100755
    const options = [];
    let networkIndex = 0;
    for (const decision of decisions) {
-@@ -47107,6 +47151,7 @@ function fileChangeDecisionOptions() {
+@@ -47463,6 +47507,7 @@ function fileChangeDecisionOptions() {
        "allow_always",
        "acceptForSession"
      ),

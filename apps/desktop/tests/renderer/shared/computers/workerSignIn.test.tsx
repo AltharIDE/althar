@@ -70,6 +70,23 @@ const hosted = <A,>(use: () => A, host: Host, client = fakeClient().client) => {
 }
 
 describe('an agent’s sign-in on a worker', () => {
+  it('says nothing of one refused late, once it was taken back or another is under way', async () => {
+    const { bridge } = bridgeOf()
+    const refusals: Array<() => void> = []
+    vi.mocked(bridge.signIn).mockImplementation(
+      () => new Promise<undefined>((_, refuse) => void refusals.push(() => refuse(new Error('ssh: refused')))),
+    )
+    const { result } = hosted(useWorkerSignIn, fakeHost({ workers: bridge }))
+    act(() => result.current.start(box, 'codex'))
+    act(() => result.current.cancel())
+    await act(async () => refusals.shift()?.())
+    expect(result.current.signingIn).toBeNull()
+    act(() => result.current.start(box, 'codex'))
+    act(() => result.current.start(box, 'claude-code'))
+    await act(async () => refusals.shift()?.())
+    expect(result.current.signingIn).toMatchObject({ agent: 'claude-code', step: { kind: 'starting' } })
+  })
+
   it('shows each step its sign-in says, and once signed in holds who is until a read of the workspace says the same', () => {
     const { bridge, say } = bridgeOf()
     const { result } = hosted(useWorkerSignIn, fakeHost({ workers: bridge }))

@@ -7,6 +7,7 @@ import { FIELDS, LABEL_MATCHES, MATCHES, startsOf, TIMES } from '../../fixtures/
 import { PROJECT } from '../../fixtures/world/kestrel'
 import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/world/models'
 import type { ModelInfo } from '../../primitives/Model/Model'
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Turn } from '../../thread/Turn/Turn'
@@ -493,6 +494,14 @@ export const ReadOnly: Story = {
     await expect(c.getByText('Every night at 2:00')).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: /Every night/ })).toBeNull()
     await expect(c.getByText('Holds from its next run.')).toBeInTheDocument()
+  },
+}
+
+/** Kept, and called by a word with nowhere to break: it breaks where the line ends. */
+export const FoldedLongName: Story = {
+  render: () => <AutomationNote name={LONG_WORD} state="paused" onTurnOn={fn()} />,
+  play: async ({ canvas }) => {
+    await keepsIn(canvas.getByRole('button').closest('p')!)
   },
 }
 

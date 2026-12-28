@@ -122,7 +122,7 @@ export function TaskCard({
           {t.status[status]}
         </span>
         {now && (
-          <span className={s.nowText} title={now}>
+          <span dir="auto" className={s.nowText} title={now}>
             {now}
           </span>
         )}

@@ -86,4 +86,31 @@ describe('agent connection changes in Settings', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Close the active conversation first.')
     expect(screen.getByText('Available for work · 1.2.3')).toBeTruthy()
   })
+
+  it('says a command is being saved until its own answer, whatever answers meanwhile', async () => {
+    const { client } = fakeClient()
+    const check = Promise.withResolvers<number>()
+    const save = Promise.withResolvers<number>()
+    vi.spyOn(client, 'getAgentCatalog').mockImplementation(async () => ({
+      ...before,
+      connections: [{ connection: spec, state: 'failed', reason: 'Offline', version: null }],
+    }))
+    vi.spyOn(client, 'checkAcpConnection').mockImplementation(() => check.promise)
+    vi.spyOn(client, 'saveAcpConnection').mockImplementation(() => save.promise)
+    render(
+      <ServicesProvider value={servicesFor(client)}>
+        <Catalog />
+      </ServicesProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Check compatibility' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add command' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Mine' } })
+    fireEvent.change(screen.getByLabelText('Executable'), { target: { value: 'mine' } })
+    const saves = screen.getByRole('button', { name: 'Save connection' })
+    fireEvent.click(saves)
+    await act(async () => check.resolve(1))
+    expect(saves.getAttribute('aria-busy')).toBe('true')
+    await act(async () => save.resolve(2))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
 })

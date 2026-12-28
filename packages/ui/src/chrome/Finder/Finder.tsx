@@ -10,6 +10,7 @@ import { ProjectMark } from '../../foundations/ProjectMark/ProjectMark'
 import { FoundState, unreachable } from '../../foundations/vocabulary'
 import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './Finder.module.css'
@@ -92,7 +93,6 @@ const toneOf = (state: FoundState) => {
 export function Finder({ results, searching = false, query, defaultQuery = '', onQueryChange, onOpen, onClose, text }: FinderProps) {
   const t = { ...finderText, ...text }
   const [words, setWords] = useControlled(query, defaultQuery, onQueryChange)
-  const [active, setActive] = useState(0)
   const field = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const ids = useId()
@@ -100,7 +100,7 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
   const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement))
   const typed = words.trim() !== ''
   const rows = results ?? []
-  const at = Math.min(active, Math.max(rows.length - 1, 0))
+  const { at, moveTo, toFirst } = useKeptRow(rows.map((row) => row.id))
   const optionId = (index: number) => `${ids}-${index}`
   const answered = results !== null && !searching
   // Enter on words not searched yet opens the first of what they find, once it comes, not the first of what was there before.
@@ -113,7 +113,7 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
   }, [opening, searching, results, onOpen])
 
   const move = (to: number) => {
-    setActive(to)
+    moveTo(to)
     list.current?.querySelector(`#${CSS.escape(optionId(to))}`)?.scrollIntoView({ block: 'nearest' })
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -171,7 +171,7 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
               value={words}
               onChange={(event) => {
                 setWords(event.target.value)
-                setActive(0)
+                toFirst()
               }}
               onKeyDown={onKeyDown}
             />
@@ -201,7 +201,7 @@ export function Finder({ results, searching = false, query, defaultQuery = '', o
                       className={s.row}
                       onMouseDown={(event) => event.preventDefault()}
                       onMouseMove={() => {
-                        if (index !== at) setActive(index)
+                        if (index !== at) moveTo(index)
                       }}
                       onClick={() => onOpen(row.id)}
                     >

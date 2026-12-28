@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { STEPS_418 } from '../../fixtures/home/chrome'
 import { OPUS } from '../../fixtures/world/models'
 import { TaskStatus, TrackStep } from '../../foundations/vocabulary'
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { States } from '../../storybook/States'
 import { SettledPeek, WorkPeek } from './WorkPeek'
 
@@ -47,6 +48,14 @@ export const NotStarted: Story = {
     waiting: 'Starts when 419 merges',
   },
 }
+/** A step's name with nowhere to break breaks where its line ends. */
+export const LongWord: Story = {
+  args: { steps: STEPS_418.map((step, i) => (i === 1 ? { ...step, label: LONG_WORD } : step)) },
+  play: async ({ canvas }) => {
+    await keepsIn(canvas.getAllByRole('list')[0]!)
+  },
+}
+
 export const Settled: Story = {
   render: () => <SettledPeek title="Add idempotency keys to the refund endpoint" meta="PR 1184 · 2 review rounds" />,
 }

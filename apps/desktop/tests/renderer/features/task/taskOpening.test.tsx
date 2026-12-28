@@ -80,3 +80,22 @@ describe('a permission waiting as the task opens', () => {
     expect(box).toBe(document.activeElement)
   })
 })
+
+describe('a task nothing was said in yet', () => {
+  const opened = (phase: 'running' | 'waiting' | 'stopped') => {
+    const task = { ...snapshot().task, phase, request: 'Keep a session alive', startedAt: '2026-09-29T12:00:00.000Z' }
+    const { client } = fakeClient({ getThread: vi.fn(async () => snapshot({ task, items: [], session: null, accepting: 'now' })) })
+    withServices(<Task />, client)
+  }
+
+  it('is thinking while its lead is on its way', async () => {
+    opened('running')
+    expect(await screen.findByText('Thinking')).toBeTruthy()
+  })
+
+  it.each(['waiting', 'stopped'] as const)('is not once its agent has stopped and its step is %s', async (phase) => {
+    opened(phase)
+    await screen.findByText('Keep a session alive')
+    expect(screen.queryByText('Thinking')).toBeNull()
+  })
+})

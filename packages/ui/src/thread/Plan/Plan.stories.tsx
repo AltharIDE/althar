@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { PlanState } from '../../foundations/vocabulary'
+import { LONG_WORD, keepsIn } from '../../storybook/longWord'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Plan } from './Plan'
 import { States } from '../../storybook/States'
@@ -23,6 +24,14 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const InProgress: Story = {}
+
+/** A step with nowhere to break breaks where its line ends. */
+export const LongWord: Story = {
+  args: { steps: [{ id: 'long', label: LONG_WORD, state: PlanState.Running }] },
+  play: async ({ canvas }) => {
+    await keepsIn(canvas.getByRole('list'))
+  },
+}
 
 export const AllStates: Story = {
   render: (args) => (
