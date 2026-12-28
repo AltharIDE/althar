@@ -92,6 +92,14 @@ test('a diagram opens bigger: whole and as large as the window has room for, or 
     expect(await box(drawing.locator('svg'))).toEqual(wide.to)
     await close()
 
+    // A window with only a little more room than it was drawn at: still whole, by what room there is, never scrolling.
+    const snug = await open(Math.round(wide.from.width * 1.15) + 80 + 48, 900)
+    expect(snug.to.width / snug.from.width).toBeGreaterThan(1.05)
+    expect(snug.to.width / snug.from.width).toBeLessThan(1.25)
+    expect(snug.around.width).toBeGreaterThanOrEqual(snug.room.width - 80 - 1)
+    expect(await frame.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+    await close()
+
     // A window too narrow to hold it whole: larger still, in a frame the window's width, the rest of it a scroll away.
     const narrow = await open(820, 620)
     await page.screenshot({ path: 'test-results/diagram-bigger-narrow.png', scale: 'css' })

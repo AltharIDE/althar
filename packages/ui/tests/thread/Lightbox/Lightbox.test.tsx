@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -191,6 +191,35 @@ describe('ImageView', () => {
     expect(picture).toHaveAttribute('data-sized')
     await user.keyboard('z')
     expect(picture).toHaveAttribute('data-actual')
+  })
+
+  it('scrolls a focused drawing larger than its frame with the keys that move between pictures elsewhere', async () => {
+    const user = userEvent.setup()
+    const drawing = { name: 'Diagram', width: 400, height: 200, scale: { least: 1.05, most: 2.5, scrolling: 1.6 }, view: <b>drawn</b> }
+    render(<Lightbox images={[SHOT_BEFORE, drawing, SHOT_AFTER]} defaultIndex={1} onClose={() => {}} />)
+    const frame = screen.getByText('drawn').closest<HTMLElement>('[data-drawing]')!
+    const size = (sides: Partial<Record<'scrollWidth' | 'clientWidth' | 'scrollHeight' | 'clientHeight', number>>) => {
+      for (const [side, value] of Object.entries(sides)) Object.defineProperty(frame, side, { configurable: true, value })
+    }
+    // Longer than its frame both ways: the frame has the keys, unprevented, so the browser scrolls it.
+    size({ scrollWidth: 900, clientWidth: 600, scrollHeight: 900, clientHeight: 600 })
+    frame.focus()
+    for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+      expect(fireEvent.keyDown(frame, { key })).toBe(true)
+      expect(screen.getByText('drawn')).toBeInTheDocument()
+    }
+    // Only downwards: there is nothing sideways to scroll to, so the arrows move on.
+    size({ scrollWidth: 600 })
+    await user.keyboard('{ArrowRight}')
+    expect(screen.queryByText('drawn')).toBeNull()
+    await user.keyboard('{ArrowLeft}')
+    // Outside the frame they move between the pictures, however long the drawing is.
+    const again = screen.getByText('drawn').closest<HTMLElement>('[data-drawing]')!
+    Object.defineProperty(again, 'scrollWidth', { configurable: true, value: 900 })
+    Object.defineProperty(again, 'clientWidth', { configurable: true, value: 600 })
+    screen.getByRole('button', { name: /close/i }).focus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.queryByText('drawn')).toBeNull()
   })
 
   it('leaves a view without a scale in the frame a picture of its size has', () => {

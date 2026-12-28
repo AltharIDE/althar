@@ -33,11 +33,11 @@ export function CodeBlock({ text, copy, after }: { text: string; copy: Partial<C
 }
 
 /**
- * How much larger a diagram opens than the thread draws it: whole, as large as the screen has room for, from a little
- * larger, so opening it always shows more, to where a small one's words would fill the screen. One the screen can't
- * hold whole scrolls anyway, so it opens larger than that least.
+ * How much larger a diagram opens than the thread draws it: whole, as large as the screen has room for, wherever
+ * that is larger by enough to see, up to where a small one's words would fill the screen. One the screen can't hold
+ * whole at that least scrolls anyway, so it opens larger.
  */
-const BIGGER = { least: 1.25, most: 2.5, scrolling: 1.6 }
+const BIGGER = { least: 1.05, most: 2.5, scrolling: 1.6 }
 
 type Shown = { source: string; drawn: Drawn; error?: undefined } | { source: string; drawn?: undefined; error: string }
 

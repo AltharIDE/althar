@@ -174,6 +174,13 @@ const roomForCaption = (caption: HTMLElement) => {
   }
 }
 
+/* a focused drawing longer than its frame has the keys that scroll it that way; anywhere else they move between the pictures */
+const scrollsBy = ({ key, target }: KeyboardEvent) => {
+  if (!(target instanceof HTMLElement) || target.dataset.drawing === undefined) return false
+  if (key === 'ArrowLeft' || key === 'ArrowRight') return target.scrollWidth > target.clientWidth
+  return (key === 'Home' || key === 'End') && target.scrollHeight > target.clientHeight
+}
+
 /**
  * Images at full size, over everything. A modal dialog: focus stays inside
  * it while it is open, Escape or a click outside closes it, and focus goes
@@ -237,7 +244,7 @@ export function Lightbox({ images, index, defaultIndex = 0, onIndexChange, onClo
       e.preventDefault()
       return
     }
-    if (!several) return
+    if (!several || scrollsBy(e)) return
     if (e.key === 'ArrowRight') move(1)
     else if (e.key === 'ArrowLeft') move(-1)
     else if (e.key === 'Home') setAt(0)
