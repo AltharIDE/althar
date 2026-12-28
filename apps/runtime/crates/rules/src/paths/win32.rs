@@ -50,7 +50,10 @@ fn is_reserved(path: &str, colon: Option<usize>) -> bool {
         Some(at) => js::slice(path, 0, at),
         None => {
             let mut chars = path.chars();
-            chars.next_back();
+            // One UTF-16 unit less: a character outside the BMP leaves half of itself, which no reserved name ends with.
+            if chars.next_back().is_some_and(|last| last.len_utf16() > 1) {
+                return false;
+            }
             chars.as_str()
         }
     };
@@ -449,4 +452,16 @@ pub fn basename(path: &str) -> &str {
 
 pub fn root(path: &str) -> &str {
     js::slice(path, 0, root_end(path).unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join;
+
+    #[test]
+    fn a_reserved_name_is_one_whole() {
+        // Node takes one UTF-16 unit off a path with no colon before it looks: `CONx`, and not `CON` and an emoji.
+        assert_eq!(join(&["CONx"]), ".\\CONx");
+        assert_eq!(join(&["CON\u{1F600}"]), "CON\u{1F600}");
+    }
 }
