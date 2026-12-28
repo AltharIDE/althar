@@ -19,6 +19,7 @@ import { git } from '../../kit/git/git'
 import type { makeInputBatches } from '../input/inputBatches'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import type { Limits, Out } from '../../agents/accounts/limits'
+import { sessionUse } from '../../agents/accounts/quotaBlocks'
 import { isAgentOff } from '../../agents/models/preferences'
 import type { Live } from '../../store/instance/live'
 import { localTimeWords, timeAgain, timeAgainLine, timeLine } from '../../kit/time/localTime'
@@ -1453,6 +1454,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }),
     ).pipe(Effect.orElseSucceed(() => true))
 
+  /** Whether what the session is on now is out of usage: its account's quota for the model it is on. */
+  const outNow = (running: Running) => Effect.flatMap(sessionUse(running.sessionId), (use) => limits.outAccount(running.account.id, use))
+
   /** Its queued turn waits for its account's reset, until `out.until`: its card says so once it begins to, and then each time the reset moves. */
   const heldForUsage = (running: Running, out: { readonly agentId: string; readonly accountId: string; readonly until: string }) =>
     Effect.suspend(() => {
@@ -1466,7 +1470,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
 
   const compactWhileIdle = (running: Running) =>
     Effect.gen(function* () {
-      if (!(yield* idleDue(running)) || Option.isSome(yield* limits.outAccount(running.account.id))) return false
+      if (!(yield* idleDue(running)) || Option.isSome(yield* outNow(running))) return false
       return yield* deliver(running, true)
     })
 
@@ -1513,7 +1517,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         if (running.deliveryHeld === 'usage_limit') {
           // Its agent turned off since, it waits for no reset of its: delivery goes on, to the handover to where its work goes.
           const off = yield* run(isAgentOff(running.entry.definition.id))
-          const out = off ? Option.none<Out>() : yield* run(limits.outAccount(running.account.id))
+          const out = off ? Option.none<Out>() : yield* run(outNow(running))
           if (Option.isSome(out)) {
             yield* heldForUsage(running, out.value)
             yield* Effect.sleep(
@@ -1580,10 +1584,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             )
           }),
         )
-        const out =
-          inWorkflow || (yield* run(isAgentOff(running.entry.definition.id)))
-            ? Option.none()
-            : yield* run(limits.outAccount(running.account.id))
+        const out = inWorkflow || (yield* run(isAgentOff(running.entry.definition.id))) ? Option.none() : yield* run(outNow(running))
         if (Option.isSome(out)) {
           running.deliveryHeld = 'usage_limit'
           yield* heldForUsage(running, out.value)

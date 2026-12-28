@@ -224,6 +224,7 @@ describe('an account marked out of usage', () => {
             origin: 'person',
             model: 'large',
             endedAt,
+            deliveredAt: endedAt,
             requestedAt: endedAt,
           })}`
         })

@@ -625,7 +625,9 @@ export class Automations extends Context.Service<
           : found.why === 'signed_out'
             ? `${found.agent} is signed out`
             : found.why === 'out'
-              ? `${found.agent} is out of usage until ${whenWords(found.until ?? '', nowOf())}`
+              ? found.until === undefined
+                ? `${found.agent} is out of usage, and when it resets isn’t known`
+                : `${found.agent} is out of usage until ${whenWords(found.until, nowOf())}`
               : `${found.provider ?? found.agent} refused its sign-in`
 
       /** What a skipped run says when no plan could take it: why, and what would make it run. Never to sign in to an agent turned off. */

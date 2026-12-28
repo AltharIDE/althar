@@ -19,7 +19,7 @@ import { SignIns } from '../accounts/signIns'
  * person turned off and the models they switched off, each once, however many agents offer it. An agent is
  * only a route to a model: a step names the model, and Althar takes it the
  * best way, on a plan with room before one nearly out, and a plan before a
- * key. Each way says how much room its plan has, as last read, so the
+ * key. A way whose quota ran out isn't one, though the agent's others are. Each way says how much room its plan has, as last read, so the
  * coordinator can pick with that in mind. An agent marked out is read again before it is left out, as the person may have reset it
  * since, and a fresh reading with room ends the out state (Limits).
  */
@@ -78,18 +78,13 @@ export const usableModels = (projectId?: string) =>
       // Turned off as a whole, it is no way to any model: not asked whether it is signed in or has room either.
       if (catalog.find((one) => one.agentId === agent.id)?.off === true) continue
       if (!isInstalled(installs, entry.definition) || (yield* signIns.of(agent.id)) === 'signed_out') continue
-      const isOut = limits.out(agent.id, projectId).pipe(
-        Effect.map(Option.isSome),
-        Effect.orElseSucceed(() => false),
-      )
       // A healthy sibling keeps the agent usable, but must not hide an account reset since it ran out.
       // Ask only marked accounts again; healthy accounts keep their last reading.
       const marked: string[] = []
       for (const account of yield* accounts.of(agent.id).pipe(Effect.orElseSucceed(() => []))) {
-        if (Option.isSome(yield* limits.outAccount(account.id).pipe(Effect.orElseSucceed(() => Option.none())))) marked.push(account.id)
+        if ((yield* limits.blocks(account.id).pipe(Effect.orElseSucceed(() => []))).length > 0) marked.push(account.id)
       }
       if (marked.length > 0) yield* planUsage.refresh(marked).pipe(Effect.ignore)
-      if (yield* isOut) continue
       const offered = catalog.find((one) => one.agentId === agent.id)
       if (offered === undefined || offered.off) continue
       for (const model of offered.models) {
@@ -109,6 +104,12 @@ export const usableModels = (projectId?: string) =>
         // A plan pays where that account is on one, not just any signed in, or where the model goes through a provider that is one (OpenCode Go).
         const plan = account.paidBy === 'plan' || onPlanProvider(entry.definition, through)
         const room = plan ? Option.getOrNull(yield* limits.room(starts.value.id, named)) : null
+        // Its quota ran out, or its plan has nothing left for it: no way to it until that is over, in any project.
+        if (room !== null && room.leftPercent <= 0) continue
+        if (marked.includes(starts.value.id)) {
+          const out = yield* limits.exhaustedAccount(starts.value.id, { model: named }).pipe(Effect.orElseSucceed(() => Option.none()))
+          if (Option.isSome(out)) continue
+        }
         if (through !== undefined && !refusing.has(starts.value.id)) {
           const rows = (yield* signIns.providers(starts.value, account)) ?? []
           refusing.set(starts.value.id, new Map(rows.flatMap((row) => (row.refusedAt === null ? [] : [[row.id, row.name] as const]))))

@@ -42,6 +42,7 @@ import { isAgentOff } from '../../agents/models/preferences'
 import { NO_REPORT } from '../../agents/models/missedReports'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
+import type { QuotaUse } from '../../agents/accounts/quotaBlocks'
 import { moveAttempt, moveAttemptFrom, reopenAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
 import type { Questions } from '../../policy/permissions/questions'
@@ -69,7 +70,7 @@ import { moveRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { standInOf, whenBack } from '../../sessions/standIn'
 import { addItem } from '../../store/threads/threads'
-import type { WorkerExecutionPlatform } from '../../store/plans/workerExecution'
+import { taskWorker, type WorkerExecutionPlatform } from '../../store/plans/workerExecution'
 import { workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { summarize } from '../../store/words/words'
@@ -1280,7 +1281,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           kind === 'implement' || kind === 'settle' ? yield* lastLead(current) : { agentId: step.ranOn, model: step.ranModel, effort: null }
         const info: StuckInfo = { step: kind, why: 'restarted', detail: null, agentId, round: step.iteration, open: 0 }
         // Out of usage on what the project runs it on, it goes the way a limit takes it, with the account that is out.
-        const out = agentId === null ? Option.none() : yield* limits.out(agentId, current.projectId)
+        const out =
+          agentId === null
+            ? Option.none()
+            : yield* limits.out(agentId, current.projectId, { model, workerId: yield* workerOn(kind, current.taskId) })
         const carried = yield* Effect.exit(
           Option.isSome(out)
             ? outOfUsage(
@@ -1596,6 +1600,86 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         })
       })
 
+    /** The worker a step runs on, whose own quotas count for it; none for a review, whose reviewer may read here instead. */
+    const workerOn = (step: StuckInfo['step'], taskId: string) =>
+      step === 'implement' || step === 'settle' ? taskWorker(taskId) : Effect.succeed(null)
+
+    /** When what waits for a quota goes on: `out`, while it is out; `quota`, where it isn't seen to work yet, so going on is a try of it. */
+    interface Next {
+      readonly at: number
+      readonly out?: Out
+      readonly quota?: string
+    }
+
+    /*
+     * When each quota with no known reset was last tried, so what waits for one isn't all sent at once to be refused: one
+     * goes, and the rest as soon as it is seen to work, or after a while where that takes longer to show.
+     */
+    const triedAt = new Map<string, number>()
+    const TRY_APART = Duration.minutes(10)
+
+    const nextTry = (waits: {
+      readonly agentId: string
+      readonly accountId: string | null
+      readonly projectId: string
+      readonly use: QuotaUse
+    }) =>
+      Effect.gen(function* () {
+        const { agentId, accountId, projectId, use } = waits
+        const out = yield* accountId === null ? limits.out(agentId, projectId, use) : limits.outAccount(accountId, use)
+        if (Option.isSome(out)) return { at: Date.parse(out.value.until), out: out.value } satisfies Next
+        const unsure = yield* accountId === null ? limits.exhausted(agentId, projectId, use) : limits.exhaustedAccount(accountId, use)
+        if (Option.isNone(unsure)) return { at: 0 } satisfies Next
+        const quota = unsure.value.accountId
+        const last = triedAt.get(quota)
+        return { at: last === undefined ? 0 : last + Duration.toMillis(TRY_APART), quota } satisfies Next
+      })
+
+    const trying = <A, E, R>(next: Next, go: Effect.Effect<A, E, R>) =>
+      Effect.gen(function* () {
+        if (next.quota !== undefined) triedAt.set(next.quota, yield* Clock.currentTimeMillis)
+        yield* go
+      })
+
+    /** A turn completed: where a quota is being tried, what else waits for it looks again. */
+    const turnWorked = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      for (const [quota, at] of triedAt) if (at + Duration.toMillis(TRY_APART) <= now) triedAt.delete(quota)
+      if (triedAt.size > 0) yield* Queue.offer(holdsChanged, undefined)
+    })
+
+    /** A step held for a quota waits longer than it said: what it holds, and its card, say until when. */
+    const holdMoved = (step: { readonly attemptId: string; readonly taskId: string }, hold: typeof Hold.Type, out: Out) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const [still] = yield* sql<{ state: string; holdReason: string | null }>`
+              SELECT state, hold_reason FROM node_attempts WHERE id = ${step.attemptId}`
+            if (still?.state !== 'held' || still.holdReason !== 'usage_limit') return
+            const { resetUnknown: _, ...kept } = hold
+            yield* change('node_attempts', step.attemptId, {
+              output: JSON.stringify({
+                ...kept,
+                until: out.until,
+                ...(out.resetsAt === null ? { resetUnknown: true } : {}),
+              } satisfies typeof Hold.Encoded),
+            })
+          }),
+        )
+        yield* touchCard(step.taskId)
+      })
+
+    /** A step that asked about a usage limit with no known reset tries its agent again, as its card's "Try again" would. */
+    const usageAgain = (attentionId: string, agentId: string, accountId: string | null) =>
+      Effect.gen(function* () {
+        yield* answerStuck({
+          envelope: yield* envelope('attention.answer_stuck', { attentionId, usageAgain: true }, undefined, instance.systemId),
+          attentionId,
+          answer: { kind: 'retry', agentId, ...(accountId === null ? {} : { accountId }) },
+        })
+      })
+
     /** A message that waited for an agent's reset goes to it then: to its session, or, after a restart, to one started for it. */
     const deliverWaiting = (waiting: { readonly threadId: string; readonly agentId: string }) =>
       Effect.gen(function* () {
@@ -1825,8 +1909,16 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         // Offline, nothing waiting for the connection is due: the computer coming back says so.
         const online = yield* connectivity.online
         // Any retained input waits where the thread's last turn reached the limit, outside a step, including quiet news.
-        const messages = yield* sql<{ threadId: string; turnId: string; agentId: string; accountId: string | null }>`
-            SELECT t.id AS thread_id, d.id AS turn_id, s.agent_id, s.account_id FROM threads t
+        const messages = yield* sql<{
+          threadId: string
+          projectId: string
+          turnId: string
+          agentId: string
+          accountId: string | null
+          model: string | null
+          workerId: string | null
+        }>`
+            SELECT t.id AS thread_id, t.project_id, d.id AS turn_id, s.agent_id, s.account_id, s.model, s.worker_id FROM threads t
             JOIN turn_deliveries d ON d.id = (SELECT id FROM turn_deliveries WHERE thread_id = t.id ORDER BY requested_at DESC LIMIT 1)
             JOIN provider_sessions s ON s.id = d.provider_session_id
             WHERE t.kind IN ('coordinator', 'task') AND d.error_class = 'usage_limit'
@@ -1881,41 +1973,43 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           // Waiting for a reset, it goes on at once if its agent's account is not out of usage any more: the person reset it,
           // or a fresh reading shows room (Limits). A new step held for being nearly out, or handed over, waits for its time.
           // Held for an agent the person turned off since, it goes on at once, where its work goes now (`route`).
-          const back =
-            (!connection && (yield* isAgentOff(hold.heldFor).pipe(contained('Runs.held', () => false)))) ||
-            (!connection &&
-              hold.why !== undefined &&
-              hold.left === undefined &&
-              Option.isNone(
-                yield* (hold.account != null ? limits.outAccount(hold.account) : limits.out(hold.heldFor, step.projectId)).pipe(
-                  contained('Runs.held', () =>
-                    Option.some<Out>({ agentId: hold.heldFor, accountId: '', resetsAt: null, until: hold.until }),
-                  ),
-                ),
-              ))
+          const off = !connection && (yield* isAgentOff(hold.heldFor).pipe(contained('Runs.held', () => false)))
+          const waits = {
+            agentId: hold.heldFor,
+            accountId: hold.account ?? null,
+            projectId: step.projectId,
+            use: { model: hold.model ?? null, workerId: yield* workerOn(stepOf(step.nodeKey), step.taskId) },
+          }
+          const next: Next =
+            off || connection || hold.why === undefined || hold.left !== undefined
+              ? { at: off ? 0 : Date.parse(hold.until) }
+              : yield* nextTry(waits).pipe(contained('Runs.held', (): Next => ({ at: Date.parse(hold.until) })))
+          // Its quota was refused again meanwhile, as another step tried it: its card says when it goes on now.
+          if (next.out !== undefined && next.out.until !== hold.until) yield* holdMoved(step, hold, next.out)
           due.push({
             key: step.attemptId,
-            at: back ? 0 : Date.parse(hold.until),
+            at: next.at,
             run: connection
               ? backOnline(step, hold)
-              : resumeHeld({ ...step, agentId: hold.heldFor, accountId: hold.account ?? null, model: hold.model ?? null }),
+              : trying(next, resumeHeld({ ...step, agentId: hold.heldFor, accountId: hold.account ?? null, model: hold.model ?? null })),
           })
         }
         for (const message of messages) {
           if (given.has(message.turnId)) continue
           // One whose agent's limit can't be read waits, left out until it can be.
-          const out = yield* (message.accountId === null ? limits.out(message.agentId) : limits.outAccount(message.accountId)).pipe(
-            contained('Runs.held', () => undefined),
-          )
-          if (out === undefined) continue
+          const next = yield* nextTry({ ...message, use: message }).pipe(contained('Runs.held', () => undefined))
+          if (next === undefined) continue
           // Waiting on an agent the person turned off since, it goes now: its start goes where its work goes (`route`).
           const off = yield* isAgentOff(message.agentId).pipe(contained('Runs.held', () => false))
           due.push({
             key: message.turnId,
-            at: Option.isSome(out) && !off ? Date.parse(out.value.until) : 0,
-            run: Effect.andThen(
-              Effect.sync(() => given.add(message.turnId)),
-              deliverWaiting(message),
+            at: off ? 0 : next.at,
+            run: trying(
+              next,
+              Effect.andThen(
+                Effect.sync(() => given.add(message.turnId)),
+                deliverWaiting(message),
+              ),
             ),
           })
         }
@@ -1933,6 +2027,25 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               run: lookAtCause({ id: card.id, agentId: card.agentId, key: card.key, path: card.path }),
             })
         for (const id of causeLooked.keys()) if (!causes.some((card) => card.id === id)) causeLooked.delete(id)
+        // A step whose agent ran out with no reset known and nothing else free, which asked the person: it doesn't wait on them
+        // alone. Its usage seen to be back, or its next try due, it goes on, as their "Try again" would have it.
+        const outs = yield* sql<{ id: string; projectId: ProjectId; taskId: string; payload: string }>`
+            SELECT q.id, q.project_id, q.task_id, q.payload FROM attention_requests q
+            JOIN tasks k ON k.id = q.task_id JOIN projects p ON p.id = q.project_id
+            WHERE q.kind = 'stuck' AND q.state = 'open' AND k.state IN ('draft', 'open') AND p.archived_at IS NULL`
+        for (const card of outs) {
+          const info = JSON.parse(card.payload) as StuckInfo
+          const { agentId, limit, why } = info
+          if (why !== 'usage_limit' || agentId === null || limit === undefined || limit.resetsAt !== null || limit.left !== undefined)
+            continue
+          const next = yield* Effect.gen(function* () {
+            const model = yield* modelOnStep(card.taskId, info.step, agentId)
+            const use = { model, workerId: yield* workerOn(info.step, card.taskId) }
+            return yield* nextTry({ agentId, accountId: limit.accountId, projectId: card.projectId, use })
+          }).pipe(contained('Runs.held', () => undefined))
+          if (next === undefined) continue
+          due.push({ key: `usage:${card.id}`, at: next.at, run: trying(next, usageAgain(card.id, agentId, limit.accountId)) })
+        }
         // A lead standing in for the one a usage limit stopped gives the thread back once that one has usage again (sessions/standIn.ts).
         const standing = yield* sql<{ sessionId: string; threadId: string; projectId: ProjectId }>`
             SELECT s.id AS session_id, s.thread_id, s.project_id FROM provider_sessions s
@@ -1984,5 +2097,6 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       resumeLead,
       soonAgain,
       startAgain,
+      turnWorked,
     }
   })

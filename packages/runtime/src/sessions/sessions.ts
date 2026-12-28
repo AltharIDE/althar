@@ -53,6 +53,7 @@ import {
   uncoloured,
 } from '../workspace/launches/leftRunning'
 import { Limits, backWords, goneWords, routeWords } from '../agents/accounts/limits'
+import { quotaRanOut, sessionUse } from '../agents/accounts/quotaBlocks'
 import { isAgentOff } from '../agents/models/preferences'
 import { freshRoute, OFF_WAITS, routedWords } from '../agents/accounts/offRoute'
 import { type KeptLineComment, withLineComments } from '../connections/codeHosts/lineComments'
@@ -1587,6 +1588,15 @@ export class Sessions extends Context.Service<
             yield* planUsage
               .refresh([accountId], true)
               .pipe(Effect.catch((error) => Effect.logWarning('Could not refresh usage after a limit', error)))
+          const providers = running.entry.definition.signIn.providers
+          const quota = yield* quotaRanOut({
+            sessionId: running.sessionId,
+            accountId,
+            resetsAt,
+            now: yield* Clock.currentTimeMillis,
+            providerOf: (model) => providers?.of(model),
+            reads: (provider) => providers?.plans?.includes(provider) ?? true,
+          })
           yield* sql.withTransaction(
             Effect.gen(function* () {
               const [known] = yield* sql<{
@@ -1601,8 +1611,11 @@ export class Sessions extends Context.Service<
                 id,
                 principalId,
                 state: 'limited',
-                windows: JSON.stringify([{ kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }) }]),
+                windows: JSON.stringify([{ kind: 'usage', ...(quota.resetsAt === null ? {} : { resetsAt: quota.resetsAt }) }]),
                 source: 'error',
+                provider: quota.provider,
+                pool: quota.pool,
+                workerId: quota.workerId,
                 observedAt: yield* timestamp,
               })}`
               // The account's, which serves every project: on the workspace's log, which every project's screens hear.
@@ -1611,7 +1624,14 @@ export class Sessions extends Context.Service<
                 aggregateId: id,
                 revision: 1,
                 type: 'account_status.limited',
-                payload: { agentId, accountId, resetsAt },
+                payload: {
+                  agentId,
+                  accountId,
+                  ...(quota.resetsAt === null ? {} : { resetsAt: quota.resetsAt }),
+                  ...(quota.provider === null ? {} : { provider: quota.provider }),
+                  ...(quota.pool === null ? {} : { pool: quota.pool }),
+                  ...(quota.workerId === null ? {} : { workerId: quota.workerId }),
+                },
                 actorId: instance.systemId,
               })
             }),
@@ -2434,7 +2454,9 @@ export class Sessions extends Context.Service<
           if (given.agentId === agentId && (model === undefined || model === given.model)) return undefined
           if (kept !== undefined) return kept
           if (why === 'stall') return { ...given, until: null, why, ...(attemptId === undefined ? {} : { attemptId }) } satisfies StandIn
-          const out = yield* given.accountId === null ? limits.out(given.agentId, projectId) : limits.outAccount(given.accountId)
+          const out = yield* given.accountId === null
+            ? limits.exhausted(given.agentId, projectId, given)
+            : limits.exhaustedAccount(given.accountId, given)
           if (Option.isSome(out)) return { ...given, until: out.value.until } satisfies StandIn
           // Handed on while only nearly out, it isn't out at all: it is back once its window resets, not at once.
           const low = yield* limits.nearlyOut(given.agentId, projectId, given.model ?? undefined)
@@ -3302,7 +3324,10 @@ export class Sessions extends Context.Service<
                   if (canCompactWhileIdle(one)) {
                     // A full coordinator stays awake through the cache window so it can compact before retiring.
                     if (!idleCompactionDue(one, now, compactionIdle)) return
-                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
+                    if (
+                      one.thread.role !== 'coordinator' ||
+                      Option.isNone(yield* limits.outAccount(one.account.id, yield* sessionUse(one.sessionId)))
+                    ) {
                       yield* Queue.offer(one.wake, undefined)
                       return
                     }

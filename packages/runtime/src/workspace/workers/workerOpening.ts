@@ -113,6 +113,7 @@ export const workerChoiceFor = (platform: WorkerExecutionPlatform | undefined, p
     if (workerId === null) return undefined
     const worker = platform.list(projectId).find((one) => one.workerId === workerId)
     return {
+      workerId,
       connected: worker !== undefined && worker.offline !== true,
       refuses: (choice: { readonly agentId: string; readonly model: string | null }) =>
         workerRefusal(worker, workerId, choice.agentId, choice.model),

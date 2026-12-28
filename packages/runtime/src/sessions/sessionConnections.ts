@@ -500,6 +500,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           title: `Reviewing on the workspace, not on ${placedOn === undefined ? workerNameOf(taskOn) : workerName(placedOn)}.`,
           description: reviewsWorkspace,
         })
+      // Its worker's own sign-in is what it uses: a limit it reaches there, or a turn that works, is that worker's (quotaBlocks.ts).
+      if (selectedWorker !== null) yield* sql`UPDATE provider_sessions SET worker_id = ${selectedWorker} WHERE id = ${sessionId}`
       const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : workerStartWithin(thread)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
       if (selectedWorker === null) yield* accounts.prepare(account)
