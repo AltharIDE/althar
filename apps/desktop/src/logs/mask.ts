@@ -70,7 +70,7 @@ const SECRETS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bATATT[\w=-]{20,}/g, HIDDEN.secret],
   [/\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/g, HIDDEN.secret],
   [/\b(Bearer|Basic|token)(\s+)[\w.~+/=-]{16,}/gi, `$1$2${HIDDEN.secret}`],
-  [/\b(https?:\/\/)[^\s/:@]+:[^\s/@]+@/gi, `$1${HIDDEN.secret}@`],
+  [/\b(https?:\/\/)[^\s/:]+:[^\s/]+@/gi, `$1${HIDDEN.secret}@`],
   [
     /([?&](?:access_token|refresh_token|id_token|token|key|api_key|apikey|code|client_secret|sig|signature|password)=)[^&\s"']+/gi,
     `$1${HIDDEN.secret}`,

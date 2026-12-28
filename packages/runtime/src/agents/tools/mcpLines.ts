@@ -56,7 +56,7 @@ const maskText = (text: string) => {
   const at = text.search(/[?#]/)
   const base = at < 0 ? text : text.slice(0, at)
   const rest = at < 0 ? '' : text.slice(at)
-  const users = base.replace(/([a-z][\w+.-]*:\/\/)([^\s/?#@]+)@/gi, (_, scheme: string, user: string) => {
+  const users = base.replace(/([a-z][\w+.-]*:\/\/)([^\s/?#]+)@/gi, (_, scheme: string, user: string) => {
     const colon = user.indexOf(':')
     return colon >= 0 && isReference(decoded(user.slice(colon + 1))) ? `${scheme}${user}@` : `${scheme}${MASK}@`
   })

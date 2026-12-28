@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /*
  * Whether a linked worktree still reaches its repository, read from the
@@ -150,17 +150,19 @@ export const takenFrom = (folder: string, link: Link, root: string, branch: stri
 
 /**
  * The worktree a folder is in, at or above it but not above `within`: the
- * nearest folder with a `.git` in it. Null where there is none.
+ * nearest folder with a `.git` in it. Null where there is none, and for a
+ * folder that isn't in `within`.
  */
 export const worktreeAt = (folder: string, within: string): string | null => {
   const top = resolve(within)
   let at = resolve(folder)
+  // By their folders, never their text: `trees-old` isn't in `trees`.
+  const under = relative(top, at)
+  if (under === '..' || under.startsWith(`..${sep}`) || isAbsolute(under)) return null
   for (;;) {
     if (existsSync(join(at, '.git'))) return at
-    if (at === top || !at.startsWith(`${top}`)) return null
-    const up = dirname(at)
-    if (up === at) return null
-    at = up
+    if (relative(top, at) === '') return null
+    at = dirname(at)
   }
 }
 

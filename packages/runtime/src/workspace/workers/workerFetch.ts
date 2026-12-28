@@ -40,7 +40,7 @@ const remoteNamed = (remotes: ReadonlyArray<{ readonly name: string; readonly ur
 export const httpsOf = (url: string): string | undefined => {
   const scp = /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(?!\/)(.+)$/u.exec(url)
   if (scp !== null) return `https://${scp[1]}/${scp[2]}`
-  const ssh = /^ssh:\/\/(?:[^@/]+@)?([^:/]+)(?::\d+)?\/(.+)$/u.exec(url)
+  const ssh = /^ssh:\/\/(?:[^/]+@)?([^:/]+)(?::\d+)?\/(.+)$/u.exec(url)
   if (ssh !== null) return `https://${ssh[1]}/${ssh[2]}`
   return url.startsWith('https://') ? url : undefined
 }

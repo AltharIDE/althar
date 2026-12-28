@@ -84,7 +84,7 @@ export const redactCredentials = (text: string) =>
       '[REDACTED]',
     )
     .replace(QUERY_SECRET, '$1[REDACTED]')
-    .replace(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1[REDACTED]@')
+    .replace(/(https?:\/\/)[^\s/:]+:[^\s/]+@/gi, '$1[REDACTED]@')
 
 /** How much of a long output is read for credentials: far more than is kept, from its start and its end. */
 const READ_HEAD = 16 * 1024
