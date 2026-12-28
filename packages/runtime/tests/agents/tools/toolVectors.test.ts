@@ -1,11 +1,14 @@
 import { patternOf } from '@althar/contracts'
 import { describe, expect, it } from '@effect/vitest'
 import { vectors } from '@althar/testing/vectors'
-import { Effect, Exit, Result, Schema } from 'effect'
+import { ConnectorFailed } from '@althar/connectors'
+import { Effect, Result, Schema } from 'effect'
 
 import { ToolServer, type ToolAccess } from '../../../src/agents/tools/toolServer'
 import { ToolRefused } from '../../../src/kit/errors/toolErrors'
 import type { Tool } from '../../../src/store/tools/toolDefinition'
+import { refusalWords } from '../../../src/store/tools/toolRefusal'
+import { words as wordsOf } from '../../../src/store/words/words'
 import { inputsOf } from '../../support/toolInputs'
 import { inEachSession, NO_SESSION } from '../../support/toolSessions'
 import { takesOf } from '../../support/toolTakes'
@@ -30,9 +33,10 @@ const answerTo = (tool: Tool, input: unknown) =>
       Schema.isSchema(decode) ? Schema.decodeUnknownEffect(decode)(input) : decode(input),
     )
     if (Result.isSuccess(read)) return { read: read.success ?? null }
-    const refused = yield* Effect.flip(tool.kind === 'asked-for' ? tool.action(input, NOBODY) : tool.call(input, NOBODY))
+    const called: Effect.Effect<unknown, unknown> = tool.kind === 'asked-for' ? tool.action(input, NOBODY) : tool.call(input, NOBODY)
+    const refused = yield* Effect.flip(called)
     expect(refused).toBeInstanceOf(ToolRefused)
-    return { refused: refused.message }
+    return { refused: (refused as ToolRefused).message }
   })
 
 /** Inputs worth asking that chance won't make: each reading's edges. A long text is written short, as `{ $long: 201 }`. */
@@ -55,25 +59,21 @@ const EDGES: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   ],
   run_it: [{ how: 'safe' }, { how: 'full' }, { how: 'fully' }, {}],
   screenshot: [
-    ...[
-      'localhost:5173',
-      'HTTPS://Example.com:443/a/../b?q=ü#x',
-      'ftp://example.com',
-      'file:///etc/hosts',
-      'http://',
-      'http://[::1',
-      'a b',
-    ],
-    ...[
-      'mailto:x@example.com',
-      'javascript:alert(1)',
-      '//example.com',
-      ' 0x7f.1:80/x ',
-      'x+y://z',
-      'http://exa mple.com',
-      '例え.jp',
-      '1:2',
-    ],
+    'localhost:5173',
+    'HTTPS://Example.com:443/a/../b?q=ü#x',
+    'ftp://example.com',
+    'file:///etc/hosts',
+    'http://',
+    'http://[::1',
+    'a b',
+    'mailto:x@example.com',
+    'javascript:alert(1)',
+    '//example.com',
+    ' 0x7f.1:80/x ',
+    'x+y://z',
+    'http://exa mple.com',
+    '例え.jp',
+    '1:2',
   ]
     .map((url): Record<string, unknown> => ({ url }))
     .concat([
@@ -104,24 +104,73 @@ const EDGES: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   page_wait: [{ text: '' }, { gone: 'x', seconds: 100 }, { text: 'x', seconds: 0 }, { seconds: 3 }, { text: long(501) }],
   page_evaluate: [{ script: ' ' }, { script: long(20_001) }, { script: 'document.title' }],
   computer: [
-    ...[
-      { op: 7 },
-      { op: { a: 1 } },
-      { op: ['status', null] },
-      { op: 'constructor' },
-      { op: null },
-      { op: 'status' },
-      { op: 'status', more: 1 },
-    ],
-    ...[{ op: 'request' }, { op: 'request', reason: '' }, { op: 'request', reason: long(361) }, { op: 'request', reason: 'a\u0000b' }],
-    ...[
-      { op: 'click', target: 'desktop', observation: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f', at: { x: 1, y: 40_000 } },
-      { op: 'click', target: 'none', observation: 'none', at: { element: 'four' }, button: 'top', 'a"b': 1, more: { x: 1 } },
-      { op: 'scroll', target: 'desktop', observation: 'none', at: { element: 'e4' }, direction: 'in' },
-      { op: 'key', target: 'desktop', observation: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f', keys: ['cmd', 7, 'not a key'] },
-      { op: 'key', target: 'desktop', observation: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f', keys: [] },
-      { op: 'drag', target: 'desktop', observation: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f', from: { x: 0.5 }, to: 'there' },
-    ],
+    { op: 7 },
+    { op: { a: 1 } },
+    { op: ['status', null] },
+    { op: 'constructor' },
+    { op: null },
+    { op: 'status' },
+    {
+      op: 'status',
+      more: 1,
+    },
+    { op: 'request' },
+    {
+      op: 'request',
+      reason: '',
+    },
+    {
+      op: 'request',
+      reason: long(361),
+    },
+    {
+      op: 'request',
+      reason: 'a\0b',
+    },
+    {
+      op: 'click',
+      target: 'desktop',
+      observation: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f',
+      at: {
+        x: 1,
+        y: 4e4,
+      },
+    },
+    {
+      op: 'click',
+      target: 'none',
+      observation: 'none',
+      at: { element: 'four' },
+      button: 'top',
+      'a"b': 1,
+      more: { x: 1 },
+    },
+    {
+      op: 'scroll',
+      target: 'desktop',
+      observation: 'none',
+      at: { element: 'e4' },
+      direction: 'in',
+    },
+    {
+      op: 'key',
+      target: 'desktop',
+      observation: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f',
+      keys: ['cmd', 7, 'not a key'],
+    },
+    {
+      op: 'key',
+      target: 'desktop',
+      observation: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f',
+      keys: [],
+    },
+    {
+      op: 'drag',
+      target: 'desktop',
+      observation: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f',
+      from: { x: 0.5 },
+      to: 'there',
+    },
   ],
 }
 
@@ -138,6 +187,20 @@ const sent = (value: unknown): unknown =>
 /** An answer as it is kept, with a long text written short again. */
 const kept = (answer: unknown) =>
   JSON.parse(JSON.stringify(answer).replace(/"(x{202,})"/g, (_, all: string) => `{"$long":${all.length}}`)) as unknown
+
+/** What can go wrong in a tool: an error Althar has words for, and those it has none for, with a message and without. */
+const FAILURES: ReadonlyArray<readonly [string, unknown]> = [
+  ['a code host that is not there', new ConnectorFailed({ product: 'github', reason: 'unreachable', message: 'No answer.' })],
+  [
+    'words with a credential',
+    Object.assign(new Error('It is at https://name:made-up-for-a-test@example.com/x.'), { _tag: 'BranchRefused' }),
+  ],
+  ['an error', new Error('  It broke\nhere; password=made-up-for-a-test ')],
+  ['a sentence', new Error('It broke!')],
+  ['an error that says nothing', new Error('')],
+  ['a blank', new Error('  ')],
+  ['no error at all', {}],
+]
 
 describe('what the tools answer before they run, kept for the Rust to answer the same', () => {
   it.live('an input is read, or refused in words, and a tool not offered says why', () =>
@@ -242,80 +305,89 @@ describe('what the tools answer before they run, kept for the Rust to answer the
       }
       inputs.kept()
       offers.kept()
+
+      // A failure of each tool that words one its own way, and of one that doesn't.
+      const failures = vectors(new URL(`${FOLDER}failures.json`, import.meta.url))
+      for (const [key, tool] of keyed.toSorted(([a], [b]) => (a < b ? -1 : 1))) {
+        const { failed } = tool.worded
+        if (failed === undefined && key !== 'list_notes') continue
+        for (const [kind, error] of FAILURES) {
+          const { reason, message: words } = wordsOf(error, (agentId) => agentId)
+          const said = typeof failed === 'function' ? failed(error) : refusalWords(error, failed)
+          const known = reason === 'Unknown' ? {} : { words }
+          const own = error instanceof Error ? { message: error.message } : {}
+          failures.vector(`${key}: ${kind}`, { tool: key, ...known, ...own }, refusalWords(new ToolRefused({ message: said })))
+        }
+      }
+      failures.kept()
     }),
   )
 
   it('a text is a regular expression or isn’t', () => {
     const patterns = vectors(new URL(`${FOLDER}patterns.json`, import.meta.url))
     const parts = [
-      ...[
-        'a',
-        'b',
-        '1',
-        '-',
-        ',',
-        '^',
-        '$',
-        '.',
-        '|',
-        '|',
-        '(',
-        '(',
-        ')',
-        ')',
-        '[',
-        '[',
-        ']',
-        ']',
-        '{',
-        '}',
-        '*',
-        '+',
-        '?',
-        '\\',
-        '\\',
-        '👋',
-        'é',
-      ],
-      ...[
-        '(?:',
-        '(?=',
-        '(?!',
-        '(?<=',
-        '(?<!',
-        '(?<a>',
-        '(?<b>',
-        '(?<',
-        '(?i:',
-        '(?i-s:',
-        '(?-:',
-        '(?ii:',
-        '\\k<a>',
-        '\\k',
-        '\\1',
-        '\\b',
-        '\\B',
-      ],
-      ...[
-        '\\d',
-        '\\w-',
-        '\\x41',
-        '\\u0061',
-        '\\u{61}',
-        '\\cA',
-        '\\c',
-        '\\0',
-        '\\8',
-        '\\p{L}',
-        '{2}',
-        '{2,}',
-        '{1,2}',
-        '{3,2}',
-        '{,2}',
-        '[^',
-        'z-a',
-        'a-z',
-      ],
+      'a',
+      'b',
+      '1',
+      '-',
+      ',',
+      '^',
+      '$',
+      '.',
+      '|',
+      '|',
+      '(',
+      '(',
+      ')',
+      ')',
+      '[',
+      '[',
+      ']',
+      ']',
+      '{',
+      '}',
+      '*',
+      '+',
+      '?',
+      '\\',
+      '\\',
+      '👋',
+      'é',
+      '(?:',
+      '(?=',
+      '(?!',
+      '(?<=',
+      '(?<!',
+      '(?<a>',
+      '(?<b>',
+      '(?<',
+      '(?i:',
+      '(?i-s:',
+      '(?-:',
+      '(?ii:',
+      '\\k<a>',
+      '\\k',
+      '\\1',
+      '\\b',
+      '\\B',
+      '\\d',
+      '\\w-',
+      '\\x41',
+      '\\u0061',
+      '\\u{61}',
+      '\\cA',
+      '\\c',
+      '\\0',
+      '\\8',
+      '\\p{L}',
+      '{2}',
+      '{2,}',
+      '{1,2}',
+      '{3,2}',
+      '{,2}',
+      '[^',
+      'z-a',
+      'a-z',
     ]
     const { next, pick } = inputsOf(20_261_228)
     const made = new Set([

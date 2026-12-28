@@ -327,7 +327,7 @@ impl Check {
             _ => 0,
         };
         match (&self.looks, value) {
-            (Looks::Integer(_), Json::Number(value)) => {
+            (Looks::Integer(true), Json::Number(value)) => {
                 value.fract() == 0.0 && value.abs() <= MOST_SAFE
             }
             (Looks::Least(least), _) => long() >= *least,

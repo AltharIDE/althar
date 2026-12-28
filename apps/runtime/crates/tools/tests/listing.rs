@@ -48,7 +48,7 @@ fn written(catalog: &Catalog) -> String {
         }
         offers.push(format!("## {}\n\n{}\n", one.who, lines.join("\n")));
     }
-    ways.sort_by(|(a, ..), (b, ..)| collated(a).cmp(&collated(b)));
+    ways.sort_by_key(|(a, ..)| collated(a));
     let each = ways
         .iter()
         .map(|(key, _, shown)| format!("### {key}\n\n{shown}"));

@@ -21,7 +21,6 @@ althar-wire = { path = "../../../../packages/contracts/rust" }
 bytes.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 getrandom.workspace = true
-http.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
@@ -32,8 +31,9 @@ serde_json = { workspace = true, features = ["raw_value"] }
 subtle.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }

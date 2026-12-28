@@ -217,7 +217,6 @@ dependencies = [
  "bytes",
  "futures-util",
  "getrandom 0.4.3",
- "http",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -228,6 +227,7 @@ dependencies = [
  "subtle",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
  "url",
 ]

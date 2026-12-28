@@ -17,29 +17,34 @@ const numbersOf = (seed: number) => () => {
   return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296
 }
 
-const TEXTS = ['Send back', 'x', 'web#3', 'e12', 'http://localhost:5173/settings', 'main', '2027-01-02T03:04:05.678Z', 'Größe “12” 👋']
+const TEXTS = ['Send back', 'x', 'web#3', 'e12', 'http://localhost:5173/settings', 'main', '2026-01-02T03:04:05.678Z', 'Größe “12” 👋']
 /** What a value is made instead: of every type there is, and texts at the edges of what a check takes. */
 const WRONG: ReadonlyArray<Json> = [
-  ...[
-    null,
-    true,
-    0,
-    -1,
-    7,
-    1.5,
-    1e21,
-    9_007_199_254_740_992,
-    '',
-    '   ',
-    '\u00a0',
-    'nope',
-    '7',
-    'a"b\\c\nd',
-    '(',
-    'matches',
-    'x'.repeat(201),
-  ],
-  ...[[], {}, [null], ['x', 7], { op: 'status' }, { kind: 'time' }, { model: 7 }, Array.from({ length: 17 }, () => ({ kind: 'time' }))],
+  null,
+  true,
+  0,
+  -1,
+  7,
+  1.5,
+  1e21,
+  9007199254740992,
+  '',
+  '   ',
+  '\xA0',
+  'nope',
+  '7',
+  'a"b\\c\nd',
+  '(',
+  'matches',
+  'x'.repeat(201),
+  [],
+  {},
+  [null],
+  ['x', 7],
+  { op: 'status' },
+  { kind: 'time' },
+  { model: 7 },
+  Array.from({ length: 17 }, () => ({ kind: 'time' })),
 ]
 const EXTRA = ['more', 'constructor', '0', 'a "quoted" name', '__proto__']
 
@@ -51,7 +56,7 @@ export const inputsOf = (seed: number) => {
     switch (takes.type) {
       case 'string': {
         const pattern = takes.checks?.find((check) => 'pattern' in check)?.pattern ?? ''
-        if (pattern.startsWith('^\\d{4}')) return '2027-01-02T03:04:05.678Z'
+        if (pattern.startsWith('^\\d{4}')) return '2026-01-02T03:04:05.678Z'
         if (pattern === '^[0-9a-f-]{36}$') return '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f'
         if (pattern === '^e[1-9][0-9]{0,3}$') return 'e4'
         return pattern === '^[A-Za-z0-9_+.-]{1,32}$' ? pick(['cmd', 'space']) : pick(TEXTS)
