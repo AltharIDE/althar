@@ -9,6 +9,7 @@ import { SqlClient } from 'effect/sql'
 import { Instance } from '../../store/instance/instance'
 import { recordedOf } from '../../workspace/launches/recordedSetup'
 import { installIn, managerIn, manifestsIn, runOf, scriptsIn } from '../../kit/machine/runCommand'
+import { entryOf } from './programTables'
 import { cachesOf, TOOL_PLACES } from './toolPlaces'
 
 /*
@@ -285,7 +286,7 @@ const remoteHostOf = (remote: string): string | undefined =>
 /** The hosts a repository's remote reaches: its code host's, or the one it names. None for a remote that names no host. */
 export const hostsOfRemote = (remote: string): ReadonlyArray<string> => {
   const host = remoteHostOf(remote)
-  return host === undefined || host === '' ? [] : (CODE_HOSTS[host] ?? [host])
+  return host === undefined || host === '' ? [] : (entryOf(CODE_HOSTS, host) ?? [host])
 }
 
 /** A tracker's own hosts beyond its address and its API's: where it keeps what is attached to issues. */

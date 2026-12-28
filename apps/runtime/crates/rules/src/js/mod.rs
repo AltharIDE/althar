@@ -218,26 +218,6 @@ pub fn replace_between(
     out
 }
 
-/// What JavaScript finds under a name every object has from `Object.prototype`, as text: a table written as an object
-/// has a function under `constructor` and `toString` that no one put there. None for any other name.
-pub fn inherited(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "constructor" => "function Object() { [native code] }",
-        "__defineGetter__" => "function __defineGetter__() { [native code] }",
-        "__defineSetter__" => "function __defineSetter__() { [native code] }",
-        "hasOwnProperty" => "function hasOwnProperty() { [native code] }",
-        "__lookupGetter__" => "function __lookupGetter__() { [native code] }",
-        "__lookupSetter__" => "function __lookupSetter__() { [native code] }",
-        "isPrototypeOf" => "function isPrototypeOf() { [native code] }",
-        "propertyIsEnumerable" => "function propertyIsEnumerable() { [native code] }",
-        "toString" => "function toString() { [native code] }",
-        "valueOf" => "function valueOf() { [native code] }",
-        "toLocaleString" => "function toLocaleString() { [native code] }",
-        "__proto__" => "[object Object]",
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,6 +14,8 @@ import {
   redirectsLast,
   readsWeb,
 } from './shellCommands'
+import { deeper, spend, spendLook, TOO_MUCH, bounded } from './effort'
+import { entryOf } from './programTables'
 import { commandIn, field } from '../../store/tools/toolCalls'
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { realpathSync } from 'node:fs'
@@ -592,7 +594,13 @@ const DOUBLE_TEST_EVALUATES = new Set([...TEST_EVALUATES, '-eq', '-ne', '-lt', '
  * file, and gawk's `@load` and `@include`. A comparison inside a `print`
  * (`print ($1 > 2)`) reads as one too, which only refuses more.
  */
-const AWK_RUNS = /\bsystem\s*\(|\|&|\|\s*getline\b|\bprintf?\b[^;{}\n]*[|>]|@(load|include)\b/
+const AWK_RUNS = /\bsystem\s*\(|\|&|\|\s*getline\b|@(load|include)\b/
+
+/** Whether a statement of an `awk` program prints to a file or a program: `print > "x"`, `printf "x" | "sh"`. */
+const printsOut = (statement: string): boolean => {
+  const prints = /\bprintf?\b/.exec(statement)
+  return prints !== null && /[|>]/.test(statement.slice(prints.index))
+}
 
 /** `awk`'s flags that only say how it reads: a field separator, a variable set for its program. */
 const AWK_FLAGS = /^(-F.*|-v.*|--)$/
@@ -610,7 +618,8 @@ const awkReason = (args: ReadonlyArray<string>): string | undefined => {
     if (flag === '-F' || flag === '-v') at += 1
   }
   const program = args[at] ?? ''
-  return AWK_RUNS.test(program.replaceAll('||', ''))
+  const read = program.replaceAll('||', '')
+  return AWK_RUNS.test(read) || read.split(/[;{}\n]/).some(printsOut)
     ? '`awk` may only print what it reads here: `system()`, a pipe or `print > file` runs a command or writes, and this role only reads.'
     : undefined
 }
@@ -890,6 +899,7 @@ const substitutionsIn = (
     }
     if (char === '$' && text[index + 1] === '(' && text[index + 2] === '(') {
       const end = closingOf(text, index + 2)
+      spend(Math.max(0, end - index))
       if (end === -1 || text[end - 1] !== ')' || closingOf(text, index + 3) !== end - 1)
         return "Althar can't tell where this `$((…))` ends, and this role only reads."
       out += arithmeticStandIn(arithmetic.length)
@@ -934,7 +944,7 @@ const substitutionsIn = (
 const onlyNames = (word: string) => {
   if (!word.includes(NAMES)) return false
   const rest = word.replaceAll(NAMES, 'x')
-  return !/[*?[$]/.test(rest) && !/\{[^{}]*(,|\.\.)[^{}]*\}/.test(rest)
+  return !/[*?[$]/.test(rest) && !(rest.match(/\{[^{}]*\}/g) ?? []).some((braces) => /,|\.\./.test(braces))
 }
 
 /**
@@ -968,7 +978,10 @@ const braceAlternatives = (word: string): ReadonlyArray<string> | undefined => {
 /** Whether nothing the shell makes of a word, its globs and braces, can start with a dash: so a program never takes it for a flag. */
 const neverAFlag = (word: string, depth = 0): boolean => {
   if (KEPT_START.test(word)) return true
-  const alternatives = depth < 4 ? braceAlternatives(word) : undefined
+  if (depth >= 4) return false
+  // A brace with many alternatives before a long rest is written out once for each.
+  spend(word.length * word.split(',').length)
+  const alternatives = braceAlternatives(word)
   return alternatives !== undefined && alternatives.every((each) => neverAFlag(each, depth + 1))
 }
 
@@ -1096,6 +1109,7 @@ interface Binding {
 
 /** Why arithmetic would run a command, set a variable or read what isn't known to be a number; nothing when it only works out a number. */
 const arithmeticReason = (expression: string, valuesOf: (name: string) => ReadonlyArray<string> | undefined): string | undefined => {
+  spend(expression.length)
   const plain = expression.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, '$1$2')
   if (!/^[\w\s+\-*/%<>=!&|^~?:,()]*$/.test(plain))
     return 'This arithmetic, `$((…))`, holds more than numbers, variables and operators, and this role only reads.'
@@ -1180,11 +1194,16 @@ const variantsOf = (line: string, arithmetic: ReadonlyArray<string>): ReadonlyAr
   })
   /** Whether a loop that runs command `at` again sets the variable at or after it, so `at` may see that on the loop's next pass. */
   const carried = (name: string, at: number) =>
-    loops.some(([start, end]) => start <= at && at <= end && setBy.some((names, by) => by >= at && by <= end && names.includes(name)))
+    loops.some(([start, end]) => {
+      if (start > at || at > end) return false
+      spend(setBy.length)
+      return setBy.slice(at, end + 1).some((names) => names.includes(name))
+    })
   const bindings: Array<Binding> = []
   /** What a variable may hold where command `at` reads it: undefined where nothing before it set it, so the environment's is. */
   const valuesAt = (name: string, at: number): ReadonlyArray<string> | undefined => {
     const seen = bindings.filter((binding) => binding.name === name && binding.at < at)
+    spend(bindings.length + seen.reduce((held, binding) => held + binding.values.length, 0) * 16)
     // Set again later in a loop, it may hold anything on the next pass: what it holds there is read as what a command printed.
     if (carried(name, at)) return [...new Set([...seen.flatMap((binding) => binding.values), OUTPUT])]
     if (seen.length === 0) return undefined
@@ -1255,10 +1274,11 @@ const variantsOf = (line: string, arithmetic: ReadonlyArray<string>): ReadonlyAr
         bindings.push({ name, at, values: held, sure: after })
       }
   }
-  const commandAt = (offset: number) => starts.findLastIndex((start) => start <= offset)
   const groups = new Map<string, { readonly values: ReadonlyArray<string>; readonly uses: Array<Use> }>()
+  // The last command that starts at or before each use, as they come in order.
+  let at = -1
   for (const use of usesIn(text)) {
-    const at = commandAt(use.from)
+    while (at + 1 < starts.length && starts[at + 1]! <= use.from) at += 1
     const worked = arithmeticAt(`\${${use.name}}`, at)
     if (worked !== undefined && worked !== NUMBER) return worked
     const values = worked === NUMBER ? [NUMBER] : settable(use.name) ? valuesAt(use.name, at) : undefined
@@ -1277,15 +1297,17 @@ const variantsOf = (line: string, arithmetic: ReadonlyArray<string>): ReadonlyAr
   let variants: Array<ReadonlyArray<readonly [Use, string]>> = [[]]
   for (const group of all)
     variants = variants.flatMap((chosen) => group.values.map((value) => [...chosen, ...group.uses.map((use) => [use, value] as const)]))
-  const read = variants.map((chosen) =>
-    [...chosen]
-      .sort(([a], [b]) => b.from - a.from)
-      .reduce((written, [use, value]) => {
-        // What a command printed stands unquoted, so it is read as words the shell expands, as a substitution's is.
-        const put = use.quoted && value.startsWith('$') ? `"${value}"` : value
-        return written.slice(0, use.from) + put + written.slice(use.to)
-      }, text),
-  )
+  const read = variants.map((chosen) => {
+    let written = ''
+    let from = 0
+    for (const [use, value] of [...chosen].sort(([a], [b]) => a.from - b.from)) {
+      spend(value.length + 1)
+      // What a command printed stands unquoted, so it is read as words the shell expands, as a substitution's is.
+      written += text.slice(from, use.from) + (use.quoted && value.startsWith('$') ? `"${value}"` : value)
+      from = use.to
+    }
+    return written + text.slice(from)
+  })
   // Every arithmetic is read above, wherever it stands; one left would be worked out unread.
   return read.some((variant) => variant.includes('ALTHAR_ARITH')) ? unread : read
 }
@@ -1307,7 +1329,7 @@ export const readerWordsReason = (words: ReadonlyArray<string>, trusted: Trust =
     return `\`${named}\` runs what that folder holds, not the system's \`${program}\`, and this role only reads.`
   if (SHELL_STATE.has(program))
     return `\`${program}\` can set a variable, a function or an alias, or how the shell finds a command, and this role only reads.`
-  const reads = READS[program] ?? (trusted ? TRUSTED_READS[program] : undefined)
+  const reads = entryOf(READS, program) ?? (trusted ? entryOf(TRUSTED_READS, program) : undefined)
   if (reads === undefined) return `\`${program}\` isn't on the list of commands that only look, and this role only reads.`
   const args = words.slice(1)
   const reason = ((): string | undefined => {
@@ -1414,7 +1436,7 @@ const readerCommandReason = (
     const { words: inner, from } = run.words.length === 0 ? { words, from: 0 } : run
     const [named = '', ...args] = inner
     const program = named.slice(named.lastIndexOf('/') + 1)
-    const script = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg))
+    const script = args.findIndex((arg) => /^-(?=[a-z]+$)[a-z]*c/.test(arg))
     if (SHELLS.test(program) && script !== -1 && args[script + 1] !== undefined) {
       // A shell may only be started plainly (`bash -lc`): `-i`, `--rcfile` and the like have it read a file of its own first.
       if (named.includes('/') && !SYSTEM_PROGRAMS.test(named))
@@ -1428,7 +1450,7 @@ const readerCommandReason = (
       continue
     }
     // A program whose flags are read closely can't take one the shell made from a file's name; after `--` none is a flag.
-    const reads = READS[program] ?? (trusted ? TRUSTED_READS[program] : undefined)
+    const reads = entryOf(READS, program) ?? (trusted ? entryOf(TRUSTED_READS, program) : undefined)
     if (reads !== undefined && reads !== 'any') {
       const ends = inner.indexOf('--')
       const at = [...expanded[index]!]
@@ -1491,6 +1513,7 @@ const SEARCH_REFUSED = `${HELD_REFUSED} A search from a folder above one of thos
 
 /** A path as the filesystem has it, links followed, as far as it is there. */
 const realOf = (path: string, paths: typeof posix): string => {
+  spendLook(path)
   try {
     return realpathSync(path)
   } catch {
@@ -1582,20 +1605,20 @@ const envOutsideIn = (command: string, cwd: string) => {
  * backticks, are each read as a line of their own, and what they print as
  * words the shell expands.
  */
-const readerLineReason = (command: string, options: ReaderOptions): string | undefined => {
-  if (options.trusted === true) {
-    if (options.cwd !== undefined && envOutsideIn(command, options.cwd)) return ENV_REFUSED
-    const found = substitutionsIn(command)
-    if (typeof found === 'string') return found
-    const variants = variantsOf(found.text, found.arithmetic)
-    if (typeof variants === 'string') return variants
-    for (const script of found.scripts) {
-      const reason = readerLineReason(script, options)
-      if (reason !== undefined) return reason
-    }
-    return variants.map((line) => plainReaderLineReason(line, options)).find((reason) => reason !== undefined)
+const readerLineReason = (command: string, options: ReaderOptions): string | undefined =>
+  deeper(() => (options.trusted === true ? trustedLineReason(command, options) : plainReaderLineReason(command, options)))
+
+const trustedLineReason = (command: string, options: ReaderOptions): string | undefined => {
+  if (options.cwd !== undefined && envOutsideIn(command, options.cwd)) return ENV_REFUSED
+  const found = substitutionsIn(command)
+  if (typeof found === 'string') return found
+  const variants = variantsOf(found.text, found.arithmetic)
+  if (typeof variants === 'string') return variants
+  for (const script of found.scripts) {
+    const reason = readerLineReason(script, options)
+    if (reason !== undefined) return reason
   }
-  return plainReaderLineReason(command, options)
+  return variants.map((line) => plainReaderLineReason(line, options)).find((reason) => reason !== undefined)
 }
 
 /** Why a line, its substitutions and variables read already, would do more than look: the rules every reader's line meets. */
@@ -1622,9 +1645,16 @@ const plainReaderLineReason = (command: string, options: ReaderOptions): string 
  * `trusted`, as the coordinator is in its own copies of the project's
  * repositories (ADR-058), it may also run `$(…)` and backticks whose
  * commands only look, a few programs that say how the computer stands
- * (`uptime`), and list tags with patterns: never the lead of a review.
+ * (`uptime`), and list tags with patterns: never the lead of a review. A
+ * request that would take too much to read is refused.
  */
-export const decideReader = (request: PermissionRequest, options: ReaderOptions = {}): ReaderVerdict => {
+export const decideReader = (request: PermissionRequest, options: ReaderOptions = {}): ReaderVerdict =>
+  bounded(
+    () => deny(TOO_MUCH),
+    () => decided(request, options),
+  )
+
+const decided = (request: PermissionRequest, options: ReaderOptions): ReaderVerdict => {
   // Althar's own tools answer for themselves: by the name the agent gives the tool, as Claude Code's bridge does only in a
   // call's `_meta` (its title reads `althar: report_review`), or by a title that is that name, as Codex's is.
   if (request.althar !== undefined || ALTHAR_TOOL.test(request.title)) return ALLOW

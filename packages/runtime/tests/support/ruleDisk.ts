@@ -15,13 +15,13 @@ export interface Disk {
 
 export const DISK: Disk = {
   folders: [
-    ...['/', '/etc', '/tmp', '/tmp/scratch', '/var', '/dev', '/home', '/home/ada', '/home/ada/.ssh', '/home/ada/.aws', '/home/ada/notes'],
-    ...['/work', '/work/app', '/work/app/.git', '/work/app/.git/logs', '/work/app/.git/logs/refs', '/work/app/src', '/work/app/sub'],
-    ...['/work/app/sub/deep', '/work/app/sub dir', '/work/app/node_modules', '/work/other', '/work/other/.git', '/work/other/x'],
-    ...['/work/.althar', '/work/.althar/canvases', '/repo', '/repo/packages', '/repo/packages/runtime'],
-    ...['C:\\', 'C:\\work', 'C:\\work\\app', 'C:\\work\\app\\src', 'C:\\work\\app\\.git', 'C:\\work\\other', 'C:\\work\\other\\.git'],
-    ...['C:\\Users', 'C:\\Users\\ada', 'C:\\Users\\ada\\.ssh', 'C:\\Temp'],
-  ],
+    ['/', '/etc', '/tmp', '/tmp/scratch', '/var', '/dev', '/home', '/home/ada', '/home/ada/.ssh', '/home/ada/.aws', '/home/ada/notes'],
+    ['/work', '/work/app', '/work/app/.git', '/work/app/.git/logs', '/work/app/.git/logs/refs', '/work/app/src', '/work/app/sub'],
+    ['/work/app/sub/deep', '/work/app/sub dir', '/work/app/node_modules', '/work/other', '/work/other/.git', '/work/other/x'],
+    ['/work/.althar', '/work/.althar/canvases', '/repo', '/repo/packages', '/repo/packages/runtime'],
+    ['C:\\', 'C:\\work', 'C:\\work\\app', 'C:\\work\\app\\src', 'C:\\work\\app\\.git', 'C:\\work\\other', 'C:\\work\\other\\.git'],
+    ['C:\\Users', 'C:\\Users\\ada', 'C:\\Users\\ada\\.ssh', 'C:\\Temp'],
+  ].flat(),
   files: {
     '/etc/passwd': '',
     '/dev/null': '',
@@ -85,9 +85,12 @@ const textOf = (path: string) => {
 /** Runs `ask` with this disk, or one given, in place of the computer's, and its home, its temp folder and the folder it works in. */
 export const onDisk = <T>(ask: () => T, given: Disk = DISK): T => {
   const own = fs as unknown as Record<string, unknown>
-  const { realpathSync, existsSync, statSync, readdirSync, readFileSync } = fs
+  const computers = Object.fromEntries(
+    ['realpathSync', 'existsSync', 'statSync', 'readdirSync', 'readFileSync'].map((name) => [name, own[name]]),
+  )
   const { HOME, TMPDIR } = process.env
-  const { cwd } = process
+  const running = process as unknown as Record<string, unknown>
+  const cwd = running.cwd
   Object.assign(own, {
     realpathSync: real,
     existsSync: isThere,
@@ -107,15 +110,15 @@ export const onDisk = <T>(ask: () => T, given: Disk = DISK): T => {
   })
   syncBuiltinESMExports()
   Object.assign(process.env, { HOME: '/home/ada', TMPDIR: '/tmp' })
-  process.cwd = () => CWD
+  running.cwd = () => CWD
   disk = given
   try {
     return ask()
   } finally {
     disk = DISK
-    Object.assign(own, { realpathSync, existsSync, statSync, readdirSync, readFileSync })
+    Object.assign(own, computers)
     syncBuiltinESMExports()
-    process.cwd = cwd
+    running.cwd = cwd
     for (const [name, value] of Object.entries({ HOME, TMPDIR })) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value

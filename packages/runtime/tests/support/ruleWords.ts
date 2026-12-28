@@ -455,6 +455,17 @@ const REACHING = lines(String.raw`
   gh api repos/o/r
   gh api -X DELETE repos/o/r
   gh api -X GET -X DELETE repos/o/r
+  gh api -XDELETE --method=GET repos/o/r
+  gh api -iX PATCH repos/o/r/git/refs/heads/x
+  gh api repos/o/r/issues -ftitle=x
+  gh -R o/r pr merge 5
+  gh pr -b x merge 5
+  gh pr merge 5 --help
+  gh pr merge 5 --body --help
+  gh pr review 5 --approve --version
+  gh pr review 5 --approve --body --version
+  gh --hostname x auth token
+  glab mr approve 4 --sha --help
   gh api --method POST x
   gh api graphql -f query=x
   gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'
@@ -489,15 +500,34 @@ const REACHING = lines(String.raw`
   kubectl apply -f x
   kubectl delete ns x
   kubectl -n x delete pod y
+  kubectl --context live -n x get pods
+  kubectl delete ns x --dry-run=client
+  kubectl delete ns x --dry-run=client --dry-run=none
+  helm -n x uninstall y
+  helm uninstall x --description --dry-run
   helm upgrade x
   helm uninstall x
   terraform plan
   terraform apply
   terraform destroy
   terraform -chdir=x destroy
+  terraform apply -destroy=true
+  terraform apply -destroy=false
   tofu apply
   pulumi up
   pulumi destroy
+  pulumi -C x destroy
+  vercel -t x rm y
+  fly -a x apps destroy y
+  npm --registry x publish
+  pnpm --filter x publish
+  npm -C x install -g y
+  yarn --cwd x global add y
+  cargo +nightly publish
+  cargo -Z x build
+  constructor x
+  toString -x
+  git stash valueOf
   cdk deploy
   cdk destroy
   serverless deploy
@@ -783,7 +813,7 @@ export const VARIABLES = lines(String.raw`
 
 /** Characters, and the starts and ends of things, that change what a line means wherever they land. */
 export const NASTY = [
-  ...'\'"`\\$(){}[]<>|&;#!*?~= \n\t\r\0%^,:/-@+0',
-  ...['\u00a0', '\u2028', '\ufeff', 'é', '\u0130', '\u017f', '\u212a', '😀', '\u0301'],
-  ...['<<', '<<-', '$(', '${', '$((', '))', '&&', '||', ';;', '\\\n', "$'", '..'],
-]
+  Array.from('\'"`\\$(){}[]<>|&;#!*?~= \n\t\r\0%^,:/-@+0'),
+  ['\u00a0', '\u2028', '\ufeff', 'é', '\u0130', '\u017f', '\u212a', '😀', '\u0301'],
+  ['<<', '<<-', '$(', '${', '$((', '))', '&&', '||', ';;', '\\\n', "$'", '..'],
+].flat()

@@ -62,104 +62,15 @@ import {
   assignment,
   INTERPRETERS,
 } from './shellCommands'
+import { hostKinds, hostRefusedReason } from './codeHostCalls'
+import { deeper, spendLook, TOO_MUCH, bounded } from './effort'
+import { entryOf, programNameOf, subcommandsOf, takesValue } from './programTables'
+import { ANYTHING, meets, type Piece, WORDS } from './wildcards'
 import { COMMAND_KEPT, commandIn, field } from '../../store/tools/toolCalls'
 import { hostOf } from '@althar/contracts'
 import type { PermissionRequest, McpCall } from '@althar/provider-adapters'
 import { existsSync, statSync, readFileSync, realpathSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
-
-/** Visible irreversible code-host actions. Unknown operations run (ADR-097). */
-const hostKinds = (words: ReadonlyArray<string>): ReadonlyArray<Kept> => {
-  const program = words[0]!.split('/').at(-1)
-  if (program !== 'gh' && program !== 'glab') return []
-  const args = words
-    .slice(1)
-    .filter((word, i, all) => !word.startsWith('-') && !['-R', '--repo', '--hostname', '-H'].includes(all[i - 1] ?? ''))
-  const [command, action] = args
-  if (words.includes('--help') || words.includes('--version')) return []
-  if (command === 'auth' && action === 'token') return [kept('Exporting credentials always asks.', 'outside', 'irreversible')]
-  const publish = (reason: string) => [kept(reason, 'deploy', 'irreversible')]
-  const speak = () => [kept('Speaking for the person always asks.', 'speak', 'irreversible')]
-  if (['pr', 'mr'].includes(command ?? '') && action === 'merge') return publish('Merging always asks.')
-  if (command === 'release' && ['create', 'upload', 'delete'].includes(action ?? ''))
-    return publish('Publishing or deleting a release always asks.')
-  if (['pr', 'mr', 'issue'].includes(command ?? '') && ['create', 'comment', 'review', 'note'].includes(action ?? '')) return speak()
-  if (['issue', 'release'].includes(command ?? '') && action === 'delete')
-    return [kept('Deleting work on the host always asks.', 'deploy', 'irreversible')]
-  if (command === 'release' && action === 'edit' && /(?:^|\s)--draft(?:=|\s+)false(?:\s|$)/.test(words.join(' ')))
-    return publish('Publishing a release always asks.')
-  if (command === 'repo' && action === 'delete') return publish('Deleting a repository always asks.')
-  if (command !== 'api') return []
-  const value = (flag: string) =>
-    words.find((word) => word.startsWith(flag + '='))?.slice(flag.length + 1) ??
-    (words.indexOf(flag) < 0 ? undefined : words[words.indexOf(flag) + 1])
-  const explicit = words.some((word) => /^(-X|--method)(=|$)/.test(word))
-    ? (value('--method') ?? value('-X'))
-    : words.find((word) => /^-X[A-Z]+$/.test(word))?.slice(2)
-  const writes = words.some((word) => /^(-[fF]|--field|--raw-field|--input)(=|$)/.test(word))
-  const method = explicit?.toUpperCase() ?? (writes ? 'POST' : 'GET')
-  if (method === 'GET' || method === 'HEAD') return []
-  const input = words.join(' ')
-  if (/\/(merge|merges|releases)(?:\/|\s|$)|mergePullRequest|createRelease|deleteRepository/.test(input))
-    return publish('Publishing, merging or teardown always asks.')
-  if (
-    /\/(comments|reviews)(?:\/|\s|$)|addComment|addPullRequestReview|createIssue/.test(input) ||
-    (method === 'POST' && /\/(issues|pulls)(?:\s|$)/.test(input))
-  )
-    return speak()
-  // A ref written through the API moves a branch or makes a tag: git's own guard never sees it.
-  if (/\brefs\/tags\b/.test(input)) return publish('Publishing a tag always asks.')
-  if (/\brefs\b/.test(input) && /\/(git\/)?refs(?:\/|\s|$)/.test(input))
-    return [kept('Moving a branch or tag on the host always asks.', 'delete-branch', 'irreversible')]
-  if (method === 'DELETE' && /(^|\/|\s)(repos|refs|branches)\//.test(input))
-    return [kept('Deleting remote work always asks.', 'delete-branch', 'irreversible')]
-  return []
-}
-
-/** What an agent never does on the person's code host: approve its own work or widen what the host lets agents do. */
-const SELF_APPROVAL_REFUSED = "An agent doesn't approve its own work or widen what the host lets agents do. The person does that."
-
-/** Why a `gh`/`glab` call is refused rather than asked: it would approve the agent's own work or widen access (ADR-097). */
-const hostRefusedReason = (words: ReadonlyArray<string>): string | undefined => {
-  const program = (words[0] ?? '').split('/').at(-1)
-  if (program !== 'gh' && program !== 'glab') return undefined
-  if (words.includes('--help') || words.includes('--version')) return undefined
-  const args = words
-    .slice(1)
-    .filter((word, i, all) => !word.startsWith('-') && !['-R', '--repo', '--hostname', '-H'].includes(all[i - 1] ?? ''))
-  const [command, action] = args
-  const line = words.join(' ')
-  if (['pr', 'mr'].includes(command ?? '') && action === 'review' && /(?:^|\s)--approve(?:=|\s|$)/.test(line)) return SELF_APPROVAL_REFUSED
-  // GitLab approves with a command of its own, and a merge request's approval is the same self-approval.
-  if (command === 'mr' && action === 'approve') return SELF_APPROVAL_REFUSED
-  if ((command === 'secret' || command === 'variable') && action === 'set') return SELF_APPROVAL_REFUSED
-  if (command === 'repo' && action === 'edit' && /(?:^|\s)--visibility(?:=|\s+)public(?:\s|$)/.test(line)) return SELF_APPROVAL_REFUSED
-  if (command !== 'api') return undefined
-  const value = (flag: string) =>
-    words.find((word) => word.startsWith(flag + '='))?.slice(flag.length + 1) ??
-    (words.indexOf(flag) < 0 ? undefined : words[words.indexOf(flag) + 1])
-  const explicit = words.some((word) => /^(-X|--method)(=|$)/.test(word))
-    ? (value('--method') ?? value('-X'))
-    : words.find((word) => /^-X[A-Z]+$/.test(word))?.slice(2)
-  const writes = words.some((word) => /^(-[fF]|--field|--raw-field|--input)(=|$)/.test(word))
-  const method = (explicit ?? (writes ? 'POST' : 'GET')).toUpperCase()
-  if (method === 'GET' || method === 'HEAD') return undefined
-  // An approval, a commit status or a check run is the agent vouching for its own work, by REST, `glab`'s own path or GraphQL.
-  if (/\bpulls\/[^/\s]+\/reviews\b/.test(line) && /APPROVE|--approve/.test(line)) return SELF_APPROVAL_REFUSED
-  if (/\b(addPullRequestReview|mergeRequestApprove|mergeRequestAccept)\b/.test(line) && /approve/i.test(line)) return SELF_APPROVAL_REFUSED
-  if (/\bmerge_requests\/[^/\s]+\/approve\b/.test(line)) return SELF_APPROVAL_REFUSED
-  if (/\b(statuses|check-runs|check-suites|createCommitStatus|createCheckRun|commitStatusCreate)\b/.test(line)) return SELF_APPROVAL_REFUSED
-  // Protection, collaborators, secrets and a public visibility widen what the host lets agents do.
-  if (
-    /\bbranches\/[^/\s]+\/protection\b|BranchProtectionRule|\bprotected_(branches|tags|environments)\b/.test(line) ||
-    /\bcollaborators\b|\bmembers\b|\bdeploy_(tokens|keys)\b|\baccess_tokens\b|\bvariables\b|\bactions\/(permissions|secrets)\b|\bdependabot\/secrets\b|\bcodespaces\/secrets\b|\bci\/variables\b/.test(
-      line,
-    ) ||
-    /"visibility"\s*:\s*"public"|visibility(?:=|":\s*"?)public|--visibility(?:=|\s+)public/.test(line)
-  )
-    return SELF_APPROVAL_REFUSED
-  return undefined
-}
 
 /**
  * A rule's pattern as a host, where it is one: a URL's host, a name with a
@@ -247,6 +158,10 @@ const namedHostOf = (word: string): string | undefined => {
   return host
 }
 
+/** Of the rules a command meets, the one that holds: a Never before an Ask me, and an Ask me before an allow rule (ADR-097). */
+const firmest = (met: ProjectRuleSet['commands']): ProjectRuleSet['commands'][number] | undefined =>
+  met.find((rule) => rule.decision === 'never') ?? met.find((rule) => rule.decision === 'ask') ?? met[0]
+
 /** The host a command names, where one of the person's own host rules matches it. */
 const hostRuleOf = (text: string, rules: ProjectRuleSet['commands'], system: System) => {
   const named = new Set<string>()
@@ -261,7 +176,7 @@ const hostRuleOf = (text: string, rules: ProjectRuleSet['commands'], system: Sys
     const pattern = hostPatternOf(rule.pattern)
     return pattern !== undefined && [...named].some((host) => hostMatches(pattern, host))
   })
-  return met.find((rule) => rule.decision === 'never') ?? met[0]
+  return firmest(met)
 }
 
 /**
@@ -334,34 +249,51 @@ const DESTROYERS: Readonly<Record<string, RegExp>> = {
 /** What a dry-run flag may say and still only try: kubectl's `client` and `server`, a boolean's yes. */
 const DRY_RUN_VALUES = /^(client|server|true|1|yes)$/i
 
-/** Whether the words ask for a dry run: the bare flag, or one set to a value that only tries (`--dry-run=client`, `--dry-run server`), not `none` or `false`. */
-const dryRun = (words: ReadonlyArray<string>): boolean =>
-  words.some((word, index) => {
-    const flag = /^--?dry-?run(?:=(.*))?$/.exec(word)
-    if (flag === null) return false
-    if (flag[1] !== undefined) return DRY_RUN_VALUES.test(flag[1])
-    const next = words[index + 1] ?? ''
-    return !/^(none|false|0|no)$/i.test(next)
+/**
+ * Whether a command asks for a dry run, and nothing in it takes that back: the bare flag, or one set to a value that only
+ * tries (`--dry-run=client`, `--dry-run server`), not `none` or `false`, nor one that is another option's value.
+ */
+const dryRun = (words: ReadonlyArray<string>): boolean => {
+  const program = programNameOf(words)
+  const said = words.flatMap((word, index) => {
+    const flag = /^--?(no-)?dry-?run(?:=(.*))?$/.exec(word)
+    if (flag === null) return []
+    if (flag[1] !== undefined || takesValue(program, words[index - 1] ?? '')) return [false]
+    return [flag[2] === undefined ? !/^(none|false|0|no)$/i.test(words[index + 1] ?? '') : DRY_RUN_VALUES.test(flag[2])]
   })
+  return said.length > 0 && said.every((tries) => tries)
+}
+
+/** `terraform apply -destroy`, or `-destroy=true`: not one set to false. */
+const appliesDestroy = (word: string): boolean => {
+  const flag = /^--?destroy(?:=(.*))?$/.exec(word)
+  return flag !== null && !/^(0|f|false)$/i.test(flag[1] ?? '')
+}
 
 /** Whether a command tears down, deletes or publishes, as its program and subcommand say: not a dry run, which does neither. */
 const destroys = (words: ReadonlyArray<string>): boolean => {
-  const [first = '', ...rest] = words
-  const program = first.slice(first.lastIndexOf('/') + 1)
-  if (dryRun(rest)) return false
-  const [sub = '', next = ''] = rest.filter((word) => !word.startsWith('-'))
-  if (DESTROYERS[program]?.test(sub) === true) return true
-  // `terraform apply -destroy`, `fly apps destroy`.
-  if ((program === 'terraform' || program === 'tofu') && sub === 'apply' && rest.includes('-destroy')) return true
-  return (program === 'fly' || program === 'flyctl') && sub === 'apps' && next === 'destroy'
+  const program = programNameOf(words)
+  const destroyer = entryOf(DESTROYERS, program)
+  if (destroyer === undefined || dryRun(words)) return false
+  return subcommandsOf(words).some(
+    ([sub, next]) =>
+      destroyer.test(sub) ||
+      // `terraform apply -destroy`, `fly apps destroy`.
+      (['terraform', 'tofu'].includes(program) && sub === 'apply' && words.some(appliesDestroy)) ||
+      (['fly', 'flyctl'].includes(program) && sub === 'apps' && next === 'destroy'),
+  )
 }
 
 /**
  * Whether a line tears down, deletes or publishes what reaches past this computer, as the irreversible list says: never
- * a step Althar runs with nobody asked, as a setup's teardown runs (workspace/launches/teardowns.ts).
+ * a step Althar runs with nobody asked, as a setup's teardown runs (workspace/launches/teardowns.ts). One that would take
+ * too much to read may.
  */
 export const tearsDown = (line: string): boolean =>
-  parseCommandLine(line).commands.some((words) => commandsIn(unwrap(words)).some(destroys))
+  bounded(
+    () => true,
+    () => parseCommandLine(line).commands.some((words) => commandsIn(unwrap(words)).some(destroys)),
+  )
 
 /** Task runners whose targets name what they do: `make deploy`, `just publish-docs`. */
 const RUNNERS = ['make', 'just', 'task', 'rake', 'mage']
@@ -371,17 +303,21 @@ const DEPLOY_WORD = /^(deploy|publish|release)([:._-]|$)/
 /** Whether a command deploys or publishes, as its program and subcommand say. */
 const deploys = (words: ReadonlyArray<string>): boolean => {
   const [first = '', ...rest] = words
-  const program = first.slice(first.lastIndexOf('/') + 1)
-  const [sub = '', next = ''] = rest.filter((word) => !word.startsWith('-'))
+  const program = programNameOf(words)
   // A script named for it: `./deploy.sh`, `scripts/release`.
   if (DEPLOY_WORD.test(program) && program !== 'release') return true
-  if (DEPLOYERS[program]?.test(sub) === true) return true
   if (program === 'vercel' && rest.includes('--prod')) return true
-  if (program === 'gh' && sub === 'release' && next === 'create') return true
-  if (['npm', 'pnpm', 'yarn', 'bun'].includes(program) && sub === 'run' && DEPLOY_WORD.test(next)) return true
   if (RUNNERS.includes(program) && rest.some((word) => !word.startsWith('-') && DEPLOY_WORD.test(word))) return true
+  const deployer = entryOf(DEPLOYERS, program)
   // A script given its own subcommand: `./ops.sh deploy prod`.
-  return (first.includes('/') || /\.(sh|py|js|ts|rb)$/.test(program)) && DEPLOY_WORD.test(sub)
+  const script = first.includes('/') || /\.(sh|py|js|ts|rb)$/.test(program)
+  return subcommandsOf(words).some(
+    ([sub, next]) =>
+      deployer?.test(sub) === true ||
+      (program === 'gh' && sub === 'release' && next === 'create') ||
+      (['npm', 'pnpm', 'yarn', 'bun'].includes(program) && sub === 'run' && DEPLOY_WORD.test(next)) ||
+      (script && DEPLOY_WORD.test(sub)),
+  )
 }
 
 /**
@@ -396,7 +332,8 @@ const overwrites = (words: ReadonlyArray<string>, where: Places, cwd: string): R
   const { paths } = where.system
   // Into a folder that's there, a copy or move lands on what has its source's name in it: `cp main.ts ~/code/app`, `cp -r src ~/code/app`.
   // A folder's contents (`src/.`, `src/*`, rsync's `src/`) land on the folder itself.
-  const contents = (source: string) => /(^|[/\\])\.$|[*?[][^/\\]*$/.test(source) || (program === 'rsync' && /[/\\]$/.test(source))
+  const contents = (source: string) =>
+    /(^|[/\\])\.$/.test(source) || /[*?[]/.test(source.replace(/^.*[/\\]/s, '')) || (program === 'rsync' && /[/\\]$/.test(source))
   const landing = (into: string) =>
     where.folder(locate(where, cwd, into))
       ? sources.map((source) =>
@@ -470,20 +407,29 @@ const JS_INSTALLS = /^(install|i|add|uninstall|un|remove|rm|r|update|up|upgrade|
 
 /** Whether a command installs or removes software for the whole computer, as its words say, outside any task. */
 const installsGlobally = (words: ReadonlyArray<string>): boolean => {
-  const [first = '', ...rest] = words
-  const program = first.slice(first.lastIndexOf('/') + 1)
-  const [sub = '', next = ''] = rest.filter((word) => !word.startsWith('-'))
-  if (INSTALLERS[program]?.test(sub) === true) return true
+  const rest = words.slice(1)
+  const program = programNameOf(words)
+  const runs = subcommandsOf(words)
+  const installer = entryOf(INSTALLERS, program)
+  if (installer !== undefined && runs.some(([sub]) => installer.test(sub))) return true
   if (program === 'pacman') return rest.some((word) => /^-[SRU]/.test(word))
   if (['npm', 'pnpm', 'bun'].includes(program))
-    return JS_INSTALLS.test(sub) && rest.some((word) => word === '-g' || word === '--global' || word === '--location=global')
-  if (program === 'yarn') return sub === 'global'
+    return (
+      runs.some(([sub]) => JS_INSTALLS.test(sub)) &&
+      rest.some((word) => word === '-g' || word === '--global' || word === '--location=global')
+    )
+  if (program === 'yarn') return runs.some(([sub]) => sub === 'global')
   if (program === 'uv')
-    return (sub === 'tool' && /^(install|uninstall|upgrade)$/.test(next)) || (sub === 'pip' && rest.includes('--system'))
+    return runs.some(
+      ([sub, next]) => (sub === 'tool' && /^(install|uninstall|upgrade)$/.test(next)) || (sub === 'pip' && rest.includes('--system')),
+    )
   // PowerShell's modules and packages, for every session of the person's.
   if (/^(install|uninstall|update)-(module|package|script|psresource)$/i.test(program)) return true
   if (/^pip(3(\.\d+)?)?$/.test(program))
-    return /^(install|uninstall)$/.test(sub) && rest.some((word) => word === '--user' || word === '--break-system-packages')
+    return (
+      runs.some(([sub]) => /^(install|uninstall)$/.test(sub)) &&
+      rest.some((word) => word === '--user' || word === '--break-system-packages')
+    )
   return false
 }
 
@@ -558,7 +504,10 @@ const gitKinds = (git: GitCall, context: RuleContext): ReadonlyArray<Kept> => {
     }
     case 'stash': {
       // Every checkout shares the stash, and an entry may be the person's or another task's: `stash@{0}` is whoever stashed last.
-      const how = { clear: "Clearing git's stash", drop: 'Dropping a stash entry', pop: 'Popping a stash entry' }[git.args[0] ?? '']
+      const how = entryOf(
+        { clear: "Clearing git's stash", drop: 'Dropping a stash entry', pop: 'Popping a stash entry' },
+        git.args[0] ?? '',
+      )
       if (how === undefined || ownStash(git, context)) return []
       return [kept(`${how} always asks: every checkout of the repository shares the stash, the person's too.`, 'outside', 'floor')]
     }
@@ -590,6 +539,7 @@ const gitKinds = (git: GitCall, context: RuleContext): ReadonlyArray<Kept> => {
  * none where it can't be read.
  */
 const stashesOf = (folder: string): ReadonlyArray<string> => {
+  spendLook(folder)
   try {
     let at = folder
     while (!existsSync(join(at, '.git'))) {
@@ -760,7 +710,9 @@ const kindsOf = (
   const done = (moved?: string) => {
     // What it could be once it runs, where that is firmer than what it is as written.
     if (floorOf(kinds) !== 'irreversible') {
-      const hidden = floorOf(unseenReadings(words, where, context).flatMap((each) => kindsOf(each, cwd, where, context).kinds))
+      const unseen = unseenReadings(words, where, context)
+      const hidden =
+        unseen.length === 0 ? undefined : deeper(() => floorOf(unseen.flatMap((each) => kindsOf(each, cwd, where, context).kinds)))
       if (hidden !== undefined && hidden !== floorOf(kinds))
         kinds.push(kept(`Althar can't tell what \`${programNamed(words)}\` acts on until it runs, so it asks.`, 'unclear', hidden))
     }
@@ -789,7 +741,9 @@ const kindsOf = (
       const isPath = (name: string) =>
         repository.some((folder) => {
           try {
-            follow(where.system.paths.resolve(folder, name))
+            const path = where.system.paths.resolve(folder, name)
+            spendLook(path)
+            follow(path)
             return true
           } catch {
             return false
@@ -852,8 +806,9 @@ const kindsOf = (
   // What isn't there when it asks loses no one anything: the line made it itself, or it runs from a folder the shell never reaches.
   const gone = removed.find((path) => !missing(where, path, locate(where, cwd, path), guessed))
   const absent = removed[0]
+  const output = new Set(redirects(words))
   const target = writes(words)
-    .filter((path) => !redirects(words).includes(path))
+    .filter((path) => !output.has(path))
     .find((path) => outside(where, locate(where, cwd, path)))
   const replaced = commandsIn(words)
     .flatMap((each) => overwrites(each, where, cwd))
@@ -995,7 +950,13 @@ const gitReadsElsewhere = (subcommand: string, args: ReadonlyArray<string>): boo
 }
 
 /** The words that run a command as root: `sudo`, `doas` and `pkexec` before it, `su` with a command. */
-const AS_ROOT = /(?:^|[\s;&|()`$])(?:sudo|doas|pkexec)(?=\s|$)|(?:^|[\s;&|()`$])su\s+(?:\S+\s+)*-c\b/u
+const AS_ROOT = /(?:^|[\s;&|()`$])(?:sudo|doas|pkexec)(?=\s|$)/u
+const AS_SU = /(?:^|[\s;&|()`$])su(?=\s)/u
+
+const asRoot = (text: string): boolean => {
+  const su = AS_SU.exec(text)
+  return AS_ROOT.test(text) || (su !== null && /\s-c\b/u.test(text.slice(su.index + su[0].length)))
+}
 
 /** What the person reads of a command run as root on a worker, why it asks: as ask cards say it (irreversible.ts). */
 export const AS_ROOT_REASON = 'Running a command as root on a worker changes it for every task and user there, so it asks you first.'
@@ -1006,7 +967,7 @@ const commandKinds = (text: string, context: RuleContext): ReadonlyArray<Kept> =
   const read = withoutQuotedHeredocs(text)
   return [
     // On a worker, as root changes the machine outside the task's worktree for good: the person says first (ADR-103).
-    ...(context.worker !== undefined && AS_ROOT.test(read) ? [kept(AS_ROOT_REASON, 'outside', 'irreversible')] : []),
+    ...(context.worker !== undefined && asRoot(read) ? [kept(AS_ROOT_REASON, 'outside', 'irreversible')] : []),
     ...(opaque && /\bpush\b|\bdeploy\b|\bpublish\b|\bmerge\b/.test(read)
       ? [
           kept(
@@ -1027,15 +988,17 @@ const commandKinds = (text: string, context: RuleContext): ReadonlyArray<Kept> =
  * `npm publisher`.
  */
 export const matchesPattern = (pattern: string, words: ReadonlyArray<string>): boolean => {
-  const [program = '', ...rest] = words
-  const line = [program.slice(program.lastIndexOf('/') + 1), ...rest].join(' ')
-  // A word that is only `*` stands for any words, or none: `psql *` matches `psql` too.
-  const source = pattern
+  const line = [programNameOf(words), ...words.slice(1)].join(' ')
+  // A word that is only `*` stands for any words, or none: `psql *` matches `psql` too. So does a pattern's end.
+  const pieces = pattern
     .trim()
     .split(/\s+/)
-    .map((part, index) => (part === '*' ? '(?: .*)?' : `${index === 0 ? '' : ' '}${part.split('*').map(literal).join('.*')}`))
-    .join('')
-  return new RegExp(`^${source}(?: .*)?$`).test(line)
+    .flatMap((part, index): ReadonlyArray<Piece> => {
+      if (part === '*') return [WORDS]
+      const [start = '', ...rest] = part.split('*')
+      return [{ text: `${index === 0 ? '' : ' '}${start}` }, ...rest.flatMap((text): ReadonlyArray<Piece> => [ANYTHING, { text }])]
+    })
+  return meets([...pieces, WORDS], line)
 }
 
 /** Whether a line names a program as a word of its own, wherever it lives: `npm` in `$(npm …)`, not in `pnpm`. */
@@ -1065,8 +1028,12 @@ const commandRule = (text: string, rules: ProjectRuleSet['commands'], system: Sy
         : commands.some((words) => startsAs(rule.pattern, words)) ||
           (opaque && namesProgram(withoutQuotedHeredocs(text), rule.pattern.trim().split(/\s+/)[0]!)),
   )
-  return met.find((rule) => rule.decision === 'never') ?? met[0]
+  return firmest(met)
 }
+
+/** The project's rule a command line, or a host, meets by how a command starts or by a host it names. */
+const namedRule = (text: string, rules: ProjectRuleSet['commands'], system: System): ProjectRuleSet['commands'][number] | undefined =>
+  firmest([commandRule(text, rules, system), hostRuleOf(text, rules, system)].filter((rule) => rule !== undefined))
 
 /**
  * Whether the project has someone answer whatever goes beyond reads and the
@@ -1189,7 +1156,11 @@ export const lastingKept = (
   request: PermissionRequest,
   context: RuleContext,
 ): { readonly rule: RuleId; readonly reason: string } | undefined => {
-  const found = keptOf(request, context).find((each) => each.irreversible === true && each.rule !== 'unclear' && each.blind !== true)
+  const kinds = bounded(
+    () => [],
+    () => keptOf(request, context),
+  )
+  const found = kinds.find((each) => each.irreversible === true && each.rule !== 'unclear' && each.blind !== true)
   return found === undefined || found.rule === 'unclear' ? undefined : { rule: found.rule, reason: found.reason }
 }
 
@@ -1242,17 +1213,24 @@ const LOOKS: ReadonlyArray<PermissionRequest['kind']> = ['read', 'search', 'thin
  *   what the rules can't tell (ADR-019);
  * - the rest of that waits for the person;
  * - anything else is allowed.
+ *
+ * A request that would take too much to read is refused.
  */
-export const decide = (request: PermissionRequest, context: RuleContext): Verdict => {
+export const decide = (request: PermissionRequest, context: RuleContext): Verdict => bounded(refusedUnread, () => decided(request, context))
+
+/** What a request that would take too much to read gets. */
+const refusedUnread = (): Verdict => ({ verdict: 'deny', reason: TOO_MUCH })
+
+const decided = (request: PermissionRequest, context: RuleContext): Verdict => {
   const project = context.project ?? MVP_RULES
   const system = systemOf(context)
   const network = networkHostOf(request)
   // A network request meets the person's named rules by its host, as a command meets them by its words.
   const named =
     network !== undefined
-      ? (commandRule(network, project.commands, system) ?? hostRuleOf(network, project.commands, system))
+      ? namedRule(network, project.commands, system)
       : request.kind === 'execute' || request.kind === 'other'
-        ? (commandRule(commandOf(request), project.commands, system) ?? hostRuleOf(commandOf(request), project.commands, system))
+        ? namedRule(commandOf(request), project.commands, system)
         : undefined
   if (network === undefined && (request.kind === 'execute' || request.kind === 'other')) {
     // Explicit credential reads are refused, wherever they appear in the command.
@@ -1367,9 +1345,13 @@ export const runsInside = (request: PermissionRequest, hold: Hold): boolean => {
  * a command they never allow, or a kind they never allow that the line plainly
  * is, is refused; a command they ask about asks; and an operation that can't
  * be undone still asks, sandbox or not (ADR-097). Approving the agent's own
- * work or widening access is refused. The rest runs.
+ * work or widening access is refused. The rest runs, but a line that would
+ * take too much to read.
  */
-export const decideInside = (request: PermissionRequest, context?: RuleContext): Verdict => {
+export const decideInside = (request: PermissionRequest, context?: RuleContext): Verdict =>
+  bounded(refusedUnread, () => decidedInside(request, context))
+
+const decidedInside = (request: PermissionRequest, context: RuleContext | undefined): Verdict => {
   const system = systemOf(context)
   const command = commandOf(request)
   const credentials = lineReadings(command, system)
@@ -1387,7 +1369,7 @@ export const decideInside = (request: PermissionRequest, context?: RuleContext):
   const secret = secretOf(request, context, system)
   if (secret !== undefined) return { verdict: 'deny', reason: secret }
   if (project === undefined) return ALLOW
-  const named = commandRule(command, project.commands, system) ?? hostRuleOf(command, project.commands, system)
+  const named = namedRule(command, project.commands, system)
   if (named?.decision === 'never') return { verdict: 'deny', reason: `The project's rules never allow \`${named.pattern.trim()}\`.` }
   const kinds = commandKinds(command, context)
   const never = kinds.find((each) => each.rule !== 'unclear' && project.never.includes(each.rule))
@@ -1410,8 +1392,17 @@ export interface GitRun {
   readonly push?: { readonly remote: string | undefined }
 }
 
-/** The git commands of a line, from where the agent's shell is, or the task's worktree where that isn't known. */
-export const gitRunsOf = (command: string, context: RuleContext): ReadonlyArray<GitRun> => {
+/**
+ * The git commands of a line, from where the agent's shell is, or the task's worktree where that isn't known; none of one
+ * that would take too much to read, so nothing of it gets a pass.
+ */
+export const gitRunsOf = (command: string, context: RuleContext): ReadonlyArray<GitRun> =>
+  bounded(
+    () => [],
+    () => gitRunsIn(command, context),
+  )
+
+const gitRunsIn = (command: string, context: RuleContext): ReadonlyArray<GitRun> => {
   const where = places(context)
   const runs: Array<GitRun> = []
   const { start, known } = shellOf(where, context)
@@ -1420,7 +1411,8 @@ export const gitRunsOf = (command: string, context: RuleContext): ReadonlyArray<
     start,
     followingOf(where, context),
     (written, folders) => {
-      const words = written.filter((word, at) => !written.slice(0, at + 1).every((each) => assignment.test(each)))
+      const first = written.findIndex((word) => !assignment.test(word))
+      const words = first === -1 ? [] : written.slice(first)
       if (words.length === 0 || words[0]!.slice(words[0]!.lastIndexOf('/') + 1) !== 'git') return
       // Its redirects, which the parse puts last, are the shell's, not git's.
       const own = ['git', ...words.slice(1, words.findIndex((word, at) => at > 0 && /^(\d*|&)[<>]/.test(word)) >>> 0)]
@@ -1464,9 +1456,16 @@ export type TallyKind = (typeof TALLY_KINDS)[number]
 
 /**
  * What an ask or a refusal of a task's request is counted as: what decided
- * it, in the order `decide` meets them, the firmest of the kinds it is.
+ * it, in the order `decide` meets them, the firmest of the kinds it is;
+ * `other` for one that would take too much to read.
  */
-export const tallyKindOf = (request: PermissionRequest, context: RuleContext): TallyKind => {
+export const tallyKindOf = (request: PermissionRequest, context: RuleContext): TallyKind =>
+  bounded<TallyKind>(
+    () => 'other',
+    () => tallied(request, context),
+  )
+
+const tallied = (request: PermissionRequest, context: RuleContext): TallyKind => {
   const system = systemOf(context)
   const network = networkHostOf(request)
   const runs = (request.kind === 'execute' || request.kind === 'other') && network === undefined
@@ -1488,9 +1487,15 @@ export const tallyKindOf = (request: PermissionRequest, context: RuleContext): T
   return firmest?.rule ?? 'other'
 }
 
-/** Whether a request is, as the rules read it, one of what can't be undone from the task (ADR-067): what a lead's git guard stops. */
+/**
+ * Whether a request is, as the rules read it, one of what can't be undone from the task (ADR-067): what a lead's git guard
+ * stops, and what the person's yes lets past it. Never one that would take too much to read, which gets no pass.
+ */
 export const lasting = (request: PermissionRequest, context: RuleContext): boolean =>
-  keptOf(request, context).some((each) => each.irreversible === true)
+  bounded(
+    () => false,
+    () => keptOf(request, context).some((each) => each.irreversible === true),
+  )
 
 /** How far an "always" answer reaches (ADR-018): this exact command, commands that start the same way, or the kind it is. */
 export type AlwaysScope = 'exact' | 'prefix' | 'kind'
@@ -1581,9 +1586,24 @@ const prefixOf = (words: ReadonlyArray<string>): string | null => {
  * (ADR-018), and the scopes each would hold for: an allow rule only where
  * it would let this request through next time, and a never rule where it
  * would refuse it. The command an always is about is the first that keeps
- * the line for the person, else the first that runs something.
+ * the line for the person, else the first that runs something. Nothing for a
+ * request that would take too much to read.
  */
 export const alwaysOf = (request: PermissionRequest, context: RuleContext): Always => {
+  const always = bounded(
+    () => ({ command: null, prefix: null, kind: null }),
+    () => offered(request, context),
+  )
+  const scopes = (decision: 'allow' | 'never'): ReadonlyArray<AlwaysScope> =>
+    (['exact', 'prefix', 'kind'] as const).filter((scope) => {
+      const rule = alwaysRuleOf(always, decision, scope)
+      return rule !== undefined && holds(request, context, rule)
+    })
+  return { ...always, allow: scopes('allow'), deny: scopes('never') }
+}
+
+/** What there is to keep of a request, whatever would hold. */
+const offered = (request: PermissionRequest, context: RuleContext): Omit<Always, 'allow' | 'deny'> => {
   const project = context.project ?? MVP_RULES
   const runs = request.kind === 'execute' || request.kind === 'other'
   const text = networkHostOf(request) ?? (runs ? commandOf(request).trim() : '')
@@ -1597,14 +1617,7 @@ export const alwaysOf = (request: PermissionRequest, context: RuleContext): Alwa
     commands.find((each) => each.kinds.length > 0 || named(each.words)) ??
     commands.find((each) => readerWordsReason(each.words) !== undefined) ??
     commands[0]
-  const prefix = subject === undefined ? null : prefixOf(subject.words)
-  const always: Omit<Always, 'allow' | 'deny'> = { command, prefix, kind }
-  const scopes = (decision: 'allow' | 'never'): ReadonlyArray<AlwaysScope> =>
-    (['exact', 'prefix', 'kind'] as const).filter((scope) => {
-      const rule = alwaysRuleOf(always, decision, scope)
-      return rule !== undefined && holds(request, context, rule)
-    })
-  return { ...always, allow: scopes('allow'), deny: scopes('never') }
+  return { command, prefix: subject === undefined ? null : prefixOf(subject.words), kind }
 }
 
 /** The rule an "always" by a scope would keep, by the words a call was offered: none where it has none for that scope. */
