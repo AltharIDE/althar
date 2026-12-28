@@ -581,8 +581,16 @@
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/bitbucketRules.json"]
     },
     "packages/connectors/tests/codeHosts/branchUpdate.test.ts": {
-      "rust": ["apps/runtime/crates/connectors/tests/connectors/copies.rs", "apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
-      "vectors": ["apps/runtime/crates/connectors/tests/vectors/branchUpdate.json", "apps/runtime/crates/connectors/tests/vectors/gitlab.json", "apps/runtime/crates/connectors/tests/vectors/bitbucket.json"]
+      "rust": [
+        "apps/runtime/crates/connectors/tests/connectors/copies.rs",
+        "apps/runtime/crates/connectors/tests/connectors/fakes.rs",
+        "apps/runtime/crates/connectors/tests/connectors/main.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/connectors/tests/vectors/branchUpdate.json",
+        "apps/runtime/crates/connectors/tests/vectors/gitlab.json",
+        "apps/runtime/crates/connectors/tests/vectors/bitbucket.json"
+      ]
     },
     "packages/connectors/tests/codeHosts/github/github.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
@@ -629,7 +637,11 @@
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/signIn.json"]
     },
     "packages/connectors/tests/http/http.test.ts": {
-      "rust": ["apps/runtime/crates/connectors/tests/connectors/http.rs", "apps/runtime/crates/connectors/tests/connectors/limits.rs", "apps/runtime/crates/connectors/tests/connectors/web.rs"],
+      "rust": [
+        "apps/runtime/crates/connectors/tests/connectors/http.rs",
+        "apps/runtime/crates/connectors/tests/connectors/limits.rs",
+        "apps/runtime/crates/connectors/tests/connectors/web.rs"
+      ],
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/http.json"]
     },
     "packages/connectors/tests/model/hosting.test.ts": {
