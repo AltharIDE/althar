@@ -134,6 +134,9 @@ jobs:
         env:
           ALTHAR_CONTRACT_SERVER: ${{ github.workspace }}/target/debug/examples/contract_server
         run: cargo test --locked -p althar-contract --test server
+      - name: The Rust runtime's answers are the TypeScript's
+        working-directory: packages/runtime
+        run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
 
   compared:
     name: Runtimes compared
