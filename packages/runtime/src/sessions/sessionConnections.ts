@@ -76,7 +76,7 @@ import { WorkerTaken } from '../store/plans/workerWait'
 import { workerSkillFiles } from '../agents/tools/workerSkills'
 import { type LeftOut, workerStdioMcp } from '../agents/tools/workerMcp'
 import { startsAgain } from '../agents/installs/startAgain'
-import { workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
+import { reviewerRefusal, workerOpeningOf, workerRefusal } from '../workspace/workers/workerOpening'
 import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from '../store/words/words'
 
 /**
@@ -484,11 +484,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const reviewsWorkspace =
         thread.role !== 'reviewer' || taskOn === null || thread.merged !== undefined
           ? undefined
-          : runtimeConfig.workers?.openReviewer === undefined
-            ? 'This workspace can’t start a reviewer on a worker.'
-            : thread.leads?.length !== 1
-              ? 'A task of several repositories is reviewed on the workspace.'
-              : workerRefusal(placedOn, taskOn, definition.id, model ?? null)
+          : reviewerRefusal(
+              runtimeConfig.workers,
+              { projectId: thread.projectId, workerId: taskOn, repositories: thread.leads?.length ?? 0 },
+              { agentId: definition.id, model: model ?? null },
+            )
       const selectedWorker =
         thread.role === 'task' || (thread.role === 'reviewer' && thread.merged === undefined && reviewsWorkspace === undefined)
           ? taskOn

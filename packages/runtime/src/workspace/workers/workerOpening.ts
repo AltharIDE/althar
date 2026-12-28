@@ -11,7 +11,7 @@ import {
 } from '@althar/contracts'
 import { WORKER_REPOSITORY_FOLDER, type WorkerSetup, type WorkerTeardown } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, type SqlError } from 'effect/sql'
 
 import type { Setups } from '../launches/setups'
 import { needsAcross, needsOn, toolsToInstall } from '../launches/toolNeeds'
@@ -120,4 +120,45 @@ export const workerChoiceFor = (platform: WorkerExecutionPlatform | undefined, p
       accepts: (choice: { readonly agentId: string; readonly model: string | null }) =>
         workerRefusal(worker, workerId, choice.agentId, choice.model) === undefined,
     }
+  })
+
+/** Why a task's reviewer reads its work on the workspace, not on the task's worker; undefined where it runs there. */
+export const reviewerRefusal = (
+  platform: WorkerExecutionPlatform | undefined,
+  task: { readonly projectId: string; readonly workerId: string; readonly repositories: number },
+  choice: { readonly agentId: string; readonly model: string | null },
+) =>
+  platform?.openReviewer === undefined
+    ? 'This workspace can’t start a reviewer on a worker.'
+    : task.repositories !== 1
+      ? 'A task of several repositories is reviewed on the workspace.'
+      : workerRefusal(
+          platform.list(task.projectId).find((one) => one.workerId === task.workerId),
+          task.workerId,
+          choice.agentId,
+          choice.model,
+        )
+
+/** The worker a choice for a step would run on; null for here. */
+export type StepPlace = (choice: { readonly agentId: string; readonly model: string | null }) => string | null
+
+/**
+ * Where a task's step runs, for whoever takes it: its lead on the task's worker, its reviewer there too where one can start
+ * there. Its sign-in there is the worker's own, so whether it is out of usage goes by this.
+ */
+export const stepPlaceFor = (
+  platform: WorkerExecutionPlatform | undefined,
+  task: { readonly projectId: string; readonly taskId: string },
+  step: string,
+): Effect.Effect<StepPlace, SqlError.SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const workerId = step === 'implement' || step === 'settle' || step === 'review' ? yield* taskWorker(task.taskId) : null
+    if (workerId === null) return () => null
+    if (step !== 'review') return () => workerId
+    const sql = yield* SqlClient.SqlClient
+    const [folders] = yield* sql<{ count: number }>`
+      SELECT count(*) AS count FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+      WHERE w.task_id = ${task.taskId} AND w.state = 'ready'`
+    const on = { projectId: task.projectId, workerId, repositories: folders?.count ?? 0 }
+    return (choice: Parameters<StepPlace>[0]) => (reviewerRefusal(platform, on, choice) === undefined ? workerId : null)
   })
