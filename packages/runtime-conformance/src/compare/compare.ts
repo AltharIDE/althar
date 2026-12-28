@@ -1,0 +1,62 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import type { Ran } from '../scenario/run'
+import { dbDiff, tablesNamed } from './dbDiff'
+import { type Difference, differencesIn } from './differences'
+import { naming } from './normalize'
+import { transcriptOf } from './transcript'
+
+/** A difference let be: where, `*` for anything, in one scenario or any, and why. */
+export interface Accepted {
+  readonly at: string
+  readonly scenario?: string
+  readonly reason: string
+}
+
+/** The differences let be between the runtimes (apps/runtime/accepted.json): none, until one has a reason to be there. */
+export const accepted = (): ReadonlyArray<Accepted> => {
+  const file = join(import.meta.dirname, '../../../../apps/runtime/accepted.json')
+  return (JSON.parse(readFileSync(file, 'utf8')) as { readonly accepted: ReadonlyArray<Accepted> }).accepted
+}
+
+const lets = ({ at, scenario }: Accepted, name: string) => {
+  const pattern = new RegExp(
+    `^${at
+      .split('*')
+      .map((part) => part.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&'))
+      .join('.*')}$`,
+    's',
+  )
+  return (difference: Difference) => (scenario === undefined || scenario === name) && pattern.test(difference.at)
+}
+
+/** Where two runs of a scenario differ, in what they answered, their feed, what their agents received and their stores. */
+export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray<Accepted> = accepted()): ReadonlyArray<Difference> => {
+  const read = (ran: Ran) => {
+    const names = naming(ran)
+    // The transcript first: the rows' new ids are named by where a client met them, where one did.
+    const { answers, feed, agents } = transcriptOf(ran, names)
+    return { answers, feed, agents, tables: tablesNamed(ran, names) }
+  }
+  const [here, there] = [read(one), read(other)]
+  const waived = letBe.map((one) => lets(one, name))
+  return [
+    ...differencesIn(here.answers, there.answers, 'answers › '),
+    ...differencesIn(here.feed, there.feed, 'feed › '),
+    ...differencesIn(here.agents, there.agents, 'agents › '),
+    ...dbDiff(here.tables, there.tables),
+  ].filter((difference) => !waived.some((let_) => let_(difference)))
+}
+
+const SHOWN = 40
+
+/** The differences as a person reads them, the first of them where there are many; empty where there are none. */
+export const report = (name: string, one: Ran, other: Ran, differences: ReadonlyArray<Difference>): string =>
+  differences.length === 0
+    ? ''
+    : [
+        `${name}: ${one.program} and ${other.program} differ in ${differences.length} ${differences.length === 1 ? 'place' : 'places'}`,
+        ...differences.slice(0, SHOWN).map((one) => `  ${one.at}\n    - ${one.one}\n    + ${one.other}`),
+        ...(differences.length > SHOWN ? [`  and ${differences.length - SHOWN} more`] : []),
+      ].join('\n')

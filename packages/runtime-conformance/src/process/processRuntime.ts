@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import type { Duplex } from 'node:stream'
 
-import { Api, clientProtocol } from '@althar/contracts'
+import { Api, clientProtocol, type PortLike } from '@althar/contracts'
 import type { Client, Who } from '@althar/contracts/conformance'
 import { TEST_CONTROL, type TestAnswer, type TestAsk, type TestStart } from '@althar/contracts/testing'
 import { FAKE_SCRIPT } from '@althar/provider-adapters/testing'
@@ -11,6 +11,7 @@ import { RpcClient } from 'effect/rpc'
 import { channelsOver } from '../../../../apps/desktop/src/runtime/parent/channels'
 import type { Home } from './home'
 import { FAKE_AGENT, type Program } from './programs'
+import { turnsUnderWay } from './turnsUnderWay'
 
 /*
  * A runtime started as the native app starts it (apps/native/crates/shell/src/runtime/launch.rs): a process whose fd 3
@@ -20,10 +21,18 @@ import { FAKE_AGENT, type Program } from './programs'
  */
 
 export interface ProcessRuntime {
-  /** A client of the API, as `who` has it, the person's window by default, until the scope closes. */
-  readonly connect: (who?: Who) => Effect.Effect<Client, never, Scope.Scope>
+  /**
+   * A client of the API, as `who` has it, the person's window by default, until the scope closes; `heard`, each message
+   * the runtime sends it as the wire carries it, before the contract reads it.
+   */
+  readonly connect: (who?: Who, heard?: (message: unknown) => void) => Effect.Effect<Client, never, Scope.Scope>
   /** Asks what only a harness may, and gives its `value`. */
   readonly ask: (asked: TestAsk) => Effect.Effect<string | null, Error>
+  /**
+   * Over once nothing it started is under way: what its background registry knows (`settle`), and the turns its agents are
+   * in, which the registry doesn't (turnsUnderWay.ts).
+   */
+  readonly settled: Effect.Effect<void, Error>
   /** Shuts it down as the app does on Quit, and is over once it has exited, its store closed. */
   readonly stop: Effect.Effect<void, Error>
 }
@@ -36,11 +45,30 @@ export interface Starting {
   readonly script?: string
 }
 
+/** How long a runtime has to stop, of the computer's time. */
+const STOPS_WITHIN = '30 seconds'
+
 /** The last of what the process wrote, for a failure to say. */
 const tail = () => {
   let kept = ''
   return { add: (chunk: Buffer) => void (kept = (kept + chunk.toString()).slice(-4_000)), said: () => kept.trim() }
 }
+
+/** The runtime closed one of the connections. */
+interface Closed {
+  readonly type: 'close-window'
+  readonly c: number
+}
+
+/** A port that tells `heard` each message that comes before it is handed on. */
+const overheard = (port: PortLike, heard: (message: unknown) => void): PortLike => ({
+  ...port,
+  listen: (handler) =>
+    port.listen((message) => {
+      heard(message)
+      handler(message)
+    }),
+})
 
 /** Starts a runtime and waits until it is ready; the scope closing stops it, by force where it hasn't been asked. */
 export const processRuntime = ({ program, home, start, script }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
@@ -69,8 +97,8 @@ export const processRuntime = ({ program, home, start, script }: Starting): Effe
       ),
       (running) => Effect.sync(() => void (running.exitCode === null && running.signalCode === null && running.kill('SIGKILL'))),
     )
-    child.stdout.on('data', output.add)
-    child.stderr.on('data', output.add)
+    child.stdout?.on('data', output.add)
+    child.stderr?.on('data', output.add)
     const exited = Deferred.makeUnsafe<number | string>()
     child.once('error', (error) => Deferred.doneUnsafe(exited, Exit.succeed(error.message)))
     child.once('exit', (code, signal) => Deferred.doneUnsafe(exited, Exit.succeed(code ?? signal ?? 'gone')))
@@ -86,21 +114,20 @@ export const processRuntime = ({ program, home, start, script }: Starting): Effe
     const ready = Deferred.makeUnsafe<void, Error>()
     const asks = new Map<string, Deferred.Deferred<string | null, Error>>()
     channels.control.listen((message) => {
-      const said = message as { readonly type?: string; readonly c?: number } & Partial<TestAnswer>
+      const said = message as { readonly type: 'runtime-ready' | 'store-failed' | 'profile-in-use' } | Closed | TestAnswer
       if (said.type === 'runtime-ready') Deferred.doneUnsafe(ready, Exit.void)
       else if (said.type === 'store-failed' || said.type === 'profile-in-use')
         Deferred.doneUnsafe(ready, Exit.fail(new Error(`${program.name} can't serve the profile: ${JSON.stringify(said)}`)))
-      else if (said.type === 'close-window' && said.c !== undefined) channels.shut(said.c)
-      else if (said.type === 'tested' && said.requestId !== undefined) {
+      else if (said.type === 'close-window') channels.shut(said.c)
+      else if (said.type === 'tested') {
         const asked = asks.get(said.requestId)
         asks.delete(said.requestId)
-        if (asked !== undefined)
-          Deferred.doneUnsafe(asked, 'error' in said ? Exit.fail(new Error(said.error)) : Exit.succeed(said.value ?? null))
+        if (asked !== undefined) Deferred.doneUnsafe(asked, 'error' in said ? Exit.fail(new Error(said.error)) : Exit.succeed(said.value))
       }
     })
 
     let numbered = 0
-    const connect: ProcessRuntime['connect'] = (who = 'person') =>
+    const connect: ProcessRuntime['connect'] = (who = 'person', heard) =>
       Effect.gen(function* () {
         const c = ++numbered
         const port = yield* Effect.acquireRelease(
@@ -108,13 +135,15 @@ export const processRuntime = ({ program, home, start, script }: Starting): Effe
           (opened) => Effect.sync(() => opened.close()),
         )
         channels.control.post({ type: 'open-window', c, role: 'window', ...(who === 'person' ? {} : { as: who }) })
-        const protocol = yield* Layer.build(clientProtocol(port))
+        const protocol = yield* Layer.build(clientProtocol(heard === undefined ? port : overheard(port, heard)))
         return yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
       })
 
     let asked = 0
+    let now = Date.parse(start.clock)
     const ask: ProcessRuntime['ask'] = (what) =>
       Effect.suspend(() => {
+        if (what.do === 'advance') now += what.ms
         const requestId = String(++asked)
         const answered = Deferred.makeUnsafe<string | null, Error>()
         asks.set(requestId, answered)
@@ -125,14 +154,29 @@ export const processRuntime = ({ program, home, start, script }: Starting): Effe
     yield* orGone(Deferred.await(ready))
     // The first screen drawn, as the app says once its window has it: what waits for that starts now, and settles.
     channels.control.post({ type: 'first-screen' })
-    yield* ask({ do: 'settle' })
+    const settled: ProcessRuntime['settled'] = Effect.gen(function* () {
+      for (;;) {
+        // The registry on both sides of a look that finds no turn: what the end of the last one set going is its work.
+        yield* ask({ do: 'settle' })
+        if (turnsUnderWay(home.profile, now) > 0) yield* Effect.sleep('10 millis')
+        else {
+          yield* ask({ do: 'settle' })
+          if (turnsUnderWay(home.profile, now) === 0) return
+        }
+      }
+    })
+    yield* settled
     return {
       connect,
       ask,
+      settled,
       stop: Effect.suspend(() => {
         channels.control.post({ type: 'shutdown' })
-        return Effect.flatMap(Deferred.await(exited), (how) =>
-          how === 0 ? Effect.void : Effect.fail(new Error(`${program.name} stopped badly (${how})\n${output.said()}`)),
+        return Deferred.await(exited).pipe(
+          Effect.timeoutOrElse({ duration: STOPS_WITHIN, orElse: () => Effect.succeed('still running') }),
+          Effect.flatMap((how) =>
+            how === 0 ? Effect.void : Effect.fail(new Error(`${program.name} stopped badly (${how})\n${output.said()}`)),
+          ),
         )
       }),
     }

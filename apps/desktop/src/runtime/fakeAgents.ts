@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { adapterNode, agents, type AgentDefinition } from '@althar/provider-adapters'
+import { agents, type AgentDefinition } from '@althar/provider-adapters'
 import { codexLikeMeanings, FAKE_SCRIPT, fakeAgent, fileHolds, fileScript } from '@althar/provider-adapters/testing'
 import { type AgentEntry, Agents } from '@althar/runtime'
 import { Layer } from 'effect'
@@ -98,19 +98,27 @@ const turnsFile = process.env.ALTHAR_FAKE_AGENT_SCRIPT
 const turns = turnsFile === undefined ? undefined : fileScript(turnsFile)
 
 /**
- * The fake agent as a process, its script served by a harness on the socket ALTHAR_FAKE_SCRIPT names: ALTHAR_FAKE_AGENT is
- * its program (provider-adapters' fakeAgentMain.ts, bundled), run on the Node the adapters run on, and what it commits is
- * dated as the harness dates it.
+ * The fake agents as processes, for a harness that serves their script on the socket ALTHAR_FAKE_SCRIPT names, each
+ * started as a real agent is, its environment put together so (`Agents.fromRegistry`). ALTHAR_FAKE_AGENT is their
+ * program (provider-adapters' fakeAgentMain.ts, bundled), and what they commit is dated as the harness dates it.
  */
 const program = process.env.ALTHAR_FAKE_AGENT
-const inItsOwnProcess = (cwd: string, env: Readonly<Record<string, string>>) =>
+const apart =
   program === undefined || process.env[FAKE_SCRIPT] === undefined
     ? undefined
-    : {
-        _tag: 'Process' as const,
-        spec: { command: adapterNode(), args: [program], env, inheritEnv: [FAKE_SCRIPT, 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE'] },
-        cwd,
-      }
+    : Agents.fromRegistry(
+        undefined,
+        undefined,
+        undefined,
+        [agents['claude-code'], agents.codex].map((real) => ({
+          ...definition(real),
+          launch: (node: string) => ({
+            command: node,
+            args: [program],
+            inheritEnv: [FAKE_SCRIPT, 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE'],
+          }),
+        })),
+      )
 
 /**
  * Every other agent the registry has, as it is, where ALTHAR_FAKE_EVERY_AGENT
@@ -130,43 +138,42 @@ const others = (): ReadonlyArray<AgentEntry> =>
 
 export const fakeAgents = Layer.succeed(
   Agents,
-  Agents.from([
-    ...[agents['claude-code'], agents.codex].map((real) => {
-      const limited = out.get(real.id)
-      return {
-        definition: definition(real),
-        transport: (cwd: string, env: Readonly<Record<string, string>> = {}) => {
-          const apart = inItsOwnProcess(cwd, env)
-          if (apart !== undefined) return apart
-          const home = env.ALTHAR_FAKE_HOME
-          const own = out.get(`${real.id}@${home === undefined ? 'usual' : basename(home)}`) ?? limited
-          return {
-            _tag: 'InProcess' as const,
-            agent: fakeAgent({
-              ...(heldMarkers === undefined ? {} : { holds: heldMarkers }),
-              ...(turns === undefined ? {} : { script: turns }),
-              ...(own === undefined ? {} : { outOfUsage: own }),
-              ...(slowStart === undefined ? {} : { slowStart }),
-              ...(failStart === undefined
-                ? {}
-                : {
-                    beforeNewSession: async () => {
-                      if (existsSync(failStart)) throw new Error('Fake agent could not start')
-                    },
-                  }),
-              ...(connection === undefined ? {} : { connection }),
-              ...(connectionFile === undefined
-                ? {}
-                : {
-                    closed: () => {
-                      if (connection?.() === 'lost') writeFileSync(`${connectionFile}.closed`, '')
-                    },
-                  }),
-            }),
-          }
-        },
-      }
-    }),
-    ...others(),
-  ]),
+  apart ??
+    Agents.from([
+      ...[agents['claude-code'], agents.codex].map((real) => {
+        const limited = out.get(real.id)
+        return {
+          definition: definition(real),
+          transport: (_cwd: string, env: Readonly<Record<string, string>> = {}) => {
+            const home = env.ALTHAR_FAKE_HOME
+            const own = out.get(`${real.id}@${home === undefined ? 'usual' : basename(home)}`) ?? limited
+            return {
+              _tag: 'InProcess' as const,
+              agent: fakeAgent({
+                ...(heldMarkers === undefined ? {} : { holds: heldMarkers }),
+                ...(turns === undefined ? {} : { script: turns }),
+                ...(own === undefined ? {} : { outOfUsage: own }),
+                ...(slowStart === undefined ? {} : { slowStart }),
+                ...(failStart === undefined
+                  ? {}
+                  : {
+                      beforeNewSession: async () => {
+                        if (existsSync(failStart)) throw new Error('Fake agent could not start')
+                      },
+                    }),
+                ...(connection === undefined ? {} : { connection }),
+                ...(connectionFile === undefined
+                  ? {}
+                  : {
+                      closed: () => {
+                        if (connection?.() === 'lost') writeFileSync(`${connectionFile}.closed`, '')
+                      },
+                    }),
+              }),
+            }
+          },
+        }
+      }),
+      ...others(),
+    ]),
 )

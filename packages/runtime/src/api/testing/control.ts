@@ -1,10 +1,10 @@
 import { generateKeyPairSync } from 'node:crypto'
 
 import type { PortLike } from '@althar/contracts'
-import type { OpenedAs, TestAsk } from '@althar/contracts/testing'
+import { type OpenedAs, SHORT_SLEEP, type TestAsk } from '@althar/contracts/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Context, Effect, Layer } from 'effect'
+import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from '../../kit/background/background'
@@ -74,16 +74,29 @@ export const serveAs = (port: PortLike, as: OpenedAs) =>
     return yield* Layer.launch(connection(port, { kind: 'socket' }, { workspaceId, actorId, deviceId, role }))
   })
 
+/** Over once the background work is settled, or failed once it has gone on for a minute, naming what is still in a round. */
+const settled = Effect.flatMap(Background, (background) =>
+  Effect.raceFirst(
+    background.settled,
+    Effect.sleep(Duration.millis(SHORT_SLEEP)).pipe(
+      Effect.repeat({ times: 60_000 / SHORT_SLEEP - 1 }),
+      Effect.andThen(background.running),
+      Effect.flatMap((running) =>
+        Effect.fail(
+          new Error(`Still at work: ${running.flatMap(({ name, busy }) => (busy ? [name] : [])).join(', ') || 'a wake not taken'}`),
+        ),
+      ),
+    ),
+  ),
+)
+
 /** The runtime started on `stand`, as a harness holds it: what it asks done, each giving its `value`, and a client served as another. */
 export const controlOf = (stand: Stand) =>
   Effect.map(Effect.context<Services>(), (context) => {
     const ask = (asked: TestAsk): Effect.Effect<string | null, unknown, Services> => {
       switch (asked.do) {
         case 'settle':
-          return Effect.as(
-            Effect.flatMap(Background, (background) => background.settled),
-            null,
-          )
+          return Effect.as(settled, null)
         case 'tick':
           return Effect.as(
             Effect.flatMap(Background, (background) => background.tick(asked.loop)),

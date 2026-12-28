@@ -35,7 +35,7 @@ export const processServer = (program: Program): Effect.Effect<Server, Error, Sc
     )
     const { path } = yield* scriptServer(script({ lead: turns, helper: turns, coordinator: turns, reviewer: turns }))
     const runtime = yield* processRuntime({ program, home, start: { clock: CLOCK, ids: 'conformance' }, script: path })
-    const settled = Effect.asVoid(runtime.ask({ do: 'settle' }))
+    const { settled } = runtime
     let projects = 0
     return {
       connect: runtime.connect,

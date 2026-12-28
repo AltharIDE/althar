@@ -18,7 +18,8 @@
  * or where it couldn't be done `{"type":"tested","requestId":"1","error":"No background work is named X."}`. One asked
  * before the runtime is ready is done once it is.
  *
- *   settle          Over once nothing the background registry knows is in a round, nor has work waiting.
+ *   settle          Over once nothing the background registry knows is in a round, nor has work waiting. After a minute of
+ *                   the computer's time it is an error that names what still is.
  *   tick {loop}     The next round of each loop of that name, now; over once it is.
  *   advance {ms}    The clock goes on by `ms` in one step, as a computer's that slept and woke, then each sleep it
  *                   passed is over, in the order they end. It waits for nothing they start: `settle` does.

@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 /*
@@ -22,19 +21,27 @@ export interface Program {
 /** The fake agent as a program of Node's (provider-adapters' fakeAgentMain.ts). */
 export const FAKE_AGENT = join(HERE, 'dist/fakeAgent.js')
 
-/** The TypeScript runtime: the bundle `ALTHAR_RUNTIME` names, as the native shell reads it, else the desktop's build. */
-export const typescript = (): Program => ({
-  name: 'TypeScript',
-  command: process.execPath,
-  args: ['--use-system-ca', process.env.ALTHAR_RUNTIME || join(DESKTOP, 'dist/runtime/runtime.js')],
-})
+const BUNDLE = join(DESKTOP, 'dist/runtime/runtime.js')
 
-/** Another runtime, by its program's path. */
-export const programAt = (path: string): Program => ({ name: path, command: resolve(path), args: [] })
+const onNode = (name: string, bundle: string): Program => ({ name, command: process.execPath, args: ['--use-system-ca', bundle] })
+
+/** The TypeScript runtime, as the desktop builds it. */
+export const typescript = (): Program => onNode('TypeScript', BUNDLE)
+
+/** Another runtime, by its path: a program, or a bundle Node runs. */
+export const programAt = (path: string): Program =>
+  /\.[cm]?js$/.test(path) ? onNode(path, resolve(path)) : { name: path, command: resolve(path), args: [] }
+
+const namedBy = (variable: string) => {
+  const path = process.env[variable]
+  return path ? programAt(path) : typescript()
+}
+
+/** The runtime a scenario's other is held to: the program `ALTHAR_RUNTIME_REFERENCE` names, else the TypeScript one. */
+export const reference = () => namedBy('ALTHAR_RUNTIME_REFERENCE')
 
 /** The runtime under test: the program `ALTHAR_RUNTIME_PROGRAM` names, else the TypeScript one, held to itself. */
-export const underTest = (): Program =>
-  process.env.ALTHAR_RUNTIME_PROGRAM ? programAt(process.env.ALTHAR_RUNTIME_PROGRAM) : typescript()
+export const underTest = () => namedBy('ALTHAR_RUNTIME_PROGRAM')
 
 const build = (folder: string, config: string) =>
   execFileSync(process.execPath, [join(HERE, 'node_modules/vite-plus/bin/vp'), 'build', '--config', config], {
@@ -45,7 +52,5 @@ const build = (folder: string, config: string) =>
 /** Builds what the runs start, from the sources as they are now: a second or two each. */
 export const buildPrograms = () => {
   build(HERE, 'vite.agent.config.ts')
-  const named = process.env.ALTHAR_RUNTIME
-  if (!named) return build(DESKTOP, 'vite.node.config.ts')
-  if (!existsSync(named) || !statSync(named).isFile()) throw new Error(`ALTHAR_RUNTIME names no bundle: ${named}`)
+  if ([reference(), underTest()].some(({ args }) => args.includes(BUNDLE))) build(DESKTOP, 'vite.node.config.ts')
 }
