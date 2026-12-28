@@ -1,0 +1,38 @@
+# Code hosts and trackers (packages/connectors; docs/plans/native/runtime.md, the crate table): GitHub, GitLab, Bitbucket
+# Cloud and Data Center; Linear, Jira, Trello and ClickUp. Two models, `CodeHost` and `Tracker`, an adapter for each
+# product, and the network they go over.
+[package]
+name = "althar-connectors"
+version = "0.0.0"
+publish = false
+description = "How Althar talks to code hosts and trackers, in Rust: one model of each, and an adapter for each product, held to the TypeScript's"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+base64.workspace = true
+bytes.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+jiff = { workspace = true }
+regex.workspace = true
+reqwest = { workspace = true, features = ["rustls-no-provider", "stream"] }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls-native-certs.workspace = true
+ryu-js.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "test-util", "time"] }
