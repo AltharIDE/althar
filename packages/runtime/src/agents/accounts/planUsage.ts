@@ -380,6 +380,9 @@ export class PlanUsage extends Context.Service<
             // connected without the Console sign-in its usage is read through): one read before no longer steers work, nor
             // says it is on one (SignIns).
             if (next.paidBy === 'key' || (next.noReading !== undefined && next.windows.length === 0)) {
+              // The plan is still there, only unread: what its last reading showed used up is kept first, as one from before
+              // Althar kept that with the quotas is nowhere else. A key is another way to pay, which that says nothing of.
+              if (next.paidBy !== 'key') yield* keepQuotas(accountId, next.agentId)
               return yield* sql`DELETE FROM plan_usage_readings WHERE account_id = ${accountId}`
             }
             if (next.source === null || next.observedAt === null || next.windows.length === 0) return
