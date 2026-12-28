@@ -79,9 +79,28 @@ const drawn = (profile: string, projectId: string) => {
   }
 }
 
+/** The person's own presets there, by name: one for every project and one kept to its first, each saved from a task of it. */
+export const SAVED_PRESETS = { everywhere: 'pst_everywhere', kept: 'pst_kept' } as const
+
+/** Those presets, which no call that is asked here gives the ids of. */
+const presets = (profile: string, projectId: string) => {
+  const db = new DatabaseSync(join(profile, 'althar.sqlite'))
+  try {
+    const preset = db.prepare(
+      `INSERT INTO presets (id, name, parts, project_id, from_task_id, created_at, updated_at)
+        SELECT ?, ?, ?, iif(?, project_id, NULL), id, ?, ? FROM tasks WHERE project_id = ? AND title = 'Page on failure'`,
+    )
+    const parts = JSON.stringify({ folder: 'worktree', checked: 'none', shelf: 'board', lead: null, reviewer: null, brief: '' })
+    preset.run(SAVED_PRESETS.everywhere, 'Everywhere', parts, 0, DAY_BEFORE, DAY_BEFORE, projectId)
+    preset.run(SAVED_PRESETS.kept, 'Kept', parts, 1, DAY_BEFORE, DAY_BEFORE, projectId)
+  } finally {
+    db.close()
+  }
+}
+
 /**
  * A profile the TypeScript runtime opened, filled a little and closed: two projects, one of two repositories, tasks that
- * are open, abandoned and set aside, notes and a canvas. A runtime that opens only a profile a released Althar opened first
+ * are open, abandoned and set aside, notes, a canvas and two presets. A runtime that opens only a profile a released Althar opened first
  * (docs/plans/native/runtime.md, 1.5) starts from it, and so does a scenario of what needs no git of its own: the
  * projects and tasks it acts on are there. Its folders stay beside it, as its record names them.
  */
@@ -121,6 +140,7 @@ export const openedProfile = (): Promise<string> =>
         yield* runtime.stop
         noted(home.profile, ledger.id)
         drawn(home.profile, ledger.id)
+        presets(home.profile, ledger.id)
         return home.profile
       }),
     ),

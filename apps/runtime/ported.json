@@ -287,6 +287,10 @@
     "packages/runtime/tests/store/records/linkSnapshots.test.ts": {
       "owed": "Its module is written; its cases come with changes (R4)."
     },
+    "packages/runtime/tests/agents/models/presetVectors.test.ts": {
+      "rust": ["apps/runtime/crates/read/tests/presets.rs", "apps/runtime/crates/place/src/preset_parts.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/planPresets.json"]
+    },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     }

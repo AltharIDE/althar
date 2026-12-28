@@ -17,6 +17,7 @@ althar-domain = { path = "../domain" }
 althar-kit = { path = "../kit" }
 althar-rules = { path = "../rules" }
 althar-record = { path = "../record" }
+althar-rt-place = { path = "../place" }
 althar-rt-store = { path = "../store" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 regex.workspace = true

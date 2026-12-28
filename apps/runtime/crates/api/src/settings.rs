@@ -3,12 +3,13 @@
 
 use althar_record::json::Json;
 use althar_record::{WriteError, fields};
-use althar_rt_place::{instructions, settings};
+use althar_rt_place::{instructions, settings, tool_roles};
 use althar_rt_store::{ActError, reads::first};
 use althar_wire::generated::{
     SetCoAuthorPayload, SetInstructionsPayload, SetNewProjectDefaultsPayload,
     SetPlansAndReviewsPayload, SetPostTeamReviewsPayload, SetReviewSealPayload,
     SetReviewSealStylePayload, SetRunOutsidePayload, SetSendMidTurnPayload, SetShipRoutePayload,
+    SetToolInProjectPayload,
 };
 use althar_wire::server::Answered;
 
@@ -71,6 +72,16 @@ pub async fn set_instructions(asked: Commanded<SetInstructionsPayload>) -> Answe
         };
         let envelope = asked.envelope("settings.instructions", payload);
         instructions::set(writing, &envelope, of, &given.body)
+    })
+    .await
+}
+
+/// `SetToolInProject`.
+pub async fn set_tool_in_project(asked: Commanded<SetToolInProjectPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        let kind = given.kind.as_str();
+        tool_roles::set_in_project(writing, kind, &given.name, &given.project_id, given.on)
     })
     .await
 }

@@ -19,7 +19,9 @@ use serde_json::Value;
 use crate::commanded::Commanded;
 use crate::commands::{Gives, Request};
 use crate::errors::not_yet_served;
-use crate::{Services, devices, home, keeps, marks, projects, settings, tasks, threads, workspace};
+use crate::{
+    Services, devices, home, keeps, marks, presets, projects, settings, tasks, threads, workspace,
+};
 
 /// The API, as far as it is served.
 pub struct Api(pub Arc<Services>);
@@ -150,6 +152,13 @@ served! {
     command ClearView => keeps::clear_view;
     command ShowEarlier => keeps::show_earlier;
     command UndoClearView => keeps::undo_clear_view;
+    command EditPreset => presets::edit_preset;
+    command SavePreset gives("name") => presets::save_preset;
+    command TunePreset => presets::tune_preset;
+    command ResetPreset => presets::reset_preset;
+    command RemovePreset => presets::remove_preset;
+    command DeclinePresetOffer => presets::decline_preset_offer;
+    command SetToolInProject => settings::set_tool_in_project;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
     stream WatchLive => workspace::watch_live;

@@ -21,7 +21,7 @@ use serde_json::Value;
 use crate::attention::blocker_abandoned;
 use crate::feed;
 use crate::json::{decoded, parse};
-use crate::moved::{cards_as_of, moving, tasks_moved};
+use crate::moved::{cards_as_of, moving, plans_moved, tasks_moved};
 use crate::nulls::{SaysNulls, with_nulls};
 use crate::rework::reworked;
 
@@ -72,19 +72,22 @@ pub struct Cards<'a> {
 
 impl<'a> Cards<'a> {
     pub fn new(connection: &'a Connection, instance: &'a Instance) -> Result<Self, ReadError> {
-        let moved = match cards_as_of(connection)? {
-            // No runtime said how far it had read: they stand.
-            None => HashMap::new(),
-            Some(as_of) => {
-                let changes = moving(connection, as_of, feed::cursor(connection)?)?;
-                tasks_moved(connection, &changes)?
+        let mut moved: HashMap<String, bool> = HashMap::new();
+        // No runtime said how far it had read: they stand.
+        if let Some(as_of) = cards_as_of(connection)? {
+            let changes = moving(connection, as_of, feed::cursor(connection)?)?;
+            moved.extend(
+                (tasks_moved(connection, &changes)?.into_iter())
+                    .map(|(id, (_, known))| (id, known)),
+            );
+            for id in plans_moved(connection, &changes)? {
+                moved.entry(id).or_insert(true);
             }
-        };
-        let moved = moved.into_iter().map(|(id, (_, known))| (id, known));
+        }
         Ok(Self {
             connection,
             instance,
-            moved: moved.collect(),
+            moved,
         })
     }
 
@@ -297,11 +300,13 @@ fn bare(connection: &Connection, row: &BoardRow) -> Result<Option<Json>, ReadErr
 mod tests {
     /// Tables that name a task or a thread and say nothing its card reads: what was worked out from it, what was looked
     /// for or at, and what the task is to others.
-    const ASIDE: [&str; 9] = [
+    const ASIDE: [&str; 10] = [
         "board_card_views",
         "change_log_of",
         "finder_rows",
         "pins",
+        // One saved from it is said only on an offer, which only a plan is made.
+        "presets",
         "setting_changes",
         "task_model_keeps",
         "task_search_rows",

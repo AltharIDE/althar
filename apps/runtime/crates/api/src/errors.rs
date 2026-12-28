@@ -4,7 +4,7 @@
 
 use althar_kit::errors::{
     CommandRefusedWhy, ErrorCode as Code, Gone, InstructionsRefusedWhy, LaunchRefusedWhy,
-    NoteRefusedWhy, ProjectRefusal, TaskRefusal, gone,
+    NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_store::{ActError, ReadError};
@@ -192,6 +192,16 @@ fn code_words(code: &Code) -> Option<String> {
                 _ => None,
             };
         }
+        Code::PresetRefused { why, name } => {
+            let table = &errors.work.preset_refused;
+            match why {
+                PresetRefusedWhy::NothingKept => table.nothing_kept,
+                PresetRefusedWhy::NameTaken => {
+                    return Some(table.name_taken(name.as_deref().unwrap_or_default()));
+                }
+                PresetRefusedWhy::Unknown => return None,
+            }
+        }
         Code::InstructionsRefused {
             why: InstructionsRefusedWhy::Long,
             most: Some(most),
@@ -231,6 +241,7 @@ fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box<ApiError> 
 pub fn act_failed(tag: &'static str) -> impl Fn(ActError) -> Failure {
     move |error| match error {
         ActError::Refused(code) => Failure::Fail(coded(&code)),
+        ActError::Called { reason, code } => Failure::Fail(coded_as(reason, &code)),
         ActError::Said { code, words } => Failure::Fail(coded_with(code.tag(), &code, Some(words))),
         ActError::Read(error) => read_failed(tag)(error),
         ActError::Write(WriteError::CommandIdReused { .. }) => {

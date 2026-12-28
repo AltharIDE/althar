@@ -8,7 +8,14 @@ use althar_rt_store::reads::{first, rows};
 use rusqlite::Connection;
 
 /// The commands whose change of a task its card is brought up to: what they touch is read again whole.
-const KNOWN: [&str; 3] = ["RenameTask", "SeeTask", "KeepTaskForLater"];
+const KNOWN: [&str; 6] = [
+    "RenameTask",
+    "SeeTask",
+    "KeepTaskForLater",
+    "SavePreset",
+    "RemovePreset",
+    "DeclinePresetOffer",
+];
 
 /// A change of the record's, by what it may move of the screens.
 #[derive(Clone, Debug)]
@@ -18,6 +25,8 @@ pub struct Moving {
     pub task_id: Option<String>,
     /// Who made it and the command that caused it, where one did.
     pub cause: Option<(String, String)>,
+    /// Whether it is of a preset, which every card of a plan names one of.
+    preset: bool,
     /// Whether all it changes of its task's card is known here.
     known: bool,
 }
@@ -54,6 +63,7 @@ pub fn moving(connection: &Connection, after: i64, to: i64) -> Result<Vec<Moving
                 project_id: row.get(1)?,
                 task_id: row.get(2)?,
                 cause: cause.0.zip(cause.1),
+                preset: of == "preset",
                 known,
             })
         },
@@ -100,6 +110,28 @@ pub fn tasks_moved(
                 one.1 &= known;
             }
         }
+    }
+    Ok(moved)
+}
+
+/// The tasks whose cards name a preset some changes may have moved: those with a plan, where one of the presets their
+/// project has was saved, edited or removed. No change says so of a card, so the watcher says none for it.
+pub fn plans_moved(connection: &Connection, changes: &[Moving]) -> Result<Vec<String>, ReadError> {
+    let mut moved = Vec::new();
+    let mut in_projects: Vec<&Option<String>> = (changes
+        .iter()
+        .filter(|change| change.preset)
+        .map(|change| &change.project_id))
+    .collect();
+    in_projects.sort();
+    in_projects.dedup();
+    for project_id in in_projects {
+        moved.extend(rows(
+            connection,
+            "SELECT DISTINCT task_id FROM task_plans WHERE ?1 IS NULL OR project_id = ?1",
+            [project_id],
+            |row| row.get(0),
+        )?);
     }
     Ok(moved)
 }

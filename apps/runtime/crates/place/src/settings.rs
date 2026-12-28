@@ -13,8 +13,10 @@ use althar_wire::generated::{
 
 /// A setting's key, in its table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Key(&'static str);
+pub(crate) struct Key(pub(crate) &'static str);
 
+/// Which roles get each server and skill (`tool_roles.rs`).
+pub(crate) const AGENT_TOOLS: Key = Key("agent_tools");
 const CO_AUTHOR: Key = Key("co_author");
 const REVIEW_SEAL: Key = Key("review_seal");
 const REVIEW_SEAL_STYLE: Key = Key("review_seal_style");
@@ -36,7 +38,11 @@ const MOVE_ISSUES: Key = Key("new_project_move_issues");
 const AFTER_MERGE_REVIEW: Key = Key("new_project_after_merge_review");
 
 /// Keeps a setting, or, given none, as at the value it has without one, forgets it.
-fn keep(writing: &Writing<'_>, key: Key, value: Option<String>) -> Result<(), WriteError> {
+pub(crate) fn keep(
+    writing: &Writing<'_>,
+    key: Key,
+    value: Option<String>,
+) -> Result<(), WriteError> {
     let Some(value) = value else {
         writing.run(sql!("DELETE FROM settings WHERE key = ?1"), [key.0])?;
         return Ok(());

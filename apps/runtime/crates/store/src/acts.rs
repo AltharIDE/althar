@@ -13,6 +13,12 @@ pub enum ActError {
     /// Refused as it stands, by the code that says why with the facts its words need: the TypeScript's tagged errors.
     #[error("refused: {0:?}")]
     Refused(Box<ErrorCode>),
+    /// Refused by a code, by the reason it had before codes (`codedError`'s `reason`).
+    #[error("refused: {code:?}")]
+    Called {
+        reason: &'static str,
+        code: Box<ErrorCode>,
+    },
     /// Refused by a code whose words only this workspace has, as what names its computer (`saidOf`'s `said`): those with it.
     #[error("{words}")]
     Said { code: Box<ErrorCode>, words: String },

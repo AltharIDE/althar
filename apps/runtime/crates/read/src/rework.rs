@@ -1,6 +1,6 @@
 //! A task's card brought up to what moved since it was written, without git, its run or its sessions, which the layers
-//! that work it out whole read (packages/runtime/src/read/queries/standing.ts): what a rename, a task kept for later and a
-//! reply seen change of it is read again from the store, and the rest stands as it was, git's word as last looked at
+//! that work it out whole read (packages/runtime/src/read/queries/standing.ts): what a rename, a task kept for later, a
+//! reply seen and a preset change of it is read again from the store, and the rest stands as it was, git's word as last looked at
 //! among it. Done again it comes out the same, so a read does it for itself, whether the watcher wrote it yet or not.
 
 use althar_record::json::Json;
@@ -10,10 +10,14 @@ use althar_rt_store::replied::replied_at;
 use rusqlite::Connection;
 
 use crate::cards::BoardRow;
+use crate::presets;
 
 /// What follows a card's `keptAt`, of which it always has the last: the order a card is written in is its text's, which
 /// either runtime compares.
 const AFTER_KEPT: [&str; 3] = ["discarded", "unplanned", "automation"];
+
+/// What follows a card's offer of a preset.
+const AFTER_OFFER: [&str; 2] = ["nothingBuilt", "state"];
 
 /// A task's card as its board has it, `view` being the one last written: none where what changed can't be told from what
 /// is kept.
@@ -46,6 +50,7 @@ fn bring_up(connection: &Connection, row: &BoardRow, card: &mut Json) -> Result<
     };
     card.set_before("title", title, &[]);
     linked_titles(connection, card)?;
+    said_of_presets(connection, row, card)?;
     match (&row.kept_at, card.get("keptAt")) {
         (Some(at), _) => {
             card.set_before("keptAt", at, &AFTER_KEPT);
@@ -60,6 +65,25 @@ fn bring_up(connection: &Connection, row: &BoardRow, card: &mut Json) -> Result<
         (None, _) => {}
     }
     seen(connection, row, card)
+}
+
+/// The preset its plan is, by the name it has now, and the offer to keep its parts as one.
+fn said_of_presets(
+    connection: &Connection,
+    row: &BoardRow,
+    card: &mut Json,
+) -> Result<(), ReadError> {
+    if let Some(plan) = card.get_mut("plan")
+        && let Some(id) = plan.text_of("id").map(str::to_owned)
+        && let Some(name) = presets::of_a_plan(connection, &id)?
+    {
+        plan.set_before("preset", name, &["worksIn"]);
+    }
+    match presets::offer_on(connection, &row.id)? {
+        Some(offer) => card.set_before("presetOffer", offer, &AFTER_OFFER),
+        None => card.remove("presetOffer"),
+    }
+    Ok(())
 }
 
 /// The titles of the tasks it waits for and that wait for it.
@@ -144,10 +168,12 @@ mod tests {
         let store = Connection::open_in_memory().unwrap();
         store
             .execute_batch(
-                "CREATE TABLE tasks (id TEXT, title TEXT, seen_at TEXT, settled_at TEXT);
+                "CREATE TABLE tasks (id TEXT, project_id TEXT, title TEXT, seen_at TEXT, settled_at TEXT);
                 CREATE TABLE threads (id TEXT, task_id TEXT, kind TEXT);
                 CREATE TABLE turn_deliveries (id TEXT, thread_id TEXT, state TEXT, delivered_at TEXT, ended_at TEXT, heads TEXT);
                 CREATE TABLE thread_items (delivery_id TEXT, kind TEXT);
+                CREATE TABLE record_events (aggregate_type TEXT, aggregate_id TEXT, type TEXT, payload TEXT);
+                CREATE TABLE presets (id TEXT, name TEXT, from_task_id TEXT, builtin INTEGER, created_at TEXT);
                 INSERT INTO tasks (id, title) VALUES ('task_a', 'As it is'), ('task_b', 'The other, as it is');
                 INSERT INTO threads VALUES ('thr_a', 'task_a', 'task');",
             )

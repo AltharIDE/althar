@@ -20,7 +20,6 @@ WHERE k.id = ?1 AND k.state IN ('done', 'abandoned') AND k.parent_task_id IS NUL
   AND NOT EXISTS (SELECT 1 FROM issue_drafts x WHERE x.thread_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM merge_reviews x WHERE x.task_id = k.id)
   AND NOT EXISTS (SELECT 1 FROM one_press_settles x WHERE x.task_id = k.id)
-  AND NOT EXISTS (SELECT 1 FROM presets x WHERE x.from_task_id = k.id)
   AND NOT EXISTS (SELECT 1 FROM provider_sessions x WHERE x.thread_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM review_drafts x WHERE x.task_id = k.id OR x.thread_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM reviews_after_merge x WHERE x.task_id = k.id)

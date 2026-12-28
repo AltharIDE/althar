@@ -14,7 +14,7 @@ const makers = {
   empty: undefined,
   /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open, which the TypeScript runtime opened. */
   startup: startupOpened,
-  /** One the TypeScript runtime opened: two projects, tasks open, abandoned and set aside, notes and a canvas. */
+  /** One the TypeScript runtime opened: two projects, tasks open, abandoned and set aside, notes, a canvas and two presets. */
   opened: openedProfile,
 } satisfies Readonly<Record<string, ((folder: string) => Promise<string>) | undefined>>
 
