@@ -1,0 +1,266 @@
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { MessageChannel } from 'node:worker_threads'
+
+import { Api, clientProtocol, emitterPort } from '@althar/contracts'
+import type { ProjectId } from '@althar/domain'
+import { played, type Script, script } from '@althar/provider-adapters/testing'
+import { until } from '@althar/testing/effect'
+import { assert, describe, it } from '@effect/vitest'
+import { Context, Duration, Effect, Layer } from 'effect'
+import { RpcClient } from 'effect/rpc'
+import { SqlClient } from 'effect/sql'
+
+import { connection, services } from '../../../src/api/api'
+import { Secrets } from '../../../src/connections/secrets'
+import { PROMPT_BUDGET } from '../../../src/sessions/state'
+import { addItem } from '../../../src/store/threads/threads'
+import { Folders } from '../../../src/workspace/projects/folders'
+import { fakeAgents, fakeConnectors, repository, ROOMY } from '../../support/support'
+
+/*
+ * What a fresh session on a chat reads of it: a chat with no project, an aside and an artifact's own chat have light briefs,
+ * which leave the thread out for a new chat. A session started on one with a conversation already, whatever ended the session
+ * before, knows nothing of it, so its brief says it carries it on and holds the thread so far, once.
+ */
+
+const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
+
+/** A window's connection to a runtime on `database`, on the person's own computer, its agent playing `agent`. */
+const connected = (database: string, agent: Script) =>
+  Effect.gen(function* () {
+    const channel = new MessageChannel()
+    yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+    const context = yield* Layer.build(
+      services({
+        database,
+        worktreeRoot: mkdtempSync(join(tmpdir(), 'althar-worktrees-')),
+        appVersion: '0.0.0-test',
+        deviceName: 'Test Mac',
+        agents: fakeAgents({ script: agent }),
+        secrets: Secrets.memory(),
+        connectors: fakeConnectors({}),
+        accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
+        artifactsRoot: mkdtempSync(join(tmpdir(), 'althar-artifacts-')),
+        busy: { machine: ROOMY },
+        checksAppear: Duration.zero,
+        ownComputer: { name: 'Studio' },
+      }),
+    )
+    yield* Effect.forkScoped(
+      Layer.launch(
+        connection(
+          emitterPort(channel.port1, (data) => data),
+          { kind: 'window' },
+        ),
+      ).pipe(Effect.provideContext(context)),
+    )
+    const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))
+    const client = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+    const store = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideContext(context as Context.Context<R>))
+    const sql = <A extends object>(query: (sql: SqlClient.SqlClient) => Effect.Effect<ReadonlyArray<A>, unknown>) =>
+      store(Effect.flatMap(SqlClient.SqlClient, query))
+    /** Waits until the thread has had this many turns, each over, and its step with them. */
+    const answered = (threadId: string, count: number) =>
+      Effect.andThen(
+        until(
+          sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`),
+          (rows) => rows.length === count && rows.every((row) => row.state !== 'pending' && row.state !== 'delivered'),
+        ),
+        until(
+          sql(
+            (sql) => sql<{ state: string }>`
+              SELECT r.state FROM runs r JOIN threads t ON t.task_id = r.task_id WHERE t.id = ${threadId}`,
+          ),
+          (rows) => rows.every((row) => row.state === 'succeeded'),
+        ),
+      )
+    const say = (threadId: string, body: string) => client.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
+    /** Says it where no session is left, as the window does: queued, then the agent started for it. */
+    const sayAfresh = (threadId: string, body: string, agentId = 'codex') =>
+      Effect.andThen(say(threadId, body), client.StartSession({ commandId: commandId(), threadId, agentId }))
+    return { client, store, sql, answered, say, sayAfresh }
+  })
+type Connected = Effect.Success<ReturnType<typeof connected>>
+
+const database = () => join(mkdtempSync(join(tmpdir(), 'althar-profile-')), 'althar.sqlite')
+
+const opened = ({ client, store }: Connected) =>
+  Effect.gen(function* () {
+    const grant = yield* store(Effect.flatMap(Folders, (folders) => folders.allow(repository())))
+    return (yield* client.OpenProject({ commandId: commandId(), grant })).id
+  })
+
+const ownPlace = ({ client }: Connected) =>
+  Effect.map(client.GetMachine({}), (machine) => machine.chats?.projectId ?? assert.fail('No place for chats with no project'))
+
+const CHATS = [
+  { chat: 'a chat with no project', role: 'helper', of: 'a quick chat in Althar', place: ownPlace, more: {} },
+  { chat: 'an aside', role: 'lead', of: "an aside of this project's coordinator", place: opened, more: {} },
+  { chat: 'an artifact’s own chat', role: 'lead', of: "an artifact's own chat", place: opened, more: { artifact: { canvasId: null } } },
+] as const
+type Chat = (typeof CHATS)[number]
+
+/** A chat of this kind on `runtime`, empty as + opens one, with the person's first words said and answered. */
+const talked = (runtime: Connected, { place, more }: Chat) =>
+  Effect.gen(function* () {
+    const projectId = yield* place(runtime)
+    const chat = yield* runtime.client.StartTask({
+      commandId: commandId(),
+      projectId,
+      title: '',
+      steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+      chat: true,
+      ...more,
+    })
+    yield* until(runtime.client.GetThread({ threadId: chat.threadId }), (thread) => thread.session?.state === 'active')
+    yield* runtime.say(chat.threadId, 'Which herb goes on the sill?')
+    yield* runtime.answered(chat.threadId, 1)
+    return { projectId: projectId as ProjectId, threadId: chat.threadId }
+  })
+
+/** A new chat's brief: light, with no history to speak of. */
+const isNew = (prompt: string | undefined, { of }: Chat) => {
+  assert.match(prompt ?? '', new RegExp(`^You are ${of}`))
+  assert.notInclude(prompt, 'The thread so far')
+  assert.notInclude(prompt, 'carrying on')
+}
+
+/** A brief that carries the chat on: it says so, and holds each of `said` once, the last as the turn's own words. */
+const carriesOn = (prompt: string | undefined, { of }: Chat, said: ReadonlyArray<string>) => {
+  assert.match(prompt ?? '', new RegExp(`^You are carrying on ${of}[^\\n]+because the session before ended\\.`))
+  assert.include(prompt, 'The thread so far, oldest first:')
+  for (const words of said) assert.lengthOf((prompt ?? '').split(words), 2, words)
+  assert.isTrue(prompt?.endsWith(said.at(-1) ?? ''))
+}
+
+describe('a fresh session on a chat', () => {
+  it.live.each(CHATS)('carries on $chat after Althar restarts, reading it once', (kind) => {
+    const profile = database()
+    const before = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }]] })
+    const after = script({ [kind.role]: [[{ say: 'Then basil it is.' }]] })
+    return Effect.gen(function* () {
+      const threadId = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(profile, before)
+          const { threadId } = yield* talked(runtime, kind)
+          yield* runtime.say(threadId, 'And the mint?')
+          yield* runtime.answered(threadId, 2)
+          return threadId
+        }),
+      )
+      played(before)
+      isNew(before.given[0]?.prompt, kind)
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(profile, after)
+          yield* runtime.sayAfresh(threadId, 'Go with the first one.')
+          yield* runtime.answered(threadId, 3)
+        }),
+      )
+      played(after)
+      carriesOn(after.given[0]?.prompt, kind, [
+        'Which herb goes on the sill?',
+        'Basil likes the sun.',
+        'And the mint?',
+        'Mint prefers shade.',
+        'Go with the first one.',
+      ])
+    })
+  })
+
+  it.live.each(CHATS)('carries on $chat the person stopped, on another agent too', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }], [{ say: 'Yes.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sayAfresh(threadId, 'Both, then?', 'claude-code')
+        yield* runtime.answered(threadId, 3)
+        played(agent)
+        const said = ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?']
+        carriesOn(agent.given[1]?.prompt, kind, said)
+        carriesOn(agent.given[2]?.prompt, kind, [...said, 'Mint prefers shade.', 'Both, then?'])
+      }),
+    )
+  })
+
+  it.live('carries on a chat whose agent crashed', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ fail: 'gone' }], [{ say: 'Yes.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* until(
+          runtime.sql((sql) => sql<{ state: string }>`SELECT state FROM provider_sessions WHERE thread_id = ${threadId}`),
+          (rows) => rows.every((row) => row.state !== 'active' && row.state !== 'starting'),
+        )
+        yield* runtime.sayAfresh(threadId, 'Both, then?')
+        yield* runtime.answered(threadId, 3)
+        played(agent)
+        carriesOn(agent.given[2]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?', 'Both, then?'])
+      }),
+    )
+  })
+
+  it.live('leaves out what the person undid, and is a new chat where they undid all of it', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'Yes.' }], [{ say: 'Hello.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { projectId, threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        const undo = runtime.sql((sql) => sql`UPDATE thread_items SET undone_at = created_at WHERE thread_id = ${threadId}`)
+        yield* undo
+        yield* runtime.store(addItem({ projectId, threadId }, 'agent_message', { text: 'Thyme is hardy.' }))
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Thyme is hardy.', 'And the mint?'])
+        assert.notInclude(agent.given[1]?.prompt, 'Basil likes the sun.')
+
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* undo
+        yield* runtime.sayAfresh(threadId, 'Hi again')
+        yield* runtime.answered(threadId, 3)
+        played(agent)
+        isNew(agent.given[2]?.prompt, kind)
+      }),
+    )
+  })
+
+  it.live('holds a long chat to the prompt’s budget, its latest words kept', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'Yes.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { projectId, threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.store(
+          Effect.forEach(
+            Array.from({ length: 20 }, (_, at) => at),
+            (at) => addItem({ projectId, threadId }, 'agent_message', { text: `Herb ${at}. ${'leaf '.repeat(1_000)}` }),
+          ),
+        )
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        played(agent)
+        const prompt = agent.given[1]?.prompt ?? ''
+        assert.match(prompt, /The thread so far, oldest first \(the \d+ earliest items are left out\):/)
+        assert.include(prompt, 'Herb 19.')
+        assert.notInclude(prompt, 'Basil likes the sun.')
+        const brief = agent.given[0]?.prompt.length ?? 0
+        assert.isBelow(prompt.length, PROMPT_BUDGET + brief + 1_000)
+      }),
+    )
+  })
+})
