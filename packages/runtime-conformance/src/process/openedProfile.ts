@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { script } from '@althar/provider-adapters/testing'
 import { Effect } from 'effect'
@@ -35,9 +37,27 @@ export const startupOpened = (folder: string): Promise<string> =>
     ),
   )
 
+/** What a project's coordinator would have kept of it, written beside the runtime since no agent runs here: three notes, the last one dropped. */
+const noted = (profile: string, projectId: string) => {
+  const db = new DatabaseSync(join(profile, 'althar.sqlite'))
+  try {
+    const note = db.prepare(
+      `INSERT INTO project_notes (id, project_id, body, created_by_actor_id, created_at, dropped_by_actor_id, dropped_at)
+        SELECT ?, ?, ?, id, ?, iif(?, id, NULL), iif(?, ?, NULL) FROM actors WHERE kind = 'person'`,
+    )
+    for (const [at, body] of ['Amounts are in cents.', 'The book closes on Fridays.', 'Nothing is paid by card.'].entries()) {
+      const id = `note_${createHash('sha256').update(`opened:${at}`).digest('hex').slice(0, 32)}`
+      const dropped = at === 2 ? 1 : 0
+      note.run(id, projectId, body, DAY_BEFORE, dropped, dropped, DAY_BEFORE)
+    }
+  } finally {
+    db.close()
+  }
+}
+
 /**
- * A profile the TypeScript runtime opened, filled a little and closed: two projects with a repository each, and tasks
- * that are open, abandoned and set aside. A runtime that opens only a profile a released Althar opened first
+ * A profile the TypeScript runtime opened, filled a little and closed: two projects, one of two repositories, tasks that
+ * are open, abandoned and set aside, and notes. A runtime that opens only a profile a released Althar opened first
  * (docs/plans/native/runtime.md, 1.5) starts from it, and so does a scenario of what needs no git of its own: the
  * projects and tasks it acts on are there. Its folders stay beside it, as its record names them.
  */
@@ -70,9 +90,12 @@ export const openedProfile = (): Promise<string> =>
         yield* client.ShelveTask({ commandId: commandId(), taskId: yield* task(ledger.id, 'What a cent is'), shelf: 'scratch' })
         const site = yield* project('site', 'The site')
         yield* task(site.id, 'A dark page')
+        const { grant } = yield* client.GrantWorkspaceFolder({ path: home.repository('reports') })
+        yield* client.AddRepositories({ commandId: commandId(), projectId: ledger.id, grant })
         yield* runtime.settled
         yield* Effect.promise(() => indexed(home.profile))
         yield* runtime.stop
+        noted(home.profile, ledger.id)
         return home.profile
       }),
     ),

@@ -11,7 +11,7 @@ use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
-use althar_rt_api::{Api, Services};
+use althar_rt_api::{Api, ApiCommands, Services};
 use althar_rt_read::{Queries, Reading, finder};
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::{Artifacts, Config, Instance, Lane, Launch, ReadError, Reads};
@@ -98,9 +98,19 @@ impl Runtime {
             clock,
         };
         finder::index(background, scope, reads.clone(), ledger.clone());
+        let commands = ApiCommands::begin(
+            ledger.clone(),
+            background.clone(),
+            scope.child(),
+            launch.id.clone(),
+        )
+        .await
+        .map_err(LaunchError::from)?;
         let services = Services {
             queries: Queries::new(reading, reads),
             after_open,
+            ledger: ledger.clone(),
+            commands: Arc::new(commands),
             grown: growing,
         };
         Ok(Self {

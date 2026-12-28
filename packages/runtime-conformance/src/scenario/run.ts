@@ -158,9 +158,14 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           const { client, said } = yield* clientOf(step.as ?? 'person')
           const rpc = Api.requests.get(step.call)
           const command = rpc !== undefined && Context.get(rpc.annotations, IsCommand)
-          const id = createHash('sha256').update(`${scenario.name}:${index}`).digest('hex').slice(0, 32)
+          const id = createHash('sha256')
+            .update(`${scenario.name}:${step.command ?? index}`)
+            .digest('hex')
+            .slice(0, 32)
           const payload = { ...(command ? { commandId: `cmd_${id}` } : {}), ...(resolved(step.with ?? {}, kept) as object) }
           const call = client[step.call] as unknown as (payload: unknown) => Effect.Effect<unknown, unknown>
+          // What the connection was told before is no answer to this call: one its client refuses would take it for its own.
+          said.answer()
           const exit = yield* Effect.exit(call(payload))
           // One its own client refused, as with a payload the contract doesn't take, never reached the runtime.
           const given = said.answer() ?? (yield* Effect.flatMap(exit, () => Effect.die(new Error(`${step.call} was never answered`))))

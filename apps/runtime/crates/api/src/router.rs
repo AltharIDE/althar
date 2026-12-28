@@ -5,23 +5,82 @@
 use std::sync::Arc;
 
 use althar_protocol::Caller;
+use althar_wire::generated::ApiError;
 use althar_wire::generated::areas;
 use althar_wire::generated::calls::{self, CALLS};
-use althar_wire::rpc::{CallKind, rules};
-use althar_wire::server::{Routed, Router, answer, stream};
+use althar_wire::rpc::{Call, CallKind, rules};
+use althar_wire::server::{Answered, Failure, Routed, Router, answer, decode, encode, stream};
+use althar_wire::validate::Validate;
 use futures_util::stream::{once, pending};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::commanded::Commanded;
+use crate::commands::{Gives, Request};
 use crate::errors::not_yet_served;
-use crate::{Services, devices, home, projects, threads, workspace};
+use crate::{Services, devices, home, marks, projects, settings, threads, workspace};
 
 /// The API, as far as it is served.
 pub struct Api(pub Arc<Services>);
 
-/// The calls served: each with whether it answers once or streams, and its handler, given what the services are, who
-/// asks and what the call takes.
+/// A command, taken once whoever sends it again ([`crate::commands`]): refused by its rules, that is what its receipt
+/// says. One that gives something names its fields in the order the TypeScript's receipt has them.
+fn command<C, F>(
+    services: Arc<Services>,
+    caller: Arc<Caller>,
+    payload: Value,
+    gives: Gives,
+    handle: impl FnOnce(Commanded<C::Payload>) -> F + Send + 'static,
+) -> Routed
+where
+    C: Call<Payload: DeserializeOwned + Validate + Send + 'static, Success: Serialize>,
+    F: Future<Output = Answered<C::Success>> + Send + 'static,
+{
+    let read = match decode::<C::Payload>(payload.clone()) {
+        Ok(read) => read,
+        Err(why) => return Routed::Refused(why),
+    };
+    Routed::Command(Box::new(move |refused: Option<Box<ApiError>>| {
+        let commands = services.commands.clone();
+        let command_id = payload["commandId"].as_str().unwrap_or_default().to_owned();
+        let identity = caller.identity.clone();
+        let asked = Commanded {
+            services,
+            caller,
+            command_id,
+            payload: read,
+        };
+        let request = Request {
+            identity,
+            method: C::RULES.tag,
+            payload,
+            gives,
+            work: Box::new(move || {
+                if let Some(refused) = refused {
+                    return Box::pin(async move { Err(Failure::Fail(refused)) });
+                }
+                let answering = handle(asked);
+                Box::pin(async move { encode(&answering.await?) })
+            }),
+        };
+        Box::pin(async move { commands.execute(request).await })
+    }))
+}
+
+/// The calls served: each with whether it answers once, streams or is a command, with what that gives, and its handler,
+/// given what the services are, who asks and what the call takes.
 macro_rules! served {
-    ($($kind:ident $call:ident => $handler:path;)*) => {
+    (@ command($($field:literal),*) $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
+        command::<calls::$call, _>($services, $caller, $payload, {
+            let fields: &'static [&'static str] = &[$($field),*];
+            if fields.is_empty() { Gives::Nothing } else { Gives::Fields(fields) }
+        }, $handler)
+    };
+    (@ $kind:ident() $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
+        $kind::<calls::$call, _>($payload, move |payload| $handler(($services, $caller, payload)))
+    };
+    ($($kind:ident $call:ident $(gives($($field:literal),*))? => $handler:path;)*) => {
         /// The names of the calls served.
         pub const SERVED: &[&str] = &[$(stringify!($call)),*];
 
@@ -29,7 +88,7 @@ macro_rules! served {
             let (services, caller) = (services.clone(), caller.clone());
             match tag {
                 $(stringify!($call) => Some(
-                    $kind::<calls::$call, _>(payload, move |payload| $handler((services, caller, payload)))
+                    served!(@ $kind($($($field),*)?) $call $handler, services caller payload)
                 ),)*
                 _ => None,
             }
@@ -61,6 +120,24 @@ served! {
     answer ReadCanvasText => projects::read_canvas_text;
     answer SearchTasks => projects::search_tasks;
     answer ListClientDevices => projects::list_client_devices;
+    command SetInstructions => settings::set_instructions;
+    command SetCoAuthor => settings::set_co_author;
+    command SetReviewSeal => settings::set_review_seal;
+    command SetReviewSealStyle => settings::set_review_seal_style;
+    command SetPlansAndReviews => settings::set_plans_and_reviews;
+    command SetNewProjectDefaults => settings::set_new_project_defaults;
+    command SetPostTeamReviews => settings::set_post_team_reviews;
+    command SetSendMidTurn => settings::set_send_mid_turn;
+    command SetShipRoute => settings::set_ship_route;
+    command SetRunOutside => settings::set_run_outside;
+    command RenameProject => marks::rename_project;
+    command SetProjectInk => marks::set_project_ink;
+    command SetProjectTracker => marks::set_project_tracker;
+    command LeaveOutRepository => marks::leave_out_repository;
+    command EditProjectNote => marks::edit_project_note;
+    command DropProjectNote => marks::drop_project_note;
+    command PinTask => marks::pin_task;
+    command LeftHome => marks::left_home;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
     stream WatchLive => workspace::watch_live;

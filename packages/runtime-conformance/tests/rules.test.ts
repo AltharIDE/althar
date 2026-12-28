@@ -168,6 +168,9 @@ describe('a scenario', () => {
       const missing = { call: 'GetThread', with: { threadId: `thr_${hex(1)}` } } as const
       assert.include(yield* failing([missing]), 'going wrong, step 1: GetThread was refused')
       assert.include(yield* failing([{ call: 'GetHome', refused: true }]), 'going wrong, step 1: GetHome was answered')
+      // One its own client refuses, after a call that was answered: it isn't given that one's answer.
+      const untaken = { call: 'SetCoAuthor', with: { on: 'no' as never } } as const
+      assert.include(yield* failing([{ call: 'GetHome' }, untaken]), 'Schema validation failed')
       assert.include(yield* failing([{ call: 'GetBoard', with: { projectId: '$project' } }]), 'No step before kept $project')
       assert.include(yield* failing([{ do: 'tick', loop: 'Nothing' }]), 'No background work is named Nothing')
       assert.include(yield* failing([], { name: 'none', command: '/nowhere/runtime', args: [] }), 'none exited')

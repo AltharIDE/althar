@@ -1,0 +1,185 @@
+//! The person's settings for every project: a row each in `settings`, kept only where it differs from what it is without
+//! one, so a profile that never changed one has none (packages/runtime/src/policy/plansAndReviews.ts, connections/
+//! codeHosts/credit.ts, workflow/changes/pullRequestReview.ts, workflow/reviews/reviews.ts, workflow/runs/shipRoute.ts).
+//! Each is read where it applies, so a change takes hold at once.
+
+use althar_domain::AggregateType;
+use althar_record::{Change, WriteError, Writing, fields, sql};
+use althar_wire::generated::{
+    AccountStrategy, AfterMergeRule, AppSettingsRunOutside, AppSettingsSendMidTurn,
+    PlansAndReviewsRoundsOut, SealStyle, SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload,
+    ShipRoute, TaskEnd, UsageLimit,
+};
+
+/// A setting's key, in its table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Key(&'static str);
+
+const CO_AUTHOR: Key = Key("co_author");
+const REVIEW_SEAL: Key = Key("review_seal");
+const REVIEW_SEAL_STYLE: Key = Key("review_seal_style");
+const POST_TEAM: Key = Key("post_team_reviews");
+const RUN_OUTSIDE: Key = Key("run_outside");
+const SEND_MID_TURN: Key = Key("send_mid_turn");
+const SHIP_ROUTE: Key = Key("ship_route");
+const COUNTDOWN: Key = Key("plan_countdown_seconds");
+const ROUNDS: Key = Key("review_rounds");
+const ROUNDS_OUT: Key = Key("review_rounds_out");
+const USAGE_LIMIT: Key = Key("new_project_usage_limit");
+const ROTATE: Key = Key("new_project_rotate_accounts");
+const ACCOUNT_STRATEGY: Key = Key("new_project_account_strategy");
+const END: Key = Key("new_project_end");
+const PUSH_COMMITS: Key = Key("new_project_push_commits");
+const POST_SCREENSHOTS: Key = Key("new_project_post_screenshots");
+const RESOLVE_CONFLICTS: Key = Key("new_project_resolve_conflicts");
+const MOVE_ISSUES: Key = Key("new_project_move_issues");
+const AFTER_MERGE_REVIEW: Key = Key("new_project_after_merge_review");
+
+/// Keeps a setting, or, given none, as at the value it has without one, forgets it.
+fn keep(writing: &Writing<'_>, key: Key, value: Option<String>) -> Result<(), WriteError> {
+    let Some(value) = value else {
+        writing.run(sql!("DELETE FROM settings WHERE key = ?1"), [key.0])?;
+        return Ok(());
+    };
+    writing.run(
+        sql!(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+        ),
+        (key.0, value, writing.timestamp()?),
+    )?;
+    Ok(())
+}
+
+/// A choice as it is kept: none at the value a setting has without one.
+fn unless<T: PartialEq + ToString>(value: T, fallback: T) -> Option<String> {
+    (value != fallback).then(|| value.to_string())
+}
+
+/// A switch as it is kept: none at the value it has without one.
+fn switch(on: bool, fallback: bool) -> Option<String> {
+    (on != fallback).then(|| if on { "on" } else { "off" }.to_owned())
+}
+
+/// Says one of the settings changed, by what of them it is, as the settings read names it (`settingLogged`): on the
+/// workspace's own log, in the transaction that wrote it. Nothing counts their revisions: each is the first.
+pub fn say(writing: &Writing<'_>, what: &str) -> Result<(), WriteError> {
+    writing.notify(&Change {
+        project_id: None,
+        aggregate_type: AggregateType::Setting,
+        aggregate_id: &format!("settings:{what}"),
+        revision: 1,
+    })?;
+    Ok(())
+}
+
+/// Althar's co-authoring of what agents commit: on without a row.
+pub fn set_co_author(writing: &Writing<'_>, on: bool) -> Result<(), WriteError> {
+    keep(writing, CO_AUTHOR, switch(on, true))?;
+    say(writing, "coAuthor")
+}
+
+/// The seal and the review section on pull requests: on without a row.
+pub fn set_review_seal(writing: &Writing<'_>, on: bool) -> Result<(), WriteError> {
+    keep(writing, REVIEW_SEAL, switch(on, true))?;
+    say(writing, "reviewSeal")
+}
+
+/// The seal's look: a ring without a row.
+pub fn set_review_seal_style(writing: &Writing<'_>, style: SealStyle) -> Result<(), WriteError> {
+    let kept = unless(style, SealStyle::Ring);
+    keep(writing, REVIEW_SEAL_STYLE, kept)?;
+    say(writing, "reviewSeal")
+}
+
+/// Posting the team's reviews without asking: off without a row.
+pub fn set_post_team_reviews(writing: &Writing<'_>, on: bool) -> Result<(), WriteError> {
+    keep(writing, POST_TEAM, switch(on, false))?;
+    say(writing, "postTeamReviews")
+}
+
+/// What "Run it" on code from outside the team answers: it asks each time without a row.
+pub fn set_run_outside(writing: &Writing<'_>, to: AppSettingsRunOutside) -> Result<(), WriteError> {
+    let kept = unless(to, AppSettingsRunOutside::Ask);
+    keep(writing, RUN_OUTSIDE, kept)?;
+    say(writing, "runOutside")
+}
+
+/// What a message sent while an agent works does: it waits its turn without a row.
+pub fn set_send_mid_turn(
+    writing: &Writing<'_>,
+    to: AppSettingsSendMidTurn,
+) -> Result<(), WriteError> {
+    let kept = unless(to, AppSettingsSendMidTurn::Queue);
+    keep(writing, SEND_MID_TURN, kept)?;
+    say(writing, "sendMidTurn")
+}
+
+/// The person's default route for every Ship; none goes back to each task's own.
+pub fn set_ship_route(writing: &Writing<'_>, route: Option<&ShipRoute>) -> Result<(), WriteError> {
+    let kept =
+        route.map(|route| fields! { "review" => route.review, "far" => route.far.as_str() }.text());
+    keep(writing, SHIP_ROUTE, kept)?;
+    say(writing, "shipRoute")
+}
+
+/// How long work goes on alone (`PLANS_AND_REVIEWS`): what isn't given stays.
+pub fn set_plans_and_reviews(
+    writing: &Writing<'_>,
+    change: &SetPlansAndReviewsPayload,
+) -> Result<(), WriteError> {
+    if let Some(countdown) = &change.countdown {
+        keep(writing, COUNTDOWN, unless(*countdown, 25))?;
+    }
+    if let Some(rounds) = &change.rounds {
+        keep(writing, ROUNDS, unless(*rounds, 3))?;
+    }
+    if let Some(rounds_out) = &change.rounds_out {
+        let kept = unless(*rounds_out, PlansAndReviewsRoundsOut::Settled);
+        keep(writing, ROUNDS_OUT, kept)?;
+    }
+    say(writing, "plansAndReviews")
+}
+
+/// What the rules of projects made from now on start with (`NEW_PROJECT_DEFAULTS`): what isn't given stays.
+pub fn set_new_project_defaults(
+    writing: &Writing<'_>,
+    change: &SetNewProjectDefaultsPayload,
+) -> Result<(), WriteError> {
+    if let Some(limit) = &change.usage_limit {
+        let kept = unless(*limit, UsageLimit::Move);
+        keep(writing, USAGE_LIMIT, kept)?;
+    }
+    if let Some(strategy) = &change.account_strategy {
+        let kept = unless(*strategy, AccountStrategy::MostRoom);
+        keep(writing, ACCOUNT_STRATEGY, kept)?;
+        keep(
+            writing,
+            ROTATE,
+            switch(*strategy != AccountStrategy::First, true),
+        )?;
+    } else if let Some(rotates) = change.rotate_accounts {
+        keep(writing, ROTATE, switch(rotates, true))?;
+        // An older client still sets the switch alone: turned off, it leaves a strategy that agrees with it.
+        keep(writing, ACCOUNT_STRATEGY, None)?;
+    }
+    if let Some(end) = &change.end {
+        let kept = unless(*end, TaskEnd::Draft);
+        keep(writing, END, kept)?;
+    }
+    if let Some(review) = &change.after_merge_review {
+        let kept = unless(*review, AfterMergeRule::Major);
+        keep(writing, AFTER_MERGE_REVIEW, kept)?;
+    }
+    for (key, on, fallback) in [
+        (PUSH_COMMITS, change.push_commits, true),
+        (POST_SCREENSHOTS, change.post_screenshots, false),
+        (RESOLVE_CONFLICTS, change.resolve_conflicts, true),
+        (MOVE_ISSUES, change.move_issues, true),
+    ] {
+        if let Some(on) = on {
+            keep(writing, key, switch(on, fallback))?;
+        }
+    }
+    say(writing, "newProjects")
+}

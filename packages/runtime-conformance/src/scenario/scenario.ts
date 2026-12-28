@@ -33,6 +33,8 @@ type CallOf<R> = R extends Rpc.Any
 /** A call of the API, then a settle, so what it answers and what follows from it are each whole. */
 export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly as?: Who
+  /** The command it is, by a name of the scenario's: steps of one name share its id, as a retry does. Each is its own unless said. */
+  readonly command?: string
   /** The name its answer is kept under, for the steps after (`Ref`). */
   readonly keep?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */

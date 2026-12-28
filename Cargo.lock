@@ -112,17 +112,32 @@ dependencies = [
 name = "althar-rt-api"
 version = "0.0.0"
 dependencies = [
+ "althar-domain",
  "althar-kit",
  "althar-protocol",
  "althar-record",
+ "althar-rt-place",
  "althar-rt-read",
  "althar-rt-store",
  "althar-wire",
+ "althar-words",
  "futures-util",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "althar-rt-place"
+version = "0.0.0"
+dependencies = [
+ "althar-domain",
+ "althar-kit",
+ "althar-record",
+ "althar-rt-store",
+ "althar-wire",
 ]
 
 [[package]]
@@ -205,6 +220,14 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "althar-words"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "ryu-js",
 ]
 
 [[package]]

@@ -2,13 +2,22 @@
 //! facts its words need and those words for clients already released (`words`, packages/runtime/src/store/words/words.ts;
 //! `codeOf`, packages/runtime/src/kit/errors/errorCodes.ts), and where a call not served yet is refused.
 
-use althar_kit::errors::{Gone, gone};
-use althar_rt_store::ReadError;
+use althar_kit::errors::{
+    CommandRefusedWhy, ErrorCode as Code, Gone, InstructionsRefusedWhy, NoteRefusedWhy,
+    ProjectRefusal, TaskRefusal, gone,
+};
+use althar_record::WriteError;
+use althar_rt_store::{ActError, ReadError};
 use althar_wire::generated::{
     ApiError, ErrorCode, ErrorCodeNotFound, ErrorCodeNotFoundWhat, ErrorCodeSnapshotRequired,
     ErrorCodeSnapshotRequiredWhy,
 };
 use althar_wire::server::Failure;
+use althar_words::words;
+use serde_json::Value;
+
+/// What is said of a failure there are no other words for.
+const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
 
 /// The reason a call not served yet is refused with.
 pub const NOT_YET_SERVED: &str = "NotYetServed";
@@ -60,11 +69,7 @@ pub fn read_failed(tag: &'static str) -> impl Fn(ReadError) -> Failure {
                 ReadError::Store(_) => "SqlError",
                 _ => "Unknown",
             };
-            ApiError::new(
-                reason,
-                "Althar's runtime couldn't do that. Its log has the details.",
-            )
-            .into()
+            ApiError::new(reason, UNSAID).into()
         }
     }
 }
@@ -109,4 +114,132 @@ fn own_way(what: Gone) -> Option<&'static str> {
         ),
         _ => None,
     }
+}
+
+/// What a client says of a code this runtime makes (`codeWords`, packages/contracts/src/words/errorWords.ts), in the words
+/// the native app's are generated from: none for one it doesn't make yet, whose sentence comes with what makes it.
+fn code_words(code: &Code) -> Option<String> {
+    let errors = words().errors;
+    let general = errors.general.codes;
+    let said = match code {
+        Code::CommandIdReused => general.command_id_reused,
+        Code::CommandRefused { why } => {
+            let table = &errors.workspace.command_refused;
+            match why {
+                CommandRefusedWhy::OutcomeUnknown => table.outcome_unknown,
+                CommandRefusedWhy::Unrecorded => table.unrecorded,
+                CommandRefusedWhy::BadId => table.bad_id,
+                CommandRefusedWhy::Unencodable => table.unencodable,
+                CommandRefusedWhy::IdReused => table.id_reused,
+                CommandRefusedWhy::TooMany => table.too_many,
+                CommandRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::ProjectRefused { why } => {
+            let table = &errors.project.project_refused;
+            match why {
+                ProjectRefusal::NoName => table.no_name,
+                ProjectRefusal::LastRepository => table.last_repository,
+                _ => return None,
+            }
+        }
+        Code::NoteRefused { why, most } => {
+            let table = &errors.project.note_refused;
+            return match (why, most) {
+                (NoteRefusedWhy::Empty, _) => Some(table.empty.to_owned()),
+                (NoteRefusedWhy::Long, Some(most)) => Some(table.long(*most as f64)),
+                (NoteRefusedWhy::Full, Some(most)) => Some(table.full(*most as f64)),
+                _ => None,
+            };
+        }
+        Code::TaskRefused {
+            why: TaskRefusal::PullOpen,
+        } => errors.general.task_refused.pull_open,
+        Code::InstructionsRefused {
+            why: InstructionsRefusedWhy::Long,
+            most: Some(most),
+        } => return Some(general.instructions_too_long(*most as f64)),
+        _ => return None,
+    };
+    Some(said.to_owned())
+}
+
+/// The error of a code, by its name.
+pub fn coded(code: &Code) -> Box<ApiError> {
+    coded_as(code.tag(), code)
+}
+
+/// The error of a code, by the reason it had before codes (`codedError`).
+pub fn coded_as(reason: &str, code: &Code) -> Box<ApiError> {
+    let message = code_words(code).unwrap_or_else(|| {
+        tracing::error!(code = code.tag(), "A code has no words here yet");
+        words().errors.general.unsaid.to_owned()
+    });
+    // The contract's own type of it: one that didn't read there would be said by its message.
+    let said = serde_json::to_value(code).ok();
+    Box::new(ApiError {
+        reason: reason.to_owned(),
+        message,
+        code: said.and_then(|code| serde_json::from_value(code).ok()),
+        ..ApiError::default()
+    })
+}
+
+/// What an act that wasn't done says, as the window gets it.
+pub fn act_failed(tag: &'static str) -> impl Fn(ActError) -> Failure {
+    move |error| match error {
+        ActError::Refused(code) => Failure::Fail(coded(&code)),
+        ActError::Read(error) => read_failed(tag)(error),
+        ActError::Write(WriteError::CommandIdReused { .. }) => {
+            Failure::Fail(coded(&Code::CommandIdReused))
+        }
+        ActError::Write(error) => {
+            tracing::warn!(call = tag, error = %error, "A call failed");
+            let reason = match error {
+                WriteError::Store(_) => "SqlError",
+                WriteError::RowNotFound { .. } => "RowNotFound",
+                WriteError::RevisionConflict { .. } => "RevisionConflict",
+                _ => "Unknown",
+            };
+            ApiError::new(reason, UNSAID).into()
+        }
+    }
+}
+
+/// A code as the contract writes it; none for one this release doesn't know, which can't be sent.
+fn code_text(code: &ErrorCode) -> Option<String> {
+    let said = serde_json::to_value(code).ok()?;
+    serde_json::to_string(&serde_json::from_value::<Code>(said).ok()?).ok()
+}
+
+/// An error as a command's receipt keeps it: the contract's JSON of it, its fields in the TypeScript's order.
+pub fn error_text(error: &ApiError) -> String {
+    let code = error.code.as_ref().and_then(code_text);
+    let text = |text: &str| Value::from(text).to_string();
+    let number = |number: i64| number.to_string();
+    let fields = [
+        ("_tag", Some(text("ApiError"))),
+        ("reason", Some(text(&error.reason))),
+        ("message", Some(text(&error.message))),
+        ("why", error.why.as_deref().map(text)),
+        ("detail", error.detail.as_deref().map(text)),
+        ("clientVersion", error.client_version.map(number)),
+        ("runtimeVersion", error.runtime_version.map(number)),
+        ("code", code),
+    ];
+    let said: Vec<String> = (fields.into_iter())
+        .filter_map(|(name, value)| value.map(|value| format!("\"{name}\":{value}")))
+        .collect();
+    format!("{{{}}}", said.join(","))
+}
+
+/// An error a receipt kept, without its code where a newer runtime's is one this release doesn't know (`sendable`); that
+/// it wasn't recorded, where it doesn't read.
+pub fn error_of_text(text: &str) -> Box<ApiError> {
+    let Ok(mut error) = serde_json::from_str::<Box<ApiError>>(text) else {
+        let why = CommandRefusedWhy::Unrecorded;
+        return coded_as("CommandUnavailable", &Code::CommandRefused { why });
+    };
+    error.code = (error.code.take()).filter(|code| code_text(code).is_some());
+    error
 }

@@ -615,13 +615,14 @@ impl Call {
         } else {
             None
         };
-        if let Some(refusal) = refused {
-            return Some(fail(&refusal.error(rules.tag)));
-        }
-        match routed {
-            Routed::Answer(answering) => Some(ended(answering.await)),
-            Routed::Stream(chunks) => self.stream(chunks, waiting?).await,
-            Routed::Refused(why) => Some(Ending::Die(json!(why))),
+        let refused = refused.map(|refusal| refusal.error(rules.tag));
+        match (routed, refused) {
+            // Kept as the command's own failure, in its receipt.
+            (Routed::Command(command), refused) => Some(ended(command(refused).await)),
+            (_, Some(refused)) => Some(fail(&refused)),
+            (Routed::Answer(answering), None) => Some(ended(answering.await)),
+            (Routed::Stream(chunks), None) => self.stream(chunks, waiting?).await,
+            (Routed::Refused(why), None) => Some(Ending::Die(json!(why))),
         }
     }
 

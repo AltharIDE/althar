@@ -1,0 +1,20 @@
+# The runtime's place layer (docs/plans/native/runtime.md, 1.2): agents, policy, connections and the workspace, one crate
+# since they import each other (packages/runtime/src/{agents,policy,connections,workspace}). So far what needs no git, no
+# process and no network: the person's settings and instructions, and a project's own facts.
+[package]
+name = "althar-rt-place"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-domain = { path = "../domain" }
+althar-kit = { path = "../kit" }
+althar-record = { path = "../record" }
+althar-rt-store = { path = "../store" }
+althar-wire = { path = "../../../../packages/contracts/rust" }

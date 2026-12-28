@@ -37,6 +37,7 @@ on:
       - 'apps/desktop/src/runtime/parent/**'
       - 'apps/desktop/src/runtime/testing/**'
       - 'apps/native/crates/contract/**'
+      - 'apps/native/crates/words/**'
       - '.github/workflows/runtime.yml'
       - '.bun-version'
       - '.node-version'
@@ -88,7 +89,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
-      CRATES: -p althar-domain -p althar-kit -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-rt-store -p althar-rt-read -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-rt-store -p althar-rt-place -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:
         shell: bash

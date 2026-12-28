@@ -56,10 +56,16 @@ pub type Answering = Pin<Box<dyn Future<Output = Answered<Value>> + Send>>;
 /// A stream's chunks on their way, each as the JSON of its values: the stream ends with the first failure.
 pub type Streaming = Pin<Box<dyn Stream<Item = Answered<Vec<Value>>> + Send>>;
 
+/// A command not yet run: given why its rules refuse it, where they do, that is what it answers, so what a workspace keeps
+/// of the command (its receipt) says so too.
+pub type Command = Box<dyn FnOnce(Option<Box<ApiError>>) -> Answering + Send>;
+
 /// A call given to its handler, its payload read and checked; nothing of the handler's has run yet.
 pub enum Routed {
     /// A call that answers once.
     Answer(Answering),
+    /// A command whose workspace keeps a receipt of it, a refusal by its rules included.
+    Command(Command),
     /// A stream.
     Stream(Streaming),
     /// A payload that didn't read or check, and why, as Effect's server says it: the call dies with it.

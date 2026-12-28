@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash } from 'node:crypto'
 
 import type { PortLike } from '@althar/contracts'
 import { type OpenedAs, SHORT_SLEEP, type TestAsk } from '@althar/contracts/testing'
@@ -55,13 +55,25 @@ export const jumpLog = (log: string) =>
     )
   })
 
+/**
+ * A key for the next client registered, by how many there are: nobody signs with it, and two runtimes keep the same one,
+ * so a harness compares what they kept (`next_key`, the Rust runtime's testing/control.rs).
+ */
+const nextKey = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const [clients] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM client_devices`
+  return createHash('sha256')
+    .update(`client ${clients?.count ?? 0}`)
+    .digest('base64url')
+})
+
 /** A client's port served as another of the person's devices, or as another person's window, until the port closes. */
 export const serveAs = (port: PortLike, as: OpenedAs) =>
   Effect.gen(function* () {
     const role = as === 'actor' ? 'socket' : 'paired_device'
     const { deviceId } = yield* (yield* ClientIdentities).register({
       name: as === 'actor' ? 'Another person’s window' : 'Phone',
-      publicKey: generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }).x ?? '',
+      publicKey: yield* nextKey,
       role,
     })
     if (as === 'device') return yield* Layer.launch(connection(port, { kind: 'paired_device', deviceId }))

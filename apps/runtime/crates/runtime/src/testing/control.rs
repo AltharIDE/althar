@@ -13,8 +13,7 @@ use althar_record::{Change, WriteError, Writing, set, sql};
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::rand::SystemRandom;
-use ring::signature::{Ed25519KeyPair, KeyPair};
+use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -205,13 +204,19 @@ fn jump(writing: &Writing<'_>, project: &str, log: &str) -> Result<(), WriteErro
     Ok(())
 }
 
+/// A key for the next client registered, by how many there are: nobody signs with it, and two runtimes keep the same one,
+/// so a harness compares what they kept (`nextKey`, packages/runtime/src/api/testing/control.ts).
+fn next_key(writing: &Writing<'_>) -> Result<String, WriteError> {
+    let clients: i64 = writing.read::<_, WriteError>(|connection| {
+        Ok(connection.query_row("SELECT count(*) FROM client_devices", [], |row| row.get(0))?)
+    })?;
+    let key = digest(&SHA256, format!("client {clients}").as_bytes());
+    Ok(URL_SAFE_NO_PAD.encode(key.as_ref()))
+}
+
 /// Who a connection opened as someone else is: another of the person's devices, or another person's window, each with a
 /// key of its own registered now (`serveAs`).
 pub async fn identity(runtime: &Runtime, opened: OpenedAs) -> Result<ClientIdentity, Failed> {
-    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
-        .map_err(|_| "No key could be made.")?;
-    let key = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|_| "No key could be made.")?;
-    let public = URL_SAFE_NO_PAD.encode(key.public_key());
     let (name, role) = match opened {
         OpenedAs::Device => ("Phone", ClientRole::PairedDevice),
         OpenedAs::Actor => ("Another person’s window", ClientRole::Socket),
@@ -230,7 +235,7 @@ pub async fn identity(runtime: &Runtime, opened: OpenedAs) -> Result<ClientIdent
             writing.insert(&set!("client_devices";
                 "device_id" => device.clone(),
                 "actor_id" => person.clone(),
-                "public_key" => public,
+                "public_key" => next_key(writing)?,
                 "role" => if opened == OpenedAs::Actor { "socket" } else { "paired_device" }.to_owned(),
                 "revision" => 1,
                 "created_at" => at,

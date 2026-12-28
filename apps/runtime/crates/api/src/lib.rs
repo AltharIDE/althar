@@ -2,11 +2,16 @@
 //! serves, by area, each reading through the layers below ([`Services`]); the one place a failure becomes the contract's
 //! error ([`errors`]); and the router ([`router`]), which gives a call to its handler, or refuses one not served yet.
 
+mod commanded;
+pub mod commands;
 mod devices;
 pub mod errors;
 mod home;
+mod marks;
 mod projects;
+mod receipts;
 pub mod router;
+mod settings;
 mod threads;
 mod workspace;
 
@@ -14,11 +19,13 @@ use std::sync::Arc;
 
 use althar_kit::background::AfterOpen;
 use althar_protocol::Caller;
+use althar_record::Ledger;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_store::{Lane, ReadError};
 use althar_wire::server::Answered;
 use tokio::sync::watch;
 
+pub use commands::ApiCommands;
 pub use router::Api;
 
 /// What the handlers answer from. One a runtime, behind an `Arc`.
@@ -26,8 +33,11 @@ pub struct Services {
     pub queries: Queries,
     /// The window's first screen shown: what a call may wait for before it does work nobody sees yet.
     pub after_open: AfterOpen,
-    /// Moved each time the feed grows by what this runtime writes, so a watch reads it at once. Nothing writes yet, so
-    /// its sender is the composition's to hold: a watch falls back to reading the feed once a second.
+    /// What every command writes through.
+    pub ledger: Ledger,
+    /// Each command's receipt, and those under way.
+    pub commands: Arc<ApiCommands>,
+    /// Moved each time the feed grows by what this runtime writes, so a watch reads it at once.
     pub grown: watch::Receiver<u64>,
 }
 
