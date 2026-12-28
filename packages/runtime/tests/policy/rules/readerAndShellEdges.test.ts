@@ -1,10 +1,10 @@
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 
-import { decideReader } from '../../../src/policy/rules/readerRules'
 import {
   commandsIn,
   copied,
+  decideReader,
   onlyRedirects,
   parseCommandLine,
   programOf,
@@ -17,7 +17,7 @@ import {
   withoutQuotedHeredocs,
   writes,
   xargsRuns,
-} from '../../../src/policy/rules/shellCommands'
+} from '../../support/heldRules'
 
 /*
  * What a reader may run and how a command line is read, on the rarer shapes: flags that take a value, a count handed to

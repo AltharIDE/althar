@@ -1,6 +1,7 @@
 import { type AccessList, indexList, isPermission } from '@althar/access'
 import { Api } from '@althar/contracts'
 import { Database } from '@althar/persistence-sqlite'
+import { vectors } from '@althar/testing/vectors'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Option } from 'effect'
 
@@ -68,6 +69,87 @@ describe('what every call needs from a member', () => {
       assert.deepStrictEqual(yield* projectOf('task', { taskId: 7 }), Option.none())
       assert.deepStrictEqual(yield* projectOf('terminal', { id: 'term_abcdef' }), Option.none())
       assert.deepStrictEqual(yield* projectOf('thread', null), Option.none())
+    }).pipe(Effect.provide(Database.layer({ filename: ':memory:' }))),
+  )
+})
+
+/** What every call decides for each of a home's people, kept for the Rust to decide the same (apps/runtime/crates/rules/tests/call_access.rs). */
+describe('every call, kept for the Rust to decide the same', () => {
+  it.effect('for each kind of actor, on its project, on none, and once the list has expired', () =>
+    Effect.gen(function* () {
+      const kept = vectors(new URL('../../../../../apps/runtime/crates/rules/tests/vectors/callAccess.json', import.meta.url))
+      const [guest, bot, hidden] = [`act_${hex(3)}`, `svc_${hex(1)}`, `proj_${hex(2)}`]
+      const [one, two] = [`repo_${hex(1)}`, `repo_${hex(2)}`]
+      const grant = { readsOthers: true, expiresAt: null }
+      const wider: AccessList = {
+        ...list,
+        people: [
+          ...list.people,
+          { id: guest, name: 'Gus', role: null, teams: [], functions: [], projectFunctions: [], passkeys: [] },
+          { id: `act_${hex(4)}`, name: 'Ada', role: 'admin', teams: [], functions: [], projectFunctions: [], passkeys: [] },
+        ],
+        serviceAccounts: [{ id: bot, name: 'Bot' }],
+        projects: [...list.projects, { id: hidden, team: null, private: true }],
+        grants: [
+          {
+            ...grant,
+            id: `grant_${hex(1)}`,
+            principal: { kind: 'service_account', id: bot },
+            project: storefront,
+            access: 'contribute',
+            writes: [one],
+          },
+          { ...grant, id: `grant_${hex(2)}`, principal: { kind: 'person', id: ana }, project: hidden, access: 'maintain', writes: null },
+          {
+            ...grant,
+            id: `grant_${hex(3)}`,
+            principal: { kind: 'person', id: guest },
+            project: storefront,
+            access: 'contribute',
+            writes: [one],
+          },
+        ],
+      }
+      const index = indexList(wider)
+      const actors = [
+        ...wider.people.map(({ id }) => person(id)),
+        person(`act_${hex(9)}`),
+        { kind: 'service_account' as const, id: bot },
+        { kind: 'service_account' as const, id: `svc_${hex(9)}` },
+      ]
+      // What the call acts on: a project, nothing the store has, a project its caller says more of.
+      const asks = [
+        { payload: { projectId: storefront }, now },
+        { payload: { projectId: storefront }, now, context: { taskOwner: ana, repositories: [one] } },
+        { payload: { projectId: hidden }, now, context: { taskOwner: owner, repositories: [one, two] } },
+        { payload: { projectId: 7, taskId: `task_${hex(9)}` }, now },
+        { payload: null, now: Date.parse(list.expiresAt) },
+      ]
+      kept.vector('asked', { list: wider, actors, asks }, null)
+      // Many calls decide the same, so each way is written once, at the end, and a call names its own by its place there.
+      const ways: Array<string> = []
+      for (const [tag] of requests) {
+        const access = callAccess[tag as ApiTag]
+        const decided = yield* Effect.forEach(actors, (actor) =>
+          Effect.forEach(asks, ({ payload, now, context }) =>
+            Effect.map(decideCall(index, actor, tag as ApiTag, payload, now, context), (decision) => {
+              if (!decision.allowed) return decision.reason
+              return 'only' in decision ? [...decision.only] : 'allowed'
+            }),
+          ),
+        )
+        const way = JSON.stringify(decided)
+        if (!ways.includes(way)) ways.push(way)
+        kept.vector(tag, access, ways.indexOf(way))
+      }
+      for (const [locator, field] of Object.entries(locatorField))
+        kept.vector(`locator ${locator}`, null, { field, table: (locatorTable as Readonly<Record<string, string>>)[locator] ?? null })
+      kept.vector(
+        'ways',
+        null,
+        ways.map((way) => JSON.parse(way) as unknown),
+      )
+      kept.kept()
     }).pipe(Effect.provide(Database.layer({ filename: ':memory:' }))),
   )
 })

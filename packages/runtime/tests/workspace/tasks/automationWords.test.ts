@@ -7,8 +7,8 @@ import { definitionOf, partsOf, runRules } from '../../../src/workspace/tasks/au
 import { briefOf, titleOf, widens } from '../../../src/workflow/tasks/automations'
 import { orderIn } from '../../../src/workflow/busy/busy'
 import { bodyOf, nameInLine, signed } from '../../../src/connections/codeHosts/pullRequestWords'
-import { MVP_RULES, type ProjectRuleSet } from '../../../src/policy/rules/ruleContext'
-import { decide } from '../../../src/policy/rules/rules'
+import type { ProjectRuleSet } from '../../../src/policy/rules/ruleContext'
+import { decide, MVP_RULES } from '../../support/heldRules'
 
 /*
  * What an automation's run is told and how it is signed, the rules it runs

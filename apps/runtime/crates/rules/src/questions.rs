@@ -6,8 +6,7 @@ use std::sync::LazyLock;
 use althar_kit::js;
 use regex::Regex;
 
-/// JavaScript's white space, within a set.
-const SPACE: &str = r"\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}";
+use crate::js::pattern::SPACES;
 
 /// Markdown's marks, each with what stands in its place.
 static MARKS: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
@@ -22,7 +21,7 @@ static MARKS: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
 /// What a line starts with that is a mark: a heading's, a list's, a quote's.
 static STARTS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(&format!(
-        r"^[{SPACE}]{{0,3}}(?:#{{1,6}}[{SPACE}]+|[-*+][{SPACE}]+|[0-9]+[.)][{SPACE}]+|>[{SPACE}]?)"
+        r"^[{SPACES}]{{0,3}}(?:#{{1,6}}[{SPACES}]+|[-*+][{SPACES}]+|[0-9]+[.)][{SPACES}]+|>[{SPACES}]?)"
     ))
 });
 

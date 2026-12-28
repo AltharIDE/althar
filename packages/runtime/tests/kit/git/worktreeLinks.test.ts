@@ -128,6 +128,18 @@ describe('worktreeAt', () => {
     assert.isNull(worktreeAt(join(root, 'plain'), join(root, 'repo')))
     assert.isNull(worktreeAt('/', '/'))
   })
+
+  it('finds none outside where it looks, a folder whose name only starts the same too', () => {
+    const root = place()
+    mkdirSync(join(root, 'trees-old', 'a'), { recursive: true })
+    write(join(root, 'trees-old', '.git'), 'gitdir: x\n')
+    write(join(root, '.git'), 'gitdir: x\n')
+    assert.isNull(worktreeAt(join(root, 'trees-old', 'a'), join(root, 'trees')))
+    assert.isNull(worktreeAt(join(root, 'trees-old'), join(root, 'trees')))
+    // A folder whose own name starts with two dots is in it.
+    write(join(root, 'trees', '..task', '.git'), 'gitdir: x\n')
+    assert.strictEqual(worktreeAt(join(root, 'trees', '..task'), join(root, 'trees')), join(root, 'trees', '..task'))
+  })
 })
 
 describe('linkBroke', () => {

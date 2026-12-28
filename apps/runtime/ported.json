@@ -2,115 +2,245 @@
   "about": "Each TypeScript test file of the runtime's side and where the Rust holds it (docs/plans/native/runtime.md, 4c): its Rust tests, the vectors it keeps, or what is still owed and to which wave. The files not held may only fall.",
   "files": {
     "packages/domain/tests/states/lifecycles.test.ts": {
-      "rust": [
-        "apps/runtime/crates/domain/tests/lifecycles.rs",
-        "apps/runtime/crates/domain/tests/moves.rs"
-      ],
-      "vectors": [
-        "apps/runtime/crates/domain/tests/vectors/lifecycles.json"
-      ]
+      "rust": ["apps/runtime/crates/domain/tests/lifecycles.rs", "apps/runtime/crates/domain/tests/moves.rs"],
+      "vectors": ["apps/runtime/crates/domain/tests/vectors/lifecycles.json"]
     },
     "packages/domain/tests/states/vocabulary.test.ts": {
-      "rust": [
-        "apps/runtime/crates/domain/tests/vocabulary.rs"
-      ]
+      "rust": ["apps/runtime/crates/domain/tests/vocabulary.rs"]
     },
     "packages/domain/tests/values/ids.test.ts": {
-      "rust": [
-        "apps/runtime/crates/domain/tests/ids.rs"
-      ],
-      "vectors": [
-        "apps/runtime/crates/domain/tests/vectors/ids.json"
-      ]
+      "rust": ["apps/runtime/crates/domain/tests/ids.rs"],
+      "vectors": ["apps/runtime/crates/domain/tests/vectors/ids.json"]
     },
     "packages/domain/tests/values/time.test.ts": {
-      "rust": [
-        "apps/runtime/crates/domain/tests/time.rs"
-      ],
-      "vectors": [
-        "apps/runtime/crates/domain/tests/vectors/time.json"
-      ]
+      "rust": ["apps/runtime/crates/domain/tests/time.rs"],
+      "vectors": ["apps/runtime/crates/domain/tests/vectors/time.json"]
     },
     "packages/runtime/tests/kit/background/background.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/background.rs"
-      ]
+      "rust": ["apps/runtime/crates/kit/tests/background.rs"]
     },
     "packages/runtime/tests/kit/background/keyedLock.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/keyed_lock.rs"
-      ]
+      "rust": ["apps/runtime/crates/kit/tests/keyed_lock.rs"]
     },
     "packages/runtime/tests/kit/background/lag.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/lag.rs"
-      ]
+      "rust": ["apps/runtime/crates/kit/tests/lag.rs"]
     },
     "packages/runtime/tests/kit/background/listeners.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/listeners.rs"
-      ]
+      "rust": ["apps/runtime/crates/kit/tests/listeners.rs"]
     },
     "packages/runtime/tests/kit/background/startup.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/startup.rs"
-      ],
-      "owed": "Its first two cases build the whole runtime on a store and run git fetches behind the first screen: they are held once the composition root (R1) and althar-git (R2) are."
+      "rust": ["apps/runtime/crates/kit/tests/startup.rs", "apps/runtime/crates/git/tests/git/repositories.rs"],
+      "owed": "Its first case builds the whole runtime on a store: it is held once the composition root (R1) is."
     },
     "packages/runtime/tests/kit/errors/errorCodes.test.ts": {
       "owed": "Its cases are codeOf and saidOf, which need the runtime's error types and @althar/words' words: they come with the protocol's ApiError (R1). The codes themselves are held already: the contract's ErrorCode read and written byte for byte (apps/runtime/crates/kit/tests/errors.rs, vectors/codes.json from tests/kit/errors/codeVectors.test.ts)."
     },
     "packages/runtime/tests/kit/time/slots.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/src/time/slots.rs"
-      ],
-      "vectors": [
-        "apps/runtime/crates/kit/tests/vectors/slots.json"
-      ]
+      "rust": ["apps/runtime/crates/kit/src/time/slots.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/slots.json"]
     },
     "packages/runtime/tests/kit/time/localTime.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/src/time/local_time.rs"
-      ],
+      "rust": ["apps/runtime/crates/kit/src/time/local_time.rs"],
       "owed": "Its cases of sessions and the coordinator telling the time come with sessions (R3)."
     },
     "packages/runtime/tests/kit/machine/stopping.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/machine/stopping.rs"
-      ]
+      "rust": ["apps/runtime/crates/kit/tests/machine/stopping.rs"]
     },
     "packages/runtime/tests/kit/machine/spawner.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/machine/spawner.rs",
-        "apps/runtime/crates/kit/src/machine/spawner/mod.rs"
-      ]
+      "rust": ["apps/runtime/crates/kit/tests/machine/spawner.rs", "apps/runtime/crates/kit/src/machine/spawner/mod.rs"]
     },
     "packages/runtime/tests/kit/machine/spawnerPipes.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/machine/spawner.rs"
-      ]
+      "rust": ["apps/runtime/crates/kit/tests/machine/spawner.rs"]
     },
     "packages/runtime/tests/kit/machine/spawnerExit.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/machine/spawner.rs"
-      ],
+      "rust": ["apps/runtime/crates/kit/tests/machine/spawner.rs"],
       "owed": "Its cases are of Node's exit and close events on the runner thread; what they hold, the root's own exit code kept while a descendant keeps the pipes, is held by the spawner's pipe case."
     },
     "packages/runtime/tests/kit/machine/spawnerFallback.test.ts": {
       "none": "It tests the Node worker thread the TypeScript's runner is, and starting on the runtime's own thread where one can't be made; the Rust starts every command on threads of its own, and has no fallback to hold."
     },
     "packages/runtime/tests/kit/machine/processReader.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/machine/reader.rs"
-      ],
+      "rust": ["apps/runtime/crates/kit/tests/machine/reader.rs"],
       "none": "Building the C reader with Xcode's compiler at first use is gone: the Rust reads libproc itself."
     },
     "packages/provider-adapters/tests/processes/processTrees.test.ts": {
-      "rust": [
-        "apps/runtime/crates/kit/tests/machine/groups.rs",
-        "apps/runtime/crates/kit/src/machine/groups/mod.rs"
-      ],
+      "rust": ["apps/runtime/crates/kit/tests/machine/groups.rs", "apps/runtime/crates/kit/src/machine/groups/mod.rs"],
       "owed": "The keeper's cases (built at first use, Node's quoting) are gone with the keeper: Job Objects come from windows-sys. Linux CPU groups (resourceGroups.ts) come with agents' processes (R3)."
+    },
+    "packages/runtime/tests/kit/git/commitIdentity.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/identity.rs"],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/commands.json",
+        "apps/runtime/crates/git/tests/vectors/answers.json",
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ]
+    },
+    "packages/runtime/tests/kit/git/forks.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/forks.rs"],
+      "vectors": ["apps/runtime/crates/git/tests/vectors/parsers.json"]
+    },
+    "packages/runtime/tests/kit/git/git.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/repositories.rs",
+        "apps/runtime/crates/git/tests/git/records.rs",
+        "apps/runtime/crates/git/tests/git/trust.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/commands.json",
+        "apps/runtime/crates/git/tests/vectors/answers.json",
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ],
+      "owed": "What a window says of a computer with no git, or of a folder that is gone (errorWords), comes with the runtime's words of errors (R1). The failure and its code are held."
+    },
+    "packages/runtime/tests/kit/git/gitByIds.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/by_ids.rs"]
+    },
+    "packages/runtime/tests/kit/git/gitDeadline.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/deadline.rs"]
+    },
+    "packages/runtime/tests/kit/git/gitPrompts.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/prompts.rs"],
+      "vectors": ["apps/runtime/crates/git/tests/vectors/commands.json", "apps/runtime/crates/git/tests/vectors/parsers.json"],
+      "owed": "Its case of the coordinator's copy made from the last fetch where the remote doesn't answer in time is freshCopy's, which comes with worktrees (R2)."
+    },
+    "packages/runtime/tests/kit/git/gitRecords.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/records.rs", "apps/runtime/crates/git/tests/git/repositories.rs"],
+      "vectors": ["apps/runtime/crates/git/tests/vectors/commands.json", "apps/runtime/crates/git/tests/vectors/answers.json"]
+    },
+    "packages/runtime/tests/kit/git/gitSaid.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/said.rs"],
+      "vectors": ["apps/runtime/crates/git/tests/vectors/answers.json", "apps/runtime/crates/git/tests/vectors/parsers.json"],
+      "owed": "What a cause comes to on a card (summarize) and in the window's words (errorWords) come with the runtime's words of errors (R1). The line of git's they are made of is held."
+    },
+    "packages/runtime/tests/kit/git/refStamps.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/refs.rs"]
+    },
+    "packages/runtime/tests/kit/git/sameContent.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/same_content.rs"],
+      "vectors": ["apps/runtime/crates/git/tests/vectors/commands.json", "apps/runtime/crates/git/tests/vectors/answers.json"]
+    },
+    "packages/runtime/tests/kit/git/sshHosts.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/ssh_hosts.rs"],
+      "vectors": ["apps/runtime/crates/git/tests/vectors/parsers.json"]
+    },
+    "packages/runtime/tests/kit/git/standsOn.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/stands_on.rs"]
+    },
+    "packages/runtime/tests/kit/git/worktreeLinks.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/links.rs"],
+      "vectors": ["apps/runtime/crates/git/tests/vectors/parsers.json"]
+    },
+    "packages/runtime/tests/policy/rules/pushGuard.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/push_guard.rs",
+        "apps/runtime/crates/rules/tests/kept.rs",
+        "apps/runtime/crates/rules/tests/push_guard.rs",
+        "apps/runtime/crates/rules/tests/reach.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/parsers.json",
+        "apps/runtime/crates/rules/tests/vectors/pushGuard.json",
+        "apps/runtime/crates/rules/tests/vectors/reach.json"
+      ],
+      "owed": "The kind a stop is counted as (guardStopIn) comes with the store's tool calls (R3); the line it reads is held."
+    },
+    "packages/runtime/tests/policy/rules/artifactChatFolder.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/artifactChatFolder.json"]
+    },
+    "packages/runtime/tests/policy/rules/commandRules.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/commandRules.json"]
+    },
+    "packages/runtime/tests/policy/rules/readerAndShellEdges.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/readerAndShellEdges.json"]
+    },
+    "packages/runtime/tests/policy/rules/readerEdges.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/readerEdges.json"]
+    },
+    "packages/runtime/tests/policy/rules/readsWeb.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/readsWeb.json"]
+    },
+    "packages/runtime/tests/policy/rules/rulesReadings.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/rulesReadings.json"]
+    },
+    "packages/runtime/tests/policy/rules/shellParsingEdges.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/shellParsingEdges.json"]
+    },
+    "packages/runtime/tests/policy/rules/trustedReader.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/trustedReader.json"]
+    },
+    "packages/runtime/tests/policy/rules/rules.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/rules.json"],
+      "owed": "Its cases of what a call's record keeps (essentials) come with the store's tool calls (R3)."
+    },
+    "packages/runtime/tests/policy/rules/sandboxBoundary.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/sandboxBoundary.json"],
+      "owed": "Its cases of sessions and their sandbox come with sessions (R3)."
+    },
+    "packages/runtime/tests/policy/rules/sandboxReach.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs", "apps/runtime/crates/rules/tests/reach.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/sandboxReach.json", "apps/runtime/crates/rules/tests/vectors/reach.json"],
+      "owed": "Its cases of a lead's session, and of a project's reach put together from the store (workedOutReach), come with sessions (R3), as does what a network request's record keeps."
+    },
+    "packages/runtime/tests/policy/rules/repositoryGuard.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/push_guard.rs"],
+      "owed": "Pushing a task's branch comes with althar-git and changes (R2, R4)."
+    },
+    "packages/runtime/tests/policy/rules/ruleVectors.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/corpus.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/corpus.json", "apps/runtime/crates/rules/tests/vectors/parsed.json"]
+    },
+    "packages/runtime/tests/policy/rules/reachVectors.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/reach.rs", "apps/runtime/crates/rules/src/places/secrets.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/reach.json"]
+    },
+    "packages/runtime/tests/policy/permissions/callAccess.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/call_access.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/callAccess.json"],
+      "owed": "Finding a call's project in the store (projectOf's reads) comes with the reads a member's connection makes."
+    },
+    "packages/runtime/tests/policy/permissions/allowAlways.test.ts": {
+      "rust": ["apps/runtime/crates/rules/src/always.rs"],
+      "owed": "All but the rule an always answer keeps comes with permissions (R3)."
+    },
+    "packages/runtime/tests/policy/permissions/allowEverything.test.ts": {
+      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+    },
+    "packages/runtime/tests/policy/permissions/judgedEdits.test.ts": {
+      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+    },
+    "packages/runtime/tests/policy/permissions/permissionEdges.test.ts": {
+      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+    },
+    "packages/runtime/tests/policy/permissions/permissionJudge.test.ts": {
+      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+    },
+    "packages/runtime/tests/policy/permissions/questions.test.ts": {
+      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+    },
+    "packages/runtime/tests/policy/permissions/questionsKept.test.ts": {
+      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+    },
+    "packages/runtime/tests/policy/policies.test.ts": {
+      "owed": "A project's rules as the store keeps them come with settings and policies (R2)."
+    },
+    "packages/runtime/tests/store/tools/mcpActs.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/mcpActs.json"]
+    },
+    "packages/runtime/tests/workspace/tasks/automationWords.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/automationWords.json"],
+      "owed": "Only what the rules decide is held: an automation's own words come with automations (R2)."
     }
   }
 }

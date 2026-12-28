@@ -48,8 +48,19 @@ export const gitIn = (cwd: string, args: ReadonlyArray<string>): { readonly args
 /** What marks a copy made to read someone else's code, in its git folder (`addReadCopy`). */
 const READ_COPY = 'althar-read-copy'
 
-/** Whether a folder is a copy Althar made to read someone else's code: its git folder says so. */
-export const isReadCopy = (cwd: string) => existsSync(join(cwd, '.git', READ_COPY))
+/**
+ * Whether a folder is a copy Althar made to read someone else's code, or in one: its git folder says so, or that of a folder
+ * above it. It is looked for all the way up, a few looks at the disk for each command, never only to the nearest `.git`: git
+ * itself goes on past one that is no repository, up to the copy's.
+ */
+export const isReadCopy = (cwd: string) => {
+  for (let at = resolve(cwd); ;) {
+    if (existsSync(join(at, '.git', READ_COPY))) return true
+    const up = dirname(at)
+    if (up === at) return false
+    at = up
+  }
+}
 
 /** Where the Flatpak keeps the bridge that runs Althar's own ssh on the device (flatpak/host-ssh.sh). */
 export const HOST_SSH = '/app/bin/althar-host-ssh'
@@ -682,8 +693,17 @@ export const remoteTip = (cwd: string, target: { readonly url: string; readonly 
 /** As remoteTip, but a remote that doesn't answer fails, rather than looking as if it hasn't the branch. */
 export const askedRemoteTip = (cwd: string, target: { readonly url: string; readonly header: string | null }, branch: string) =>
   run(60_000, cwd, ['ls-remote', '--heads', target.url, `refs/heads/${branch}`], signedIn(target)).pipe(
-    Effect.map((listed) => /^[0-9a-f]{40,64}/.exec(listed)?.[0] ?? null),
+    Effect.map((listed) => branchIn(listed, branch)),
   )
+
+/**
+ * The commit a branch is on, by what `git ls-remote --heads` listed: of that very branch, as git lists each whose name ends
+ * in the one asked for (`refs/heads/refs/heads/x` for `refs/heads/x`). Null where it isn't among them.
+ */
+const branchIn = (listed: string, branch: string) => {
+  const line = listed.split('\n').find((one) => one.endsWith(`\trefs/heads/${branch}`))
+  return line === undefined ? null : (/^[0-9a-f]{40,64}/.exec(line)?.[0] ?? null)
+}
 
 /**
  * Whether a remote, by URL, advertises any ref at all, a branch, a tag or any other: a repository just made on its host,
@@ -764,10 +784,7 @@ export const remoteHeads = (cwd: string, source: FetchSource) =>
  */
 export const branchOn = (cwd: string, source: FetchSource, branch: string) =>
   run(15_000, cwd, ['ls-remote', '--heads', source.url, `refs/heads/${branch}`], signedIn(source)).pipe(
-    Effect.map((listed): string | null | undefined => {
-      const line = listed.split('\n').find((one) => one.endsWith(`\trefs/heads/${branch}`))
-      return line === undefined ? null : (/^[0-9a-f]{40,64}/.exec(line)?.[0] ?? null)
-    }),
+    Effect.map((listed): string | null | undefined => branchIn(listed, branch)),
     Effect.orElseSucceed(() => undefined),
   )
 
@@ -964,8 +981,8 @@ const COMMON_DEFAULTS = ['main', 'master', 'trunk', 'develop']
  * open, and a project made at startup would wait for it forever.
  */
 export const defaultBranch = (cwd: string, remote = 'origin') =>
-  git(cwd, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`).pipe(
-    Effect.map((ref) => ref.slice(remote.length + 1)),
+  git(cwd, 'symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`).pipe(
+    Effect.map((ref) => ref.slice(`refs/remotes/${remote}/`.length)),
     Effect.catch(() =>
       Effect.flatMap(git(cwd, 'remote'), (remotes) =>
         remotes.split('\n').includes(remote)
@@ -1020,15 +1037,18 @@ export const fetchRemote = (cwd: string, remote: string) =>
  * A remote URL without the credentials it may carry: `https://user:token@host/…`
  * becomes `https://host/…`. The record never holds a secret (docs/architecture/07).
  */
-export const redactUrl = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1')
+export const redactUrl = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1')
 
 /** The host a remote URL names, as `gitlab.example.com`: of `https://…`, `ssh://git@…` or `git@host:path`; null where it names none (a local path). */
 export const hostNameOf = (url: string) => {
-  const found = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?(\[[^\]]+\]|[^/:]+)/i.exec(url) ?? /^(?:[^/@:\s]+@)?([^/@:\s]+):(?!\/\/)/.exec(url)
+  const found = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/]*@)?(\[[^\]]+\]|[^/:]+)/i.exec(url) ?? /^(?:[^/@:\s]+@)?([^/@:\s]+):(?!\/\/)/.exec(url)
   const name = found?.[1]?.toLowerCase()
   // A single letter is a Windows drive (`C:\\code`), not a host.
   return name === undefined || name.length < 2 ? null : name
 }
+
+/** Whether a line of `git remote -v` is a remote's URL to fetch from, or to push to. A partial clone's to fetch from ends in its filter: `(fetch) [blob:none]`. */
+const listedFor = (which: 'fetch' | 'push', line: string) => (which === 'fetch' ? /\(fetch\)(?: \[.*\])?$/ : /\(push\)$/).test(line)
 
 /** Every remote's fetch URL, without credentials. */
 export const remoteUrls = (cwd: string) =>
@@ -1036,7 +1056,7 @@ export const remoteUrls = (cwd: string) =>
     ...new Set(
       output
         .split('\n')
-        .filter((line) => line.endsWith('(fetch)'))
+        .filter((line) => listedFor('fetch', line))
         .map((line) => redactUrl(line.split(/\s+/)[1] ?? ''))
         .filter((url) => url !== ''),
     ),
@@ -1064,7 +1084,7 @@ export const namedRemotes = (cwd: string, which: 'fetch' | 'push' = 'fetch') =>
   Effect.map(git(cwd, 'remote', '-v'), (output) =>
     output
       .split('\n')
-      .filter((line) => line.endsWith(`(${which})`))
+      .filter((line) => listedFor(which, line))
       .map((line) => {
         const [name = '', url = ''] = line.split(/\s+/)
         return { name, url: redactUrl(url) }
@@ -1110,7 +1130,7 @@ export const restoreDetachedWorktree = (repository: string, path: string, commit
  * defined, so none that the code's `.gitattributes` chooses runs, as checking
  * it out, reading its status or its diff would otherwise run it, in the copy,
  * where a program it starts finds the code's own modules first. A copy git
- * couldn't finish is removed.
+ * couldn't finish, or was stopped in making, is removed.
  */
 export const addReadCopy = (repository: string, path: string, commit: string, refs: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
@@ -1130,7 +1150,7 @@ export const addReadCopy = (repository: string, path: string, commit: string, re
       yield* write(join(path, '.git', 'objects', 'info', 'alternates'), `${objects}\n`)
       for (const [ref, at] of Object.entries(refs)) yield* git(path, 'update-ref', ref, at)
       yield* git(path, 'checkout', '--quiet', '--detach', commit)
-    }).pipe(Effect.tapError(() => cleanUp(path, 'a read copy that was never finished')))
+    }).pipe(Effect.onError(() => cleanUp(path, 'a read copy that was never finished')))
   })
 
 /** Paths as git lists them with `-z`: each as it is, never quoted, whatever characters it has. */

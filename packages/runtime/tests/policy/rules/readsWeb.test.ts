@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { readsWeb } from '../../../src/policy/rules/shellCommands'
+import { readsWeb } from '../../support/heldRules'
 
 /*
  * A plain read of a web page to the terminal (policy/rules/rules.ts, readsWeb): curl or

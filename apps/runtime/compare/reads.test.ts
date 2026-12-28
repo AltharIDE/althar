@@ -227,19 +227,6 @@ const TYPED = [
   'web#1 task',
 ]
 
-/**
- * Each task found once, and what matched in one found alone put aside. Where the TypeScript finds only one task, it says it
- * again for every other that holds the words, with what matched in that other: it reads what it shows by `s.rowid IN (?)`,
- * which is `=` for one, and SQLite's full-text index leaves an `=` with a number bound as a double, as `node:sqlite` binds
- * every number, unheld. The Rust says it once, with its own.
- */
-const once = (answer: unknown) => {
-  const { answered } = answer as { answered?: { tasks: ReadonlyArray<{ taskId: string }> } }
-  if (answered === undefined) return answer
-  const tasks = [...new Map(answered.tasks.map((task) => [task.taskId, task])).values()]
-  return { answered: { ...answered, tasks: tasks.length === 1 ? tasks.map((task) => ({ ...task, matched: 'its own' })) : tasks } }
-}
-
 /** What each project's own screens ask, of these projects, and one that isn't there. */
 const settings = (runtimes: Both, projects: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -254,11 +241,11 @@ const settings = (runtimes: Both, projects: ReadonlyArray<string>) =>
       yield* same(runtimes, 'GetAutomations', (client) => client.GetAutomations({ projectId }), withoutCursor)
       yield* same(runtimes, 'ListCanvases', (client) => client.ListCanvases({ projectId }))
       yield* same(runtimes, 'ListCanvases', (client) => client.ListCanvases({ projectId, archived: true }))
-      for (const text of TYPED) yield* same(runtimes, 'SearchTasks', (client) => client.SearchTasks({ projectId, text }), once)
+      for (const text of TYPED) yield* same(runtimes, 'SearchTasks', (client) => client.SearchTasks({ projectId, text }))
     }
     for (const text of TYPED)
       for (const limit of [undefined, 3, 50])
-        yield* same(runtimes, 'SearchTasks', (client) => client.SearchTasks({ text, ...(limit === undefined ? {} : { limit }) }), once)
+        yield* same(runtimes, 'SearchTasks', (client) => client.SearchTasks({ text, ...(limit === undefined ? {} : { limit }) }))
     yield* same(runtimes, 'ListClientDevices', (client) => client.ListClientDevices({}))
   })
 

@@ -94,6 +94,7 @@ describe('the sign-in a worker borrows', () => {
   it('is asked for at a remote’s address over HTTPS', () => {
     assert.strictEqual(httpsOf('git@github.com:meridian/api.git'), 'https://github.com/meridian/api.git')
     assert.strictEqual(httpsOf('ssh://git@git.example.com:2222/team/app.git'), 'https://git.example.com/team/app.git')
+    assert.strictEqual(httpsOf('ssh://me@corp@git.example.com/team/app.git'), 'https://git.example.com/team/app.git')
     assert.strictEqual(httpsOf('https://github.com/meridian/api.git'), 'https://github.com/meridian/api.git')
     assert.isUndefined(httpsOf('/a/folder/here'))
     assert.isUndefined(httpsOf('file:///a/folder'))

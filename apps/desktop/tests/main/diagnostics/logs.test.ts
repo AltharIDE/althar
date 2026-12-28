@@ -45,6 +45,7 @@ describe('masking', () => {
       ['AKIAABCDEFGHIJKLMNOP', '[secret]'],
       ['Authorization: Bearer abc.def-ghi_jkl.mnopqrstu', 'Authorization: [secret] [secret]'],
       ['https://user:hunter22@github.com/o/r.git', 'https://[secret]@github.com/o/r.git'],
+      ['https://me@corp.test:p@ss@w0rd@github.com/o/r@v.git', 'https://[secret]@github.com/o/r@v.git'],
       ['GET /cb?code=abc123&state=x', 'GET /cb?code=[secret]&state=x'],
       ['GITHUB_TOKEN=abcdef123456 next', 'GITHUB_TOKEN=[secret] next'],
       ['{"apiKey": "abcdef123456"}', '{"apiKey": "[secret]"}'],

@@ -41,12 +41,15 @@ describe('what a failed command printed', () => {
         'API_KEY=sk-private-secret123',
         'Authorization: Bearer abcdefghij',
         'cloning https://alice:password@example.com/repo.git',
+        'cloning https://bo@corp.test:p@ss@w0rd@example.com/a@b.git',
         'token ghp_abcdefghijklmnop1234',
         '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----',
       ].join('\n'),
     })
-    for (const secret of ['sk-private', 'abcdefghij', 'alice:password', 'ghp_', 'MIIabc']) assert.notInclude(result?.text, secret)
+    for (const secret of ['sk-private', 'abcdefghij', 'alice:password', 'bo@corp', 'p@ss', 'w0rd', 'ghp_', 'MIIabc'])
+      assert.notInclude(result?.text, secret)
     assert.include(result?.text, 'expected account B, received account A')
+    assert.include(result?.text, 'https://[REDACTED]@example.com/a@b.git')
     assert.isTrue(result?.redacted)
   })
 

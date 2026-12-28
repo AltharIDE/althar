@@ -80,7 +80,7 @@ export const sshHostName = (host: string): Effect.Effect<string> => {
  * else is as written.
  */
 export const reachedRemote = (url: string, knows: (host: string) => boolean): Effect.Effect<string> => {
-  const scheme = /^(ssh|git\+ssh|ssh\+git):\/\/([^/@]*@)?([^/:[\]]+)(.*)$/i.exec(url)
+  const scheme = /^(ssh|git\+ssh|ssh\+git):\/\/([^/]*@)?([^/:[\]]+)(.*)$/i.exec(url)
   const scp = scheme === null && !url.includes('://') ? /^([^/@:\s]+@)?([^/@:\s]{2,}):(?!\/\/)(.*)$/.exec(url) : null
   const host = scheme?.[3] ?? scp?.[2]
   if (host === undefined || knows(host.toLowerCase())) return Effect.succeed(url)
