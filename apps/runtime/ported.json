@@ -152,6 +152,13 @@
       "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/commandRules.json"]
     },
+    "packages/runtime/tests/policy/rules/hostileLines.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/hostile.rs"]
+    },
+    "packages/runtime/tests/policy/rules/misreadCommands.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
+      "vectors": ["apps/runtime/crates/rules/tests/vectors/misreadCommands.json"]
+    },
     "packages/runtime/tests/policy/rules/readerAndShellEdges.test.ts": {
       "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/readerAndShellEdges.json"]

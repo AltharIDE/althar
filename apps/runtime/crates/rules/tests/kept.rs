@@ -66,6 +66,7 @@ kept! {
     automation_words: "automationWords", 5;
     command_rules: "commandRules", 10;
     mcp_acts: "mcpActs", 30;
+    misread_commands: "misreadCommands", 200;
     push_guard: "pushGuard", 5;
     reader_and_shell_edges: "readerAndShellEdges", 200;
     reader_edges: "readerEdges", 10;

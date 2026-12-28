@@ -181,6 +181,12 @@ fn hostile() -> Vec<(&'static str, String)> {
             format!("find . {}", many("-exec rm {} + ", 1_000)),
         ),
         ("globs", format!("rm -rf /{}", many("*/", 800))),
+        ("commas", format!("rm -rf /{}", many(",", 40_000))),
+        (
+            "options before a subcommand",
+            format!("kubectl {}", many("-n a ", 2_000)),
+        ),
+        ("closes", format!("rm x {}a", many(")", 30_000))),
         ("spaces", many(" ", 50_000)),
         ("one long word", many("a", 100_000)),
         ("many words", many("rm ", 3_000)),
@@ -231,9 +237,8 @@ fn hostile_lines_are_answered_soon_and_never_let_through() {
     });
 }
 
-/// What every object of JavaScript's has of its own is under its name in a table written as one: the TypeScript throws on
-/// these programs, or reads a function as an entry. Here each is a program like any other that isn't known, but where the
-/// TypeScript answers: a reader runs one it is given words alone, and none with a flag.
+/// What every object of JavaScript's has of its own is under its name in a table written as one: a program by such a name is
+/// one like any other that isn't known.
 #[test]
 fn names_every_object_has_are_programs_like_any_other() {
     let machine = Machine::local();
@@ -259,7 +264,6 @@ fn names_every_object_has_are_programs_like_any_other() {
                 assert_eq!(answer(name), answer("unheardof"), "{name}{rest}");
             }
         }
-        assert!(reads(&format!("{name} words")) && !reads(&format!("{name} -x")));
-        assert!(!reads("unheardof words"));
+        assert!(!reads(&format!("{name} words")) && !reads(&format!("{name} -x")));
     }
 }

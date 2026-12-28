@@ -1,12 +1,12 @@
-//! How much work one question may take. A line can be written so that reading it as the TypeScript does would take
-//! hours (`xargs xargs xargs …`, a hundred `cd`s to folders that aren't there) or run out of stack (`eval eval eval …`),
+//! How much work one question may take, as the TypeScript counts it too. A line can be written so that reading it would
+//! take hours (`xargs xargs xargs …`, a hundred `cd`s to folders that aren't there) or run out of stack (`eval eval eval …`),
 //! so everything that goes back over a line counts what it does here, and a question that runs out is refused by whoever
 //! asked it. A line a person or an agent writes in earnest comes nowhere near these.
 
 use std::cell::Cell;
 
 /// How much one question may take, in characters read or folders looked at.
-const MOST: u64 = 64 * 1024 * 1024;
+const MOST: u64 = 16 * 1024 * 1024;
 
 /// How deep a line may hand another to a shell, or a command another command.
 const DEEPEST: u32 = 64;

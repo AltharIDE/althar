@@ -49,7 +49,7 @@ impl Pattern {
     /// Whether a whole line is one it says, read along every way it could be at once: `a*a*a*…` takes no longer than the
     /// line's length for each of its pieces.
     fn meets(&self, line: &str, effort: &Effort) -> bool {
-        if !effort.spend((line.len() + 1).saturating_mul(self.0.len())) {
+        if !effort.spend((line.len() + 1).saturating_mul(self.0.len() + 1)) {
             return false;
         }
         // Where in the line what was read so far may end.
@@ -146,10 +146,13 @@ pub(crate) fn starts_as(pattern: &str, words: &[String], effort: &Effort) -> boo
         .any(|each| pattern.meets(&line_of(each), effort))
 }
 
-/// A rule that refuses before one that asks.
-fn firmest(met: Vec<&CommandRule>) -> Option<&CommandRule> {
-    let never = met.iter().find(|rule| rule.decision == Decision::Never);
-    never.or(met.first()).copied()
+/// Of the rules a command meets, the one that holds: a Never before an Ask me, and an Ask me before an allow rule (ADR-097).
+pub(crate) fn firmest(met: Vec<&CommandRule>) -> Option<&CommandRule> {
+    let says = |decision| met.iter().find(|rule| rule.decision == decision);
+    says(Decision::Never)
+        .or_else(|| says(Decision::Ask))
+        .or(met.first())
+        .copied()
 }
 
 /// The project's command rule a command line meets that asks or refuses, a refusal before an ask: an exact rule by the

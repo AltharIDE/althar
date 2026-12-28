@@ -1,5 +1,8 @@
 import { type System, systemOf, type RuleContext, kept } from './ruleContext'
 import { lineReadings, readings, REDIRECTS, type Parsed } from './shellCommands'
+import { spend, spendLook } from './effort'
+import { subcommandsOf } from './programTables'
+import { ANYTHING, meets, type Piece } from './wildcards'
 import { PATH_KEYS, commandIn, field } from '../../store/tools/toolCalls'
 import { SECRET_PLACES, type PermissionRequest } from '@althar/provider-adapters'
 import { realpathSync, statSync, readdirSync } from 'node:fs'
@@ -40,7 +43,8 @@ const securityLooks = (args: ReadonlyArray<string>): boolean => {
 export const credentialReason = (words: ReadonlyArray<string>): string | undefined => {
   const program = (words[0] ?? '').replace(/^.*\//s, '')
   if (program === 'security') return securityLooks(words.slice(1)) ? undefined : CREDENTIALS_REFUSED
-  if ((program === 'gh' || program === 'glab') && words[1] === 'auth' && (words[2] === 'token' || words.includes('--show-token')))
+  const shows = (action: string) => action === 'token' || words.includes('--show-token')
+  if ((program === 'gh' || program === 'glab') && subcommandsOf(words).some(([command, action]) => command === 'auth' && shows(action)))
     return CREDENTIALS_REFUSED
   if (program.startsWith('git-credential')) return CREDENTIALS_REFUSED
   if (program !== 'git') return undefined
@@ -79,6 +83,14 @@ const secretFromHome = (fromHome: string, { paths, caseless }: System): boolean 
 /** The home folder, as a command may name it at the start of a path: in a POSIX shell, PowerShell or cmd. */
 export const HOME_WORD = /^(~|\$HOME|\$\{HOME\}|\$env:(USERPROFILE|HOME)|%USERPROFILE%)(?=$|[/\\])/i
 
+/** Follows a path's symlinks, or fails where it isn't there: a look at the disk, as `effort` counts it. */
+const followed =
+  (follow: (path: string) => string) =>
+  (path: string): string => {
+    spendLook(path)
+    return follow(path)
+  }
+
 /** The real path of a place that may not exist yet: its nearest existing folder, with symlinks followed, and the rest. */
 const realFrom =
   (follow: (path: string) => string, paths: typeof posix) =>
@@ -98,10 +110,10 @@ const realFrom =
   }
 
 /** Whether a path, named from a folder, is where a secret is kept: as written, and with symlinks followed, to a file not there yet too. */
-const secretPath = (path: string, cwd: string, system: System, follow: (path: string) => string = realpathSync): boolean => {
+const secretPath = (path: string, cwd: string, system: System): boolean => {
   const { paths, home, caseless } = system
   const full = paths.resolve(cwd, path.replace(HOME_WORD, home))
-  const real = realFrom(follow, paths)
+  const real = realFrom(followed(realpathSync), paths)
   const fromHome = (from: string, to: string) =>
     caseless ? paths.relative(from.toLowerCase(), to.toLowerCase()) : paths.relative(from, to)
   return secretFromHome(fromHome(home, full), system) || secretFromHome(fromHome(real(home), real(full)), system)
@@ -135,6 +147,7 @@ const homeMentions = (text: string, { home }: System): ReadonlyArray<string> => 
  */
 export const secretCommandReason = (text: string, cwd?: string, system: System = systemOf()): string | undefined => {
   const { paths, home } = system
+  spend(text.length)
   if (homeMentions(text, system).some((fromHome) => secretFromHome(fromHome.split(/[/\\]/).join(paths.sep), system))) return SECRETS_REFUSED
   const following: Following = {
     resolve: (from, path) => {
@@ -167,6 +180,7 @@ export const secretCommandReason = (text: string, cwd?: string, system: System =
 
 /** Whether a path is a folder that's there. */
 const isFolder = (path: string) => {
+  spendLook(path)
   try {
     return statSync(path).isDirectory()
   } catch {
@@ -280,7 +294,7 @@ const canvasesIn = (canvases: string | undefined, real: (path: string) => string
 
 export const places = (context: RuleContext): Places => {
   const system = systemOf(context)
-  const follow = context.realPath ?? realpathSync
+  const follow = followed(context.realPath ?? realpathSync)
   const real = realFrom(follow, system.paths)
   const exists = (path: string) => {
     try {
@@ -398,11 +412,11 @@ const EXPANDED = /[{}()<>|^#\\]|.~|^=/
  * would only reads more as there.
  */
 const wildcardPattern = (name: string): ((each: string) => boolean) | undefined => {
-  let pattern = '^'
+  const pieces: Array<string | typeof ANYTHING> = []
   for (let at = 0; at < name.length; at++) {
     const char = name.charAt(at)
-    if (char === '*') pattern += '.*'
-    else if (char === '?') pattern += '.'
+    if (char === '*') pieces.push(ANYTHING)
+    else if (char === '?') pieces.push('.')
     else if (char === '[') {
       const negated = name.charAt(at + 1) === '!' || name.charAt(at + 1) === '^'
       const from = at + (negated ? 2 : 1)
@@ -410,14 +424,15 @@ const wildcardPattern = (name: string): ((each: string) => boolean) | undefined 
       const listed = end === -1 ? '' : name.slice(from, end)
       // `[]a]` and `[!]a]` list `]` itself, not read; with `[` or `\` in it, it is a class, an equivalence or an escape.
       if (listed === '' || /[[\\]/.test(listed)) return undefined
-      pattern += `[${negated ? '^' : ''}${listed.replace(/[\\^]/g, '\\$&')}]`
+      pieces.push(`[${negated ? '^' : ''}${listed.replace(/[\\^]/g, '\\$&')}]`)
       at = end
-    } else pattern += char.replace(/[.+^${}()|\]\\]/g, '\\$&')
+    } else pieces.push(literal(char))
   }
+  const read = (flags: string): ReadonlyArray<Piece> =>
+    pieces.map((piece) => (piece === ANYTHING ? piece : { one: new RegExp(piece, flags) }))
   try {
-    const exact = new RegExp(`${pattern}$`)
-    const caseless = new RegExp(`${pattern}$`, 'i')
-    return (each) => exact.test(each) || caseless.test(each)
+    const [exact, caseless] = [read(''), read('i')]
+    return (each) => meets(exact, each) || meets(caseless, each)
   } catch {
     // A range out of order, `[z-a]`.
     return undefined
@@ -509,6 +524,9 @@ export interface Following {
   readonly unsettled: (word: string) => boolean
 }
 
+/** What one more folder a line could be in counts for, in `effort`'s characters. */
+const FOLDER = 64
+
 const distinct = (folders: ReadonlyArray<Folder>): Array<Folder> => [
   ...new Map(folders.map((one) => [`${one.blind}\0${one.guessed === true}\0${one.at}`, one])).values(),
 ]
@@ -541,6 +559,8 @@ export const walkFolders = (
   commands.forEach((written, index) => {
     const scope = scopes[index]!
     const all = distinct([...ok, ...failed, ...called])
+    // Two `cd`s to folders that aren't there leave four it could be in, three eight.
+    spend((all.length + seen.length) * (1 + scope.opens) * FOLDER)
     for (let opened = 0; opened < scope.opens; opened += 1) started.push(all)
     const picked = distinct([...(scope.joined === '&&' ? ok : scope.joined === '||' ? failed : all), ...called])
     const folders = picked.length > 0 ? picked : all

@@ -10,21 +10,24 @@ use crate::effort::Effort;
 use crate::js;
 use crate::json::Json;
 use crate::kinds::Line;
-use crate::named::{allowed_by, command_rule, host_rule};
+use crate::named::{allowed_by, command_rule, firmest, host_rule};
 use crate::places::{credential_reason, secret_of};
 use crate::request::{PermissionRequest, ToolKind};
 use crate::shell::{commands_in, line_readings, readings, reads_web, unwrap};
 use crate::system::{Asked, Machine, System};
 
-/// The rule of the project's that names what a line runs, or a host it names.
+/// The rule of the project's a command line, or a host, meets by how a command starts or by a host it names.
 pub(crate) fn named_rule<'a>(
     text: &str,
     project: &'a ProjectRuleSet,
     system: &System,
     effort: &Effort,
 ) -> Option<&'a CommandRule> {
-    command_rule(text, &project.commands, system, effort)
-        .or_else(|| host_rule(text, &project.commands, system, effort))
+    let met = [
+        command_rule(text, &project.commands, system, effort),
+        host_rule(text, &project.commands, system, effort),
+    ];
+    firmest(met.into_iter().flatten().collect())
 }
 
 /// Why a command line reads credentials.
@@ -37,7 +40,7 @@ pub(crate) fn credentials_reason(
         .iter()
         .flat_map(|line| &line.commands)
         .flat_map(|words| readings(&unwrap(words)))
-        .find_map(|words| credential_reason(&words))
+        .find_map(|words| credential_reason(&words, effort))
 }
 
 /// Why a command line is refused, whoever asks: it reads credentials, approves the agent's own work or widens its access.
@@ -48,8 +51,11 @@ fn refused_reason(text: &str, system: &System, effort: &Effort) -> Option<&'stat
             .flat_map(|line| &line.commands)
             .find_map(|words| {
                 let runs = || commands_in(words, effort);
-                host_refused_reason(words)
-                    .or_else(|| runs().iter().find_map(|each| host_refused_reason(each)))
+                host_refused_reason(words, effort).or_else(|| {
+                    runs()
+                        .iter()
+                        .find_map(|each| host_refused_reason(each, effort))
+                })
             })
     })
 }
