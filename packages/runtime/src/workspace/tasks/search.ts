@@ -234,11 +234,13 @@ export const findTasks = Effect.fn('Search.findTasks')(function* (input: SearchI
     ${live}
     JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
     ${phase.joins}`
+  // As a list always: of one id `sql.in` is `=` to a number bound as a double, which the full-text index doesn't hold to.
+  const among = sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`
   const read =
     match === null
       ? yield* sql<Found>`
           SELECT ${standing}, NULL AS asked, NULL AS summaries, NULL AS refs, NULL AS files
-          FROM task_search_rows r ${joins} WHERE r.id IN ${sql.in(ids)}`
+          FROM task_search_rows r ${joins} WHERE r.id IN ${among}`
       : yield* sql<Found>`
           SELECT ${standing},
             snippet(task_search, 1, ${OPEN}, ${CLOSE}, ${CUT}, 12) AS asked,
@@ -246,7 +248,7 @@ export const findTasks = Effect.fn('Search.findTasks')(function* (input: SearchI
             snippet(task_search, 3, ${OPEN}, ${CLOSE}, ${CUT}, 12) AS refs,
             snippet(task_search, 4, ${OPEN}, ${CLOSE}, ${CUT}, 12) AS files
           FROM task_search s JOIN task_search_rows r ON r.id = s.rowid ${joins}
-          WHERE task_search MATCH ${match} AND s.rowid IN ${sql.in(ids)}`
+          WHERE task_search MATCH ${match} AND s.rowid IN ${among}`
   const rows = ids.flatMap((id) => read.filter((row) => row.rowId === id))
   return rows.map((row): FoundTask => ({
     taskId: row.taskId,

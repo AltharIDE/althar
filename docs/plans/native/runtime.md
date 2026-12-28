@@ -37,9 +37,6 @@ is held to the TypeScript's answers on seeded stores (`apps/runtime/compare`, ru
 Measured on a copy of the start-up profile, in medians of five, the Rust serving only these reads and the TypeScript everything, so it is this
 slice's cost and not yet the rewrite's saving: ready in 27 ms against 701 ms, and 15 MB at rest against 173 MB.
 
-Found in the TypeScript and not mended yet: `findTasks` (`packages/runtime/src/workspace/tasks/search.ts`) gives the one task it ranks once for
-each row that matched, with other tasks' words, as `rowid IN (?)` with one number isn't held to by FTS5.
-
 What the TypeScript gained since the plan, which the Rust owes:
 
 - **A phone's approval of one call** (ADR-119, `packages/runtime/src/api/clients/approvals.ts`): it lifts the refusal of a socket or of an
