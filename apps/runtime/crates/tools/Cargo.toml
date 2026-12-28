@@ -36,4 +36,5 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "rt-multi-thread", "test-util"] }

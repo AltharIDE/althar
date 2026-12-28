@@ -254,19 +254,25 @@ export const exchange = (port: number, sent: string | Uint8Array, patience = 400
     socket.on('error', reject)
   })
 
-/** A body as its head says it is written, and whether all of it is there. */
-const bodyOf = (head: ReadonlyArray<string>, from: Buffer): { readonly body: Buffer; readonly whole: boolean } => {
+/** A body as its head says it is written, whether all of it is there, and how many bytes it took. */
+export const bodyOf = (
+  head: ReadonlyArray<string>,
+  from: Buffer,
+): { readonly body: Buffer; readonly whole: boolean; readonly length: number } => {
   const said = (name: string) => head.find((line) => line.toLowerCase().startsWith(`${name}: `))?.slice(name.length + 2)
-  if (/ (?:1\d\d|204|304) /.test(`${head[0]} `)) return { body: from, whole: true }
+  if (/ (?:1\d\d|204|304) /.test(`${head[0]} `)) return { body: Buffer.alloc(0), whole: true, length: 0 }
   const length = said('content-length')
-  if (length !== undefined) return { body: from, whole: from.length >= Number(length) }
-  if (said('transfer-encoding') !== 'chunked') return { body: from, whole: false }
+  if (length !== undefined) {
+    const body = from.subarray(0, Number(length))
+    return { body, whole: from.length >= Number(length), length: body.length }
+  }
+  if (said('transfer-encoding') !== 'chunked') return { body: from, whole: false, length: from.length }
   const chunks: Array<Buffer> = []
   for (let at = 0; ;) {
     const line = from.indexOf('\r\n', at)
-    if (line < 0) return { body: Buffer.concat(chunks), whole: false }
+    if (line < 0) return { body: Buffer.concat(chunks), whole: false, length: from.length }
     const size = Number.parseInt(from.subarray(at, line).toString(), 16)
-    if (size === 0) return { body: Buffer.concat(chunks), whole: from.length >= line + 4 }
+    if (size === 0) return { body: Buffer.concat(chunks), whole: from.length >= line + 4, length: line + 4 }
     chunks.push(from.subarray(line + 2, line + 2 + size))
     at = line + 2 + size + 2
   }
