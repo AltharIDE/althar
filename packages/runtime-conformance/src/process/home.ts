@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -18,6 +18,12 @@ export interface Home {
   /** A repository of its own by this name, with one commit on `main`, the same in every run. */
   readonly repository: (name: string) => string
   readonly remove: () => void
+}
+
+/** Opens every folder in `folder` to its owner: the runtime keeps a skill's read-only, and what is in one can't be removed. */
+const writable = (folder: string) => {
+  chmodSync(folder, 0o700)
+  for (const entry of readdirSync(folder, { withFileTypes: true })) if (entry.isDirectory()) writable(join(folder, entry.name))
 }
 
 export const homeOn = async (seed: Seed, clock: string): Promise<Home> => {
@@ -61,6 +67,9 @@ export const homeOn = async (seed: Seed, clock: string): Promise<Home> => {
       git('commit', '-q', '-m', 'Start')
       return path
     },
-    remove: () => rmSync(root, { recursive: true, force: true, maxRetries: 5 }),
+    remove: () => {
+      writable(root)
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+    },
   }
 }

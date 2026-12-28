@@ -33,8 +33,8 @@ export interface Ran {
   /** What its agents were started with, offered, prompted and answered. */
   readonly agents: Received & Pick<Script, 'given' | 'answered'>
   readonly tables: Tables
-  /** Where its store stood once the last step had settled: what is past it, stopping wrote. */
-  readonly settled: Places
+  /** Where its store stood as each step had settled: what is past the last, stopping wrote. */
+  readonly settles: ReadonlyArray<Places>
 }
 
 const nameOf = (step: Step) => ('call' in step ? step.call : 'watch' in step ? 'watch' : step.do)
@@ -170,13 +170,14 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         })
 
       const steps: Array<Ran['steps'][number]> = []
+      const settles: Array<Places> = []
       for (const [index, step] of scenario.steps.entries()) {
         const given = yield* take(step, index)
         if ('keep' in step && step.keep !== undefined && 'answer' in given) kept[step.keep] = given.answer
         yield* runtime.settled
+        settles.push(placesIn(home.profile))
         steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: yield* feed.heard })
       }
-      const settled = placesIn(home.profile)
       yield* runtime.stop
       yield* Effect.sync(() => played(turns))
       return {
@@ -186,7 +187,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         steps,
         agents: { ...received, given: turns.given, answered: turns.answered },
         tables: readTables(home.profile),
-        settled,
+        settles,
       }
     }),
   )

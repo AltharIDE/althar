@@ -4,7 +4,6 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { afterEach, vi } from 'vite-plus/test'
 
-import { causesTold } from '../src/compare/normalize'
 import { compare, type Ran, reference, report, run, type Scenario, typescript, underTest } from '../src/index'
 import { idsIn, placesIn, readTables } from '../src/scenario/tables'
 
@@ -19,7 +18,7 @@ const made = (changed: Partial<Ran> = {}): Ran => ({
   steps: [],
   agents: { prompts: [], sessions: [], tools: {}, given: [], answered: [] },
   tables: {},
-  settled: { cursor: 0, sequence: 0 },
+  settles: [],
   ...changed,
 })
 
@@ -35,11 +34,15 @@ const change = (cursor: number, type: string, id: number, more: Record<string, u
   ...more,
 })
 
-/** A store's feed and record: its changes in order, the command of those that name one. */
-const feed = (changes: ReadonlyArray<ReturnType<typeof change>>, causes: Readonly<Record<number, number>> = {}, settled = 100): Ran => {
+/** A store's feed and record: its changes in order, the command of those that name one, and where each settle found it. */
+const feed = (
+  changes: ReadonlyArray<ReturnType<typeof change>>,
+  causes: Readonly<Record<number, number>> = {},
+  settles: ReadonlyArray<number> = [100],
+): Ran => {
   const table = (held: ReadonlyArray<Record<string, unknown>>) => ({ key: ['cursor'], rows: held })
   return made({
-    settled: { cursor: settled, sequence: settled },
+    settles: settles.map((at) => ({ cursor: at, sequence: at })),
     tables: {
       change_log: table(changes),
       change_log_of: table(changes.map(({ cursor }) => ({ cursor, task_id: null }))),
@@ -98,34 +101,35 @@ describe('what two runs may differ in', () => {
     assert.deepStrictEqual(differing(blob(1), blob(2)), ['database › notes › 1 › body'])
   })
 
-  it('is where cards moved among a log’s changes, not which cards nor the others’ order', () => {
+  it('is where cards moved among a log’s changes, not which cards', () => {
     const [task, item, card] = [change(1, 'task', 1), change(2, 'item', 2), change(3, 'card', 3)]
     const one = feed([task, item, card])
     assert.deepStrictEqual(differing(one, feed([task, { ...card, cursor: 2 }, { ...item, cursor: 3 }, { ...card, cursor: 4 }])), [])
     assert.deepStrictEqual(differing(one, feed([task, item])), ['database › change_log (cards) › , card#1'])
-    assert.isNotEmpty(differing(one, feed([{ ...item, cursor: 1 }, { ...task, cursor: 2 }, card])))
   })
 
-  it('is the order of what stopping wrote, past the last settle alone', () => {
-    const [here, there] = [change(1, 'session', 1, { state: 'a' }), change(2, 'session', 2, { state: 'b' })]
-    const other = [
-      { ...there, cursor: 1 },
-      { ...here, cursor: 2 },
-    ]
-    assert.deepStrictEqual(differing(feed([here, there], {}, 0), feed(other, {}, 0)), [])
-    assert.isNotEmpty(differing(feed([here, there]), feed(other)))
+  it('is which of two things wrote first between two settles, not what one of them went through, nor in which step', () => {
+    const task = (cursor: number, state: string) => change(cursor, 'task', 1, { state })
+    const item = (cursor: number) => change(cursor, 'item', 2)
+    const one = feed([task(1, 'a'), task(2, 'b'), item(3)])
+    assert.deepStrictEqual(differing(one, feed([task(1, 'a'), item(2), task(3, 'b')])), [])
+    assert.isNotEmpty(differing(one, feed([task(1, 'b'), task(2, 'a'), item(3)])))
+    assert.isNotEmpty(differing(feed([task(1, 'a'), item(2)], {}, [1, 2]), feed([item(1), task(2, 'a')], {}, [1, 2])))
+    // What stopping wrote, past the last settle, is held so too.
+    assert.deepStrictEqual(differing(feed([task(1, 'a'), item(2)], {}, [0]), feed([item(1), task(2, 'a')], {}, [0])), [])
   })
 
   it('is whether a turn’s changes name the command that started it, not whether the command’s own do', () => {
     const changes = [change(1, 'task', 1), change(2, 'turn_delivery', 2), change(3, 'item', 3)]
-    assert.deepStrictEqual(differing(feed(changes, { 1: 7, 3: 7 }), feed(changes, { 1: 7 })), [])
-    assert.deepStrictEqual(differing(feed(changes, { 1: 7 }), feed(changes)), ['database › change_log › , 1 › command_id'])
+    const steps = [1, 2, 3]
+    assert.deepStrictEqual(differing(feed(changes, { 1: 7, 2: 7 }, steps), feed(changes, { 1: 7 }, steps)), [])
+    assert.deepStrictEqual(differing(feed(changes, { 1: 7 }, steps), feed(changes, {}, steps)), [
+      'database › change_log › , 1 › command_id',
+    ])
     // One given once the turn is under way is compared.
-    assert.deepStrictEqual(differing(feed(changes, { 1: 7, 3: 8 }), feed(changes, { 1: 7 })), ['database › change_log › , 3 › command_id'])
-    const told = causesTold()
-    assert.isTrue(told('one', 'task', 'cmd'))
-    told('two', 'turn_delivery', undefined)
-    assert.isTrue(told('one', 'item', 'cmd'))
+    assert.deepStrictEqual(differing(feed(changes, { 1: 7, 3: 8 }, steps), feed(changes, { 1: 7 }, steps)), [
+      'database › change_log › , 3 › command_id',
+    ])
   })
 
   it('is shown the first of where there are many, from where a long text parts', () => {

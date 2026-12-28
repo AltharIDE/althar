@@ -25,6 +25,8 @@ const VARIES: Readonly<Record<string, RegExp>> = {
   'processes.environment_digest': DIGEST,
   // The finder's own number for a row, a new one each time what it is of is read again, however often that is.
   'finder_rows.id': /^\d+$/,
+  // Where the finder's first walk through what an older profile holds ended: before or after what the run made meanwhile.
+  'finder_progress.after_id': /^/,
   // How far the cards are worked out, in the workspace's order (normalize.ts, `isOrder`).
   'board_cards_as_of.cursor': /^\d+$/,
   // Of what a command was given, its paths, its grants and the ids made before it among it.

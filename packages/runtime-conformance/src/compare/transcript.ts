@@ -1,7 +1,7 @@
 import type { Role } from '@althar/provider-adapters/testing'
 
 import type { Ran } from '../scenario/run'
-import { alike, causesTold, isApart, type Naming } from './normalize'
+import { alike, causesTold, isApart, type Naming, objectByObject } from './normalize'
 
 /*
  * What a run said, as another run of the same scenario says it too: each step's answer or refusal, what its feed held
@@ -19,31 +19,35 @@ interface Heard {
   readonly log?: string
   readonly aggregateType?: string
   readonly aggregateId?: string
-  readonly command?: string
+  readonly command?: string | undefined
   readonly objects?: ReadonlyArray<{ readonly kind: string; readonly of?: string; readonly id: string }>
 }
 
 /**
- * What the feed held of one step: each log's changes in its order, the cards that moved apart (`isApart`), and the
- * objects they came with, each as it was last sent. How many changes a batch held, and so which of them an object came
- * with, is a matter of time.
+ * What the feed held of one step: each log's changes, object by object (`objectByObject`), the cards that moved apart
+ * (`isApart`), and the objects they came with, each as it was last sent. How many changes a batch held, and so which of
+ * them an object came with, is a matter of time.
  */
-const feedOf = (events: ReadonlyArray<unknown>, text: (text: string) => string) => {
+const feedOf = (events: ReadonlyArray<Heard>, { named, ordered }: Naming, told: ReturnType<typeof causesTold>) => {
+  const changed = ({ log, aggregateType, aggregateId, command }: Heard) => ({ log, kind: aggregateType, id: aggregateId, command })
+  const others = events.filter((event) => event.aggregateType !== 'card')
+  const compared = told(others.map(changed))
+  const alone = others.map(({ objects: _objects, ...change }) => ({
+    ...change,
+    ...(compared(changed(change)) ? {} : { command: undefined }),
+    sequence: null,
+    checkpoint: null,
+  }))
   const logs: Record<string, Array<unknown>> = {}
-  const cards = new Set<string>()
-  const objects: Record<string, unknown> = {}
-  const told = causesTold()
-  for (const event of events as ReadonlyArray<Heard>) {
-    const { objects: moved, ...change } = event
-    if (event.aggregateType === 'card') cards.add(text(event.aggregateId ?? ''))
-    else {
-      const cause = told(event.log, event.aggregateType, event.command) ? {} : { command: undefined }
-      const said = { ...change, ...cause, sequence: undefined, checkpoint: undefined }
-      ;(logs[text(event.log ?? '')] ??= []).push(alike(said, text, isApart))
-    }
-    for (const object of moved ?? []) objects[text(`${object.of ?? object.kind} ${object.id}`)] = alike(object, text, isApart)
-  }
-  return { logs, cards: [...cards].toSorted(), objects }
+  for (const change of objectByObject(alone, changed, (one) => JSON.stringify(alike(one, ordered, isApart))))
+    (logs[named(change.log ?? '')] ??= []).push(alike(change, named, isApart))
+  const cards = new Set(events.filter((event) => event.aggregateType === 'card').map((event) => named(event.aggregateId ?? '')))
+  const last = new Map(events.flatMap((event) => event.objects ?? []).map((object) => [`${object.of ?? object.kind} ${object.id}`, object]))
+  const objects = [...last]
+    .map(([key, object]) => ({ key, object, by: `${ordered(key)} ${JSON.stringify(alike(object, ordered, isApart))}` }))
+    .toSorted((a, b) => (a.by < b.by ? -1 : a.by > b.by ? 1 : 0))
+    .map(({ key, object }) => [named(key), alike(object, named, isApart)])
+  return { logs, cards: [...cards].toSorted(), objects: Object.fromEntries(objects) as Record<string, unknown> }
 }
 
 /** What came from agents started at once, any of them first, in the order of what it says. */
@@ -64,9 +68,10 @@ export const transcriptOf = (ran: Ran, names: Naming): Transcript => {
   const { named } = names
   const answers: Record<string, unknown> = {}
   const feed: Record<string, unknown> = {}
+  const told = causesTold()
   for (const { step, given, feed: heard } of ran.steps) {
     answers[step] = alike(given, named, isApart)
-    feed[step] = feedOf(heard, named)
+    feed[step] = feedOf(heard as ReadonlyArray<Heard>, names, told)
   }
   const { sessions, tools, prompts, given, answered } = ran.agents
   return {

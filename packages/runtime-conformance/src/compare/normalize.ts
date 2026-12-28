@@ -20,27 +20,56 @@ const PORT = /\b(127\.0\.0\.1|localhost):\d+/g
  * Whether a field says where something is in the workspace's order of changes: a cursor, the places its logs stand at, an
  * object's `at`. A task's card is worked out again once what moved it has gathered for a moment (the runtime's
  * cardWatcher.ts), so how many changes say `card`, and where among the others, is a matter of time, and with it every
- * place after. The changes themselves are compared in each log's order, the cards that moved apart from them.
+ * place after. The changes themselves are compared object by object (`objectByObject`), the cards that moved apart from them.
  */
 const isOrder = (field: string, value: unknown) =>
   field === 'cursor' || field === 'positions' || (field === 'at' && typeof value === 'number')
 
+/** A change as the rules here read it: its log, what it is of, and the command it names, where it names one. */
+export interface Changed {
+  readonly log: unknown
+  readonly kind: unknown
+  readonly id: unknown
+  readonly command: unknown
+}
+
 /**
- * Whether a change's cause is compared, asked of each change in a log's order. A change names the command it was made
- * under only while that is still being answered (the ledger's `ChangeCause`), so what the turn a command started writes
- * names it or not by which comes first, the write or the answer: from a turn's first change on, the commands before it
- * aren't compared. One given after it is.
+ * Whether a change's cause is compared, asked with each window's changes, those between one settle and the next, in
+ * turn. A change names the command it was made under only while that is still being answered (the ledger's
+ * `ChangeCause`), so what the turn a command started writes names it or not by which comes first, the write or the
+ * answer: from the window of a turn's first change on, the commands named in its log by then aren't compared. One given after is.
  */
 export const causesTold = () => {
   const before = new Map<unknown, Set<unknown>>()
   const raced = new Set<unknown>()
-  return (log: unknown, kind: unknown, command: unknown): boolean => {
-    const commands = before.get(log) ?? new Set()
-    before.set(log, commands)
-    if (kind === 'turn_delivery') for (const one of commands) raced.add(one)
-    if (command !== null && command !== undefined) commands.add(command)
-    return !raced.has(command)
+  return (window: ReadonlyArray<Changed>): ((change: Changed) => boolean) => {
+    for (const { log, command } of window)
+      if (command !== null && command !== undefined) before.set(log, (before.get(log) ?? new Set()).add(command))
+    for (const { log, kind } of window) if (kind === 'turn_delivery') for (const one of before.get(log) ?? []) raced.add(one)
+    return ({ command }) => !raced.has(command)
   }
+}
+
+/**
+ * A window's changes with each object's own in the order they were made, and the objects in the order of what theirs
+ * say: what is at work at once, as a step's setup and its session, writes in no order, and what one thing went through is
+ * compared all the same.
+ */
+export const objectByObject = <A>(
+  window: ReadonlyArray<A>,
+  of: (one: A) => Pick<Changed, 'kind' | 'id'>,
+  said: (one: A) => string,
+): ReadonlyArray<A> => {
+  const objects = new Map<string, Array<A>>()
+  for (const one of window) {
+    const { kind, id } = of(one)
+    const object = JSON.stringify([kind, id])
+    objects.set(object, [...(objects.get(object) ?? []), one])
+  }
+  return [...objects.values()]
+    .map((changes) => ({ changes, by: changes.map(said).join('\n') }))
+    .toSorted((a, b) => (a.by < b.by ? -1 : a.by > b.by ? 1 : 0))
+    .flatMap(({ changes }) => changes)
 }
 
 export interface Naming {
