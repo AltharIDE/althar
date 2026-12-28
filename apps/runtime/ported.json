@@ -2,46 +2,115 @@
   "about": "Each TypeScript test file of the runtime's side and where the Rust holds it (docs/plans/native/runtime.md, 4c): its Rust tests, the vectors it keeps, or what is still owed and to which wave. The files not held may only fall.",
   "files": {
     "packages/domain/tests/states/lifecycles.test.ts": {
-      "rust": ["apps/runtime/crates/domain/tests/lifecycles.rs", "apps/runtime/crates/domain/tests/moves.rs"],
-      "vectors": ["apps/runtime/crates/domain/tests/vectors/lifecycles.json"]
+      "rust": [
+        "apps/runtime/crates/domain/tests/lifecycles.rs",
+        "apps/runtime/crates/domain/tests/moves.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/domain/tests/vectors/lifecycles.json"
+      ]
     },
     "packages/domain/tests/states/vocabulary.test.ts": {
-      "rust": ["apps/runtime/crates/domain/tests/vocabulary.rs"]
+      "rust": [
+        "apps/runtime/crates/domain/tests/vocabulary.rs"
+      ]
     },
     "packages/domain/tests/values/ids.test.ts": {
-      "rust": ["apps/runtime/crates/domain/tests/ids.rs"],
-      "vectors": ["apps/runtime/crates/domain/tests/vectors/ids.json"]
+      "rust": [
+        "apps/runtime/crates/domain/tests/ids.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/domain/tests/vectors/ids.json"
+      ]
     },
     "packages/domain/tests/values/time.test.ts": {
-      "rust": ["apps/runtime/crates/domain/tests/time.rs"],
-      "vectors": ["apps/runtime/crates/domain/tests/vectors/time.json"]
+      "rust": [
+        "apps/runtime/crates/domain/tests/time.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/domain/tests/vectors/time.json"
+      ]
     },
     "packages/runtime/tests/kit/background/background.test.ts": {
-      "rust": ["apps/runtime/crates/kit/tests/background.rs"]
+      "rust": [
+        "apps/runtime/crates/kit/tests/background.rs"
+      ]
     },
     "packages/runtime/tests/kit/background/keyedLock.test.ts": {
-      "rust": ["apps/runtime/crates/kit/tests/keyed_lock.rs"]
+      "rust": [
+        "apps/runtime/crates/kit/tests/keyed_lock.rs"
+      ]
     },
     "packages/runtime/tests/kit/background/lag.test.ts": {
-      "rust": ["apps/runtime/crates/kit/tests/lag.rs"]
+      "rust": [
+        "apps/runtime/crates/kit/tests/lag.rs"
+      ]
     },
     "packages/runtime/tests/kit/background/listeners.test.ts": {
-      "rust": ["apps/runtime/crates/kit/tests/listeners.rs"]
+      "rust": [
+        "apps/runtime/crates/kit/tests/listeners.rs"
+      ]
     },
     "packages/runtime/tests/kit/background/startup.test.ts": {
-      "rust": ["apps/runtime/crates/kit/tests/startup.rs"],
+      "rust": [
+        "apps/runtime/crates/kit/tests/startup.rs"
+      ],
       "owed": "Its first two cases build the whole runtime on a store and run git fetches behind the first screen: they are held once the composition root (R1) and althar-git (R2) are."
     },
     "packages/runtime/tests/kit/errors/errorCodes.test.ts": {
       "owed": "Its cases are codeOf and saidOf, which need the runtime's error types and @althar/words' words: they come with the protocol's ApiError (R1). The codes themselves are held already: the contract's ErrorCode read and written byte for byte (apps/runtime/crates/kit/tests/errors.rs, vectors/codes.json from tests/kit/errors/codeVectors.test.ts)."
     },
     "packages/runtime/tests/kit/time/slots.test.ts": {
-      "rust": ["apps/runtime/crates/kit/src/time/slots.rs"],
-      "vectors": ["apps/runtime/crates/kit/tests/vectors/slots.json"]
+      "rust": [
+        "apps/runtime/crates/kit/src/time/slots.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/kit/tests/vectors/slots.json"
+      ]
     },
     "packages/runtime/tests/kit/time/localTime.test.ts": {
-      "rust": ["apps/runtime/crates/kit/src/time/local_time.rs"],
+      "rust": [
+        "apps/runtime/crates/kit/src/time/local_time.rs"
+      ],
       "owed": "Its cases of sessions and the coordinator telling the time come with sessions (R3)."
+    },
+    "packages/runtime/tests/kit/machine/stopping.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/tests/machine/stopping.rs"
+      ]
+    },
+    "packages/runtime/tests/kit/machine/spawner.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/tests/machine/spawner.rs",
+        "apps/runtime/crates/kit/src/machine/spawner/mod.rs"
+      ]
+    },
+    "packages/runtime/tests/kit/machine/spawnerPipes.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/tests/machine/spawner.rs"
+      ]
+    },
+    "packages/runtime/tests/kit/machine/spawnerExit.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/tests/machine/spawner.rs"
+      ],
+      "owed": "Its cases are of Node's exit and close events on the runner thread; what they hold, the root's own exit code kept while a descendant keeps the pipes, is held by the spawner's pipe case."
+    },
+    "packages/runtime/tests/kit/machine/spawnerFallback.test.ts": {
+      "none": "It tests the Node worker thread the TypeScript's runner is, and starting on the runtime's own thread where one can't be made; the Rust starts every command on threads of its own, and has no fallback to hold."
+    },
+    "packages/runtime/tests/kit/machine/processReader.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/tests/machine/reader.rs"
+      ],
+      "none": "Building the C reader with Xcode's compiler at first use is gone: the Rust reads libproc itself."
+    },
+    "packages/provider-adapters/tests/processes/processTrees.test.ts": {
+      "rust": [
+        "apps/runtime/crates/kit/tests/machine/groups.rs",
+        "apps/runtime/crates/kit/src/machine/groups/mod.rs"
+      ],
+      "owed": "The keeper's cases (built at first use, Node's quoting) are gone with the keeper: Job Objects come from windows-sys. Linux CPU groups (resourceGroups.ts) come with agents' processes (R3)."
     }
   }
 }
