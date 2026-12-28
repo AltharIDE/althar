@@ -44,6 +44,7 @@ pub fn snapshot_required(why: ErrorCodeSnapshotRequiredWhy) -> Failure {
 pub fn read_failed(tag: &'static str) -> impl Fn(ReadError) -> Failure {
     move |error| match error {
         ReadError::NotFound { kind, .. } => not_found(kind),
+        ReadError::Refused { by, words } => ApiError::new(by, &words).into(),
         ReadError::Owed(part) => {
             tracing::warn!(
                 call = tag,

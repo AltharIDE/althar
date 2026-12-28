@@ -7,24 +7,31 @@
 //! the TypeScript's own, but for its parameters; where it isn't, the module says so.
 
 pub mod attention;
-mod automations;
+pub mod automations;
 pub mod board;
 pub mod calls;
+pub mod canvases;
 pub mod cards;
 pub mod change;
 pub mod collections;
+pub mod devices;
 pub mod feed;
 pub mod home;
 pub mod items;
 mod json;
 pub mod objects;
+pub mod project;
 pub mod projects;
+pub mod search;
+pub mod tasks;
 
 use std::sync::Arc;
 
 use althar_kit::clock::SharedClock;
 use althar_rt_store::{Config, Cpu, Instance, Lane, ReadError, Reads};
-use rusqlite::Connection;
+
+/// A reader's connection, as a read is given it.
+pub use rusqlite::Connection;
 
 /// What a read reads beside the record: whose workspace it is, what the runtime was started with, and the time.
 #[derive(Clone)]

@@ -92,6 +92,8 @@ export const started = (profile: string, worktreeRoot: string, more: Readonly<Re
     env: {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
+      // The day a thing was done is the computer's own, where it is named.
+      ...(process.env.TZ === undefined ? {} : { TZ: process.env.TZ }),
       ALTHAR_PARENT: 'pipe',
       ALTHAR_PROFILE: profile,
       ALTHAR_WORKTREES: worktreeRoot,
@@ -250,7 +252,7 @@ export const same = <A, E>(
     const rs = yield* answer(ask(runtimes.rs))
     assert.deepStrictEqual(except(rs), but(except(ts), except(rs)), call)
     // Two refusals alike are said as that: a call asked wrongly is refused by both, and shows nothing of what it reads.
-    const said = 'refused' in ts ? `${call} (refused)` : call
+    const said = 'refused' in (ts as object) ? `${call} (refused)` : call
     runtimes.compared.set(said, (runtimes.compared.get(said) ?? 0) + 1)
     return ts as { readonly answered?: A; readonly refused?: { readonly message: string } }
   })

@@ -2,6 +2,7 @@
 //! (packages/runtime/src/connections/codeHosts/changeSnapshot.ts, `parse` to `number`), and a part of it as one of the
 //! contract's types.
 
+use althar_rt_store::ReadError;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -31,6 +32,14 @@ pub fn text_or_null(value: &Value, key: &str) -> Option<String> {
 /// Whether a key's value is `true` itself.
 pub fn is_true(value: &Value, key: &str) -> bool {
     value.get(key) == Some(&Value::Bool(true))
+}
+
+/// What a read made as one of the contract's types, said by `what` where the record held something else.
+pub fn made<T: DeserializeOwned>(
+    what: impl FnOnce() -> String,
+    value: Value,
+) -> Result<T, ReadError> {
+    serde_json::from_value(value).map_err(|error| ReadError::unreadable(what(), error))
 }
 
 /// A value as one of the contract's types (`Schema.decodeUnknownOption`), or none where it isn't one. What the type

@@ -5,6 +5,7 @@
 mod devices;
 pub mod errors;
 mod home;
+mod projects;
 pub mod router;
 mod threads;
 mod workspace;
@@ -13,8 +14,9 @@ use std::sync::Arc;
 
 use althar_kit::background::AfterOpen;
 use althar_protocol::Caller;
-use althar_rt_read::Queries;
-use althar_rt_store::Lane;
+use althar_rt_read::{Connection, Queries, Reading};
+use althar_rt_store::{Lane, ReadError};
+use althar_wire::server::Answered;
 use tokio::sync::watch;
 
 pub use router::Api;
@@ -40,3 +42,16 @@ pub(crate) fn lane(caller: &Caller) -> Lane {
 
 /// A handler's own hold of what it answers from and who asks.
 pub(crate) type Asked<P> = (Arc<Services>, Arc<Caller>, P);
+
+/// Answers a call from one read, given what it takes, on its caller's lane.
+pub(crate) async fn read<P: Send + 'static, T: Send + 'static>(
+    tag: &'static str,
+    (services, caller, payload): Asked<P>,
+    read: impl FnOnce(&Connection, &Reading, &P) -> Result<T, ReadError> + Send + 'static,
+) -> Answered<T> {
+    let lane = lane(&caller);
+    let read = services.queries.read(lane, move |connection, reading| {
+        read(connection, reading, &payload)
+    });
+    read.await.map_err(errors::read_failed(tag))
+}

@@ -12,6 +12,9 @@ pub enum ReadError {
     /// What it names isn't there (`NotFound`), by the runtime's kind for it.
     #[error("no {kind} {id}")]
     NotFound { kind: &'static str, id: String },
+    /// Asked for what can't be done, by the TypeScript's name for its error and the words it says of it.
+    #[error("{words}")]
+    Refused { by: &'static str, words: String },
     /// Something the record keeps isn't of the shape it is kept in.
     #[error("{what} doesn't read: {reason}")]
     Unreadable { what: String, reason: String },

@@ -6,6 +6,7 @@ import { afterAll, assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { both, type Both, early, same } from './compare'
+import { keepAll } from './kept'
 import { oddItems } from './odd'
 import { busy, quiet } from './seeds'
 
@@ -202,6 +203,64 @@ const collections = (runtimes: Both, projects: ReadonlyArray<string>) =>
     yield* ask([{ key: { of: 'items', threadId: 'thr_gone' } }])
   })
 
+/** What people type to find a task: words of its title, whatever their case and accents, a pull request, a file, and what the index has a syntax for. */
+const TYPED = [
+  '',
+  '  ',
+  '--',
+  'a',
+  'the',
+  'fix',
+  'ADD',
+  'àdd',
+  'task 1',
+  '"',
+  'a"b',
+  'NEAR(',
+  'a AND b',
+  '#1',
+  '1',
+  '.ts',
+  'zzz',
+  'Old task',
+  'web#1 task',
+]
+
+/**
+ * Each task found once, and what matched in one found alone put aside. Where the TypeScript finds only one task, it says it
+ * again for every other that holds the words, with what matched in that other: it reads what it shows by `s.rowid IN (?)`,
+ * which is `=` for one, and SQLite's full-text index leaves an `=` with a number bound as a double, as `node:sqlite` binds
+ * every number, unheld. The Rust says it once, with its own.
+ */
+const once = (answer: unknown) => {
+  const { answered } = answer as { answered?: { tasks: ReadonlyArray<{ taskId: string }> } }
+  if (answered === undefined) return answer
+  const tasks = [...new Map(answered.tasks.map((task) => [task.taskId, task])).values()]
+  return { answered: { ...answered, tasks: tasks.length === 1 ? tasks.map((task) => ({ ...task, matched: 'its own' })) : tasks } }
+}
+
+/** What each project's own screens ask, of these projects, and one that isn't there. */
+const settings = (runtimes: Both, projects: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    yield* same(runtimes, 'GetInstructions', (client) => client.GetInstructions({}))
+    for (const projectId of [...projects, 'project_gone']) {
+      yield* same(runtimes, 'ListTasks', (client) => client.ListTasks({ projectId }), withoutCursor)
+      yield* same(runtimes, 'GetPins', (client) => client.GetPins({ projectId }))
+      yield* same(runtimes, 'GetProjectPulse', (client) => client.GetProjectPulse({ projectId }))
+      yield* same(runtimes, 'GetProjectNotes', (client) => client.GetProjectNotes({ projectId }))
+      yield* same(runtimes, 'GetProjectTracker', (client) => client.GetProjectTracker({ projectId }))
+      yield* same(runtimes, 'GetInstructions', (client) => client.GetInstructions({ projectId }))
+      yield* same(runtimes, 'GetAutomations', (client) => client.GetAutomations({ projectId }), withoutCursor)
+      yield* same(runtimes, 'ListCanvases', (client) => client.ListCanvases({ projectId }))
+      yield* same(runtimes, 'ListCanvases', (client) => client.ListCanvases({ projectId, archived: true }))
+      for (const text of TYPED) yield* same(runtimes, 'SearchTasks', (client) => client.SearchTasks({ projectId, text }), once)
+    }
+    for (const text of TYPED)
+      for (const limit of [undefined, 3, 50])
+        yield* same(runtimes, 'SearchTasks', (client) => client.SearchTasks({ text, ...(limit === undefined ? {} : { limit }) }), once)
+    yield* same(runtimes, 'ListClientDevices', (client) => client.ListClientDevices({}))
+  })
+
 describe('a quiet store of many projects', () => {
   it.live('is read as the TypeScript reads it', () =>
     Effect.gen(function* () {
@@ -210,10 +269,9 @@ describe('a quiet store of many projects', () => {
       // Before the screens: the TypeScript writes down a card it worked out for one, which moves its record on.
       yield* feed(runtimes)
       yield* screens(runtimes)
-      yield* collections(
-        runtimes,
-        (yield* runtimes.ts.ListProjects()).projects.slice(0, 3).map((project) => project.id),
-      )
+      const some = (yield* runtimes.ts.ListProjects()).projects.slice(0, 3).map((project) => project.id)
+      yield* collections(runtimes, some)
+      yield* settings(runtimes, some)
       counted(runtimes)
     }).pipe(Effect.scoped),
   )
@@ -244,6 +302,33 @@ describe('a store of what every release may have kept', () => {
       const runtimes = yield* both(store)
       assert.isAbove((yield* thread(runtimes, store.coordinator)) ?? 0, added / 4)
       yield* screens(runtimes)
+      counted(runtimes)
+    }).pipe(Effect.scoped),
+  )
+})
+
+describe('a store of what each project keeps beside its tasks', () => {
+  it.live('is read as the TypeScript reads it', () =>
+    Effect.gen(function* () {
+      const store = yield* busy({ items: 0, turns: 0, old: 4 })
+      // Written behind the runtime's back, with no change said: the kept cards know nothing of it, so none is asked for here.
+      const kept = keepAll(store)
+      const runtimes = yield* both(store)
+      const [first = ''] = store.projects
+      const { days } = yield* runtimes.ts.GetProjectPulse({ projectId: first })
+      assert.strictEqual(
+        days.reduce((all, { merged }) => all + merged, 0),
+        2,
+      )
+      assert.lengthOf((yield* runtimes.ts.GetAutomations({ projectId: first })).automations, 5)
+      assert.lengthOf(yield* runtimes.ts.ListCanvases({ projectId: first }), 2)
+      yield* settings(runtimes, store.projects)
+      for (const automationId of [...kept.automations, 'auto_gone'])
+        yield* same(runtimes, 'GetAutomation', (client) => client.GetAutomation({ automationId }), withoutCursor)
+      for (const canvasId of [...kept.canvases, 'cnv_gone']) yield* same(runtimes, 'GetCanvas', (client) => client.GetCanvas({ canvasId }))
+      for (const limit of [1, 2, 5, 100]) yield* same(runtimes, 'ListClientDevices', (client) => client.ListClientDevices({ limit }))
+      for (const after of kept.devices)
+        yield* same(runtimes, 'ListClientDevices', (client) => client.ListClientDevices({ after: after as never, limit: 2 }))
       counted(runtimes)
     }).pipe(Effect.scoped),
   )
