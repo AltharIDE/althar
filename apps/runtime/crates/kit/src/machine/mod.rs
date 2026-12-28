@@ -1,1 +1,22 @@
-//! Filled in by its part of R0 task 4.
+//! The runtime's processes (packages/runtime/src/kit/machine and packages/provider-adapters/src/processes;
+//! docs/plans/native/runtime.md, 1.3 and 1.7): where its short commands start, how it reaches every process something
+//! it started started in turn, and how it reads the computer's processes.
+//!
+//! - `spawner`: commands started in lanes on threads of their own, never on a thread that answers the person, their
+//!   output whole up to a limit, the person's never waiting behind the background's.
+//! - `groups`: a tree of processes owned as one (a Unix process group, a Windows Job Object), and its staged stop.
+//! - `stopping`: processes Althar doesn't run itself, each stopped with the group it leads.
+//! - `reader`: every process with its parent, when it started, its CPU time and its memory, and the start time of one
+//!   written as the TypeScript writes it, so a process record one runtime wrote is recognised by the other.
+//! - `tree`: what is worked out from a listing: a process's descendants, their CPU time, whether a tree did work.
+//!
+//! Everything here that waits on the computer blocks the thread it runs on: a start, a read of /proc. The spawner runs
+//! its starts on threads of its own; what reads processes is called from a thread that may wait.
+
+pub mod groups;
+pub mod reader;
+pub mod spawner;
+pub mod stopping;
+pub mod tree;
+
+mod os;

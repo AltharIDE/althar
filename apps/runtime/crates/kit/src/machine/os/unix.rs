@@ -1,0 +1,302 @@
+//! Unix: a session of a process's own, its priority lowered for background work, signals sent to a process or its
+//! group, and signals and errors named as Node names them, since what a command ended with is written as the TypeScript
+//! wrote it.
+
+use std::io;
+use std::os::unix::process::CommandExt as _;
+use std::process::Command;
+
+/// How agents' work runs (`BACKGROUND` in process.ts): niceness 10, below what the person waits on, so the window and
+/// every other app answer while agents build and test. What the process starts takes it from it.
+pub(crate) const BACKGROUND_NICENESS: libc::c_int = 10;
+
+/// Starts the command in a session of its own, so it leads a process group a signal reaches as a whole, and has no
+/// terminal to ask on, as Node's `detached` does. A command given this twice leads its session all the same.
+pub(crate) fn lead_session(command: &mut Command) {
+    // SAFETY: the closure runs in the child between fork and exec; it calls only setsid, getsid and getpid, which are
+    // async-signal-safe, and allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 && libc::getsid(0) != libc::getpid() {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Lowers the command for background work before it runs, so everything it starts is lowered with it: niceness 10, and
+/// on a Mac the background policy `taskpolicy -b` sets (throttled disk and CPU while the computer is busy). Where the
+/// system won't, as a sandbox may forbid it, it runs as it would have.
+pub(crate) fn lower(command: &mut Command) {
+    // SAFETY: the closure runs in the child between fork and exec; it calls only setpriority, a system call with no
+    // locks or allocation, and ignores what it answers.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, BACKGROUND_NICENESS);
+            #[cfg(target_os = "macos")]
+            libc::setpriority(libc::PRIO_DARWIN_PROCESS, 0, libc::PRIO_DARWIN_BG);
+            Ok(())
+        });
+    }
+}
+
+/// A pid as the system takes it, for one that can be signalled: never 0 or 1, which as a group would be this process's
+/// own or every process's.
+pub(crate) fn signallable(pid: u32) -> Option<libc::pid_t> {
+    libc::pid_t::try_from(pid).ok().filter(|&pid| pid > 1)
+}
+
+/// Whether anything of the process group `pid` leads still runs: a group outlives its leader. A process that has
+/// exited but isn't reaped yet (a zombie) doesn't run, though a signal still finds it: a container's init can leave an
+/// orphan unreaped for seconds, and a leader that is Althar's own child stays one until Althar has waited for it. So
+/// where the system says, the group's members are read to tell.
+pub(crate) fn group_alive(pid: u32) -> bool {
+    let Some(group) = signallable(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 checks only that the group exists and may be signalled; nothing is sent.
+    if unsafe { libc::kill(-group, 0) } != 0 {
+        return false;
+    }
+    zombies::group_runs(pid).unwrap_or(true)
+}
+
+/// Whether the process `pid` runs: as for a group, a zombie doesn't, where the system says.
+pub(crate) fn process_alive(pid: u32) -> bool {
+    let Some(process) = signallable(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 checks only that the process exists and may be signalled; nothing is sent.
+    if unsafe { libc::kill(process, 0) } != 0 {
+        return false;
+    }
+    zombies::runs(pid).unwrap_or(true)
+}
+
+/// Zombies told from running processes, from /proc.
+#[cfg(target_os = "linux")]
+mod zombies {
+    /// Whether a process found runs; none where it can't be read.
+    pub(super) fn runs(pid: u32) -> Option<bool> {
+        stat_of(pid).map(|(state, _)| !dead(state))
+    }
+
+    /// Whether any member of a group found runs; none where /proc can't be read. Its leader running in it says so at
+    /// once; only otherwise are the others read.
+    pub(super) fn group_runs(group: u32) -> Option<bool> {
+        if stat_of(group).is_some_and(|(state, of)| of == group && !dead(state)) {
+            return Some(true);
+        }
+        let entries = std::fs::read_dir("/proc").ok()?;
+        Some(entries.flatten().any(|entry| {
+            let member = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<u32>().ok());
+            member
+                .and_then(stat_of)
+                .is_some_and(|(state, of)| of == group && !dead(state))
+        }))
+    }
+
+    /// A process's state and its group, from its /proc/<pid>/stat; none where it is gone.
+    fn stat_of(pid: u32) -> Option<(u8, u32)> {
+        state_and_group(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)
+    }
+
+    /// The state and the group in a /proc stat: the third and fifth fields, read after the name's last bracket.
+    pub(super) fn state_and_group(stat: &[u8]) -> Option<(u8, u32)> {
+        let close = stat.iter().rposition(|&byte| byte == b')')?;
+        let mut fields = stat.get(close + 2..)?.split(|&byte| byte == b' ');
+        let state = *fields.next()?.first()?;
+        let group = std::str::from_utf8(fields.nth(1)?).ok()?.parse().ok()?;
+        Some((state, group))
+    }
+
+    /// A zombie, or one being torn down: it no longer runs.
+    pub(super) fn dead(state: u8) -> bool {
+        matches!(state, b'Z' | b'X' | b'x')
+    }
+}
+
+/// Zombies told from running processes, from libproc. It reads only this user's processes, which every process
+/// Althar starts is; of another user's it says nothing.
+#[cfg(target_os = "macos")]
+mod zombies {
+    /// `SZOMB` (`<sys/proc.h>`).
+    const ZOMBIE: u32 = 5;
+
+    /// Whether a process found runs; none where it can't be read.
+    pub(super) fn runs(pid: u32) -> Option<bool> {
+        let pid = libc::pid_t::try_from(pid).ok()?;
+        let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: an all-zero proc_bsdinfo is a valid value of it, filled in below.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        // SAFETY: the buffer is one proc_bsdinfo, `size` long, and lives across the call.
+        let read = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        if read == size {
+            return Some(info.pbi_status != ZOMBIE);
+        }
+        // Not among the kernel's processes, though a signal still found it: a zombie.
+        (std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)).then_some(false)
+    }
+
+    /// Whether any member of a group found runs; none where the group can't be listed.
+    pub(super) fn group_runs(group: u32) -> Option<bool> {
+        let leader = libc::pid_t::try_from(group).ok()?;
+        // SAFETY: with no buffer, proc_listpgrppids only says how many pids there are.
+        let count = unsafe { libc::proc_listpgrppids(leader, std::ptr::null_mut(), 0) };
+        // Room for those started meanwhile.
+        let room = usize::try_from(count).ok()? + 16;
+        let mut pids: Vec<libc::pid_t> = vec![0; room];
+        let bytes = libc::c_int::try_from(room * size_of::<libc::pid_t>()).ok()?;
+        // SAFETY: the buffer holds `room` pids, `bytes` long, and lives across the call.
+        let listed = unsafe { libc::proc_listpgrppids(leader, pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(usize::try_from(listed).ok()?.min(room));
+        Some(
+            pids.into_iter()
+                .filter_map(|pid| u32::try_from(pid).ok())
+                .any(|pid| runs(pid).unwrap_or(true)),
+        )
+    }
+}
+
+/// Elsewhere every process a signal finds counts as running.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+mod zombies {
+    pub(super) fn runs(_pid: u32) -> Option<bool> {
+        None
+    }
+
+    pub(super) fn group_runs(_group: u32) -> Option<bool> {
+        None
+    }
+}
+
+/// Sends the process group `pid` leads a signal; true where it reached one. A group already gone is fine.
+pub(crate) fn signal_group(pid: u32, signal: libc::c_int) -> bool {
+    signallable(pid).is_some_and(|pid| {
+        // SAFETY: kill with a negative pid signals that process group; it touches no memory of ours.
+        unsafe { libc::kill(-pid, signal) == 0 }
+    })
+}
+
+/// Sends the process `pid` a signal; true where it reached it. One already gone is fine.
+pub(crate) fn signal_process(pid: u32, signal: libc::c_int) -> bool {
+    signallable(pid).is_some_and(|pid| {
+        // SAFETY: kill signals that one process; it touches no memory of ours.
+        unsafe { libc::kill(pid, signal) == 0 }
+    })
+}
+
+/// A signal's name as Node gives it (`SIGTERM`), or `SIG` and its number for one Node has no name for.
+pub(crate) fn signal_name(signal: libc::c_int) -> String {
+    let named = [
+        (libc::SIGHUP, "SIGHUP"),
+        (libc::SIGINT, "SIGINT"),
+        (libc::SIGQUIT, "SIGQUIT"),
+        (libc::SIGILL, "SIGILL"),
+        (libc::SIGTRAP, "SIGTRAP"),
+        (libc::SIGABRT, "SIGABRT"),
+        (libc::SIGBUS, "SIGBUS"),
+        (libc::SIGFPE, "SIGFPE"),
+        (libc::SIGKILL, "SIGKILL"),
+        (libc::SIGUSR1, "SIGUSR1"),
+        (libc::SIGSEGV, "SIGSEGV"),
+        (libc::SIGUSR2, "SIGUSR2"),
+        (libc::SIGPIPE, "SIGPIPE"),
+        (libc::SIGALRM, "SIGALRM"),
+        (libc::SIGTERM, "SIGTERM"),
+        (libc::SIGCHLD, "SIGCHLD"),
+        (libc::SIGCONT, "SIGCONT"),
+        (libc::SIGSTOP, "SIGSTOP"),
+        (libc::SIGTSTP, "SIGTSTP"),
+        (libc::SIGTTIN, "SIGTTIN"),
+        (libc::SIGTTOU, "SIGTTOU"),
+        (libc::SIGURG, "SIGURG"),
+        (libc::SIGXCPU, "SIGXCPU"),
+        (libc::SIGXFSZ, "SIGXFSZ"),
+        (libc::SIGVTALRM, "SIGVTALRM"),
+        (libc::SIGPROF, "SIGPROF"),
+        (libc::SIGWINCH, "SIGWINCH"),
+        (libc::SIGIO, "SIGIO"),
+        (libc::SIGSYS, "SIGSYS"),
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        (libc::SIGSTKFLT, "SIGSTKFLT"),
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        (libc::SIGPWR, "SIGPWR"),
+        #[cfg(target_vendor = "apple")]
+        (libc::SIGEMT, "SIGEMT"),
+        #[cfg(target_vendor = "apple")]
+        (libc::SIGINFO, "SIGINFO"),
+    ];
+    named
+        .iter()
+        .find(|(number, _)| *number == signal)
+        .map_or_else(|| format!("SIG{signal}"), |(_, name)| (*name).to_owned())
+}
+
+/// An error's name as Node gives it for a command that couldn't start (`ENOENT`); none for one it would name otherwise.
+pub(crate) fn error_name(errno: i32) -> Option<&'static str> {
+    let named = [
+        (libc::ENOENT, "ENOENT"),
+        (libc::EACCES, "EACCES"),
+        (libc::EPERM, "EPERM"),
+        (libc::ENOTDIR, "ENOTDIR"),
+        (libc::ENOEXEC, "ENOEXEC"),
+        (libc::E2BIG, "E2BIG"),
+        (libc::EAGAIN, "EAGAIN"),
+        (libc::ENOMEM, "ENOMEM"),
+        (libc::EMFILE, "EMFILE"),
+        (libc::ENFILE, "ENFILE"),
+        (libc::ELOOP, "ELOOP"),
+        (libc::ENAMETOOLONG, "ENAMETOOLONG"),
+        (libc::ETXTBSY, "ETXTBSY"),
+        (libc::EISDIR, "EISDIR"),
+        (libc::EINVAL, "EINVAL"),
+        (libc::EIO, "EIO"),
+    ];
+    named
+        .iter()
+        .find(|(number, _)| *number == errno)
+        .map(|(_, name)| *name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_signals_and_errors_as_node_does() {
+        assert_eq!(signal_name(libc::SIGTERM), "SIGTERM");
+        assert_eq!(signal_name(libc::SIGKILL), "SIGKILL");
+        assert_eq!(signal_name(200), "SIG200");
+        assert_eq!(error_name(libc::ENOENT), Some("ENOENT"));
+        assert_eq!(error_name(libc::EACCES), Some("EACCES"));
+        assert_eq!(error_name(0), None);
+    }
+
+    #[test]
+    fn never_signals_this_process_or_every_one_as_a_group() {
+        assert_eq!(signallable(0), None);
+        assert_eq!(signallable(1), None);
+        assert_eq!(signallable(u32::MAX), None);
+        assert_eq!(signallable(42), Some(42));
+        assert!(!group_alive(0));
+        assert!(!signal_group(1, 0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reads_a_processs_state_and_group_whatever_its_name_holds() {
+        let stat = b"4242 (a) b (c) Z 1 4240 4240 0 -1 4194560";
+        assert_eq!(zombies::state_and_group(stat), Some((b'Z', 4240)));
+        assert!(zombies::dead(b'Z'));
+        assert!(!zombies::dead(b'S'));
+        assert_eq!(zombies::state_and_group(b"not a stat"), None);
+        assert!(process_alive(std::process::id()));
+    }
+}
