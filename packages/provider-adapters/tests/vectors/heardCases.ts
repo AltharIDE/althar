@@ -12,7 +12,13 @@ import {
 } from '../../src/connection/agentConnection'
 import type { SessionEvent } from '../../src/connection/events'
 import { type FieldAnswer, type Question, type QuestionAnswer, questionContent } from '../../src/connection/questions'
-import { type AgentError, AgentRequestFailed } from '../../src/failures/errors'
+import {
+  type AgentExited,
+  AgentRequestFailed,
+  type AgentStartFailed,
+  type OptionUnavailable,
+  type TurnInProgress,
+} from '../../src/failures/errors'
 import type { CapturedFrame } from '../../src/processes/process'
 import type { PermissionMeanings } from '../../src/registry/registry'
 import { codexLikeMeanings, type FakeAgentOptions, SCREENSHOT_PNG, scenarios } from '../../src/testing'
@@ -40,7 +46,7 @@ export type Rude = 'rubbish' | 'endless' | 'child' | 'childAndExit'
 export interface When {
   readonly heard: 'message' | 'asked'
   readonly says?: string
-  readonly then: 'interrupt' | 'cancel' | { readonly steer: string }
+  readonly next: 'interrupt' | 'cancel' | { readonly steer: string }
 }
 
 export type Step =
@@ -151,27 +157,27 @@ export const CASES: ReadonlyArray<HeardCase> = [
   ),
   one('a silent end, refusals explained at once', scenarios.silentForever, { decide: rules }),
   one('interrupted as it speaks', scenarios.slow, {
-    steps: [prompt(scenarios.slow, { when: { heard: 'message', then: 'interrupt' } }), prompt(scenarios.hello)],
+    steps: [prompt(scenarios.slow, { when: { heard: 'message', next: 'interrupt' } }), prompt(scenarios.hello)],
   }),
   one('interrupted with no turn', scenarios.hello, { steps: [{ do: 'interrupt' }, prompt(scenarios.hello)] }),
   one('interrupted after a refusal', scenarios.deniedThenWait, {
     decide: coordinator,
     session: { ...ask, refusals: 'withNext' },
     steps: [
-      prompt(scenarios.deniedThenWait, { when: { heard: 'message', says: 'chosen=decline', then: 'interrupt' } }),
+      prompt(scenarios.deniedThenWait, { when: { heard: 'message', says: 'chosen=decline', next: 'interrupt' } }),
       prompt('what next?'),
     ],
   }),
   one('interrupted as it waits for leave', scenarios.commandChoices, {
     decide: 'never',
-    steps: [prompt(scenarios.commandChoices, { when: { heard: 'asked', then: 'interrupt' } })],
+    steps: [prompt(scenarios.commandChoices, { when: { heard: 'asked', next: 'interrupt' } })],
     // Which of the two answers first, the agent withdrawing its request or Althar dropping it, is the computer's.
     live: true,
   }),
   one('interrupted as it waits for leave it doesn’t withdraw', scenarios.commandChoices, {
     agent: { keepsRequests: true },
     decide: 'never',
-    steps: [prompt(scenarios.commandChoices, { when: { heard: 'asked', then: 'interrupt' } })],
+    steps: [prompt(scenarios.commandChoices, { when: { heard: 'asked', next: 'interrupt' } })],
   }),
   one('a plain question answered', scenarios.question, { answer: { picks: { database: { values: ['sqlite'] } } } }),
   one('a plain question declined', scenarios.question, { answer: { action: 'decline' } }),
@@ -180,7 +186,7 @@ export const CASES: ReadonlyArray<HeardCase> = [
   one('a question dropped with its turn', scenarios.question, {
     agent: { keepsRequests: true },
     answer: 'never',
-    steps: [prompt(scenarios.question, { when: { heard: 'asked', then: 'cancel' } }), prompt(scenarios.hello)],
+    steps: [prompt(scenarios.question, { when: { heard: 'asked', next: 'cancel' } }), prompt(scenarios.hello)],
   }),
   one('Claude Code’s questions', scenarios.questions, {
     answer: { picks: { question_0: { values: [], words: 'DuckDB' }, question_1: { values: ['Unit tests', 'Lint'] } } },
@@ -198,15 +204,15 @@ export const CASES: ReadonlyArray<HeardCase> = [
     agent: { steers: true },
     steps: [
       { do: 'steer', text: 'No turn runs.' },
-      prompt(scenarios.steered, { when: { heard: 'message', then: { steer: 'Say the word steered.' } } }),
+      prompt(scenarios.steered, { when: { heard: 'message', next: { steer: 'Say the word steered.' } } }),
     ],
   }),
   one('steered where its turn can’t take it', scenarios.slow, {
     agent: { steers: true },
-    steps: [prompt(scenarios.slow, { when: { heard: 'message', then: { steer: 'Also check the tests.' } } })],
+    steps: [prompt(scenarios.slow, { when: { heard: 'message', next: { steer: 'Also check the tests.' } } })],
   }),
   one('steered where the agent doesn’t', scenarios.slow, {
-    steps: [prompt(scenarios.slow, { when: { heard: 'message', then: { steer: 'Also check the tests.' } } })],
+    steps: [prompt(scenarios.slow, { when: { heard: 'message', next: { steer: 'Also check the tests.' } } })],
   }),
   one('its last words after the turn', scenarios.lastWords, { steps: [prompt(scenarios.lastWords, { between: 1 })] }),
   one('an update after the turn', scenarios.afterTurn, { steps: [prompt(scenarios.afterTurn, { between: 1 })] }),
@@ -324,6 +330,8 @@ export interface Heard {
   readonly asked: ReadonlyArray<unknown>
   readonly between: ReadonlyArray<SessionEvent>
 }
+
+type AgentError = AgentStartFailed | AgentExited | AgentRequestFailed | OptionUnavailable | TurnInProgress
 
 /** An error as the comparison has it: what a client is told, and not what the agent wrote to its stderr. */
 const saidOf = (error: AgentError) => {
@@ -470,10 +478,10 @@ export const heardOf = (one: HeardCase, capture: (frame: CapturedFrame) => void 
               let steered: boolean | undefined
               if (when !== undefined) {
                 yield* Deferred.await(seen)
-                if (when.then === 'interrupt') yield* session.interrupt
-                else if (when.then === 'cancel') yield* session.cancel
+                if (when.next === 'interrupt') yield* session.interrupt
+                else if (when.next === 'cancel') yield* session.cancel
                 else {
-                  steered = yield* session.steer(when.then.steer)
+                  steered = yield* session.steer(when.next.steer)
                   // Words it didn't take leave its turn as it was.
                   if (!steered) yield* session.interrupt
                 }

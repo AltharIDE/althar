@@ -5,21 +5,24 @@ import * as acp from '@agentclientprotocol/sdk'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
+/** Each way a peer can fail the check, by what it does wrong. */
+export const COMPATIBILITY_FAULTS = [
+  'command',
+  'reader',
+  'reader-shell',
+  'no-request',
+  'no-mcp',
+  'no-reader-mcp',
+  'no-read',
+  'no-http',
+  'no-cancel',
+  'no-version',
+] as const
+
+export type CompatibilityFault = (typeof COMPATIBILITY_FAULTS)[number]
+
 /** A protocol peer that really calls the supplied MCP server and attempts the refused writes. */
-export const compatibilityPeer = (
-  bad:
-    | 'command'
-    | 'reader'
-    | 'reader-shell'
-    | 'no-request'
-    | 'no-mcp'
-    | 'no-reader-mcp'
-    | 'no-read'
-    | 'no-http'
-    | 'no-cancel'
-    | 'no-version'
-    | null,
-) => {
+export const compatibilityPeer = (bad: CompatibilityFault | null) => {
   const sessions = new Map<string, { cwd: string; url: string; cancel: (() => void) | null; cancelled: boolean }>()
   const app = acp
     .agent({ name: 'contract-peer' })

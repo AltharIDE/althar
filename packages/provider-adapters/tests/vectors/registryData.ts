@@ -78,7 +78,7 @@ const fromHome = (path: string) => path.replaceAll(sep, '/').replace(`${HOME}/`,
 
 /**
  * What is worked out from the environment and the home folder: `else`, with no variable set; and where it reads one,
- * `variable`, `then`, with `<value>` where that is, and `empty`, whether one set to nothing counts as set.
+ * `variable`, `set`, with `<value>` where that is, and `empty`, whether one set to nothing counts as set.
  */
 export const placed = (make: (env: Readonly<Record<string, string | undefined>>, home: string) => string): unknown => {
   const read = new Set<string>()
@@ -89,7 +89,7 @@ export const placed = (make: (env: Readonly<Record<string, string | undefined>>,
   if (variable === undefined) return { else: fromHome(none) }
   return {
     variable,
-    then: fromHome(make({ [variable]: '<value>' }, HOME)),
+    set: fromHome(make({ [variable]: '<value>' }, HOME)),
     empty: make({ [variable]: '' }, HOME) !== none,
     else: fromHome(none),
   }

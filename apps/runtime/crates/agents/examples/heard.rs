@@ -1,18 +1,19 @@
 //! Plays one case of `packages/provider-adapters/tests/vectors/heardCases.ts` with this client, against the agent it
-//! names as a process, and prints what it heard: for the TypeScript to hold against what its own client hears
-//! (`heardLive.test.ts` there).
+//! names as a process, and prints what it heard; or checks the agent as one of the person's own, and prints how that
+//! went. For the TypeScript to hold against its own client (`heardLive.test.ts` there).
 
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use althar_agents::connection::{Connector, Transport};
+use althar_agents::connection::{Connector, Transport, qualify};
 use althar_agents::json::{parse, stringify};
 use althar_agents::processes::Processes;
-use althar_agents::registry::LaunchSpec;
-use althar_agents::system::Variables;
+use althar_agents::registry::{AcpConnection, Adapters, LaunchSpec, Registry};
+use althar_agents::system::{Computer, Variables};
 use althar_kit::background::Background;
 use althar_kit::clock::SystemClock;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 #[path = "../tests/agents/driven.rs"]
 mod driven;
@@ -22,29 +23,45 @@ struct Asked {
     command: String,
     args: Vec<String>,
     cwd: PathBuf,
-    case: driven::Case,
+    #[serde(default)]
+    case: Option<driven::Case>,
+    #[serde(default)]
+    check: Option<AcpConnection>,
+}
+
+async fn answered(asked: Asked, processes: &Processes) -> Value {
+    let spec = LaunchSpec::new(&asked.command, asked.args);
+    let transport = |cwd: &Path, expected_version| Transport::Process {
+        spec: Box::new(spec),
+        cwd: cwd.to_owned(),
+        expected_version,
+        capture: None,
+        stderr: None,
+    };
+    if let Some(case) = asked.case {
+        let connector = Connector::new(processes);
+        let version = case.expected_version.clone();
+        let heard = driven::heard(case, &connector, transport(&asked.cwd, version)).await;
+        connector.close().await;
+        return heard;
+    }
+    let connection = asked.check.expect("a case or a check");
+    let registry = Registry::new(Computer::here(), Adapters::new("node", &asked.cwd));
+    let agent = registry.expect("the registry").connected(&connection);
+    let transport = |cwd: &Path| transport(cwd, None);
+    let root = std::env::temp_dir();
+    match qualify(processes, &agent, transport, &root, None).await {
+        Ok(version) => json!({ "version": version }),
+        Err(refused) => json!({ "refused": refused.to_string() }),
+    }
 }
 
 #[tokio::main]
 async fn main() {
     let mut said = String::new();
     std::io::stdin().read_to_string(&mut said).expect("a case");
-    let asked = Asked::deserialize(parse(&said).expect("JSON")).expect("a case");
+    let asked = Asked::deserialize(parse(&said).expect("JSON")).expect("a case or a check");
     let background = Background::new(SystemClock::shared());
     let processes = Processes::new(&background, Variables::of_this_process());
-    let connector = Connector::new(&processes);
-    let transport = Transport::Process {
-        spec: Box::new(LaunchSpec {
-            command: asked.command,
-            args: asked.args,
-            ..LaunchSpec::default()
-        }),
-        cwd: asked.cwd,
-        expected_version: asked.case.expected_version.clone(),
-        capture: None,
-        stderr: None,
-    };
-    let heard = driven::heard(asked.case, &connector, transport).await;
-    connector.close().await;
-    println!("{}", stringify(&heard));
+    println!("{}", stringify(&answered(asked, &processes).await));
 }

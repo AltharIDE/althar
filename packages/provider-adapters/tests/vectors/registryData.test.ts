@@ -60,10 +60,9 @@ describe('the registry the Rust reads', () => {
     for (const place of PLACES) places.push({ name: place.name, ...(await registryAt(place)) })
     const [first] = places
     if (first === undefined) return assert.fail('no place')
-    const beside = ({ agents: _, name: __, ...rest }: typeof first) => JSON.stringify(rest)
+    const beside = (place: typeof first) => JSON.stringify({ ...place, agents: undefined, name: undefined })
     for (const place of places) assert.strictEqual(beside(place), beside(first), `${place.name}: what stands beside the entries is one`)
-    const { agents: _, name: __, ...rest } = first
-    const text = `${JSON.stringify({ agents: written(places), ...rest }, null, 2)}\n`
+    const text = `${JSON.stringify({ ...first, agents: written(places), name: undefined }, null, 2)}\n`
     if (process.env.ALTHAR_WRITE_VECTORS === '1') writeFileSync(FILE, text)
     assert.strictEqual(
       readFileSync(FILE, 'utf8'),

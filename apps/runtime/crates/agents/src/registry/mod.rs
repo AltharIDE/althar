@@ -195,8 +195,8 @@ fn placed(folder: &entry::Folder, computer: &Computer, env: &Variables, home: &s
     let system = computer.system;
     let set = folder.variable.as_deref().and_then(|name| env.get(name));
     let set = set.filter(|value| !value.is_empty() || folder.empty == Some(true));
-    if let (Some(value), Some(then)) = (set, &folder.then) {
-        return match then.strip_prefix("<value>/") {
+    if let (Some(value), Some(where_set)) = (set, &folder.set) {
+        return match where_set.strip_prefix("<value>/") {
             Some(under) => join(system, &[value, under]),
             None => value.to_owned(),
         };

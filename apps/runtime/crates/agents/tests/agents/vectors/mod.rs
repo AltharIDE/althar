@@ -1,6 +1,7 @@
 //! Case for case: each vector is what the TypeScript makes of an input, and what the Rust makes of the same must be the
 //! same.
 
+mod answers;
 mod events;
 mod failures;
 mod heard;

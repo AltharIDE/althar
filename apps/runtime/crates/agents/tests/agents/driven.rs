@@ -26,12 +26,12 @@ struct When {
     heard: String,
     #[serde(default)]
     says: Option<String>,
-    then: Then,
+    next: Next,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Then {
+enum Next {
     Interrupt,
     Cancel,
     Steer(String),
@@ -324,8 +324,8 @@ impl Player {
             let asks = matches!(&when, Some(when) if when.heard == "asked");
             let event = tokio::select! {
                 () = self.asked.told.notified(), if asks => {
-                    let then = when.take().expect("it waits").then;
-                    self.then(then, steered).await?;
+                    let next = when.take().expect("it waits").next;
+                    self.act(next, steered).await?;
                     continue;
                 }
                 event = turn.next() => event,
@@ -347,16 +347,16 @@ impl Player {
             if when.as_mut().filter(says).is_some()
                 && let Some(when) = when.take()
             {
-                self.then(when.then, steered).await?;
+                self.act(when.next, steered).await?;
             }
         }
     }
 
-    async fn then(&self, then: Then, steered: &mut Option<bool>) -> Result<(), AgentError> {
-        match then {
-            Then::Interrupt => self.session.interrupt().await,
-            Then::Cancel => self.session.cancel().await,
-            Then::Steer(text) => {
+    async fn act(&self, next: Next, steered: &mut Option<bool>) -> Result<(), AgentError> {
+        match next {
+            Next::Interrupt => self.session.interrupt().await,
+            Next::Cancel => self.session.cancel().await,
+            Next::Steer(text) => {
                 let took = self.session.steer(&text, &[]).await?;
                 *steered = Some(took);
                 // Words it didn't take leave its turn as it was.

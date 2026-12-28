@@ -356,7 +356,7 @@ pub(super) struct Folder {
     pub variable: Option<String>,
     /// Where the variable is set, `<value>` being what it is set to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub then: Option<String>,
+    pub set: Option<String>,
     /// Whether one set to nothing counts as set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<bool>,

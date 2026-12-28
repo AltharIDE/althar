@@ -389,7 +389,7 @@ impl Entry {
                 variable: said("ALTHAR_ACP_HOME"),
                 usual: Folder {
                     variable: None,
-                    then: None,
+                    set: None,
                     empty: None,
                     otherwise: said("~/.althar-acp"),
                 },

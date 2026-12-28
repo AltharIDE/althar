@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use url::Url;
 
+use crate::paths::normalize;
+use crate::system::System;
+
 /// An image sent in a prompt, after its text: its bytes in base64, and what they are.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,13 +69,29 @@ pub struct Takes {
 /// A folder's media type, as a link to it says.
 const FOLDER_TYPE: &str = "inode/directory";
 
-/// A path's `file://` address.
+/// What Node writes otherwise in a `file://` address than the URL standard does by itself.
+const WRITTEN: [(char, &str); 4] = [('[', "%5B"), (']', "%5D"), ('|', "%7C"), ('~', "%7E")];
+
+/// A path's `file://` address, as Node's `pathToFileURL` has it.
 fn file_url(path: &str) -> String {
-    let whole = absolute(Path::new(path)).unwrap_or_else(|_| path.into());
-    match Url::from_file_path(&whole) {
-        Ok(url) => url.into(),
-        Err(()) => format!("file://{path}"),
+    let whole = absolute(Path::new(path));
+    let whole = whole.map_or_else(
+        |_| path.to_owned(),
+        |whole| whole.to_string_lossy().into_owned(),
+    );
+    let whole = normalize(System::here(), &whole);
+    let Ok(address) = Url::from_file_path(&whole) else {
+        return format!("file://{path}");
+    };
+    let mut address = String::from(address);
+    for (from, to) in WRITTEN {
+        address = address.replace(from, to);
     }
+    // A path said as a folder's stays one.
+    if whole.ends_with(std::path::is_separator) && !address.ends_with('/') {
+        address.push('/');
+    }
+    address
 }
 
 /// A prompt's blocks: its text, then what goes with it, in order. An image goes only to an agent that takes images

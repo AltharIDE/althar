@@ -14,7 +14,11 @@ workspace = true
 agent-client-protocol-schema.workspace = true
 althar-kit = { path = "../kit" }
 futures-util.workspace = true
+getrandom.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
+rmcp = { workspace = true, features = ["server", "transport-streamable-http-server"] }
 serde = { workspace = true, features = ["derive"] }
 # An object's fields in the order they came, as JavaScript keeps them: what an agent sent is kept and sent on as it was.
 serde_json = { workspace = true, features = ["preserve_order"] }
@@ -23,7 +27,7 @@ ryu-js.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }
 toml = { workspace = true, features = ["parse", "preserve_order", "serde"] }
 tracing.workspace = true

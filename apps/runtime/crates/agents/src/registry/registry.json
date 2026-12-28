@@ -78,7 +78,7 @@
         "variable": "CLAUDE_CONFIG_DIR",
         "usual": {
           "variable": "CLAUDE_CONFIG_DIR",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.claude"
         },
@@ -333,7 +333,7 @@
         "variable": "CODEX_HOME",
         "usual": {
           "variable": "CODEX_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.codex"
         },
@@ -410,7 +410,7 @@
             "tool": "codex-account-switcher",
             "within": {
               "variable": "CODEX_ACCOUNTS_HOME",
-              "then": "<value>/accounts",
+              "set": "<value>/accounts",
               "empty": true,
               "else": "~/.local/share/codex-accounts/accounts"
             }
@@ -964,7 +964,7 @@
         "variable": "XDG_DATA_HOME",
         "usual": {
           "variable": "XDG_DATA_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.local/share"
         },
@@ -1115,7 +1115,7 @@
         "variable": "COPILOT_HOME",
         "usual": {
           "variable": "COPILOT_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.copilot"
         },
@@ -1232,7 +1232,7 @@
         "variable": "JUNIE_HOME",
         "usual": {
           "variable": "JUNIE_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.junie"
         },
@@ -1349,7 +1349,7 @@
         "variable": "GROK_HOME",
         "usual": {
           "variable": "GROK_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.grok"
         },
@@ -1448,7 +1448,7 @@
         "variable": "KIMI_CODE_HOME",
         "usual": {
           "variable": "KIMI_CODE_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.kimi-code"
         },
@@ -1541,7 +1541,7 @@
         "variable": "VIBE_HOME",
         "usual": {
           "variable": "VIBE_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.vibe"
         },
@@ -1628,7 +1628,7 @@
         "variable": "QWEN_HOME",
         "usual": {
           "variable": "QWEN_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.qwen"
         },
@@ -1709,7 +1709,7 @@
         "variable": "GEMINI_HOME",
         "usual": {
           "variable": "GEMINI_HOME",
-          "then": "<value>",
+          "set": "<value>",
           "empty": false,
           "else": "~/.gemini"
         },
