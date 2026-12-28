@@ -1,12 +1,73 @@
 [workspace]
 resolver = "3"
-members = ["apps/worker", "apps/relay", "packages/access/core"]
+members = ["apps/worker", "apps/relay", "packages/access/core", "apps/runtime/crates/record"]
 exclude = ["apps/relay/fuzz", "apps/native"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
+
+# What the runtime's crates (apps/runtime/crates/*, docs/plans/native/runtime.md) build on, pinned once here, exactly, at
+# the versions the worker, the relay and access already pin where they have one, so the lock keeps one copy of each. A
+# crate takes one with `name = { workspace = true, features = [...] }`: features are its own, and where a crate's defaults
+# are more than the runtime wants they are off here, so a member turns on only what it uses.
+[workspace.dependencies]
+# The async runtime and what goes with it (the plan's 1.3).
+futures-util = { version = "=0.3.34", default-features = false }
+tokio = "=1.54.1"
+tokio-stream = "=0.1.19"
+tokio-util = "=0.7.20"
+
+# SQLite, bundled at 3.54.1 (libsqlite3-sys 0.40.0): the version Node 24 ships in `node:sqlite`, so both runtimes read
+# and write a profile with the same engine, with FTS5 and JSON (the plan's 1.5).
+libsqlite3-sys = "=0.40.0"
+rusqlite = "=0.43.0"
+
+# The wire's and the store's JSON: floats read exactly and written as JavaScript writes them.
+ryu-js = { version = "=1.0.4", default-features = false }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+
+# Time and time zones (timestamps, slots, automations' schedules).
+jiff = "=1.1.1"
+
+# Errors and logs.
+thiserror = "=2.0.21"
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", default-features = false }
+
+# Networks: HTTP, WebSockets, gRPC with the workers, TLS.
+base64 = "=0.22.1"
+bytes = "=1.12.2"
+http = "=1.5.0"
+http-body-util = "=0.1.5"
+hyper = "=1.12.0"
+hyper-util = "=0.1.21"
+prost = "=0.14.6"
+ring = "=0.17.14"
+rustls = { version = "=0.23.46", default-features = false }
+tokio-rustls = { version = "=0.26.6", default-features = false }
+tokio-tungstenite = { version = "=0.30.0", default-features = false }
+tonic = { version = "=0.14.9", default-features = false }
+tonic-prost = "=0.14.9"
+webpki-roots = "=1.0.12"
+
+# The machine: processes, files, terminals.
+libc = "=0.2.191"
+rustix = "=1.1.6"
+windows-sys = "=0.61.2"
+
+# Text the runtime reads and writes: settings files, patterns.
+regex = "=1.13.1"
+toml = { version = "=1.2.3", default-features = false }
+
+# Tests.
+tempfile = "=3.27.0"
+
+# SQLite optimized even in a debug build: unoptimized, migrating a store takes seconds, and every store test migrates one.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
 
 # The access rules as WebAssembly for the workspaces' TypeScript (packages/access/scripts/build.ts): small, and no unwinding
 # to carry, since nothing there catches a panic.
@@ -17,3 +78,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The pins above are for the runtime's crates still to come: one not used yet is expected, not left over. Each member
+# inherits the workspace's lints (`[lints] workspace = true`).
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"

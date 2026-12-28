@@ -9,11 +9,13 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "check": "vp check",
+    "check": "vp check && bun scripts/sql.ts --check",
     "fix": "vp check --fix",
+    "sql": "bun scripts/sql.ts",
     "test": "vp test run",
     "test:coverage": "vp test run --coverage",
     "test:commits": "vp test run --config vite.real.config.ts tests/real/commits.test.ts",
+    "test:rust": "vp test run --config vite.rust.config.ts",
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
