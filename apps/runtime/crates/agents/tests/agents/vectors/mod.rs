@@ -3,6 +3,7 @@
 
 mod events;
 mod failures;
+mod heard;
 // Their files are laid out, and their paths written, as a Mac and Linux have them.
 #[cfg(unix)]
 mod programs;

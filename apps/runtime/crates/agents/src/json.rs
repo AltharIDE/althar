@@ -269,6 +269,17 @@ impl Texts {
     }
 }
 
+impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Texts {
+    fn from_iter<I: IntoIterator<Item = (N, V)>>(texts: I) -> Self {
+        let texts = texts.into_iter();
+        Self(
+            texts
+                .map(|(name, value)| (name.into(), value.into()))
+                .collect(),
+        )
+    }
+}
+
 impl<'de> Deserialize<'de> for Texts {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let fields = Fields::deserialize(from)?;

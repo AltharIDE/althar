@@ -16,7 +16,7 @@ pub struct AgentStartFailed {
 }
 
 /// The agent's process exited, or its connection closed, while Althar still needed it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct AgentExited {
     /// Its exit code; none where a signal ended it, or only its connection closed.
     pub code: Option<i64>,

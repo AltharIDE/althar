@@ -324,7 +324,7 @@ describe('what an agent’s updates become', () => {
       const key = JSON.stringify(part)
       if (seen.has(key)) continue
       seen.add(key)
-      const answer = functions[part.what]?.(...(part.args.map((one) => one ?? undefined) as ReadonlyArray<never>))
+      const answer = functions[part.what]?.(...(part.args.map((one) => one ?? undefined) as unknown as ReadonlyArray<never>))
       vector(`${part.what} ${seen.size}`, part, answer ?? null)
     }
     for (const [at, update] of BACKGROUND.entries())

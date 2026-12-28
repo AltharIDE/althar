@@ -3,8 +3,8 @@
 //!
 //! Each is written as JSON as the TypeScript writes it, its fields in the same order.
 
-use agent_client_protocol_schema::v1::{StopReason, ToolCallStatus, ToolKind};
-use serde::Serialize;
+use agent_client_protocol_schema::v1::{ToolCallStatus, ToolKind};
+use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 
 use super::activity::{SubAgentCall, WebCall};
@@ -25,7 +25,7 @@ pub enum PermissionScope {
 }
 
 /// What Althar decided of a permission request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decided {
     /// The agent may.
@@ -66,6 +66,14 @@ impl OptionValue {
         match self {
             Self::Text(text) => Some(text),
             Self::Switch(_) => None,
+        }
+    }
+
+    /// It as words: `true` or `false` of a switch.
+    pub fn said(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Switch(on) => on.to_string(),
         }
     }
 }
@@ -550,7 +558,7 @@ pub enum SessionEvent {
     /// The turn is over.
     TurnEnded {
         /// Why it stopped, as ACP says it.
-        stop_reason: StopReason,
+        stop_reason: String,
         /// What it used.
         #[serde(skip_serializing_if = "Option::is_none")]
         usage: Option<TokenUsage>,

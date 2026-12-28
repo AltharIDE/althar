@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 agent-client-protocol-schema.workspace = true
 althar-kit = { path = "../kit" }
+futures-util.workspace = true
 jiff.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # An object's fields in the order they came, as JavaScript keeps them: what an agent sent is kept and sent on as it was.
@@ -23,6 +24,7 @@ sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
 toml = { workspace = true, features = ["parse", "preserve_order", "serde"] }
 tracing.workspace = true
 url.workspace = true
