@@ -281,10 +281,15 @@ pub fn look(folder: &Path, root: &str) -> Value {
     let mut files = Vec::new();
     files_under((folder, root), "", &mut files);
     files.sort_by_key(|file| file.encode_utf16().collect::<Vec<_>>());
+    let settings = says(&["config", "--local", "--list"]).map(|mut all| {
+        all.sort();
+        all
+    });
     json!({
         "worktrees": says(&["worktree", "list", "--porcelain"]),
         "refs": says(&["for-each-ref", "--format=%(refname) %(objectname)"]),
-        "config": says(&["config", "--local", "--list"]),
+        // By name: which git has written first differs by its version.
+        "config": settings,
         "status": says(&["status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignored=matching"]),
         "files": files,
     })

@@ -145,7 +145,8 @@ const look = (folder: string, root: string) =>
     ? {
         worktrees: says(folder, 'worktree', 'list', '--porcelain'),
         refs: says(folder, 'for-each-ref', '--format=%(refname) %(objectname)'),
-        config: says(folder, 'config', '--local', '--list'),
+        // By name: which git has written first differs by its version.
+        config: says(folder, 'config', '--local', '--list')?.toSorted() ?? null,
         status: says(folder, 'status', '--porcelain=v2', '--branch', '--untracked-files=all', '--ignored=matching'),
         files: filesUnder(folder, root).toSorted(),
       }
