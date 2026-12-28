@@ -297,3 +297,32 @@ describe('a browser sign-in with PKCE', () => {
     }),
   )
 })
+
+describe('a sign-in the service says little of', () => {
+  const token = 'https://git.northwind.dev/oauth/token'
+  const asking = (answer: Answer) =>
+    refreshToken({
+      product: 'gitlab',
+      fetch: stubFetch([['POST', token, answer]]).fetch,
+      tokenUrl: token,
+      clientId: 'a',
+      refreshToken: 'old',
+    })
+
+  it.effect('has a token with no end where none is said, and fails where there is neither a token nor why', () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* asking({ json: { access_token: 'made-up-for-a-test', expires_in: null } }), {
+        accessToken: 'made-up-for-a-test',
+        refreshToken: 'old',
+        expiresAt: null,
+        scope: null,
+      })
+      const silent = yield* Effect.flip(asking({ json: {} }))
+      assert.deepStrictEqual([silent.reason, silent.message], ['rejected', 'No token in the answer'])
+      const page = yield* Effect.flip(asking({ status: 404, text: '<html>Not here</html>' }))
+      assert.deepStrictEqual([page.reason, page.status], ['invalid_response', 404])
+      const refused = yield* Effect.flip(asking({ status: 401, text: 'nope' }))
+      assert.strictEqual(refused.reason, 'unauthorized')
+    }),
+  )
+})

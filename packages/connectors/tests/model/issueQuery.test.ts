@@ -1,7 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
 
 import { cantFind, type Issue, IssueFilter, type IssueQuery, type TrackerCapabilities } from '../../src/model/model'
-import { filtersOf, issueMatches, pageAt, unfindable } from '../held'
+import { trackerCapabilities } from '../../src/trackers/trackers'
+import { filtersOf, issueMatches, pageAt, splitForCreate, unfindable } from '../held'
 
 /* A search's filters as every tracker means them: which a query narrows by, what each matches, and paging what was found at once. */
 
@@ -215,5 +216,18 @@ describe('unfindable', () => {
       [refused.product, refused.reason, refused.message],
       ['trello', 'rejected', 'A Trello card has no priority to find it by'],
     )
+  })
+})
+
+describe('splitForCreate', () => {
+  it('gives what a tracker files an issue with, and leaves the rest to a change right after', () => {
+    const change = { title: 'Refunds', labels: { add: [{ id: 'l-1', name: 'bug' }], remove: [] }, priority: 'high', due: null } as const
+    const linear = trackerCapabilities('linear')
+    assert.isDefined(linear)
+    assert.deepStrictEqual(splitForCreate(linear!, change), {
+      onCreate: { due: null },
+      after: { title: 'Refunds', labels: change.labels, priority: 'high' },
+    })
+    assert.deepStrictEqual(splitForCreate({ ...linear!, creates: [] }, change), { onCreate: {}, after: change })
   })
 })

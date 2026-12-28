@@ -1986,7 +1986,15 @@ describe('Jira Data Center', () => {
         [
           'GET',
           `${DC}/issue/KAFKA-21043?${FIELDS}`,
-          { json: dcIssue({ parent: { key: 'KAFKA-1' }, created: undefined, issuetype: undefined, duedate: undefined, components: undefined }) },
+          {
+            json: dcIssue({
+              parent: { key: 'KAFKA-1' },
+              created: undefined,
+              issuetype: undefined,
+              duedate: undefined,
+              components: undefined,
+            }),
+          },
         ],
       ])
       const read = yield* tracker.issue('KAFKA-21043')
@@ -2006,7 +2014,14 @@ describe('Jira Data Center', () => {
         [
           'GET',
           `${DC}/issue/createmeta/KAFKA/issuetypes`,
-          { json: { values: [{ id: '5', name: 'Sub-task', subtask: true }, { id: '1', name: 'Bug', subtask: false }] } },
+          {
+            json: {
+              values: [
+                { id: '5', name: 'Sub-task', subtask: true },
+                { id: '1', name: 'Bug', subtask: false },
+              ],
+            },
+          },
         ],
       ])
       assert.deepStrictEqual(yield* tracker.choicesIn('KAFKA', 'assignee', ' '), [

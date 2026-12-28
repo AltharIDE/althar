@@ -212,11 +212,7 @@ describe('complete issue discussions', () => {
     Effect.gen(function* () {
       const jira = 'https://jira.test/rest/api/3'
       const { api } = at('jira_cloud', jira, [
-        [
-          'GET',
-          `${jira}/issue/DEV-1/comment?orderBy=created&startAt=0&maxResults=50`,
-          { json: { startAt: 0, total: 3, comments: [] } },
-        ],
+        ['GET', `${jira}/issue/DEV-1/comment?orderBy=created&startAt=0&maxResults=50`, { json: { startAt: 0, total: 3, comments: [] } }],
         ['GET', `${jira}/issue/DEV-2/comment?orderBy=created&startAt=0&maxResults=50`, { json: { comments: 'none' } }],
       ])
       const empty = yield* Effect.flip(readIssueDiscussion('jira_cloud', api, { id: 'i', ref: 'DEV-1' }))

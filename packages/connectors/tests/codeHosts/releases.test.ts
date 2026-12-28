@@ -274,12 +274,23 @@ describe('GitHub’s releases', () => {
     Effect.gen(function* () {
       const draft = { id: 9, tag_name: 'v0.8.0', draft: true }
       const { host, sent } = github([
-        ['GET', `${API}/releases?per_page=100`, { json: [{ id: 8, tag_name: 'v0.7.0', draft: false, assets: [{ name: 'a.zip' }] }, draft] }],
+        [
+          'GET',
+          `${API}/releases?per_page=100`,
+          { json: [{ id: 8, tag_name: 'v0.7.0', draft: false, assets: [{ name: 'a.zip' }] }, draft] },
+        ],
         ['PATCH', `${API}/releases/9`, { json: { ...draft, draft: false, name: 'Eight' } }],
         [
           'GET',
           /\/actions\/runs\?/,
-          { json: { workflow_runs: [{ id: 5, head_branch: 'v0.8.0', status: 'waiting' }, { id: 6, status: 'in_progress' }] } },
+          {
+            json: {
+              workflow_runs: [
+                { id: 5, head_branch: 'v0.8.0', status: 'waiting' },
+                { id: 6, status: 'in_progress' },
+              ],
+            },
+          },
         ],
         ['GET', `${API}/actions/runs/5/pending_deployments`, { json: [{ environment: { id: 1, name: 'live' } }] }],
       ])
@@ -489,10 +500,23 @@ describe('GitLab’s releases', () => {
     Effect.gen(function* () {
       const { host, sent } = gitlab([
         ['GET', `${API}/repository/commits/main`, { json: { id: HEAD } }],
-        ['GET', `${API}/releases/v0.7.0`, { json: { tag_name: 'v0.7.0', assets: { links: [{ name: 'a.zip', url: 'https://gitlab.com/a' }, { name: 'b' }] } } }],
+        [
+          'GET',
+          `${API}/releases/v0.7.0`,
+          { json: { tag_name: 'v0.7.0', assets: { links: [{ name: 'a.zip', url: 'https://gitlab.com/a' }, { name: 'b' }] } } },
+        ],
         ['GET', `${API}/releases/v0.8.0`, { status: 404 }],
         ['POST', `${API}/releases`, { status: 201, json: { tag_name: 'v0.8.0' } }],
-        ['GET', `${API}/pipelines?ref=main&order_by=id&sort=desc&per_page=20`, { json: [{ id: 47, status: 'running' }, { id: 48, status: 'manual' }] }],
+        [
+          'GET',
+          `${API}/pipelines?ref=main&order_by=id&sort=desc&per_page=20`,
+          {
+            json: [
+              { id: 47, status: 'running' },
+              { id: 48, status: 'manual' },
+            ],
+          },
+        ],
         ['GET', `${API}/pipelines/47/jobs?scope[]=manual`, { json: [] }],
         ['GET', `${API}/pipelines/48/jobs?scope[]=manual`, { json: [{ id: 7, name: 'deploy' }] }],
         ['GET', /\/deployments\?/, { json: [{ id: 41, deployable: { id: 7 } }] }],

@@ -328,6 +328,8 @@ describe('the calls a host takes past the model', () => {
         hostingOf('github').calls.resolve(answering('https://github.test/meridian/api/pull/8').api, '/pulls/7', url, 'PRRT_1', true),
       )
       assert.strictEqual(elsewhere._tag, 'CallRefused')
+      const resolving = yield* hostingOf('github').calls.resolve(answering(url).api, '/repos/meridian/api/pulls/7', url, 'PRRT_1', true)
+      assert.include(resolving.query, 'resolveReviewThread')
       assert.strictEqual(elsewhere.message, 'That review thread belongs to another pull request.')
       const none = apiOf('gitlab')
       assert.deepStrictEqual(yield* hostingOf('gitlab').calls.resolve(none.api, '/mr/7', url, 'a b', true), {

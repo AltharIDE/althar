@@ -2832,7 +2832,18 @@ describe('Bitbucket Cloud, where it says little', () => {
   it.effect('sends back only reviewers it can name, and no words where there are none', () =>
     Effect.gen(function* () {
       const { host, sent } = cloud([
-        ['GET', PR, { json: pull({ description: null, reviewers: [{ display_name: 'Gone' }, mitch], close_source_branch: undefined, draft: undefined }) }],
+        [
+          'GET',
+          PR,
+          {
+            json: pull({
+              description: null,
+              reviewers: [{ display_name: 'Gone' }, mitch],
+              close_source_branch: undefined,
+              draft: undefined,
+            }),
+          },
+        ],
         ['PUT', PR, { json: pull() }],
       ])
       yield* host.editChange(ace, seen, { title: 'Renamed' })
@@ -2880,7 +2891,11 @@ describe('Bitbucket Cloud, where it says little', () => {
     Effect.gen(function* () {
       const source = { ...pull().source, repository: { full_name: 'dana/ace' } }
       const { host, sent } = cloud([
-        ['GET', PR, { json: pull({ source, author: { display_name: 'Dana' }, destination: { branch: { name: 'master' } }, state: 'DECLINED' }) }],
+        [
+          'GET',
+          PR,
+          { json: pull({ source, author: { display_name: 'Dana' }, destination: { branch: { name: 'master' } }, state: 'DECLINED' }) },
+        ],
         ['DELETE', /refs\/branches/, { status: 404 }],
       ])
       assert.deepInclude(yield* host.changeToReview(ace, 552), { fork: ['dana', 'ace'], baseSha: null, member: false })
@@ -2897,7 +2912,9 @@ describe('Bitbucket Data Center, where it says little', () => {
 
   it.effect('has no merge queue, no commit of a pull request with no head, and no branch by a name like another’s', () =>
     Effect.gen(function* () {
-      const { host, sent } = center([['GET', /\/branches\?filterText=main/, { json: page([{ displayId: 'maintenance', latestCommit: 'abc' }]) }]])
+      const { host, sent } = center([
+        ['GET', /\/branches\?filterText=main/, { json: page([{ displayId: 'maintenance', latestCommit: 'abc' }]) }],
+      ])
       assert.include((yield* Effect.flip(host.enqueue!(prj, seen))).message, 'no merge queue')
       assert.isFalse(yield* host.contains!(prj, seen, 'abc'))
       assert.lengthOf(sent, 0)
@@ -2918,7 +2935,11 @@ describe('Bitbucket Data Center, where it says little', () => {
       assert.lengthOf(unsaid.sent, 1)
       const failing = center([whoami('jcitizen'), ['GET', PULL, { json: pr() }], ['GET', `${PULL}/auto-merge`, { status: 500 }]])
       assert.notProperty(yield* failing.host.change(prj, 101, { queue: true }), 'autoMerge')
-      const late = center([whoami('jcitizen'), ['GET', `${PULL}/auto-merge`, { json: {} }], ['DELETE', `${PULL}/auto-merge`, { status: 404 }]])
+      const late = center([
+        whoami('jcitizen'),
+        ['GET', `${PULL}/auto-merge`, { json: {} }],
+        ['DELETE', `${PULL}/auto-merge`, { status: 404 }],
+      ])
       assert.isFalse((yield* late.host.leaveQueue!(prj, seen)).autoMerge)
       assert.lengthOf(late.sent, 3)
     }),

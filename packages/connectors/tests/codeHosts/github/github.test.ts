@@ -3388,7 +3388,9 @@ describe('GitHub’s merge queue, where what it says is short', () => {
   const queued = (more: Record<string, unknown> = {}) => queueAnswer({ isMergeQueueEnabled: true, ...more })
   const removed = (more: Record<string, unknown> = {}) =>
     queued({
-      timelineItems: { nodes: [{ reason: 'failed_checks', createdAt: '2026-10-01T12:00:00Z', beforeCommit: { oid: 'queue-sha' }, ...more }] },
+      timelineItems: {
+        nodes: [{ reason: 'failed_checks', createdAt: '2026-10-01T12:00:00Z', beforeCommit: { oid: 'queue-sha' }, ...more }],
+      },
     })
   const run = (head_sha: string, created_at: string, more: Record<string, unknown> = {}) => ({
     head_sha,
@@ -3450,7 +3452,7 @@ describe('GitHub’s merge queue, where what it says is short', () => {
       const odd = reading(removed(), [['GET', OWN, { json: { runs: [] } }]])
       const unread = yield* odd.host.change(repository, 12, { queue: true })
       assert.isNull(unread.queueSha)
-      assert.include(unread.queueError, 'couldn\'t identify the merge-group build (invalid_response')
+      assert.include(unread.queueError, "couldn't identify the merge-group build (invalid_response")
       const refused = reading(removed(), [['GET', OWN, { status: 403, json: { message: 'No' } }]])
       assert.include((yield* refused.host.change(repository, 12, { queue: true })).queueError, '(forbidden, 403): No')
     }),
@@ -3463,7 +3465,11 @@ describe('GitHub’s merge queue, where what it says is short', () => {
         ['POST', `${API}/graphql`, { json: { data: { repository: { pullRequest: null } } } }],
       ])
       const open = yield* host.change(repository, 12)
-      for (const asked of [host.merge(repository, open, { auto: true }), host.enqueue!(repository, open), host.leaveQueue!(repository, open)]) {
+      for (const asked of [
+        host.merge(repository, open, { auto: true }),
+        host.enqueue!(repository, open),
+        host.leaveQueue!(repository, open),
+      ]) {
         const error = yield* Effect.flip(asked)
         assert.strictEqual(error.reason, 'not_found')
         assert.include(error.message, 'No pull request #12 in meridian/api')
@@ -3508,7 +3514,9 @@ describe('GitHub’s merge queue, where what it says is short', () => {
       for (const merges of [repository.merges, []])
         assert.deepInclude(yield* auto.host.merge({ ...repository, merges }, open, { auto: true }), { autoMerge: true })
       assert.deepStrictEqual(
-        auto.sent.filter((one) => JSON.stringify(one.body ?? '').includes('mutation')).map((one) => (variablesOf(one) as { method: string }).method),
+        auto.sent
+          .filter((one) => JSON.stringify(one.body ?? '').includes('mutation'))
+          .map((one) => (variablesOf(one) as { method: string }).method),
         ['SQUASH', 'MERGE'],
       )
     }),
@@ -3561,7 +3569,16 @@ describe('GitHub, where a pull request or a check has little to it', () => {
         ['GET', `${JOB}/1`, { json: { steps: [{ name: 'Set up', conclusion: 'success' }, { name: 'Test' }] } }],
         ['GET', `${JOB}/2`, { json: { steps: null } }],
         ...file(3, { content: Buffer.from('name: Vérifier\n').toString('base64'), encoding: 'base64' }),
-        ['GET', `${REPO}/check-runs/3/annotations?per_page=100`, { json: [{ path: 'a.ts', start_line: 3, message: 'No' }, { path: 'b', start_line: 1, message: 'Yes', title: '', annotation_level: 'notice' }] }],
+        [
+          'GET',
+          `${REPO}/check-runs/3/annotations?per_page=100`,
+          {
+            json: [
+              { path: 'a.ts', start_line: 3, message: 'No' },
+              { path: 'b', start_line: 1, message: 'Yes', title: '', annotation_level: 'notice' },
+            ],
+          },
+        ],
         ['GET', `${REPO}/actions/runs/30/artifacts?per_page=100`, { json: { artifacts: [] } }],
       ])
       assert.deepStrictEqual(yield* host.checkSteps!(repository, check('run:1:github-actions')), [
@@ -3601,7 +3618,14 @@ describe('GitHub, where a pull request or a check has little to it', () => {
               json: {
                 total_count: 2,
                 check_runs: [
-                  { id: 1, name: 'test', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' }, check_suite: { id: 5 } },
+                  {
+                    id: 1,
+                    name: 'test',
+                    status: 'completed',
+                    conclusion: 'success',
+                    app: { slug: 'github-actions' },
+                    check_suite: { id: 5 },
+                  },
                   { id: 2, name: 'lint', status: 'queued', conclusion: null, app: { slug: 'github-actions' }, check_suite: { id: 6 } },
                 ],
               },
@@ -3629,7 +3653,11 @@ describe('GitHub’s boards and issues, where it says little of them', () => {
       const none = github([['POST', `${API}/graphql`, { json: { data: { repositoryOwner: null } } }]])
       assert.deepStrictEqual(yield* none.host.choicesIn('meridian/api', 'project'), [])
       const hiding = github([
-        ['POST', `${API}/graphql`, { json: { data: { repositoryOwner: { projectsV2: { nodes: [null, { id: 'P', number: 1, title: 'Old', closed: true }] } } } } }],
+        [
+          'POST',
+          `${API}/graphql`,
+          { json: { data: { repositoryOwner: { projectsV2: { nodes: [null, { id: 'P', number: 1, title: 'Old', closed: true }] } } } } },
+        ],
       ])
       assert.deepStrictEqual(yield* hiding.host.choicesIn('meridian/api', 'project'), [])
       for (const field of ['cycle', 'components'] as const)

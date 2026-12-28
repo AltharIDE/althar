@@ -225,8 +225,17 @@ describe('identifying a company’s own server', () => {
         ['https://code.northwind.dev/api/v4/version', 'https://code.northwind.dev/git/api/v4/version'],
       )
       // Linear and Trello run on no company's server: whatever answers is something else.
-      for (const service of ['linear', 'trello'] satisfies ReadonlyArray<Service>)
+      for (const service of ['linear', 'trello', 'clickup'] satisfies ReadonlyArray<Service>)
         assert.strictEqual((yield* identify(fetch, service, 'code.northwind.dev')).reason, 'other')
+    }),
+  )
+
+  it.effect('keeps the address asked where Jira says it lives at none, and its site where that isn’t Atlassian’s', () =>
+    Effect.gen(function* () {
+      const base = 'https://jira.northwind.dev'
+      const answering = (said: string) => stubFetch([['GET', `${base}/rest/api/2/serverInfo`, { json: jira({ baseUrl: said }) }]]).fetch
+      assert.strictEqual((yield* identify(answering('not an address'), 'jira', base)).webUrl, base)
+      assert.strictEqual(yield* jiraCloudSiteOf(answering('not an address'), base), base)
     }),
   )
 

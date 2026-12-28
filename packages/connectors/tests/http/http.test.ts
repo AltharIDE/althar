@@ -669,3 +669,14 @@ describe('a listing read page after page', () => {
     }),
   )
 })
+
+it('reads an escaped sign by its number, in either form, and none that is no character', () => {
+  const said = (message: string, status = 422) => failureOf('gitlab', status, new Headers(), JSON.stringify({ message }), 0)
+  assert.strictEqual(messageOf(JSON.stringify({ message: 'It&#39;s &#x27;main&#x27;&#0;&#x110000;' }), 'Error'), "It's 'main'")
+  // Nothing left once its markup is taken out: the status's own words.
+  assert.strictEqual(messageOf(JSON.stringify({ message: '<br><hr/>' }), 'Bad <b>gateway</b>'), 'Bad gateway')
+  assert.strictEqual(messageOf(JSON.stringify({ errors: [{ code: 'custom' }] }), 'Error'), 'Error')
+  assert.strictEqual(said('Maximum file size 20 KiB').uploadLimit, 20 * 1024)
+  assert.strictEqual(said('It exceeds the maximum size of 1.5 KB').uploadLimit, 1500)
+  assert.strictEqual(graphqlFailure('github', { message: '<br>' }, 200).message, 'The service refused the request')
+})

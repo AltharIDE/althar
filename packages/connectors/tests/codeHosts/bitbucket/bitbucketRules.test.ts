@@ -241,7 +241,12 @@ describe('What Bitbucket Data Center needs before a pull request merges', () => 
         { ...nobody, user: { nickname: null, display_name: 'Ana' }, approved: false },
       ],
     }
-    const on = (kind: string, value?: number) => ({ kind, pattern: 'ma*', branch_match_kind: 'glob', ...(value === undefined ? {} : { value }) })
+    const on = (kind: string, value?: number) => ({
+      kind,
+      pattern: 'ma*',
+      branch_match_kind: 'glob',
+      ...(value === undefined ? {} : { value }),
+    })
     const needsOf = (values: ReadonlyArray<ReturnType<typeof on>>, from: object = pull) =>
       cloudRulesOf({ target: 'main', pull: from, restrictions: { values } }).needs
     assert.deepStrictEqual(needsOf([on('require_no_changes_requested')]), [{ kind: 'changes_requested', state: 'unmet', who: ['Ana'] }])

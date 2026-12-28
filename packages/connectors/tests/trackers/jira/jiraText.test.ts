@@ -837,3 +837,17 @@ describe('every direction, however odd the text', () => {
     )
   })
 })
+
+describe('Markdown whose marks don’t pair', () => {
+  it('stays the text it is, a bracket closed before it opens and code left open within a mark', () => {
+    assert.deepStrictEqual(adfOf('a ] b) [x](https://x.dev)').content, [paragraph(text('a ] b) '), text('x', link('https://x.dev')))])
+    assert.deepStrictEqual(adfOf('*a ` b* c').content, [paragraph(text('a ` b', 'em'), text(' c'))])
+    assert.deepStrictEqual(adfOf('[**a**](https://x.dev) [*a*b](https://x.dev)').content?.length, 1)
+  })
+
+  it('reads a list nested past what anyone writes as its text, an empty one as nothing', () => {
+    const deep = Array.from({ length: 18 }, (_, level) => `${'  '.repeat(level)}- ${level}`).join('\n')
+    assert.include(JSON.stringify(adfOf(deep)), '- 17')
+    assert.deepStrictEqual(adfOf('>'.repeat(16)).content, [{ type: 'blockquote', content: [] }])
+  })
+})

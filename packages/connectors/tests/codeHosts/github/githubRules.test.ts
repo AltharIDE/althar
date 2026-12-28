@@ -422,7 +422,8 @@ describe('What a branch’s rulesets require', () => {
   })
 
   const needsOf = (pull: ReturnType<typeof rules>, more: Partial<Parameters<typeof mergeRulesOf>[0]> = {}) =>
-    mergeRulesOf({ pull: pull as unknown as PullRules, rulesets: NO_RULESETS, behind: null, strict: false, merges: ['merge'], ...more }).needs
+    mergeRulesOf({ pull: pull as unknown as PullRules, rulesets: NO_RULESETS, behind: null, strict: false, merges: ['merge'], ...more })
+      .needs
 
   it('rules with nothing to them, or that name no check, require nothing', () => {
     assert.deepStrictEqual(
@@ -471,7 +472,7 @@ describe('What a branch’s rulesets require', () => {
     const behind = rules({ mergeStateStatus: 'BEHIND' })
     assert.deepStrictEqual(
       [null, 0, 3].map((by) => needsOf(behind, { behind: by })),
-      [1, 1, 3].map((have) => [{ kind: 'up_to_date', state: 'unmet', have }]),
+      [1, 1, 3].map((have) => [{ kind: 'up_to_date' as const, state: 'unmet' as const, have }]),
     )
     assert.deepStrictEqual(needsOf(rules(), { behind: 2, strict: null }), [{ kind: 'up_to_date', state: 'unknown', have: 2 }])
   })
@@ -482,9 +483,16 @@ describe('What a branch’s rulesets require', () => {
     const run = (conclusion: string | null, status = 'COMPLETED') => ({ __typename: 'CheckRun', name: 'test', status, conclusion })
     const status = (state: string) => ({ __typename: 'StatusContext', context: 'ci/build', state })
     assert.deepStrictEqual(
-      [run('FAILURE'), run(null), run('SUCCESS', 'QUEUED'), status('FAILURE'), run('SUCCESS'), run('SKIPPED'), run('NEUTRAL'), status('SUCCESS')].map(
-        (one) => blocked(one),
-      ),
+      [
+        run('FAILURE'),
+        run(null),
+        run('SUCCESS', 'QUEUED'),
+        status('FAILURE'),
+        run('SUCCESS'),
+        run('SKIPPED'),
+        run('NEUTRAL'),
+        status('SUCCESS'),
+      ].map((one) => blocked(one)),
       [true, true, true, true, false, false, false, false],
     )
     // One with no name at all is no check to require.

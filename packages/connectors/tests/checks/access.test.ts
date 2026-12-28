@@ -1541,6 +1541,55 @@ describe('checking a Trello connection', () => {
   )
 })
 
+describe('checking a connection the service says little to', () => {
+  it.effect('says a GitHub App’s installations can’t be read, or are more than it asks for', () =>
+    Effect.gen(function* () {
+      const app = (installations: Route[2]) =>
+        gitHub(
+          [
+            me(),
+            ['GET', NORTHWIND, { json: repository() }],
+            ['GET', /\/user\/installations\?/, installations],
+            ['GET', /info\/refs/, { status: 200 }],
+          ],
+          { auth: 'device_flow', appSlug: 'althar', repositories: [['northwind', 'api']] },
+        ).check
+      const unreadable = yield* app({ json: { installations: 'none' } })
+      assert.strictEqual(unreadable.lines.find((one) => one.need === 'reach')?.state, 'no')
+      const others = Array.from({ length: 100 }, (_, id) => ({ id, account: { login: `org-${id}` }, repository_selection: 'all' }))
+      const more = yield* app({ json: { installations: others } })
+      assert.notStrictEqual(more.lines.find((one) => one.need === 'reach')?.state, 'ok')
+    }),
+  )
+
+  it.effect('has nothing to compare Trello’s tokens by where their dates and permissions aren’t said, and no Jira projects to count', () =>
+    Effect.gen(function* () {
+      const { fetch } = stubFetch([
+        ['GET', /\/members\/me\/tokens/, { json: [{ identifier: 'Althar' }, { identifier: 'Althar' }] }],
+        ['GET', /\/members\/me\/boards/, { json: [] }],
+        ['GET', /\/members\/me/, { json: { id: 'm-1', username: 'you' } }],
+      ])
+      const trello = yield* accessTrello(
+        inputOf(fetch, {
+          apiUrl: 'https://api.trello.com/1',
+          webUrl: 'https://trello.com',
+          credential: { kind: 'app', key: 'a-key', token: 'a-token' },
+        }),
+      )
+      assert.strictEqual(trello.account?.name, null)
+      const SITE = 'https://jira.northwind.dev'
+      const jira = stubFetch([
+        ['GET', /serverInfo/, { json: { baseUrl: SITE, version: '9.12.2', deploymentType: 'Server' } }],
+        ['GET', /myself/, { json: { name: 'you', key: 'you', displayName: 'You' } }],
+        ['GET', /mypermissions/, { json: { permissions: {} } }],
+        ['GET', /project/, { json: { projects: 'none' } }],
+      ])
+      const report = yield* accessJira(inputOf(jira.fetch, { apiUrl: `${SITE}/rest/api/2`, webUrl: SITE }))
+      assert.strictEqual(report.account?.name, 'You')
+    }),
+  )
+})
+
 describe('checking the fake service', () => {
   const asking = (repositories: ReadonlyArray<ReadonlyArray<string>>): AccessInput =>
     inputOf(offline, { apiUrl: '', webUrl: '', repositories })

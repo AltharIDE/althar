@@ -6,7 +6,7 @@ use althar_connectors::credentials::sign_in::{
 use althar_connectors::http::{
     Headers, failure_of, graphql_failure, message_of, without_trailing_slashes,
 };
-use althar_connectors::model::{Issue, IssueQuery, TrackerCapabilities, page_at};
+use althar_connectors::model::{Issue, IssueChange, IssueQuery, TrackerCapabilities, page_at};
 use althar_connectors::products::{
     KnownHosts, identify, jira_cloud_site_of, links_in, looks_like_jira, new_pull_request_link,
     parse_link, parse_remote,
@@ -51,6 +51,12 @@ impl Play for Alone {
                     let issues: Vec<Issue> = read(&input[0]);
                     let (cursor, limit) = (input[1]["cursor"].as_str(), read(&input[1]["limit"]));
                     ok(page_at(&issues, cursor, limit))
+                }
+                "splitForCreate" => {
+                    let can: TrackerCapabilities = read(&input[0]);
+                    let change: IssueChange = read(&input[1]);
+                    let (on_create, after) = change.split_for_create(&can.creates);
+                    Some(json!({ "ok": { "onCreate": on_create, "after": after } }))
                 }
                 "unfindable" => {
                     let can: TrackerCapabilities = read(&input[0]);

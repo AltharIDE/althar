@@ -2339,7 +2339,7 @@ describe('GitLab, where it says little', () => {
           ['GET', `${PROJECT}/merge_trains/merge_requests/12`, train],
         ]).host.change(repository, 12, { queue: true })
       assert.strictEqual((yield* on({ json: { status: 'resting' } })).queueError, 'GitLab reported an unknown merge-train status: resting')
-      assert.include((yield* on({ json: { state: 1 } })).queueError, 'couldn\'t read the merge train (invalid_response')
+      assert.include((yield* on({ json: { state: 1 } })).queueError, "couldn't read the merge train (invalid_response")
       assert.deepInclude(yield* on({ json: { status: 'idle' } }), { queued: true, leftQueue: null, queueSha: null })
       const again = gitlab([
         ['GET', MR, { json: request({ draft: false }) }],
@@ -2361,10 +2361,22 @@ describe('GitLab, where it says little', () => {
 
   it.effect('reads a merge request with no author, no diff and a fork that is gone, and one that merged by no commit', () =>
     Effect.gen(function* () {
-      const reading = (more: Record<string, unknown>) => gitlab([['GET', MR, { json: request(more) }], ['DELETE', /branches/, { status: 404 }]])
+      const reading = (more: Record<string, unknown>) =>
+        gitlab([
+          ['GET', MR, { json: request(more) }],
+          ['DELETE', /branches/, { status: 404 }],
+        ])
       const orphan = { author: null, source_project_id: null, target_project_id: 34675721 }
-      assert.deepInclude(yield* reading(orphan).host.changeToReview(repository, 12), { fork: [], baseSha: null, member: false, author: null })
-      const merged = yield* reading({ state: 'merged', sha: null, merge_commit_sha: null, squash_commit_sha: null }).host.change(repository, 12)
+      assert.deepInclude(yield* reading(orphan).host.changeToReview(repository, 12), {
+        fork: [],
+        baseSha: null,
+        member: false,
+        author: null,
+      })
+      const merged = yield* reading({ state: 'merged', sha: null, merge_commit_sha: null, squash_commit_sha: null }).host.change(
+        repository,
+        12,
+      )
       assert.isNull(merged.mergeCommit)
       // A fork that is gone took its branch along; one already deleted is as it was asked to be.
       const gone = reading({ ...orphan, state: 'closed' })
@@ -2426,7 +2438,11 @@ describe('GitLab, where it says little', () => {
     Effect.gen(function* () {
       const status = (id: number) => ({ id, name: `ci ${id}`, status: 'success', sha: 'abc' })
       const { host } = gitlab([
-        ['GET', `${PROJECT}/repository/commits/abc/statuses?per_page=100&page=1`, { json: Array.from({ length: 100 }, (_, n) => status(n)) }],
+        [
+          'GET',
+          `${PROJECT}/repository/commits/abc/statuses?per_page=100&page=1`,
+          { json: Array.from({ length: 100 }, (_, n) => status(n)) },
+        ],
         ['GET', `${PROJECT}/repository/commits/abc/statuses?per_page=100&page=2`, { json: [status(100)] }],
         ['GET', /\/pipelines\?sha=/, { json: [] }],
         ['GET', `${PROJECT}/repository/commits/abc/merge_requests`, { json: [] }],

@@ -40,6 +40,7 @@ describe('a pasted link', () => {
     })
     expect(parseLink('https://github.com/meridian/api/tree/main')).toBeNull()
     expect(parseLink('https://github.com/meridian/api/issues/x')).toBeNull()
+    expect(parseLink('https://github.com/meridian/api/discussions/12')).toBeNull()
   })
 
   it('to a Linear issue, whatever its slug', () => {
@@ -123,6 +124,7 @@ describe('a pasted link', () => {
     })
     expect(parseLink('https://app.clickup.com/9011223344/v/li/901')).toBeNull()
     expect(parseLink('https://app.clickup.com/t/9011223344/not a key')).toBeNull()
+    expect(parseLink('https://app.clickup.com/t/not-an-id')).toBeNull()
   })
 
   it('to Trello and Bitbucket', () => {

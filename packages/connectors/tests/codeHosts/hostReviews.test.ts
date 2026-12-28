@@ -391,7 +391,8 @@ describe('posting reviews on GitLab and Bitbucket', () => {
         ['GET', `${f.base}/diffs?per_page=100&page=2`, { json: [{ old_path: 'old.ts', new_path: 'new.ts', diff }] }],
         ...gitLabNoteRoutes(),
       ])
-      const review = (line: number) => ({ event: 'comment', body: '', commit: head, comments: [{ path: 'new.ts', line, body: 'On it' }] }) as const
+      const review = (line: number) =>
+        ({ event: 'comment', body: '', commit: head, comments: [{ path: 'new.ts', line, body: 'On it' }] }) as const
       yield* postHostReview('gitlab', http, f.base, review(3), me)
       assert.nestedInclude(sent.find((one) => one.url === drafts && one.method === 'POST')?.body as object, {
         'position.new_line': 3,
@@ -475,9 +476,7 @@ describe('posting reviews on GitLab and Bitbucket', () => {
         ['GET', cloud.base, () => ({ json: approved ? { ...cloud.head, source: { commit: { hash: baseSha } } } : cloud.head })],
         ['POST', `${cloud.base}/approve`, () => ((approved = true), { json: {} })],
       ])
-      const moved = yield* Effect.flip(
-        postHostReview('bitbucket_cloud', moving.http, cloud.base, { ...review, event: 'approve' }, me),
-      )
+      const moved = yield* Effect.flip(postHostReview('bitbucket_cloud', moving.http, cloud.base, { ...review, event: 'approve' }, me))
       assert.include(moved.message, 'its outcome needs checking')
       assert.include(moved.message, 'Part of this review was posted')
     }),
@@ -488,13 +487,7 @@ describe('posting reviews on GitLab and Bitbucket', () => {
       const { fetch } = stubFetch([['GET', f.base, { json: f.head }], ...gitLabNoteRoutes()])
       // Two at once are no vector, which keeps one call at a time: the Rust's own test holds it.
       const http = plainHttp.makeHttp({ product: 'gitlab', fetch, authorization: Effect.succeed('Bearer test-token') })
-      const post = plainReviews.postHostReview(
-        'gitlab',
-        http,
-        f.base,
-        { event: 'comment', body: 'Review', commit: head, comments: [] },
-        me,
-      )
+      const post = plainReviews.postHostReview('gitlab', http, f.base, { event: 'comment', body: 'Review', commit: head, comments: [] }, me)
       const again = yield* Effect.all([post, Effect.flip(post)], { concurrency: 2 })
       assert.include(again[1].message, 'Another review of this merge request is being posted')
     }),
