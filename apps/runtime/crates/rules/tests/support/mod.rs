@@ -65,6 +65,10 @@ impl KeptDisk {
 }
 
 impl Disk for KeptDisk {
+    /// Its paths are as the TypeScript wrote them, on Linux, whatever this runs on.
+    fn is_windows(&self) -> bool {
+        false
+    }
     fn real_path(&self, path: &str) -> Option<String> {
         self.look("real", self.world.real.get(path), path)
     }
@@ -97,6 +101,10 @@ impl Disk for KeptDisk {
 struct GivenStashes(Arc<KeptDisk>);
 
 impl Disk for GivenStashes {
+    /// Its paths are as the TypeScript wrote them, on Linux, whatever this runs on.
+    fn is_windows(&self) -> bool {
+        false
+    }
     fn real_path(&self, path: &str) -> Option<String> {
         self.0.real_path(path)
     }

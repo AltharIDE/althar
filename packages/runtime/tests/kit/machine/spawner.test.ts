@@ -1,10 +1,18 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { AT_ONCE, type Command, reachesRemote, runnersMade, startApart, startHere } from '../../../src/kit/machine/spawner'
+import {
+  AT_ONCE,
+  type Command,
+  programOnWindows,
+  reachesRemote,
+  runnersMade,
+  startApart,
+  startHere,
+} from '../../../src/kit/machine/spawner'
 
 /*
  * The runtime's own commands start on a thread of their own (kit/machine/spawner.ts), so
@@ -33,6 +41,37 @@ const held = (gate: string) => node(HELD, {}, [gate])
 
 /** A command that leaves a mark, a file, once it starts. */
 const marking = (mark: string) => node("require('node:fs').writeFileSync(process.argv[1], '')", {}, [mark])
+
+describe('a command named without its folder on Windows', () => {
+  const on = (path: string | undefined, ...files: ReadonlyArray<string>) => ({
+    of: (command: string, env = { Path: path }) => programOnWindows(command, env, (file) => files.includes(file)),
+  })
+
+  it('is found on the PATH it is given alone, never in the folder it runs in', () => {
+    const git = 'C:\\Git\\cmd\\git.exe'
+    expect(on('C:\\Windows;"C:\\Git\\cmd"', git).of('git')).toBe(git)
+    expect(on('C:\\Windows', git).of('git')).toBeUndefined()
+    // `.`, an empty folder and a relative one are the folder it runs in.
+    expect(on('.;;tools', 'git.exe', '.\\git.exe', 'tools\\git.exe').of('git')).toBeUndefined()
+  })
+
+  it('is as Node finds it otherwise: its ending added, by its own first, and as it is where it is a path', () => {
+    const [plain, com, exe] = ['C:\\a\\x.y', 'C:\\a\\x.y.com', 'C:\\a\\x.y.exe']
+    expect(on('C:\\a', plain, com, exe).of('x.y')).toBe(plain)
+    expect(on('C:\\a', com, exe).of('x.y')).toBe(com)
+    expect(on('C:\\a', 'C:\\a\\git').of('git')).toBeUndefined()
+    expect(on('', exe).of('C:\\b\\git.exe')).toBe('C:\\b\\git.exe')
+  })
+
+  it.runIf(process.platform === 'win32')('never runs a program that came with the folder it runs in', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'althar-spawner-'))
+    copyFileSync(process.execPath, join(folder, 'althar-planted.exe'))
+    const planted = { ...node(''), command: 'althar-planted', cwd: folder }
+    for (const start of [startApart, startHere]) expect((await start(planted).result).error?.code).toBe('ENOENT')
+    // It runs where its own folder is on its PATH.
+    expect((await startApart({ ...planted, env: { ...process.env, PATH: folder, Path: undefined } }).result).code).toBe(0)
+  })
+})
 
 describe('a command started apart', () => {
   it('comes back with what it printed, what it read and how it ended', async () => {

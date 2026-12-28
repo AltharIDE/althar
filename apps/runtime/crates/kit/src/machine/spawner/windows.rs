@@ -9,6 +9,7 @@ use std::os::windows::io::{
     AsHandle as _, AsRawHandle as _, FromRawHandle as _, OwnedHandle, RawHandle,
 };
 use std::os::windows::process::CommandExt as _;
+use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -72,8 +73,37 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Where a command named without its folder is, on the PATH it is given alone; none where it isn't there. Left to look
+/// for it, Rust looks beside this program and on this process's own PATH too, and Node in the folder the command runs in,
+/// where a `git.exe` that came with someone's repository would run in place of git. One named by its path is as it is.
+fn program_of(command: &Command) -> Option<PathBuf> {
+    let named = command.command.to_string_lossy();
+    if named.contains(['\\', '/', ':']) {
+        return Some(PathBuf::from(&command.command));
+    }
+    let path = command
+        .env
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+        .map(|(_, value)| value.clone())
+        .or_else(|| std::env::var_os("PATH"))?;
+    let own = named.contains('.').then(|| named.to_string());
+    let names: Vec<String> = own
+        .into_iter()
+        .chain([format!("{named}.com"), format!("{named}.exe")])
+        .collect();
+    std::env::split_paths(&path)
+        // One that isn't absolute would be read from the folder the command runs in.
+        .filter(|folder| folder.is_absolute())
+        .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
+        .find(|program| program.is_file())
+}
+
 /// Runs a command to its end on this thread.
 pub(super) fn run(command: &Command, control: &Arc<Control>) -> Ended {
+    let Some(program) = program_of(command) else {
+        return Ended::failed(&command.command, &io::ErrorKind::NotFound.into());
+    };
     let wake = match event() {
         Ok(event) => Arc::new(event),
         Err(error) => return Ended::failed(&command.command, &error),
@@ -88,7 +118,7 @@ pub(super) fn run(command: &Command, control: &Arc<Control>) -> Ended {
     } else {
         None
     };
-    let mut process = std::process::Command::new(&command.command);
+    let mut process = std::process::Command::new(program);
     process
         .args(&command.args)
         .env_clear()
@@ -318,4 +348,28 @@ fn event() -> io::Result<OwnedHandle> {
 fn wake(event: &OwnedHandle) {
     // SAFETY: the event is open while it is borrowed.
     unsafe { SetEvent(event.as_raw_handle()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_program_on_the_path_it_is_given_and_never_in_the_folder_it_runs_in() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let planted = folder.path().join("althar-planted.exe");
+        std::fs::write(&planted, "").expect("written");
+        let on = |path: &std::ffi::OsStr| {
+            let mut command = Command::new("althar-planted");
+            command.cwd = Some(folder.path().to_owned());
+            command.env = vec![("Path".into(), path.to_owned())];
+            program_of(&command)
+        };
+        assert_eq!(on(folder.path().as_os_str()), Some(planted.clone()));
+        assert_eq!(on(".;;C:\\nowhere-althar".as_ref()), None);
+        assert_eq!(
+            program_of(&Command::new(planted.as_os_str())),
+            Some(planted)
+        );
+    }
 }

@@ -166,7 +166,7 @@ impl ReadLane {
         let (answer, answered) = oneshot::channel::<Answer<rusqlite::Result<R>>>();
         let lane = self.lane;
         let job: Job = Box::new(move |reader: &mut Reader| {
-            let _held = (room, sent);
+            let held = (room, sent);
             if answer.is_closed() {
                 return;
             }
@@ -182,6 +182,8 @@ impl ReadLane {
                     "A store reader stopped; the next read starts another"
                 );
             }
+            // Its place is free before it answers: whoever hears the answer finds the lane without it.
+            drop(held);
             let _ = answer.send(result);
         });
         self.jobs

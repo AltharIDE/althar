@@ -40,6 +40,11 @@ impl Platform {
 /// What the rules look up on the disk, and nothing they change there. Every answer is a plain one: what can't be read is
 /// not there.
 pub trait Disk: Send + Sync {
+    /// Whether its paths are Windows'.
+    fn is_windows(&self) -> bool {
+        cfg!(windows)
+    }
+
     /// Where a path really is, with symlinks followed (`realpathSync`); none where it isn't there or can't be read.
     fn real_path(&self, path: &str) -> Option<String>;
 

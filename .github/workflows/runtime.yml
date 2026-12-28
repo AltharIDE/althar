@@ -11,7 +11,8 @@ name: runtime
 # - `together`: the two languages on the same thing. A profile either store made opens in the other, and neither opens
 #   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol.
 # - `compared`: the harness that holds one runtime to the other (packages/runtime-conformance), each a process: the
-#   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing.
+#   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
+#   one held to the TypeScript's on the scenarios whose calls it serves.
 #
 # Until the Rust runtime ships it holds up nobody else's change: the merge queue doesn't wait for this workflow.
 on:
@@ -30,7 +31,9 @@ on:
       - 'packages/runtime/src/api/testing/**'
       - 'packages/runtime/src/kit/**'
       - 'packages/runtime/src/policy/**'
+      - 'packages/runtime/src/store/artifacts/diagnostics.ts'
       - 'packages/runtime/src/store/instance/clientContext.ts'
+      - 'packages/runtime/src/store/records/**'
       - 'packages/runtime/src/store/tools/mcpActs.ts'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
@@ -111,10 +114,11 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - run: cargo clippy --locked $CRATES --all-targets -- -D warnings
-      - run: cargo test --locked $CRATES
+      # Every crate's tests, though one fails: what differs on a system is said in one run.
+      - run: cargo test --locked --no-fail-fast $CRATES
       # The conformance harness's hold on it, which a build for people doesn't have.
       - run: cargo clippy --locked -p althar-runtime --features althar-runtime/testing --all-targets -- -D warnings
-      - run: cargo test --locked -p althar-runtime --features althar-runtime/testing
+      - run: cargo test --locked --no-fail-fast -p althar-runtime --features althar-runtime/testing
 
   together:
     name: Runtime in Rust, with the TypeScript
@@ -157,7 +161,7 @@ jobs:
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -175,3 +179,11 @@ jobs:
         working-directory: packages/runtime-conformance
         env:
           ALTHAR_SCENARIO_TIMES: '3'
+      # The Rust runtime against the TypeScript one, on every scenario whose calls it serves (apps/runtime/owed.json).
+      - run: rustup show
+      - run: cargo build --locked -p althar-runtime --features althar-runtime/testing
+      - run: bun run test tests/scenarios.test.ts --maxWorkers=1
+        working-directory: packages/runtime-conformance
+        env:
+          ALTHAR_RUNTIME_PROGRAM: ${{ github.workspace }}/target/debug/althar-runtime
+          ALTHAR_SCENARIOS_SERVED: '1'

@@ -51,6 +51,10 @@ impl MadeDisk {
 }
 
 impl Disk for MadeDisk {
+    /// Its paths are as the TypeScript wrote them, on Linux, whatever this runs on.
+    fn is_windows(&self) -> bool {
+        false
+    }
     fn real_path(&self, asked: &str) -> Option<String> {
         let paths = Paths::posix("/repo/packages/runtime");
         let path = if on_a_drive(asked) {
