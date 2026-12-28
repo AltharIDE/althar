@@ -54,6 +54,7 @@ pub fn read_failed(failed: ReadError) -> Value {
         }
         ReadError::Coded(code) => told(&code),
         ReadError::Git(failed) => git_failed(failed),
+        ReadError::Owed(part) => json!({ "owed": part }),
         other => panic!("{other}"),
     }
 }
@@ -183,6 +184,9 @@ impl Functions {
         let maybe = |at: usize| args.get(at).and_then(Value::as_str);
         let text = |at: usize| maybe(at).expect("text");
         let at = Path::new(maybe(0).unwrap_or_default());
+        if let Some(made) = crate::local_calls::making(git, name, args).await {
+            return made;
+        }
         match name {
             "readCheckout" => {
                 let read = read_checkout(git, at).await;
@@ -256,7 +260,11 @@ impl Functions {
                 answered(piece).map(versioned)
             }
             "launch" | "rows" | "sweep" | "mend" | "git" | "bringBack" | "unbranched"
-            | "branchOnFirstWrite" | "findBasesAgain" => self.on_record.call(git, name, args).await,
+            | "branchOnFirstWrite" | "findBasesAgain" | "place" | "settled" | "reopened"
+            | "placeBroughtBack" | "foldersBackFor" | "moveToLocal" | "moveToWorktree"
+            | "waitMove" | "dropMove" | "madeHere" | "leftIn" | "who" => {
+                self.on_record.call(git, name, args).await
+            }
             _ => crate::folder_calls::call(git, name, args).await,
         }
     }

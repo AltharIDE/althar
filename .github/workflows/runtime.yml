@@ -45,6 +45,7 @@ on:
       - 'packages/runtime/src/store/threads/threads.ts'
       - 'packages/runtime/src/store/tools/mcpActs.ts'
       - 'packages/runtime/src/store/words/**'
+      - 'packages/runtime/src/workspace/projects/projects.ts'
       - 'packages/runtime/src/workspace/projects/startsFrom.ts'
       - 'packages/runtime/src/workspace/worktrees/**'
       - 'packages/runtime/tests/kit/**'

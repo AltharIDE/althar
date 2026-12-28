@@ -9,14 +9,14 @@ use serde_json::{Value, json};
 use crate::calls::Functions;
 use crate::stage::{Stage, althar, git};
 
-const TASK: &str = "task_00000000000000000000000000000001";
+pub const TASK: &str = "task_00000000000000000000000000000001";
 
 fn row(table: &str, columns: &str, values: &str) -> Value {
     format!("INSERT INTO {table} ({columns}) VALUES ({values})").into()
 }
 
 /// A task's worktree on its branch in a repository, and the record of it.
-fn placed(stage: &Stage, state: &str) -> Vec<Value> {
+pub fn placed(stage: &Stage, state: &str) -> Vec<Value> {
     let repo = stage.root.join("repo");
     fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -82,7 +82,7 @@ fn placed(stage: &Stage, state: &str) -> Vec<Value> {
 }
 
 /// A launch over the record, and how many of a kind it holds.
-async fn launched(stage: &Stage, rows: Vec<Value>) -> Functions {
+pub async fn launched(stage: &Stage, rows: Vec<Value>) -> Functions {
     let functions = Functions::new(althar().0);
     let (store, trees) = (stage.root.join("record.sqlite"), stage.root.join("trees"));
     let args = [json!(store), json!(trees), json!(rows)];

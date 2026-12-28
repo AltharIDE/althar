@@ -20,6 +20,8 @@ pub mod diffs;
 pub mod file_bytes;
 pub mod first_write;
 pub mod hunks;
+pub mod local;
+pub mod making;
 pub mod new_files;
 pub mod other_tasks;
 pub mod other_tasks_words;

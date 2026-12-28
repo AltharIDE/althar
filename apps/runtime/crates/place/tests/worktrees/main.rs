@@ -4,12 +4,14 @@
 mod calls;
 mod coordinator;
 mod folder_calls;
+mod local_calls;
 mod mending;
 mod readers;
 mod reading;
 mod record_calls;
 mod removing;
 mod stage;
+mod stays;
 mod work_kept;
 
 use serde_json::Value;
@@ -29,6 +31,23 @@ async fn does_as_the_typescript_does(cases: &str, at_least: usize) {
 /// What makes room in the repository for a worktree put back: a prune there, and here the one record in the way (`restored`).
 fn makes_room(args: &Value) -> bool {
     args[0] == "worktree" && args[1] != "add" && args[1] != "repair"
+}
+
+/// As a worktree goes for its task to work Local: removed by force there, and here once nothing in it would go with it
+/// (`local::letting_go`).
+fn lets_go(args: &Value) -> bool {
+    let looks = args[0] == "status" && args[3] == "--no-renames";
+    makes_room(args) || looks || (args[0] == "rev-list" && args[4] == "--glob=refs/*")
+}
+
+/// Failed as the TypeScript's did, with less asked: of what is asked at once, the first to fail leaves unasked what hadn't
+/// started, where the TypeScript starts them all first.
+fn failed_sooner(ours: &Value, theirs: &Value) -> bool {
+    let (Some(asked), Some(all)) = (ours["git"].as_array(), theirs["git"].as_array()) else {
+        return false;
+    };
+    let same = ours.get("failed").is_some() && ours.get("failed") == theirs.get("failed");
+    same && !asked.is_empty() && asked.iter().all(|args| all.contains(args))
 }
 
 async fn held(cases: &str, at_least: usize, aside: fn(&Value) -> bool) {
@@ -53,7 +72,8 @@ async fn held(cases: &str, at_least: usize, aside: fn(&Value) -> bool) {
                 }
                 told
             };
-            if but(made) != but(kept) {
+            let (ours, theirs) = (but(made), but(kept));
+            if ours != theirs && !failed_sooner(&ours, &theirs) {
                 differ.push(format!(
                     "{name}: {call}\n  TypeScript: {kept}\n  Rust:       {made}"
                 ));
@@ -83,4 +103,10 @@ async fn every_case_does_beside_a_tasks_own_folder_what_the_typescript_does() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_case_keeps_in_the_record_what_the_typescript_does() {
     held(include_str!("../vectors/records.json"), 30, makes_room).await;
+}
+
+/// Where a task works: its worktree made, the person's checkout taken, given back, and moved to and from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_case_places_a_task_as_the_typescript_does() {
+    held(include_str!("../vectors/local.json"), 40, lets_go).await;
 }

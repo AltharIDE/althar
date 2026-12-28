@@ -570,7 +570,7 @@
     },
     "packages/runtime/tests/workspace/worktrees/room.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/mending.rs"],
-      "owed": "What a folder needs, when it is refused and one brought back are held; a new task's and a review's copy come with tasks (R2) and reviews (R4)."
+      "owed": "What a folder needs, when it is refused, one brought back and one made are held; a review's copy comes with reviews (R4)."
     },
     "packages/runtime/tests/workspace/worktrees/worktreeRemoval.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/main.rs"],
@@ -620,13 +620,27 @@
     "packages/runtime/tests/workspace/worktrees/worktreeRepairWords.test.ts": {
       "rust": ["apps/runtime/crates/place/src/worktrees/repair_words.rs"]
     },
+    "packages/runtime/tests/workspace/worktrees/local.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/stays.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
+      "owed": "The checkout taken, asked about, given back and moved to and from is held; a Local plan's waits on its card, the coordinator's word and a task made come with tasks and sessions (R2, R3)."
+    },
+    "packages/runtime/tests/workspace/projects/workToward.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
+      "owed": "Which branch a task goes to, what it starts from and one pointed elsewhere before it starts are held; the project's setting, pull requests and release branches come with projects (R2) and changes (R4)."
+    },
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
       "owed": "A quick task's branch as its lead first writes, in one repository or several, is held; its turns, rounds, plans and moves come with tasks and sessions (R2, R3)."
     },
     "packages/runtime/tests/workflow/tasks/folderCleanup.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/mending.rs", "apps/runtime/crates/place/tests/worktrees/work_kept.rs"],
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/mending.rs",
+        "apps/runtime/crates/place/tests/worktrees/work_kept.rs"
+      ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
       "owed": "A folder brought back is held; what removes one, measures it and sets it up again comes with launches (R2)."
     },

@@ -12,6 +12,7 @@ use althar_record::{Ledger, Making, Options, Store};
 use althar_rt_place::worktrees::bases_found::find_bases_again;
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::first_write::{Writes, branch_on_first_write, unbranched};
+use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, Repaired, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_store::{ActError, Instance, Lane, Reads};
@@ -20,8 +21,9 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::calls::{git_failed, maybe, read_failed, strings, told};
+use crate::local_calls;
 
-const PERSON: &str = "act_00000000000000000000000000000001";
+pub const PERSON: &str = "act_00000000000000000000000000000001";
 
 /// A launch over a store: what is let go of as the next one starts.
 struct Launched {
@@ -30,6 +32,7 @@ struct Launched {
     instance: Instance,
     repair: Arc<WorktreeRepair>,
     folders: Arc<Folders>,
+    local: Local,
     _mends: Mends,
     scope: Scope,
 }
@@ -38,7 +41,7 @@ struct Launched {
 #[derive(Default)]
 pub struct OnRecord(Mutex<Option<Launched>>);
 
-fn act_failed(failed: ActError) -> Value {
+pub fn act_failed(failed: ActError) -> Value {
     match failed {
         ActError::Refused(code) => told(&code),
         ActError::Read(failed) => read_failed(failed),
@@ -89,15 +92,24 @@ fn launch(git: &Git, file: &Path, worktree_root: PathBuf, rows: &[String]) -> La
         git: git.clone(),
         ledger: ledger.clone(),
         instance: instance.clone(),
-        worktree_root,
+        worktree_root: worktree_root.clone(),
         room: Room::default(),
     }));
+    let local = Local::new(local::Parts {
+        git: git.clone(),
+        ledger: ledger.clone(),
+        instance: instance.clone(),
+        worktree_root,
+        room: Room::default(),
+        folders: folders.clone(),
+    });
     Launched {
         reads: Reads::new(store),
         ledger,
         instance,
         repair,
         folders,
+        local,
         _mends: mends,
         scope,
     }
@@ -193,7 +205,7 @@ impl OnRecord {
                 });
                 Ok(found.collect())
             }
-            other => panic!("no function is named {other}"),
+            other => local_calls::call(&on.local, &on.reads, other, args).await,
         }
     }
 }
