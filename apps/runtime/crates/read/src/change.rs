@@ -1,0 +1,120 @@
+//! A pull request as Althar last saw it (`changeOf`, packages/runtime/src/connections/codeHosts/changeSnapshot.ts): its
+//! external link's snapshot, in the contract's shape.
+
+use althar_rt_store::ReadError;
+use althar_wire::generated::ChecksSummaryListItem;
+use serde_json::{Map, Value, json};
+
+use crate::json::{decoded, is_true, text, text_or_null};
+
+/// The product a code host or tracker is (`productInfo`, packages/connectors), by a snapshot's word for it.
+pub const PRODUCTS: [&str; 9] = [
+    "github",
+    "gitlab",
+    "bitbucket_cloud",
+    "bitbucket_dc",
+    "linear",
+    "jira_cloud",
+    "jira_dc",
+    "trello",
+    "clickup",
+];
+
+/// A key's number, or null (`number`).
+pub fn number(value: &Value, key: &str) -> Value {
+    value
+        .get(key)
+        .filter(|found| found.is_number())
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn count(value: &Value, key: &str) -> Value {
+    match number(value, key) {
+        Value::Null => json!(0),
+        found => found,
+    }
+}
+
+/// `changeOf`, as JSON of the contract's `ChangeSummary`; none where it isn't one. What merging it needs, worked out from
+/// the host's rules, isn't read here yet, so a snapshot with rules is owed.
+pub fn change_of(
+    value: &Value,
+    product: &str,
+    listening: bool,
+) -> Result<Option<Map<String, Value>>, ReadError> {
+    let state = text(value, "state");
+    let n = number(value, "number");
+    if n.is_null() || !PRODUCTS.contains(&product) || !["open", "merged", "closed"].contains(&state)
+    {
+        return Ok(None);
+    }
+    if value.get("rules").is_some_and(|rules| !rules.is_null()) {
+        return Err(ReadError::Owed("what merging a pull request needs"));
+    }
+    let null = Value::Null;
+    let words = value.get("words").unwrap_or(&null);
+    let word = |key, or: &str| text_or_null(words, key).unwrap_or_else(|| or.to_owned());
+    let texts = |value: Option<&Value>| -> Vec<String> {
+        let list = value.and_then(Value::as_array);
+        list.into_iter()
+            .flatten()
+            .filter_map(|one| one.as_str().map(ToOwned::to_owned))
+            .collect()
+    };
+    let checks = value.get("checks").filter(|checks| !checks.is_null());
+    let checks = checks.map(|checks| {
+        let outcome = text(checks, "outcome");
+        let list = checks.get("list").cloned().unwrap_or_else(|| json!([]));
+        let runs = list.as_array().map(Vec::as_slice);
+        let reads = runs.is_some_and(|runs| {
+            runs.iter().all(|run| decoded::<ChecksSummaryListItem>(Some(run)).is_some())
+        });
+        json!({
+            "outcome": if ["running", "passed", "failed"].contains(&outcome) { outcome } else { "none" },
+            "passed": count(checks, "passed"),
+            "failed": count(checks, "failed"),
+            "running": count(checks, "running"),
+            "total": count(checks, "total"),
+            "failing": texts(checks.get("failing")),
+            "list": if reads { list } else { json!([]) },
+        })
+    });
+    let mut change = json!({
+        "product": product,
+        "number": n,
+        "title": text(value, "title"),
+        "url": text(value, "url"),
+        "state": state,
+        "draft": is_true(value, "draft"),
+        "noun": word("noun", "pull request"),
+        "short": word("short", "PR"),
+        "prefix": word("prefix", "#"),
+        "repository": texts(value.get("repository")).join("/"),
+        "slug": null,
+        "additions": number(value, "additions"),
+        "deletions": number(value, "deletions"),
+        "changedFiles": number(value, "changedFiles"),
+        "checks": checks,
+        "head": text_or_null(value, "headSha"),
+        "listening": listening,
+        "localHead": null,
+        "unpushed": 0,
+        "diverged": null,
+    });
+    let Some(said) = change.as_object_mut() else {
+        return Ok(None);
+    };
+    if let Some(target) = text_or_null(value, "target") {
+        said.insert("target".to_owned(), target.into());
+    }
+    if let Some(conflicts @ Value::Bool(_)) = value.get("conflicts") {
+        said.insert("conflicts".to_owned(), conflicts.clone());
+    }
+    for key in ["queued", "maintainerEdit"] {
+        if is_true(value, key) {
+            said.insert(key.to_owned(), true.into());
+        }
+    }
+    Ok(Some(std::mem::take(said)))
+}

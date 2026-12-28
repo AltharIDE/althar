@@ -1,0 +1,19 @@
+# The pure rules agents' requests are read by (packages/runtime/src/policy/rules; docs/plans/native/runtime.md, 1.2): so
+# far how what an agent asks reads at a glance, which every screen that shows it says. Held to the TypeScript by vectors.
+[package]
+name = "althar-rules"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+regex.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+

@@ -13,7 +13,7 @@ use futures_util::stream::{once, pending};
 use serde_json::Value;
 
 use crate::errors::not_yet_served;
-use crate::{Services, devices, workspace};
+use crate::{Services, devices, home, workspace};
 
 /// The API, as far as it is served.
 pub struct Api(pub Arc<Services>);
@@ -40,6 +40,10 @@ macro_rules! served {
 served! {
     answer GetConnectionInfo => devices::connection_info;
     answer Status => workspace::status;
+    answer ListProjects => home::list_projects;
+    answer GetHome => home::get_home;
+    answer GetBoard => home::get_board;
+    answer GetOlderSettled => home::get_older_settled;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
     stream WatchLive => workspace::watch_live;

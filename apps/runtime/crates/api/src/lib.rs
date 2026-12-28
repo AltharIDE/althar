@@ -4,6 +4,7 @@
 
 mod devices;
 pub mod errors;
+mod home;
 pub mod router;
 mod workspace;
 

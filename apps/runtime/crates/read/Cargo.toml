@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 althar-kit = { path = "../kit" }
+althar-rules = { path = "../rules" }
 althar-rt-store = { path = "../store" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 rusqlite.workspace = true

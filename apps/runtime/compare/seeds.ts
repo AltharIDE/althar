@@ -8,6 +8,7 @@ import { Effect, Layer } from 'effect'
 import { startupProfile } from '../../desktop/e2e/startupProfile'
 import { Connections } from '../../../packages/runtime/src/connections/connections'
 import { Coordinator } from '../../../packages/runtime/src/coordinator/coordinator'
+import { Queries } from '../../../packages/runtime/src/read/queries/queries'
 import { envelope } from '../../../packages/runtime/src/runtime'
 import { Instance } from '../../../packages/runtime/src/store/instance/instance'
 import { Folders } from '../../../packages/runtime/src/workspace/projects/folders'
@@ -45,7 +46,7 @@ export const busy = ({ items, turns, old }: { readonly items: number; readonly t
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const context = yield* Layer.build(
-          Layer.provideMerge(Folders.layer, runtime(database, {}, { connectors: fakeConnectors({ github }) })),
+          Layer.provideMerge(Layer.mergeAll(Folders.layer, Queries.layer), runtime(database, {}, { connectors: fakeConnectors({ github }) })),
         )
         return yield* Effect.gen(function* () {
           const instance = yield* Instance
