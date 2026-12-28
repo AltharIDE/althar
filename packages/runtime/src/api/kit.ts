@@ -304,7 +304,7 @@ export const apiKit = Effect.gen(function* () {
   const accountStatus = (account: Account, recheck: boolean) =>
     Effect.gen(function* () {
       const check = yield* signIns.account(account, recheck)
-      const out = yield* limits.exhaustedAccount(account.id)
+      const out = yield* limits.blockedAccount(account.id)
       const waiting = yield* limits.outAccount(account.id)
       const quotas = yield* limits.quotasOut(account.id)
       const providers = yield* signIns.providers(account, check)

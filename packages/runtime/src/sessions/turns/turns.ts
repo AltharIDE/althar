@@ -1455,7 +1455,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     ).pipe(Effect.orElseSucceed(() => true))
 
   /** Whether what the session is on now is out of usage: its account's quota for the model it is on. */
-  const outNow = (running: Running) => Effect.flatMap(sessionUse(running.sessionId), (use) => limits.outAccount(running.account.id, use))
+  const outNow = (running: Running) =>
+    Effect.flatMap(sessionUse(running.sessionId), (use) =>
+      // What is sent to a session goes, though a reading shows nothing left: only a turn refused holds it.
+      limits.outAccount(running.account.id, { ...use, refused: true }),
+    )
 
   /** Its queued turn waits for its account's reset, until `out.until`: its card says so once it begins to, and then each time the reset moves. */
   const heldForUsage = (running: Running, out: { readonly agentId: string; readonly accountId: string; readonly until: string }) =>

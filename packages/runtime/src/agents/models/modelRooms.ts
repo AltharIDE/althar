@@ -47,7 +47,7 @@ export const modelRooms = (projectId?: string) =>
         const room = yield* limits.room(starts.value.id, named)
         if (Option.isNone(room)) continue
         // Marked out of usage by the one rule steering goes by: the figure above is its last read, which the picker mustn't pass for room.
-        const out = yield* limits.exhaustedAccount(starts.value.id, { model: named }).pipe(Effect.orElseSucceed(() => Option.none()))
+        const out = yield* limits.blockedAccount(starts.value.id, { model: named }).pipe(Effect.orElseSucceed(() => Option.none()))
         rooms.push({
           agentId,
           model: model.id,

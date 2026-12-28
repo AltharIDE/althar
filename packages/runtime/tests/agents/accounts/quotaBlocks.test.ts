@@ -261,9 +261,18 @@ describe('whose quota a refusal is of', () => {
     assert.isUndefined(blockOf([fact(0, at(72))], Date.parse(at(72))))
   })
 
-  it('takes no new work for seven days where no reset is known', () => {
-    assert.isDefined(blockOf([fact(0)], Date.parse(at(7 * 24 - 1))))
-    assert.isUndefined(blockOf([fact(0)], Date.parse(at(7 * 24))))
+  it('is out still past the seven days a step may try it after, where no reset is known', () => {
+    const block = blockOf([fact(0)], Date.parse(at(8 * 24)))
+    assert.strictEqual(block?.tryAt, at(7 * 24))
+    assert.strictEqual(block?.endsAt, at(40 * 24))
+  })
+
+  it('counts a reading with nothing left as no try, nor as a refusal', () => {
+    const read = { ...fact(5), refused: false }
+    assert.strictEqual(blockOf([fact(0), read], now)?.triedAgainAt, at(1))
+    assert.isFalse(blockOf([read], now)?.refused)
+    // What was refused before the last reset says nothing of now.
+    assert.isFalse(blockOf([fact(0, at(3)), read], Date.parse(at(6)))?.refused)
   })
 
   it('is of the models with a limit of their own only where the plan’s others have room', () => {
@@ -318,8 +327,8 @@ describe('a reading that showed nothing left', () => {
       { kind: 'other', spend: true, usedPercent: 100, resetsAt: late },
     ]
     assert.deepStrictEqual(usedUp({ windows, observedAt: soon }, Date.UTC(2026, 0, 1)), [
-      { pool: null, resetsAt: late },
-      { pool: 'opus', resetsAt: soon },
+      { pool: null, resetsAt: late, observedAt: soon },
+      { pool: 'opus', resetsAt: soon, observedAt: soon },
     ])
   })
 })

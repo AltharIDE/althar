@@ -1,5 +1,6 @@
 import { copilotDefinition } from './copilot'
 import type { InAppSignIn } from '../signIn/signInFlow'
+import { claudeSubscription } from '../signIn/subscription'
 import type { NativeProcessHooks } from '../native/tools'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -197,6 +198,8 @@ export interface AgentDefinition<Id extends string = string> {
      * person must sign in again has one: never a token it renews by itself.
      */
     readonly endsAt?: (output: string) => string | undefined
+    /** Which subscription it is on, from the same output, as a fingerprint (`signIn/subscription.ts`); undefined where it can't be told from another. */
+    readonly subscription?: (output: string) => string | undefined
     /**
      * For an agent that reaches several providers, each with a sign-in of its
      * own (OpenCode: `opencode-go/glm-5.3`): the providers its status lists
@@ -1286,6 +1289,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       read: loggedInField,
       paidBy: claudePaidBy,
       endsAt: claudeEndsAt,
+      subscription: claudeSubscription,
       login: 'claude auth login',
       inApp: { kind: 'claude-login', ways: ['browser'], run: () => ({ command: 'claude', args: ['auth', 'login', '--claudeai'] }) },
       // Its sign-in is a Keychain item named after the home's path, which deleting the folder would leave behind.

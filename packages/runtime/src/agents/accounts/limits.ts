@@ -9,13 +9,14 @@ import {
 } from '@althar/provider-adapters'
 import type { ProjectId } from '@althar/domain'
 import { Clock, Context, Duration, Effect, Layer, Option, Random, type Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type Account, Accounts } from './accounts'
 import { Agents } from '../../store/instance/config'
 import { NotFound } from '../../kit/errors/errors'
 import { accountsOf, accountStrategyOf, Policies, usageLimitOf } from '../../policy/policies'
-import { blocksUse, type ProviderOf, type QuotaBlock, quotaBlocks, type QuotaUse } from './quotaBlocks'
+import { askedOf, blocksUse, type QuotaBlock, quotaBlocks, quotasOf, type QuotaUse, signedInAgain } from './quotaBlocks'
 import { SignIns } from './signIns'
 import { type AgentModels, Models, takesWork } from '../models/models'
 import { isAgentOff } from '../models/preferences'
@@ -30,8 +31,9 @@ import { Installs, isInstalled } from '../installs/installs'
  * within it, from the turn that reached its limit until its reset, or until
  * it is seen to work again. An account is out for the work asked about where
  * one of its quotas stops that work, and an agent where all its accounts are.
- * Where no reset is known, what waits tries again now and then (`out`), while
- * new work goes elsewhere (`exhausted`). What the work does meanwhile is one of the project's rules (Policies):
+ * Where no reset is known, what waits tries again now and then (`out`), and
+ * new work goes elsewhere (`exhausted`), but for one step at a time once that
+ * is long ago; it is out still, until it is seen to work (`blocked`). What the work does meanwhile is one of the project's rules (Policies):
  * move on (the default), to the agent's next account and
  * then the next free agent; wait for the reset; or ask the person, with who
  * could take it over.
@@ -132,7 +134,7 @@ export const lowWords = (input: {
 
 /**
  * An account that is out: when it resets, where that is known, and until when it counts as out: that reset, or, where it isn't
- * known, its next try (`out`) or how long no new work goes to it (`exhausted`).
+ * known, its next try (`out`), when new work may try it (`exhausted`) or how long it counts as out at all (`blocked`).
  */
 export interface Out {
   readonly agentId: string
@@ -287,6 +289,9 @@ export interface Takeover extends ModelChoice {
 
 type Failure = SqlError.SqlError | Schema.SchemaError
 
+/** Whom an account is out for: what waits for it, new work, or anyone, until it is seen to work again. */
+type OutFor = 'waiting' | 'new' | 'known'
+
 export class Limits extends Context.Service<
   Limits,
   {
@@ -308,27 +313,31 @@ export class Limits extends Context.Service<
      * run on (in the project, where given: its first, unless it rotates),
      * the soonest back. For the work named, or, with no model, for all the
      * agent offers. For what waits for it: with no reset known, it isn't out
-     * from its next try on, though nothing showed that it is back.
+     * from its next try on, though nothing showed that it is back. A reading
+     * with nothing left counts as a refusal does, unless `refused` is asked.
      */
     out(agentId: string, projectId?: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, Failure>
-    /** As `out`, for placing new work: with no reset known, still out until it is seen to work again. */
+    /** As `out`, for placing new work: with no reset known, still out, but for one step at a time as a try, once that is long ago. */
     exhausted(agentId: string, projectId?: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, Failure>
+    /** As `out`, until it is seen to work again: a try that is due says nothing of whether it does. */
+    blocked(agentId: string, projectId?: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, Failure>
     /** Whether the project moves work on to the agent's next account when one runs out: the person's to turn on (ADR-012). */
     rotates(projectId: string): Effect.Effect<boolean, Failure>
     /** Whether an account is out now for the work named, and until when: as `out`. */
     outAccount(accountId: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, SqlError.SqlError>
     /** Whether new work stays off an account: as `exhausted`. */
     exhaustedAccount(accountId: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, SqlError.SqlError>
+    /** Whether an account isn't seen to work again yet: as `blocked`. */
+    blockedAccount(accountId: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, SqlError.SqlError>
     /** An account's quotas that are out now, each by whose it is and when it resets. */
     blocks(accountId: string): Effect.Effect<ReadonlyArray<QuotaBlock>, SqlError.SqlError>
     /** The same as the window shows them: each with the models it stops, by the agent's ids, or null for every one. */
     quotasOut(accountId: string): Effect.Effect<ReadonlyArray<QuotaOut>, SqlError.SqlError>
     /**
-     * Lets go what the account ran out of here, with the reading of its plan, as it signs out or another sign-in takes its place:
-     * they were the sign-in's before, which may be someone else's. One back on the same subscription is refused once, and out
-     * again. A worker's own sign-in is not touched by it.
+     * The account signed out, or in again, on the subscription named where it is known: what it ran out of here stays with the
+     * sign-in before, and its reading goes, unless both are on the same subscription. A worker's own sign-in is not touched by it.
      */
-    signedInAgain(accountId: string): Effect.Effect<void, SqlError.SqlError>
+    signedInAgain(accountId: string, subscription?: string): Effect.Effect<void, SqlError.SqlError>
     /** How much room an account's plan has, for a model where named: its tightest window as last read; none where nothing is read. */
     room(accountId: string, model?: string): Effect.Effect<Option.Option<Room>, SqlError.SqlError>
     /**
@@ -336,7 +345,13 @@ export class Limits extends Context.Service<
      * and `outAccount` say, or with no room left on its model by the plan's latest reading, though no limit was hit yet.
      */
     spent(
-      lead: { readonly agentId: string; readonly accountId: string | null; readonly model: string | null },
+      lead: {
+        readonly agentId: string
+        readonly accountId: string | null
+        readonly model: string | null
+        /** The worker it would lead on; this computer without one. */
+        readonly workerId?: string | null
+      },
       projectId?: string,
     ): Effect.Effect<Option.Option<Out>, Failure>
     /**
@@ -367,6 +382,8 @@ export class Limits extends Context.Service<
       readonly model?: string
       /** Before lowering a model, prefer accounts above this remaining share; fixed-account mode still stays fixed. */
       readonly reserve?: number
+      /** The worker it runs on, whose own quotas count, not this computer's. */
+      readonly workerId?: string | null
     }): Effect.Effect<Account, Failure | NotFound>
     /**
      * The strongest free model on a plan, besides the agents given. Models
@@ -385,8 +402,8 @@ export class Limits extends Context.Service<
       readonly other?: ModelChoice
       /** As `standing`'s: a review never goes to the step it reviews. */
       readonly reviewing?: boolean
-      /** The worker the work runs on, whose own quotas count too. */
-      readonly workerId?: string | null
+      /** The worker the work runs on, whose own quotas count, not this computer's: for each choice, where that decides it. */
+      readonly workerId?: string | null | ((choice: ModelChoice) => string | null)
     }): Effect.Effect<Takeover | undefined, Failure>
     /**
      * Who could take over work a usage limit stopped, as the person picks
@@ -411,7 +428,7 @@ export class Limits extends Context.Service<
      */
     canTakeOver(
       choices: ReadonlyArray<{ readonly agentId: string; readonly accountId: string; readonly model?: string | null }>,
-      workerId?: string | null,
+      workerId?: string | null | ((choice: ModelChoice) => string | null),
     ): Effect.Effect<boolean, Failure>
     /**
      * Where work on the agent's model can run: there, unless the person turned the model off for the agent; then the same
@@ -470,7 +487,7 @@ export class Limits extends Context.Service<
   static readonly layer: Layer.Layer<
     Limits,
     never,
-    SqlClient.SqlClient | Agents | SignIns | Accounts | Policies | Models | ModelFacts | Installs
+    SqlClient.SqlClient | Agents | SignIns | Accounts | Policies | Models | ModelFacts | Installs | SecureRandom.SecureRandom
   > = Layer.effect(
     Limits,
     Effect.gen(function* () {
@@ -482,6 +499,7 @@ export class Limits extends Context.Service<
       const models = yield* Models
       const facts = yield* ModelFacts
       const installs = yield* Installs
+      const random = yield* SecureRandom.SecureRandom
 
       /** The agent's accounts the project allows, in the person's order: every one, unless its rules name some. */
       const allowed = (agentId: string, projectId?: string) =>
@@ -495,22 +513,18 @@ export class Limits extends Context.Service<
         })
 
       const definitionOf = (agentId: string) => agents.list.find((entry) => entry.definition.id === agentId)?.definition
-      const providerOf =
-        (agentId: string): ProviderOf =>
-        (model) =>
-          definitionOf(agentId)?.signIn.providers?.of(model)
-      /** Whether an agent's reading is of the provider's plan: OpenCode's is OpenCode Go's, and says nothing of its others. */
-      const reads = (agentId: string) => (provider: string) => definitionOf(agentId)?.signIn.providers?.plans?.includes(provider) ?? true
+      const quotasOn = (agentId: string) => quotasOf(definitionOf(agentId))
+      const providerOf = (agentId: string) => quotasOn(agentId).providerOf
 
       const blocksOf = (account: Pick<Account, 'id' | 'agentId'>) =>
-        Effect.flatMap(Clock.currentTimeMillis, (now) =>
-          quotaBlocks({ accountId: account.id, now, providerOf: providerOf(account.agentId), reads: reads(account.agentId) }),
-        ).pipe(Effect.provideService(SqlClient.SqlClient, sql))
+        Effect.flatMap(askedOf(account.id, definitionOf(account.agentId)), quotaBlocks).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        )
 
       /** What stops the work on the account: with no model named, only what stops every model the agent offers. */
       const stopping = (account: Pick<Account, 'id' | 'agentId'>, use: QuotaUse) =>
         Effect.gen(function* () {
-          const blocks = (yield* blocksOf(account)).filter((block) => block.workerId === null || block.workerId === (use.workerId ?? null))
+          const blocks = (yield* blocksOf(account)).filter((block) => block.workerId === (use.workerId ?? null))
           if (blocks.length === 0) return []
           const of = providerOf(account.agentId)
           const on = (model: string) => blocks.filter((block) => blocksUse(block, { model, workerId: use.workerId ?? null }, of))
@@ -524,13 +538,15 @@ export class Limits extends Context.Service<
           return each.length === 0 ? blocks : each.every((found) => found.length > 0) ? [...new Set(each.flat())] : []
         })
 
-      /** Out for what waits for it (`tried`), or for new work (`new`): `Limits.out` and `Limits.exhausted` say how they differ. */
-      const outOf = (account: Pick<Account, 'id' | 'agentId'>, use: QuotaUse, work: 'waiting' | 'new') =>
+      /** When the block is over for what waits for it, for new work, or at all: `Limits.out`, `exhausted` and `blocked` say how they differ. */
+      const overAt = (block: QuotaBlock, work: OutFor) =>
+        work === 'waiting' ? block.triedAgainAt : work === 'known' || block.trying ? block.endsAt : block.tryAt
+      const outOf = (account: Pick<Account, 'id' | 'agentId'>, use: QuotaUse, work: OutFor) =>
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis
           const found = (yield* stopping(account, use))
-            .filter((block) => work === 'new' || block.refused)
-            .map((block) => ({ resetsAt: block.resetsAt, until: work === 'new' ? block.endsAt : block.triedAgainAt }))
+            .filter((block) => use.refused !== true || block.refused)
+            .map((block) => ({ resetsAt: block.resetsAt, until: overAt(block, work) }))
             .filter((block) => Date.parse(block.until) > now)
           // All of them stop it: it is back once the last is over, whose reset isn't known where any's isn't.
           const last = found.toSorted((a, b) => b.until.localeCompare(a.until))[0]
@@ -549,7 +565,7 @@ export class Limits extends Context.Service<
         Effect.gen(function* () {
           // A model through another provider than the one the reading is of has none.
           const through = model === undefined ? undefined : providerOf(account.agentId)(model)
-          if (through !== undefined && !reads(account.agentId)(through)) return Option.none<Room>()
+          if (through !== undefined && !quotasOn(account.agentId).reads(through)) return Option.none<Room>()
           const [reading] = yield* sql<{ windows: string }>`SELECT windows FROM plan_usage_readings WHERE account_id = ${account.id}`
           if (reading === undefined) return Option.none<Room>()
           const tightest = tightestWindow(JSON.parse(reading.windows) as ReadonlyArray<UsageWindow>, yield* Clock.currentTimeMillis, model)
@@ -708,7 +724,7 @@ export class Limits extends Context.Service<
         readonly only?: string
         readonly withRoom?: boolean
         readonly reviewing?: boolean
-        readonly workerId?: string | null
+        readonly workerId?: string | null | ((choice: ModelChoice) => string | null)
       }) =>
         Effect.gen(function* () {
           const catalog = yield* models.catalog
@@ -777,19 +793,23 @@ export class Limits extends Context.Service<
               let accountId: string | undefined
               // Only an account that may offer the model: one known not to (Models' `lacking`) would fail its turn.
               const lacking = model.id === null ? [] : yield* models.lacking(agentId, model.id)
+              const workerId =
+                (typeof input.workerId === 'function' ? input.workerId({ agentId, model: model.id }) : input.workerId) ?? null
               for (const account of yield* byStrategy(yield* runnable(agentId, input.projectId), model.id ?? undefined, input.projectId)) {
                 if (lacking.includes(account.id)) continue
                 const status = yield* signIns.account(account)
                 // A model the agent picks itself goes through the provider of its default.
                 const named = model.id ?? offered?.model ?? undefined
-                const use = { model: named === undefined ? null : `${named} ${model.name}`, workerId: input.workerId ?? null }
-                if (Option.isSome(yield* outOf(account, use, 'new'))) continue
+                const use = { model: named === undefined ? null : `${named} ${model.name}`, workerId }
+                // Never one that may only be back: work that moves on goes to one known to work.
+                if (Option.isSome(yield* outOf(account, use, 'known'))) continue
                 const through = named === undefined ? undefined : entry.definition.signIn.providers?.of(named)
                 const providers = through === undefined ? [] : ((yield* signIns.providers(account, status)) ?? [])
                 if (providers.some((one) => one.id === through && one.refusedAt !== null)) continue
                 if (!(yield* planPays(account, named))) continue
                 const reading = yield* roomOf(account, model.id === null ? undefined : `${model.id} ${model.name}`)
-                if (Option.isSome(reading) && reading.value.leftPercent <= 0) continue
+                // What is left here says nothing of a worker's own sign-in.
+                if (workerId === null && Option.isSome(reading) && reading.value.leftPercent <= 0) continue
                 const low = nearly(reading)
                 if (accountId === undefined || (room === true && !low)) {
                   room = low
@@ -862,7 +882,7 @@ export class Limits extends Context.Service<
           return list[0]?.model ?? (reviewing === undefined && input.accepts === undefined ? yield* preferredModel(rest) : null)
         })
 
-      const outAll = (agentId: string, projectId: string | undefined, use: QuotaUse, work: 'waiting' | 'new') =>
+      const outAll = (agentId: string, projectId: string | undefined, use: QuotaUse, work: OutFor) =>
         Effect.gen(function* () {
           const outs: Array<Out> = []
           for (const account of yield* runnable(agentId, projectId)) {
@@ -920,14 +940,16 @@ export class Limits extends Context.Service<
 
       const canTakeOver = (
         list: ReadonlyArray<{ readonly agentId: string; readonly accountId: string; readonly model?: string | null }>,
-        workerId: string | null,
+        workerId: string | null | ((choice: ModelChoice) => string | null),
       ) =>
         Effect.gen(function* () {
           for (const choice of list) {
             if (yield* agentOff(choice.agentId)) continue
             const account = (yield* accounts.of(choice.agentId)).find((each) => each.id === choice.accountId)
             if (account === undefined || (yield* signIns.account(account)).status === 'signed_out') continue
-            if (Option.isNone(yield* outOf(account, { model: choice.model ?? null, workerId }, 'new'))) return true
+            const model = choice.model ?? null
+            const on = typeof workerId === 'function' ? workerId({ agentId: choice.agentId, model }) : workerId
+            if (Option.isNone(yield* outOf(account, { model, workerId: on }, 'new'))) return true
           }
           return false
         })
@@ -997,12 +1019,13 @@ export class Limits extends Context.Service<
       return Limits.of({
         out: (agentId, projectId, use = {}) => outAll(agentId, projectId, use, 'waiting'),
         exhausted: (agentId, projectId, use = {}) => outAll(agentId, projectId, use, 'new'),
+        blocked: (agentId, projectId, use = {}) => outAll(agentId, projectId, use, 'known'),
         standing,
         nearlyOut,
         spent: (lead, projectId) =>
           Effect.gen(function* () {
             // The thread goes back to it only once it is seen to work: what stands in for it goes on meanwhile.
-            const use = { model: lead.model }
+            const use = { model: lead.model, workerId: lead.workerId ?? null }
             const list =
               lead.accountId === null
                 ? yield* runnable(lead.agentId, projectId)
@@ -1012,14 +1035,15 @@ export class Limits extends Context.Service<
                   )
             const marked =
               lead.accountId === null
-                ? yield* outAll(lead.agentId, projectId, use, 'new')
+                ? yield* outAll(lead.agentId, projectId, use, 'known')
                 : list[0] === undefined
                   ? Option.none<Out>()
-                  : yield* outOf(list[0], use, 'new')
-            if (Option.isSome(marked)) return marked
+                  : yield* outOf(list[0], use, 'known')
+            // What is left here says nothing of a worker's own sign-in.
+            if (Option.isSome(marked) || use.workerId !== null) return marked
             const empty: Array<Room> = []
             for (const account of list) {
-              if (lead.accountId === null && Option.isSome(yield* outOf(account, use, 'new'))) continue
+              if (lead.accountId === null && Option.isSome(yield* outOf(account, use, 'known'))) continue
               const room = yield* roomOf(account, lead.model ?? undefined)
               if (Option.isNone(room) || room.value.leftPercent > 0) return Option.none<Out>()
               empty.push(room.value)
@@ -1047,6 +1071,11 @@ export class Limits extends Context.Service<
             Effect.flatMap((account) => outOf(account, use, 'new')),
             Effect.catchTag('NotFound', () => Effect.succeed(Option.none<Out>())),
           ),
+        blockedAccount: (accountId, use = {}) =>
+          accounts.get(accountId).pipe(
+            Effect.flatMap((account) => outOf(account, use, 'known')),
+            Effect.catchTag('NotFound', () => Effect.succeed(Option.none<Out>())),
+          ),
         quotasOut: (accountId) =>
           Effect.gen(function* () {
             const account = yield* accounts.get(accountId)
@@ -1067,13 +1096,19 @@ export class Limits extends Context.Service<
               resetsAt: block.resetsAt,
             }))
           }).pipe(Effect.catchTag('NotFound', () => Effect.succeed([]))),
-        signedInAgain: (accountId) =>
-          sql.withTransaction(
-            Effect.gen(function* () {
-              yield* sql`UPDATE account_statuses SET state = 'ok' WHERE state = 'limited' AND worker_id IS NULL
-                AND principal_id IN (SELECT id FROM principals WHERE account_id = ${accountId})`
-              yield* sql`DELETE FROM plan_usage_readings WHERE account_id = ${accountId}`
-            }),
+        signedInAgain: (accountId, subscription) =>
+          accounts.get(accountId).pipe(
+            Effect.flatMap((account) =>
+              Effect.gen(function* () {
+                const definition = definitionOf(account.agentId)
+                const whose = { agentId: account.agentId, agentName: definition?.name ?? account.agentId, accountId }
+                yield* signedInAgain(whose, yield* askedOf(accountId, definition), subscription)
+              }),
+            ),
+            sql.withTransaction,
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.provideService(SecureRandom.SecureRandom, random),
+            Effect.catchTag('NotFound', () => Effect.void),
           ),
         blocks: (accountId) =>
           accounts.get(accountId).pipe(
@@ -1105,10 +1140,12 @@ export class Limits extends Context.Service<
             const list = offered.length === 0 ? all : offered
             const rotate = yield* rotating(input.projectId)
             // One it can run on: not signed out, and, where the project rotates, not out of usage.
-            const runs = (account: Account) =>
+            const runs = (account: Account, work: OutFor = 'known') =>
               Effect.gen(function* () {
                 if ((yield* signIns.account(account)).status === 'signed_out') return false
-                return !rotate || Option.isNone(yield* outOf(account, { model: input.model ?? null }, 'new'))
+                return (
+                  !rotate || Option.isNone(yield* outOf(account, { model: input.model ?? null, workerId: input.workerId ?? null }, work))
+                )
               })
             // Sleeping sessions keep an eligible account even in fixed-account projects. Other starts keep the thread's
             // account only in rotating projects.
@@ -1135,7 +1172,9 @@ export class Limits extends Context.Service<
             }
             // Where it rotates, follow the saved strategy; otherwise use the first signed-in account.
             const ordered = rotate ? yield* byStrategy(list, input.model, input.projectId, input.reserve) : list
-            for (const account of yield* byProvider(input.agentId, ordered, input.model)) if (yield* runs(account)) return account
+            const inOrder = yield* byProvider(input.agentId, ordered, input.model)
+            // One known to work, before one that may only be back, as its try.
+            for (const work of ['known', 'new'] as const) for (const account of inOrder) if (yield* runs(account, work)) return account
             const [first] = list
             return first ?? (yield* new NotFound({ kind: 'account', id: input.agentId }))
           }),

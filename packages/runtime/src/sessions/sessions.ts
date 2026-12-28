@@ -53,7 +53,7 @@ import {
   uncoloured,
 } from '../workspace/launches/leftRunning'
 import { Limits, backWords, goneWords, routeWords } from '../agents/accounts/limits'
-import { keepRanOut, quotaRanOut, sessionUse } from '../agents/accounts/quotaBlocks'
+import { keepRanOut, quotaRanOut, quotasOf, sessionUse } from '../agents/accounts/quotaBlocks'
 import { isAgentOff } from '../agents/models/preferences'
 import { freshRoute, OFF_WAITS, routedWords } from '../agents/accounts/offRoute'
 import { type KeptLineComment, withLineComments } from '../connections/codeHosts/lineComments'
@@ -108,6 +108,7 @@ import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
 import { type StandIn, isBack, standInOf } from './standIn'
+import { stepPlaceFor } from '../workspace/workers/workerOpening'
 import { stopProcesses, treeOfCommand } from '../kit/machine/stopping'
 import { teamLeadOf } from './teamLead'
 import { type OutputSoFar, addItem, keepAltharCall, moveToEnd, toolItem } from '../store/threads/threads'
@@ -1588,14 +1589,12 @@ export class Sessions extends Context.Service<
             yield* planUsage
               .refresh([accountId], true)
               .pipe(Effect.catch((error) => Effect.logWarning('Could not refresh usage after a limit', error)))
-          const providers = running.entry.definition.signIn.providers
           const quota = yield* quotaRanOut({
             sessionId: running.sessionId,
             accountId,
             resetsAt,
             now: yield* Clock.currentTimeMillis,
-            providerOf: (model) => providers?.of(model),
-            reads: (provider) => providers?.plans?.includes(provider) ?? true,
+            quotas: quotasOf(running.entry.definition),
           })
           yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -1824,6 +1823,7 @@ export class Sessions extends Context.Service<
                 ...accountOf(input),
                 ...(slept?.accountId == null ? {} : { preferAccountId: slept.accountId }),
                 ...(input.model === undefined ? {} : { model: input.model }),
+                workerId: yield* workerOf(thread, entry.definition.id, input.model),
               })
               const given =
                 input.recovering === undefined
@@ -2441,9 +2441,10 @@ export class Sessions extends Context.Service<
           if (given.agentId === agentId && (model === undefined || model === given.model)) return undefined
           if (kept !== undefined) return kept
           if (why === 'stall') return { ...given, until: null, why, ...(attemptId === undefined ? {} : { attemptId }) } satisfies StandIn
+          const use = { model: given.model, workerId: (yield* sessionUse(previous.sessionId)).workerId }
           const out = yield* given.accountId === null
-            ? limits.exhausted(given.agentId, projectId, given)
-            : limits.exhaustedAccount(given.accountId, given)
+            ? limits.blocked(given.agentId, projectId, use)
+            : limits.blockedAccount(given.accountId, use)
           if (Option.isSome(out)) return { ...given, until: out.value.until } satisfies StandIn
           // Handed on while only nearly out, it isn't out at all: it is back once its window resets, not at once.
           const low = yield* limits.nearlyOut(given.agentId, projectId, given.model ?? undefined)
@@ -2454,7 +2455,16 @@ export class Sessions extends Context.Service<
         })
 
       /** Whether the lead a session stands in for is back: its usage again, or the step it failed over (standIn.ts). */
-      const backFrom = (standsIn: StandIn, projectId: string) => isBack(standsIn, (one) => limits.spent(one, projectId))
+      /** The worker a thread's session on the agent would run on, whose sign-in it uses there; null for here. */
+      const workerOf = (thread: ThreadContext, agentId: string, model: string | undefined) =>
+        thread.role === 'coordinator' || (thread.role === 'reviewer' && thread.merged !== undefined)
+          ? Effect.succeed(null)
+          : Effect.map(stepPlaceFor(runtimeConfig.workers, thread, thread.role === 'reviewer' ? 'review' : 'implement'), (place) =>
+              place({ agentId, model: model ?? null }),
+            )
+
+      const backFrom = (standsIn: StandIn, projectId: string, workerId: string | null) =>
+        isBack(standsIn, (one) => limits.spent({ ...one, workerId }, projectId))
 
       const switchOn = (input: {
         readonly threadId: string
@@ -2497,6 +2507,7 @@ export class Sessions extends Context.Service<
               threadId: input.threadId,
               ...accountOf(input),
               ...(input.model === undefined ? {} : { model: input.model }),
+              workerId: yield* workerOf(thread, entry.definition.id, input.model),
             })
             // Another agent or model takes the thread, not the same one on another of its accounts: always said in the window.
             const [was] =
@@ -3122,7 +3133,7 @@ export class Sessions extends Context.Service<
               ? Option.getOrUndefined(yield* standInOf(last.id, limits.sameModel))
               : undefined
           // Queued back by `giveBack` before the stop, it is still standing in: the given lead starts, as it would have.
-          if (standing !== undefined && (yield* backFrom(standing, last.projectId))) {
+          if (standing !== undefined && (yield* backFrom(standing, last.projectId, (yield* sessionUse(last.id)).workerId))) {
             const standingStarted = yield* start({
               threadId,
               agentId: standing.agentId,
@@ -3313,7 +3324,7 @@ export class Sessions extends Context.Service<
                     if (!idleCompactionDue(one, now, compactionIdle)) return
                     if (
                       one.thread.role !== 'coordinator' ||
-                      Option.isNone(yield* limits.outAccount(one.account.id, yield* sessionUse(one.sessionId)))
+                      Option.isNone(yield* limits.outAccount(one.account.id, { ...(yield* sessionUse(one.sessionId)), refused: true }))
                     ) {
                       yield* Queue.offer(one.wake, undefined)
                       return

@@ -1293,8 +1293,14 @@ CREATE TABLE principals (
   subject_hint TEXT NOT NULL,
   auth_mode TEXT NOT NULL REFERENCES vocab_auth_mode (word),
   observed_at TEXT NOT NULL CHECK (observed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  account_id TEXT REFERENCES agent_accounts (id)
+  account_id TEXT REFERENCES agent_accounts (id),
+  subscription TEXT,
+  signed_in_at TEXT
 ) STRICT;
+
+CREATE INDEX principals_by_account ON principals (account_id, observed_at);
+
+CREATE INDEX principals_by_subscription ON principals (subscription) WHERE subscription IS NOT NULL;
 
 CREATE TABLE "processes" (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'proc_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),

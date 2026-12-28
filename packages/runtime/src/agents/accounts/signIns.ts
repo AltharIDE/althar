@@ -1,6 +1,7 @@
 import { afterOpen } from '../../kit/background/startup'
-import { adapterNode, planPairOf, type SignInCheck, signInCheck, type SignInStatus } from '@althar/provider-adapters'
+import { type AgentDefinition, adapterNode, planPairOf, type SignInCheck, signInCheck, type SignInStatus } from '@althar/provider-adapters'
 import { Clock, Context, Duration, Effect, Layer, Option, type Queue, type Scope, Semaphore } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type Account, Accounts } from './accounts'
@@ -8,6 +9,7 @@ import { type AgentEntry, Agents } from '../../store/instance/config'
 import { Copilot } from './copilot'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { listeners } from '../../kit/background/listeners'
+import { askedOf, signedInAgain, signInSeen } from './quotaBlocks'
 
 /*
  * Whether each account is signed in, and how that is paid for, from its
@@ -62,6 +64,15 @@ export const latestRefusals = (
   return latest
 }
 
+type Random = SecureRandom.SecureRandom
+
+/** The providers within the agent whose sign-in is another now than at the check before: signed in to anew, or out of. */
+const changedProviders = (was: SignInCheck, now: SignInCheck): ReadonlyArray<string> => {
+  const by = (check: SignInCheck) => new Map((check.providers ?? []).map((one) => [one.id, one.connections]))
+  const [before, after] = [by(was), by(now)]
+  return [...new Set([...before.keys(), ...after.keys()])].filter((id) => before.get(id) !== after.get(id))
+}
+
 export class SignIns extends Context.Service<
   SignIns,
   {
@@ -91,13 +102,14 @@ export class SignIns extends Context.Service<
     readonly signedIn: Effect.Effect<Queue.Dequeue<SignedIn>, never, Scope.Scope>
   }
 >()('@althar/runtime/SignIns') {
-  static readonly layer: Layer.Layer<SignIns, never, Agents | Accounts | SqlClient.SqlClient | Copilot> = Layer.effect(
+  static readonly layer: Layer.Layer<SignIns, never, Agents | Accounts | SqlClient.SqlClient | Copilot | Random> = Layer.effect(
     SignIns,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const agents = yield* Agents
       const accounts = yield* Accounts
       const copilot = yield* Copilot
+      const random = yield* SecureRandom.SecureRandom
       const checking = new Map<string, AgentChecks>()
       // Cold CLI checks can each start a full agent process tree. Share a budget across all callers.
       const probes = Semaphore.makeUnsafe(2)
@@ -114,6 +126,23 @@ export class SignIns extends Context.Service<
           )
           return read === undefined ? check : { ...check, paidBy: 'plan' as const }
         })
+      /** Keeps which sign-in the account is on, where the check says: what ran out before it was another's (quotaBlocks.ts). */
+      const keepWhose = (of: Account, definition: AgentDefinition, was: SignInCheck | undefined, now: SignInCheck) =>
+        Effect.gen(function* () {
+          if (now.status !== 'signed_in') return
+          const whose = { agentId: of.agentId, agentName: definition.name, accountId: of.id }
+          const asked = yield* askedOf(of.id, definition)
+          if (was?.status === 'signed_out') return yield* signedInAgain(whose, asked, now.subscription)
+          yield* signInSeen(whose, asked, {
+            subscription: now.subscription,
+            providers: was === undefined ? [] : changedProviders(was, now),
+          })
+        }).pipe(
+          sql.withTransaction,
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.provideService(SecureRandom.SecureRandom, random),
+          Effect.catchCause((cause) => Effect.logWarning('Could not keep whose sign-in an account is on', cause)),
+        )
       const checkAccount = (of: Account, recheck: boolean, state: AgentChecks) =>
         Effect.gen(function* () {
           if (checking.get(of.agentId) !== state) return UNKNOWN
@@ -128,8 +157,10 @@ export class SignIns extends Context.Service<
           const at = yield* Clock.currentTimeMillis
           // A replaced connection cannot update the current reading or announce a sign-in.
           if (checking.get(of.agentId) !== state || !agents.list.includes(entry)) return UNKNOWN
-          const before = known.get(of.id)?.check.status
+          const was = known.get(of.id)?.check
+          const before = was?.status
           known.set(of.id, { check: checked, at })
+          yield* keepWhose(of, entry.definition, was, checked)
           if (checked.status === 'signed_in') {
             const how: SignedIn['how'] | null = before === 'signed_out' ? 'signed_in' : found.has(of.agentId) ? null : 'found'
             found.add(of.agentId)

@@ -16,6 +16,8 @@ export interface SignInCheck {
   readonly paidBy: PaidBy | 'unknown'
   /** When the sign-in ends, as an ISO time, where the agent's status says (`signIn.endsAt`). */
   readonly endsAt?: string
+  /** Which subscription it is on, as a fingerprint (`subscription.ts`), where the agent's status says (`signIn.subscription`). */
+  readonly subscription?: string
   /** For an agent with a sign-in for each provider it reaches: the providers it lists as signed in. */
   readonly providers?: ReadonlyArray<{
     readonly id: string
@@ -59,11 +61,13 @@ export const signInCheck = (
         if (again !== undefined && agent.signIn.statusRejected?.(output, exitCode) === true) return again()
         const providers = agent.signIn.providers?.read(output) ?? []
         const endsAt = agent.signIn.endsAt?.(output)
+        const subscription = agent.signIn.subscription?.(output)
         resume(
           Effect.succeed({
             status: signedIn === undefined ? 'unknown' : signedIn ? 'signed_in' : 'signed_out',
             paidBy: agent.signIn.paidBy?.(output) ?? 'unknown',
             ...(endsAt === undefined ? {} : { endsAt }),
+            ...(subscription === undefined ? {} : { subscription }),
             ...(providers.length === 0 ? {} : { providers }),
           }),
         )
