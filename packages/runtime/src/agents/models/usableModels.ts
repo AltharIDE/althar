@@ -45,6 +45,8 @@ export interface Route {
   readonly refusedProvider?: string
   /** How many steps it ended without its report this way in the last week, once reminded (`missedReports`); none where it didn't. */
   readonly missed?: number
+  /** Its quota was out when last tried, with no reset known, and that is long ago: the next step there is a try of it. */
+  readonly unproven?: true
 }
 
 export interface UsableModel {
@@ -110,6 +112,9 @@ export const usableModels = (projectId?: string) =>
           const out = yield* limits.exhaustedAccount(starts.value.id, { model: named }).pipe(Effect.orElseSucceed(() => Option.none()))
           if (Option.isSome(out)) continue
         }
+        const unproven =
+          marked.includes(starts.value.id) &&
+          Option.isSome(yield* limits.blockedAccount(starts.value.id, { model: named }).pipe(Effect.orElseSucceed(() => Option.none())))
         if (through !== undefined && !refusing.has(starts.value.id)) {
           const rows = (yield* signIns.providers(starts.value, account)) ?? []
           refusing.set(starts.value.id, new Map(rows.flatMap((row) => (row.refusedAt === null ? [] : [[row.id, row.name] as const]))))
@@ -129,6 +134,7 @@ export const usableModels = (projectId?: string) =>
           room,
           ...(refusedProvider === undefined ? {} : { refusedProvider }),
           ...(misses === 0 ? {} : { missed: misses }),
+          ...(unproven ? { unproven: true } : {}),
         }
         const found = byKey.get(key)
         if (found === undefined) byKey.set(key, { name, maker: makerOf(fact, entry.definition, model), fact, routes: [route] })
@@ -165,13 +171,15 @@ export const waysOut = Effect.gen(function* () {
   const limits = yield* Limits
   const accounts = yield* Accounts
   const catalog = yield* (yield* Models).catalog
+  const now = yield* Clock.currentTimeMillis
   const found: OutWay[] = []
   for (const { definition } of agents.list) {
     if (catalog.find((one) => one.agentId === definition.id)?.off === true) continue
     const list = yield* accounts.of(definition.id)
     for (const account of list)
       for (const block of yield* limits.blocks(account.id))
-        if (block.workerId === null)
+        // One due a try is among the models, which say so.
+        if (block.workerId === null && (block.trying || Date.parse(block.tryAt) > now))
           found.push({
             agentName: definition.name,
             accountName: list.length > 1 ? account.name : null,
@@ -194,7 +202,7 @@ const outLines = (out: ReadonlyArray<OutWay>, now: number): ReadonlyArray<string
     ? []
     : [
         '',
-        'Out of usage, so left out above, in every project. Give their models no new work until they are back, unless the person asks for one by name:',
+        'Out of usage, so left out above, in every project. Give their models no new work until they are back, unless the person asks for one by name, which person_asked then says:',
         ...out.map((way) => outLine(way, now)),
       ]
 
@@ -208,11 +216,12 @@ export const modelsNow = (usable: ReadonlyArray<UsableModel>, use?: string) =>
 export const onPlanProvider = (definition: AgentDefinition, through: string | undefined): boolean =>
   through !== undefined && (definition.signIn.providers?.plans ?? []).includes(through)
 
-/** The ways to a model, the best first: a provider that refused its sign-in last, then a plan with room before one nearly out, a plan before a key; else in the agents' order. */
+/** The ways to a model, the best first: a provider that refused its sign-in last, one not seen to be back before it, then a plan with room before one nearly out, a plan before a key; else in the agents' order. */
 export const bestFirst = (routes: ReadonlyArray<Route>): ReadonlyArray<Route> =>
   routes.toSorted(
     (a, b) =>
       Number(a.refusedProvider !== undefined) - Number(b.refusedProvider !== undefined) ||
+      Number(a.unproven === true) - Number(b.unproven === true) ||
       Number(b.plan) - Number(a.plan) ||
       Number(nearlyOut(a)) - Number(nearlyOut(b)),
   )
@@ -285,12 +294,13 @@ export const describeModels = (
           : `per use, $${fact.price.input.toFixed(2)} in and $${fact.price.output.toFixed(2)} out per million tokens`
     // Only through a provider that refused its sign-in: the person has to sign in to it again before work on this goes through.
     const signIn = best?.refusedProvider === undefined ? '' : `; needs ${best.refusedProvider} signed in again first`
+    const unproven = best?.unproven === true ? '; out of usage when last tried, which may be over: its next step is a try of it' : ''
     // A way to it that keeps ending steps without their report is one to give work to only where nothing else does.
     const missing = model.routes
       .filter((route) => (route.missed ?? 0) > 0)
       .map((route) => `; ${model.routes.length > 1 ? `through ${route.agentName}, ` : ''}${missedWords(route.missed ?? 0)}`)
       .join('')
-    lines.push(`- ${model.name}: ${scores}; ${paid}; ${effortWords(best)}${signIn}${missing}`)
+    lines.push(`- ${model.name}: ${scores}; ${paid}; ${effortWords(best)}${signIn}${unproven}${missing}`)
   }
   return [...lines, ...outLines(out, now)].join('\n')
 }

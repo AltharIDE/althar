@@ -13,7 +13,8 @@ import { Limits } from '../agents/accounts/limits'
 import type { ModelFacts } from '../agents/models/modelFacts'
 import type { Models } from '../agents/models/models'
 import type { SignIns } from '../agents/accounts/signIns'
-import { StepPick, stepOf } from '../workflow/plans/stepPick'
+import { stepPlaceFor } from '../workspace/workers/workerOpening'
+import { onTheirWord, personAsked, type Pick, StepPick, stepOf } from '../workflow/plans/stepPick'
 import { modelNamer, withEffort } from '../sessions/briefs/coordinatorNews'
 import { type Preset, presetsIn } from '../agents/models/presets'
 import { TITLES_FOLLOW_WORK } from '../agents/models/presetBrief'
@@ -314,6 +315,9 @@ export class TaskActions extends Context.Service<
       const busy = yield* Busy
       // Its workers, for moving a task between the workspace and them.
       const runtimeConfig = yield* RuntimeConfig
+      /** Where a task's step runs, whose sign-in it would use there (`refuseOut`). */
+      const placeOf = (task: { readonly projectId: string; readonly id: string }, step: string) =>
+        stepPlaceFor(runtimeConfig.workers, { projectId: task.projectId, taskId: task.id }, step)
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
 
       /** A task of the project, by its slug or its id, with its thread and whether it is a change. */
@@ -824,6 +828,7 @@ export class TaskActions extends Context.Service<
         agent: Schema.optional(Schema.String),
         model: Schema.optional(Schema.String),
         effort: Schema.optional(Schema.String),
+        person_asked: Schema.optional(Schema.Boolean),
         message: Schema.optional(Schema.String),
         why: Schema.optional(Schema.String),
       })
@@ -911,13 +916,14 @@ export class TaskActions extends Context.Service<
               // The agent by its name or its id, and its model as list_models writes it or by the agent's id: refused here, not on a card.
               const handed = yield* stepOf(
                 access.projectId,
-                {
+                onTheirWord(access, {
                   agent: asked.agent,
                   ...(asked.model === undefined ? {} : { model: asked.model }),
                   ...(asked.effort === undefined ? {} : { effort: asked.effort }),
-                },
+                  ...(asked.person_asked === undefined ? {} : { person_asked: asked.person_asked }),
+                }),
                 undefined,
-                true,
+                { keepAgent: true, place: yield* placeOf(task, info.step) },
               )
               return yield* on('hand_on', {
                 kind: 'retry',
@@ -1239,11 +1245,16 @@ export class TaskActions extends Context.Service<
        */
       const reviewerFor = (task: Task, lead: PlanStep, had: PlanStep | undefined) =>
         Effect.gen(function* () {
-          // Not one the person has turned off since: the next free reviewer instead.
-          if (had !== undefined && (had.agentId !== lead.agentId || had.model !== lead.model) && !(yield* isAgentOff(had.agentId)))
-            return pickedStep(had)
-          const free = yield* (yield* Limits)
-            .free({ besides: [], projectId: task.projectId, other: { agentId: lead.agentId, model: lead.model } })
+          const limits = yield* Limits
+          const workerId = yield* placeOf(task, 'review')
+          // Not one the person has turned off since, or out of usage now: the next free reviewer instead.
+          if (had !== undefined && (had.agentId !== lead.agentId || had.model !== lead.model) && !(yield* isAgentOff(had.agentId))) {
+            const on = { agentId: had.agentId, model: had.model ?? null }
+            if (Option.isNone(yield* limits.exhausted(on.agentId, task.projectId, { model: on.model, workerId: workerId(on) })))
+              return pickedStep(had)
+          }
+          const free = yield* limits
+            .free({ besides: [], projectId: task.projectId, other: { agentId: lead.agentId, model: lead.model }, workerId })
             .pipe(Effect.orElseSucceed(() => undefined))
           return free === undefined ? undefined : pickedStep({ agentId: free.agentId, model: free.model })
         })
@@ -1253,6 +1264,8 @@ export class TaskActions extends Context.Service<
         const at = named.indexOf('/')
         const model = at < 0 ? null : named.slice(at + 1)
         return {
+          // The person's own setting: out now, its review waits or goes elsewhere by the project's rule, as it starts.
+          byPerson: true as const,
           agent: at < 0 ? named : named.slice(0, at),
           ...(model === null || model === '' || model === 'default' ? {} : { model }),
         }
@@ -1274,7 +1287,7 @@ export class TaskActions extends Context.Service<
        * Its review before it ships, as asked: put on, by the model named or as `reviewerFor` picks it, or taken off (null),
        * one under way stopping and nothing reading it after the merge either. What changed, in a few words each.
        */
-      const reviewTo = (actorId: ActorId, task: Task, pick: typeof StepPick.Type | null | undefined, atShip = false) =>
+      const reviewTo = (actorId: ActorId, task: Task, pick: Pick | null | undefined, atShip = false) =>
         Effect.gen(function* () {
           const { plan, lead, review } = yield* teamOf(task)
           if (plan.parameters.reads === true)
@@ -1303,7 +1316,10 @@ export class TaskActions extends Context.Service<
             )
             return changed.review === undefined && !after ? [] : ['no review']
           }
-          const reviewer = pick === undefined ? yield* reviewerFor(task, lead, review) : yield* stepOf(task.projectId, pick, 'the review')
+          const reviewer =
+            pick === undefined
+              ? yield* reviewerFor(task, lead, review)
+              : yield* stepOf(task.projectId, pick, 'the review', { place: yield* placeOf(task, 'review') })
           if (reviewer === undefined)
             return yield* new ToolRefused({
               message: 'No agent can review it now: each is out of usage or signed out. Name one with review, or try once one is back.',
@@ -1321,7 +1337,7 @@ export class TaskActions extends Context.Service<
         })
 
       /** Its review only once it merged (the fast lane's), by the model named or as `reviewerFor` picks it. */
-      const reviewAfterMergeTo = (actorId: ActorId, task: Task, pick: typeof StepPick.Type | undefined) =>
+      const reviewAfterMergeTo = (actorId: ActorId, task: Task, pick: Pick | undefined) =>
         Effect.gen(function* () {
           const { plan, lead, review } = yield* teamOf(task)
           const named = withEffort(yield* modelNamer)
@@ -1412,7 +1428,7 @@ export class TaskActions extends Context.Service<
        * stays, and its brief: it is under way. What changed, in a few words each. Without the person's `word` (a socket's
        * ShapeTask), refused, before anything changes, where it would do what only their word does (`takesPersonsWord`).
        */
-      const presetTo = (actorId: ActorId, task: Task, asked: string, reviewOverride?: typeof StepPick.Type | null, word = true) =>
+      const presetTo = (actorId: ActorId, task: Task, asked: string, reviewOverride?: Pick | null, word = true) =>
         Effect.gen(function* () {
           const preset = (yield* presetsIn(task.projectId)).find(
             (one) => one.id === asked || one.name.toLowerCase() === asked.trim().toLowerCase(),
@@ -1428,7 +1444,7 @@ export class TaskActions extends Context.Service<
                   : `Review a PR reads someone else’s pull request: add_review gives ${task.slug} one to review.`,
             })
           // A named reviewer is resolved before changing the task: an invalid pick must not leave half a preset applied.
-          if (reviewOverride != null) yield* stepOf(task.projectId, reviewOverride, 'the review')
+          if (reviewOverride != null) yield* stepOf(task.projectId, reviewOverride, 'the review', { place: yield* placeOf(task, 'review') })
           // Nor a preset that works Local, for a task on a worker: it moves to the workspace first.
           if (preset.parts.folder === 'local' && plan.state === 'accepted' && plan.parameters.worksIn !== 'checkout') {
             const onWorker = yield* localRefusal(task.id).pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
@@ -1576,7 +1592,7 @@ export class TaskActions extends Context.Service<
                 task,
                 asked,
                 'changed its parts',
-                yield* reviewTo(actorOf(access), task, removing ? null : asked.review),
+                yield* reviewTo(actorOf(access), task, removing ? null : asked.review && onTheirWord(access, asked.review)),
               )
             case 'ending': {
               const end = removing ? 'none' : yield* endingAsked(asked, task.slug)
@@ -1587,7 +1603,7 @@ export class TaskActions extends Context.Service<
             default: {
               if (asked.preset === undefined || asked.preset.trim() === '')
                 return yield* new ToolRefused({ message: 'Name the preset (preset), as list_presets names it.' })
-              const { name, said } = yield* presetTo(actorOf(access), task, asked.preset, asked.review)
+              const { name, said } = yield* presetTo(actorOf(access), task, asked.preset, asked.review && onTheirWord(access, asked.review))
               return yield* shapeSaid(access, task, asked, `made it ${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`, said)
             }
           }
@@ -2053,7 +2069,7 @@ export class TaskActions extends Context.Service<
         type: ['object', 'null'],
         description:
           'For checked_by or preset: its reviewer’s model, as list_models writes it, with an effort where it matters; null takes the review off. With preset, this replaces the preset’s reviewer in the same call. Left out, the one its plan had, else the project’s rules pick, another maker’s than its lead’s.',
-        properties: { model: { type: 'string' }, effort: { type: 'string' } },
+        properties: { model: { type: 'string' }, effort: { type: 'string' }, person_asked: personAsked },
         required: ['model'],
       }
       const optionalTask = {
@@ -2581,6 +2597,7 @@ export class TaskActions extends Context.Service<
                     'For hand_on: its model, as list_models writes it or by the agent’s own id for it. One the agent doesn’t offer is refused, with the ones it does.',
                 },
                 effort: { type: 'string', description: 'For hand_on: how hard it thinks, where the model offers it.' },
+                person_asked: personAsked,
               },
               required: ['task', 'answer'],
             },

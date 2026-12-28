@@ -134,6 +134,7 @@ export const presetModels = (usable: ReadonlyArray<UsableModel>, off: ReadonlyAr
         (a, b) =>
           // A plan's before one paid per use: never spending the person's money where a plan pays.
           Number(b.route.plan) - Number(a.route.plan) ||
+          Number(a.route.unproven === true) - Number(b.route.unproven === true) ||
           Number(apart(b.model)) - Number(apart(a.model)) ||
           Number(nearlyOut(a.route)) - Number(nearlyOut(b.route)) ||
           (b.model.fact?.intelligence ?? -1) - (a.model.fact?.intelligence ?? -1) ||

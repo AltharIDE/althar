@@ -139,7 +139,8 @@ import {
   turnEnded,
   type WrittenPick,
 } from '../store/threads/drafts'
-import { stepOf, StepPick } from '../workflow/plans/stepPick'
+import { stepPlaceFor } from '../workspace/workers/workerOpening'
+import { onTheirWord, personAsked, refuseOut, stepOf, StepPick } from '../workflow/plans/stepPick'
 import {
   ChangedAutomation,
   DAY_NAMES,
@@ -468,6 +469,10 @@ export class Coordinator extends Context.Service<
   static readonly layer: Layer.Layer<Coordinator, never, Store> = Layer.effect(
     Coordinator,
     Effect.gen(function* () {
+      const { workers } = yield* RuntimeConfig
+      /** Where a task's step runs, whose sign-in it would use there (`refuseOut`). */
+      const placeOf = (task: { readonly projectId: string; readonly id: string }, step: 'implement' | 'review') =>
+        stepPlaceFor(workers, { projectId: task.projectId, taskId: task.id }, step)
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
       const config = yield* RuntimeConfig
@@ -1266,7 +1271,7 @@ export class Coordinator extends Context.Service<
               if (pick === undefined) continue
               const key = draftsBy.get(threadId)?.calls.get(call.toolCallId)?.draft
               if (draftsBy.get(threadId)?.drafts.find((draft) => draft.key === key)?.[step] != null) continue
-              const who = yield* Effect.option(stepOf(projectId, pick, undefined))
+              const who = yield* Effect.option(stepOf(projectId, pick, undefined, { later: true }))
               if (Option.isSome(who))
                 yield* redraft(threadId, (drafts) =>
                   resolved(drafts, call.toolCallId, step, {
@@ -1495,7 +1500,7 @@ export class Coordinator extends Context.Service<
       const startNow = (access: ToolAccess, { lead: pick, ...drafted }: typeof Started.Type) =>
         Effect.gen(function* () {
           // The lead is found first, so a model that can't be used drafts nothing.
-          const lead = yield* stepOf(access.projectId, pick)
+          const lead = yield* stepOf(access.projectId, onTheirWord(access, pick))
           yield* notAReview(access)
           // Where it runs, found first too.
           const placing = drafted.runs_on === undefined ? undefined : yield* placingOf(access.projectId, drafted.runs_on)
@@ -1607,7 +1612,7 @@ export class Coordinator extends Context.Service<
        */
       const startArtifact = (access: ToolAccess, asked: typeof ArtifactAsked.Type) =>
         Effect.gen(function* () {
-          const lead = yield* stepOf(access.projectId, asked.lead)
+          const lead = yield* stepOf(access.projectId, onTheirWord(access, asked.lead))
           yield* notAReview(access)
           const title = asked.title.trim().slice(0, TITLE_LENGTH)
           if (title === '') return yield* new ToolRefused({ message: 'Give the artifact a title: what it is, in a few words.' })
@@ -1662,7 +1667,7 @@ export class Coordinator extends Context.Service<
        */
       const review = (access: ToolAccess, asked: typeof ToReview.Type) =>
         Effect.gen(function* () {
-          const lead = yield* stepOf(access.projectId, asked.lead)
+          const lead = yield* stepOf(access.projectId, onTheirWord(access, asked.lead))
           const pullRequest = String(asked.pull_request).trim()
           // What the person said in the turn the coordinator is on is what they asked for: the task's thread opens with it.
           const sql = yield* SqlClient.SqlClient
@@ -1827,7 +1832,9 @@ export class Coordinator extends Context.Service<
           if (lead === undefined) return yield* new ToolRefused({ message: 'This task has no lead in its plan to make a change of.' })
           const own = before.steps.find((step) => step.key === 'review')
           const review: PlanStep | null =
-            asked.review === null ? null : { key: 'review', ...(yield* stepOf(access.projectId, asked.review, REVIEWER)), skipped: false }
+            asked.review === null
+              ? null
+              : { key: 'review', ...(yield* stepOf(access.projectId, onTheirWord(access, asked.review), REVIEWER)), skipped: false }
           // A pull request where its repositories are on a host Althar knows; else on its branch, nothing going up, as the quick
           // task's way and a plan made there end.
           const hosts = yield* changes.hostsFor(access.projectId, task.id)
@@ -1892,7 +1899,9 @@ export class Coordinator extends Context.Service<
               message: `That title is ${title.length} characters. Keep it to ${TITLE_LENGTH}: what the change does, in a few words.`,
             })
           const review: PlanStep | null =
-            asked.review === null ? null : { key: 'review', ...(yield* stepOf(access.projectId, asked.review, REVIEWER)), skipped: false }
+            asked.review === null
+              ? null
+              : { key: 'review', ...(yield* stepOf(access.projectId, onTheirWord(access, asked.review), REVIEWER)), skipped: false }
           // A pull request where its repositories are on a host Althar knows; else it ends on its branch, as a planned task there does.
           const hosts = yield* changes.hostsFor(access.projectId, taskId)
           const end = hosts.some((host) => host !== null) ? asked.output : null
@@ -2005,9 +2014,11 @@ export class Coordinator extends Context.Service<
                 message: `${task.slug} isn't a task you drafted: the coordinator or the person plans it. Tell the person, or message its lead.`,
               })
           }
-          const steps: Array<PlanStep> = [{ key: 'implement', ...(yield* stepOf(access.projectId, proposed.lead)), skipped: false }]
+          const steps: Array<PlanStep> = [
+            { key: 'implement', ...(yield* stepOf(access.projectId, onTheirWord(access, proposed.lead))), skipped: false },
+          ]
           if (proposed.review !== null && proposed.review !== undefined)
-            steps.push({ key: 'review', ...(yield* stepOf(access.projectId, proposed.review)), skipped: false })
+            steps.push({ key: 'review', ...(yield* stepOf(access.projectId, onTheirWord(access, proposed.review))), skipped: false })
           // Size changes the countdown, not review timing. The configured reviewer reads before Ship unless explicitly set otherwise.
           const small = proposed.small_change === true
           const smallSteps = small
@@ -2177,8 +2188,18 @@ export class Coordinator extends Context.Service<
           const task = yield* taskOf(access, asked.task ?? (access.role === 'lead' ? (access.taskId ?? '') : ''))
           if (asked.lead === undefined && asked.review === undefined)
             return yield* new ToolRefused({ message: 'Name the lead, the review, or both: what should change on the task.' })
-          const lead = asked.lead === undefined ? undefined : yield* stepOf(access.projectId, asked.lead)
-          const reviewer = asked.review == null ? asked.review : yield* stepOf(access.projectId, asked.review, 'the review')
+          const lead =
+            asked.lead === undefined
+              ? undefined
+              : yield* stepOf(access.projectId, onTheirWord(access, asked.lead), undefined, {
+                  place: yield* placeOf({ projectId: access.projectId, id: task.id }, 'implement'),
+                })
+          const reviewer =
+            asked.review == null
+              ? asked.review
+              : yield* stepOf(access.projectId, onTheirWord(access, asked.review), 'the review', {
+                  place: yield* placeOf({ projectId: access.projectId, id: task.id }, 'review'),
+                })
           const named = yield* modelNamer
           const said: Array<string> = []
           const sql = yield* SqlClient.SqlClient
@@ -2321,10 +2342,13 @@ export class Coordinator extends Context.Service<
           const lead = parameters.steps.find((step) => step.key === 'implement')
           const reviewer =
             asked.review !== undefined
-              ? yield* stepOf(access.projectId, asked.review, 'the review')
+              ? yield* stepOf(access.projectId, onTheirWord(access, asked.review), 'the review', {
+                  place: yield* placeOf({ projectId: access.projectId, id: task.id }, 'review'),
+                })
               : yield* (yield* Limits)
                   .free({
                     besides: [],
+                    workerId: yield* placeOf({ projectId: access.projectId, id: task.id }, 'review'),
                     projectId: access.projectId,
                     ...(lead === undefined ? {} : { other: { agentId: lead.agentId, model: lead.model } }),
                   })
@@ -2631,7 +2655,7 @@ export class Coordinator extends Context.Service<
 
       /** A step as an automation keeps it, from the model the coordinator names, as a plan's are named. */
       const keptStep = (projectId: string, pick: typeof StepPick.Type, use: string) =>
-        Effect.map(stepOf(projectId, pick, use), (step) => ({
+        Effect.map(stepOf(projectId, pick, use, { later: true }), (step) => ({
           agentId: step.agentId,
           model: step.model,
           ...(step.effort === undefined ? {} : { effort: step.effort }),
@@ -3367,7 +3391,7 @@ export class Coordinator extends Context.Service<
                   ? Effect.succeed({ named: was, effort: wasEffort ?? null })
                   : step === null
                     ? Effect.succeed({ named: null, effort: null })
-                    : Effect.map(stepOf(access.projectId, step, name), (one) => ({
+                    : Effect.map(stepOf(access.projectId, step, name, { later: true }), (one) => ({
                         named: `${one.agentId}/${one.model ?? 'default'}`,
                         effort: 'effort' in one && typeof one.effort === 'string' ? one.effort : null,
                       }))
@@ -3402,7 +3426,12 @@ export class Coordinator extends Context.Service<
               task: { type: 'string', description: "The task's slug; a lead leaves it out for its own." },
               lead: {
                 type: 'object',
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort, reason: { type: 'string' } },
+                properties: {
+                  model: { type: 'string', description: 'As list_models writes it.' },
+                  effort,
+                  person_asked: personAsked,
+                  reason: { type: 'string' },
+                },
                 required: ['model'],
               },
               small_change: {
@@ -3415,6 +3444,7 @@ export class Coordinator extends Context.Service<
                 properties: {
                   model: { type: 'string', description: 'As list_models writes it; another maker’s than the lead’s where there is one.' },
                   effort,
+                  person_asked: personAsked,
                 },
                 required: ['model'],
               },
@@ -3466,7 +3496,12 @@ export class Coordinator extends Context.Service<
               description: { type: 'string' },
               lead: {
                 type: 'object',
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort, reason: { type: 'string' } },
+                properties: {
+                  model: { type: 'string', description: 'As list_models writes it.' },
+                  effort,
+                  person_asked: personAsked,
+                  reason: { type: 'string' },
+                },
                 required: ['model'],
               },
               repositories: {
@@ -3535,7 +3570,12 @@ export class Coordinator extends Context.Service<
               request: { type: 'string', description: 'What to draw, in the person’s words, with what the lead needs to know.' },
               lead: {
                 type: 'object',
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort, reason: { type: 'string' } },
+                properties: {
+                  model: { type: 'string', description: 'As list_models writes it.' },
+                  effort,
+                  person_asked: personAsked,
+                  reason: { type: 'string' },
+                },
                 required: ['model'],
               },
             },
@@ -3555,7 +3595,12 @@ export class Coordinator extends Context.Service<
               pull_request: { type: 'string', description: 'Its link, or its number in the project’s repository: #123.' },
               lead: {
                 type: 'object',
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort, reason: { type: 'string' } },
+                properties: {
+                  model: { type: 'string', description: 'As list_models writes it.' },
+                  effort,
+                  person_asked: personAsked,
+                  reason: { type: 'string' },
+                },
                 required: ['model'],
               },
             },
@@ -3716,13 +3761,13 @@ export class Coordinator extends Context.Service<
               task: { type: 'string', description: "The task's slug." },
               lead: {
                 type: 'object',
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
+                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort, person_asked: personAsked },
                 required: ['model'],
               },
               review: {
                 type: ['object', 'null'],
                 description: "Its reviewer's model, or null for no review. Left out, the review stays as it is.",
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
+                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort, person_asked: personAsked },
                 required: ['model'],
               },
               message: { type: 'string', description: 'What the new lead is told first, after its brief.' },
@@ -3747,7 +3792,7 @@ export class Coordinator extends Context.Service<
               review: {
                 type: 'object',
                 description: "Its reviewer's model, where you pick one. Left out, the project's rules pick it.",
-                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort },
+                properties: { model: { type: 'string', description: 'As list_models writes it.' }, effort, person_asked: personAsked },
                 required: ['model'],
               },
             },
@@ -3870,6 +3915,7 @@ export class Coordinator extends Context.Service<
         agent: Schema.optional(Schema.String),
         model: Schema.optional(Schema.String),
         effort: Schema.optional(Schema.NullOr(Schema.String)),
+        person_asked: Schema.optional(Schema.Boolean),
         change: Schema.optional(Schema.String),
         in_copy: Schema.optional(Schema.Boolean),
         writes: Schema.optional(Schema.Boolean),
@@ -3879,13 +3925,23 @@ export class Coordinator extends Context.Service<
           if (access.taskId === null) return yield* new ToolRefused({ message: 'Helpers are a task lead’s.' })
           // The lead's own model and effort, where it names none.
           const own = yield* sessions.running(access.threadId)
+          const place = yield* placeOf({ projectId: access.projectId, id: access.taskId }, 'implement')
+          // Its own agent too, whose quota for the model a helper starts on may be out while the lead's is not.
+          if (asked.model === undefined && asked.agent === undefined && Option.isSome(own))
+            yield* refuseOut(access.projectId, { agentId: own.value.agentId, model: null }, undefined, place)
           const pick =
             asked.model !== undefined || asked.agent !== undefined
-              ? yield* stepOf(access.projectId, {
-                  ...(asked.model === undefined ? {} : { model: asked.model }),
-                  ...(asked.agent === undefined ? {} : { agent: asked.agent }),
-                  ...(asked.effort == null ? {} : { effort: asked.effort }),
-                })
+              ? yield* stepOf(
+                  access.projectId,
+                  onTheirWord(access, {
+                    ...(asked.model === undefined ? {} : { model: asked.model }),
+                    ...(asked.agent === undefined ? {} : { agent: asked.agent }),
+                    ...(asked.effort == null ? {} : { effort: asked.effort }),
+                    ...(asked.person_asked === undefined ? {} : { person_asked: asked.person_asked }),
+                  }),
+                  undefined,
+                  { place },
+                )
               : Option.isSome(own)
                 ? { agentId: own.value.agentId, model: null, effort: undefined }
                 : yield* new ToolRefused({ message: 'Name the model it runs on, as list_models writes it.' })
@@ -3925,6 +3981,7 @@ export class Coordinator extends Context.Service<
                 model: { type: 'string' },
                 agent: { type: 'string', description: 'The agent it runs on, where a model goes more than one way: claude-code, codex.' },
                 effort,
+                person_asked: personAsked,
                 change: { type: 'string', description: 'One of the task’s changes, by name; its first without one.' },
                 in_copy: { type: 'boolean', description: 'In a copy of its own of that change’s worktree, not in it.' },
                 writes: {
@@ -3960,6 +4017,7 @@ export class Coordinator extends Context.Service<
                   properties: {
                     model: { type: 'string', description: 'Its name as people know it, such as its maker writes it.' },
                     effort,
+                    person_asked: personAsked,
                   },
                   required: ['model'],
                 },

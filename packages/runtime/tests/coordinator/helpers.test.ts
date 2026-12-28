@@ -9,6 +9,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { keepRanOut } from '../../src/agents/accounts/quotaBlocks'
 import { Background } from '../../src/kit/background/background'
 import { Connections } from '../../src/connections/connections'
 import { Busy } from '../../src/workflow/busy/busy'
@@ -149,6 +150,24 @@ describe('a lead’s helpers', () => {
       const helper: ToolAccess = { ...task.access, threadId: done?.threadId ?? '', sessionId: 'none' }
       assert.include(yield* callTool(helper, 'start_helper', { name: 'Again', brief: 'More.' }), 'You are a helper')
       assert.include(yield* callTool(helper, 'push_to_pull_request', {}), 'You are a helper')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('don’t start on a quota that is out, on the lead’s own agent where none is named either', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working)
+      const own = Option.getOrThrow(yield* (yield* Sessions).running(task.threadId))
+      const quota = { provider: null, pool: null, workerId: null, resetsAt: null, refused: true }
+      yield* keepRanOut({ agentId: own.agentId, agentName: own.agentId, accountId: own.accountId, quota })
+      const start = (more: Record<string, unknown> = {}) =>
+        callTool(task.access, 'start_helper', { name: 'Read it', brief: 'Read the retry.', ...more })
+      assert.include(yield* start(), 'is out of usage')
+      assert.include(yield* start({ agent: own.agentId, person_asked: true }), 'is out of usage')
+      assert.isEmpty(yield* sql`SELECT id FROM helpers`)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
