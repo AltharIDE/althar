@@ -105,30 +105,6 @@ impl Git {
             .await
     }
 
-    /// Puts back a worktree whose folder is gone, on the branch it had: git forgets the missing one first.
-    pub async fn restore_worktree(
-        &self,
-        repository: &Path,
-        path: &Path,
-        branch: &str,
-    ) -> Result<String, GitFailed> {
-        self.git(repository, ["worktree", "prune"]).await?;
-        let path = path.to_string_lossy();
-        self.git(repository, ["worktree", "add", &path, branch])
-            .await
-    }
-
-    /// Puts back a worktree whose folder is gone that never had a branch, detached where it started.
-    pub async fn restore_detached_worktree(
-        &self,
-        repository: &Path,
-        path: &Path,
-        commit: &str,
-    ) -> Result<String, GitFailed> {
-        self.git(repository, ["worktree", "prune"]).await?;
-        self.add_detached_worktree(repository, path, commit).await
-    }
-
     /// Has git repair the link between a worktree and its repository, from the repository's main checkout (`git worktree
     /// repair`): both sides, the worktree's `.git` file and the repository's record of it. Nothing is moved, removed or
     /// reset. What git said of it, or its failure.

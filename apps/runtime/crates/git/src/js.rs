@@ -74,7 +74,7 @@ pub(crate) fn by_units(a: &str, b: &str) -> Ordering {
 
 /// How `a.localeCompare(b)` orders two texts: by ICU's root order, which is English's. The TypeScript goes by the
 /// computer's language, whose order of the letters names of branches are written in is nearly always the same.
-pub(crate) fn by_language(a: &str, b: &str) -> Ordering {
+pub fn by_language(a: &str, b: &str) -> Ordering {
     static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> =
         LazyLock::new(|| Collator::try_new(Default::default(), CollatorOptions::default()).ok());
     match &*COLLATOR {

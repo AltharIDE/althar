@@ -225,7 +225,8 @@ export const keepAll = ({ database, projects, tasks, coordinator }: Busy) => {
         base: number === 1 ? null : number - 1,
         manifest: index === 0 ? (manifests[drawing++] ?? '') : (manifests[number + 12] ?? ''),
         entry: 'index.md',
-        entry_sha256: digest(number + 9),
+        // One opens with bytes kept here, the others with none.
+        entry_sha256: number === 2 ? kept(marked) : digest(number + 9),
         kind: 'markdown',
         title: `Version ${number}`,
         note: number === 1 ? null : 'Changed it',

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use althar_kit::clock::iso_of_millis;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_wire::generated::{
@@ -47,14 +48,14 @@ pub fn waiting(calls: &[CallRow], task_id: Option<&str>) -> Vec<HeardBoardCall> 
 /// A task's card as an object (`cardObject`): its board's card and the calls it waits on, where it shows, and, apart, what
 /// is so only on this computer (who works Local here). Another task it names as it waits for a place or a checkout is
 /// named by id alone, as the card of a project a client may not see would otherwise say what it is. Gone where the task
-/// has no card and waits on no call. When the clock alone moves it next is known of a card worked out, never of one kept.
+/// has no card and waits on no call. When the clock alone moves it next is said where it can be told (`turnsAt`).
 pub fn task_card(
     device_id: &str,
     project_id: &str,
     task_id: &str,
     at: i64,
     calls: &[CallRow],
-    mut task: Option<BoardTask>,
+    (mut task, turns_at): (Option<BoardTask>, Option<i64>),
 ) -> FeedObject {
     let calls = waiting(calls, Some(task_id));
     if task.is_none() && calls.is_empty() {
@@ -110,7 +111,7 @@ pub fn task_card(
             .as_ref()
             .is_some_and(|task| task.phase == althar_wire::generated::TaskPhase::Settled),
         task,
-        turns_at: None,
+        turns_at: turns_at.map(iso_of_millis),
         extra: Default::default(),
     })
 }

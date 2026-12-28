@@ -16,7 +16,7 @@ fn cards(
     reading: &Reading,
     rows: &[BoardRow],
 ) -> Result<Vec<BoardTask>, ReadError> {
-    let cards = Cards::new(connection, &reading.instance)?;
+    let cards = Cards::new(connection, reading)?;
     let mut shown = Vec::with_capacity(rows.len());
     for row in rows {
         shown.extend(cards.read(row)?);

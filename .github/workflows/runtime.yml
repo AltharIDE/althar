@@ -31,26 +31,39 @@ on:
       - 'packages/transport-node/tests/stream/rustServer.test.ts'
       - 'packages/provider-adapters/src/**'
       - 'packages/provider-adapters/tests/vectors/**'
+      - 'packages/connectors/src/products/links.ts'
       - 'packages/runtime-conformance/**'
       - 'packages/runtime/scripts/**'
       - 'packages/runtime/src/agents/tools/mcpSync.ts'
       - 'packages/runtime/src/api/testing/**'
       - 'packages/runtime/src/agents/tools/toolServer.ts'
+      - 'packages/runtime/src/connections/codeHosts/mergeNeeds.ts'
+      - 'packages/runtime/src/connections/errands/errandNotes.ts'
+      - 'packages/runtime/src/connections/errands/errandWords.ts'
       - 'packages/runtime/src/kit/**'
       - 'packages/runtime/src/policy/**'
       - 'packages/runtime/src/store/artifacts/diagnostics.ts'
+      - 'packages/runtime/src/store/artifacts/evidence.ts'
       - 'packages/runtime/src/store/instance/clientContext.ts'
       - 'packages/runtime/src/store/records/**'
       - 'packages/runtime/src/store/tools/**'
       - 'packages/runtime/tests/agents/tools/inPlaceVectors.test.ts'
       - 'packages/runtime/tests/agents/tools/tool*'
+      - 'packages/runtime/src/store/threads/cards.ts'
+      - 'packages/runtime/src/store/threads/threads.ts'
+      - 'packages/runtime/src/store/words/**'
+      - 'packages/runtime/src/workspace/projects/projects.ts'
+      - 'packages/runtime/src/workspace/projects/startsFrom.ts'
+      - 'packages/runtime/src/workspace/worktrees/**'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
       - 'packages/runtime/tests/store/tools/mcpActs.test.ts'
+      - 'packages/runtime/tests/store/words/gitWordVectors.test.ts'
       - 'packages/runtime/tests/support/heldRules.ts'
       - 'packages/runtime/tests/support/rule*.ts'
       - 'packages/runtime/tests/support/tool*.ts'
       - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
+      - 'packages/runtime/tests/workspace/worktrees/vectors/**'
       - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
       - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
       - 'packages/runtime/tools.json'
@@ -99,7 +112,7 @@ jobs:
         working-directory: packages/persistence-sqlite
       - run: bun run test tests/states/lifecycles.test.ts tests/values/ids.test.ts tests/values/time.test.ts --maxWorkers=1
         working-directory: packages/domain
-      - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors tests/agents/tools/inPlaceVectors.test.ts --maxWorkers=1
+      - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors tests/store/words/gitWordVectors.test.ts tests/workspace/worktrees/vectors tests/agents/tools/inPlaceVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts).
       - run: >-

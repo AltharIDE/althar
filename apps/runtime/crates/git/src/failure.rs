@@ -74,7 +74,7 @@ impl System {
 
 impl GitFailed {
     /// A failure Althar tells itself: of what git said or didn't, in its own words.
-    pub(crate) fn telling(args: &[&str], cwd: &Path, stderr: impl Into<String>) -> Self {
+    pub fn telling(args: &[&str], cwd: &Path, stderr: impl Into<String>) -> Self {
         Self::from(GitFailure {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             cwd: cwd.to_owned(),

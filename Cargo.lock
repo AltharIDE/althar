@@ -134,6 +134,7 @@ dependencies = [
  "jiff 1.1.1",
  "libc",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -208,6 +209,7 @@ name = "althar-rt-api"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-protocol",
  "althar-record",
@@ -241,11 +243,25 @@ dependencies = [
 name = "althar-rt-place"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-record",
  "althar-rt-store",
+ "althar-rules",
  "althar-wire",
+ "base64 0.22.1",
+ "futures-util",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -253,6 +269,7 @@ name = "althar-rt-read"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-record",
  "althar-rt-place",
@@ -277,6 +294,7 @@ name = "althar-rt-store"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-record",
  "althar-rules",
@@ -324,10 +342,12 @@ name = "althar-runtime"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-protocol",
  "althar-record",
  "althar-rt-api",
+ "althar-rt-place",
  "althar-rt-read",
  "althar-rt-store",
  "althar-rt-workflow",

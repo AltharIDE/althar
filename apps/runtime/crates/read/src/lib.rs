@@ -16,13 +16,17 @@ pub mod canvases;
 pub mod card_watcher;
 pub mod cards;
 pub mod change;
+pub mod code;
 pub mod collections;
 pub mod devices;
 pub mod feed;
+pub mod files;
 pub mod finder;
 pub mod home;
 pub mod items;
 mod json;
+pub mod looked;
+mod merge_needs;
 pub mod moved;
 mod nulls;
 pub mod objects;
@@ -30,16 +34,25 @@ pub mod output;
 pub mod presets;
 pub mod project;
 pub mod projects;
-pub mod rework;
 pub mod search;
 pub mod sent;
+pub mod standing;
 pub mod tasks;
 pub mod tools;
+pub mod worktrees;
 
 use std::sync::Arc;
 
+use althar_git::Git;
 use althar_kit::clock::SharedClock;
+use althar_rt_place::worktrees::file_bytes::HeldFiles;
 use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, ReadError, Reads};
+
+use crate::looked::Looked;
+use crate::standing::asked::Asked;
+
+/// How many times a read's cards may ask git more: what a stack of changes carries is asked a change at a time.
+const ASKS: usize = 12;
 
 /// A reader's connection, as a read is given it.
 pub use rusqlite::Connection;
@@ -50,6 +63,22 @@ pub struct Reading {
     pub instance: Arc<Instance>,
     pub config: Arc<Config>,
     pub clock: SharedClock,
+    /// How far each card was worked out here.
+    pub looked: Arc<Looked>,
+    /// What a read asks git of its cards: nothing, but in [`Queries::read_cards`].
+    pub asked: Arc<Asked>,
+}
+
+impl Reading {
+    pub fn new(instance: Instance, config: Config, clock: SharedClock) -> Self {
+        Self {
+            instance: Arc::new(instance),
+            config: Arc::new(config),
+            clock,
+            looked: Arc::default(),
+            asked: Arc::new(Asked::nothing()),
+        }
+    }
 }
 
 /// Every screen's reads (`Queries`, packages/runtime/src/read/queries/queries.ts).
@@ -59,14 +88,21 @@ pub struct Queries {
     reads: Reads,
     /// Where an answer that takes the processor is made.
     pub cpu: Cpu,
+    /// What a read of a worktree asks once its reader is given back.
+    pub git: Git,
+    /// Files read whole for the pieces asked of them.
+    pub held: Arc<HeldFiles>,
 }
 
 impl Queries {
-    pub fn new(reading: Reading, reads: Reads) -> Self {
+    pub fn new(reading: Reading, reads: Reads, git: Git) -> Self {
+        let held = Arc::new(HeldFiles::new(reading.clock.clone()));
         Self {
             reading,
             reads,
             cpu: Cpu::default(),
+            git,
+            held,
         }
     }
 
@@ -80,6 +116,36 @@ impl Queries {
         self.reads
             .run(lane, move |connection| read(connection, &reading))
             .await
+    }
+
+    /// Runs a read that shows cards: what working them out asks of git is answered once the reader is given back, and it is
+    /// read again with that, so nothing waits on a reader and all it says is of one moment. Each answer can ask more, as
+    /// which worktree to look at; past what cards ask, it says what it has.
+    pub async fn read_cards<T: Send + 'static>(
+        &self,
+        lane: Lane,
+        read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
+    ) -> Result<T, ReadError> {
+        let read = Arc::new(read);
+        let asked = Arc::new(Asked::default());
+        let mut left = ASKS;
+        loop {
+            let reading = Reading {
+                asked: asked.clone(),
+                ..self.reading.clone()
+            };
+            let read = read.clone();
+            let shown = (self
+                .reads
+                .run(lane, move |connection| read(connection, &reading)))
+            .await?;
+            let wanted = asked.wanted();
+            if wanted.is_empty() || left == 0 {
+                return Ok(shown);
+            }
+            left -= 1;
+            asked.answer(&self.git, wanted).await;
+        }
     }
 
     /// Runs a read, then what reads the artifacts it found: they wait on the disk, so once the reader is given back.

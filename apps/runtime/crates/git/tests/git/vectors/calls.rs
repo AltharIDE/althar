@@ -373,12 +373,6 @@ async fn checkouts(
                     .await?
             )
         }
-        "restoreWorktree" => json!(git.restore_worktree(cwd, &path(), args.text(2)).await?),
-        "restoreDetachedWorktree" => {
-            let restored = path();
-            let restored = git.restore_detached_worktree(cwd, &restored, args.text(2));
-            json!(restored.await?)
-        }
         "trackedStatus" => {
             let submodules = match args.maybe(1) {
                 Some("dirty") => Submodules::AtTheirCommit,

@@ -652,7 +652,7 @@ async fn reads_clones_and_pushes_to_a_remote_by_url() {
 }
 
 #[tokio::test]
-async fn worktrees_are_added_put_back_and_repaired() {
+async fn worktrees_are_added_and_repaired() {
     let althar = althar();
     let path = repository();
     let start = head(&path);
@@ -668,17 +668,6 @@ async fn worktrees_are_added_put_back_and_repaired() {
         .expect("added");
     assert_eq!(althar.current_branch(&task).await.as_deref(), Some("task"));
     assert_eq!(althar.current_branch(&copy).await, None);
-    for gone in [&task, &copy] {
-        fs::remove_dir_all(gone).expect("removed");
-    }
-    althar
-        .restore_worktree(&path, &task, "task")
-        .await
-        .expect("back");
-    althar
-        .restore_detached_worktree(&path, &copy, &start)
-        .await
-        .expect("back");
     let moved = place.join("moved");
     fs::rename(&task, &moved).expect("moved");
     let said = althar

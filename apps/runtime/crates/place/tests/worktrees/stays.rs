@@ -1,0 +1,170 @@
+//! A task's worktree that holds work of its own as its task works Local instead: it stays where it is, and its thread says
+//! so. The TypeScript removes it by force.
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use crate::calls::Functions;
+use crate::mending::{TASK, launched, placed};
+use crate::stage::{Stage, git, write};
+
+/// A task's worktree, unused, in a launch of its own, with more put in its record.
+async fn unused(more: &[&str]) -> (Stage, Functions, PathBuf, PathBuf) {
+    let stage = Stage::new();
+    let mut rows = placed(&stage, "ready");
+    let (repo, tree) = (
+        stage.root.join("repo"),
+        stage.root.join("trees/meridian/pay/repo"),
+    );
+    let start = git(&repo, &["rev-parse", "HEAD"]);
+    rows.push(format!("UPDATE folders SET base_commit = '{start}'").into());
+    rows.extend(more.iter().map(|row| Value::from(*row)));
+    let on = launched(&stage, rows).await;
+    (stage, on, repo, tree)
+}
+
+async fn started_local(on: &Functions) -> Result<Value, Value> {
+    let args = [json!(TASK), json!("checkout"), json!([]), json!({})];
+    on.call("place", &args).await
+}
+
+async fn said(on: &Functions) -> Vec<String> {
+    let query = "SELECT json_array(content ->> 'title', content ->> 'description') AS row FROM thread_items ORDER BY sequence";
+    let rows = on.call("rows", &[query.into()]).await.unwrap();
+    let rows = rows.as_array().unwrap().iter();
+    let text = |row: &Value| {
+        format!(
+            "{}: {}",
+            row[0].as_str().unwrap(),
+            row[1].as_str().unwrap_or_default()
+        )
+    };
+    rows.map(text).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drafts_worktree_with_files_in_it_stays_as_the_task_starts_local() {
+    let (_stage, on, repo, tree) = unused(&[]).await;
+    write(&tree.join("notes.md"), "the person’s\n");
+    assert_eq!(started_local(&on).await, Ok(json!({ "kind": "ready" })));
+    assert_eq!(
+        fs::read_to_string(tree.join("notes.md")).unwrap(),
+        "the person’s\n"
+    );
+    assert_eq!(git(&tree, &["branch", "--show-current"]), "althar/pay");
+    // Its branch is that folder's still, so the task's in the checkout has the next name.
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "althar/pay-2");
+    let said = said(&on).await;
+    assert_eq!(
+        said[0],
+        format!(
+            "The repo: its worktree stays: notes.md has uncommitted changes there. It is at {}, for you to look through and remove.",
+            tree.display()
+        )
+    );
+    assert_eq!(said.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_with_commits_on_no_branch_stays_too() {
+    let (_stage, on, repo, tree) = unused(&["UPDATE folders SET branched_at = NULL"]).await;
+    git(&tree, &["switch", "-q", "--detach"]);
+    git(
+        &tree,
+        &["commit", "-q", "--allow-empty", "-m", "On no branch"],
+    );
+    let commit = git(&tree, &["rev-parse", "HEAD"]);
+    assert_eq!(started_local(&on).await, Ok(json!({ "kind": "ready" })));
+    assert_eq!(git(&tree, &["rev-parse", "HEAD"]), commit);
+    assert!(git(&repo, &["worktree", "list"]).contains("trees/meridian/pay/repo"));
+    assert!(said(&on).await[0].contains("It has commits on no branch."));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_locked_one_stays() {
+    let (_stage, on, repo, tree) = unused(&[]).await;
+    git(&repo, &["worktree", "lock", tree.to_str().unwrap()]);
+    assert_eq!(started_local(&on).await, Ok(json!({ "kind": "ready" })));
+    assert!(tree.join(".git").exists());
+    assert!(said(&on).await[0].contains("Git couldn’t remove it."));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_whose_folder_git_cannot_read_stays() {
+    let (_stage, on, _, tree) = unused(&[]).await;
+    fs::remove_file(tree.join(".git")).unwrap();
+    write(&tree.join("notes.md"), "the person’s\n");
+    assert_eq!(started_local(&on).await, Ok(json!({ "kind": "ready" })));
+    assert!(tree.join("notes.md").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_a_repositorys_config_hides_keep_it_too() {
+    let (_stage, on, repo, tree) = unused(&[]).await;
+    git(&repo, &["config", "status.showUntrackedFiles", "no"]);
+    write(&tree.join("notes.md"), "the person’s\n");
+    assert_eq!(started_local(&on).await, Ok(json!({ "kind": "ready" })));
+    assert!(tree.join("notes.md").exists());
+}
+
+/// Written by a filter as the person's checkout takes the branch, after what the worktree held was committed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_written_as_a_running_task_moves_stays_where_it_was_written() {
+    let (_stage, on, repo, tree) = unused(&[]).await;
+    write(&tree.join("pay.md"), "pay\n");
+    git(&tree, &["add", "pay.md"]);
+    git(&tree, &["commit", "-q", "-m", "Pay"]);
+    write(&repo.join(".git/info/attributes"), "pay.md filter=late\n");
+    let late = format!("echo late > '{}/late.md'; cat", tree.display());
+    git(&repo, &["config", "filter.late.smudge", &late]);
+    let went = on
+        .call("moveToLocal", &[json!(TASK), Value::Null, Value::Null])
+        .await;
+    assert_eq!(went, Ok(json!({ "kind": "moved" })));
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "althar/pay");
+    assert_eq!(fs::read_to_string(tree.join("late.md")).unwrap(), "late\n");
+    let said = said(&on).await;
+    assert!(said[1].contains("late.md has uncommitted changes there."));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ignored_file_is_never_written_over_as_a_running_task_moves() {
+    let (_stage, on, repo, tree) = unused(&[]).await;
+    write(&tree.join("a.log"), "the task’s\n");
+    git(&tree, &["add", "a.log"]);
+    git(&tree, &["commit", "-q", "-m", "A log"]);
+    write(&repo.join(".git/info/exclude"), "*.log\n");
+    write(&repo.join("a.log"), "the person’s\n");
+    let went = on
+        .call("moveToLocal", &[json!(TASK), Value::Null, Value::Null])
+        .await;
+    assert_eq!(went.unwrap()["kind"], "waits");
+    assert_eq!(
+        fs::read_to_string(repo.join("a.log")).unwrap(),
+        "the person’s\n"
+    );
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "main");
+    assert_eq!(git(&tree, &["branch", "--show-current"]), "althar/pay");
+}
+
+/// A teardown isn't run here yet: nothing is done, rather than some.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_with_a_teardown_to_run_is_refused_whole() {
+    let setup = r#"UPDATE folders SET setup = '{"state":"done"}'"#;
+    let recorded = r#"UPDATE repository_bindings SET recorded_setup =
+        '{"copy":[],"commands":[],"teardown":["docker compose down"],"at":"2026-12-01T09:00:00.000Z","taskId":null}'"#;
+    for (function, args) in [
+        ("place", json!([TASK, "checkout", [], {}])),
+        ("moveToLocal", json!([TASK, null, null])),
+    ] {
+        let (_stage, on, repo, tree) = unused(&[setup, recorded]).await;
+        write(&tree.join("notes.md"), "notes\n");
+        let args = args.as_array().unwrap();
+        let refused = on.call(function, args).await.unwrap_err();
+        assert_eq!(refused, json!({ "owed": "a folder’s teardown" }));
+        assert_eq!(git(&repo, &["branch", "--show-current"]), "main");
+        assert_eq!(git(&tree, &["status", "--porcelain"]), "?? notes.md");
+    }
+}

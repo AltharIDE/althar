@@ -8,6 +8,7 @@
 //! - `stopping`: processes Althar doesn't run itself, each stopped with the group it leads.
 //! - `reader`: every process with its parent, when it started, its CPU time and its memory, and the start time of one
 //!   written as the TypeScript writes it, so a process record one runtime wrote is recognised by the other.
+//! - `size`: how many cores and how much memory the computer has.
 //! - `tree`: what is worked out from a listing: a process's descendants, their CPU time, whether a tree did work.
 //!
 //! Everything here that waits on the computer blocks the thread it runs on: a start, a read of /proc. The spawner runs
@@ -15,6 +16,7 @@
 
 pub mod groups;
 pub mod reader;
+pub mod size;
 pub mod spawner;
 pub mod stopping;
 pub mod tree;

@@ -20,7 +20,8 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, devices, home, keeps, marks, presets, projects, settings, tasks, threads, workspace,
+    Services, devices, home, keeps, marks, presets, projects, search, settings, tasks, threads,
+    workspace,
 };
 
 /// The API, as far as it is served.
@@ -108,6 +109,8 @@ served! {
     answer GetThreadItem => threads::get_thread_item;
     answer GetThreadItems => threads::get_thread_items;
     answer ReadOutput => threads::read_output;
+    answer ReadFilePiece => threads::read_file_piece;
+    answer ReadCanvasPiece => threads::read_canvas_piece;
     answer GetCollections => threads::get_collections;
     answer ListTasks => projects::list_tasks;
     answer GetPins => projects::get_pins;
@@ -121,6 +124,10 @@ served! {
     answer GetCanvas => projects::get_canvas;
     answer ReadCanvasText => projects::read_canvas_text;
     answer SearchTasks => projects::search_tasks;
+    answer FindCode => search::find_code;
+    answer ReadCode => search::read_code;
+    answer GetFileDiff => search::get_file_diff;
+    answer GetTaskFindings => search::get_task_findings;
     answer ListClientDevices => projects::list_client_devices;
     command SetInstructions => settings::set_instructions;
     command SetCoAuthor => settings::set_co_author;

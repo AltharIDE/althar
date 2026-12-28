@@ -34,8 +34,8 @@ export type Client = Effect.Success<ReturnType<typeof clientOver>>
 /** Where a seeded store's artifacts are kept: beside it, as a profile has them. */
 export const artifactsOf = (database: string) => join(dirname(database), 'artifacts')
 
-/** The TypeScript runtime over a store, settled, and a window's client of it, until the scope closes. */
-export const typescript = (database: string, worktreeRoot: string) =>
+/** The TypeScript runtime over a store, settled, with a window's client of it, until the scope closes, and what waits for it to settle. */
+const opened = (database: string, worktreeRoot: string) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(
       services({
@@ -64,8 +64,12 @@ export const typescript = (database: string, worktreeRoot: string) =>
         ),
       ).pipe(Effect.provideContext(context)),
     )
-    return yield* clientOver(emitterPort(channel.port2, (data) => data))
+    const client = yield* clientOver(emitterPort(channel.port2, (data) => data))
+    return { client, settled: settle().pipe(Effect.provideContext(context)) }
   })
+
+/** The TypeScript runtime over a store, settled, and a window's client of it, until the scope closes. */
+export const typescript = (database: string, worktreeRoot: string) => Effect.map(opened(database, worktreeRoot), ({ client }) => client)
 
 /** A program of the Rust's, `name`, built now by cargo from what `of` says of it. */
 export const cargoBuilt = (name: string, ...of: ReadonlyArray<string>) => {
@@ -188,12 +192,15 @@ export interface Seeded {
 
 /**
  * Both runtimes over the store as the TypeScript leaves it: opened there first, which migrates it, says who the
- * workspace is and puts right what an earlier launch left, then copied page by page to a profile of the Rust's own. The
- * two then stand on the same rows, in the same places.
+ * workspace is, puts right what an earlier launch left and looks at each card its boards show, then copied page by page to
+ * a profile of the Rust's own, with every card as written what it comes to now, so neither has one to say again. The two
+ * then stand on the same rows, in the same places, but for what `behind` does to the Rust's.
  */
-export const both = (seeded: Seeded) =>
+export const both = (seeded: Seeded, behind: (database: string) => void = () => {}) =>
   Effect.gen(function* () {
-    const ts = yield* typescript(seeded.database, seeded.worktreeRoot)
+    const { client: ts, settled } = yield* opened(seeded.database, seeded.worktreeRoot)
+    for (const { id: projectId } of (yield* ts.ListProjects()).projects) yield* ts.GetBoard({ projectId, cached: true })
+    yield* settled
     const profile = folder('profile')
     yield* Effect.promise(async () => {
       const from = new DatabaseSync(seeded.database, { readOnly: true })
@@ -201,6 +208,7 @@ export const both = (seeded: Seeded) =>
       from.close()
       const artifacts = artifactsOf(seeded.database)
       if (existsSync(artifacts)) cpSync(artifacts, artifactsOf(join(profile, 'althar.sqlite')), { recursive: true })
+      behind(join(profile, 'althar.sqlite'))
     })
     const { runtime, client } = yield* rust(profile, seeded.worktreeRoot)
     return { ts, rs: client, runtime, profile, database: seeded.database, compared: new Map<string, number>() }

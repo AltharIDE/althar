@@ -5,7 +5,9 @@
 
 mod support;
 
+use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::{PROGRAM, profile, start};
@@ -122,6 +124,71 @@ fn refuses_a_profile_nothing_opened_and_a_start_that_isnt_the_apps() {
         String::from_utf8(output.stderr).unwrap(),
         "Not started by Electron or the native app: no parent to serve\n"
     );
+}
+
+fn git(folder: &Path, args: &[&str]) -> String {
+    let named = ["-c", "user.name=Test", "-c", "user.email=test@althar.test"];
+    let said = Command::new("git")
+        .args(named.iter().chain(args))
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    String::from_utf8(said.stdout).unwrap()
+}
+
+/// A task's worktree whose `.git` names a place that isn't there, as a profile moved leaves it, is put right by itself once
+/// the first screen shows, and never before.
+#[test]
+fn looks_at_the_worktrees_it_keeps_once_the_first_screen_shows() {
+    let profile = profile();
+    let root = std::fs::canonicalize(profile.path()).unwrap();
+    let (repo, tree) = (root.join("repo"), root.join("worktrees/checkout/pay/repo"));
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let named = tree.to_str().unwrap();
+    git(&repo, &["worktree", "add", "-q", "-b", "althar/pay", named]);
+    let nowhere = "gitdir: /nowhere/.git/worktrees/repo\n";
+    std::fs::write(tree.join(".git"), nowhere).unwrap();
+    let ones = |kind: &str| format!("{kind}_{}", "1".repeat(32));
+    let at = "2026-11-01T10:00:00.000Z";
+    let rows = format!(
+        "INSERT INTO projects (id, slug, name, created_by_actor_id, created_at) VALUES ('{project}', 'checkout', 'Checkout', '{act}', '{at}');
+         INSERT INTO repository_bindings (id, project_id, slug, role, display_name, created_at) VALUES ('{binding}', '{project}', 'repo', 'primary', 'The repo', '{at}');
+         INSERT INTO repository_locations (id, project_id, binding_id, device_id, kind, path, state, created_at)
+           VALUES ('{location}', '{project}', '{binding}', '{device}', 'existing', '{root}', 'ready', '{at}');
+         INSERT INTO tasks (id, project_id, title, slug, state, created_by_actor_id, created_at) VALUES ('{task}', '{project}', 'Pay', 'pay', 'open', '{act}', '{at}');
+         INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at, branched_at)
+           VALUES ('{folder}', '{project}', '{task}', '{binding}', '{device}', 'write', '{named}', 'main', 'althar/pay', 'ready', '{at}', '{at}');",
+        project = ones("proj"),
+        act = ones("act"),
+        binding = ones("repo"),
+        location = ones("loc"),
+        device = ones("dev"),
+        root = repo.display(),
+        task = ones("task"),
+        folder = ones("ws"),
+    );
+    let store = support::store(profile.path());
+    store.execute_batch(&rows).unwrap();
+    drop(store);
+    let mut app = start(profile.path());
+    app.ready();
+    let store = support::store(profile.path());
+    assert_eq!(std::fs::read_to_string(tree.join(".git")).unwrap(), nowhere);
+    app.post(0, json!({ "type": "first-screen" }));
+    let recorded = || -> i64 {
+        let of = "SELECT count(*) FROM record_events WHERE type = 'folder.repaired'";
+        store.query_row(of, [], |row| row.get(0)).unwrap()
+    };
+    let began = Instant::now();
+    while recorded() == 0 {
+        assert!(began.elapsed() < Duration::from_secs(20), "not repaired");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(git(&tree, &["branch", "--show-current"]), "althar/pay\n");
+    app.post(0, json!({ "type": "shutdown" }));
+    assert_eq!(app.ended().0, Some(0));
 }
 
 /// What the harness holds a runtime by is in no build but its own (`testing`): this one takes the computer's time and
