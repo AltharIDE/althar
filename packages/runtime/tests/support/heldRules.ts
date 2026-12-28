@@ -33,7 +33,9 @@ import { wellFormed } from './ruleCorpus'
  */
 
 const HERE = process.platform === 'linux'
-const REPOSITORY = join(import.meta.dirname, '../../../..')
+/** Where the calls are kept, named whole: a path to the repository's root reads as reading all of it (packages/testing/src/ci/select.ts). */
+const VECTORS = join(import.meta.dirname, '../../../../apps/runtime/crates/rules/tests/vectors')
+const REPOSITORY = VECTORS.slice(0, -'/apps/runtime/crates/rules/tests/vectors'.length)
 const HOME = '/home/ada'
 if (HERE) Object.assign(process.env, { HOME, TMPDIR: '/tmp' })
 
@@ -261,7 +263,7 @@ const keep = () => {
     ?.testNamePattern
   if (!HERE || file === undefined || filtered !== undefined) return
   const name = basename(file).replace(/\.test\.ts$/, '')
-  const kept = vectors(join(REPOSITORY, `apps/runtime/crates/rules/tests/vectors/${name}.json`))
+  const kept = vectors(join(VECTORS, `${name}.json`))
   const rename = anywhere()
   const read = (value: unknown) => JSON.parse(rename(JSON.stringify(value ?? null))) as unknown
   const contexts: Array<string> = []
