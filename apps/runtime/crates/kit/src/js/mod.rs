@@ -2,7 +2,11 @@
 //! measured in UTF-16, what `trim` takes as space, how a time reads and how two texts order. Each does what its
 //! JavaScript namesake does over what it is given here, as its comment bounds it, and no more.
 
+pub mod pattern;
+
 use std::cmp::Ordering;
+
+pub use pattern::{Pattern, patterns};
 
 /// How long JavaScript says a text is: in UTF-16 units.
 pub fn length(text: &str) -> usize {

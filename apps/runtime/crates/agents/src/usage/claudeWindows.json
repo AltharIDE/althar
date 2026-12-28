@@ -1,0 +1,27 @@
+{
+  "five_hour": {
+    "kind": "five_hour"
+  },
+  "seven_day": {
+    "kind": "weekly"
+  },
+  "seven_day_opus": {
+    "kind": "weekly",
+    "label": "Opus",
+    "model": "opus"
+  },
+  "seven_day_sonnet": {
+    "kind": "weekly",
+    "label": "Sonnet",
+    "model": "sonnet"
+  },
+  "seven_day_overage_included": {
+    "kind": "weekly",
+    "label": "With extra usage"
+  },
+  "overage": {
+    "kind": "other",
+    "label": "Extra usage",
+    "spend": true
+  }
+}

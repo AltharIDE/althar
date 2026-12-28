@@ -218,16 +218,20 @@ pub(super) fn run(command: &Command, control: &Arc<Control>) -> Ended {
     let code = if terminated {
         None
     } else {
-        // The whole 32 bits, as Node gives them: 0xC0000005 is 3221225477, not a negative number.
-        status
-            .and_then(|status| status.code())
-            .map(|code| i64::from(code.cast_unsigned()))
+        status.and_then(|status| exit_of(status).0)
     };
     collected.ended(
         code,
         terminated.then(|| "SIGTERM".to_owned()),
         command.base64,
     )
+}
+
+/// How a process ended: the whole 32 bits of its code, as Node gives them: 0xC0000005 is 3221225477, not a negative
+/// number.
+pub(super) fn exit_of(status: std::process::ExitStatus) -> (Option<i64>, Option<String>) {
+    let code = status.code().map(|code| i64::from(code.cast_unsigned()));
+    (code, None)
 }
 
 fn take_reader<R: Read + Send + std::os::windows::io::AsRawHandle + 'static>(

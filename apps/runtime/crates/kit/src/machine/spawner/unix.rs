@@ -314,7 +314,7 @@ fn exited(pid: u32) -> bool {
     heard
 }
 
-fn exit_of(status: ExitStatus) -> (Option<i64>, Option<String>) {
+pub(super) fn exit_of(status: ExitStatus) -> (Option<i64>, Option<String>) {
     (
         status.code().map(i64::from),
         status.signal().map(signal_name),

@@ -607,10 +607,10 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const field: QuestionField = {
         id: 'answer',
         question: asking,
+        required: true,
         type: 'choice',
         options: params.options.map((option) => ({ value: option.optionId, label: option.name })),
         multiple: false,
-        required: true,
       }
       return asked(params.sessionId, toolCall.toolCallId, asking, [field], fromAgent).then((answer) => {
         const chosen = answer.action === 'accept' ? answer.content.answer : undefined
