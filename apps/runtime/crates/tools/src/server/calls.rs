@@ -9,6 +9,7 @@ use std::sync::Arc;
 use althar_rt_store::redact::redact_credentials;
 use althar_rules::json::Json;
 use futures_util::FutureExt;
+use futures_util::future::join_all;
 use tokio_util::sync::CancellationToken;
 
 use super::edge::VERSIONS;
@@ -75,22 +76,27 @@ pub(super) fn answer<H: Host>(
     }
     let (events, say, left) = Answered::events();
     let replies = Replies::to(say, requests.iter().map(|(request, _)| request.id.clone()));
-    for (request, off) in requests {
-        let (shared, grant) = (shared.clone(), grant.clone());
-        let (replies, left) = (replies.clone(), left.clone());
-        let here = shared.clone();
-        let work = async move {
-            let id = request.id.clone();
-            let said = one(&shared, &grant, request, &left).await;
-            if off {
-                // Its stream stays open, as the TypeScript's does, until its client leaves.
-                left.cancelled().await;
-            } else {
-                replies.answer(&id, said);
+    // Side by side in one task, each begun in its turn, as on the TypeScript's one thread: what needs no waiting for is
+    // answered in the order it was asked, and of two with one id the first asked is the one heard.
+    let here = shared.clone();
+    let (shared, grant) = (shared.clone(), grant.clone());
+    let work = async move {
+        let each = requests.into_iter().map(|(request, off)| {
+            let (shared, grant, replies, left) = (&shared, &grant, &replies, &left);
+            async move {
+                let id = request.id.clone();
+                let said = one(shared, grant, request, left).await;
+                if off {
+                    // Its stream stays open, as the TypeScript's does, until its client leaves.
+                    left.cancelled().await;
+                } else {
+                    replies.answer(&id, said);
+                }
             }
-        };
-        (here.background).run("an agent's request of its tools", &here.calls, |_| work);
-    }
+        });
+        join_all(each).await;
+    };
+    (here.background).run("an agent's requests of its tools", &here.calls, |_| work);
     Some(events)
 }
 
