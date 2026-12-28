@@ -36,11 +36,11 @@ fn told(code: &ErrorCode) -> Value {
     serde_json::to_value(code).expect("JSON")
 }
 
-fn git_failed(failed: GitFailed) -> Value {
+pub fn git_failed(failed: GitFailed) -> Value {
     told(&failed.error_code())
 }
 
-fn read_failed(failed: ReadError) -> Value {
+pub fn read_failed(failed: ReadError) -> Value {
     match failed {
         ReadError::NotFound { kind, .. } => {
             let mut said = json!({ "_tag": "NotFound" });
@@ -63,7 +63,7 @@ fn value_of<T: Serialize>(answer: T) -> Value {
     serde_json::to_value(answer).expect("JSON")
 }
 
-fn strings(value: &Value) -> Vec<String> {
+pub fn strings(value: &Value) -> Vec<String> {
     let all = value.as_array().into_iter().flatten();
     all.map(|one| one.as_str().expect("text").to_owned())
         .collect()
@@ -73,7 +73,7 @@ fn paths(value: &Value) -> Vec<PathBuf> {
     strings(value).into_iter().map(PathBuf::from).collect()
 }
 
-fn maybe(value: &Value) -> Option<String> {
+pub fn maybe(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
@@ -235,7 +235,7 @@ impl Functions {
                 let piece = blob_piece(git, &self.held, at, text(1), text(2), &asked).await;
                 answered(piece).map(versioned)
             }
-            other => panic!("no function is named {other}"),
+            _ => crate::folder_calls::call(git, name, args).await,
         }
     }
 }

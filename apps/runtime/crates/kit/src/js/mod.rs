@@ -52,6 +52,11 @@ pub fn trim(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// `text.trimEnd()`.
+pub fn trim_end(text: &str) -> &str {
+    text.trim_end_matches(is_space)
+}
+
 /// `a.localeCompare(b)` between two times as Althar writes them, or two ids: of one shape, digits and lower-case letters
 /// with the same punctuation in the same places, which every locale orders as their bytes do. Not for words a person
 /// wrote, whose order is their language's.

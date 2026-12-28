@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use althar_git::Git;
 use althar_kit::files::real_path;
 use althar_rt_place::worktrees::code::{Asked, CodeRoot, CodeRoots, find_code};
+use althar_rt_place::worktrees::coordinator_folder::coordinator_folder_at;
 use althar_rt_place::worktrees::diffs::{base_of, changed_files, file_diff, unchanged_file_diff};
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::task_findings::{FindingsRows, FindingsWorktree, placed};
@@ -165,7 +166,7 @@ pub fn works(
             })
         },
     )?;
-    let copies = config.worktree_root.join(project).join(".coordinator");
+    let copies = coordinator_folder_at(&config.worktree_root, &project);
     Ok(Works::Project(copies, bound))
 }
 

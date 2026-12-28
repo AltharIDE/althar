@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 /// What `String(error)` says of a system call that failed on a path in Node: `Error: ENOENT: no such file or directory,
 /// stat '/x'`.
-pub(crate) fn node_says(error: &io::Error, call: &str, path: &str) -> String {
+pub fn node_says(error: &io::Error, call: &str, path: &str) -> String {
     let (code, words) = match error.kind() {
         io::ErrorKind::NotFound => ("ENOENT", "no such file or directory"),
         // A Unix system's `EPERM`; and Windows' one refusal, which libuv says so.
@@ -33,7 +33,7 @@ pub(crate) fn node_says(error: &io::Error, call: &str, path: &str) -> String {
 }
 
 /// A path as `node_says` names it.
-pub(crate) fn quoted(path: &Path) -> String {
+pub fn quoted(path: &Path) -> String {
     format!("'{}'", path.display())
 }
 

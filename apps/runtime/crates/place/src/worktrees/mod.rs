@@ -6,11 +6,15 @@
 pub mod base_again;
 pub mod checkouts;
 pub mod code;
+pub mod coordinator_folder;
+pub mod copies;
 pub mod diff_lines;
 pub mod diffs;
 pub mod file_bytes;
 pub mod hunks;
 pub mod new_files;
+pub mod other_tasks;
+pub mod other_tasks_words;
 pub mod removal;
 pub mod review_copy;
 pub mod room;

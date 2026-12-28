@@ -12,7 +12,7 @@ pub mod checkouts;
 pub mod commits;
 pub mod environment;
 pub mod failure;
-mod files;
+pub mod files;
 pub mod forks;
 pub mod identity;
 pub mod index;

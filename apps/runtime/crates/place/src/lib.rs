@@ -6,5 +6,6 @@ pub mod presets;
 pub mod projects;
 pub mod runnables;
 pub mod settings;
+pub mod starts_from;
 pub mod tool_roles;
 pub mod worktrees;

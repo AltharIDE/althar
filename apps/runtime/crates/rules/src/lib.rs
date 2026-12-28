@@ -59,4 +59,4 @@ pub mod tools;
 
 pub use kinds::AS_ROOT_REASON;
 pub use named::matches_pattern;
-pub use places::{cd_target, secret_command_reason};
+pub use places::{cd_target, sandbox_secrets, secret_command_reason};

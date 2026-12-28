@@ -607,6 +607,18 @@
       "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"],
       "owed": "What a card says of a step, its waits and why it is held is held; the notes in a thread come with errands (R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/coordinatorCopies.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/coordinator.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/folders.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/coordinatorCopiesTakeover.test.ts": {
+      "owed": "Refreshes of one copy at once are held by apps/runtime/crates/place/tests/worktrees/coordinator.rs; a session taking over as a turn ends comes with sessions (R3)."
+    },
+    "packages/runtime/tests/workspace/worktrees/otherTasks.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/src/worktrees/other_tasks_words.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/folders.json"],
+      "owed": "A task's change, its words and the paths two share are held; the tools that say them to a lead, and the heads-up of two that overlap, come with sessions (R3)."
     }
   }
 }

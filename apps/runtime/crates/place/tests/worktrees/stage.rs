@@ -216,8 +216,24 @@ fn take(step: &[Value], names: &mut BTreeMap<String, String>) {
     }
 }
 
+/// What a file holds, the case's own folder in it as `<root>`.
+fn placed(held: &[u8], root: &str) -> Vec<u8> {
+    let mut placed = Vec::with_capacity(held.len());
+    let mut rest = held;
+    while let Some((first, after)) = rest.split_first() {
+        if let Some(past) = rest.strip_prefix(root.as_bytes()) {
+            placed.extend(b"<root>");
+            rest = past;
+        } else {
+            placed.push(*first);
+            rest = after;
+        }
+    }
+    placed
+}
+
 /// Every file under a folder but git's own, with its mode and what it holds.
-fn files_under(folder: &Path, at: &str, found: &mut Vec<String>) {
+fn files_under((folder, root): (&Path, &str), at: &str, found: &mut Vec<String>) {
     for entry in fs::read_dir(folder.join(at)).expect("a folder") {
         let name = entry.expect("a file").file_name();
         let name = name.to_str().expect("text");
@@ -232,13 +248,14 @@ fn files_under(folder: &Path, at: &str, found: &mut Vec<String>) {
             continue;
         }
         if kind.is_dir() {
-            files_under(folder, &inside, found);
+            files_under((folder, root), &inside, found);
         } else if kind.is_symlink() {
             let target = fs::read_link(&path).expect("a link");
             found.push(format!("link {inside} {}", target.display()));
         } else {
             let runs = kind.permissions().mode() & 0o111 != 0;
-            let held = hex(&fs::read(&path).expect("read"), 12);
+            let held = fs::read(&path).expect("read");
+            let held = hex(&placed(&held, root), 12);
             found.push(format!(
                 "{} {inside} {held}",
                 if runs { "runs" } else { "file" }
@@ -254,7 +271,7 @@ fn hex(bytes: &[u8], length: usize) -> String {
 }
 
 /// What is on the disk in a folder.
-pub fn look(folder: &Path) -> Value {
+pub fn look(folder: &Path, root: &str) -> Value {
     if !folder.exists() {
         return Value::Null;
     }
@@ -262,7 +279,7 @@ pub fn look(folder: &Path) -> Value {
         attempt(folder, args).map(|said| said.split('\n').map(str::to_owned).collect::<Vec<_>>())
     };
     let mut files = Vec::new();
-    files_under(folder, "", &mut files);
+    files_under((folder, root), "", &mut files);
     files.sort_by_key(|file| file.encode_utf16().collect::<Vec<_>>());
     json!({
         "worktrees": says(&["worktree", "list", "--porcelain"]),
@@ -346,7 +363,10 @@ pub async fn run_case(case: &Value, aside: &str) -> Vec<Value> {
         let name = name.as_str().expect("its name");
         match name {
             "step" => take(args, &mut names),
-            "look" => told.push(look(Path::new(args[0].as_str().expect("a path")))),
+            "look" => {
+                let folder = Path::new(args[0].as_str().expect("a path"));
+                told.push(look(folder, &root));
+            }
             _ => {
                 let answered = functions.call(name, args).await;
                 let git = recording.taken(aside);

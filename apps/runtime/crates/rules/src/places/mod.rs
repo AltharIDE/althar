@@ -8,10 +8,10 @@ mod wildcard;
 
 pub use folders::cd_target;
 pub(crate) use folders::{Folder, Following, walk_folders};
-pub use secrets::secret_command_reason;
 pub(crate) use secrets::{
     command_reason, credential_reason, env_file, env_kept, secret_of, secret_reason,
 };
+pub use secrets::{sandbox_secrets, secret_command_reason};
 pub(crate) use start::{HOME_WORD, paths_in_word};
 
 use crate::context::{Kept, RuleContext, RuleId};

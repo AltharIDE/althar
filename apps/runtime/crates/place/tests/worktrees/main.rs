@@ -2,6 +2,8 @@
 #![cfg(unix)]
 
 mod calls;
+mod coordinator;
+mod folder_calls;
 mod readers;
 mod reading;
 mod removing;
@@ -16,13 +18,11 @@ const OURS: &str = "--no-overwrite-ignore";
 /// The cases the TypeScript loses work in, which `work_kept` holds the Rust to another answer in.
 const LOSES_WORK: [&str; 1] = ["a checkout with an ignored file in the way"];
 
-/// Every case of packages/runtime/tests/workspace/worktrees/vectors run on a repository made by the same steps: the git it
+/// Every case of packages/runtime/tests/workspace/worktrees/vectors kept in a file run on a repository made by the same steps: the git it
 /// asks for, what it answers and what is on the disk after are the TypeScript's.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn every_case_does_to_a_repository_what_the_typescript_does() {
-    let cases: Vec<Value> = serde_json::from_str(include_str!("../vectors/worktrees.json"))
-        .expect("the vectors are JSON");
-    assert!(cases.len() > 50, "only {} cases", cases.len());
+async fn does_as_the_typescript_does(cases: &str, at_least: usize) {
+    let cases: Vec<Value> = serde_json::from_str(cases).expect("the vectors are JSON");
+    assert!(cases.len() > at_least, "only {} cases", cases.len());
     let mut differ = Vec::new();
     for case in &cases {
         let name = case["name"].as_str().expect("a name");
@@ -48,4 +48,15 @@ async fn every_case_does_to_a_repository_what_the_typescript_does() {
         differ.len(),
         differ[..differ.len().min(12)].join("\n")
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_case_does_to_a_repository_what_the_typescript_does() {
+    does_as_the_typescript_does(include_str!("../vectors/worktrees.json"), 50).await;
+}
+
+/// The coordinator's copies, and another task's change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_case_does_beside_a_tasks_own_folder_what_the_typescript_does() {
+    does_as_the_typescript_does(include_str!("../vectors/folders.json"), 25).await;
 }

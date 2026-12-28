@@ -116,16 +116,16 @@ const take = (step: Step, names: Map<string, string>) => {
   }
 }
 
-/** Every file under a folder but git's own, with its mode and what it holds. */
-const filesUnder = (folder: string, at = ''): ReadonlyArray<string> =>
+/** Every file under a folder but git's own, with its mode and what it holds, the case's own folder in it as `<root>`. */
+const filesUnder = (folder: string, root: string, at = ''): ReadonlyArray<string> =>
   readdirSync(join(folder, at)).flatMap((name) => {
     const inside = at === '' ? name : `${at}/${name}`
     if (name === '.git') return []
     const found = lstatSync(join(folder, inside))
-    if (found.isDirectory()) return filesUnder(folder, inside)
+    if (found.isDirectory()) return filesUnder(folder, root, inside)
     if (found.isSymbolicLink()) return [`link ${inside} ${readlinkSync(join(folder, inside))}`]
     const held = createHash('sha256')
-      .update(readFileSync(join(folder, inside)))
+      .update(Buffer.from(readFileSync(join(folder, inside), 'latin1').replaceAll(root, '<root>'), 'latin1'))
       .digest('hex')
     return [`${(found.mode & 0o111) === 0 ? 'file' : 'runs'} ${inside} ${held.slice(0, 12)}`]
   })
@@ -140,14 +140,14 @@ const says = (folder: string, ...args: ReadonlyArray<string>) => {
 }
 
 /** What is on the disk in a folder: a repository's worktrees, refs and own settings, and each file with what git says of it. */
-const look = (folder: string) =>
+const look = (folder: string, root: string) =>
   existsSync(folder)
     ? {
         worktrees: says(folder, 'worktree', 'list', '--porcelain'),
         refs: says(folder, 'for-each-ref', '--format=%(refname) %(objectname)'),
         config: says(folder, 'config', '--local', '--list'),
         status: says(folder, 'status', '--porcelain=v2', '--branch', '--untracked-files=all', '--ignored=matching'),
-        files: filesUnder(folder).toSorted(),
+        files: filesUnder(folder, root).toSorted(),
       }
     : null
 
@@ -180,8 +180,11 @@ const shortened = (value: unknown): unknown => {
 const versioned = <E>(piece: Effect.Effect<{ readonly version: string }, E>) =>
   Effect.map(piece, (piece) => ({ ...piece, version: /^[0-9a-f]{40}$/.test(piece.version) ? piece.version : 'of the disk' }))
 
-/** Every function a case can name, but `look` and `step`. */
-export const functions = (): Readonly<Record<string, (...args: ReadonlyArray<never>) => Effect.Effect<unknown, unknown>>> => {
+/** The functions a case can name, but `look` and `step`. */
+export type Functions = Readonly<Record<string, (...args: ReadonlyArray<never>) => Effect.Effect<unknown, unknown>>>
+
+/** Those of a task's own folder. */
+export const functions = (): Functions => {
   const held = fileBytes.heldFiles()
   return {
     readCheckout: checkouts.readCheckout,
@@ -213,7 +216,11 @@ export const functions = (): Readonly<Record<string, (...args: ReadonlyArray<nev
 }
 
 /** Runs a case in a folder of its own: for each call the git it asked for, each command once and in no order, and what it answered. */
-export const runCase = async (one: Case, asked: Array<ReadonlyArray<string>>): Promise<ReadonlyArray<unknown>> => {
+export const runCase = async (
+  one: Case,
+  asked: Array<ReadonlyArray<string>>,
+  made: Functions = functions(),
+): Promise<ReadonlyArray<unknown>> => {
   // Never in a long folder of the computer's own, as macOS' is, which could look like a secret in what is logged.
   const root = realpathSync(mkdtempSync('/tmp/althar-place-'))
   const before = { ...process.env }
@@ -226,7 +233,6 @@ export const runCase = async (one: Case, asked: Array<ReadonlyArray<string>>): P
       return JSON.parse(text) as T
     }
     for (const step of one.steps) take(inPlace(step), names)
-    const made = functions()
     const told: Array<unknown> = []
     for (const call of one.calls) {
       const [fn, ...args] = inPlace(call)
@@ -235,7 +241,7 @@ export const runCase = async (one: Case, asked: Array<ReadonlyArray<string>>): P
         continue
       }
       if (fn === 'look') {
-        told.push(look(args[0] as string))
+        told.push(look(args[0] as string, root))
         continue
       }
       const run = made[fn]
