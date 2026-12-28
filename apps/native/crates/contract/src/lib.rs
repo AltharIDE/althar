@@ -1,6 +1,7 @@
 //! The native app's side of the contract between Althar's runtime and its clients (packages/contracts): the API's types
-//! as the wire has them, generated from `api.schema.json` (apps/native/scripts/contract.ts), and the client that makes
-//! its calls over a byte stream, the profile's private socket first.
+//! as the wire has them (`althar-wire`, packages/contracts/rust, generated from `api.schema.json` by
+//! packages/contracts/scripts/rust.ts, and re-exported here as they were), and the client that makes its calls over a
+//! byte stream, the profile's private socket first.
 //!
 //! ```ignore
 //! let client = Client::connect_local(&profile, None, |driver| executor.spawn(driver).detach()).await?;
@@ -9,18 +10,15 @@
 //! while let Some(chunk) = changes.next_chunk().await { … }
 //! ```
 
-#[macro_use]
-mod macros;
-
 pub mod client;
-mod error;
-// Written by apps/native/scripts/contract.ts, which `--check` holds it to, so rustfmt leaves it as it's written.
+// A method on the client for each call, written by packages/contracts/scripts/rust.ts, which `--check` holds it to, so
+// rustfmt leaves it as it's written.
 #[rustfmt::skip]
-pub mod generated;
-pub mod rpc;
+mod methods;
 pub mod subscription;
 pub mod transport;
-pub mod wire;
+
+pub use althar_wire::{generated, rpc, wire};
 
 pub use client::{Answer, Client};
 pub use generated::calls::API_VERSION;

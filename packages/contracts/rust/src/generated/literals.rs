@@ -1,4 +1,4 @@
-// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
+// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
 //! The literals a field can only be one of, as a struct's tag is: `Lit<{ lit::X }>` is `LITERALS[lit::X]`.
 
 /// Every literal a field can only be, by its index.

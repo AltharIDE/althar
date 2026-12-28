@@ -1,4 +1,4 @@
-// Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
+// Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
 //! The wire's types, UserMessageItemInput to WriteTerminalPayload.
 
 #[allow(unused_imports)]
@@ -11,6 +11,10 @@ use serde_json::{Map, Value};
 
 #[allow(unused_imports)]
 use super::*;
+#[allow(unused_imports)]
+use super::patterns;
+#[allow(unused_imports)]
+use crate::validate::{Invalid, Validate, check};
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
 
@@ -57,6 +61,24 @@ pub struct WatchFromPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for WatchFromPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("objects", || {
+            let value = &self.objects;
+            if let Some(item0) = value {
+                item0.validate()?;
+            }
+            Ok(())
+        })?;
+        check::at("positions", || {
+            let value = &self.positions;
+            value.validate()?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// What `WatchLive` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct WatchLivePayload {
@@ -65,6 +87,12 @@ pub struct WatchLivePayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for WatchLivePayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// What `Watch` takes.
@@ -81,6 +109,19 @@ pub struct WatchPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for WatchPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("objects", || {
+            let value = &self.objects;
+            if let Some(item0) = value {
+                item0.validate()?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// The contract's `Weekday`.
 pub type Weekday = i64;
 
@@ -95,6 +136,12 @@ pub struct WorkTowardPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for WorkTowardPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
 }
 
 /// The contract's `WorkerCapacity`.
@@ -294,6 +341,18 @@ untagged_union! {
     }
 }
 
+impl Validate for WorkerSelection {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            WorkerSelection::Text(_) => Ok(()),
+            WorkerSelection::Text2(value) => {
+        check::pattern(value, &patterns::PATTERN_0)?;
+        Ok(())
+    }
+        }
+    }
+}
+
 /// The contract's `WorkerSnapshot`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkerSnapshot {
@@ -346,6 +405,12 @@ literals! {
     pub enum WorkerSnapshotSource {
         Worker = "worker",
         HomeCopy = "home_copy",
+    }
+}
+
+impl Validate for WorkerSnapshotSource {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -447,6 +512,12 @@ literals! {
     pub enum WorksIn {
         Worktree = "worktree",
         Checkout = "checkout",
+    }
+}
+
+impl Validate for WorksIn {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
     }
 }
 
@@ -618,6 +689,22 @@ pub struct WriteLaunchPreviewSocketPayload {
     pub extra: Map<String, Value>,
 }
 
+impl Validate for WriteLaunchPreviewSocketPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("data", || {
+            let value = &self.data;
+            check::max_length(value, 43692, "Expected a value with a length of at most 43692")?;
+            Ok(())
+        })?;
+        check::at("socket", || {
+            let value = &self.socket;
+            check::pattern(value, &patterns::PATTERN_1)?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// What `WriteTerminal` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct WriteTerminalPayload {
@@ -626,4 +713,15 @@ pub struct WriteTerminalPayload {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Validate for WriteTerminalPayload {
+    fn validate(&self) -> Result<(), Invalid> {
+        check::at("data", || {
+            let value = &self.data;
+            check::max_length(value, 1000000, "Expected a value with a length of at most 1000000")?;
+            Ok(())
+        })?;
+        Ok(())
+    }
 }
