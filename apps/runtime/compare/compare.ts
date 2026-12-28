@@ -26,7 +26,7 @@ import { folder } from './folders'
 const APP_VERSION = '0.0.0-test'
 const root = join(import.meta.dirname, '../../..')
 
-const clientOver = (port: PortLike) =>
+export const clientOver = (port: PortLike) =>
   Effect.flatMap(Layer.build(clientProtocol(port)), (protocol) => RpcClient.make(Api).pipe(Effect.provideContext(protocol)))
 
 export type Client = Effect.Success<ReturnType<typeof clientOver>>
@@ -86,8 +86,13 @@ export const program = (() => {
 })()
 
 /** The program started on a profile as the app starts it: what it says on the control channel, and windows opened to it. */
-export const started = (profile: string, worktreeRoot: string, more: Readonly<Record<string, string>> = {}) => {
-  const child = spawn(program(), [], {
+export const started = (
+  profile: string,
+  worktreeRoot: string,
+  more: Readonly<Record<string, string>> = {},
+  [command, ...args]: readonly [string, ...ReadonlyArray<string>] = [program()],
+) => {
+  const child = spawn(command, args, {
     stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
     env: {
       PATH: process.env.PATH,
