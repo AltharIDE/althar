@@ -1,0 +1,16 @@
+[package]
+name = "althar-domain"
+version = "0.0.0"
+publish = false
+description = "Althar's domain for the runtime in Rust: ids, the time format, vocabularies and lifecycles, generated from @althar/domain"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+getrandom = "=0.4.3"
+serde = { version = "=1.0.229", features = ["derive"] }
+tracing = "=0.1.44"
+
+[dev-dependencies]
+serde_json = "=1.0.154"

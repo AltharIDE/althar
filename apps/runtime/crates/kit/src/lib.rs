@@ -1,0 +1,14 @@
+//! The runtime's kit in Rust (packages/runtime/src/kit, but git; docs/plans/native/runtime.md, 1.2): tools that know
+//! nothing of Althar's records, which every layer above stands on.
+//!
+//! - `clock`: what time it is, and a sleep on it; the computer's, or a stepped one for tests and the harness.
+//! - `background`: background work started by name (`every`, `run`, `fork`), its rounds marked, so a test settles it.
+//! - `machine`: processes started in lanes off the threads that answer, their groups and staged stop, and the reader.
+//! - `time`: an automation's slots, by the computer's zone of the moment.
+//! - `errors`: the codes of the errors the runtime tells a client of, generated from the TypeScript.
+
+pub mod background;
+pub mod clock;
+pub mod errors;
+pub mod machine;
+pub mod time;
