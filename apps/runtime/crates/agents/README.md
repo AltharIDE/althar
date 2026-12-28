@@ -53,7 +53,7 @@ The two clients with the same agents, each a process, are compared there too:
 ```sh
 cargo build -p althar-agents --example heard
 cd packages/provider-adapters
-ALTHAR_RUST_AGENT_CLIENT=$(git rev-parse --show-toplevel)/target/debug/examples/heard bunx vitest run tests/vectors/heardLive.test.ts --maxWorkers=1
+ALTHAR_RUST_AGENT_CLIENT=$(git rev-parse --show-toplevel)/target/debug/examples/heard bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts --maxWorkers=1
 ```
 
 `.github/workflows/runtime.yml` runs all of it.

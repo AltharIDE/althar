@@ -69,6 +69,8 @@ export interface HeardCase {
   readonly agent: AgentCase
   /** The agent is the rude one, which does this once it is prompted (`rudeAgentMain.ts`). */
   readonly rude?: Rude
+  /** Another program is the agent. */
+  readonly started?: { readonly command: string; readonly args: ReadonlyArray<string>; readonly env: Readonly<Record<string, string>> }
   readonly permissions?: PermissionMeanings
   readonly failsInText?: string
   readonly expectedVersion?: string
@@ -365,10 +367,8 @@ const agentMain = fileURLToPath(new URL('./heardAgentMain.ts', import.meta.url))
 const rudeMain = fileURLToPath(new URL('./rudeAgentMain.ts', import.meta.url))
 
 /** What starts a case's agent, a process of its own. */
-export const startedBy = (one: HeardCase): { readonly command: string; readonly args: ReadonlyArray<string> } => ({
-  command: 'bun',
-  args: one.rude === undefined ? [agentMain, JSON.stringify(one.agent)] : [rudeMain, one.rude],
-})
+export const startedBy = (one: HeardCase): NonNullable<HeardCase['started']> =>
+  one.started ?? { command: 'bun', args: one.rude === undefined ? [agentMain, JSON.stringify(one.agent)] : [rudeMain, one.rude], env: {} }
 
 /** What the TypeScript client hears of a case. */
 export const heardOf = (one: HeardCase, capture: (frame: CapturedFrame) => void = () => undefined): Effect.Effect<Heard> =>
@@ -397,7 +397,7 @@ export const heardOf = (one: HeardCase, capture: (frame: CapturedFrame) => void 
         connect({
           transport: {
             _tag: 'Process',
-            spec: { ...startedBy(one), env: {} },
+            spec: startedBy(one),
             cwd: process.cwd(),
             capture,
             ...(one.expectedVersion === undefined ? {} : { expectedVersion: one.expectedVersion }),

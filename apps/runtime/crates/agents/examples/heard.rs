@@ -22,6 +22,8 @@ mod driven;
 struct Asked {
     command: String,
     args: Vec<String>,
+    #[serde(default)]
+    env: Variables,
     cwd: PathBuf,
     #[serde(default)]
     case: Option<driven::Case>,
@@ -30,7 +32,10 @@ struct Asked {
 }
 
 async fn answered(asked: Asked, processes: &Processes) -> Value {
-    let spec = LaunchSpec::new(&asked.command, asked.args);
+    let spec = LaunchSpec {
+        env: asked.env,
+        ..LaunchSpec::new(&asked.command, asked.args)
+    };
     let transport = |cwd: &Path, expected_version| Transport::Process {
         spec: Box::new(spec),
         cwd: cwd.to_owned(),
