@@ -14,7 +14,9 @@ import * as rulePaths from '../../src/policy/rules/rulePaths'
 import * as rules from '../../src/policy/rules/rules'
 import * as reach from '../../src/policy/rules/sandboxReach'
 import * as shell from '../../src/policy/rules/shellCommands'
+import * as toolPlaces from '../../src/policy/rules/toolPlaces'
 import * as mcpActs from '../../src/store/tools/mcpActs'
+import { wellFormed } from './ruleCorpus'
 
 /*
  * The permission rules, for a test that says what they answer: each function as it is, and every call a test makes of
@@ -100,6 +102,8 @@ const heardFrom =
       }
       const found = ownPath(full) ? ask(path as never, ...rest) : ofSystem(full)
       keeping.push([named, path, said(found, named)])
+      // A folder's entries by what they are say its names too.
+      if (named === 'folders') keeping.push(['names', path, (found as ReadonlyArray<fs.Dirent>).map((entry) => entry.name)])
       return found
     } catch (error) {
       keeping.push([named, path, missing])
@@ -171,9 +175,6 @@ if (HERE) {
   syncBuiltinESMExports()
 }
 
-/** A text as Rust can hold it: half a character outside the BMP, as a cut may leave, is U+FFFD. */
-export const wellFormed = (text: string) => text.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
-
 /** A value as JSON has it, with a word for what it has none for: a set as a list, a function as true. */
 const plain = (value: unknown): unknown => {
   if (typeof value === 'string') return wellFormed(value)
@@ -204,8 +205,8 @@ const heard = (value: unknown): unknown => {
   }
 }
 
-/** A function of the rules', each call of it kept. */
-const held = <Asked extends ReadonlyArray<never>, Answer>(name: string, answer: (...asked: Asked) => Answer) =>
+/** A function of the rules', each call of it kept, with only the first `takes` of what it was given, where a list's `map` gives more. */
+const held = <Asked extends ReadonlyArray<never>, Answer>(name: string, answer: (...asked: Asked) => Answer, takes?: number) =>
   ((...asked: Asked): Answer => {
     if (!HERE || facts !== undefined) return answer(...asked)
     const found: Array<Fact> = []
@@ -213,7 +214,7 @@ const held = <Asked extends ReadonlyArray<never>, Answer>(name: string, answer: 
     try {
       const output = answer(...(asked.map(heard) as unknown as Asked))
       facts = undefined
-      calls.push({ name, input: asked.map(plain), output: plain(output), facts: found, home: homedir() })
+      calls.push({ name, input: asked.slice(0, takes).map(plain), output: plain(output), facts: found, home: homedir() })
       return output
     } finally {
       facts = undefined
@@ -306,6 +307,7 @@ afterAll(keep)
 export const { ALTHAR_TOOL, OFFLINE } = reader
 export const { MVP_RULES, RULES } = ruleContext
 export const { ALWAYS } = reach
+export const { TOOL_PLACES } = toolPlaces
 
 export const decideReader = held('decideReader', reader.decideReader as never) as typeof reader.decideReader
 export const sayRules = held('sayRules', ruleContext.sayRules as never) as typeof ruleContext.sayRules
@@ -346,8 +348,18 @@ export const withoutQuotedHeredocs = held(
 export const writes = held('writes', shell.writes as never) as typeof shell.writes
 export const xargsRuns = held('xargsRuns', shell.xargsRuns as never) as typeof shell.xargsRuns
 
+export const reachedIn = held('reachedIn', reach.commandsIn as never) as typeof reach.commandsIn
+export const hostsIn = held('hostsIn', reach.hostsIn as never) as typeof reach.hostsIn
+export const writesIn = held('writesIn', reach.writesIn as never) as typeof reach.writesIn
+export const hostsOfRemote = held('hostsOfRemote', reach.hostsOfRemote as never) as typeof reach.hostsOfRemote
+export const hostsOfTracker = held('hostsOfTracker', reach.hostsOfTracker as never) as typeof reach.hostsOfTracker
+export const runCommandsOf = held('runCommandsOf', reach.runCommandsOf as never) as typeof reach.runCommandsOf
+export const setupCommandsOf = held('setupCommandsOf', reach.setupCommandsOf as never) as typeof reach.setupCommandsOf
+export const withEdits = held('withEdits', reach.withEdits as never) as typeof reach.withEdits
+export const cachesOf = held('cachesOf', toolPlaces.cachesOf as never) as typeof toolPlaces.cachesOf
+
 export const mcpActOf = held('mcpActOf', mcpActs.mcpActOf as never) as typeof mcpActs.mcpActOf
 
-export const hostOf = held('hostOf', contracts.hostOf as never) as typeof contracts.hostOf
-export const runsOutside = held('runsOutside', contracts.runsOutside as never) as typeof contracts.runsOutside
+export const hostOf = held('hostOf', contracts.hostOf as never, 1) as typeof contracts.hostOf
+export const runsOutside = held('runsOutside', contracts.runsOutside as never, 1) as typeof contracts.runsOutside
 export const commandStartOf = held('commandStartOf', contracts.commandStartOf as never) as typeof contracts.commandStartOf
