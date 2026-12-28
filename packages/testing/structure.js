@@ -31,5 +31,6 @@ export const structure = {
     },
     { path: 'shards', purpose: 'Spreading files over shards by their durations, and merging the durations CI measured' },
     { path: 'ci', purpose: 'What a change needs from CI, and the stress run of new and changed tests' },
+    { path: 'vectors', purpose: 'What the TypeScript answers, kept as JSON for the Rust that replaces it to answer the same' },
   ],
 }
