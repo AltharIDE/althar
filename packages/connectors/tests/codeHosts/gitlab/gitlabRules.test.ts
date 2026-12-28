@@ -1,10 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeGitLab } from '../../../src/codeHosts/gitlab/gitlab'
-import { gitlabRulesOf } from '../../../src/codeHosts/gitlab/gitlabRules'
 import type { ChangeRequest, Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { gitlabRulesOf, makeGitLab } from '../../held'
 
 const API = 'https://gitlab.com/api/v4'
 const PROJECT = `${API}/projects/34675721`

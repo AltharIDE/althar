@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 
-import { HOSTED, linksIn, looksLikeJira, newPullRequestLink, parseLink, parseRemote } from '../../src/products/links'
+import { HOSTED } from '../../src/products/links'
+import { linksIn, looksLikeJira, newPullRequestLink, parseLink, parseRemote } from '../held'
 
 describe('a git remote', () => {
   it.each([

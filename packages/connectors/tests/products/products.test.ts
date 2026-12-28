@@ -1,10 +1,10 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { authorizationOf } from '../../src/credentials/credential'
 import { HOSTED } from '../../src/products/links'
 import { stubFetch } from '../stub'
 import { addressOf, available, hostedOf, productInfo, products } from '../../src/products/products'
+import { authorizationOf } from '../held'
 
 describe('the products', () => {
   it('available now are the ones with an adapter', () => {

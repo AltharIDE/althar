@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { fromOutside } from '../src/model/model'
 import { makeFakeService } from '../src/testing'
 import { hostContract, mergeContract, releaseContract, trackerContract } from './contract'
+import { fromOutside } from './held'
 
 const fake = makeFakeService({ pushUrl: (path) => `/tmp/fake/${path.join('/')}.git` })
 fake.addRepository(['meridian', 'api'])

@@ -2,21 +2,11 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import type { Credential } from '../../../src/credentials/credential'
-import {
-  categoryOf,
-  type Found,
-  jiraLabelOf,
-  jqlFor,
-  levelOf,
-  makeJiraCloud,
-  makeJiraDataCenter,
-  priorityFor,
-  siteOf,
-  withoutTrailingSlashes,
-} from '../../../src/trackers/jira/jira'
+import { categoryOf, type Found, priorityFor, withoutTrailingSlashes } from '../../../src/trackers/jira/jira'
 import type { Issue, IssueQuery } from '../../../src/model/model'
 import { products } from '../../../src/products/products'
 import { type Route, stubFetch } from '../../stub'
+import { jiraLabelOf, jqlFor, levelOf, makeJiraCloud, makeJiraDataCenter, siteOf } from '../../held'
 
 /*
  * The answers here are real ones, trimmed: Jira Cloud's from the Hibernate

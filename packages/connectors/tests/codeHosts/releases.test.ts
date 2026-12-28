@@ -1,12 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeBitbucketCloud } from '../../src/codeHosts/bitbucket/bitbucketCloud'
-import { makeBitbucketDataCenter } from '../../src/codeHosts/bitbucket/bitbucketDataCenter'
-import { makeGitHub } from '../../src/codeHosts/github/github'
-import { makeGitLab } from '../../src/codeHosts/gitlab/gitlab'
 import type { Repository } from '../../src/model/model'
 import { type Route, stubFetch } from '../stub'
+import { makeBitbucketCloud, makeBitbucketDataCenter, makeGitHub, makeGitLab } from '../held'
 
 /*
  * Releases on each host's own API (ADR-081, "A release"): what each adapter

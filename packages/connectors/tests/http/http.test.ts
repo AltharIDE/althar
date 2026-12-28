@@ -2,19 +2,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Logger, Schema } from 'effect'
 
 import { ConnectorFailed } from '../../src/http/errors'
-import {
-  messageOf,
-  graphqlFailure,
-  ETAG_TEXT_KEPT,
-  ETAGS_KEPT,
-  failureOf,
-  makeHttp,
-  PAGES_FOLLOWED,
-  paged,
-  withoutTrailingSlashes,
-} from '../../src/http/http'
+import { ETAG_TEXT_KEPT, ETAGS_KEPT, makeHttp as makeUnheld, PAGES_FOLLOWED, paged } from '../../src/http/http'
 import type { Product } from '../../src/model/model'
 import { stubFetch } from '../stub'
+import { failureOf, graphqlFailure, makeHttp, messageOf, withoutTrailingSlashes } from '../held'
 
 const Thing = Schema.Struct({ name: Schema.String })
 it('normalizes URL endings while preserving long internal slash runs and non-slash suffixes', () => {
@@ -581,7 +572,8 @@ describe('a GraphQL call', () => {
 it.effect('caps streamed downloads even without content-length and preserves binary bytes', () =>
   Effect.gen(function* () {
     let cancelled = false
-    const http = makeHttp({
+    // Its body never ends, and what keeps a call reads one to its end first.
+    const http = makeUnheld({
       product: 'github',
       authorization: Effect.succeed('Bearer secret'),
       fetch: async () =>
@@ -602,7 +594,7 @@ it.effect('caps streamed downloads even without content-length and preserves bin
     assert.equal(error.reason, 'rejected')
     assert.equal(error.sizeLimit, 4)
     assert.isTrue(cancelled)
-    const binary = makeHttp({
+    const binary = makeUnheld({
       product: 'github',
       authorization: Effect.succeed('Bearer secret'),
       fetch: async () => new Response(new Uint8Array([0, 255, 80])),

@@ -1,0 +1,6 @@
+[
+{"name":"a credential > makes its header · authorizationOf","input":{"make":"authorizationOf","options":{},"steps":[{"call":"authorizationOf","input":[{"kind":"bearer","token":"t"}],"now":0,"credentials":[],"asked":[],"merges":[]}]},"output":[{"ok":"Bearer t"}]},
+{"name":"a credential > makes its header · authorizationOf 2","input":{"make":"authorizationOf","options":{},"steps":[{"call":"authorizationOf","input":[{"kind":"key","token":"k"}],"now":0,"credentials":[],"asked":[],"merges":[]}]},"output":[{"ok":"k"}]},
+{"name":"a credential > makes its header · authorizationOf 3","input":{"make":"authorizationOf","options":{},"steps":[{"call":"authorizationOf","input":[{"kind":"app","key":"k","token":"t"}],"now":0,"credentials":[],"asked":[],"merges":[]}]},"output":[{"ok":"OAuth oauth_consumer_key=\"k\", oauth_token=\"t\""}]},
+{"name":"a credential > makes its header · authorizationOf 4","input":{"make":"authorizationOf","options":{},"steps":[{"call":"authorizationOf","input":[{"kind":"basic","user":"you@meridian.dev","token":"t"}],"now":0,"credentials":[],"asked":[],"merges":[]}]},"output":[{"ok":"Basic eW91QG1lcmlkaWFuLmRldjp0"}]}
+]

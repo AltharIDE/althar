@@ -1,10 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Logger } from 'effect'
 
-import { iso, makeBitbucketCloud, mergesOf, slugOf, statusState, strategyOf } from '../../../src/codeHosts/bitbucket/bitbucketCloud'
-import * as dc from '../../../src/codeHosts/bitbucket/bitbucketDataCenter'
 import type { Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { dataCenter as dc, iso, makeBitbucketCloud, mergesOf, slugOf, statusState, strategyOf } from '../../held'
 
 /*
  * Bitbucket Cloud's answers are recorded from public repositories on

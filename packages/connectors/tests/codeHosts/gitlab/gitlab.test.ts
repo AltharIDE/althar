@@ -2,9 +2,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { issueParamsOf, issueStatesOf, jobState, makeGitLab, mergesOf, readyTitle, verdictOf } from '../../../src/codeHosts/gitlab/gitlab'
+import { mergesOf } from '../../../src/codeHosts/gitlab/gitlab'
 import type { ChangeRequest, Issue, IssueQuery, Repository, StatusCategory } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { issueParamsOf, issueStatesOf, jobState, makeGitLab, readyTitle, verdictOf } from '../../held'
 
 const API = 'https://gitlab.com/api/v4'
 const PROJECT = `${API}/projects/34675721`

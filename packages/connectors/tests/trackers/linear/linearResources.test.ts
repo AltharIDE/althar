@@ -2,15 +2,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { parse } from 'graphql'
 
-import { makeServiceApi } from '../../../src/serviceApi/api'
-import {
-  LINEAR_RESOURCES,
-  linearRelationChange,
-  linearRelationsRequest,
-  linearResourceRequest,
-  type LinearResource,
-} from '../../../src/trackers/linear/linearResources'
+import { LINEAR_RESOURCES, type LinearResource } from '../../../src/trackers/linear/linearResources'
 import { stubFetch, variablesOf } from '../../stub'
+import { linearRelationChange, linearRelationsRequest, linearResourceRequest, makeServiceApi } from '../../held'
 
 describe('Linear workspace resources', () => {
   it('builds reads, paginated lists, creates and updates from the resource’s exact GraphQL contract', () => {

@@ -1,7 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { adfOf, type AdfNode, markdownOfAdf, markdownOfWiki, wikiOf } from '../../../src/trackers/jira/jiraText'
+import { type AdfNode } from '../../../src/trackers/jira/jiraText'
 import { COMMENT, doc, documents, item, KAFKA_21232, lines, link, nest, odd, ordinary, paragraph, text } from './jiraTexts'
+import { adfOf, markdownOfAdf, markdownOfWiki, wikiOf } from '../../held'
 
 /*
  * Jira's text both ways. What is read comes from real issues where it can,

@@ -1,10 +1,10 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeGitHub } from '../../../src/codeHosts/github/github'
-import { mergeRulesOf, NO_RULESETS, type PullRules, rulesetsOf } from '../../../src/codeHosts/github/githubRules'
+import { NO_RULESETS, type PullRules } from '../../../src/codeHosts/github/githubRules'
 import type { ChangeRequest, Repository } from '../../../src/model/model'
 import { type Route, stubFetch, variablesOf } from '../../stub'
+import { makeGitHub, mergeRulesOf, rulesetsOf } from '../../held'
 
 const API = 'https://api.github.com'
 const REPO = `${API}/repos/meridian/api`

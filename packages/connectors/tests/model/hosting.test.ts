@@ -1,17 +1,12 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeServiceApi } from '../../src/serviceApi/api'
-import { makeBitbucketCloud } from '../../src/codeHosts/bitbucket/bitbucketCloud'
-import { makeBitbucketDataCenter } from '../../src/codeHosts/bitbucket/bitbucketDataCenter'
-import { makeGitHub } from '../../src/codeHosts/github/github'
-import { makeGitLab } from '../../src/codeHosts/gitlab/gitlab'
-import { commentOnIssue } from '../../src/serviceApi/issueDiscussion'
 import type { ChangeRequest, Hosting, Product, Repository } from '../../src/model/model'
 import { products } from '../../src/products/products'
 import { makeFakeService } from '../../src/testing'
 import { trackerCapabilities } from '../../src/trackers/trackers'
 import { type Route, stubFetch } from '../stub'
+import { commentOnIssue, heldHosting, makeBitbucketCloud, makeBitbucketDataCenter, makeGitHub, makeGitLab, makeServiceApi } from '../held'
 
 /*
  * What each code host does its own way, behind its adapter (`Hosting`): what
@@ -23,7 +18,7 @@ import { type Route, stubFetch } from '../stub'
 const HOSTS = ['github', 'gitlab', 'bitbucket_cloud', 'bitbucket_dc'] as const
 type HostProduct = (typeof HOSTS)[number]
 
-const hostingOf = (product: HostProduct): Hosting => products[product].hosting!
+const hostingOf = (product: HostProduct): Hosting => heldHosting(product, products[product].hosting!)
 
 const repository: Repository = {
   id: '42',

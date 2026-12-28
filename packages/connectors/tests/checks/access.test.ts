@@ -3,19 +3,24 @@ import { Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { type AccessInput, type AccessReport, line } from '../../src/checks/access'
-import { accessBitbucketCloud } from '../../src/codeHosts/bitbucket/bitbucketCloud'
-import { accessBitbucketDataCenter } from '../../src/codeHosts/bitbucket/bitbucketDataCenter'
 import type { Credential } from '../../src/credentials/credential'
-import { accessGitHub, classicTokenPage, expiryOf } from '../../src/codeHosts/github/github'
-import { accessGitLab, roleOf } from '../../src/codeHosts/gitlab/gitlab'
 import type { Fetch } from '../../src/http/http'
-import { accessJira } from '../../src/trackers/jira/jira'
-import { accessLinear } from '../../src/trackers/linear/linear'
 import { probe, UNREADABLE, UNSAID } from '../../src/checks/probe'
 import { products } from '../../src/products/products'
 import { makeFakeService } from '../../src/testing'
-import { accessTrello } from '../../src/trackers/trello/trello'
 import { type Answer as Canned, type Route, stubFetch } from '../stub'
+import {
+  accessBitbucketCloud,
+  accessBitbucketDataCenter,
+  accessGitHub,
+  accessGitLab,
+  accessJira,
+  accessLinear,
+  accessTrello,
+  classicTokenPage,
+  expiryOf,
+  roleOf,
+} from '../held'
 
 /** What a check is asked with, on the product's hosted service, with a token and no repositories unless a test says. */
 const inputOf = (fetch: Fetch, more: Partial<AccessInput> & Pick<AccessInput, 'apiUrl' | 'webUrl'>): AccessInput => ({

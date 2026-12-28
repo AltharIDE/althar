@@ -1,8 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeServiceApi, prepareApi } from '../../src/serviceApi/api'
 import { stubFetch } from '../stub'
+import { makeServiceApi, prepareApi } from '../held'
 
 describe('authenticated service calls', () => {
   it.effect('reaches Jira Agile and service-desk APIs without allowing arbitrary roots or origins', () =>

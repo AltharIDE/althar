@@ -2,18 +2,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Logger } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { LISTING_KEPT_MS } from '../../../src/codeHosts/github/github'
 import {
-  checkRunState,
-  issueSearchOf,
-  leftQueueOf,
-  LISTING_KEPT_MS,
-  makeGitHub,
-  searchOf,
-  statusesOf,
-  tail,
-} from '../../../src/codeHosts/github/github'
-import {
-  fromOutside,
   type Issue,
   type IssueChange,
   type IssuePage,
@@ -22,6 +12,7 @@ import {
   type StatusCategory,
 } from '../../../src/model/model'
 import { type Route, type Sent, stubFetch, variablesOf } from '../../stub'
+import { checkRunState, fromOutside, issueSearchOf, leftQueueOf, makeGitHub, searchOf, statusesOf, tail } from '../../held'
 
 const API = 'https://api.github.com'
 const REPO = `${API}/repos/meridian/api`

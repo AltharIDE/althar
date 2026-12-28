@@ -1,9 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { postHostReview, reviewCommitMatches } from '../../src/codeHosts/hostReviews'
-import { makeHttp } from '../../src/http/http'
 import { stubFetch, type Route } from '../stub'
+import { makeHttp, postHostReview, reviewCommitMatches } from '../held'
 
 const head = 'a'.repeat(40)
 const baseSha = 'b'.repeat(40)

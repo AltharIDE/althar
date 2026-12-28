@@ -1,9 +1,10 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { accessClickUp, categoryOf, issueOf, makeClickUp } from '../../../src/trackers/clickup/clickup'
+import { categoryOf, issueOf } from '../../../src/trackers/clickup/clickup'
 import { ConnectorFailed } from '../../../src/http/errors'
 import { type Route, stubFetch } from '../../stub'
+import { accessClickUp, makeClickUp } from '../../held'
 
 /*
  * ClickUp against answers shaped as its API reference (v2) gives them, since

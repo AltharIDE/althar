@@ -4,8 +4,8 @@ import { TestClock } from 'effect/testing'
 
 import type { Fetch } from '../../src/http/http'
 import type { Service } from '../../src/model/model'
-import { identify, jiraCloudSiteOf } from '../../src/products/servers'
 import { type Answer as Canned, stubFetch } from '../stub'
+import { identify, jiraCloudSiteOf } from '../held'
 
 /** A page, as a server that isn't the one asked for answers. */
 const page: Canned = { status: 404, text: '<!doctype html><title>Not found</title>' }

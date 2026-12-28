@@ -2,9 +2,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import type { Credential } from '../../../src/credentials/credential'
-import { categoryOf, filterOf, makeLinear } from '../../../src/trackers/linear/linear'
+import { categoryOf } from '../../../src/trackers/linear/linear'
 import type { IssueQuery } from '../../../src/model/model'
 import { type Route, stubFetch, variablesOf } from '../../stub'
+import { filterOf, makeLinear } from '../../held'
 
 const URL = 'https://api.linear.app/graphql'
 

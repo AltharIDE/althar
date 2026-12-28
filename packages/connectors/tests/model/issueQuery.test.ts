@@ -1,16 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import {
-  cantFind,
-  filtersOf,
-  type Issue,
-  IssueFilter,
-  type IssueQuery,
-  issueMatches,
-  pageAt,
-  type TrackerCapabilities,
-  unfindable,
-} from '../../src/model/model'
+import { cantFind, type Issue, IssueFilter, type IssueQuery, type TrackerCapabilities } from '../../src/model/model'
+import { filtersOf, issueMatches, pageAt, unfindable } from '../held'
 
 /* A search's filters as every tracker means them: which a query narrows by, what each matches, and paging what was found at once. */
 

@@ -1,8 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeServiceApi } from '../../src/serviceApi/api'
 import { stubFetch } from '../stub'
+import { makeServiceApi } from '../held'
 
 describe('issue file uploads', () => {
   for (const product of ['github', 'gitlab'] as const)

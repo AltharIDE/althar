@@ -3,8 +3,9 @@ import { Effect } from 'effect'
 
 import { ConnectorFailed } from '../../../src/http/errors'
 import type { Issue, IssuePage } from '../../../src/model/model'
-import { categoryOf, classified, madeAt, makeTrello, searchQuery } from '../../../src/trackers/trello/trello'
+import { categoryOf, classified } from '../../../src/trackers/trello/trello'
 import { type Route, stubFetch } from '../../stub'
+import { madeAt, makeTrello, searchQuery } from '../../held'
 
 /*
  * Trello against its own answers: those for public cards and a public member,

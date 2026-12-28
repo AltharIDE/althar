@@ -1,10 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeServiceApi } from '../../src/serviceApi/api'
-import { issueCommentRequest, readIssueDiscussion } from '../../src/serviceApi/issueDiscussion'
 import type { Product } from '../../src/model/model'
 import { stubFetch, type Route, variablesOf } from '../stub'
+import { issueCommentRequest, makeServiceApi, readIssueDiscussion } from '../held'
 
 const at = (product: Product, root: string, routes: ReadonlyArray<Route>) => {
   const { fetch, sent } = stubFetch(routes)

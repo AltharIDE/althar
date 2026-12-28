@@ -1,11 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeBitbucketCloud } from '../../../src/codeHosts/bitbucket/bitbucketCloud'
-import { makeBitbucketDataCenter } from '../../../src/codeHosts/bitbucket/bitbucketDataCenter'
-import { cloudRulesOf, dataCenterRulesOf, globTakes } from '../../../src/codeHosts/bitbucket/bitbucketRules'
 import type { ChangeRequest, Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { cloudRulesOf, dataCenterRulesOf, globTakes, makeBitbucketCloud, makeBitbucketDataCenter } from '../../held'
 
 const CLOUD = 'https://api.bitbucket.org/2.0'
 const ACE = `${CLOUD}/repositories/atlassian/ace`
