@@ -37,7 +37,7 @@ pub fn vectors(text: &str) -> Vec<(String, Value, Value)> {
 pub struct Ground {
     pub folder: tempfile::TempDir,
     /// Where its store is.
-    _store: tempfile::TempDir,
+    kept: tempfile::TempDir,
     pub clock: SteppedClock,
     pub base: Base,
 }
@@ -98,7 +98,7 @@ impl Ground {
         };
         Self {
             folder,
-            _store: kept,
+            kept,
             clock,
             base,
         }
@@ -108,6 +108,18 @@ impl Ground {
     pub fn at(&self) -> String {
         let at = std::fs::canonicalize(self.folder.path()).unwrap();
         at.to_str().unwrap().to_owned()
+    }
+
+    /// Its store's file.
+    pub fn store(&self) -> std::path::PathBuf {
+        self.kept.path().join("althar.db")
+    }
+
+    /// As a runtime started again has it: what ran in the background before is over.
+    pub async fn again(&mut self) {
+        self.base.scope.close().await;
+        self.base.scope = Arc::new(Scope::new());
+        self.base.background = Background::new(self.clock.shared());
     }
 
     /// A query's rows, each a list of its columns.

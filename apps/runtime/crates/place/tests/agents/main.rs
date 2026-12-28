@@ -6,3 +6,4 @@ mod accounts;
 mod copilot;
 mod signing_in;
 mod support;
+mod usage;

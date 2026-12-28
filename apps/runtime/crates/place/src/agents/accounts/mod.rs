@@ -9,8 +9,10 @@ pub mod ending;
 mod homes;
 mod host;
 mod kept;
+pub mod limits;
 pub mod sign_ins;
 pub mod signing_in;
+pub mod usage;
 
 pub use homes::line_with;
 pub use host::sign_in_host;
@@ -140,7 +142,7 @@ impl Accounts {
         Making::new(&self.base, agent_id, agent)
     }
 
-    fn usual_of(&self, agent: &Agent) -> String {
+    pub(crate) fn usual_of(&self, agent: &Agent) -> String {
         let computer = &self.base.computer;
         agent.home.usual(computer, &computer.env, &computer.home)
     }

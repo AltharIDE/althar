@@ -3,7 +3,7 @@
 //! warning only within its last days, at most once at each of its stages. Put aside, it stays aside until the next stage;
 //! a new sign-in, with an end of its own, starts again. Althar only reads and says: it never renews or holds a sign-in.
 
-use althar_kit::js::date_parse;
+use althar_agents::dates::date_parse;
 use althar_record::json::Json;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;

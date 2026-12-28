@@ -640,6 +640,18 @@
       ],
       "owed": "Running a task on Althar's own Copilot comes with sessions (R3)."
     },
+    "packages/runtime/tests/agents/accounts/planUsage.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    },
+    "packages/runtime/tests/agents/accounts/planUsageVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    },
+    "packages/runtime/tests/agents/accounts/limitWordsEdges.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     },

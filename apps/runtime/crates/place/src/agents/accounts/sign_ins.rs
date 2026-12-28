@@ -7,6 +7,7 @@
 //! signed in that was signed out.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -114,7 +115,16 @@ pub fn latest_refusals<'a>(
 struct Checks {
     agent: Arc<Agent>,
     lock: KeyedLock,
-    known: Mutex<HashMap<String, (SignInCheck, i64)>>,
+    known: Mutex<HashMap<String, Known>>,
+}
+
+/// A check as it was last made.
+#[derive(Clone)]
+struct Known {
+    check: SignInCheck,
+    at: i64,
+    /// Which check it was, of all this launch made.
+    mark: u64,
 }
 
 /// What an account's sign-in looked like when a refusal was first seen: another since means it was put right.
@@ -136,6 +146,8 @@ struct Shared {
     refusals: Mutex<HashMap<(String, String), Refusal>>,
     /// Since when the agent itself has said a provider's sign-in must be done again (OpenCode's `needs_auth`).
     needing: Mutex<HashMap<(String, String), String>>,
+    /// How many checks were made.
+    made: AtomicU64,
 }
 
 /// The sign-ins of every account. Cloning it shares it.
@@ -159,6 +171,7 @@ impl SignIns {
             arrived: Listeners::new(),
             refusals: Mutex::default(),
             needing: Mutex::default(),
+            made: AtomicU64::default(),
         }))
     }
 
@@ -179,8 +192,13 @@ impl SignIns {
 
     /// An account's sign-in, and how it is paid for.
     pub async fn account(&self, of: &Account, recheck: bool) -> SignInCheck {
+        self.marked(of, recheck).await.0
+    }
+
+    /// The same, with which check it was: none where nothing was checked.
+    pub(super) async fn marked(&self, of: &Account, recheck: bool) -> (SignInCheck, Option<u64>) {
         let Some(agent) = self.0.base.agents.find(&of.agent_id) else {
-            return unknown();
+            return (unknown(), None);
         };
         let checks = {
             let mut checking = held(&self.0.checking);
@@ -209,17 +227,22 @@ impl SignIns {
             .is_some_and(|now| Arc::ptr_eq(now, checks))
     }
 
-    async fn check(&self, of: &Account, recheck: bool, checks: &Arc<Checks>) -> SignInCheck {
+    async fn check(
+        &self,
+        of: &Account,
+        recheck: bool,
+        checks: &Arc<Checks>,
+    ) -> (SignInCheck, Option<u64>) {
         if !self.current(&of.agent_id, checks) {
-            return unknown();
+            return (unknown(), None);
         }
         let base = &self.0.base;
         let last = held(&checks.known).get(&of.id).cloned();
-        if let Some((check, at)) = &last
+        if let Some(known) = &last
             && !recheck
-            && base.clock().now_millis() - at < TTL.as_millis() as i64
+            && base.clock().now_millis() - known.at < TTL.as_millis() as i64
         {
-            return self.paid(of, check.clone()).await;
+            return (self.paid(of, known.check.clone()).await, Some(known.mark));
         }
         self.0.accounts.prepare(of).await;
         let checked = if checks.agent.native.is_some() {
@@ -235,10 +258,16 @@ impl SignIns {
         let at = base.clock().now_millis();
         // A replaced connection can't change the current reading or say a sign-in.
         if !self.current(&of.agent_id, checks) || !base.agents.has(&checks.agent) {
-            return unknown();
+            return (unknown(), None);
         }
-        let before = last.map(|(check, _)| check.status);
-        held(&checks.known).insert(of.id.clone(), (checked.clone(), at));
+        let before = last.map(|known| known.check.status);
+        let mark = self.0.made.fetch_add(1, Ordering::Relaxed);
+        let known = Known {
+            check: checked.clone(),
+            at,
+            mark,
+        };
+        held(&checks.known).insert(of.id.clone(), known);
         if checked.status == SignInStatus::SignedIn {
             let first = held(&self.0.found).insert(of.agent_id.clone());
             let how = match before {
@@ -254,7 +283,7 @@ impl SignIns {
                 });
             }
         }
-        self.paid(of, checked).await
+        (self.paid(of, checked).await, Some(mark))
     }
 
     /// Paid by a plan where its status can't say, its plan is told by its sign-in, and a usage read found it and read the
@@ -287,12 +316,18 @@ impl SignIns {
 
     /// The last check without starting a command, even if it is old; none after the connection is forgotten.
     pub fn cached(&self, of: &Account) -> Option<SignInCheck> {
+        self.cached_marked(of).map(|(check, _)| check)
+    }
+
+    /// The same, with which check it was.
+    pub(super) fn cached_marked(&self, of: &Account) -> Option<(SignInCheck, u64)> {
         let checks = held(&self.0.checking).get(&of.agent_id).cloned()?;
         if !self.0.base.agents.has(&checks.agent) {
             return None;
         }
         let known = held(&checks.known);
-        known.get(&of.id).map(|(check, _)| check.clone())
+        let known = known.get(&of.id)?;
+        Some((known.check.clone(), known.mark))
     }
 
     /// Drops what is known of an agent's, and lets new checks go on without the old connection's.

@@ -3,6 +3,7 @@
 //! is what Althar keeps of it, and what it makes of the two.
 
 pub mod accounts;
+pub mod models;
 
 use std::sync::{Arc, PoisonError, RwLock};
 

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use althar_agents::dates::date_parse;
 use althar_agents::native::{
     Copilot, CopilotSend, Credential, Failed, HttpCopilot, KeepsCredential, NativeProvider,
     copilot_api,
@@ -18,7 +19,6 @@ use althar_connectors::http::{Fetch, Headers, Request, Response};
 use althar_connectors::model::Product;
 use althar_kit::background::KeyedLock;
 use althar_kit::clock::SharedClock;
-use althar_kit::js::date_parse;
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
