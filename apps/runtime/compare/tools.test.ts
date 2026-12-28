@@ -193,7 +193,8 @@ const more = ({ projects: [project = ''], tasks, coordinator, database }: Busy, 
     brief: 'Sketch it.',
     agent_id: 'codex',
     state: 'working',
-    started_at: '2026-01-01T00:00:00.000Z',
+    // Now: the TypeScript stops one that has worked for an hour, and looks every half a minute.
+    started_at: new Date().toISOString(),
   })
 
   const connection = (store.prepare('SELECT id FROM connections LIMIT 1').get() as { id: string }).id
