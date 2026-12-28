@@ -126,12 +126,13 @@ struct Inner {
     filename: PathBuf,
     migrated: Vec<i64>,
     backup: Option<PathBuf>,
-    _owner: Option<Owner>,
+    _owner: Option<Arc<Owner>>,
 }
 
 impl Drop for Inner {
     /// The writer closes first, then the readers, then the lock goes, so no other runtime takes the profile while a
-    /// connection of this one is still open.
+    /// connection of this one is still open. The writer's thread holds the lock too, until its connection has closed,
+    /// for a store whose last handle a transaction dropped, whose thread this can't wait for.
     fn drop(&mut self) {
         self.writer.close();
         if let Reads::Lanes {
@@ -364,7 +365,7 @@ fn open_file(asked: &Path, options: &Options) -> Result<Store, OpenError> {
     };
     maintenance::check(asked, token)?;
     let canonical = canonical_database(asked).map_err(|error| could_not(error.to_string()))?;
-    let owner = own(&canonical, asked)?;
+    let owner = Arc::new(own(&canonical, asked)?);
     maintenance::check(&canonical, token)?;
 
     let (migrated, backup) = timed("store-migrations", || {
@@ -420,7 +421,7 @@ fn open_file(asked: &Path, options: &Options) -> Result<Store, OpenError> {
         interactive: ReadLane::start(Lane::Interactive, readers.clone()).map_err(started)?,
         background: ReadLane::start(Lane::Background, readers).map_err(started)?,
     };
-    let writer = Writer::start(writer).map_err(started)?;
+    let writer = Writer::start(writer, Some(Arc::clone(&owner))).map_err(started)?;
     Ok(Store {
         inner: Arc::new(Inner {
             writer,
@@ -445,7 +446,7 @@ fn open_memory(options: &Options) -> Result<Store, OpenError> {
         .map_err(could_not)?;
     connection.set_prepared_statement_cache_capacity(PREPARED);
     let (migrated, backup) = migrate(&mut connection, &asked, options)?;
-    let writer = Writer::start(connection).map_err(|error| OpenError::CouldNotOpen {
+    let writer = Writer::start(connection, None).map_err(|error| OpenError::CouldNotOpen {
         filename: asked.clone(),
         reason: error.to_string(),
     })?;

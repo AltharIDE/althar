@@ -2,11 +2,12 @@
 //! whole or not at all, a reader reads what was committed and never waits for the writer, and a lane holds thirty-two
 //! reads, eight of them at its thread at once.
 
-use std::sync::{Arc, Barrier};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use althar_record::rusqlite::{self, ErrorCode};
 use althar_record::{Lane, Options, Store, StoreError, Version};
+use tokio::sync::oneshot;
 
 const PERSON: &str = "act_0123456789abcdef0123456789abcdef";
 const AT: &str = "2026-12-20T10:00:00.000Z";
@@ -150,36 +151,45 @@ async fn the_version_moves_only_with_a_commit() {
     assert_ne!(memory.version(Lane::Interactive).await.unwrap(), before);
 }
 
+/// A gate a job waits at until the test opens it, or drops it, as a test that fails does: a job held at one never
+/// outlives its test, so a failure is reported rather than left waiting for a thread that never ends.
+fn gate() -> (mpsc::Sender<()>, impl FnOnce() + Send) {
+    let (open, gate) = mpsc::channel::<()>();
+    (open, move || {
+        let _ = gate.recv();
+    })
+}
+
+/// How long a test waits for a job it started to say it has.
+const STARTS: Duration = Duration::from_secs(10);
+
 #[tokio::test]
 async fn a_reader_reads_while_the_writer_holds_a_transaction() {
     let (_folder, store) = file_store();
     add_person(&store).await.unwrap();
-    let inside = Arc::new(Barrier::new(2));
-    let done = Arc::new(Barrier::new(2));
+    let (started, has_started) = oneshot::channel::<()>();
+    let (open, wait) = gate();
     let writing = store.clone();
-    let (held, finished) = (Arc::clone(&inside), Arc::clone(&done));
     let writer = tokio::spawn(async move {
         writing
             .write(move |transaction| {
                 transaction.execute("DELETE FROM actors", [])?;
-                held.wait();
-                finished.wait();
+                let _ = started.send(());
+                wait();
                 Ok::<_, StoreError>(())
             })
             .await
     });
-    let blocking = Arc::clone(&inside);
-    tokio::task::spawn_blocking(move || blocking.wait())
+    tokio::time::timeout(STARTS, has_started)
         .await
+        .unwrap()
         .unwrap();
     // The writer holds its transaction: the reader reads what was committed, without waiting for it.
     let read = tokio::time::timeout(Duration::from_secs(2), people(&store, Lane::Interactive))
         .await
         .unwrap();
     assert_eq!(read, 1);
-    tokio::task::spawn_blocking(move || done.wait())
-        .await
-        .unwrap();
+    drop(open);
     writer.await.unwrap().unwrap();
     assert_eq!(people(&store, Lane::Interactive).await, 0);
 }
@@ -187,14 +197,14 @@ async fn a_reader_reads_while_the_writer_holds_a_transaction() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lane_holds_thirty_two_reads_and_one_past_waits() {
     let (_folder, store) = file_store();
-    let gate = Arc::new(Barrier::new(2));
+    let (open, wait) = gate();
     // The first read holds the lane's thread until the gate opens.
     let holding = {
-        let (store, gate) = (store.clone(), Arc::clone(&gate));
+        let store = store.clone();
         tokio::spawn(async move {
             store
                 .read(Lane::Background, move |connection| {
-                    gate.wait();
+                    wait();
                     connection.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))
                 })
                 .await
@@ -211,13 +221,21 @@ async fn a_lane_holds_thirty_two_reads_and_one_past_waits() {
                 .await
         }));
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let deadline = Instant::now() + STARTS;
+    while store.held(Lane::Background) < 32 {
+        assert!(
+            Instant::now() < deadline,
+            "the lane holds {}",
+            store.held(Lane::Background)
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // The nine past those wait for room: the lane holds no more.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(store.held(Lane::Background), 32);
     // The other lane isn't held up by this one.
     assert_eq!(people(&store, Lane::Interactive).await, 0);
-    tokio::task::spawn_blocking(move || gate.wait())
-        .await
-        .unwrap();
+    drop(open);
     assert_eq!(holding.await.unwrap().unwrap(), 1);
     for (n, read) in reads.into_iter().enumerate() {
         assert_eq!(read.await.unwrap().unwrap(), i64::try_from(n).unwrap());
@@ -244,4 +262,59 @@ async fn a_read_that_panics_leaves_the_lane_reading() {
         store.version(Lane::Interactive).await.unwrap(),
         Version::Lane { connection: 2, .. }
     ));
+}
+
+#[tokio::test]
+async fn a_store_whose_last_handle_a_transaction_drops_closes_and_lets_the_profile_go() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("althar.sqlite");
+    let store = Store::open(Options::file(&database)).unwrap();
+    let inside = store.clone();
+    let (started, has_started) = oneshot::channel::<()>();
+    let (dropped, has_dropped) = oneshot::channel::<()>();
+    let (go, wait_to_drop) = gate();
+    let (finish, wait_to_finish) = gate();
+    let caller = store.clone();
+    let writing = tokio::spawn(async move {
+        caller
+            .write(move |_| {
+                let _ = started.send(());
+                wait_to_drop();
+                // Every other handle has gone: this is the last, dropped on the writer's own thread.
+                drop(inside);
+                let _ = dropped.send(());
+                wait_to_finish();
+                Ok::<_, StoreError>(())
+            })
+            .await
+    });
+    tokio::time::timeout(STARTS, has_started)
+        .await
+        .unwrap()
+        .unwrap();
+    writing.abort();
+    assert!(writing.await.unwrap_err().is_cancelled());
+    drop(store);
+    drop(go);
+    tokio::time::timeout(STARTS, has_dropped)
+        .await
+        .unwrap()
+        .unwrap();
+    // The transaction hasn't ended, so the writer's connection is open: the profile is still held.
+    assert!(matches!(
+        Store::open(Options::file(&database)),
+        Err(althar_record::OpenError::DatabaseInUse { .. })
+    ));
+    drop(finish);
+    // Once the writer's thread has let go of it, the profile opens again.
+    let deadline = Instant::now() + STARTS;
+    loop {
+        match Store::open(Options::file(&database)) {
+            Ok(_) => break,
+            Err(althar_record::OpenError::DatabaseInUse { .. }) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(other) => panic!("{other}"),
+        }
+    }
 }
