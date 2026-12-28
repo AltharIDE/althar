@@ -25,6 +25,9 @@ static STARTS: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// Where a paragraph ends: an empty line, or one of white space alone.
+static PARAGRAPHS: LazyLock<Regex> = LazyLock::new(|| pattern(&format!(r"\n[{SPACES}]*\n")));
+
 fn pattern(text: &str) -> Regex {
     Regex::new(text).unwrap_or_else(|error| panic!("a pattern here that doesn't compile: {error}"))
 }
@@ -79,6 +82,43 @@ fn headline(words: &str) -> String {
     let at = cut.rfind(' ').filter(|at| *at > 0).unwrap_or(cut.len());
     let kept = cut[..at].trim_end_matches(|c| ",;:".contains(c) || js::is_space(c));
     format!("{kept}…")
+}
+
+/// How long a why may be: a line or two under the question.
+const WHY_LENGTH: usize = 200;
+
+/// Why an agent asks (`reasonOf`), from what it said just before: its last paragraph that isn't a question itself (that
+/// one is asked anyway), plain, and only its last sentences, as many as fit. None where it said nothing first.
+pub fn reason_of(said: Option<&str>, asked: &[&str]) -> Option<String> {
+    let mut last: Vec<String> = Vec::new();
+    for paragraph in PARAGRAPHS.split(said?) {
+        let paragraph = plain(paragraph);
+        if !paragraph.is_empty() {
+            last.push(paragraph);
+        }
+    }
+    let why = (last.iter().rev().take(2))
+        .find(|one| !one.ends_with('?') && !asked.contains(&one.as_str()))?;
+    // From its end, the sentences that fit; a first one that doesn't fit is cut at a word.
+    let mut kept = why.len();
+    for (at, _) in why.match_indices(' ').rev() {
+        if !why[..at].ends_with(['.', '!', ':', ';']) {
+            continue;
+        }
+        if js::length(&why[at + 1..]) > WHY_LENGTH {
+            break;
+        }
+        kept = at + 1;
+    }
+    if js::length(why) <= WHY_LENGTH {
+        kept = 0;
+    }
+    if kept < why.len() {
+        return Some(why[kept..].to_owned());
+    }
+    let cut = js::slice_to(why, WHY_LENGTH - 1);
+    let at = cut.rfind(' ').filter(|at| *at > 0).unwrap_or(cut.len());
+    Some(format!("{}…", &cut[..at]))
 }
 
 /// What a question says after its headline (`backgroundOf`): the background a card clamps, empty where the headline was

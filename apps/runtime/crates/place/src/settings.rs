@@ -3,8 +3,14 @@
 //! codeHosts/credit.ts, workflow/changes/pullRequestReview.ts, workflow/reviews/reviews.ts, workflow/runs/shipRoute.ts).
 //! Each is read where it applies, so a change takes hold at once.
 
+use std::collections::HashMap;
+
 use althar_domain::AggregateType;
+use althar_kit::js;
+use althar_record::rusqlite::Connection;
 use althar_record::{Change, WriteError, Writing, fields, sql};
+use althar_rt_store::ReadError;
+use althar_rt_store::reads::rows;
 use althar_wire::generated::{
     AccountStrategy, AfterMergeRule, AppSettingsRunOutside, AppSettingsSendMidTurn,
     PlansAndReviewsRoundsOut, SealStyle, SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload,
@@ -188,4 +194,129 @@ pub fn set_new_project_defaults(
         }
     }
     say(writing, "newProjects")
+}
+
+/// Every setting kept, by its key.
+fn kept(connection: &Connection) -> Result<HashMap<String, String>, ReadError> {
+    let all = rows(connection, "SELECT key, value FROM settings", [], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(all.into_iter().collect())
+}
+
+/// A kept choice, where it is one of those there are.
+fn choice<T: Copy>(kept: Option<&String>, all: &[T], word: fn(T) -> &'static str, without: T) -> T {
+    let chosen = |each: &T| Some(word(*each)) == kept.map(String::as_str);
+    all.iter().copied().find(chosen).unwrap_or(without)
+}
+
+/// A kept number, where it is one of the choices there are.
+fn number(kept: Option<&String>, all: &[u32], without: u32) -> u32 {
+    let kept = kept.and_then(|kept| js::trim(kept).parse::<f64>().ok());
+    let chosen = |each: &u32| Some(f64::from(*each)) == kept;
+    all.iter().copied().find(chosen).unwrap_or(without)
+}
+
+/// A kept switch: `on` or `off`, kept only where it differs from the value it has without one.
+fn is_on(kept: Option<&String>, without: bool) -> bool {
+    match kept.map(String::as_str) {
+        Some("on") => true,
+        Some("off") => false,
+        _ => without,
+    }
+}
+
+/// How plans start and how long review goes on (`PLANS_AND_REVIEWS`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlansAndReviews {
+    /// How many seconds a proposed plan waits before it starts on its own.
+    pub countdown: u32,
+    /// How many rounds of review a task has.
+    pub rounds: u32,
+    /// What a task does when its rounds run out with the lead's last fixes never reviewed.
+    pub rounds_out: PlansAndReviewsRoundsOut,
+}
+
+/// How long work goes on alone now: read where it applies, so a change holds at the next plan or round.
+pub fn plans_and_reviews(connection: &Connection) -> Result<PlansAndReviews, ReadError> {
+    let kept = kept(connection)?;
+    Ok(PlansAndReviews {
+        countdown: number(kept.get(COUNTDOWN.0), &[0, 10, 25, 60], 25),
+        rounds: number(kept.get(ROUNDS.0), &[1, 2, 3, 5], 3),
+        rounds_out: choice(
+            kept.get(ROUNDS_OUT.0),
+            PlansAndReviewsRoundsOut::ALL,
+            PlansAndReviewsRoundsOut::as_str,
+            PlansAndReviewsRoundsOut::Settled,
+        ),
+    })
+}
+
+/// What the rules of a project made now start with; what they are for a person who chose nothing is the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewProjectDefaults {
+    pub usage_limit: UsageLimit,
+    pub rotate_accounts: bool,
+    pub account_strategy: AccountStrategy,
+    pub end: TaskEnd,
+    pub push_commits: bool,
+    pub post_screenshots: bool,
+    pub resolve_conflicts: bool,
+    pub move_issues: bool,
+    pub after_merge_review: AfterMergeRule,
+}
+
+impl Default for NewProjectDefaults {
+    fn default() -> Self {
+        Self {
+            usage_limit: UsageLimit::Move,
+            rotate_accounts: true,
+            account_strategy: AccountStrategy::MostRoom,
+            end: TaskEnd::Draft,
+            push_commits: true,
+            post_screenshots: false,
+            resolve_conflicts: true,
+            move_issues: true,
+            after_merge_review: AfterMergeRule::Major,
+        }
+    }
+}
+
+/// What the person chose for the projects made from now on.
+pub fn new_project_defaults(connection: &Connection) -> Result<NewProjectDefaults, ReadError> {
+    let kept = kept(connection)?;
+    let of = |key: Key| kept.get(key.0);
+    let without = NewProjectDefaults::default();
+    let rotate_accounts = is_on(of(ROTATE), without.rotate_accounts);
+    Ok(NewProjectDefaults {
+        usage_limit: choice(
+            of(USAGE_LIMIT),
+            UsageLimit::ALL,
+            UsageLimit::as_str,
+            without.usage_limit,
+        ),
+        rotate_accounts,
+        // A profile from before there were strategies says only whether accounts rotate.
+        account_strategy: choice(
+            of(ACCOUNT_STRATEGY),
+            AccountStrategy::ALL,
+            AccountStrategy::as_str,
+            if rotate_accounts {
+                AccountStrategy::MostRoom
+            } else {
+                AccountStrategy::First
+            },
+        ),
+        end: choice(of(END), TaskEnd::ALL, TaskEnd::as_str, without.end),
+        push_commits: is_on(of(PUSH_COMMITS), without.push_commits),
+        post_screenshots: is_on(of(POST_SCREENSHOTS), without.post_screenshots),
+        resolve_conflicts: is_on(of(RESOLVE_CONFLICTS), without.resolve_conflicts),
+        move_issues: is_on(of(MOVE_ISSUES), without.move_issues),
+        after_merge_review: choice(
+            of(AFTER_MERGE_REVIEW),
+            AfterMergeRule::ALL,
+            AfterMergeRule::as_str,
+            without.after_merge_review,
+        ),
+    })
 }

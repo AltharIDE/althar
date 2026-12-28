@@ -35,7 +35,7 @@ pub enum Decided {
 }
 
 /// How many tokens a turn used, as the agent counts them.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(missing_docs)] // Each is its name.
 pub struct TokenUsage {
@@ -123,7 +123,7 @@ pub struct ConfigOption {
 }
 
 /// A file a tool call touches, and the line, when it says.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolLocation {
     /// Where the file is.
     pub path: String,
@@ -134,7 +134,7 @@ pub struct ToolLocation {
 
 /// What a message or a tool's result carries beside its words, as the agent sent it. The runtime decides what of it to
 /// keep.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "_tag", rename_all_fields = "camelCase")]
 pub enum Handed {
     /// A picture, its bytes in base64 as ACP carries them, and where it came from, when the agent says.
@@ -171,7 +171,7 @@ pub enum Handed {
 }
 
 /// What a tool call holds, as its content says.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "_tag", rename_all_fields = "camelCase")]
 pub enum Held {
     /// Words: a result, or a command's output where the agent has no other way to send it.
@@ -197,7 +197,7 @@ pub enum Held {
 }
 
 /// What a tool call holds: that, or what it hands back.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ToolContent {
     /// Words, a change or a terminal.
@@ -207,7 +207,7 @@ pub enum ToolContent {
 }
 
 /// How a command ended: its exit code, or the signal that stopped it, where it says.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TerminalExit {
     /// Its exit code.
     pub code: Option<Number>,
@@ -217,7 +217,7 @@ pub struct TerminalExit {
 
 /// A command's output as it comes, and how it ended: what Claude Code's and Codex's adapters send in a tool call's `_meta`
 /// (`terminal_output_delta`, `terminal_exit`) to a client that asks for it, as Althar does.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TerminalReport {
     /// More of what it printed, after what came before.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -239,7 +239,7 @@ pub struct ServerNotice {
 }
 
 /// How a compaction stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[allow(missing_docs)] // Each is its name.
 pub enum CompactionStatus {
@@ -250,7 +250,7 @@ pub enum CompactionStatus {
 }
 
 /// One step of an agent's plan.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanEntry {
     /// What it will do.
     pub content: String,
@@ -259,7 +259,7 @@ pub struct PlanEntry {
 }
 
 /// What a session has cost so far.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cost {
     /// How much.
     pub amount: f64,
@@ -291,7 +291,7 @@ pub struct StoppedItself {
 }
 
 /// A tool call as it starts.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
     /// Its id.
@@ -317,7 +317,7 @@ pub struct ToolCall {
 }
 
 /// More of a tool call.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallUpdate {
     /// The call.
@@ -340,7 +340,7 @@ pub struct ToolCallUpdate {
 }
 
 /// What a tool call, and an update of one, say alike.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Says {
     /// The files it touches, when it says.

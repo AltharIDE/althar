@@ -258,7 +258,7 @@ pub(crate) fn number_value(double: f64) -> Value {
 }
 
 /// `Number(text)`, of a text with something in it, where that is a finite number.
-pub(crate) fn number_in(text: &str) -> Option<f64> {
+pub fn number_in(text: &str) -> Option<f64> {
     let text = althar_kit::js::trim(text);
     let digits = |prefix: [&str; 2], radix| {
         let digits = text

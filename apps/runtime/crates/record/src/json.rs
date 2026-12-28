@@ -265,7 +265,12 @@ fn write_text(out: &mut String, text: &str) {
 
 /// SHA-256 of a text, as 64 lowercase hex digits (`sha256Hex`).
 pub fn sha256_hex(text: &str) -> String {
-    let digest = digest(&SHA256, text.as_bytes());
+    sha256_hex_of(text.as_bytes())
+}
+
+/// SHA-256 of bytes, as 64 lowercase hex digits.
+pub fn sha256_hex_of(bytes: &[u8]) -> String {
+    let digest = digest(&SHA256, bytes);
     let digit = |nibble: u8| char::from_digit(u32::from(nibble), 16).unwrap_or('0');
     (digest.as_ref().iter())
         .flat_map(|byte| [digit(byte >> 4), digit(byte & 0xF)])

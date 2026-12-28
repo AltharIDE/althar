@@ -9,7 +9,9 @@ pub(crate) mod handed;
 mod rows;
 mod shown;
 
+use althar_record::json::Json;
 use althar_rt_store::ReadError;
+use althar_rt_store::tools::calls;
 use althar_rules::shell::short_command;
 use althar_rules::tools::phrase_of;
 use althar_wire::generated::{
@@ -208,28 +210,9 @@ fn agent_text(kept: &Value) -> Value {
     Value::Object(content)
 }
 
-/// The command line in a tool call's raw input, as a shell would read it, where it names one (`commandIn`, packages/
-/// runtime/src/store/tools/toolCalls.ts).
+/// The command line in a tool call's raw input, as a shell would read it, where it names one, as the store reads it.
 pub fn command_in(raw_input: Option<&Value>) -> Option<String> {
-    let raw = raw_input?;
-    match field(raw, "command").or_else(|| field(raw, "cmd"))? {
-        Value::String(command) => Some(command.clone()),
-        Value::Array(words) => {
-            let words: Option<Vec<String>> =
-                words.iter().map(|word| word.as_str().map(quoted)).collect();
-            Some(words?.join(" "))
-        }
-        _ => None,
-    }
-}
-
-fn quoted(word: &str) -> String {
-    let bare = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
-    if !word.is_empty() && word.chars().all(bare) {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
+    calls::command_in(&Json::from(raw_input?.clone()))
 }
 
 /// Where the person answered a call or a question, where their decision kept it.

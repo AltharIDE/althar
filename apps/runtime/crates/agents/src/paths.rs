@@ -1,7 +1,30 @@
 //! Paths as Node's `path` works them out, by their text alone, for the system they are of rather than the one this runs
 //! on: where a person's program is looked for, and what an account's home shares, is asked of either in the tests.
 
+use std::path::{Path, PathBuf};
+
 use crate::system::System;
+
+/// A path without the `\\?\` Windows puts before a real one, which no program is started by.
+fn plain(path: PathBuf) -> PathBuf {
+    if cfg!(windows)
+        && let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\"))
+        && rest.as_bytes().get(1) == Some(&b':')
+    {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
+/// `fs.realpathSync(path)`.
+pub fn real_or(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(plain)
+}
+
+/// As `real_or`, none where there is none.
+pub fn real(path: &Path) -> Option<PathBuf> {
+    real_or(path).ok()
+}
 
 /// A path's parts, with its `.` and `..` worked out: a `..` past a root goes nowhere, and one a relative path starts
 /// with stays.

@@ -501,29 +501,90 @@
       "owed": "Finding a call's project in the store (projectOf's reads) comes with the reads a member's connection makes."
     },
     "packages/runtime/tests/policy/permissions/allowAlways.test.ts": {
-      "rust": ["apps/runtime/crates/rules/src/always.rs"],
-      "owed": "All but the rule an always answer keeps comes with permissions (R3)."
+      "rust": [
+        "apps/runtime/crates/rules/src/always.rs",
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "An agent hearing each answer over its own protocol, and a change of the rules made by the window's SetProjectRules, come with sessions and changes (R3, R4)."
     },
     "packages/runtime/tests/policy/permissions/allowEverything.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "A task's agents at work meanwhile come with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/judgedEdits.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json"],
+      "owed": "The judging session itself comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/permissionEdges.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json", "apps/runtime/crates/place/tests/vectors/judge.json"],
+      "owed": "The judging session itself, its model, its account and its process, comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/permissionJudge.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": [
+        "apps/runtime/crates/place/tests/judge.rs",
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json", "apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "The judging session itself, its model, its limits, its time and its process, comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/questions.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": [
+        "apps/runtime/crates/rules/src/questions.rs",
+        "apps/runtime/crates/rules/tests/vectors.rs",
+        "apps/runtime/crates/place/tests/permissions.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "An agent asking over its own protocol, across a restart and its task's stop, comes with sessions and runs (R3)."
     },
     "packages/runtime/tests/policy/permissions/questionsKept.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "Telling the agent that starts next comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/policies.test.ts": {
-      "owed": "A project's rules as the store keeps them come with settings and policies (R2)."
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"]
+    },
+    "packages/runtime/tests/policy/permissions/judgeVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json", "apps/runtime/crates/place/tests/vectors/tally.json"]
+    },
+    "packages/runtime/tests/policy/permissions/permissionVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"]
+    },
+    "packages/runtime/tests/policy/conventionVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"]
+    },
+    "packages/runtime/tests/policy/policyVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"]
+    },
+    "packages/runtime/tests/policy/reviewInstructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"],
+      "owed": "A reviewer's brief comes with the briefs (R3)."
+    },
+    "packages/runtime/tests/policy/plansAndReviews.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"],
+      "owed": "A plan started once its countdown is over comes with runs (R3)."
+    },
+    "packages/runtime/tests/policy/instructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/instructions.rs", "apps/runtime/crates/place/tests/policies.rs"],
+      "owed": "A lead and a coordinator told them again as they change come with sessions (R3)."
+    },
+    "packages/runtime/tests/policy/conventions.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"],
+      "owed": "The names as a task's change keeps them, by its repository, come with changes (R4)."
     },
     "packages/runtime/tests/agents/tools/toolListing.test.ts": {
       "rust": ["apps/runtime/crates/tools/tests/listing.rs"],
@@ -602,6 +663,87 @@
     "packages/runtime/tests/agents/models/presetVectors.test.ts": {
       "rust": ["apps/runtime/crates/read/tests/presets.rs", "apps/runtime/crates/place/src/preset_parts.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/planPresets.json"]
+    },
+    "packages/runtime/tests/store/threads/agentActivity.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/items.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/items.json"],
+      "owed": "What a screen reads of a kept compaction is the reads' (apps/runtime/crates/read)."
+    },
+    "packages/runtime/tests/store/threads/recorderEdges.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json"],
+      "owed": "What it says under a call to a server that was down is held; who tells it which were comes with sessions (R3)."
+    },
+    "packages/runtime/tests/store/threads/threads.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"],
+      "owed": "Its cases of streaming that end as a scope closes come with sessions, which close it (R3); those of the registry, the platform and the feed are held where those are (kit, agents, record)."
+    },
+    "packages/runtime/tests/store/threads/threadTranscript.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadStore.json"]
+    },
+    "packages/runtime/tests/store/threads/threadCompatibility.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/items.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/items.json"],
+      "owed": "What the screens read of older content is the reads' (apps/runtime/crates/read)."
+    },
+    "packages/runtime/tests/store/threads/drafts.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json"]
+    },
+    "packages/runtime/tests/store/threads/issueChangeWords.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json"],
+      "owed": "The answers the tools give of a proposed change (its card, what was left off) come with the tools that propose one (R4)."
+    },
+    "packages/runtime/tests/store/threads/lastMessage.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"],
+      "owed": "The turn that is told to say it again comes with turns (R3)."
+    },
+    "packages/runtime/tests/store/threads/missingMcpLine.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"]
+    },
+    "packages/runtime/tests/store/threads/storeBefore.test.ts": {
+      "owed": "It reads a store an older release left through the migrations, which are the TypeScript's own SQL: apps/runtime/crates/record runs them, with no case of this one."
+    },
+    "packages/runtime/tests/store/artifacts/diagnostics.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/tool_words.rs", "apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/toolWords.json", "apps/runtime/crates/store/tests/vectors/recorder.json"]
+    },
+    "packages/runtime/tests/store/artifacts/handed.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/tool_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/toolWords.json"],
+      "owed": "What a screen reads of pictures and files is the reads'; keeping nothing where a file can't be written has no Rust case."
+    },
+    "packages/runtime/tests/store/artifacts/handedEdges.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/tool_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/toolWords.json"]
+    },
+    "packages/runtime/tests/store/artifacts/evidence.test.ts": {
+      "owed": "Evidence comes with the steps that hand it (R4)."
+    },
+    "packages/runtime/tests/store/artifacts/evidenceWords.test.ts": {
+      "owed": "Evidence comes with the steps that hand it (R4)."
+    },
+    "packages/runtime/tests/store/artifacts/canvasLook.test.ts": {
+      "owed": "Looking at a canvas comes with the canvas's tools (R4)."
+    },
+    "packages/runtime/tests/store/tools/mcpThread.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json"],
+      "owed": "What a screen reads of a kept call is the reads'."
+    },
+    "packages/runtime/tests/store/words/words.test.ts": {
+      "owed": "A pull request's words come with changes (R4)."
+    },
+    "packages/runtime/tests/store/words/pushFailure.test.ts": {
+      "owed": "A push's words come with changes (R4)."
+    },
+    "packages/runtime/tests/store/words/errorWords.test.ts": {
+      "owed": "An error's words are @althar/words', which each client says by its code; what the runtime says itself comes with sessions (R3)."
     },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."

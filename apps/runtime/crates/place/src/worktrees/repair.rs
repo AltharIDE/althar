@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use althar_domain::{AggregateType, ThreadItemKind};
+use althar_domain::AggregateType;
 use althar_git::mending::Mending;
 use althar_git::said::{git_summary, redacted};
 use althar_git::worktree_links::{
@@ -27,7 +27,8 @@ use althar_kit::clock::SharedClock;
 use althar_record::json::Json;
 use althar_record::ledger::Table;
 use althar_record::{Fact, Ledger, Writing, fields};
-use althar_rt_store::items::{ItemLinks, ItemPlace, add_item};
+use althar_rt_store::content;
+use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
@@ -520,26 +521,23 @@ fn say(writing: &Writing<'_>, task_id: &str, done: &[Repaired]) -> Result<(), Ac
     let Some(thread) = thread else {
         return Ok(());
     };
-    let place = ItemPlace::of(&thread.project_id, &thread.id);
-    let add = |content| {
-        let links = ItemLinks::default();
-        add_item(writing, &place, ThreadItemKind::Notice, &content, &links).map(|_| ())
-    };
+    let place = At::thread(&thread.project_id, &thread.id);
+    let add = |content| add_item(writing, &place, &content).map(|_| ());
     let repaired = || done.iter().filter(|one| one.repaired);
     if repaired().next().is_some() {
         let title = repaired_words(
             repaired().any(|one| !one.copy),
             repaired().any(|one| one.copy),
         );
-        add(fields! {
+        add(content!(Notice;
             "source" => "runtime", "severity" => "info", "title" => title, "description" => None::<String>, "role" => "folder"
-        })?;
+        ))?;
     }
     for words in done.iter().filter_map(|one| one.words.as_ref()) {
-        add(fields! {
+        add(content!(Notice;
             "source" => "runtime", "severity" => "warning", "title" => words.title.as_str(),
             "description" => words.description.as_str()
-        })?;
+        ))?;
     }
     Ok(())
 }

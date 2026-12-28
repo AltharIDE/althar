@@ -1,11 +1,8 @@
 //! JavaScript's rules for text, where what the TypeScript made of git's words was made by them and the same must come of
 //! it here: what `trim` and `\s` take as space, where a line ends for `^` and `$`, how long a text is, and how two order.
 
-use std::cmp::Ordering;
-use std::sync::LazyLock;
-
-use icu_collator::options::CollatorOptions;
-use icu_collator::{Collator, CollatorBorrowed};
+pub use althar_kit::js::by_language;
+pub(crate) use althar_kit::js::by_units;
 
 /// What JavaScript takes as white space (`\s`, `trim`): its white space and its line terminators.
 pub(crate) fn is_space(c: char) -> bool {
@@ -67,23 +64,6 @@ pub(crate) fn slice_from(text: &str, start: usize) -> String {
     String::from_utf16_lossy(&text.encode_utf16().skip(start).collect::<Vec<_>>())
 }
 
-/// How `toSorted()` orders two texts: by their UTF-16 units.
-pub(crate) fn by_units(a: &str, b: &str) -> Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
-}
-
-/// How `a.localeCompare(b)` orders two texts: by ICU's root order, which is English's. The TypeScript goes by the
-/// computer's language, whose order of the letters names of branches are written in is nearly always the same.
-pub fn by_language(a: &str, b: &str) -> Ordering {
-    static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> =
-        LazyLock::new(|| Collator::try_new(Default::default(), CollatorOptions::default()).ok());
-    match &*COLLATOR {
-        Some(collator) => collator.compare(a, b),
-        // Its data is compiled in, so there is always one; by their units otherwise.
-        None => by_units(a, b),
-    }
-}
-
 /// The text after `prefix`, whatever case its letters are in: what a pattern's `i` takes of ASCII.
 pub(crate) fn after_any_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let (start, rest) = text.split_at_checked(prefix.len())?;
@@ -131,21 +111,5 @@ mod tests {
         assert_eq!(after_any_case("é", "f"), None);
         assert!(contains_any_case("éBROKEN", "broken"));
         assert!(!contains_any_case("", "broken"));
-    }
-
-    #[test]
-    fn orders_text_as_javascript_does() {
-        // By units a character past the first plane comes before U+FF5E, though its code point is larger.
-        assert_eq!(by_units("😀", "～"), Ordering::Less);
-        let mut names = [
-            "b", "B", "a-b", "a/b", "a_b", "ab", "A", "é", "f", "10", "9",
-        ];
-        names.sort_by(|a, b| by_language(a, b));
-        assert_eq!(
-            names,
-            [
-                "10", "9", "A", "a_b", "a-b", "a/b", "ab", "b", "B", "é", "f"
-            ]
-        );
     }
 }
