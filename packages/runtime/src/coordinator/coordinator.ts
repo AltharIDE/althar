@@ -16,7 +16,7 @@ import {
   workerNameOf,
 } from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
-import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
+import { Context, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
@@ -151,7 +151,7 @@ import {
   type When,
   whenOn,
 } from './automationAsks'
-import { describeModels, usableModels } from '../agents/models/usableModels'
+import { modelsNow, usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
 import { waitFor } from '../workspace/tasks/waits'
 
@@ -1954,8 +1954,7 @@ export class Coordinator extends Context.Service<
         })
 
       /** The models the coordinator can give work to in the project, as it reads them. */
-      const listModels = (access: ToolAccess) =>
-        Effect.zipWith(usableModels(access.projectId), Clock.currentTimeMillis, (usable, now) => describeModels(usable, now))
+      const listModels = (access: ToolAccess) => Effect.flatMap(usableModels(access.projectId), (usable) => modelsNow(usable))
 
       /**
        * A task is planned one call at a time, from looking for the plan this call already made to making one: a call repeated

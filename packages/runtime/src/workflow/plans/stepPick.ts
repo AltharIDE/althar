@@ -1,11 +1,11 @@
 import { isAgentDefault, knownModelName } from '@althar/contracts'
-import { Clock, Effect, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 import { Agents } from '../../store/instance/config'
 import { Models } from '../../agents/models/models'
 import { blockedModelsOf, isAgentOff } from '../../agents/models/preferences'
 import { ToolRefused } from '../../kit/errors/toolErrors'
-import { describeModels, type Route, routeTo, usableModels } from '../../agents/models/usableModels'
+import { modelsNow, type Route, routeTo, usableModels } from '../../agents/models/usableModels'
 
 /*
  * A step's model, as list_models names it; or, as plans once did, an agent and its own id for the model. And how hard it
@@ -84,7 +84,7 @@ export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: stri
       if (elsewhere !== null && pick.model !== undefined) return yield* on(elsewhere, pick.model)
       const name = agents.list.find((one) => one.definition.id === agentId)?.definition.name ?? agentId
       return yield* new ToolRefused({
-        message: `The person turned ${name} off: no work goes to it. ${describeModels(usable, yield* Clock.currentTimeMillis, use)}`,
+        message: `The person turned ${name} off: no work goes to it. ${yield* modelsNow(usable, use)}`,
       })
     }
     if (pick.model !== undefined) {
@@ -93,7 +93,7 @@ export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: stri
       if (route !== null && (agentId === undefined || route.agentId === agentId)) return yield* on(route, pick.model)
       if (agentId === undefined)
         return yield* new ToolRefused({
-          message: `No model called ${pick.model} can be used now. ${describeModels(yield* usableModels(projectId), yield* Clock.currentTimeMillis, use)}`,
+          message: `No model called ${pick.model} can be used now. ${yield* modelsNow(yield* usableModels(projectId), use)}`,
         })
     }
     if (agentId === undefined)
@@ -113,7 +113,7 @@ export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: stri
       !offered?.models.some((one) => one.id === pick.model)
     )
       return yield* new ToolRefused({
-        message: `The person switched ${pick.model} off${keepAgent ? ` for ${agent.name}` : ''}. ${describeModels(yield* usableModels(projectId), yield* Clock.currentTimeMillis, use)}`,
+        message: `The person switched ${pick.model} off${keepAgent ? ` for ${agent.name}` : ''}. ${yield* modelsNow(yield* usableModels(projectId), use)}`,
       })
     if (pick.model !== undefined && (offered === undefined || offered.models.length === 0))
       return yield* new ToolRefused({
@@ -138,7 +138,7 @@ export const stepOf = (projectId: string, pick: typeof StepPick.Type, use?: stri
       const elsewhere = known === undefined || keepAgent ? null : routeTo(yield* usableModels(projectId), knownModelName(agent, known))
       if (elsewhere !== null) return yield* on(elsewhere, model)
       return yield* new ToolRefused({
-        message: `The person switched ${model} off${keepAgent ? ` for ${agent.name}` : ''}. ${describeModels(yield* usableModels(projectId), yield* Clock.currentTimeMillis, use)}`,
+        message: `The person switched ${model} off${keepAgent ? ` for ${agent.name}` : ''}. ${yield* modelsNow(yield* usableModels(projectId), use)}`,
       })
     }
     // Its efforts as the agent offers that model; on its own default, they aren't known, so none is taken.

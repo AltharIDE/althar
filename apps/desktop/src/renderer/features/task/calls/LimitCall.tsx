@@ -53,17 +53,27 @@ export const limitOptionsOf = (
     if (agent === undefined || account === undefined || account.signIn === 'signed_out') return []
     const several = agent.accounts.length > 1
     const model = named(choice.agentId, choice.model, several ? account.name : null)
-    const out = account.outUntil !== null && Date.parse(account.outUntil) > now.getTime() ? account.outUntil : null
+    const whole = account.outUntil !== null && Date.parse(account.outUntil) > now.getTime() ? account.outUntil : null
+    // One provider of the agent's may be out, which stops the model picked though the account's others go on.
+    const stopped = account.quotasOut?.find(
+      (quota) =>
+        (quota.resetsAt === null || Date.parse(quota.resetsAt) > now.getTime()) &&
+        (quota.models === null || (choice.model !== null && quota.models.includes(choice.model))),
+    )
+    const out = stopped?.resetsAt ?? whole
+    const unknown = stopped === undefined ? whole !== null && account.outResetUnknown === true : stopped.resetsAt === null
+    const busy = out !== null || unknown
     const note = [
       model.via ?? viaOf(agent.name, several ? account.name : null),
-      out === null ? (account.paidBy === 'key' ? limitText.perUse : null) : limitText.out(clock(out, now)),
+      unknown ? limitText.outUnknown : out !== null ? limitText.out(clock(out, now)) : account.paidBy === 'key' ? limitText.perUse : null,
     ]
     return [
       {
         id: `${choice.agentId}:${choice.accountId}`,
         model,
         note: note.filter((part) => part !== null).join(' · '),
-        ...(out === null ? {} : { busy: true, back: out }),
+        ...(busy ? { busy: true } : {}),
+        ...(out === null ? {} : { back: out }),
         choice,
       },
     ]
@@ -122,12 +132,13 @@ export function LimitCall({
 }) {
   const options = useFreshOptions(limit, agents, request.id)
   const resets = limit.resetsAt === null ? null : clock(limit.resetsAt)
+  const tries = limit.triesAt === undefined ? null : clock(limit.triesAt)
   return (
     <RateLimit
       runtime={limitedOf(agents, agentName(agentId) || limitText.theAgent, limit.accountId)}
       resets={resets}
       step={stuckText.step[step]}
-      text={{ what: (runtime, at) => limitText.what(runtime, at, limit.left) }}
+      text={{ what: (runtime, at) => limitText.what(runtime, at, limit.left, tries) }}
       options={options}
       onSwap={(id) => {
         const picked = options.find((option) => option.id === id)?.choice
@@ -192,7 +203,7 @@ export function HeldLimit({
       resets={at}
       step={stuckText.step[step]}
       text={{
-        what: (runtime) => limitText.held(runtime, at, waits.left),
+        what: (runtime) => limitText.held(runtime, at, waits.left, waits.resetUnknown),
       }}
       options={options}
       onSwap={(id) => {

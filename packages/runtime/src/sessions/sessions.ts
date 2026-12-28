@@ -53,7 +53,7 @@ import {
   uncoloured,
 } from '../workspace/launches/leftRunning'
 import { Limits, backWords, goneWords, routeWords } from '../agents/accounts/limits'
-import { quotaRanOut, sessionUse } from '../agents/accounts/quotaBlocks'
+import { keepRanOut, quotaRanOut, sessionUse } from '../agents/accounts/quotaBlocks'
 import { isAgentOff } from '../agents/models/preferences'
 import { freshRoute, OFF_WAITS, routedWords } from '../agents/accounts/offRoute'
 import { type KeptLineComment, withLineComments } from '../connections/codeHosts/lineComments'
@@ -1599,25 +1599,12 @@ export class Sessions extends Context.Service<
           })
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              const [known] = yield* sql<{
-                id: string
-              }>`SELECT id FROM principals WHERE account_id = ${accountId} ORDER BY observed_at DESC LIMIT 1`
-              const principalId = known?.id ?? (yield* newId(Ids.principal))
-              if (known === undefined) {
-                yield* sql`INSERT INTO principals ${sql.insert({ id: principalId, agentId, accountId, deviceId: instance.deviceId, subjectHint: `${running.entry.definition.name} sign-in`, authMode: 'vendor_cli', observedAt: yield* timestamp })}`
-              }
-              const id = yield* newId(Ids.accountStatus)
-              yield* sql`INSERT INTO account_statuses ${sql.insert({
-                id,
-                principalId,
-                state: 'limited',
-                windows: JSON.stringify([{ kind: 'usage', ...(quota.resetsAt === null ? {} : { resetsAt: quota.resetsAt }) }]),
-                source: 'error',
-                provider: quota.provider,
-                pool: quota.pool,
-                workerId: quota.workerId,
-                observedAt: yield* timestamp,
-              })}`
+              const id = yield* keepRanOut({
+                agentId,
+                agentName: running.entry.definition.name,
+                accountId,
+                quota: { ...quota, refused: true },
+              })
               // The account's, which serves every project: on the workspace's log, which every project's screens hear.
               yield* fact({
                 aggregateType: 'account_status',

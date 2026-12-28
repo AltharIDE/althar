@@ -507,6 +507,16 @@
         "name": {
           "type": "string"
         },
+        "outResetUnknown": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "outUntil": {
           "anyOf": [
             {
@@ -557,6 +567,19 @@
                 },
                 "required": ["id", "name", "refusedAt"],
                 "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quotasOut": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/QuotaOut"
               },
               "type": "array"
             },
@@ -16126,6 +16149,16 @@
             }
           ]
         },
+        "resetUnknown": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "until": {
           "type": "string"
         },
@@ -19331,6 +19364,16 @@
           ]
         },
         "resetsAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "triesAt": {
           "anyOf": [
             {
               "type": "string"
@@ -23412,6 +23455,46 @@
         }
       },
       "required": ["busy", "atOnce"],
+      "type": "object"
+    },
+    "QuotaOut": {
+      "additionalProperties": true,
+      "properties": {
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resetsAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["provider", "models", "resetsAt"],
       "type": "object"
     },
     "QuotedLine": {

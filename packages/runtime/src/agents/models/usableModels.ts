@@ -1,11 +1,11 @@
 import { isAgentDefault, knownModelName } from '@althar/contracts'
 import type { AgentDefinition } from '@althar/provider-adapters'
-import { Effect, Option } from 'effect'
+import { Clock, Effect, Option } from 'effect'
 
 import { Accounts } from '../accounts/accounts'
 import { Agents } from '../../store/instance/config'
 import { Installs, isInstalled } from '../installs/installs'
-import { Limits, NEARLY_OUT, type Room, roomWords } from '../accounts/limits'
+import { Limits, NEARLY_OUT, type Room, roomWords, whenWords } from '../accounts/limits'
 import { type ModelFact, ModelFacts } from './modelFacts'
 import { missedBy, missedReports, missedWords } from './missedReports'
 import { Models, takesWork } from './models'
@@ -147,6 +147,63 @@ export const usableModels = (projectId?: string) =>
     )
   })
 
+/** A way work isn't given to now, as its quota ran out. */
+export interface OutWay {
+  readonly agentName: string
+  /** Its account, where the agent has several. */
+  readonly accountName: string | null
+  /** The provider within the agent whose quota it is, as people know it; null for all the agent offers. */
+  readonly provider: string | null
+  /** The models it stops, as the plan names them; null for all. */
+  readonly pool: string | null
+  readonly resetsAt: string | null
+}
+
+/** The ways out of usage now, of the agents work could go to: said beside the models, so whoever picks knows why one is missing. */
+export const waysOut = Effect.gen(function* () {
+  const agents = yield* Agents
+  const limits = yield* Limits
+  const accounts = yield* Accounts
+  const catalog = yield* (yield* Models).catalog
+  const found: OutWay[] = []
+  for (const { definition } of agents.list) {
+    if (catalog.find((one) => one.agentId === definition.id)?.off === true) continue
+    const list = yield* accounts.of(definition.id)
+    for (const account of list)
+      for (const block of yield* limits.blocks(account.id))
+        if (block.workerId === null)
+          found.push({
+            agentName: definition.name,
+            accountName: list.length > 1 ? account.name : null,
+            provider: block.provider === null ? null : (definition.signIn.providers?.name?.(block.provider) ?? block.provider),
+            pool: block.pool,
+            resetsAt: block.resetsAt,
+          })
+  }
+  return found
+}).pipe(Effect.orElseSucceed((): ReadonlyArray<OutWay> => []))
+
+const outLine = (way: OutWay, now: number) =>
+  `- ${way.provider ?? way.agentName}${way.provider === null ? '' : ` in ${way.agentName}`}${way.accountName === null ? '' : ` (${way.accountName})`}${
+    way.pool === null ? '' : `, its ${way.pool} models`
+  }: ${way.resetsAt === null ? 'when it resets isn’t known' : `until ${whenWords(way.resetsAt, now)}`}`
+
+/** Those lines, after the models; nothing where no way is out. */
+const outLines = (out: ReadonlyArray<OutWay>, now: number): ReadonlyArray<string> =>
+  out.length === 0
+    ? []
+    : [
+        '',
+        'Out of usage, so left out above, in every project. Give their models no new work until they are back, unless the person asks for one by name:',
+        ...out.map((way) => outLine(way, now)),
+      ]
+
+/** What can be used now, as `describeModels` says it, with the ways out of usage. */
+export const modelsNow = (usable: ReadonlyArray<UsableModel>, use?: string) =>
+  Effect.gen(function* () {
+    return describeModels(usable, yield* Clock.currentTimeMillis, use, yield* waysOut)
+  })
+
 /** Whether a model goes through a provider of the agent's that is a plan with limits of its own (OpenCode Go), whatever pays for the rest. */
 export const onPlanProvider = (definition: AgentDefinition, through: string | undefined): boolean =>
   through !== undefined && (definition.signIn.providers?.plans ?? []).includes(through)
@@ -189,9 +246,14 @@ export const describeModels = (
   /** The time they are read at, which says whether a reset is today. */
   now: number,
   use = "propose_plan's lead and review and start_task's lead",
+  /** The ways out of usage now (`waysOut`). */
+  out: ReadonlyArray<OutWay> = [],
 ): string => {
   if (usable.length === 0)
-    return 'No model can be used now: no agent is signed in, every one is out of usage, or the person turned them all off.'
+    return [
+      'No model can be used now: no agent is signed in, every one is out of usage, or the person turned them all off.',
+      ...outLines(out, now),
+    ].join('\n')
   const lines: string[] = [
     `The models you can give work to now, by who makes them. Name one as it is written here, for ${use}, and, where you set one, an effort it lists. Without an effort, a step starts at the person's default for its model, or else at the model's own. The scores are Artificial Analysis's indices, higher is better: intelligence, coding, agentic.`,
     `Where a plan's usage is read, each says how much of its tightest limit is left and until when. A step on a plan with under ${NEARLY_OUT}% left goes elsewhere or waits, as the project's rule for usage limits says, so give work to one with room where you can.`,
@@ -230,7 +292,7 @@ export const describeModels = (
       .join('')
     lines.push(`- ${model.name}: ${scores}; ${paid}; ${effortWords(best)}${signIn}${missing}`)
   }
-  return lines.join('\n')
+  return [...lines, ...outLines(out, now)].join('\n')
 }
 
 /**

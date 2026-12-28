@@ -569,7 +569,13 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
             : card.queued !== null
               ? queuedWords(card.queued)
               : card.waits !== null
-                ? waitsWords(actions.agentName(card.waits.agentId), clock(card.waits.until), undefined, card.waits.left)
+                ? waitsWords(
+                    actions.agentName(card.waits.agentId),
+                    clock(card.waits.until),
+                    undefined,
+                    card.waits.left,
+                    card.waits.resetUnknown,
+                  )
                 : card.reconnects != null
                   ? reconnectsWords(card.reconnects, clock)
                   : stepNow(card.step, card.shipAt)
@@ -662,7 +668,13 @@ function Aside({ card, actions, title }: { card: TaskCardContent; actions: CardA
         return card.externalWait !== undefined
           ? externalWaitWords(card.externalWait, clock)
           : card.waits !== null
-            ? waitsWords(actions.agentName(card.waits.agentId), clock(card.waits.until), undefined, card.waits.left)
+            ? waitsWords(
+                actions.agentName(card.waits.agentId),
+                clock(card.waits.until),
+                undefined,
+                card.waits.left,
+                card.waits.resetUnknown,
+              )
             : card.reconnects != null
               ? reconnectsWords(card.reconnects, clock)
               : said

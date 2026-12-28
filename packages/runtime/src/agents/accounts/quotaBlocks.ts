@@ -1,6 +1,9 @@
 import { leftOf, stopsWork, type UsageWindow } from '@althar/provider-adapters'
+import { Ids, newId } from '@althar/domain'
 import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
+
+import { timestamp } from '../../store/records/records'
 
 /*
  * The quotas known to have run out (docs/architecture/03, Usage limits), from what the record keeps of it, so they are the
@@ -210,6 +213,53 @@ export const quotaRanOut = (input: {
     const resetsAt = input.resetsAt ?? own?.resetsAt ?? (kept === undefined ? null : resetIn(kept, new Date(input.now).toISOString()))
     return { provider, pool: own?.pool ?? null, workerId: on?.workerId ?? null, resetsAt }
   })
+
+/** Keeps that a quota ran out, on the account's sign-in: answers its status's id. */
+export const keepRanOut = (input: {
+  readonly agentId: string
+  readonly agentName: string
+  readonly accountId: string
+  readonly quota: Pick<QuotaFact, 'provider' | 'pool' | 'workerId' | 'resetsAt' | 'refused'>
+}) =>
+  Effect.gen(function* () {
+    const { accountId, quota } = input
+    const sql = yield* SqlClient.SqlClient
+    const observedAt = yield* timestamp
+    const [known] = yield* sql<{ id: string }>`SELECT id FROM principals WHERE account_id = ${accountId} ORDER BY observed_at DESC LIMIT 1`
+    const principalId = known?.id ?? (yield* newId(Ids.principal))
+    if (known === undefined)
+      yield* sql`INSERT INTO principals (id, agent_id, account_id, device_id, subject_hint, auth_mode, observed_at)
+        SELECT ${principalId}, ${input.agentId}, id, device_id, ${`${input.agentName} sign-in`}, 'vendor_cli', ${observedAt}
+        FROM agent_accounts WHERE id = ${accountId}`
+    const id = yield* newId(Ids.accountStatus)
+    yield* sql`INSERT INTO account_statuses ${sql.insert({
+      id,
+      principalId,
+      state: 'limited',
+      windows: JSON.stringify([{ kind: 'usage', ...(quota.resetsAt === null ? {} : { resetsAt: quota.resetsAt }) }]),
+      source: quota.refused ? 'error' : 'side_channel',
+      provider: quota.provider,
+      pool: quota.pool,
+      workerId: quota.workerId,
+      observedAt,
+    })}`
+    return id
+  })
+
+/**
+ * What a reading that is about to be forgotten showed used up, each pool of models with the last reset of its windows: kept
+ * as quotas that ran out, so that a plan nothing reads any more isn't taken for one with room.
+ */
+export const usedUp = (reading: QuotaReading, now: number): ReadonlyArray<{ readonly pool: string | null; readonly resetsAt: string }> => {
+  const found = new Map<string | null, string>()
+  for (const window of reading.windows) {
+    if (!stopsWork(window) || leftOf(window) > 0 || window.resetsAt === undefined || Date.parse(window.resetsAt) <= now) continue
+    const pool = window.model ?? null
+    const last = found.get(pool)
+    if (last === undefined || Date.parse(last) < Date.parse(window.resetsAt)) found.set(pool, window.resetsAt)
+  }
+  return [...found].map(([pool, resetsAt]) => ({ pool, resetsAt }))
+}
 
 /** The account's quotas that are out now. */
 export const quotaBlocks = (input: {

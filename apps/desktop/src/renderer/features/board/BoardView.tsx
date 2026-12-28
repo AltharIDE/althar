@@ -444,7 +444,8 @@ const runningSaid = (work: BoardTask): { readonly status: TaskStatus; readonly w
 const runningWhy = (work: BoardTask, status: TaskStatus, name: (id: string | null) => string): Pick<Card, 'why'> => {
   if (status === TaskStatus.Running) return work.externalWait === undefined ? {} : { why: externalWaitWords(work.externalWait, clock) }
   if (status === TaskStatus.Paused) {
-    if (work.waits !== null) return { why: waitsWords(name(work.waits.agentId), clock(work.waits.until), undefined, work.waits.left) }
+    if (work.waits !== null)
+      return { why: waitsWords(name(work.waits.agentId), clock(work.waits.until), undefined, work.waits.left, work.waits.resetUnknown) }
     return work.reconnects == null ? {} : { why: reconnectsWords(work.reconnects, clock) }
   }
   if (status === TaskStatus.Queued) return work.queued === null ? {} : { why: busyWords(work.queued) }
@@ -1279,7 +1280,7 @@ export function BoardView({
         ? work.waitsForCheckout != null
           ? localText.after(work.waitsForCheckout)
           : work.waits !== null
-            ? waitsWords(name(work.waits.agentId), clock(work.waits.until), undefined, work.waits.left)
+            ? waitsWords(name(work.waits.agentId), clock(work.waits.until), undefined, work.waits.left, work.waits.resetUnknown)
             : work.reconnects != null
               ? reconnectsWords(work.reconnects, clock)
               : text.startsIn(0)

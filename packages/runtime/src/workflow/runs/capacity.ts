@@ -631,7 +631,16 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         return yield* stuck(
           on.run,
           { id: on.attemptId },
-          { ...info, limit: { accountId, resetsAt, choices, ...(low === undefined ? {} : { left: low.leftPercent }) } },
+          {
+            ...info,
+            limit: {
+              accountId,
+              resetsAt,
+              choices,
+              ...(out !== null && resetsAt === null ? { triesAt: out.until } : {}),
+              ...(low === undefined ? {} : { left: low.leftPercent }),
+            },
+          },
         )
       // Waiting, it says why: the project waits for resets, or nothing else was free to move it to or to ask about.
       const nothingFree = policy === 'move' || noOne

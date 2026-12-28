@@ -290,7 +290,8 @@ export const statusOf = (
       return { status, state: readyWordOf({ ...snapshot.task, change: shown }) }
     }
     case TaskStatus.Paused:
-      if (waits !== null) return { status, state: waitsWords(agentName(waits.agentId), clock(waits.until), step, waits.left) }
+      if (waits !== null)
+        return { status, state: waitsWords(agentName(waits.agentId), clock(waits.until), step, waits.left, waits.resetUnknown) }
       // Held for the connection, it carries on by itself once it is back (ADR-060).
       if (snapshot.task.reconnects != null) return { status, state: reconnectsWords(snapshot.task.reconnects, clock) }
       // Kept for later: out of Needs you as it is, until the person writes to it or settles it.

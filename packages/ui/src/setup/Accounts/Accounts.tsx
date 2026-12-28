@@ -45,8 +45,8 @@ export type AccountState =
   | { kind: 'ready'; paid?: 'plan' | 'key' }
   | { kind: 'signedOut' }
   | { kind: 'checking' }
-  /** Out of usage until `back`, a time as the person reads it. */
-  | { kind: 'out'; back: string }
+  /** Out of usage until `back`, a time as the person reads it; null where its reset isn't known. */
+  | { kind: 'out'; back: string | null }
 
 export interface AccountEntry {
   id: string

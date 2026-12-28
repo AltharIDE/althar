@@ -1,4 +1,4 @@
-import { isAgentDefault, modelName, standsFor } from '@althar/contracts'
+import { isAgentDefault, modelName, type QuotaOut, standsFor } from '@althar/contracts'
 import {
   type AgentDefinition,
   type ConfigOption,
@@ -321,6 +321,8 @@ export class Limits extends Context.Service<
     exhaustedAccount(accountId: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, SqlError.SqlError>
     /** An account's quotas that are out now, each by whose it is and when it resets. */
     blocks(accountId: string): Effect.Effect<ReadonlyArray<QuotaBlock>, SqlError.SqlError>
+    /** The same as the window shows them: each with the models it stops, by the agent's ids, or null for every one. */
+    quotasOut(accountId: string): Effect.Effect<ReadonlyArray<QuotaOut>, SqlError.SqlError>
     /** How much room an account's plan has, for a model where named: its tightest window as last read; none where nothing is read. */
     room(accountId: string, model?: string): Effect.Effect<Option.Option<Room>, SqlError.SqlError>
     /**
@@ -1039,6 +1041,26 @@ export class Limits extends Context.Service<
             Effect.flatMap((account) => outOf(account, use, 'new')),
             Effect.catchTag('NotFound', () => Effect.succeed(Option.none<Out>())),
           ),
+        quotasOut: (accountId) =>
+          Effect.gen(function* () {
+            const account = yield* accounts.get(accountId)
+            // This computer's: one on a worker says nothing of the sign-in shown.
+            const blocks = (yield* blocksOf(account)).filter((block) => block.workerId === null)
+            if (blocks.length === 0) return []
+            const offered = (yield* models.catalog).find((one) => one.agentId === account.agentId)?.models ?? []
+            return blocks.map((block): QuotaOut => ({
+              provider: block.provider,
+              models:
+                block.provider === null && block.pool === null
+                  ? null
+                  : offered
+                      .filter(
+                        (one) => !isAgentDefault(one) && blocksUse(block, { model: `${one.id} ${one.name}` }, providerOf(account.agentId)),
+                      )
+                      .map((one) => one.id),
+              resetsAt: block.resetsAt,
+            }))
+          }).pipe(Effect.catchTag('NotFound', () => Effect.succeed([]))),
         blocks: (accountId) =>
           accounts.get(accountId).pipe(
             Effect.flatMap(blocksOf),

@@ -36,21 +36,28 @@ interface Stuck {
   readonly into?: string | undefined
 }
 
+/** Out of usage where nothing said until when: Althar tries it by itself now and then. */
+const noReset = (agent: string, at: string) => `${agent} is out of usage, with no reset time given. It's tried again at ${at}.`
+
 /**
  * A usage limit's call: whose limit, and until when, the same wherever the call shows; its options are the ways on.
  * `left`, asked before the step started, its agent nearly out: what it has left.
  */
 const limit = {
-  what: (agent: string, resets: string | null, left?: number) =>
+  what: (agent: string, resets: string | null, left?: number, tries: string | null = null) =>
     left !== undefined
       ? `Waiting for ${agent}.`
       : resets === null
-        ? `${agent} is out of usage.`
+        ? tries === null
+          ? `${agent} is out of usage.`
+          : noReset(agent, tries)
         : `${agent} is out of usage until ${resets}.`,
   /** Held for the reset on its own: whose limit, and until when. */
-  held: (agent: string, at: string, left?: number) =>
-    left === undefined ? `${agent} is out of usage until ${at}.` : `Waiting for ${agent} until ${at}.`,
+  held: (agent: string, at: string, left?: number, unknown = false) =>
+    unknown ? noReset(agent, at) : left === undefined ? `${agent} is out of usage until ${at}.` : `Waiting for ${agent} until ${at}.`,
   out: (at: string) => `out until ${at}`,
+  /** Out, where nothing said when it resets. */
+  outUnknown: 'out, no reset time given',
   perUse: 'paid per use',
   /** Whose limit it is, where its agent has several accounts. */
   account: (agent: string, account: string) => `${agent} (${account})`,
