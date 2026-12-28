@@ -14,9 +14,10 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { type Migration, migrations } from '../src/migrations'
+import type { Migration } from '../src/migrations'
 
 const folder = join(import.meta.dirname, '..', 'sql')
+const from = join(import.meta.dirname, '..', 'src', 'migrations')
 const check = process.argv.includes('--check')
 
 /** The line before each statement. One that a statement holds would split it, so none may. */
@@ -38,6 +39,16 @@ export const sqlOf = (migration: Migration): string => {
   return [...head, '', statements.join('\n')].join('\n')
 }
 
+// Read file by file, not through src/migrations' index, which brings the store and Node's SQLite, and Bun has none.
+const migrations = await Promise.all(
+  readdirSync(from)
+    .filter((name) => /^\d{4}_[a-z0-9_]+\.ts$/.test(name))
+    .toSorted()
+    .map(async (name): Promise<Migration> => {
+      const file = (await import(join(from, name))) as Pick<Migration, 'statements'>
+      return { key: name.slice(0, -'.ts'.length), statements: file.statements }
+    }),
+)
 const wanted = new Map(migrations.map((migration) => [`${migration.key}.sql`, sqlOf(migration)]))
 const present = existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith('.sql')) : []
 const stale = [

@@ -162,10 +162,12 @@ async fn lowers_background_work_and_what_it_starts() {
             .expect("ps ran");
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     };
+    // What isn't lowered runs as this test does, which on a hosted Mac isn't 0.
+    let own = niceness(std::process::id());
     assert_eq!(niceness(child.id()), "10");
     assert_eq!(niceness(started), "10");
     let (unlowered, plain_tree) = spawn("exec sleep 30", &plain());
-    assert_eq!(niceness(unlowered.id()), "0");
+    assert_eq!(niceness(unlowered.id()), own);
     let waiting = [reaped(child), reaped(unlowered)];
     tree.stop(Duration::from_secs(2)).await;
     plain_tree.stop(Duration::from_secs(2)).await;

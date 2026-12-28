@@ -103,7 +103,7 @@ pub fn encode<T: Serialize + ?Sized>(value: &T) -> Answered<Value> {
 /// A call that answers once, its payload read and checked before `handle` is given it.
 pub fn answer<C, F>(payload: Value, handle: impl FnOnce(C::Payload) -> F) -> Routed
 where
-    C: Call,
+    C: Call<Payload: DeserializeOwned + Validate, Success: Serialize>,
     F: Future<Output = Answered<C::Success>> + Send + 'static,
 {
     match decode::<C::Payload>(payload) {
@@ -122,7 +122,7 @@ where
 /// as it comes, the next only once the client has taken it; an empty one is no chunk.
 pub fn stream<C, S>(payload: Value, handle: impl FnOnce(C::Payload) -> S) -> Routed
 where
-    C: StreamCall,
+    C: StreamCall<Payload: DeserializeOwned + Validate, Chunk: Serialize>,
     S: Stream<Item = Answered<Vec<C::Chunk>>> + Send + 'static,
 {
     match decode::<C::Payload>(payload) {

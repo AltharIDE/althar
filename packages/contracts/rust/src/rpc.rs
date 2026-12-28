@@ -6,8 +6,6 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::validate::Validate;
-
 /// A call, a command (which takes the client's `commandId`, so sending it again is a safe retry) or a stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallKind {
@@ -41,19 +39,20 @@ pub struct CallRules {
     pub lane: Lane,
 }
 
-/// A call that answers once. A client sends its payload and reads its success; a workspace reads and checks the payload
-/// (`Validate`) and sends the success.
+/// A call that answers once. A client sends its payload and reads its success, which is all these bounds ask, so a client
+/// may read a call as types of its own. A workspace's side reads and checks the payload and sends the success, and asks
+/// for that where it answers (`server::answer`).
 pub trait Call {
     const RULES: CallRules;
-    type Payload: Serialize + DeserializeOwned + Validate + Send + 'static;
-    type Success: Serialize + DeserializeOwned + Send + 'static;
+    type Payload: Serialize + Send + 'static;
+    type Success: DeserializeOwned + Send + 'static;
 }
 
 /// A call that answers in chunks until it ends, or until the client stops it.
 pub trait StreamCall {
     const RULES: CallRules;
-    type Payload: Serialize + DeserializeOwned + Validate + Send + 'static;
-    type Chunk: Serialize + DeserializeOwned + Send + 'static;
+    type Payload: Serialize + Send + 'static;
+    type Chunk: DeserializeOwned + Send + 'static;
 }
 
 /// What a call that takes nothing is sent: `{}`, as an empty struct is. It reads from anything but null, as one does.

@@ -58,7 +58,8 @@ impl Router<Caller> for Shared {
                 turns.go.notified().await;
                 turns.waiting.fetch_sub(1, Ordering::SeqCst);
                 let mut thread: Value =
-                    serde_json::from_str(include_str!("../examples/thread.json")).unwrap();
+                    serde_json::from_str(include_str!("../examples/contract_server/thread.json"))
+                        .unwrap();
                 thread["threadId"] = json!(payload.thread_id);
                 Ok(serde_json::from_value::<<calls::GetThread as Call>::Success>(thread).unwrap())
             },
