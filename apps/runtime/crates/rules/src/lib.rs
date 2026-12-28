@@ -5,10 +5,15 @@
 //! call to one of the person's own servers does. How a request reads to a person is here too: a line at a glance
 //! ([`shell::short_command`]), a tool's name in plain words ([`tools`]) and a question's headline ([`questions`]).
 //!
-//! Nothing here runs a process, waits or keeps anything. What the rules look up on the disk (where a link leads, whether
+//! Beside a request's: what a lead's sandbox lets through from the start ([`reach`], from the tools' places in
+//! [`tool_places`]), the guard its git runs ([`push_guard`]), which paths a push would send ([`repository_guard`]), and
+//! what each call of the workspace's API needs from a member of an organization ([`call_access`]).
+//!
+//! Nothing here runs a process, waits or reads the store. What the rules look up on the disk (where a link leads, whether
 //! a folder is there, a stash's record) they ask of a [`system::Disk`], which a test may give; [`system::LocalDisk`] is
 //! this computer's. The rest of the computer, its home, its temp folder and the folder it works in, is a
-//! [`system::Machine`].
+//! [`system::Machine`]. What git says comes through [`push_guard::Git`], or is read from what the caller had it print;
+//! the only files written are the guard's own, in the folder a caller gives it.
 //!
 //! A wrong "allow" here is a hole, so what can't be read is never let through further than the TypeScript lets it. A line
 //! that would take the TypeScript hours, or its whole stack, runs out of [`effort::Effort`] and is refused, and nothing a
@@ -23,6 +28,7 @@
 #![warn(missing_docs)]
 
 pub mod always;
+pub mod call_access;
 mod code_host;
 pub mod commands;
 pub mod context;
@@ -39,11 +45,15 @@ pub mod mcp;
 mod named;
 pub mod paths;
 mod places;
+pub mod push_guard;
 pub mod questions;
+pub mod reach;
 pub mod reader;
+pub mod repository_guard;
 pub mod request;
 pub mod shell;
 pub mod system;
+pub mod tool_places;
 pub mod tools;
 
 pub use kinds::AS_ROOT_REASON;

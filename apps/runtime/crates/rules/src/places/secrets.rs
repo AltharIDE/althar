@@ -137,7 +137,7 @@ fn secret_from_home(from_home: &str, system: &System) -> bool {
 fn secret_path(path: &str, cwd: &str, system: &System, asked: &Asked<'_>) -> bool {
     let System { paths, home, .. } = system;
     let full = paths.resolve(&[cwd, &HOME_WORD.replaced(path, home)]);
-    let real = |path: &str| real_from(paths, path, |path| asked.disk()?.real_path(path));
+    let real = |path: &str| real_from(paths, path, |path| asked.disk(path)?.real_path(path));
     let from_home = |from: &str, to: &str| {
         if system.caseless {
             paths.relative(&from.to_lowercase(), &to.to_lowercase())
@@ -206,7 +206,9 @@ impl Following for FromAnywhere<'_> {
         &self.system.paths
     }
     fn is_folder(&self, path: &str) -> bool {
-        self.asked.disk().is_some_and(|disk| disk.is_folder(path))
+        self.asked
+            .disk(path)
+            .is_some_and(|disk| disk.is_folder(path))
     }
     fn unknown(&self) -> String {
         self.system.paths.root(&self.system.home).to_owned()
@@ -345,4 +347,18 @@ pub(crate) fn env_kept(path: &str) -> Kept {
         ),
         RuleId::Outside,
     )
+}
+
+#[cfg(test)]
+mod held {
+    use super::SECRET_PLACES;
+
+    /// The places are the TypeScript's, which `reachVectors.test.ts` keeps.
+    #[test]
+    fn are_where_the_typescript_says() {
+        let kept: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../tests/vectors/reach.json")).unwrap();
+        let secrets = kept.iter().find(|case| case["name"] == "secrets").unwrap();
+        assert_eq!(serde_json::json!(SECRET_PLACES), secrets["output"]);
+    }
 }

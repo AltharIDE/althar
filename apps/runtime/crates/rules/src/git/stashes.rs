@@ -83,7 +83,7 @@ pub(super) fn own_stash(git: &GitCall, context: &RuleContext, asked: &Asked<'_>)
             .and_then(|[_, whole, bare]| whole.or(bare)?.parse::<usize>().ok()),
         _ => None,
     };
-    let (Some(place), Some(disk)) = (place, asked.disk()) else {
+    let (Some(place), Some(disk)) = (place, asked.disk(&git.cwd)) else {
         return false;
     };
     disk.stashes(&git.cwd).get(place).is_some_and(|message| {

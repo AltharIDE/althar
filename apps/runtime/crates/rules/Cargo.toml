@@ -13,6 +13,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+althar-access = { path = "../../../../packages/access/core" }
+althar-domain = { path = "../domain" }
 althar-kit = { path = "../kit" }
 regex.workspace = true
 ryu-js.workspace = true

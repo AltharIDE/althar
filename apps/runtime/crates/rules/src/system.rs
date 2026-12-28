@@ -248,9 +248,10 @@ impl<'a> Asked<'a> {
         }
     }
 
-    /// The disk, for one look; none once the question has taken too much.
-    pub fn disk(&self) -> Option<&'a dyn Disk> {
-        self.effort.spend(LOOK).then(|| self.machine.disk.as_ref())
+    /// The disk, for one look at a path; none once the question has taken too much.
+    pub fn disk(&self, path: &str) -> Option<&'a dyn Disk> {
+        let look = LOOK.saturating_add(path.len());
+        self.effort.spend(look).then(|| self.machine.disk.as_ref())
     }
 }
 

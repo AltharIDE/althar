@@ -156,7 +156,7 @@ impl<'a> Places<'a> {
 
     /// A path of the task's with its links followed, where something is there.
     pub fn followed(&self, path: &str) -> Option<String> {
-        self.asked.disk()?.task_path(path)
+        self.asked.disk(path)?.task_path(path)
     }
 
     /// The real path of a place that may not exist yet.

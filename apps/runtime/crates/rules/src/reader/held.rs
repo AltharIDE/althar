@@ -28,7 +28,7 @@ fn real_of(path: &str, system: &System, asked: &Asked<'_>) -> String {
     let mut missing = Vec::new();
     let mut at = path;
     let mut real = loop {
-        if let Some(real) = asked.disk().and_then(|disk| disk.real_path(at)) {
+        if let Some(real) = asked.disk(at).and_then(|disk| disk.real_path(at)) {
             break real;
         }
         let parent = paths.dirname(at);

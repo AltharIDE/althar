@@ -64,6 +64,7 @@ macro_rules! kept {
 kept! {
     artifact_chat_folder: "artifactChatFolder", 10;
     command_rules: "commandRules", 10;
+    mcp_acts: "mcpActs", 30;
     push_guard: "pushGuard", 5;
     reader_and_shell_edges: "readerAndShellEdges", 200;
     reader_edges: "readerEdges", 10;
@@ -72,5 +73,6 @@ kept! {
     rules_readings: "rulesReadings", 50;
     shell_parsing_edges: "shellParsingEdges", 10;
     sandbox_boundary: "sandboxBoundary", 20;
+    sandbox_reach: "sandboxReach", 100;
     trusted_reader: "trustedReader", 100;
 }

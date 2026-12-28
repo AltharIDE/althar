@@ -15,10 +15,12 @@ use althar_rules::git_runs::git_runs_of;
 use althar_rules::hosts::{command_start_of, host_of, refuses_hosts_under, runs_outside};
 use althar_rules::irreversible::{irreversible_of, lasting, lasting_kept};
 use althar_rules::mcp::mcp_act_of;
+use althar_rules::reach;
 use althar_rules::reader::{Trust, decide_reader, reader_words_reason};
 use althar_rules::request::PermissionRequest;
 use althar_rules::shell::{self, Words};
 use althar_rules::system::{Disk, Machine, Platform};
+use althar_rules::tool_places::{TOOL_PLACES, caches_of};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -213,6 +215,10 @@ impl Asking {
         let request = || read_text::<PermissionRequest>(written[0].get());
         let words = || read::<Words>(at(0));
         let effort = Effort::default();
+        // A repository's folder, its root and the system, each as the TypeScript takes it where it isn't given.
+        let folder = || text(at(0));
+        let root = || at(1).as_str().unwrap_or_else(folder);
+        let platform = |given: &Value| read::<Option<Platform>>(given).unwrap_or(machine.platform);
         let answer = match name {
             "decide" => json!(decide(&request(), &context(), &machine)),
             "decideInside" => {
@@ -266,6 +272,48 @@ impl Asking {
             "sayRules" => json!(say_rules(&read(at(0)))),
             "sayAllowRule" => json!(say_allow_rule(&read(at(0)))),
             "mcpActOf" => json!(mcp_act_of(&read(at(0)), read::<Option<_>>(at(1)).as_ref())),
+            "reachedIn" => {
+                json!(reach::commands_in(
+                    folder(),
+                    root(),
+                    platform(at(2)),
+                    &machine
+                ))
+            }
+            "hostsIn" => json!(reach::hosts_in(folder(), root(), &machine)),
+            "writesIn" => json!(reach::writes_in(
+                folder(),
+                root(),
+                platform(at(2)),
+                &machine
+            )),
+            "hostsOfRemote" => json!(reach::hosts_of_remote(text(at(0)))),
+            "hostsOfTracker" => {
+                json!(reach::hosts_of_tracker(
+                    read(at(0)),
+                    text(at(1)),
+                    text(at(2))
+                ))
+            }
+            "runCommandsOf" => json!(reach::run_commands_of(text(at(0)))),
+            "setupCommandsOf" => json!(reach::setup_commands_of(text(at(0)))),
+            "withEdits" => {
+                let edits = |name: &str| at(1).get(name).map_or_else(Vec::new, read::<Words>);
+                json!(reach::with_edits(
+                    &words(),
+                    &edits("added"),
+                    &edits("removed")
+                ))
+            }
+            "cachesOf" => {
+                let tool = TOOL_PLACES
+                    .iter()
+                    .find(|tool| Some(tool.name) == at(0).get("name").and_then(Value::as_str));
+                json!(caches_of(
+                    tool.expect("a tool of the list"),
+                    platform(at(1))
+                ))
+            }
             "cdTarget" => json!(althar_rules::cd_target(&words())),
             "secretCommandReason" => {
                 let cwd = at(1).as_str();
