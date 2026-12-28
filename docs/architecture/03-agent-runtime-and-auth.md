@@ -551,48 +551,63 @@ type AccountStatus = {
 
 An account has one quota, or several: one for each provider an agent reaches
 through a sign-in of its own (OpenCode's), and one for models the plan limits
-apart (Opus's week). `account_statuses` keeps each time one ran out: the
-`provider` and `pool` it was, null for the whole account; the `worker_id`
-where it ran out on a worker, which uses its own sign-in; and its reset, where
-the error or the plan's reading gave one. `agents/accounts/quotaBlocks.ts`
-reads what is out from it, the same for every project and after a restart.
+apart (Opus's week). `account_statuses` keeps each time one ran out, and each
+time one was seen to be back: the `provider` and `pool` it was, null for the
+whole account; the `worker_id` where it was on a worker; and its reset, where
+the error or the plan's reading gave one. Each belongs to a sign-in of the
+account, a row of `principals`, with the subscription it is on where the agent
+says. `agents/accounts/quotaBlocks.ts` reads what is out from them, the same
+for every project and after a restart.
 
 ```mermaid
 flowchart LR
-    limit["A turn reaches its limit"] --> kept["account_statuses:<br/>provider, pool, worker, reset"]
-    lost["A reading with nothing left<br/>can't be read any more"] --> kept
+    limit["A turn reaches its limit"] --> kept["account_statuses:<br/>sign-in, provider, pool, worker, reset"]
+    empty["A reading has nothing left"] --> kept
     kept --> out["Limits: which quotas are out"]
     out --> new["New work: exhausted<br/>model list, team, reviewer, helpers"]
     out --> waiting["Waiting work: out<br/>held steps, messages, asks"]
     reset["Its reset passes"] --> back["Back"]
     room["A newer reading has room"] --> back
     turn["A turn sent after it completes"] --> back
-    back --> out
+    back --> kept
 ```
 
 - **A quota is out until its reset, or until it is seen to work**: a reading
   taken after with room in every window that limits it, or a turn on it sent
   after it ran out that completed. A turn already under way then says nothing
-  of it, nor does one on another provider or worker. A reading that is
-  missing, failed or old never clears it, and one that can't be read any more
-  leaves what it showed used up kept, until it resets.
-- **It was the sign-in's.** As an account signs out, or signs in again in
-  Althar, what its sign-in ran out of is let go with its reading, as the next
-  may be on another subscription; no agent's status says whose it is. One back
-  on the same subscription is refused once more, and out again. Signed in
-  again in Terminal while its agent says it still is, it stays out until it is
-  seen to work, as nothing says that the sign-in changed.
-- **Where no reset is known,** new work stays off it (`exhausted`) for up to
-  seven days, while what already waits for it tries it again (`out`) after an
-  hour, then two, four, eight, sixteen and every twenty-four, one step at a
-  time however many wait. With nothing else to run on, an automation's run is
-  such a try too.
-- **On a worker,** a limit reached there counts for that worker alone. One on
-  this computer's sign-in counts for work on a worker as well, as the same
-  subscription is most often signed in at both.
-- **Two agents signed in to one subscription** are two quotas: Althar can't
-  tell without reading whose sign-in each is. The second is found out at its
-  own first limit.
+  of it, nor does one on another provider or worker. What a reading shows is
+  kept as it is read, both ways: a quota with nothing left is out before any
+  turn is refused, its reset known or not, and one with room again stays back.
+  A reading that is missing, failed or old changes neither.
+- **It is the subscription's, where that is known.** Claude Code's status says
+  who is signed in, for which organization and on what plan, and Codex's
+  sign-in in Althar says who, on a plan of their own. Althar keeps a
+  fingerprint of it (`subscription.ts` of the adapters), never what it is made
+  of. Accounts with the same one run out and are back together, and an account
+  signed in again on the same one is out still. Two agents on one maker's
+  subscription, and a ChatGPT workspace's plan, can't be told, and count apart.
+- **Else it is that one sign-in's.** As an account signs out, or in again
+  where nothing says on which subscription, what ran out stays with the
+  sign-in before. Where only one provider within an agent was signed in to
+  anew, only that one's is let go. Signed in again in Terminal while its agent
+  says it still is, with nothing to tell the change by, it stays out until it
+  is seen to work.
+- **A worker's sign-in is its own**, one for an agent whichever account the
+  work is under here. What ran out there counts there alone, and what ran out
+  here doesn't count there: nothing says whether both are on one subscription.
+  Where a step runs says which counts (`stepPlaceFor`), a review included,
+  which runs on its task's worker where its agent can start there.
+- **Where no reset is known,** the quota stays out, and only a try can show
+  that it is back. What waits for it tries it (`out`) after an hour, then two,
+  four, eight, sixteen and every twenty-four, one step at a time however many
+  wait. New work stays off it (`exhausted`) for seven days, and then goes on
+  it one step at a time, where nothing known to work is there to take it. A
+  try that is refused starts both over; none ends it by itself (`blocked`),
+  but for forty days with nothing seen, longer than any plan's window.
+- **A person's own pick goes to it all the same,** and then waits, moves or
+  asks by the project's rule. What an agent picks for them is refused, unless
+  it says the person named it (`person_asked`), in a turn their own message
+  began (`stepOf`).
 
 With the windows, the scheduler moves or holds new work before the limit is
 reached rather than after ([05](05-workflow-engine.md), Usage limits): an

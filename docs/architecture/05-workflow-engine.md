@@ -747,8 +747,10 @@ detects a limit is in [03](03-agent-runtime-and-auth.md), Usage limits.
 looked at again as it is about to start, one that waited its turn included:
 where its quota ran out since it was planned, in any project, it moves, waits
 or asks by the project's rule at once, giving up its place among the agents at
-work. The models a team is gathered from leave those quotas' out, and
-`list_models` says which are, and when each resets.
+work. Out means refused, or with nothing left by the plan's reading. The
+models a team is gathered from leave those quotas' out, `list_models` says
+which are, and when each resets, and a lead, a reviewer or a helper an agent
+names on one is refused.
 
 **Before a limit is reached, new work steers by the plans' windows** as last
 read ([03](03-agent-runtime-and-auth.md), Usage limits). Work starts on the
@@ -810,9 +812,11 @@ an attention request names whose limit it is, when it resets, and each
 account that could take the work over, with the model it would run. The
 window marks which of them are free as it asks. The person moves the work to
 one, waits for the reset, or, where the reset isn't known, tries the agent
-again. That call doesn't wait on the person alone: it says when the agent is
-tried again, and then, or as soon as its usage is seen to be back, the step
-goes on by itself. Each task the limit paused asks once for each try.
+again. Where no other account could take it, that call doesn't wait on the
+person alone: it says when the agent is tried again, and then, or as soon as
+its usage is seen to be back, the step goes on by itself. Under the ask rule
+with another to take it, the choice stays the person's, and nothing answers
+for them. Each task the limit paused asks once for each try.
 
 **Typed step results.** Each step type declares its output schema, for example:
 
