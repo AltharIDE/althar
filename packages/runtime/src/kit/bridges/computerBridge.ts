@@ -56,6 +56,8 @@ const ops = {
   ],
   release: [Schema.Struct({ op: Schema.Literal('release') }), '{"op":"release"}'],
 } as const
+/** The operations as data, for tools.json: the Rust reads them, and says what is wrong with one, by it. */
+export const computerOperations = ops
 
 const call = Schema.Union([
   ops.status[0],

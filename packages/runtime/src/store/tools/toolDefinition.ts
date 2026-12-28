@@ -50,6 +50,15 @@ interface ToolBase {
   readonly privateInput?: boolean
   /** Interrupt the call if the agent drops the connection. */
   readonly cancelWithRequest?: boolean
+  /**
+   * How its area said its input is read and a failure of it worded. The server reads none of it, since the call does both:
+   * tools.json is made of it (tests/agents/tools/toolCatalog.test.ts), which the Rust reads and words them by.
+   */
+  readonly worded: {
+    readonly decode?: Schema.Codec<never, unknown> | ((input: unknown) => Effect.Effect<unknown, ToolRefused>)
+    readonly unreadable?: (why: string) => string
+    readonly failed?: string | ((error: unknown) => string)
+  }
 }
 
 /**
@@ -112,7 +121,7 @@ const logged = (tool: string, error: unknown, said: string, defect = false) => {
 }
 
 /** One of Althar's tools, as its area says it: everything about it in one place. */
-type ToolDefinition<A, R> = Omit<ToolBase, typeof defined | 'roles'> & {
+type ToolDefinition<A, R> = Omit<ToolBase, typeof defined | 'roles' | 'worded'> & {
   /** Who is offered it: a role, or several (`POOL`, the coordinator and leads). */
   readonly roles: ToolRole | ReadonlyArray<ToolRole>
   /**
@@ -167,11 +176,17 @@ export const defineTool = <A = void, R = never>(definition: ToolDefinition<A, R>
     return logged(definition.name, defect, said, true)
   }
   const offered = typeof roles === 'string' ? [roles] : roles
+  const worded = {
+    ...(decode === undefined ? {} : { decode }),
+    ...(unreadable === undefined ? {} : { unreadable }),
+    ...(failed === undefined ? {} : { failed }),
+  }
   if ('action' in said) {
     const { action, ...base } = said
     return {
       ...base,
       roles: offered,
+      worded,
       kind: 'asked-for',
       action: (input: unknown, access: ToolAccess) =>
         Effect.flatMap(read(input), (value) => action(value, access)).pipe(Effect.catch(refused), Effect.tapCause(died)),
@@ -181,6 +196,7 @@ export const defineTool = <A = void, R = never>(definition: ToolDefinition<A, R>
   return {
     ...base,
     roles: offered,
+    worded,
     call: (input: unknown, access: ToolAccess) =>
       Effect.flatMap(read(input), (value) => call(value, access)).pipe(Effect.catch(refused), Effect.tapCause(died)),
   } as Tool<R>
