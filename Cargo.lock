@@ -158,6 +158,7 @@ dependencies = [
  "althar-rt-read",
  "althar-rt-store",
  "althar-wire",
+ "rusqlite",
  "rustix",
  "serde_json",
  "tempfile",

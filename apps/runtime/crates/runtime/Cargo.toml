@@ -34,5 +34,6 @@ tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 rustix = { workspace = true, features = ["fs", "std"] }
 
 [dev-dependencies]
+rusqlite.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
