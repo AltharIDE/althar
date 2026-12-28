@@ -29,5 +29,5 @@ export const copilotDefinition: AgentDefinition<'copilot-direct'> = {
     'Commands ask Althar’s permission; the native agent does not supply an OS sandbox.',
     'Copilot plan limits are recognized from request failures.',
   ],
-  strategy: { compacts: false, usage: 'plan' },
+  strategy: { compacts: false, usage: 'connection' },
 }

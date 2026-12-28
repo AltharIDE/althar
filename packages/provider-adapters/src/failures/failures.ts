@@ -57,8 +57,9 @@ const lostSession = (code: number | undefined, data: unknown, text: string) =>
  * "insufficient account balance" (Junie), "run out of … credits" (Copilot),
  * "credit limit" and "spending cap" (Grok), "spend cap" (Codex), Copilot's
  * "rate limit for this model", a 402 "Payment Required" (Mistral Vibe, Grok),
- * Gemini's RESOURCE_EXHAUSTED and "exhausted your capacity", and OpenCode's
- * `provider.quota` and `provider.free-limit`. A bare rate limit or 429 is not
+ * Gemini's RESOURCE_EXHAUSTED and "exhausted your capacity", "used up your weekly
+ * credits" (a Qwen subscription), and OpenCode's `provider.quota` and
+ * `provider.free-limit`. A bare rate limit or 429 is not
  * one: it is usually per minute.
  */
 const usageLimit = new RegExp(
@@ -70,6 +71,7 @@ const usageLimit = new RegExp(
     'out of (?:usage )?(?:credits|usage)',
     'run out of (?:your )?[\\w ]{0,30}credits',
     'insufficient[\\w\\s]{0,20}(?:credits|balance)',
+    'used up your (?:[\\w-]+ )?credits',
     "hit your (?:[\\w’'-]+ ){0,3}limit",
     "reached your (?:[\\w’'()-]+ ){0,3}limit",
     'credit limit',
@@ -228,8 +230,8 @@ const todayIn = (zone: string | number | undefined, now: number) => {
  * computer's time), "resets 3pm (Europe/Budapest)" and "resets Oct 24, 3pm
  * (Europe/Budapest)" (Claude Code), "resets at 3:05 PM PDT" (Gemini's),
  * "reset on October 23, 2026 at 3:05 PM" (Copilot), "refresh on July 15,
- * 2026" (Antigravity), "reset at 07-27 09:25:00 UTC" (Qwen Code). A time with
- * no day is the next one to come.
+ * 2026" and "reset on Jan 2, 2027 14:00 UTC" (Antigravity), "reset at 07-27
+ * 09:25:00 UTC" (Qwen Code). A time with no day is the next one to come.
  */
 const clockTime = (text: string, now: Date): number | undefined => {
   const qwen = /reset at (\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))? UTC/i.exec(text)
@@ -237,6 +239,12 @@ const clockTime = (text: string, now: Date): number | undefined => {
     const [mo, d, h, mi, s] = qwen.slice(1).map((part) => Number(part ?? 0)) as [number, number, number, number, number]
     const at = Date.UTC(now.getUTCFullYear(), mo - 1, d, h, mi, s)
     return at < now.getTime() ? Date.UTC(now.getUTCFullYear() + 1, mo - 1, d, h, mi, s) : at
+  }
+  // A whole instant in UTC, by the 24-hour clock: read as it is, before the forms whose hour is of twelve.
+  const whole = /resets? on ([a-z]{3,9}) (\d{1,2}), (\d{4}) (\d{2}):(\d{2}) UTC/i.exec(text)
+  if (whole !== null) {
+    const month = MONTHS.indexOf((whole[1] ?? '').slice(0, 3).toLowerCase())
+    if (month >= 0) return Date.UTC(Number(whole[3]), month, Number(whole[2]), Number(whole[4]), Number(whole[5]))
   }
   const said =
     /(?:try again at|resets? at|resets|reset on|refresh(?:es|ed)? on)\s+(?:([a-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})?\s*(?:at\s+)?)?(?:(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?)?\s*(?:\(([a-z_]+(?:\/[a-z_+-]+)+)\)|\b(UTC|GMT|[PMCE][SD]T)\b)?/i.exec(

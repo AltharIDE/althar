@@ -26,7 +26,7 @@ import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, ty
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
 import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
-import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
+import { type AgentDefinition, type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
 /*
  * One connection to one agent over ACP (docs/architecture/03). It negotiates
@@ -368,6 +368,8 @@ export interface ConnectOptions {
   readonly permissions?: PermissionMeanings
   /** The words that open a failure it says as a message rather than an error: the registry's `failsInText`. */
   readonly failsInText?: string
+  /** What it answers of the account a session runs on, asked as each turn ends: the registry's `sessionUsage`. */
+  readonly sessionUsage?: AgentDefinition['sessionUsage']
   /**
    * Answers a question the agent asks the person. Without it the agent is
    * offered no way to ask (no form elicitation), so it asks in what it says
@@ -1114,6 +1116,20 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         /** Why the agent's work on its worker didn't come back as its last turn ended: said once, until it does. */
         let unsynced: string | undefined
 
+        const sessionUsage = options.sessionUsage
+        /** Asks what the session's account has used, which spends nothing, and says its windows as heard. */
+        const askUsage = (usage: NonNullable<AgentDefinition['sessionUsage']>) =>
+          call(usage.method, (signal) =>
+            connection.agent.request<unknown>(usage.method, { sessionId }, { cancellationSignal: signal }),
+          ).pipe(
+            Effect.timeout(Duration.seconds(15)),
+            Effect.flatMap((answer) => {
+              const windows = usage.windows(answer)
+              return windows.length === 0 ? Effect.void : deliver({ _tag: 'PlanWindows', windows })
+            }),
+            Effect.ignoreCause,
+          )
+
         /** Explain pending refusals before ending the turn. ACP's permission response has no portable reason field. */
         const stopped = (turn: Turn, response: acp.PromptResponse) =>
           Effect.gen(function* () {
@@ -1191,6 +1207,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                 yield* Queue.end(turn.queue)
               }),
             )
+            // Beside the turn, never holding its end: one that can't say leaves what was last heard.
+            if (sessionUsage !== undefined) yield* Effect.forkScoped(askUsage(sessionUsage))
           })
 
         /* One reader for the session's life. It reads everything, so a turn always reads to its own end. */

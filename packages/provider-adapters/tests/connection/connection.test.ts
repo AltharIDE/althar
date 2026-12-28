@@ -22,6 +22,7 @@ import {
   WHY,
 } from '../../src/testing'
 import { agents } from '../../src/registry/registry'
+import { vibeAccountWindows } from '../../src/usage/usage'
 import { type ContractSubject, type Decide, text, withConnection } from '../contract'
 
 // An agent with no refusal that carries its turn on beyond those it offers, so a refusal of its file edit stops its turn
@@ -1039,6 +1040,46 @@ describe('AgentConnection', () => {
           }),
         ),
       )
+  })
+
+  describe('what a session says its account has used', () => {
+    const sessionUsage = { method: '_account/read', windows: vibeAccountWindows }
+    const after = (account?: (sessionId: string) => unknown) =>
+      withConnection(
+        { ...fake, transport: () => ({ _tag: 'InProcess', agent: fakeAgent(account === undefined ? {} : { account }) }), sessionUsage },
+        (connection) =>
+          Effect.gen(function* () {
+            const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+            const heard = yield* Effect.forkChild(
+              Stream.runCollect(session.events.pipe(Stream.take(1), Stream.interruptWhen(Effect.sleep('500 millis')))),
+            )
+            yield* Effect.yieldNow
+            const events = yield* Stream.runCollect(session.prompt('hello'))
+            assert.strictEqual(events.at(-1)?._tag, 'TurnEnded')
+            return { heard: yield* Fiber.join(heard), sessionId: session.sessionId }
+          }),
+      )
+
+    it.live('is asked of the open session as its turn ends, and said between turns', () =>
+      Effect.gen(function* () {
+        const asked: string[] = []
+        const { heard, sessionId } = yield* after((id) => {
+          asked.push(id)
+          return { status: 'ready', budget: { usage_percentage: 40, reset_at: '2026-11-01T00:00:00Z', payg_enabled: false } }
+        })
+        assert.deepStrictEqual(asked, [sessionId])
+        assert.deepStrictEqual(heard, [
+          { _tag: 'PlanWindows', windows: [{ kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z' }] },
+        ])
+      }),
+    )
+
+    it.live('says nothing, and fails no turn, where it refuses or has none', () =>
+      Effect.gen(function* () {
+        assert.deepStrictEqual((yield* after()).heard, [])
+        assert.deepStrictEqual((yield* after(() => ({ status: 'unavailable', budget: null }))).heard, [])
+      }),
+    )
   })
 
   describe('failures the agent reports', () => {

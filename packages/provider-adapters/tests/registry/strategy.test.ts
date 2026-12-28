@@ -57,7 +57,8 @@ describe('each agent’s strategy', () => {
       },
       // Compacts; its listing of sign-ins by provider; its data folder is every program's.
       opencode: { compacts: true, usage: 'listing', plan: 'OpenCode', sharesOthers: true },
-      'copilot-direct': plain,
+      // Its account read by Althar's own connection to GitHub.
+      'copilot-direct': { ...plain, usage: 'connection' },
       // Its SDK's server first, for its premium requests, which starts a large server, so only while it works on a timer;
       // a GHE.com tenant, named as `copilot login --host` takes it.
       copilot: {
@@ -69,7 +70,8 @@ describe('each agent’s strategy', () => {
       junie: plain,
       grok: plain,
       kimi: plain,
-      'mistral-vibe': plain,
+      // Its open sessions say what their account has used, as each turn ends.
+      'mistral-vibe': { ...plain, usage: 'sessions' },
       'qwen-code': plain,
       antigravity: plain,
     })

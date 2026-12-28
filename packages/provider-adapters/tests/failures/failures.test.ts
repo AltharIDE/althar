@@ -196,6 +196,25 @@ describe('each agent’s limit, in its own words', () => {
     ['[API Error: Rate limit exceeded (Status: RESOURCE_EXHAUSTED)]', 'usage_limit', undefined],
     ['Resource has been exhausted (e.g. check quota).\nSuggested retry after 68940s.', 'usage_limit', '2026-09-29T15:09:00.000Z'],
     ['Individual quota reached. Please upgrade your subscription to increase your limits.', 'usage_limit', undefined],
+    // Antigravity's server, after the heading the registry knows it by (1.3.0's quota_errors.py)
+    [
+      'You have reached your current quota for this period. Your limit will reset in 4 days, 23 hours.',
+      'usage_limit',
+      '2026-10-03T19:00:00.000Z',
+    ],
+    [
+      'You have reached your current quota for this period. Your limit will reset on Oct 2, 2026 14:05 UTC.',
+      'usage_limit',
+      '2026-10-02T14:05:00.000Z',
+    ],
+    ['You have reached your current quota for this period.', 'usage_limit', undefined],
+    // A Qwen subscription (46f44cd2's subscription-quota.ts)
+    [
+      "You've used up your weekly credits. Your credits are expected to reset in 4 days and 3 hours. You can wait or run /upgrade to get more credits.",
+      'usage_limit',
+      '2026-10-02T23:00:00.000Z',
+    ],
+    ["You've used up your credits. Please try again after the reset.", 'usage_limit', undefined],
     // Qwen Code
     [
       'Quota exhausted: Your token-plan 1-week quota has been exhausted. The quota will reset at 07-27 09:25:00 UTC.\n\nPlease retry after the reset time, or switch to another API key / auth method.',

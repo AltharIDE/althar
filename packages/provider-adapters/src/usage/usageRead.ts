@@ -106,6 +106,11 @@ export interface UsageReader {
    * After a limit error, bypass a successful cached reading; failures and provider backoff still wait.
    */
   readonly read: (sourceId: string, account: UsageAccount, now: () => Date, afterLimit?: boolean) => Promise<EndpointRead>
+  /**
+   * Drops what it remembers of a home, as its account signed out or signed in again: the next read asks afresh, and one
+   * under way leaves nothing behind. A wait a provider asked for goes too, as it was the sign-in before's.
+   */
+  readonly forget: (home: string) => void
 }
 
 /** A reader with its own memory of when each account was last asked and what it said (windows only, never a token). */
@@ -120,6 +125,7 @@ export const buildUsageReader = (policy: UsagePolicy = {}): UsageReader => {
   const memory = new Map<string, Memory>()
   /** A read under way for an account: a second asker gets its answer, not a second call. */
   const inflight = new Map<string, Promise<EndpointRead>>()
+  const keyOf = (sourceId: string, home: string) => `${sourceId}\n${join(home)}`
 
   /** A string of the account's own sign-in, from where its agent keeps it. */
   const stringOf = (token: TokenSource, account: UsageAccount, path?: TokenLocation['path']) =>
@@ -154,7 +160,13 @@ export const buildUsageReader = (policy: UsagePolicy = {}): UsageReader => {
 
     const every = source.every ?? MIN_INTERVAL
     // The interval is taken before anything is awaited, so no second read can start inside it.
-    const remember = (patch: Memory) => memory.set(key, patch)
+    const taken: { patch?: Memory } = {}
+    // Forgotten meanwhile (`forget`), what this read says is the sign-in before's: not remembered.
+    const remember = (patch: Memory) => {
+      if (taken.patch !== undefined && memory.get(key) !== taken.patch) return
+      taken.patch = patch
+      memory.set(key, patch)
+    }
     remember({ ...(before?.usage === undefined ? {} : { usage: before.usage }), notBefore: at + every, strikes: before?.strikes ?? 0 })
     const failed = (kind: UsageFault, message: string, strikes = 0, wait = every) => {
       const said = fault(kind, message, before?.usage)
@@ -229,14 +241,23 @@ export const buildUsageReader = (policy: UsagePolicy = {}): UsageReader => {
     if (source === undefined) return fault('no_source', usageSaid.unknown, undefined, 'This account has no such usage source.')
     const refused = endpointProblem(source, allowed)
     if (refused !== null) return fault('no_source', usageSaid.unknown, undefined, `The usage source is not allowed: ${refused}.`)
-    const key = `${source.id}\n${join(account.home)}`
+    const key = keyOf(source.id, account.home)
     const going = inflight.get(key)
     if (going !== undefined) return going
-    const started = run(source, account, key, now, afterLimit).finally(() => inflight.delete(key))
+    const started = run(source, account, key, now, afterLimit).finally(() => {
+      if (inflight.get(key) === started) inflight.delete(key)
+    })
     inflight.set(key, started)
     return started
   }
-  return { read }
+  const forget: UsageReader['forget'] = (home) => {
+    for (const source of pairs.flatMap((pair) => pair.sources)) {
+      if (source.kind !== 'endpoint') continue
+      memory.delete(keyOf(source.id, home))
+      inflight.delete(keyOf(source.id, home))
+    }
+  }
+  return { read, forget }
 }
 
 /** The reader the package uses: the registry's sources, the fixed allowlist, and one memory shared by every caller. */

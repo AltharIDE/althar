@@ -20,6 +20,8 @@ export type PlainSource =
   | { readonly kind: 'acp' }
   | { readonly kind: 'acp_extension'; readonly via: string }
   | { readonly kind: 'agent'; readonly channel: UsageChannel | 'opencode-usage-limits' }
+  /** Althar's own connection to the provider, with the sign-in Althar keeps for it (GitHub Copilot): no agent's credential is read. */
+  | { readonly kind: 'connection'; readonly via: string }
 
 /** Where a usage read takes the account's token from. */
 export type TokenSource =
@@ -182,17 +184,42 @@ const KIMI_UNITS: ReadonlyArray<readonly [RegExp, number]> = [
   [/DAY/, 24 * 60],
 ]
 
-/** The windows in Kimi Code's usage answer (`/coding/v1/usages`): `usage` is the week, and `limits` the shorter windows, each with its length. */
+/** The limits Kimi Code enforces now, by its own names, each with its length in minutes. `limit_month_code` is a part of the month's total. */
+const KIMI_LIMITS: ReadonlyArray<readonly [string, number]> = [
+  ['limit_5h', 5 * 60],
+  ['limit_7d', 7 * 24 * 60],
+  ['limit_month_total', 30 * 24 * 60],
+]
+
+/** One of them: `used_ratio`, 0 to 1, a number or a string, and `reset_time`. */
+const kimiRatio = (raw: unknown, minutes: number): UsageWindow | null => {
+  const entry = record(raw)
+  const used = numberOf(entry?.used_ratio)
+  if (entry === null || used === undefined || used < 0) return null
+  const resetsAt = isoTime(entry.reset_time)
+  return { kind: windowKind(minutes), minutes, usedPercent: percent(used * 100), ...(resetsAt === undefined ? {} : { resetsAt }) }
+}
+
+/**
+ * The windows in Kimi Code's usage answer (`/coding/v1/usages`). `usages` lists the limits it enforces, each as a share
+ * used, which is all its CLI reads now. An older answer has counts instead: `usage` is the week, and `limits` the shorter
+ * windows, each with its length. Where both come, the counts only fill in a shorter window `usages` doesn't say, and never
+ * the week, which Kimi still sends after taking that limit away.
+ */
 export const kimiUsageWindows = (answer: unknown): ReadonlyArray<UsageWindow> => {
   const body = record(answer)
   if (body === null) throw new Unrecognized('no usage')
-  const windows = [kimiWindow(body.usage, 7 * 24 * 60)]
+  const usages = record(body.usages)
+  const enforced = KIMI_LIMITS.map(([name, minutes]) => kimiRatio(usages?.[name], minutes)).filter((window) => window !== null)
+  const windows: Array<UsageWindow | null> = enforced.length > 0 ? [...enforced] : [kimiWindow(body.usage, 7 * 24 * 60)]
   for (const limit of Array.isArray(body.limits) ? body.limits : []) {
     const window = record(record(limit)?.window)
     const duration = numberOf(window?.duration)
     const unit = String(window?.timeUnit ?? '').toUpperCase()
     const minutes = duration === undefined ? 5 * 60 : duration * (KIMI_UNITS.find(([named]) => named.test(unit))?.[1] ?? 1)
-    windows.push(kimiWindow(record(limit)?.detail, Math.round(minutes)))
+    const counted = kimiWindow(record(limit)?.detail, Math.round(minutes))
+    if (enforced.length > 0 && (counted?.kind === 'weekly' || enforced.some((one) => one.kind === counted?.kind))) continue
+    windows.push(counted)
   }
   const found = windows.filter((window): window is UsageWindow => window !== null)
   if (found.length === 0) throw new Unrecognized('no quota')
@@ -225,6 +252,30 @@ export const grokUsageWindows = (answer: unknown): ReadonlyArray<UsageWindow> =>
     windows.push({ kind: 'monthly', usedPercent: percent((used / limit) * 100), ...(ends === undefined ? {} : { resetsAt: ends }) })
   if (windows.length === 0) throw new Unrecognized('no credits or monthly spend')
   return windows
+}
+
+/** The Qwen subscriptions whose credits are a week's, by `memberType` (qwen-code's subscription-quota.ts). */
+const QWEN_WEEKLY = new Set(['lite', 'plus', 'pro'])
+
+/**
+ * The window in a Qwen subscription's usage answer (`/api/v1/usage`): the share of its credits left, in whole percent, and
+ * when they reset, in epoch ms. A week's for a plan named so; no length is said of another's. Credits it says are gone are
+ * all used, whatever share it rounds to. An answer that gives neither is not one Althar knows.
+ */
+export const qwenUsageWindows = (answer: unknown): ReadonlyArray<UsageWindow> => {
+  const body = record(answer)
+  const left = numberOf(body?.remainingPercent)
+  const spent = record(body?.lowCredits)?.zeroCredits === true
+  if (body === null || (left === undefined && !spent)) throw new Unrecognized('no credits left said')
+  const weekly = typeof body.memberType === 'string' && QWEN_WEEKLY.has(body.memberType.toLowerCase())
+  const resetsAt = isoTime(body.resetAt)
+  return [
+    {
+      ...(weekly ? { kind: 'weekly' as const } : { kind: 'other' as const, label: 'Credits' }),
+      usedPercent: spent ? 100 : percent(100 - (left ?? 0)),
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+    },
+  ]
 }
 
 const claudeEndpoint: EndpointSource = {
@@ -261,7 +312,7 @@ const kimiEndpoint: EndpointSource = {
   method: 'GET',
   // Its sign-in lasts a quarter of an hour and Kimi Code renews it as it runs: Althar never does, which would sign the CLI out.
   token: { kind: 'file', location: { file: 'credentials/kimi-code.json', path: ['access_token'] } },
-  seen: 'Orca, rate-limits/kimi-fetcher.ts',
+  seen: 'kimi-code ad911e3, packages/account/src/managed-usage.ts; Orca, rate-limits/providers/kimi',
   parse: (answer) => kimiUsageWindows(answer),
 }
 
@@ -276,6 +327,17 @@ const grokEndpoint: EndpointSource = {
   accountHeaders: [{ header: 'x-userid', path: [{ startsWith: 'https://auth.x.ai' }, 'user_id'] }],
   seen: 'Orca, rate-limits/grok-fetcher.ts and grok-auth.ts',
   parse: (answer) => grokUsageWindows(answer),
+}
+
+const qwenEndpoint: EndpointSource = {
+  kind: 'endpoint',
+  id: 'qwen-subscription',
+  url: 'https://api.qwen.ai/api/v1/usage',
+  method: 'GET',
+  // The subscription's own sign-in, which Qwen Code renews as it runs. A key of any kind is in its settings, which Althar never reads.
+  token: { kind: 'file', location: { file: 'subscription_credentials.json', path: ['tokens', 'access_token'] } },
+  seen: 'qwen-code 46f44cd2, packages/core/src/qwen/subscription-session.ts',
+  parse: (answer) => qwenUsageWindows(answer),
 }
 
 /**
@@ -354,7 +416,11 @@ export const usagePairs: ReadonlyArray<UsagePair> = deepFreeze([
     provider: 'github',
     pays: 'plan',
     classification: 'status',
-    sources: [none('Copilot does not report plan usage through this connection. Check your GitHub settings.')],
+    // GitHub's own answer about the account, asked with the sign-in Althar keeps for it; where it gives no month, why.
+    sources: [
+      { kind: 'connection', via: 'GET /copilot_internal/user' },
+      none('GitHub gave no monthly allowance for this Copilot account. Check your GitHub settings.'),
+    ],
   },
   {
     agent: 'copilot',
@@ -379,14 +445,19 @@ export const usagePairs: ReadonlyArray<UsagePair> = deepFreeze([
     provider: 'mistral',
     pays: 'plan',
     classification: 'none',
-    sources: [none('Mistral shows Vibe’s usage only in its own console, not to other apps.')],
+    // Vibe answers only about the account of a session it has open, so it is asked as a turn of Althar's ends.
+    sources: [
+      { kind: 'acp_extension', via: '_account/read' },
+      none('Vibe reports its usage only while it works. It shows here after its next turn.'),
+    ],
   },
   {
     agent: 'qwen-code',
     provider: 'qwen',
     pays: 'plan',
-    classification: 'none',
-    sources: [none('Qwen Code says its quota only when it runs out, not before.')],
+    // Whether a Qwen subscription is signed in; without one, its Coding Plan or another key says nothing until it runs out.
+    classification: 'token',
+    sources: [qwenEndpoint, none('Qwen Code reports usage only for a Qwen subscription sign-in. A key’s quota shows once it runs out.')],
   },
   {
     agent: 'antigravity',
@@ -413,6 +484,7 @@ export const allowedEndpoints: ReadonlyArray<{ readonly host: string; readonly p
   { host: 'chatgpt.com', path: '/backend-api/wham/usage' },
   { host: 'api.kimi.com', path: '/coding/v1/usages' },
   { host: 'cli-chat-proxy.grok.com', path: '/v1/billing', search: '?format=credits' },
+  { host: 'api.qwen.ai', path: '/api/v1/usage' },
 ])
 
 /** Why a source may not be called, or null where it may. */

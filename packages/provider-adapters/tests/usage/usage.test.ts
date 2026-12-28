@@ -12,12 +12,14 @@ import {
   type CopilotQuota,
   type CopilotQuotaSnapshot,
   copilotUsage,
+  copilotUserUsage,
   leftOf,
   readAgentUsage,
   stopsWork,
   tightestWindow,
   usageFailureOf,
   usageSaid,
+  vibeAccountWindows,
   windowKind,
 } from '../../src/usage/usage'
 
@@ -102,6 +104,28 @@ describe('Codex’s rate limits as an account’s usage', () => {
     expect(
       windowsOf({ rateLimits: { individualLimit: { limit: '100', used: '70', remainingPercent: 30, resetsAt: 1_761_000_000 } } }),
     ).toEqual([{ kind: 'other', label: 'Spend limit', usedPercent: 70, resetsAt: new Date(1_761_000_000_000).toISOString() }])
+  })
+
+  it('takes a limit Codex says is reached, which no window of it shows, for all used', () => {
+    const week = { usedPercent: 20, windowDurationMins: 10_080, resetsAt: 1_761_000_000 }
+    const windowsOf = (more: object) => {
+      const read = codexUsage({ rateLimits: { primary: week, ...more } }, NOW)
+      return read.kind === 'usage' ? read.usage.windows.slice(1) : read
+    }
+    expect(windowsOf({ rateLimitReachedType: 'workspace_member_credits_depleted' })).toEqual([
+      { kind: 'other', label: 'Workspace credits', usedPercent: 100 },
+    ])
+    expect(windowsOf({ spendControlReached: true })).toEqual([{ kind: 'other', label: 'Spend limit', usedPercent: 100 }])
+    // Its own spend limit, with its reset, is the one that is reached: said once.
+    expect(windowsOf({ spendControlReached: true, individualLimit: { remainingPercent: 3, resetsAt: 1_761_000_000 } })).toEqual([
+      { kind: 'other', label: 'Spend limit', usedPercent: 100, resetsAt: new Date(1_761_000_000_000).toISOString() },
+    ])
+    for (const none of [
+      { rateLimitReachedType: 'rate_limit_reached' },
+      { rateLimitReachedType: null, spendControlReached: false },
+      { rateLimitReachedType: 'new_one' },
+    ])
+      expect(windowsOf(none), JSON.stringify(none)).toEqual([])
   })
 
   it('has no window for a plan or key that gives none, which is not a fault', () => {
@@ -310,6 +334,100 @@ const QUOTA = { quotaSnapshots: { chat: UNLIMITED, completions: UNLIMITED, premi
 // Shown, never steering work: Copilot works on past it, and its numbers are not yet seen against a real account.
 const MONTH = { kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z', soft: true }
 
+/** What GitHub answers of a Copilot account, shaped by its SDK's type of it (`CopilotUserResponse`): made up, no real account's. */
+describe('a Copilot account’s usage as GitHub says it', () => {
+  const answer = (snapshots: object, more: object = {}) => ({
+    login: 'octocat',
+    copilot_plan: 'individual_pro',
+    quota_reset_date_utc: '2026-11-01T00:00:00.000Z',
+    quota_snapshots: snapshots,
+    ...more,
+  })
+  const windowsOf = (raw: unknown) => {
+    const read = copilotUserUsage(raw, NOW)
+    return read.kind === 'usage' ? read.usage.windows : read
+  }
+  const unlimited = { entitlement: 0, percent_remaining: 100, unlimited: true, has_quota: true }
+
+  it('is the month’s premium requests, with their reset, and never steers work', () => {
+    const premium = { entitlement: 300, remaining: 180, percent_remaining: 60, unlimited: false, overage_permitted: false }
+    expect(copilotUserUsage(answer({ premium_interactions: premium, chat: unlimited, completions: unlimited }), NOW)).toEqual({
+      kind: 'usage',
+      usage: { windows: [MONTH], source: 'endpoint', plan: 'individual_pro', observedAt: NOW.toISOString() },
+    })
+    // Without a share, from what is left of what was given; the day it resets is its start, in UTC.
+    expect(
+      windowsOf(
+        answer(
+          { premium_interactions: { entitlement: 300, quota_remaining: 75 } },
+          { quota_reset_date_utc: undefined, quota_reset_date: '2026-11-01' },
+        ),
+      ),
+    ).toEqual([{ ...MONTH, usedPercent: 75 }])
+  })
+
+  it('takes a plan’s missing allowance for none, never for all used, and an organization’s spent budget for out', () => {
+    expect(windowsOf(answer({ premium_interactions: { entitlement: 0, percent_remaining: 0, unlimited: false } }))).toEqual({
+      kind: 'none',
+    })
+    expect(windowsOf(answer({ premium_interactions: unlimited, chat: unlimited }))).toEqual({ kind: 'none' })
+    expect(windowsOf(answer({ premium_interactions: { ...unlimited, has_quota: false } }))).toEqual([{ ...MONTH, usedPercent: 100 }])
+  })
+
+  it('reads the chat Copilot Free limits', () => {
+    expect(
+      windowsOf({
+        limited_user_quotas: { chat: 35, completions: 1900 },
+        monthly_quotas: { chat: 50, completions: 2000 },
+        limited_user_reset_date: '2026-11-04',
+      }),
+    ).toEqual([{ kind: 'monthly', label: 'Chat', usedPercent: 30, resetsAt: '2026-11-04T00:00:00.000Z', soft: true }])
+  })
+
+  it('has none for an account GitHub says nothing of, and a fault for another shape', () => {
+    expect(copilotUserUsage({ login: 'octocat' }, NOW)).toEqual({ kind: 'none' })
+    for (const odd of [null, 'x', answer({ premium_interactions: 'some' }), answer({ premium_interactions: {} })])
+      expect(copilotUserUsage(odd, NOW).kind, JSON.stringify(odd)).toBe('failed')
+    expect(
+      copilotUserUsage(answer({ premium_interactions: { entitlement: 3, remaining: 1 } }, { quota_reset_date_utc: 'soon' }), NOW).kind,
+    ).toBe('failed')
+  })
+})
+
+/** What Vibe answers `_account/read` with (`AccountView`, 3.2.9), made up. */
+describe('Mistral Vibe’s account as an account’s usage', () => {
+  const budget = {
+    usage_percentage: 42.5,
+    reset_at: '2026-11-01T00:00:00Z',
+    payg_enabled: false,
+    windows: [{ name: 'week', usage_percentage: 80, resets_at: '2026-10-19T00:00:00Z' }],
+  }
+
+  it('is its week and its month, each with its reset', () => {
+    expect(vibeAccountWindows({ status: 'ready', budget })).toEqual([
+      { kind: 'weekly', usedPercent: 80, resetsAt: '2026-10-19T00:00:00.000Z' },
+      { kind: 'monthly', usedPercent: 42.5, resetsAt: '2026-11-01T00:00:00.000Z' },
+    ])
+    // A week that starts with the next request has no reset yet.
+    expect(vibeAccountWindows({ budget: { ...budget, windows: [{ name: 'week', usage_percentage: 0, resets_at: null }] } })[0]).toEqual({
+      kind: 'weekly',
+      usedPercent: 0,
+    })
+  })
+
+  it('goes on past them where the account pays as it goes', () => {
+    expect(vibeAccountWindows({ budget: { ...budget, usage_percentage: 130, payg_enabled: true } })).toMatchObject([
+      { kind: 'weekly', soft: true },
+      { kind: 'monthly', usedPercent: 100, soft: true },
+    ])
+  })
+
+  it('is nothing where it has no budget to say', () => {
+    for (const none of [null, {}, { status: 'unavailable', budget: null }, { budget: { usage_percentage: 'some' } }])
+      expect(vibeAccountWindows(none), JSON.stringify(none)).toEqual([])
+  })
+})
+
 describe('Copilot’s quota as an account’s usage', () => {
   const with_ = (premium: unknown) => copilotUsage({ quotaSnapshots: { chat: UNLIMITED, premium_interactions: premium } }, NOW)
 
@@ -344,6 +462,49 @@ describe('Copilot’s quota as an account’s usage', () => {
     expect(with_({ ...PREMIUM, entitlementRequests: -1 })).toEqual({ kind: 'none' })
     expect(with_(undefined)).toEqual({ kind: 'none' })
     expect(with_(null)).toEqual({ kind: 'none' })
+  })
+
+  it('reads its meters where its server sends them, each by its window’s length, and leaves out what has no share', () => {
+    const meter = (id: string, more: object) => ({ id, percentRemaining: 60, unlimited: false, ...more })
+    const read = copilotUsage(
+      {
+        meters: [
+          meter('session', {
+            percentRemaining: 12,
+            windowDuration: 'PT5H',
+            windowDisplayName: 'Session',
+            resetsAt: '2026-10-15T17:00:00Z',
+          }),
+          meter('weekly', { windowDuration: 'P1W', windowDisplayName: 'Weekly' }),
+          meter('premium_interactions', { percentRemaining: 0, windowDuration: 'P1M', resetsAt: '2026-11-01T00:00:00Z' }),
+          meter('burst', { windowDuration: 'P3D', windowDisplayName: 'Three days' }),
+          // Unlimited, not known, or the editor's: no window of a turn's.
+          meter('chat', { unlimited: true, percentRemaining: null }),
+          meter('other', { percentRemaining: null }),
+          meter('completions', { percentRemaining: 3, windowDuration: 'P1M' }),
+        ],
+        // Deprecated beside them, and not read again.
+        quotaSnapshots: { premium_interactions: PREMIUM },
+      },
+      NOW,
+    )
+    expect(read.kind === 'usage' && read.usage.windows).toEqual([
+      { kind: 'five_hour', usedPercent: 88, resetsAt: '2026-10-15T17:00:00.000Z', soft: true },
+      { kind: 'weekly', usedPercent: 40, soft: true },
+      { kind: 'monthly', usedPercent: 100, resetsAt: '2026-11-01T00:00:00.000Z', soft: true },
+      { kind: 'other', label: 'Three days', usedPercent: 40, soft: true },
+    ])
+  })
+
+  it('takes no meters, or none with a share, for nothing said: never for out', () => {
+    expect(copilotUsage({ meters: [], quotaSnapshots: { premium_interactions: PREMIUM } }, NOW)).toMatchObject({
+      usage: { windows: [MONTH] },
+    })
+    expect(copilotUsage({ meters: [], quotaSnapshots: {} }, NOW)).toEqual({ kind: 'none' })
+    expect(copilotUsage({ meters: [{ id: 'chat', percentRemaining: null, unlimited: true }], quotaSnapshots: {} }, NOW)).toEqual({
+      kind: 'none',
+    })
+    expect(copilotUsage({ meters: [{ id: 'chat', unlimited: false }], quotaSnapshots: {} }, NOW).kind).toBe('failed')
   })
 
   it('says a fault, not "no limits", for an answer that isn’t the shape its SDK’s types give', () => {
