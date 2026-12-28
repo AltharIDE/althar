@@ -144,11 +144,12 @@ mod tests {
     fn goes_by_the_proxy_node_would() {
         let (a, b) = ("http://a:1", "http://b:2");
         assert_eq!(way(&[], S), "direct");
-        assert_eq!(
-            way(&[("https_proxy", a), ("HTTPS_PROXY", b)], S),
-            "http://a:1/"
-        );
-        assert_eq!(way(&[("https_proxy", ""), ("HTTPS_PROXY", b)], S), "direct");
+        // Windows has one variable of a name, however it is written.
+        if !cfg!(windows) {
+            let both = |small| way(&[("https_proxy", small), ("HTTPS_PROXY", b)], S);
+            assert_eq!(both(a), "http://a:1/");
+            assert_eq!(both(""), "direct");
+        }
         assert_eq!(way(&[("HTTP_PROXY", a)], S), "http://a:1/");
         assert_eq!(way(&[("HTTPS_PROXY", a)], P), "direct");
         assert_eq!(

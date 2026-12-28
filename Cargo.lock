@@ -338,6 +338,7 @@ dependencies = [
  "hyper-util",
  "regex",
  "rmcp",
+ "rustls",
  "ryu-js",
  "serde",
  "serde_json",
