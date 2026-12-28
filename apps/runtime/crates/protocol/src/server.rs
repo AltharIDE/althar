@@ -35,11 +35,11 @@ use althar_wire::server::{Answered, Failure, Routed, Router};
 use althar_wire::wire;
 use futures_core::Stream;
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
 
-use crate::frames::{MAX_FRAME, read_frame, write_frame};
+use crate::frames::{Frames, FramesOut, Incoming, MAX_FRAME, Outgoing};
 use crate::lanes::{Behind, in_background, queues};
 use crate::rules::{Headers, Refusal, Workspace, api_version_refusal, refused_by};
 
@@ -251,15 +251,26 @@ fn died(id: &RequestId, defect: &str) -> Value {
 
 /// Serves the API over a connection whose client has said who it is, until it closes or goes: `[0]` first, then each
 /// request as it comes. Dropping the future stops every call in flight.
-pub async fn serve<R, W, H>(
-    mut reader: R,
-    writer: W,
+pub async fn serve<R, W, H>(reader: R, writer: W, connection: Connection, router: Arc<H>) -> Ended
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+    H: Router<Caller>,
+{
+    serve_frames(Frames(reader), FramesOut(writer), connection, router).await
+}
+
+/// Serves the API as [`serve`] does, over a connection whose frames come and go some other way than a stream of its
+/// own: one of the many a pipe carries ([`crate::pipe`]).
+pub async fn serve_frames<I, O, H>(
+    mut incoming: I,
+    outgoing: O,
     connection: Connection,
     router: Arc<H>,
 ) -> Ended
 where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    I: Incoming,
+    O: Outgoing,
     H: Router<Caller>,
 {
     let (out, queue) = mpsc::unbounded_channel();
@@ -270,10 +281,10 @@ where
     let mut tasks = JoinSet::new();
     // Ready, before it takes a request: one sent sooner may go unheard.
     let _ = shared.out.send(Out::Ready);
-    let writing = write_all(writer, queue);
+    let writing = write_all(outgoing, queue);
     tokio::pin!(writing);
     let ended = {
-        let reading = read_all(&mut reader, &shared, &mut tasks, &connection, &router);
+        let reading = read_all(&mut incoming, &shared, &mut tasks, &connection, &router);
         tokio::pin!(reading);
         tokio::select! {
             ended = &mut reading => Ok(ended),
@@ -308,8 +319,8 @@ enum Out {
 
 /// Writes the server's ready, `[0]`, and each response as `[1, response]`, a frame each, until told to stop; then
 /// closes the stream. A response past what a frame may hold, or a write that fails, ends it.
-async fn write_all<W: AsyncWrite + Unpin>(
-    mut writer: W,
+async fn write_all<O: Outgoing>(
+    mut outgoing: O,
     mut queue: mpsc::UnboundedReceiver<Out>,
 ) -> Result<(), Ended> {
     while let Some(out) = queue.recv().await {
@@ -325,30 +336,28 @@ async fn write_all<W: AsyncWrite + Unpin>(
                 body.len()
             )));
         }
-        write_frame(&mut writer, &body)
-            .await
-            .map_err(|_| Ended::Gone)?;
+        outgoing.send(body).await.map_err(|_| Ended::Gone)?;
     }
-    let _ = writer.shutdown().await;
+    outgoing.close().await;
     Ok(())
 }
 
 /// Reads the client's messages until it closes, goes, or breaks the protocol.
-async fn read_all<R, H>(
-    reader: &mut R,
+async fn read_all<I, H>(
+    incoming: &mut I,
     shared: &Arc<Shared>,
     tasks: &mut JoinSet<()>,
     connection: &Connection,
     router: &Arc<H>,
 ) -> Ended
 where
-    R: AsyncRead + Unpin,
+    I: Incoming,
     H: Router<Caller>,
 {
     loop {
         // What ended meanwhile is let go of.
         while tasks.try_join_next().is_some() {}
-        let body = match read_frame(reader, MAX_FRAME).await {
+        let body = match incoming.next().await {
             Ok(Some(body)) => body,
             Ok(None) => return Ended::Gone,
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {

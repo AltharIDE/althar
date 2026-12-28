@@ -65,6 +65,7 @@ windows-sys = "=0.61.2"
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"
 toml = { version = "=1.2.3", default-features = false }
+unicode-normalization = "=0.1.26"
 
 # Tests.
 tempfile = "=3.27.0"
