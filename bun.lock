@@ -396,6 +396,25 @@
         "vitest": "5.1.0",
       },
     },
+    "packages/runtime-conformance": {
+      "name": "@althar/runtime-conformance",
+      "version": "0.0.0",
+      "dependencies": {
+        "@althar/contracts": "workspace:*",
+        "@althar/provider-adapters": "workspace:*",
+        "effect": "4.1.7",
+      },
+      "devDependencies": {
+        "@althar/testing": "workspace:*",
+        "@effect/vitest": "4.1.7",
+        "@types/node": "^24.0.0",
+        "@vitest/coverage-v8": "5.1.0",
+        "typescript": "^7.0.2",
+        "vite": "npm:@voidzero-dev/vite-plus-core@1.6.0",
+        "vite-plus": "1.6.0",
+        "vitest": "5.1.0",
+      },
+    },
     "packages/skills": {
       "name": "@althar/skills",
       "version": "0.0.0",
@@ -589,6 +608,8 @@
     "@althar/report": ["@althar/report@workspace:apps/report"],
 
     "@althar/runtime": ["@althar/runtime@workspace:packages/runtime"],
+
+    "@althar/runtime-conformance": ["@althar/runtime-conformance@workspace:packages/runtime-conformance"],
 
     "@althar/site": ["@althar/site@workspace:apps/site"],
 

@@ -35,8 +35,11 @@
 /** The variable a runtime under test control is started with: a `TestStart` as JSON. */
 export const TEST_CONTROL = 'ALTHAR_TEST_CONTROL'
 
-/** The longest sleep, in milliseconds, that takes the computer's own time under test control. */
-export const SHORT_SLEEP = 1000
+/**
+ * The longest sleep, in milliseconds, that takes the computer's own time under test control: as long as what follows a
+ * turn's end waits for the agent's late reports, inside a round `settle` waits for.
+ */
+export const SHORT_SLEEP = 2000
 
 export interface TestStart {
   /** Where the clock stands, as ISO 8601 in UTC. */

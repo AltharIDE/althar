@@ -1,0 +1,32 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { startupProfile } from '../../../../apps/desktop/e2e/startupProfile'
+
+/*
+ * The profiles a run starts on, each made once for the process and copied for every runtime, so the ids of what is in
+ * one are the same in both.
+ */
+
+const makers = {
+  /** No profile: the runtime makes its own. */
+  empty: undefined,
+  /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open (apps/desktop/e2e/startupProfile.ts). */
+  startup: startupProfile,
+} satisfies Readonly<Record<string, ((folder: string) => Promise<string>) | undefined>>
+
+export type Seed = keyof typeof makers
+
+const made = new Map<Seed, Promise<string>>()
+
+/** The seed's profile, to copy; undefined for none. */
+export const seeded = (seed: Seed): Promise<string> | undefined => {
+  const make = makers[seed]
+  if (make === undefined) return undefined
+  const before = made.get(seed)
+  if (before !== undefined) return before
+  const profile = make(mkdtempSync(join(tmpdir(), `althar-seed-${seed}-`)))
+  made.set(seed, profile)
+  return profile
+}
