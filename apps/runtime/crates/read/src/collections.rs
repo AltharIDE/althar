@@ -3,7 +3,7 @@
 //! since a place, for one that no longer followed it. All read at one place in the workspace's order.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use althar_kit::js::compare_plain;
 use althar_rt_store::ReadError;
@@ -499,13 +499,7 @@ impl Reader<'_> {
         &self,
         restarted: Option<CollectionRangeRestarted>,
     ) -> Result<CollectionRead, ReadError> {
-        let settled: Vec<(String, i64)> = rows(
-            self.connection,
-            "SELECT project_id, COUNT(*) AS total FROM tasks WHERE state IN ('done', 'abandoned') GROUP BY project_id",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let settled: std::collections::HashMap<_, _> = settled.into_iter().collect();
+        let settled = settled_totals(self.connection)?;
         let projects = projects_listed(self.connection, self.reading)?;
         let members = projects.into_iter().map(|project| {
             FeedObject::ProjectObject(ProjectObject {
@@ -526,10 +520,21 @@ impl Reader<'_> {
     }
 }
 
+/// How many tasks each project settled, by its id.
+pub fn settled_totals(connection: &Connection) -> Result<HashMap<String, i64>, ReadError> {
+    let settled: Vec<(String, i64)> = rows(
+        connection,
+        "SELECT project_id, COUNT(*) AS total FROM tasks WHERE state IN ('done', 'abandoned') GROUP BY project_id",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(settled.into_iter().collect())
+}
+
 /// Each record once, as it stands now, where it was first met: an item a turn streamed into is looked up once, however
 /// many times it moved.
 fn latest(changes: impl Iterator<Item = Moving>) -> Vec<Moving> {
-    let mut at = std::collections::HashMap::new();
+    let mut at = HashMap::new();
     let mut latest: Vec<Moving> = Vec::new();
     for change in changes {
         let key = (change.aggregate_type.clone(), change.aggregate_id.clone());

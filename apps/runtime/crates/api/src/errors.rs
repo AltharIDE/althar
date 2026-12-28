@@ -152,9 +152,22 @@ fn code_words(code: &Code) -> Option<String> {
                 _ => None,
             };
         }
-        Code::TaskRefused {
-            why: TaskRefusal::PullOpen,
-        } => errors.general.task_refused.pull_open,
+        Code::TaskRefused { why } => {
+            let table = &errors.general.task_refused;
+            match why {
+                TaskRefusal::Merged => table.merged,
+                TaskRefusal::BranchGone => table.branch_gone,
+                TaskRefusal::Abandoned => table.abandoned,
+                TaskRefusal::NoTitle => table.no_title,
+                TaskRefusal::TitleTooLong => table.title_too_long,
+                TaskRefusal::FolderInUse => table.folder_in_use,
+                TaskRefusal::FolderInWay => table.folder_in_way,
+                TaskRefusal::NoLead => table.no_lead,
+                TaskRefusal::PullOpen => table.pull_open,
+                TaskRefusal::NoBoard => table.no_board,
+                TaskRefusal::Unknown => return None,
+            }
+        }
         Code::InstructionsRefused {
             why: InstructionsRefusedWhy::Long,
             most: Some(most),

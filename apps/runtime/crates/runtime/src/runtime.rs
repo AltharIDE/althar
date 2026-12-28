@@ -6,13 +6,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use althar_domain::MovePolicy;
-use althar_kit::background::{AfterOpen, Background, Scope};
+use althar_kit::background::{AfterOpen, Background, Queue, Scope};
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, Services};
-use althar_rt_read::{Queries, Reading, finder};
+use althar_rt_read::card_watcher::watch_cards;
+use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::{Artifacts, Config, Instance, Lane, Launch, ReadError, Reads};
 use althar_wire::generated::{ClientIdentity, ClientRole};
@@ -33,6 +34,9 @@ pub enum StartError {
     /// Who the workspace is couldn't be read.
     #[error("The profile's workspace couldn't be read: {0}")]
     Instance(ReadError),
+    /// Where the feed stands couldn't be read.
+    #[error("The change feed couldn't be read: {0}")]
+    Feed(ReadError),
     /// This launch couldn't be recorded, or what an earlier one left couldn't be settled.
     #[error("The runtime's launch couldn't be recorded: {0}")]
     Launch(#[from] LaunchError),
@@ -83,8 +87,12 @@ impl Runtime {
             MovePolicy::for_runtime(!cfg!(any(debug_assertions, feature = "testing"))),
             random,
         );
+        // What moves the cards wakes their watcher too: once, however much came since it last looked.
+        let cards = Queue::sliding(1);
+        let card_wake = cards.clone();
         let ledger = Ledger::new(store, making, move || {
-            grown.send_modify(|grown| *grown += 1)
+            grown.send_modify(|grown| *grown += 1);
+            card_wake.offer(());
         });
         let launch = Launch::begin(&ledger, &environment.app_version).await?;
         let config = Config {
@@ -106,8 +114,21 @@ impl Runtime {
         )
         .await
         .map_err(LaunchError::from)?;
+        let queries = Queries::new(reading, reads);
+        let stands = queries
+            .read(Lane::Interactive, |connection, _| feed::cursor(connection))
+            .await
+            .map_err(StartError::Feed)?;
+        watch_cards(
+            background,
+            scope,
+            queries.clone(),
+            ledger.clone(),
+            cards,
+            stands,
+        );
         let services = Services {
-            queries: Queries::new(reading, reads),
+            queries,
             after_open,
             ledger: ledger.clone(),
             commands: Arc::new(commands),

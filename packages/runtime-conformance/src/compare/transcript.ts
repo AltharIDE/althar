@@ -1,7 +1,7 @@
 import type { Role } from '@althar/provider-adapters/testing'
 
 import type { Ran } from '../scenario/run'
-import { alike, causesTold, isApart, type Naming, objectByObject } from './normalize'
+import { alike, causesTold, isApart, type Naming, objectByObject, placed } from './normalize'
 
 /*
  * What a run said, as another run of the same scenario says it too: each step's answer or refusal, what its feed held
@@ -39,12 +39,12 @@ const feedOf = (events: ReadonlyArray<Heard>, { named, ordered }: Naming, told: 
     checkpoint: null,
   }))
   const logs: Record<string, Array<unknown>> = {}
-  for (const change of objectByObject(alone, changed, (one) => JSON.stringify(alike(one, ordered, isApart))))
+  for (const change of objectByObject(alone, changed, (one) => placed(alike(one, ordered, isApart))))
     (logs[named(change.log ?? '')] ??= []).push(alike(change, named, isApart))
   const cards = new Set(events.filter((event) => event.aggregateType === 'card').map((event) => named(event.aggregateId ?? '')))
   const last = new Map(events.flatMap((event) => event.objects ?? []).map((object) => [`${object.of ?? object.kind} ${object.id}`, object]))
   const objects = [...last]
-    .map(([key, object]) => ({ key, object, by: `${ordered(key)} ${JSON.stringify(alike(object, ordered, isApart))}` }))
+    .map(([key, object]) => ({ key, object, by: `${ordered(key)} ${placed(alike(object, ordered, isApart))}` }))
     .toSorted((a, b) => (a.by < b.by ? -1 : a.by > b.by ? 1 : 0))
     .map(({ key, object }) => [named(key), alike(object, named, isApart)])
   return { logs, cards: [...cards].toSorted(), objects: Object.fromEntries(objects) as Record<string, unknown> }

@@ -119,6 +119,19 @@ describe('what two runs may differ in', () => {
     assert.deepStrictEqual(differing(feed([task(1, 'a'), item(2)], {}, [0]), feed([item(1), task(2, 'a')], {}, [0])), [])
   })
 
+  it('is the order a change’s fields are written in, not what they hold', () => {
+    const [task, item] = [
+      { aggregateType: 'task', aggregateId: `task_${hex(1)}`, title: 'One' },
+      { aggregateType: 'item', aggregateId: `item_${hex(2)}`, title: 'Two' },
+    ]
+    const heard = (...changes: ReadonlyArray<object>) =>
+      made({ steps: [{ step: '1', given: { answer: null }, feed: changes.map((one) => ({ _tag: 'Changed', log: '', ...one })) }] })
+    const turned = ({ aggregateType, aggregateId, title }: typeof task) =>
+      aggregateType === 'task' ? { title, aggregateId, aggregateType } : { aggregateType, title, aggregateId }
+    assert.deepStrictEqual(differing(heard(task, item), heard(turned(task), turned(item))), [])
+    assert.isNotEmpty(differing(heard(task, item), heard(turned(task), { ...turned(item), title: 'Three' })))
+  })
+
   it('is whether a turn’s changes name the command that started it, not whether the command’s own do', () => {
     const changes = [change(1, 'task', 1), change(2, 'turn_delivery', 2), change(3, 'item', 3)]
     const steps = [1, 2, 3]

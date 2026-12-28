@@ -12,6 +12,7 @@ mod projects;
 mod receipts;
 pub mod router;
 mod settings;
+mod tasks;
 mod threads;
 mod workspace;
 

@@ -35,7 +35,8 @@ pub fn gone(of: GoneObjectOf, id: &str, at: i64) -> FeedObject {
     })
 }
 
-fn waiting(calls: &[CallRow], task_id: Option<&str>) -> Vec<HeardBoardCall> {
+/// The calls that wait on a task, or, of none, on its project's coordinator.
+pub fn waiting(calls: &[CallRow], task_id: Option<&str>) -> Vec<HeardBoardCall> {
     let its = calls
         .iter()
         .filter(|call| call.task_id.as_deref() == task_id);

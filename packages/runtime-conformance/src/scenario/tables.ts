@@ -65,6 +65,17 @@ export const placesIn = (profile: string): Places =>
 /** Every id in a profile's store; none where it has no store yet. */
 export const idsIn = (profile: string): ReadonlySet<string> => new Set(JSON.stringify(readTables(profile)).match(ID) ?? [])
 
+/** Each repository of a profile's projects, by its name, as its id: what no call says but by reading its git. */
+export const bindingsIn = (profile: string): Readonly<Record<string, string>> =>
+  opened(profile, (db) =>
+    Object.fromEntries(
+      db
+        .prepare('SELECT display_name, id FROM repository_bindings')
+        .all()
+        .map((one) => [String(one.display_name), String(one.id)]),
+    ),
+  ) ?? {}
+
 /** Whether a profile's search holds all that was written: nothing marked to read again, and what was there before it filled. */
 const searchable = (profile: string): boolean =>
   opened(

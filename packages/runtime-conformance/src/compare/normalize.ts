@@ -121,3 +121,14 @@ export const alike = (
     )
   return value
 }
+
+/**
+ * A value as text to put it in order by: each object's fields by their names, as two runtimes may write the same one's in
+ * another order, which says nothing. What is compared is the value itself.
+ */
+export const placed = (value: unknown): string =>
+  JSON.stringify(value, (_, one: unknown) =>
+    typeof one === 'object' && one !== null && !Array.isArray(one)
+      ? Object.fromEntries(Object.entries(one).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : one,
+  )

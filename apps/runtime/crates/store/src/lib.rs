@@ -5,12 +5,16 @@
 
 pub mod acts;
 pub mod artifacts;
+pub mod cards;
 pub mod config;
 pub mod cpu;
 pub mod instance;
 pub mod launch;
 pub mod notes;
 pub mod reads;
+pub mod replied;
+pub mod search_rows;
+pub mod task_title;
 
 pub use acts::ActError;
 pub use artifacts::Artifacts;

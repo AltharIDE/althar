@@ -51,7 +51,28 @@ fn digests_what_the_typescript_does() {
             output["digest"].as_str().unwrap(),
             "{name}"
         );
+        assert_eq!(Json::parse(&canonical).unwrap().text(), canonical, "{name}");
     }
+}
+
+#[test]
+fn json_read_and_written_again_keeps_the_order_it_came_in() {
+    let card =
+        r#"{"title":"“so” \n🙂","phase":"ready","n":[1,-0.5,null,true,{}],"plan":{"b":1,"a":[]}}"#;
+    let mut read = Json::parse(card).unwrap();
+    assert_eq!(read.text(), card);
+    read.set_before("title", "Now", &[]);
+    read.set_before("keptAt", "then", &["none", "plan"]);
+    read.set_before("last", Json::Null, &["none"]);
+    read.remove("n");
+    assert_eq!(
+        read.text(),
+        r#"{"title":"Now","phase":"ready","keptAt":"then","plan":{"b":1,"a":[]},"last":null}"#
+    );
+    assert_eq!(
+        Json::parse(r#"{"a":1,"b":2,"a":3}"#).unwrap().text(),
+        r#"{"a":3,"b":2}"#
+    );
 }
 
 #[test]

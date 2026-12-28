@@ -6,6 +6,7 @@
 use std::cmp::Ordering;
 
 use ring::digest::{SHA256, digest};
+use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
 /// A JSON value whose objects keep the order of their fields.
@@ -41,6 +42,67 @@ macro_rules! fields {
 }
 
 impl Json {
+    /// `JSON.parse` of a text, each object's fields kept in the order they stand in it: written again, what wasn't
+    /// changed is as it was.
+    pub fn parse(text: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(text)
+    }
+
+    /// An object's field; none for what isn't an object, or has none of that name.
+    pub fn get(&self, name: &str) -> Option<&Json> {
+        self.fields()?
+            .iter()
+            .find_map(|(field, value)| (field == name).then_some(value))
+    }
+
+    /// A text field of an object.
+    pub fn text_of(&self, name: &str) -> Option<&str> {
+        match self.get(name) {
+            Some(Json::Text(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The fields of an object, in order.
+    pub fn fields(&self) -> Option<&[(String, Json)]> {
+        match self {
+            Json::Fields(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    /// An object's field, to be changed where it stands.
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut Json> {
+        match self {
+            Json::Fields(fields) => fields
+                .iter_mut()
+                .find_map(|(field, value)| (field == name).then_some(value)),
+            _ => None,
+        }
+    }
+
+    /// Sets an object's field where it stands; one it hasn't goes before the first of `before` that it has, or last.
+    pub fn set_before(&mut self, name: &str, value: impl Into<Json>, before: &[&str]) {
+        let value = value.into();
+        if let Some(there) = self.get_mut(name) {
+            *there = value;
+            return;
+        }
+        if let Json::Fields(fields) = self {
+            let at = fields
+                .iter()
+                .position(|(field, _)| before.contains(&field.as_str()));
+            fields.insert(at.unwrap_or(fields.len()), (name.to_owned(), value));
+        }
+    }
+
+    /// Takes a field out of an object.
+    pub fn remove(&mut self, name: &str) {
+        if let Json::Fields(fields) = self {
+            fields.retain(|(field, _)| field != name);
+        }
+    }
+
     /// `JSON.stringify` of it.
     pub fn text(&self) -> String {
         let mut out = String::new();
@@ -85,6 +147,63 @@ impl Json {
                 out.push('}');
             }
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for Json {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(Reading)
+    }
+}
+
+struct Reading;
+
+impl<'de> Visitor<'de> for Reading {
+    type Value = Json;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("JSON")
+    }
+
+    fn visit_unit<E>(self) -> Result<Json, E> {
+        Ok(Json::Null)
+    }
+
+    fn visit_bool<E>(self, flag: bool) -> Result<Json, E> {
+        Ok(Json::Bool(flag))
+    }
+
+    fn visit_i64<E>(self, number: i64) -> Result<Json, E> {
+        Ok(Json::Number(number as f64))
+    }
+
+    fn visit_u64<E>(self, number: u64) -> Result<Json, E> {
+        Ok(Json::Number(number as f64))
+    }
+
+    fn visit_f64<E>(self, number: f64) -> Result<Json, E> {
+        Ok(Json::Number(number))
+    }
+
+    fn visit_str<E>(self, text: &str) -> Result<Json, E> {
+        Ok(Json::Text(text.to_owned()))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Json, A::Error> {
+        let mut list = Vec::new();
+        while let Some(item) = items.next_element()? {
+            list.push(item);
+        }
+        Ok(Json::List(list))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Json, A::Error> {
+        let mut object = Json::Fields(Vec::new());
+        while let Some((name, value)) = entries.next_entry::<String, Json>()? {
+            // Said twice, a field has its last value where it first stood, as `JSON.parse` has it.
+            object.set_before(&name, value, &[]);
+        }
+        Ok(object)
     }
 }
 

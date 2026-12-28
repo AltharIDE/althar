@@ -1,0 +1,19 @@
+# The runtime's workflow layer (docs/plans/native/runtime.md, 1.2): tasks, runs and their changes
+# (packages/runtime/src/workflow). So far what the person says of a task that needs none of its agents, its git or its host:
+# its name, that they looked at it, that it waits for later.
+[package]
+name = "althar-rt-workflow"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-domain = { path = "../domain" }
+althar-kit = { path = "../kit" }
+althar-record = { path = "../record" }
+althar-rt-store = { path = "../store" }

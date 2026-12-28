@@ -19,6 +19,7 @@ althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
 althar-rt-read = { path = "../read" }
 althar-rt-store = { path = "../store" }
+althar-rt-workflow = { path = "../workflow" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 # What a refusal says for a client already released, which shows its message: the native app's words, generated from the
 # same `@althar/words`.

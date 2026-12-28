@@ -138,6 +138,7 @@ dependencies = [
  "althar-rt-place",
  "althar-rt-read",
  "althar-rt-store",
+ "althar-rt-workflow",
  "althar-wire",
  "althar-words",
  "futures-util",
@@ -187,11 +188,22 @@ dependencies = [
  "althar-domain",
  "althar-kit",
  "althar-record",
+ "althar-rules",
  "rusqlite",
  "tempfile",
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "althar-rt-workflow"
+version = "0.0.0"
+dependencies = [
+ "althar-domain",
+ "althar-kit",
+ "althar-record",
+ "althar-rt-store",
 ]
 
 [[package]]

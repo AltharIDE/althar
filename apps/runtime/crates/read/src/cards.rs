@@ -1,23 +1,29 @@
 //! Each task's card as its board and the home show it (packages/runtime/src/read/queries/{cards,boardProjections}.ts), as
 //! far as it is read here: as it was last written, in `board_card_views`, where it still stands for its task, as a
-//! screen opens on it.
+//! screen opens on it; and where its task moved since, brought up to what moved ([`crate::rework`]).
 //!
-//! A card not kept, or no longer standing, is worked out from the task in the TypeScript (`standing.ts`): from its plan,
-//! its run, its sessions, git. That comes with the layers it reads. Until then only a card that none of them say anything
-//! of is worked out here ([`bare`]): a settled task with nothing on record but itself. Any other is owed, and so is the
-//! read that needs it, as an answer without it, or with one that no longer stands, would be a wrong one.
+//! A card not kept, or moved by what isn't known here, is worked out from the task in the TypeScript (`standing.ts`):
+//! from its plan, its run, its sessions, git. That comes with the layers it reads. Until then only a card that none of
+//! them say anything of is worked out here ([`bare`]): a settled task with nothing on record but itself. Any other is
+//! owed, and so is the read that needs it, as an answer without it, or with one that no longer stands, would be a wrong
+//! one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
+use althar_record::fields;
+use althar_record::json::Json;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Instance, ReadError};
 use althar_wire::generated::{BoardTask, HomeTask, TaskKind, TaskPhase};
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::attention::blocker_abandoned;
+use crate::feed;
 use crate::json::{decoded, parse};
+use crate::moved::{cards_as_of, moving, tasks_moved};
 use crate::nulls::{SaysNulls, with_nulls};
+use crate::rework::reworked;
 
 /// How many settled tasks the board shows: the most recent.
 pub const SETTLED_SHOWN: i64 = 30;
@@ -48,112 +54,105 @@ impl BoardRow {
     }
 }
 
-/// The tasks that moved, as the record says, after the cards were last written (`readUpTo` and `movedSince` as the
-/// watcher starts): their cards don't stand. None where no runtime said how far it had read.
-///
-/// The TypeScript reads the record once, as it starts; nothing writes it here, so each read finds the same.
-pub fn moved_since_written(connection: &Connection) -> Result<HashSet<String>, ReadError> {
-    let as_of = first(
-        connection,
-        "SELECT cursor FROM board_cards_as_of",
-        [],
-        |row| row.get::<_, i64>(0),
-    )?;
-    let Some(as_of) = as_of else {
-        return Ok(HashSet::new());
-    };
-    let moved: Vec<Option<String>> = rows(
-        connection,
-        concat!(
-            "SELECT DISTINCT ",
-            include_str!("sql/taskOfChange.sql"),
-            " AS task_id FROM change_log c
-          WHERE c.cursor > ?1 AND c.project_id IS NOT NULL AND c.aggregate_type <> 'card'"
-        ),
-        [as_of],
-        |row| row.get(0),
-    )?;
-    let mut moved: HashSet<String> = moved.into_iter().flatten().collect();
-    if moved.is_empty() {
-        return Ok(moved);
-    }
-    // A task's card says how the tasks it waits for stand, and which wait for it: as one moves, so do the cards of those
-    // it is linked with.
-    let linked: Vec<(String, String)> = rows(
-        connection,
-        "SELECT task_id, on_task_id FROM task_waits",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let with: Vec<String> = linked
-        .into_iter()
-        .flat_map(|(task, on)| {
-            let task_moves = moved.contains(&on).then(|| task.clone());
-            let on_moves = moved.contains(&task).then_some(on);
-            [task_moves, on_moves]
-        })
-        .flatten()
-        .collect();
-    moved.extend(with);
-    Ok(moved)
-}
-
 /// Whether a card kept for its task still stands for its row as the store has it now (`standsFor`).
 fn stands_for(card: &BoardTask, row: &BoardRow) -> bool {
     card.state == row.state && card.settled_at == row.settled_at && card.kept_at == row.kept_at
 }
 
-/// Cards, each read once: those kept, but for the tasks that moved since.
+/// Cards, each read once: as last written, those whose tasks moved since brought up to it.
+///
+/// The TypeScript reads what moved after they were written once, as it starts, and works each out as it is asked for; a
+/// read here finds it for itself, so none waits for the watcher (`card_watcher`).
 pub struct Cards<'a> {
     connection: &'a Connection,
     instance: &'a Instance,
-    moved: HashSet<String>,
+    /// Each task that moved since the cards were written, and whether its card can be brought up to it.
+    moved: HashMap<String, bool>,
 }
 
 impl<'a> Cards<'a> {
     pub fn new(connection: &'a Connection, instance: &'a Instance) -> Result<Self, ReadError> {
+        let moved = match cards_as_of(connection)? {
+            // No runtime said how far it had read: they stand.
+            None => HashMap::new(),
+            Some(as_of) => {
+                let changes = moving(connection, as_of, feed::cursor(connection)?)?;
+                tasks_moved(connection, &changes)?
+            }
+        };
+        let moved = moved.into_iter().map(|(id, (_, known))| (id, known));
         Ok(Self {
             connection,
             instance,
-            moved: moved_since_written(connection)?,
+            moved: moved.collect(),
         })
     }
 
-    /// A task as its board shows it (`getProjected`): none where it has no card.
-    pub fn read(&self, row: &BoardRow) -> Result<Vec<BoardTask>, ReadError> {
-        if let Some(view) = row
-            .view
-            .as_deref()
-            .filter(|_| !self.moved.contains(&row.id))
-        {
+    /// A task's card as its board shows it, as the text its view is kept as, with the card itself (`getProjected`): none
+    /// where it has no card.
+    pub fn written(&self, row: &BoardRow) -> Result<(String, Vec<BoardTask>), ReadError> {
+        let view = match (&row.view, self.moved.get(&row.id)) {
+            (Some(view), None) => Some(view.clone()),
+            (Some(view), Some(true)) => reworked(self.connection, row, view)?,
+            _ => None,
+        };
+        if let Some(view) = view {
             // One another version wrote, that this one can't read, isn't shown.
-            let view = parse(view);
-            let cards = decoded::<Vec<BoardTask>>(Some(&view));
+            let said = parse(&view);
+            let cards = decoded::<Vec<BoardTask>>(Some(&said));
             if let Some(mut cards) =
                 cards.filter(|cards| cards.iter().all(|card| stands_for(card, row)))
             {
-                cards.say_nulls(&view);
-                return Ok(cards);
+                cards.say_nulls(&said);
+                return Ok((view, cards));
             }
         }
-        match bare(self.connection, row)? {
-            Some(card) => Ok(vec![card]),
-            None => Err(ReadError::Owed("a card worked out from its task")),
+        let Some(card) = bare(self.connection, row)? else {
+            return Err(ReadError::Owed("a card worked out from its task"));
+        };
+        let view = Json::List(vec![card]).text();
+        let cards = with_nulls(&parse(&view))
+            .map_err(|error| ReadError::unreadable(format!("the card of {}", row.id), error))?;
+        Ok((view, cards))
+    }
+
+    /// A task as its board shows it: none where it has no card.
+    pub fn read(&self, row: &BoardRow) -> Result<Vec<BoardTask>, ReadError> {
+        Ok(self.written(row)?.1)
+    }
+
+    /// A task's row, as its board reads it, with its project; none where there is no such task.
+    pub fn row(&self, task_id: &str) -> Result<Option<(String, BoardRow)>, ReadError> {
+        first(
+            self.connection,
+            "SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, v.view, k.project_id FROM tasks k
+        LEFT JOIN board_card_views v ON v.task_id = k.id
+        WHERE k.id = ?1",
+            [task_id],
+            |row| Ok((row.get(6)?, BoardRow::read(row)?)),
+        )
+    }
+
+    /// Every card moved since they were all written, brought up to it, as its view keeps it; none where one can't be.
+    pub fn all_moved(&self) -> Result<Option<Vec<(String, String)>>, ReadError> {
+        let mut views = Vec::with_capacity(self.moved.len());
+        for task_id in self.moved.keys() {
+            let Some((_, row)) = self.row(task_id)? else {
+                continue;
+            };
+            match self.written(&row) {
+                Ok((view, _)) => views.push((task_id.clone(), view)),
+                Err(ReadError::Owed(_)) => return Ok(None),
+                Err(error) => return Err(error),
+            }
         }
+        Ok(Some(views))
     }
 
     /// A task's card as its item in the coordinator's thread shows it, by the task's id (`cardOfAtOnce`): as its board has
     /// it, but for what its board shows beside it; none where there is no such task, or it has no card.
     pub fn of_task(&self, task_id: &str) -> Result<Option<Value>, ReadError> {
-        let row = first(
-            self.connection,
-            "SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, v.view FROM tasks k
-        LEFT JOIN board_card_views v ON v.task_id = k.id
-        WHERE k.id = ?1",
-            [task_id],
-            BoardRow::read,
-        )?;
-        let Some(row) = row else {
+        let Some((_, row)) = self.row(task_id)? else {
             return Ok(None);
         };
         let Some(card) = self.read(&row)?.into_iter().next() else {
@@ -249,60 +248,49 @@ fn at_home(card: BoardTask, project_id: &str) -> Result<HomeTask, ReadError> {
 /// The card of a settled task with nothing on record but itself, its thread and its place on a board, or none for any
 /// other: what `standing.ts` says of one, where every part it reads is absent. Every table that names a task or a thread
 /// is looked in, but those that keep what was worked out or looked at (`a_bare_task_is_looked_for_everywhere`).
-fn bare(connection: &Connection, row: &BoardRow) -> Result<Option<BoardTask>, ReadError> {
-    let found: Option<HashMap<&str, String>> = first(
+fn bare(connection: &Connection, row: &BoardRow) -> Result<Option<Json>, ReadError> {
+    let found: Option<(String, String, String)> = first(
         connection,
         include_str!("sql/bareTask.sql"),
         [&row.id],
-        |found| {
-            Ok(HashMap::from([
-                ("threadId", found.get(0)?),
-                ("title", found.get(1)?),
-                ("slug", found.get(2)?),
-            ]))
-        },
+        |found| Ok((found.get(0)?, found.get(1)?, found.get(2)?)),
     )?;
-    let Some(found) = found else {
-        return Ok(None);
-    };
-    let mut card = json!({
-        "taskId": row.id,
-        "threadId": found["threadId"],
-        "title": found["title"],
-        "slug": found["slug"],
-        "phase": TaskPhase::Settled,
-        "kind": TaskKind::Change,
-        "errands": [],
-        "handed": null,
-        "reviewing": null,
-        "plan": null,
-        "issue": null,
-        "change": null,
-        "earlier": [],
-        "unshipped": null,
-        "step": null,
-        "followUp": false,
-        "summary": null,
-        "lead": null,
-        "leadModel": null,
-        "leadEffort": null,
-        "branch": null,
-        "startedAt": null,
-        "waits": null,
-        "queued": null,
-        "automation": null,
-        "state": row.state,
-        "createdAt": row.created_at,
-        "settledAt": row.settled_at,
-        "changed": null,
-        "here": [],
-    });
-    if let Some(card) = card.as_object_mut().filter(|_| row.state == "abandoned") {
-        card.insert("discarded".to_owned(), true.into());
-    }
-    with_nulls(&card)
-        .map(Some)
-        .map_err(|error| ReadError::unreadable(format!("the card of {}", row.id), error))
+    let nothing = || Json::List(Vec::new());
+    Ok(found.map(|(thread_id, title, slug)| {
+        fields! {
+            "taskId" => &row.id,
+            "errands" => nothing(),
+            "threadId" => thread_id,
+            "title" => title,
+            "slug" => slug,
+            "phase" => TaskPhase::Settled.as_str(),
+            "kind" => TaskKind::Change.as_str(),
+            "handed" => Json::Null,
+            "reviewing" => Json::Null,
+            "plan" => Json::Null,
+            "issue" => Json::Null,
+            "change" => Json::Null,
+            "earlier" => nothing(),
+            "unshipped" => Json::Null,
+            "step" => Json::Null,
+            "followUp" => false,
+            "summary" => Json::Null,
+            "lead" => Json::Null,
+            "leadModel" => Json::Null,
+            "leadEffort" => Json::Null,
+            "branch" => Json::Null,
+            "startedAt" => Json::Null,
+            "waits" => Json::Null,
+            "queued" => Json::Null,
+            "discarded" if (row.state == "abandoned").then_some(true),
+            "automation" => Json::Null,
+            "state" => row.state.as_str(),
+            "createdAt" => row.created_at.as_str(),
+            "settledAt" => row.settled_at.as_deref(),
+            "changed" => Json::Null,
+            "here" => nothing(),
+        }
+    }))
 }
 
 #[cfg(test)]

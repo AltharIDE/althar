@@ -16,6 +16,7 @@ workspace = true
 althar-domain = { path = "../domain" }
 althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
+althar-rules = { path = "../rules" }
 rusqlite.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

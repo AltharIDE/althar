@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use althar_rt_read::feed::{self, LogHead, ThreadChange, wire_log, wire_position};
+use althar_rt_read::sent::objects_for;
 use althar_rt_store::Lane;
 use althar_wire::API_VERSION;
 use althar_wire::generated::{
     ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged,
-    HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent, Status,
-    StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
+    HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent,
+    ObjectsWanted, Status, StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
 };
 use althar_wire::server::{Answered, Failure};
 use futures_util::{Stream, StreamExt, stream};
@@ -48,7 +49,7 @@ pub fn watch_live(
 
 /// `Watch`: every change from now on.
 pub fn watch(
-    (services, caller, _): Asked<WatchPayload>,
+    (services, caller, payload): Asked<WatchPayload>,
 ) -> impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static {
     let grown = services.grown.clone();
     let actor_id = caller.identity.actor_id.clone();
@@ -67,7 +68,14 @@ pub fn watch(
             })
         }
     };
-    changes(services, "Watch", actor_id, grown, begin, true)
+    changes(
+        services,
+        "Watch",
+        (actor_id, payload.objects),
+        grown,
+        begin,
+        true,
+    )
 }
 
 /// `WatchFrom`: every change after the places the client holds in the workspace's logs.
@@ -76,6 +84,7 @@ pub fn watch_from(
 ) -> impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static {
     let grown = services.grown.clone();
     let actor_id = caller.identity.actor_id.clone();
+    let objects = payload.objects;
     let begin = {
         let services = services.clone();
         async move {
@@ -98,7 +107,14 @@ pub fn watch_from(
                 .map_err(read_failed("WatchFrom"))
         }
     };
-    changes(services, "WatchFrom", actor_id, grown, begin, false)
+    changes(
+        services,
+        "WatchFrom",
+        (actor_id, objects),
+        grown,
+        begin,
+        false,
+    )
 }
 
 /// Where a watch starts: the cursor the feed is read after, the last place it sent in each log, and what it says before
@@ -226,6 +242,8 @@ struct Following {
     services: Arc<Services>,
     call: &'static str,
     actor_id: String,
+    /// The objects it asked for with its changes.
+    wanted: Option<Arc<ObjectsWanted>>,
     grown: watch::Receiver<u64>,
     cursor: i64,
     sent: HashMap<String, i64>,
@@ -240,12 +258,12 @@ struct Following {
 /// (`moved`), from where it is now. One not in `sent` is a project's made since the watch began, from its start. It
 /// reads when the feed is said to have grown, and once a second in case it wasn't.
 ///
-/// A client that asks for objects with its changes is sent them without: a change that says none is one it reads again
-/// what it touched for, as the contract has it.
+/// A client that asks for objects is sent, with the changes, those they moved of what it asked for
+/// (`althar_rt_read::sent`); a change that says none is one it reads again what it touched for.
 fn changes(
     services: Arc<Services>,
     call: &'static str,
-    actor_id: String,
+    (actor_id, wanted): (String, Option<ObjectsWanted>),
     grown: watch::Receiver<u64>,
     begin: impl Future<Output = Answered<Begun>> + Send + 'static,
     from_now: bool,
@@ -259,6 +277,7 @@ fn changes(
             services,
             call,
             actor_id,
+            wanted: wanted.map(Arc::new),
             grown,
             cursor: begun.start,
             sent: begun.sent,
@@ -296,7 +315,9 @@ impl Following {
             return Ok(Vec::new());
         };
         self.cursor = last.cursor;
-        Ok(self.told(batch))
+        let mut events = self.told(&batch);
+        self.with_objects(batch, &mut events).await;
+        Ok(events)
     }
 
     /// Over once the feed is said to have grown, or after a while.
@@ -310,7 +331,42 @@ impl Following {
         let _ = tokio::time::timeout(FEED_FALLBACK, grown).await;
     }
 
-    fn told(&mut self, batch: Vec<ThreadChange>) -> Vec<HeardEvent> {
+    /// Gives each change sent the objects it moved of what the watch asked for.
+    async fn with_objects(&self, mut batch: Vec<ThreadChange>, events: &mut [HeardEvent]) {
+        let Some(wanted) = self.wanted.clone() else {
+            return;
+        };
+        let going: HashSet<i64> = (events.iter())
+            .filter_map(|event| match event {
+                HeardEvent::Changed(change) => Some(change.cursor),
+                _ => None,
+            })
+            .collect();
+        if going.is_empty() {
+            return;
+        }
+        batch.retain(|change| going.contains(&change.cursor));
+        let made = self
+            .services
+            .queries
+            .read(Lane::Interactive, move |connection, reading| {
+                objects_for(connection, reading, &batch, &wanted)
+            });
+        match made.await {
+            Ok(mut objects) => {
+                for event in events {
+                    if let HeardEvent::Changed(change) = event {
+                        change.objects = objects.remove(&change.cursor);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(call = self.call, error = %error, "Could not make the feed's objects: its changes go without");
+            }
+        }
+    }
+
+    fn told(&mut self, batch: &[ThreadChange]) -> Vec<HeardEvent> {
         let workspace_id = &self.services.queries.reading.instance.workspace_id;
         let mut events = Vec::with_capacity(batch.len());
         for change in batch {
@@ -336,15 +392,15 @@ impl Following {
                 cursor: change.cursor,
                 log: wire_log(workspace_id, &change.log),
                 sequence: change.sequence,
-                checkpoint: change.checkpoint,
-                aggregate_type: change.aggregate_type,
-                aggregate_id: change.aggregate_id,
-                project_id: change.project_id,
-                thread_id: change.thread_id,
-                renamed_to: change.renamed_to,
+                checkpoint: change.checkpoint.clone(),
+                aggregate_type: change.aggregate_type.clone(),
+                aggregate_id: change.aggregate_id.clone(),
+                project_id: change.project_id.clone(),
+                thread_id: change.thread_id.clone(),
+                renamed_to: change.renamed_to.clone(),
                 renamed_by_agent: renamed.then_some(change.renamed_by_agent == Some(true)),
                 // Said to the client of whoever made it, which holds its press until then.
-                command: change.command_id.filter(|_| own),
+                command: change.command_id.clone().filter(|_| own),
                 objects: None,
                 extra: Default::default(),
             }));

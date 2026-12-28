@@ -38,7 +38,7 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 ```
 
 - **`seed` is the profile it starts on:** `empty`, `startup` (24 projects and 1,200 tasks) or `opened` (two projects with a repository, and a few tasks), the last two opened by the TypeScript runtime first, as a runtime that makes no profile of its own needs.
-- **`keep` names what a step gave,** and `$name.path.0.id` is that, in a later one.
+- **`keep` names what a step gave,** and `$name.path.0.id` is that, in a later one. `$binding.ledger` is the id of the seed's repository of that name.
 - **A call that is refused says so** (`refused: true`); any other refusal fails the scenario.
 - **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
 - **A turn that ends waiting on the person counts as settled.**

@@ -13,7 +13,7 @@ import type { Program } from '../process/programs'
 import { scriptServer } from '../process/scriptServer'
 import { seeded } from '../process/seeds'
 import type { Scenario, Step } from './scenario'
-import { idsIn, indexed, type Places, placesIn, readTables, type Tables } from './tables'
+import { bindingsIn, idsIn, indexed, type Places, placesIn, readTables, type Tables } from './tables'
 
 /** What a step gave, as the wire carried it. */
 export type Given = { readonly answer: unknown } | { readonly refused: unknown }
@@ -96,6 +96,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const known = idsIn(home.profile)
       const kept: Record<string, unknown> = {
         repository: Object.fromEntries((scenario.repositories ?? []).map((name) => [name, home.repository(name)])),
+        binding: bindingsIn(home.profile),
       }
       const turns = script(scenario.turns)
       const { path, received } = yield* scriptServer(turns)
