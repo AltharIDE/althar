@@ -53,7 +53,8 @@ const NAMES = [
   '\u0001\u007f.bin',
 ]
 
-describe('what Althar sends an agent, for the Rust', () => {
+// Left out on Windows, whose own paths Node would read these made-up ones by.
+describe.skipIf(process.platform === 'win32')('what Althar sends an agent, for the Rust', () => {
   it('is the same option, the same words and the same prompt', () => {
     const { vector, kept } = vectors(file)
     const meant: Readonly<Record<string, PermissionMeanings>> = {

@@ -456,8 +456,11 @@ interface Turn {
   recovering: boolean
 }
 
-/** How long an agent has to answer that a session closed, or that what it left running stopped. */
-const CLOSES_WITHIN = Duration.seconds(2)
+/** How long an agent has to answer that what a session left running stopped. */
+const STOPS_WITHIN = Duration.seconds(2)
+
+/** How long an agent has to answer that a session closed: it stops the servers it started, which takes some a few seconds each. */
+const CLOSES_WITHIN = Duration.seconds(10)
 
 /** What reaches a session from the agent, in the order it arrived. */
 type Inbound =
@@ -891,7 +894,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               // What it left running is stopped first: it runs in a process group of its own, which stopping the agent's misses.
               for (const id of leftRunning.get(response.sessionId) ?? []) {
                 if (connection.signal.aborted) break
-                yield* Effect.ignore(stopBackground(response.sessionId, id).pipe(Effect.timeout(CLOSES_WITHIN)))
+                yield* Effect.ignore(stopBackground(response.sessionId, id).pipe(Effect.timeout(STOPS_WITHIN)))
               }
               leftRunning.delete(response.sessionId)
               sessions.delete(response.sessionId)

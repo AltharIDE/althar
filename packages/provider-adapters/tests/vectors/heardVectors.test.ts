@@ -46,7 +46,8 @@ const settled = (crossed: ReadonlyArray<string>) => {
   })
 }
 
-describe('conversations for the Rust client', () => {
+// Left out on Windows, whose own paths Node would read these made-up ones by.
+describe.skipIf(process.platform === 'win32')('conversations for the Rust client', () => {
   it.live('are what the TypeScript client says and hears', () =>
     Effect.gen(function* () {
       const { vector, kept } = vectors(file)

@@ -128,7 +128,8 @@ const STRAYS = [
   'home/.codex/skills',
 ] as const
 
-describe('why an agent failed', () => {
+// Left out on Windows, whose own paths Node would read these made-up ones by.
+describe.skipIf(process.platform === 'win32')('why an agent failed', () => {
   it('is what the vectors say', async () => {
     const { vector, kept } = vectors(FILE)
     const zone = process.env.TZ

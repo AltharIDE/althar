@@ -4,7 +4,7 @@ import type { PortLike } from '@althar/contracts'
 import { type OpenedAs, SHORT_SLEEP, type TestAsk } from '@althar/contracts/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Layer, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from '../../kit/background/background'
@@ -67,15 +67,18 @@ const nextKey = Effect.gen(function* () {
     .digest('base64url')
 })
 
+/** One client registered at a time: two opened together would else count the same, and have one key between them. */
+const registering = Semaphore.makeUnsafe(1)
+
 /** A client's port served as another of the person's devices, or as another person's window, until the port closes. */
 export const serveAs = (port: PortLike, as: OpenedAs) =>
   Effect.gen(function* () {
     const role = as === 'actor' ? 'socket' : 'paired_device'
-    const { deviceId } = yield* (yield* ClientIdentities).register({
-      name: as === 'actor' ? 'Another person’s window' : 'Phone',
-      publicKey: yield* nextKey,
-      role,
-    })
+    const identities = yield* ClientIdentities
+    const name = as === 'actor' ? 'Another person’s window' : 'Phone'
+    const { deviceId } = yield* registering.withPermits(1)(
+      Effect.flatMap(nextKey, (publicKey) => identities.register({ name, publicKey, role })),
+    )
     if (as === 'device') return yield* Layer.launch(connection(port, { kind: 'paired_device', deviceId }))
     // Another person, with a socket of their own: an actor of the workspace's that isn't its person.
     const sql = yield* SqlClient.SqlClient

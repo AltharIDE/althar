@@ -266,7 +266,9 @@ export const liveLane: ReadonlyArray<Case> = [
         yield* same(
           presencesIn(theirs.heard)
             .filter((one) => one.id === id)
-            .map((one) => (one.at === null ? 'gone' : one.at.threadId)),
+            .map((one) => (one.at === null ? 'gone' : one.at.threadId))
+            // A place said just as the watch began is heard twice: among those there were, and as it was said.
+            .filter((at, index, all) => index === 0 || at !== all[index - 1]),
           [null, 'gone', task.threadId],
           'Another person hears where they see, and that the person went where they don’t',
         )

@@ -32,8 +32,11 @@ use crate::registry::PermissionMeanings;
 /// How long a request that failed waits to hear that its agent has gone, which says more than its error.
 const GONE_WITHIN: Duration = Duration::from_millis(250);
 
-/// How long an agent is given to stop what a session left running, and to close a session.
-const CLOSED_WITHIN: Duration = Duration::from_secs(2);
+/// How long an agent is given to stop what a session left running.
+const STOPPED_WITHIN: Duration = Duration::from_secs(2);
+
+/// How long an agent is given to close a session: it stops the servers it started, which takes some a few seconds each.
+const CLOSED_WITHIN: Duration = Duration::from_secs(10);
 
 /// What reaches a session from the agent, in the order it arrived.
 pub(super) enum Inbound {
@@ -419,7 +422,7 @@ impl Client {
                     break;
                 }
                 let stop = client.stop_background(&session, &id);
-                let _ = client.within(CLOSED_WITHIN, stop).await;
+                let _ = client.within(STOPPED_WITHIN, stop).await;
             }
             if closes && !client.rpc.is_closed() {
                 let params = serde_json::json!({ "sessionId": session });

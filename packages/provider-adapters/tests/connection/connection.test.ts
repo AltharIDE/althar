@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Ref, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { answerFor, connect, type PermissionOption, type PromptFile, promptBlocks } from '../../src/connection/agentConnection'
 import { type Question, type QuestionAnswer, questionContent } from '../../src/connection/questions'
@@ -172,19 +173,24 @@ describe('AgentConnection', () => {
   })
 
   // An agent stuck as it closes would else hold what lets go of it for good, and never be stopped.
-  it.live('lets go of a session whose agent never answers that it closed', () => {
-    const subject: ContractSubject = {
-      ...fake,
-      transport: () => ({ _tag: 'InProcess', agent: fakeAgent({ beforeClose: () => new Promise<void>(() => {}) }) }),
-    }
-    return withConnection(subject, (connection) =>
-      Effect.gen(function* () {
-        const closing = yield* Effect.forkChild(Effect.scoped(connection.newSession({ cwd: '/tmp', mode: 'ask' })))
-        const closed = yield* Effect.raceFirst(Effect.as(Fiber.join(closing), true), Effect.as(Effect.sleep('4 seconds'), false))
-        assert.isTrue(closed)
-      }),
-    )
-  })
+  it.effect('lets go of a session whose agent never answers that it closed', () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>()
+      const beforeClose = () => {
+        Deferred.doneUnsafe(asked, Effect.void)
+        return new Promise<void>(() => {})
+      }
+      const subject: ContractSubject = { ...fake, transport: () => ({ _tag: 'InProcess', agent: fakeAgent({ beforeClose }) }) }
+      yield* withConnection(subject, (connection) =>
+        Effect.gen(function* () {
+          const closing = yield* Effect.forkChild(Effect.scoped(connection.newSession({ cwd: '/tmp', mode: 'ask' })))
+          yield* Deferred.await(asked)
+          yield* TestClock.adjust('10 seconds')
+          yield* Fiber.join(closing)
+        }),
+      )
+    }),
+  )
 
   it.live('hears what an agent hands back: output in chunks and whole, pictures, links and the files it writes', () =>
     Effect.gen(function* () {
