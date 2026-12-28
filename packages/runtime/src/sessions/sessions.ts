@@ -565,7 +565,9 @@ export class Sessions extends Context.Service<
           Effect.andThen(heardServer(event), heardCost(running, event)),
           windows === undefined
             ? Effect.void
-            : Effect.asVoid(Effect.forkIn(planUsage.heard(running.account.id, running.entry.definition.id, windows), sessionsScope)),
+            : Effect.asVoid(
+                Effect.forkIn(planUsage.heard(running.account.id, running.entry.definition.id, windows, running.signIn), sessionsScope),
+              ),
         )
       }
       const toolServer = yield* ToolServer
@@ -1587,6 +1589,12 @@ export class Sessions extends Context.Service<
             yield* planUsage
               .refresh([accountId], true)
               .pipe(Effect.catch((error) => Effect.logWarning('Could not refresh usage after a limit', error)))
+          // Whose limit it is, for an agent that reaches several providers: that of the model its last turn ran on.
+          const [on] = yield* sql<{ model: string | null }>`
+            SELECT coalesce((SELECT d.model FROM turn_deliveries d WHERE d.provider_session_id = s.id
+              ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1), s.model) AS model
+            FROM provider_sessions s WHERE s.id = ${running.sessionId}`
+          const provider = on?.model == null ? undefined : running.entry.definition.signIn.providers?.of(on.model)
           yield* sql.withTransaction(
             Effect.gen(function* () {
               const [known] = yield* sql<{
@@ -1601,7 +1609,9 @@ export class Sessions extends Context.Service<
                 id,
                 principalId,
                 state: 'limited',
-                windows: JSON.stringify([{ kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }) }]),
+                windows: JSON.stringify([
+                  { kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }), ...(provider === undefined ? {} : { provider }) },
+                ]),
                 source: 'error',
                 observedAt: yield* timestamp,
               })}`
@@ -1660,6 +1670,7 @@ export class Sessions extends Context.Service<
             }),
           quietFor,
           signInFault: planUsage.signInFault,
+          signInNow: planUsage.signInNow,
           run,
           runtimeConfig,
           sessionFact,

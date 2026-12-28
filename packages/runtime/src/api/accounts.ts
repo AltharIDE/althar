@@ -45,7 +45,7 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
             // Signed out, it offers its agent's models no more, and every screen says so: checked again, its plan with it.
             yield* models.forgetAccount(accountId)
             yield* signIns.account(yield* accounts.get(accountId), true)
-            yield* planUsage.forget(accountId)
+            yield* planUsage.forget(accountId, 'signed_out')
           }),
         ),
       OrderAccounts: ({ agentId, accountIds }) => api(accounts.order(agentId, accountIds)),

@@ -1397,6 +1397,25 @@ describe('an account whose sign-in ends or changes', () => {
     }).pipe(Effect.provide(withUsage({ readAgent: async () => (began(), await answered, read(used(40))) })))
   })
 
+  it.effect('drops what a session started on the sign-in before says of it, however late, and takes what one started since says', () =>
+    Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const [account] = yield* (yield* Accounts).of('claude-code')
+      const windows = Effect.map(usage.now(), (view) => accountOf(view, 'claude-code').windows.map((window) => window.usedPercent))
+      const { run: then } = yield* readClock
+      const before = yield* usage.signInNow(account!.id)
+      const week = [used(70, { kind: 'weekly', resetsAt: isoAfter(3 * 86_400_000) })]
+      yield* usage.heard(account!.id, 'claude-code', week, before)
+      assert.deepStrictEqual(yield* then(windows), [70])
+      // Signed in again, as someone else for all Althar knows: the old session's next answer was on its way.
+      yield* usage.forget(account!.id)
+      yield* usage.heard(account!.id, 'claude-code', week, before)
+      assert.deepStrictEqual([yield* then(windows), yield* kept(account!.id)], [[], []])
+      yield* usage.heard(account!.id, 'claude-code', [{ ...week[0]!, usedPercent: 5 }], yield* usage.signInNow(account!.id))
+      assert.deepStrictEqual(yield* then(windows), [5])
+    }).pipe(Effect.provide(Layer.fresh(withUsage({ readEndpoint: async () => ({ kind: 'none' }) })))),
+  )
+
   it.effect('signed out by itself, keeps after a restart that its plan was read here, and none of its numbers', () =>
     Effect.gen(function* () {
       const database = join(mkdtempSync(join(tmpdir(), 'althar-usage-')), 'althar.sqlite')
@@ -1427,7 +1446,7 @@ describe('an account whose sign-in ends or changes', () => {
 
 describe('an account a turn found out of usage', () => {
   /** What a turn that reached its account's limit leaves in the record, with the reset it named, or none. */
-  const ranOut = (agentId: string, resetsAt?: string) =>
+  const ranOut = (agentId: string, resetsAt?: string, provider?: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [account] = yield* (yield* Accounts).of(agentId)
@@ -1438,7 +1457,9 @@ describe('an account a turn found out of usage', () => {
         id: yield* newId(Ids.accountStatus),
         principalId,
         state: 'limited',
-        windows: JSON.stringify([{ kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }) }]),
+        windows: JSON.stringify([
+          { kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }), ...(provider === undefined ? {} : { provider }) },
+        ]),
         source: 'error',
         observedAt,
       })}`
@@ -1467,6 +1488,131 @@ describe('an account a turn found out of usage', () => {
       assert.isNull(view.limit?.resetsAt)
       assert.isAbove(Date.parse(view.limit!.checksAt), 0)
     }).pipe(Effect.provide(Layer.fresh(withUsage({ readCredentials: async () => credentials(['openai', 'key']) })))),
+  )
+
+  /** OpenCode as the registry has it: each of its models through a provider, OpenCode Go alone a plan its reading is of. */
+  const throughProviders = Layer.effect(
+    Agents,
+    Effect.gen(function* () {
+      const { list } = yield* Agents
+      const providers = registry.opencode.signIn.providers!
+      const changed = list.map((entry) =>
+        entry.definition.id === 'opencode'
+          ? {
+              ...entry,
+              definition: {
+                ...entry.definition,
+                signIn: {
+                  ...entry.definition.signIn,
+                  providers: { ...providers, read: () => [{ id: 'openai', name: 'ChatGPT', connections: 'a' }] },
+                },
+              },
+            }
+          : entry,
+      )
+      return Agents.of({ list: changed, get: (id) => Effect.succeed(changed.find((entry) => entry.definition.id === id)!) })
+    }),
+  ).pipe(Layer.provide(fakeAgents()))
+  /** A turn on the account that completed on the model. */
+  const completed = (accountId: string, model: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { project, task: created } = yield* task('OpenCode at work')
+      const id = yield* newId(Ids.providerSession)
+      const now = new Date((yield* Clock.currentTimeMillis) + 1000).toISOString()
+      const of = { projectId: project.projectId, threadId: created.threadId }
+      yield* sql`INSERT INTO provider_sessions ${sql.insert({ ...of, id, agentId: 'opencode', accountId, state: 'completed', startedAt: now, endedAt: now })}`
+      yield* sql`INSERT INTO turn_deliveries ${sql.insert({ ...of, id: yield* newId(Ids.turnDelivery), providerSessionId: id, controllerGeneration: 1, state: 'completed', model, requestedAt: now, endedAt: now })}`
+    })
+  const goWith = (usedPercent: number, observedAt: string): UsageRead => ({
+    kind: 'usage',
+    usage: { windows: [used(usedPercent, { resetsAt: at(48) })], source: 'agent', observedAt, plan: 'OpenCode Go' },
+  })
+
+  it.effect('says whose limit it is where the agent reaches several: a healthy provider neither hides another’s nor takes it', () => {
+    let left = 20
+    return Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const { run: then, advance: pass } = yield* readClock
+      const now = Effect.map(then(usage.now(true)), (view) => accountOf(view, 'opencode'))
+      const chatGpt = [{ provider: 'ChatGPT', resetsAt: at(72), checksAt: at(72) }]
+      const account = yield* ranOut('opencode', at(72), 'openai')
+      // OpenCode Go read with room since, and a turn on it done: ChatGPT's is still out, and Go isn't.
+      yield* then(completed(account.id, 'opencode-go/glm-5.3'))
+      const one = yield* now
+      assert.deepStrictEqual([one.plan, one.limit, one.otherLimits, one.windows.length], ['OpenCode Go', undefined, chatGpt, 1])
+      // Go out too, later: each said, neither for the other.
+      left = 100
+      yield* pass(Duration.hours(1))
+      yield* then(ranOut('opencode', at(48), 'opencode-go'))
+      const both = yield* now
+      assert.deepStrictEqual([both.limit, both.otherLimits], [{ resetsAt: at(48), checksAt: at(48) }, chatGpt])
+      // Seen to work, ChatGPT is back, and Go as it was.
+      yield* then(completed(account.id, 'openai/gpt-6.2-sol'))
+      const last = yield* now
+      assert.deepStrictEqual([last.limit?.resetsAt, last.otherLimits], [at(48), undefined])
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(
+          withUsage(
+            {
+              readCredentials: async () => credentials(['opencode-go', 'plan'], ['openai', 'plan']),
+              readGoUsage: async () => goWith(left, at(1)),
+            },
+            { agents: throughProviders },
+          ),
+        ),
+      ),
+    )
+  })
+
+  it.effect('is out itself where every provider it is signed in to is', () =>
+    Effect.gen(function* () {
+      yield* ranOut('opencode', at(72), 'openai')
+      const view = accountOf(yield* (yield* PlanUsage).now(true), 'opencode')
+      assert.deepStrictEqual([view.limit, view.otherLimits], [{ resetsAt: at(72), checksAt: at(72) }, undefined])
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(withUsage({ readCredentials: async () => credentials(['openai', 'plan']) }, { agents: throughProviders })),
+      ),
+    ),
+  )
+
+  /** Junie beside the fakes, its status as it ships: it can't say whether it is signed in. */
+  const withJunie = Layer.effect(
+    Agents,
+    Effect.gen(function* () {
+      const all = yield* Agents
+      const junie = yield* all.get('junie')
+      const unsaid = { ...junie, definition: { ...junie.definition, signIn: { ...junie.definition.signIn, read: () => undefined } } }
+      return Agents.of({ list: [...all.list, unsaid], get: (id) => (id === 'junie' ? Effect.succeed(unsaid) : all.get(id)) })
+    }).pipe(Effect.orDie),
+  ).pipe(Layer.provide(fakeAgents()))
+
+  it.effect('is no longer out once another sign-in takes its place, though nothing reads its usage to say so', () =>
+    Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const limits = yield* Limits
+      // Junie: no usage read, no reset given, and no status that says whether it is signed in.
+      const out = (accountId: string) =>
+        Effect.map(Effect.zip(usage.now(true), limits.outAccount(accountId)), ([view, marked]) => [
+          accountOf(view, 'junie').limit !== undefined,
+          Option.isSome(marked),
+        ])
+      const account = yield* ranOut('junie')
+      assert.deepStrictEqual(yield* out(account.id), [true, true])
+      // Signed in again in Terminal, where nothing says it changed: tried on the person's word.
+      yield* usage.forget(account.id, 'signing_in')
+      assert.deepStrictEqual(yield* out(account.id), [false, false])
+      yield* ranOut('junie', at(72))
+      yield* usage.forget(account.id)
+      assert.deepStrictEqual(yield* out(account.id), [false, false])
+      // One its agent says is still signed in stays out while the person only opened Terminal.
+      const codex = yield* ranOut('codex', at(72))
+      yield* usage.now(true)
+      yield* usage.forget(codex.id, 'signing_in')
+      assert.isTrue(Option.isSome(yield* limits.outAccount(codex.id)))
+    }).pipe(Effect.provide(Layer.fresh(withUsage({ readAgent: async () => read(used(100)) }, { agents: withJunie })))),
   )
 
   it.effect('says nothing of it for an account that is signed out: that is what to put right', () =>

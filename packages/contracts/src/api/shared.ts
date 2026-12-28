@@ -233,6 +233,10 @@ export const AccountUsage = Schema.Struct({
    * where neither the agent nor its windows said when, and it is tried again at `checksAt`.
    */
   limit: Schema.optional(Schema.Struct({ resetsAt: Schema.NullOr(Schema.String), checksAt: Schema.String })),
+  /** Other providers through it that ran out, by name, where the agent reaches several (ChatGPT in OpenCode, beside OpenCode Go): the rest still run. */
+  otherLimits: Schema.optional(
+    Schema.Array(Schema.Struct({ provider: Schema.String, resetsAt: Schema.NullOr(Schema.String), checksAt: Schema.String })),
+  ),
   /** Its plan was read here while it was signed in, and its sign-in has ended since: the numbers are gone with it. */
   lapsed: Schema.optional(Schema.Boolean),
 })
