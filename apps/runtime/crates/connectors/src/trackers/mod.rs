@@ -128,3 +128,18 @@ pub fn change_table() -> String {
     let rows = head("Change").into_iter().chain(fields).chain([link]);
     rows.collect::<Vec<_>>().join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jiras_two_editions_are_one_and_a_host_without_issues_is_none() {
+        let cloud = tracker_capabilities(Product::JiraCloud);
+        assert!(cloud.is_some());
+        assert_eq!(tracker_capabilities(Product::JiraDataCenter), cloud);
+        for host in [Product::BitbucketCloud, Product::BitbucketDataCenter] {
+            assert_eq!(tracker_capabilities(host), None);
+        }
+    }
+}

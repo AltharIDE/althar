@@ -563,6 +563,143 @@
     },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
+    },
+    "packages/connectors/tests/checks/access.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/access.json"]
+    },
+    "packages/connectors/tests/codeHosts/bitbucket/bitbucket.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/bitbucket.json"]
+    },
+    "packages/connectors/tests/codeHosts/bitbucket/bitbucketCloudAnswers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/bitbucketCloudAnswers.json"]
+    },
+    "packages/connectors/tests/codeHosts/bitbucket/bitbucketRules.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/bitbucketRules.json"]
+    },
+    "packages/connectors/tests/codeHosts/branchUpdate.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/copies.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/gitlab.json", "apps/runtime/crates/connectors/tests/vectors/bitbucket.json"],
+      "owed": "The fake's branches brought up to date: the Rust fake, behind a feature `testing`, comes after its adapters"
+    },
+    "packages/connectors/tests/codeHosts/github/github.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/github.json"]
+    },
+    "packages/connectors/tests/codeHosts/github/githubAnswers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/githubAnswers.json"]
+    },
+    "packages/connectors/tests/codeHosts/github/githubRules.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/githubRules.json"]
+    },
+    "packages/connectors/tests/codeHosts/gitlab/gitlab.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/gitlab.json"]
+    },
+    "packages/connectors/tests/codeHosts/gitlab/gitlabAnswers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/gitlabAnswers.json"]
+    },
+    "packages/connectors/tests/codeHosts/gitlab/gitlabRules.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/gitlabRules.json"]
+    },
+    "packages/connectors/tests/codeHosts/hostReviews.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/reviews.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/hostReviews.json"]
+    },
+    "packages/connectors/tests/codeHosts/releases.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/releases.json"]
+    },
+    "packages/connectors/tests/contract.fake.test.ts": {
+      "owed": "The Rust fake, behind a feature `testing`, comes after its adapters, with the contract both fakes and every adapter pass"
+    },
+    "packages/connectors/tests/credentials/signIn.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs", "apps/runtime/crates/connectors/tests/connectors/limits.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/signIn.json"]
+    },
+    "packages/connectors/tests/http/http.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/http.rs", "apps/runtime/crates/connectors/tests/connectors/limits.rs", "apps/runtime/crates/connectors/tests/connectors/web.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/http.json"]
+    },
+    "packages/connectors/tests/model/hosting.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/hosting.json"]
+    },
+    "packages/connectors/tests/model/issueQuery.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/issueQuery.json"]
+    },
+    "packages/connectors/tests/products/links.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/links.json"]
+    },
+    "packages/connectors/tests/products/productFacts.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/facts.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/productFacts.json"]
+    },
+    "packages/connectors/tests/products/products.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/products.json"]
+    },
+    "packages/connectors/tests/products/servers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/servers.json"]
+    },
+    "packages/connectors/tests/real/real.test.ts": {
+      "owed": "Nothing: it calls real accounts, on demand; the Rust run of the same contract comes with the fake"
+    },
+    "packages/connectors/tests/serviceApi/api.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/service.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/api.json"]
+    },
+    "packages/connectors/tests/serviceApi/issueAttachments.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/service.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/issueAttachments.json"]
+    },
+    "packages/connectors/tests/serviceApi/issueDiscussion.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/service.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/issueDiscussion.json"]
+    },
+    "packages/connectors/tests/testing/fakeFind.test.ts": {
+      "owed": "The Rust fake, behind a feature `testing`, comes after its adapters"
+    },
+    "packages/connectors/tests/testing/fakeListing.test.ts": {
+      "owed": "The Rust fake, behind a feature `testing`, comes after its adapters"
+    },
+    "packages/connectors/tests/trackers/clickup/clickup.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/clickup.json"]
+    },
+    "packages/connectors/tests/trackers/jira/jira.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/jira.json"]
+    },
+    "packages/connectors/tests/trackers/jira/jiraText.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/jiraText.json"]
+    },
+    "packages/connectors/tests/trackers/linear/linear.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/linear.json"]
+    },
+    "packages/connectors/tests/trackers/linear/linearResources.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/linearResources.json"]
+    },
+    "packages/connectors/tests/trackers/trackers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/facts.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/productFacts.json"]
+    },
+    "packages/connectors/tests/trackers/trello/trello.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/trello.json"]
     }
   }
 }

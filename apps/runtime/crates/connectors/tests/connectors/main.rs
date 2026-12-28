@@ -99,68 +99,14 @@ adapters! {
     the_bitbuckets_do_as_the_typescript_does: "bitbucket",
     bitbucket_cloud_answers_as_the_typescript_does: "bitbucketCloudAnswers",
     the_bitbuckets_say_what_a_merge_needs_as_the_typescript_does: "bitbucketRules",
+    releases_as_the_typescript_does: "releases",
+    checks_a_connection_as_the_typescript_does: "access",
+    does_a_hosts_own_ways_as_the_typescript_does: "hosting",
+    attaches_a_file_as_the_typescript_does: "issueAttachments",
 }
 
 #[tokio::test(start_paused = true)]
 async fn posts_a_review_as_the_typescript_does() {
     let cases = cases(include_str!("../vectors/hostReviews.json"));
     held(&cases, |stage, case| Box::new(Reviews::new(stage, case))).await;
-}
-
-/// The product a call is of, where its name says one: `accessGitLab`, `hosting gitlab.page`.
-fn product_of(call: &str) -> Option<&str> {
-    match call {
-        "accessBitbucketCloud" => return Some("bitbucket_cloud"),
-        "accessBitbucketDataCenter" => return Some("bitbucket_dc"),
-        "accessClickUp" => return Some("clickup"),
-        "accessGitHub" => return Some("github"),
-        "accessGitLab" => return Some("gitlab"),
-        "accessJira" => return Some("jira_cloud"),
-        "accessLinear" => return Some("linear"),
-        "accessTrello" => return Some("trello"),
-        _ => {}
-    }
-    let of = call.strip_prefix("hosting ");
-    let of = of.or_else(|| call.strip_prefix("serviceApi "));
-    let of = of.unwrap_or(call).split('.').next()?;
-    product_info(of).map(|_| of)
-}
-
-/// The cases of a file many products share, of those whose adapters stand.
-fn standing(file: &str) -> Vec<Case> {
-    let stands = |call: &str| {
-        let info = product_of(call).and_then(product_info);
-        info.is_none_or(|info| info.make.is_some())
-    };
-    let mut cases = cases(file);
-    cases.retain(|case| {
-        let steps = &case.input.steps;
-        stands(&case.input.make) && steps.iter().all(|step| stands(&step.call))
-    });
-    assert!(!cases.is_empty(), "no case is of an adapter that stands");
-    cases
-}
-
-#[tokio::test(start_paused = true)]
-async fn releases_as_the_typescript_does() {
-    held(&standing(include_str!("../vectors/releases.json")), whoever).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn checks_a_connection_as_the_typescript_does() {
-    held(&standing(include_str!("../vectors/access.json")), whoever).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn does_a_hosts_own_ways_as_the_typescript_does() {
-    held(&standing(include_str!("../vectors/hosting.json")), whoever).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn attaches_a_file_as_the_typescript_does() {
-    held(
-        &standing(include_str!("../vectors/issueAttachments.json")),
-        whoever,
-    )
-    .await;
 }

@@ -24,6 +24,8 @@ on:
       - 'apps/runtime/**'
       - 'packages/contracts/**'
       - 'packages/domain/**'
+      - 'packages/connectors/src/**'
+      - 'packages/connectors/tests/**'
       - 'packages/persistence-sqlite/**'
       - 'packages/transport-node/src/**'
       - 'packages/transport-node/tests/stream/rustServer.test.ts'
@@ -104,6 +106,9 @@ jobs:
         working-directory: packages/runtime
       - run: bunx vitest run tests/vectors --maxWorkers=1
         working-directory: packages/provider-adapters
+      # What the connectors' own tests make every adapter ask and answer (packages/connectors/tests/held.ts).
+      - run: bunx vitest run --maxWorkers=1
+        working-directory: packages/connectors
       # Every tool as data (packages/runtime/tools.json), how their inputs are read, and the tool server's answers.
       - run: >-
           bunx vitest run tests/agents/tools/toolCatalog.test.ts tests/agents/tools/toolVectors.test.ts
@@ -119,7 +124,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
-      CRATES: -p althar-domain -p althar-kit -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-rt-store -p althar-rt-place -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-rt-store -p althar-rt-place -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:
         shell: bash
