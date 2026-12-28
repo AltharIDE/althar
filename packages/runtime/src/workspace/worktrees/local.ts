@@ -813,8 +813,7 @@ const commitMade = (spot: Spot, made: ReadonlyArray<string>) =>
   })
 
 /** Switches a checkout back to what it was on: its branch, or the commit it was detached at. */
-const switchTo = (path: string, was: Checkout) =>
-  was.branch !== null ? switched(path, was.branch) : switched(path, '--detach', was.head)
+const switchTo = (path: string, was: Checkout) => (was.branch !== null ? switched(path, was.branch) : switched(path, '--detach', was.head))
 
 /**
  * Moves a running change from its worktree to Local: what the worktree hasn't
