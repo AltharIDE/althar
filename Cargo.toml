@@ -65,6 +65,7 @@ windows-sys = "=0.61.2"
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"
 toml = { version = "=1.2.3", default-features = false }
+unicode-normalization = "=0.1.26"
 
 # Addresses, read as the WHATWG's URL standard has them, which is how JavaScript's `URL` reads them: the permission rules
 # compare the host an address names with the ones a person named, so `http://0x7f.1` has to be 127.0.0.1 here too.

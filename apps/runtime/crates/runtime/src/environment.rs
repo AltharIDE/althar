@@ -1,0 +1,182 @@
+//! What the app starts the runtime with, in its environment (apps/desktop/src/runtime/runtime.ts, `options`;
+//! parent/pipeParent.ts, `giveBack`), read once as the program starts.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+/// The environment as the runtime read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Environment {
+    /// The profile's folder.
+    pub profile: PathBuf,
+    /// Where new tasks' folders go, unless the person chose another place.
+    pub worktrees: PathBuf,
+    /// The Althar the app is.
+    pub app_version: String,
+}
+
+/// A variable the runtime can't start without.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0} isn't set")]
+pub struct Missing(&'static str);
+
+impl Environment {
+    /// Reads it, through `variable`.
+    pub fn read(variable: impl Fn(&str) -> Option<OsString>) -> Result<Self, Missing> {
+        let set = |name: &str| variable(name).filter(|value| !value.is_empty());
+        let required = |name| set(name).map(PathBuf::from).ok_or(Missing(name));
+        // The place the person chose for new tasks' folders, while it is there to be used; else the default.
+        let chosen = set("ALTHAR_CHOSEN_WORKTREES")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && path.is_dir());
+        let worktrees = required("ALTHAR_WORKTREES")?;
+        Ok(Self {
+            profile: required("ALTHAR_PROFILE")?,
+            worktrees: chosen.unwrap_or(worktrees),
+            app_version: set("ALTHAR_APP_VERSION")
+                .and_then(|version| version.into_string().ok())
+                .unwrap_or_else(|| "0.0.0".to_owned()),
+        })
+    }
+
+    /// The profile's store: under its earlier name where only that is there (`databaseIn`).
+    pub fn database(&self) -> PathBuf {
+        let earlier = self.profile.join("charrette.sqlite");
+        let database = self.profile.join("althar.sqlite");
+        if !database.exists() && earlier.exists() {
+            earlier
+        } else {
+            database
+        }
+    }
+
+    /// Where the store copies itself before an update migrates it.
+    pub fn backups(&self) -> PathBuf {
+        self.profile.join("backups")
+    }
+
+    /// Where the bytes the record names are kept.
+    pub fn artifacts(&self) -> PathBuf {
+        self.profile.join("artifacts")
+    }
+}
+
+/// The version of Althar that opened a profile's store last, kept beside it (`lastOpenedBy`); none where none said, or
+/// what is kept is no version.
+pub fn last_opened_by(profile: &Path) -> Option<String> {
+    let kept = std::fs::read(profile.join("opened-by.json")).ok()?;
+    let kept: Value = serde_json::from_slice(&kept).ok()?;
+    let version = kept.get("version")?.as_str()?;
+    is_version(version).then(|| version.to_owned())
+}
+
+/// `/^\d+\.\d+\.\d+(-[\w.]+)?$/`.
+fn is_version(text: &str) -> bool {
+    let (numbers, tag) = match text.split_once('-') {
+        Some((numbers, tag)) => (numbers, Some(tag)),
+        None => (text, None),
+    };
+    let parts: Vec<&str> = numbers.split('.').collect();
+    let number = |part: &&str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.';
+    parts.len() == 3
+        && parts.iter().all(number)
+        && tag.is_none_or(|tag| !tag.is_empty() && tag.bytes().all(word))
+}
+
+/// What the app set in the runtime's environment for its own process alone, given back as the person had it, so what the
+/// runtime starts inherits what it did under Electron.
+const GIVEN_BACK: [&str; 5] = [
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "GLIBC_TUNABLES",
+];
+/// Of Node's own, those that would steer a Node started with them as the runtime's was are never given back.
+const NODES: [&str; 4] = [
+    "NODE_OPTIONS",
+    "NODE_CHANNEL_FD",
+    "NODE_UNIQUE_ID",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+];
+
+/// Each variable `given` (`ALTHAR_GIVE_BACK`) names as the person had it: its value, or gone where they had none.
+pub fn given_back(given: Option<&str>) -> Vec<(String, Option<String>)> {
+    let Some(Ok(Value::Object(was))) = given.map(serde_json::from_str) else {
+        return Vec::new();
+    };
+    was.into_iter()
+        .filter(|(name, _)| {
+            let upper = name.to_uppercase();
+            GIVEN_BACK.contains(&name.as_str())
+                || (upper.starts_with("NODE_") && !NODES.contains(&upper.as_str()))
+        })
+        .filter_map(|(name, value)| match value {
+            Value::Null => Some((name, None)),
+            Value::String(value) => Some((name, Some(value))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_the_app_sets() {
+        let set = |name: &str| match name {
+            "ALTHAR_PROFILE" => Some("/p".into()),
+            "ALTHAR_WORKTREES" => Some("/w".into()),
+            // Not there, so the default it is.
+            "ALTHAR_CHOSEN_WORKTREES" => Some("/nowhere/at/all".into()),
+            _ => None,
+        };
+        let read = Environment::read(set).unwrap();
+        assert_eq!(read.worktrees, PathBuf::from("/w"));
+        assert_eq!(read.app_version, "0.0.0");
+        assert_eq!(read.database(), PathBuf::from("/p/althar.sqlite"));
+        assert_eq!(
+            Environment::read(|_| None).unwrap_err().to_string(),
+            "ALTHAR_WORKTREES isn't set"
+        );
+    }
+
+    #[test]
+    fn says_which_version_opened_a_profile_last() {
+        let profile = tempfile::tempdir().unwrap();
+        let kept = |text: &str| {
+            std::fs::write(profile.path().join("opened-by.json"), text).unwrap();
+            last_opened_by(profile.path())
+        };
+        assert_eq!(last_opened_by(profile.path()), None);
+        assert_eq!(kept(r#"{"version":"1.2.3"}"#), Some("1.2.3".into()));
+        assert_eq!(
+            kept(r#"{"version":"1.2.3-beta.1"}"#),
+            Some("1.2.3-beta.1".into())
+        );
+        for not in ["1.2", "1.2.3-", "1.2.3/x", "v1.2.3", ""] {
+            assert_eq!(kept(&format!(r#"{{"version":"{not}"}}"#)), None, "{not}");
+        }
+        assert_eq!(kept("{"), None);
+    }
+
+    #[test]
+    fn gives_back_only_what_the_app_took() {
+        let given = r#"{"HTTP_PROXY":null,"node_extra_ca_certs":"/ca","NODE_OPTIONS":"x","PATH":"/evil","GLIBC_TUNABLES":3}"#;
+        let mut back = given_back(Some(given));
+        back.sort();
+        assert_eq!(
+            back,
+            [
+                ("HTTP_PROXY".to_owned(), None),
+                ("node_extra_ca_certs".to_owned(), Some("/ca".to_owned())),
+            ]
+        );
+        assert!(given_back(Some("[]")).is_empty());
+        assert!(given_back(None).is_empty());
+    }
+}

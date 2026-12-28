@@ -1,0 +1,57 @@
+//! The runtime's API layer (packages/runtime/src/api; docs/plans/native/runtime.md, 1.2 and 1.6): the calls this runtime
+//! serves, by area, each reading through the layers below ([`Services`]); the one place a failure becomes the contract's
+//! error ([`errors`]); and the router ([`router`]), which gives a call to its handler, or refuses one not served yet.
+
+mod devices;
+pub mod errors;
+mod home;
+mod projects;
+pub mod router;
+mod threads;
+mod workspace;
+
+use std::sync::Arc;
+
+use althar_kit::background::AfterOpen;
+use althar_protocol::Caller;
+use althar_rt_read::{Connection, Queries, Reading};
+use althar_rt_store::{Lane, ReadError};
+use althar_wire::server::Answered;
+use tokio::sync::watch;
+
+pub use router::Api;
+
+/// What the handlers answer from. One a runtime, behind an `Arc`.
+pub struct Services {
+    pub queries: Queries,
+    /// The window's first screen shown: what a call may wait for before it does work nobody sees yet.
+    pub after_open: AfterOpen,
+    /// Moved each time the feed grows by what this runtime writes, so a watch reads it at once. Nothing writes yet, so
+    /// its sender is the composition's to hold: a watch falls back to reading the feed once a second.
+    pub grown: watch::Receiver<u64>,
+}
+
+/// The reader a call's reads go to: the background's where its request says nobody waits on it.
+pub(crate) fn lane(caller: &Caller) -> Lane {
+    if caller.background {
+        Lane::Background
+    } else {
+        Lane::Interactive
+    }
+}
+
+/// A handler's own hold of what it answers from and who asks.
+pub(crate) type Asked<P> = (Arc<Services>, Arc<Caller>, P);
+
+/// Answers a call from one read, given what it takes, on its caller's lane.
+pub(crate) async fn read<P: Send + 'static, T: Send + 'static>(
+    tag: &'static str,
+    (services, caller, payload): Asked<P>,
+    read: impl FnOnce(&Connection, &Reading, &P) -> Result<T, ReadError> + Send + 'static,
+) -> Answered<T> {
+    let lane = lane(&caller);
+    let read = services.queries.read(lane, move |connection, reading| {
+        read(connection, reading, &payload)
+    });
+    read.await.map_err(errors::read_failed(tag))
+}

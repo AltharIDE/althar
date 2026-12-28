@@ -1,0 +1,152 @@
+//! JavaScript's rules, where what the TypeScript kept or shows was made by them and the same must come of it here: text
+//! measured in UTF-16, what `trim` takes as space, how a time reads and how two texts order. Each does what its
+//! JavaScript namesake does over what it is given here, as its comment bounds it, and no more.
+
+use std::cmp::Ordering;
+
+/// How long JavaScript says a text is: in UTF-16 units.
+pub fn length(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// `text.slice(0, end)`. Where that would cut a character of two units in half, JavaScript keeps the half, and the wire's
+/// JSON carries it escaped; Rust's text can't hold it, so the replacement character, as a screen shows it, stands here.
+pub fn slice_to(text: &str, end: usize) -> String {
+    let mut taken = String::new();
+    let mut units = 0;
+    for character in text.chars() {
+        let next = units + character.len_utf16();
+        if next > end {
+            if units < end {
+                taken.push(char::REPLACEMENT_CHARACTER);
+            }
+            break;
+        }
+        taken.push(character);
+        units = next;
+    }
+    taken
+}
+
+/// What JavaScript takes as white space: its white space and line terminators (`\s`, `trim`).
+pub fn is_space(character: char) -> bool {
+    matches!(
+        character,
+        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+    )
+}
+
+/// `text.trim()`.
+pub fn trim(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
+/// `a.localeCompare(b)` between two times as Althar writes them, or two ids: of one shape, digits and lower-case letters
+/// with the same punctuation in the same places, which every locale orders as their bytes do. Not for words a person
+/// wrote, whose order is their language's.
+pub fn compare_plain(a: &str, b: &str) -> Ordering {
+    a.cmp(b)
+}
+
+/// `Date.parse(text)` of a time as Althar writes them (`2026-11-01T10:00:00.000Z`), in milliseconds; none where it is
+/// written any other way, which `Date.parse` may read and this doesn't.
+pub fn date_parse(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    let shape = b"0000-00-00T00:00:00.000Z";
+    let shaped = bytes.len() == shape.len()
+        && bytes.iter().zip(shape).all(|(byte, like)| match like {
+            b'0' => byte.is_ascii_digit(),
+            _ => byte == like,
+        });
+    if !shaped {
+        return None;
+    }
+    let number = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second, milli) = (
+        number(11, 13)?,
+        number(14, 16)?,
+        number(17, 19)?,
+        number(20, 23)?,
+    );
+    if !(1..=12).contains(&month) || !(1..=days_in(year, month)).contains(&day) {
+        return None;
+    }
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    Some(((days(year, month, day) * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + milli)
+}
+
+fn days_in(year: i64, month: i64) -> i64 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Days from 1970-01-01 to a date of the Gregorian calendar.
+fn days(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measures_and_cuts_text_in_utf16() {
+        assert_eq!(length("a😀é"), 4);
+        assert_eq!(slice_to("a😀é", 4), "a😀é");
+        assert_eq!(slice_to("a😀é", 3), "a😀");
+        assert_eq!(slice_to("a😀é", 2), "a\u{FFFD}");
+        assert_eq!(slice_to("abc", 0), "");
+    }
+
+    #[test]
+    fn trims_what_javascript_trims() {
+        assert_eq!(trim("\u{FEFF}\u{A0} said \u{3000}\n"), "said");
+        // NEL is space to Rust, not to JavaScript.
+        assert_eq!(trim("\u{85}x"), "\u{85}x");
+    }
+
+    #[test]
+    fn reads_a_time_as_date_parse_does() {
+        assert_eq!(date_parse("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(
+            date_parse("2026-11-01T10:00:00.000Z"),
+            Some(1_793_527_200_000)
+        );
+        assert_eq!(
+            date_parse("2024-02-29T23:59:59.999Z"),
+            Some(1_709_251_199_999)
+        );
+        assert_eq!(
+            date_parse("0001-01-01T00:00:00.000Z"),
+            Some(-62_135_596_800_000)
+        );
+        for not in [
+            "",
+            "2026-11-01",
+            "2026-13-01T10:00:00.000Z",
+            "2026-02-29T10:00:00.000Z",
+            "2026-11-01T24:00:00.001Z",
+            "2026-11-01T10:00:00.000+",
+        ] {
+            assert_eq!(date_parse(not), None, "{not}");
+        }
+    }
+}

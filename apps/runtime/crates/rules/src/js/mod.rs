@@ -8,27 +8,8 @@
 
 pub mod pattern;
 
+pub use althar_kit::js::{is_space, length as len, trim};
 pub use pattern::Pattern;
-
-/// A string's `length` in JavaScript: its UTF-16 code units.
-pub fn len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
-/// What `\s` and `trim` take as space.
-pub fn is_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
 
 /// What `.` doesn't match, without the `s` flag.
 pub fn ends_line(c: char) -> bool {
@@ -38,11 +19,6 @@ pub fn ends_line(c: char) -> bool {
 /// What `\w` matches.
 pub fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
-}
-
-/// `text.trim()`.
-pub fn trim(text: &str) -> &str {
-    text.trim_matches(is_space)
 }
 
 /// `text.trimStart()`.
@@ -267,11 +243,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_trims_and_splits_as_javascript_does() {
-        assert_eq!(len("a😀"), 3);
-        assert_eq!(trim("\u{FEFF}\u{A0} x \u{3000}"), "x");
+    fn splits_at_space_as_javascript_does() {
         // NEL is space to Rust, not to JavaScript.
-        assert_eq!(trim("\u{85}x"), "\u{85}x");
         assert_eq!(split_spaces("  a \t\n b\u{85}c "), ["a", "b\u{85}c"]);
         assert_eq!(split_spaces(" "), [""]);
         assert_eq!(single_spaced(" a  b\n"), " a b ");

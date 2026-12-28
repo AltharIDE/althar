@@ -1,3 +1,5 @@
+# The pure rules agents' requests are read by (packages/runtime/src/policy; docs/plans/native/runtime.md, 1.2): what an
+# agent may do without asking, and how what it asks reads at a glance. Held to the TypeScript by vectors.
 [package]
 name = "althar-rules"
 version = "0.0.0"
@@ -11,6 +13,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+althar-kit = { path = "../kit" }
 regex.workspace = true
 ryu-js.workspace = true
 serde = { workspace = true, features = ["derive"] }

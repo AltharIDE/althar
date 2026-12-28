@@ -9,7 +9,7 @@
 use regex::Regex;
 
 /// What `\s` matches, inside a class.
-const SPACES: &str = r"\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}";
+pub const SPACES: &str = r"\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}";
 
 /// A pattern of the TypeScript's, made once: `static LOOKS: LazyLock<Pattern> = LazyLock::new(|| Pattern::new(r"…"))`.
 #[derive(Debug)]

@@ -1,0 +1,14 @@
+{
+  "extends": "../../../packages/runtime/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@althar/contracts": ["../../../packages/contracts/src/index.ts"],
+      "@althar/testing/vectors": ["../../../packages/runtime/node_modules/@althar/testing/src/vectors/vectors.ts"],
+      "@effect/vitest": ["../../../packages/runtime/node_modules/@effect/vitest/dist/index.d.ts"],
+      "effect": ["../../../packages/runtime/node_modules/effect/dist/index.d.ts"],
+      "effect/rpc": ["../../../packages/runtime/node_modules/effect/dist/rpc/index.d.ts"]
+    },
+    "typeRoots": ["../../../packages/runtime/node_modules/@types", "../../../node_modules/@types"]
+  },
+  "include": ["."]
+}

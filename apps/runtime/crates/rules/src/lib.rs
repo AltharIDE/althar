@@ -2,7 +2,8 @@
 //! as the TypeScript has them (docs/plans/native/runtime.md, 1.2). [`decide`] answers for a task's lead, [`reader`] for a
 //! role that only reads; [`always`] says what an "always" answer keeps, [`irreversible`] what can't be taken back, and
 //! [`git_runs`] which git a command runs. [`shell`] reads a command line into what a shell would run, and [`mcp`] what a
-//! call to one of the person's own servers does.
+//! call to one of the person's own servers does. How a request reads to a person is here too: a line at a glance
+//! ([`shell::short_command`]), a tool's name in plain words ([`tools`]) and a question's headline ([`questions`]).
 //!
 //! Nothing here runs a process, waits or keeps anything. What the rules look up on the disk (where a link leads, whether
 //! a folder is there, a stash's record) they ask of a [`system::Disk`], which a test may give; [`system::LocalDisk`] is
@@ -38,10 +39,12 @@ pub mod mcp;
 mod named;
 pub mod paths;
 mod places;
+pub mod questions;
 pub mod reader;
 pub mod request;
 pub mod shell;
 pub mod system;
+pub mod tools;
 
 pub use kinds::AS_ROOT_REASON;
 pub use named::matches_pattern;
