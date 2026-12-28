@@ -67,6 +67,13 @@ regex = "=1.13.1"
 toml = { version = "=1.2.3", default-features = false }
 unicode-normalization = "=0.1.26"
 
+# Addresses, read as the WHATWG's URL standard has them, which is how JavaScript's `URL` reads them: a remote's host and
+# path have to be the ones the TypeScript finds in it.
+url = "=2.5.9"
+
+# Text as a person's language sorts it, as JavaScript's `localeCompare` does with the same ICU data: a list of branches.
+icu_collator = { version = "=2.4.1", default-features = false, features = ["compiled_data"] }
+
 # Tests.
 tempfile = "=3.27.0"
 

@@ -1,0 +1,154 @@
+//! What a worktree holds, read without touching it (packages/runtime/src/kit/git/git.ts, `untouched` and `treeOf`): on a
+//! copy of its index, so the agent's own staging, or the person's, stays as it was.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+
+use crate::environment::Variables;
+use crate::failure::GitFailed;
+use crate::files::{Aside, copy_with_time};
+use crate::paths;
+use crate::runner::{Git, Run};
+
+/// Althar's own folder in a worktree, `.althar/`: its scratch, canvases, evidence and saved CI logs, whether or not the
+/// repository ignores it. Never the work itself.
+pub const ALTHAR_FOLDER: &str = ".althar";
+
+/// A copy of a worktree's index, in a folder of its own, which goes with it.
+struct IndexCopy {
+    folder: Aside,
+    index: PathBuf,
+}
+
+impl IndexCopy {
+    /// Git's environment on this index.
+    fn env(&self) -> Variables {
+        Variables::from([(
+            "GIT_INDEX_FILE".to_owned(),
+            self.index.to_string_lossy().into_owned(),
+        )])
+    }
+}
+
+impl Git {
+    /// A copy of a worktree's index, in a folder of its own: git may refresh the copy as it reads, never the worktree's
+    /// own. It keeps the index's own time. Git trusts a file whose size and times match what the index recorded, unless
+    /// it was written in the same moment as the index (racily clean), when it reads it again: a copy made now would
+    /// trust a file changed in that moment to the same size, as a checkout and an edit just after it do, and leave the
+    /// edit out. A failure is said as `args`', which it was made for.
+    async fn index_copy(&self, cwd: &Path, args: &[&str]) -> Result<IndexCopy, GitFailed> {
+        let named = self.git(cwd, ["rev-parse", "--git-path", "index"]).await?;
+        let index = paths::resolve(cwd, named);
+        let temporary = self.environment().temporary();
+        // Copied off the thread that asks: an index can be megabytes, and the disk busy.
+        let copied = tokio::task::spawn_blocking(move || {
+            let folder = Aside::new(&temporary, "althar-index-")?;
+            let copy = folder.path().join("index");
+            // No index yet, as in a repository nothing was ever staged in: git reads none.
+            copy_with_time(&index, &copy)?;
+            Ok(IndexCopy {
+                folder,
+                index: copy,
+            })
+        });
+        copied
+            .await
+            .unwrap_or_else(|gone| Err(gone.to_string()))
+            .map_err(|said: String| GitFailed::telling(args, cwd, said))
+    }
+
+    /// Runs `work`'s git commands in a folder someone else is working in, another task's worktree or the person's
+    /// checkout, without touching it: on a copy of its index, which `git diff` would otherwise refresh and write back
+    /// under its lock, and with git's optional locks off. What it reads of the files themselves it only reads. The copy
+    /// goes once the work ends.
+    pub async fn untouched<Fut: Future>(
+        &self,
+        cwd: &Path,
+        work: impl FnOnce(Self) -> Fut,
+    ) -> Result<Fut::Output, GitFailed> {
+        let copy = self.index_copy(cwd, &["diff"]).await?;
+        let mut aside = copy.env();
+        aside.insert("GIT_OPTIONAL_LOCKS".to_owned(), "0".to_owned());
+        let done = work(self.beside(aside)).await;
+        copy.folder
+            .clean("where another task's worktree was read")
+            .await;
+        Ok(done)
+    }
+
+    /// Runs git's commands one after another on a copy of a worktree's index: what the last one said.
+    async fn staged_aside(&self, cwd: &Path, commands: &[&[&str]]) -> Result<String, GitFailed> {
+        let copy = self.index_copy(cwd, &["add", "-A"]).await?;
+        let mut said = Ok(String::new());
+        for args in commands {
+            said = self.run(cwd, Run::new(*args).with(copy.env())).await;
+            if said.is_err() {
+                break;
+            }
+        }
+        // The index's copy goes as best it can: a folder git still holds a moment after it exits leaves the tree as it
+        // was read.
+        copy.folder.clean("where a worktree's tree was read").await;
+        said
+    }
+
+    /// What a worktree holds, as a tree id: tracked and untracked files alike, ignored ones aside, so any edit changes
+    /// it. It stages into a copy of the index, leaving the agent's own staging as it was.
+    pub async fn tree_of(&self, cwd: &Path) -> Result<String, GitFailed> {
+        self.staged_aside(cwd, &[&["add", "-A"], &["write-tree"]])
+            .await
+    }
+
+    /// What a worktree holds as its work, as a tree id: as `tree_of`, but Althar's own folder as its head commit has it,
+    /// so what a lead keeps there, a screenshot it hands as evidence, say, never counts, in a repository that doesn't
+    /// ignore it. Staging never goes into that folder: a clone the lead left there, with or without commits, is never
+    /// read.
+    pub async fn work_tree_of(&self, cwd: &Path) -> Result<String, GitFailed> {
+        self.staged_aside(
+            cwd,
+            &[
+                &["add", "-A", "--", ".", ":(exclude).althar"],
+                &["reset", "-q", "HEAD", "--", ALTHAR_FOLDER],
+                &["write-tree"],
+            ],
+        )
+        .await
+    }
+
+    /// A tree's work, as a tree id: the tree with Althar's own folder taken out of it, or the tree itself where it has
+    /// none. Every other entry is as it was, a submodule's commit too, whatever the repository's settings would have a
+    /// diff skip.
+    async fn work_of(&self, cwd: &Path, tree: &str) -> Result<String, GitFailed> {
+        let tree = format!("{tree}^{{tree}}");
+        let listed = self.exactly(cwd, ["ls-tree", "-z", &tree]).await?;
+        let entries: Vec<&str> = listed
+            .split('\0')
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        let kept: Vec<&str> = entries
+            .iter()
+            .copied()
+            // An entry with no tab before its name is all name, as the TypeScript cuts it.
+            .filter(|entry| {
+                entry.split_once('\t').map_or(*entry, |(_, name)| name) != ALTHAR_FOLDER
+            })
+            .collect();
+        if kept.len() == entries.len() {
+            return self.git(cwd, ["rev-parse", &tree]).await;
+        }
+        let input: String = kept.iter().flat_map(|entry| [*entry, "\0"]).collect();
+        let made = self.with_input(cwd, input, ["mktree", "-z"]).await?;
+        Ok(crate::js::trim(&made).to_owned())
+    }
+
+    /// Whether two trees, or commits, hold the same work: the same tree, Althar's own folder aside (`work_tree_of`).
+    /// False where git can't tell.
+    pub async fn same_work(&self, cwd: &Path, one: &str, other: &str) -> bool {
+        let Ok(one) = self.work_of(cwd, one).await else {
+            return false;
+        };
+        self.work_of(cwd, other)
+            .await
+            .is_ok_and(|other| one == other)
+    }
+}

@@ -53,9 +53,10 @@
     },
     "packages/runtime/tests/kit/background/startup.test.ts": {
       "rust": [
-        "apps/runtime/crates/kit/tests/startup.rs"
+        "apps/runtime/crates/kit/tests/startup.rs",
+        "apps/runtime/crates/git/tests/git/repositories.rs"
       ],
-      "owed": "Its first two cases build the whole runtime on a store and run git fetches behind the first screen: they are held once the composition root (R1) and althar-git (R2) are."
+      "owed": "Its first case builds the whole runtime on a store: it is held once the composition root (R1) is."
     },
     "packages/runtime/tests/kit/errors/errorCodes.test.ts": {
       "owed": "Its cases are codeOf and saidOf, which need the runtime's error types and @althar/words' words: they come with the protocol's ApiError (R1). The codes themselves are held already: the contract's ErrorCode read and written byte for byte (apps/runtime/crates/kit/tests/errors.rs, vectors/codes.json from tests/kit/errors/codeVectors.test.ts)."
@@ -111,6 +112,121 @@
         "apps/runtime/crates/kit/src/machine/groups/mod.rs"
       ],
       "owed": "The keeper's cases (built at first use, Node's quoting) are gone with the keeper: Job Objects come from windows-sys. Linux CPU groups (resourceGroups.ts) come with agents' processes (R3)."
+    },
+    "packages/runtime/tests/kit/git/commitIdentity.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/identity.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/commands.json",
+        "apps/runtime/crates/git/tests/vectors/answers.json",
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ]
+    },
+    "packages/runtime/tests/kit/git/forks.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/forks.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ]
+    },
+    "packages/runtime/tests/kit/git/git.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/repositories.rs",
+        "apps/runtime/crates/git/tests/git/records.rs",
+        "apps/runtime/crates/git/tests/git/trust.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/commands.json",
+        "apps/runtime/crates/git/tests/vectors/answers.json",
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ],
+      "owed": "What a window says of a computer with no git, or of a folder that is gone (errorWords), comes with the runtime's words of errors (R1). The failure and its code are held."
+    },
+    "packages/runtime/tests/kit/git/gitByIds.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/by_ids.rs"
+      ]
+    },
+    "packages/runtime/tests/kit/git/gitDeadline.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/deadline.rs"
+      ]
+    },
+    "packages/runtime/tests/kit/git/gitPrompts.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/prompts.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/commands.json",
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ],
+      "owed": "Its case of the coordinator's copy made from the last fetch where the remote doesn't answer in time is freshCopy's, which comes with worktrees (R2)."
+    },
+    "packages/runtime/tests/kit/git/gitRecords.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/records.rs",
+        "apps/runtime/crates/git/tests/git/repositories.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/commands.json",
+        "apps/runtime/crates/git/tests/vectors/answers.json"
+      ]
+    },
+    "packages/runtime/tests/kit/git/gitSaid.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/said.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/answers.json",
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ],
+      "owed": "What a cause comes to on a card (summarize) and in the window's words (errorWords) come with the runtime's words of errors (R1). The line of git's they are made of is held."
+    },
+    "packages/runtime/tests/kit/git/refStamps.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/refs.rs"
+      ]
+    },
+    "packages/runtime/tests/kit/git/sameContent.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/same_content.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/commands.json",
+        "apps/runtime/crates/git/tests/vectors/answers.json"
+      ]
+    },
+    "packages/runtime/tests/kit/git/sshHosts.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/ssh_hosts.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ]
+    },
+    "packages/runtime/tests/kit/git/standsOn.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/stands_on.rs"
+      ]
+    },
+    "packages/runtime/tests/kit/git/worktreeLinks.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/links.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ]
+    },
+    "packages/runtime/tests/policy/rules/pushGuard.test.ts": {
+      "rust": [
+        "apps/runtime/crates/git/tests/git/push_guard.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/git/tests/vectors/parsers.json"
+      ],
+      "owed": "The hooks folder is held, on environments and passes the Rust test writes by hand. What writes them, and the git commands a pass names and where each runs (guardEnv, passGuard, gitRunsOf), are the rules', which come with althar-rules."
     }
   }
 }

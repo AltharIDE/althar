@@ -29,8 +29,10 @@ on:
       - 'packages/runtime/scripts/**'
       - 'packages/runtime/src/api/testing/**'
       - 'packages/runtime/src/kit/**'
+      - 'packages/runtime/src/policy/rules/pushGuard.ts'
       - 'packages/runtime/src/store/instance/clientContext.ts'
       - 'packages/runtime/tests/kit/**'
+      - 'packages/runtime/tests/policy/rules/pushGuard.test.ts'
       - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
       - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
       - 'apps/desktop/e2e/startupProfile.ts'
@@ -76,7 +78,7 @@ jobs:
         working-directory: packages/persistence-sqlite
       - run: bun run test tests/states/lifecycles.test.ts tests/values/ids.test.ts tests/values/time.test.ts --maxWorkers=1
         working-directory: packages/domain
-      - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts --maxWorkers=1
+      - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors --maxWorkers=1
         working-directory: packages/runtime
 
   verify:
@@ -88,7 +90,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
-      CRATES: -p althar-domain -p althar-kit -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-rt-store -p althar-rt-read -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-rt-store -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:
         shell: bash

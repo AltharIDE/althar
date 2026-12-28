@@ -27,6 +27,7 @@ it, but for the wire's types the native app stands on, and the merge queue doesn
 | The wire, shared and served (task 2) | Done: `packages/contracts/rust` (`althar-wire`), which the native app's client stands on too, and `apps/runtime/crates/protocol`. Held to Effect's server frame by frame; the TypeScript client and the native one both pass against it. |
 | Migrations as SQL, and a store that opens both ways (task 1) | Done: `apps/runtime/crates/record`, at migration 0130. |
 | Domain and kit (task 4) | Done: `apps/runtime/crates/{domain,kit}`. macOS's and Windows' process readers are tested in CI alone. |
+| Git (task 7, ahead of its wave) | `apps/runtime/crates/git` is done: `kit/git` and the push guard's hooks folder, each command held to the TypeScript's by a `git` that writes down how it was started. Worktrees and diffs (`workspace/worktrees`) are to come, and what writes a guard's environment and passes comes with the rules. |
 | The harness, A/A (task 3) | Done: [`packages/runtime-conformance`](../../../packages/runtime-conformance), and the test control it asks (`packages/contracts/src/testing/control.ts`). The contract's 15 cases pass against the TypeScript runtime as a process, and four scenarios give no difference in ten runs each. The Rust owes its side of the control; the recorded end-to-end transcripts are still to come. CI runs it (`runtime.yml`, `compared`). |
 
 **R1, the reads of a real profile, is under way** (task 5). `althar-runtime` starts as the app starts it and serves 26 of the contract's 361
