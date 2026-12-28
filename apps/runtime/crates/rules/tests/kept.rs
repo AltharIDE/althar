@@ -63,6 +63,7 @@ macro_rules! kept {
 
 kept! {
     artifact_chat_folder: "artifactChatFolder", 10;
+    automation_words: "automationWords", 5;
     command_rules: "commandRules", 10;
     mcp_acts: "mcpActs", 30;
     push_guard: "pushGuard", 5;

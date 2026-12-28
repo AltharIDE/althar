@@ -247,6 +247,20 @@ pub fn always_rule_of(
     }
 }
 
+/// The rule an "always" answer keeps, of those its card offered: none for a scope it didn't offer, whatever words it has.
+pub fn remembered_of(
+    always: &Always,
+    decision: AlwaysDecision,
+    scope: AlwaysScope,
+) -> Option<AlwaysRule> {
+    let offered = match decision {
+        AlwaysDecision::Allow => &always.allow,
+        AlwaysDecision::Never => &always.deny,
+    };
+    let offered = offered.contains(&scope);
+    offered.then(|| always_rule_of(always, decision, scope))?
+}
+
 /// What an ask or a refusal is counted as (ADR-071), so the person sees which mostly get worked around.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TallyKind {
@@ -332,5 +346,54 @@ pub fn tally_kind_of(
     match firmest {
         None => TallyKind::Other,
         Some(kept) => kept.rule.map_or(TallyKind::Unclear, TallyKind::Rule),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// packages/runtime/tests/policy/permissions/allowAlways.test.ts, "the rule an always answer keeps".
+    #[test]
+    fn keeps_the_rule_offered_and_none_that_wasnt() {
+        use AlwaysDecision::{Allow, Never};
+        use AlwaysScope::{Exact, Kind, Prefix};
+        let always = Always {
+            command: Some("make deploy".to_owned()),
+            prefix: Some("make deploy".to_owned()),
+            kind: Some(RuleId::Deploy),
+            allow: vec![Exact, Prefix],
+            deny: vec![Exact, Prefix, Kind],
+        };
+        let command = |matches| AlwaysRule::Command {
+            decision: Allow,
+            pattern: "make deploy".to_owned(),
+            matches,
+        };
+        assert_eq!(
+            remembered_of(&always, Allow, Exact),
+            Some(command(Match::Exact))
+        );
+        assert_eq!(
+            remembered_of(&always, Allow, Prefix),
+            Some(command(Match::Prefix))
+        );
+        let never = AlwaysRule::Kind {
+            decision: Never,
+            kind: RuleId::Deploy,
+        };
+        assert_eq!(remembered_of(&always, Never, Kind), Some(never));
+        assert_eq!(remembered_of(&always, Allow, Kind), None);
+        // Nor one whose words it hasn't, whatever it says it offers.
+        let bare = Always {
+            command: None,
+            prefix: None,
+            kind: None,
+            allow: AlwaysScope::ALL.to_vec(),
+            deny: Vec::new(),
+        };
+        for scope in AlwaysScope::ALL {
+            assert_eq!(remembered_of(&bare, Allow, scope), None);
+        }
     }
 }
