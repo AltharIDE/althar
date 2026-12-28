@@ -1,3 +1,4 @@
+import type { QuotaUse } from '../../agents/accounts/quotaBlocks'
 import type { LimitCall, MessageSender } from '@althar/contracts'
 import type { CommandEnvelope, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
@@ -34,8 +35,7 @@ import type { Sessions } from '../../sessions/sessions'
 import { SessionFailed } from '../../kit/errors/errors'
 import { diagnose, type SessionLogs } from '../../agents/installs/startCause'
 import type { WorkerExecutionPlatform } from '../../store/plans/workerExecution'
-import { taskWorker } from '../../store/plans/workerExecution'
-import { workerChoiceFor } from '../../workspace/workers/workerOpening'
+import { stepPlaceFor, workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { addItem } from '../../store/threads/threads'
 
 export interface LimitedStep {
@@ -134,6 +134,9 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const workerChoice = (run: RunRow, step: string) =>
     step === 'implement' || step === 'settle' ? workerChoiceFor(dependencies.workers, run.projectId, run.taskId) : Effect.succeed(undefined)
 
+  /** Where the step runs for each who could take it, a review too: whose quotas count for it. */
+  const placeOf = (run: RunRow, step: string) => stepPlaceFor(dependencies.workers, run, step)
+
   /**
    * Whether work goes on with the agent's next account here: only where
    * the project turned that on (ADR-012), and another of its accounts the
@@ -166,7 +169,17 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const lighterModel = (run: RunRow, agentId: string, model: string | null) =>
     model === null
       ? Effect.succeed(undefined)
-      : autoModels.lighter({ taskId: run.taskId, projectId: run.projectId, threadId: run.threadId, agentId, model }).pipe(
+      : placeOf(run, 'implement').pipe(
+          Effect.flatMap((place) =>
+            autoModels.lighter({
+              taskId: run.taskId,
+              projectId: run.projectId,
+              threadId: run.threadId,
+              agentId,
+              model,
+              workerId: place({ agentId, model }),
+            }),
+          ),
           Effect.flatMap((next) =>
             Effect.map(workerChoice(run, 'implement'), (worker) =>
               next === undefined || worker?.accepts(next) === false ? undefined : next,
@@ -211,10 +224,9 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         ...(worker === undefined ? {} : { accepts }),
       })
       if (way.kind === 'elsewhere') return undefined
-      const out = yield* limits.exhausted(planned.agentId, run.projectId, {
-        model: planned.model ?? null,
-        workerId: worker?.workerId ?? null,
-      })
+      const place = yield* placeOf(run, step)
+      const on = { agentId: planned.agentId, model: planned.model ?? null }
+      const out = yield* limits.exhausted(planned.agentId, run.projectId, { model: on.model, workerId: place(on) })
       const low = Option.isSome(out)
         ? Option.none<Room>()
         : yield* limits.nearlyOut(planned.agentId, run.projectId, planned.model ?? undefined)
@@ -223,7 +235,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const next = yield* limits.free({
         // Out, another provider of the same agent may have a quota of its own; nearly out, the step goes to another agent.
         besides: Option.isSome(out) ? [] : [planned.agentId],
-        ...(worker === undefined ? {} : { accepts, workerId: worker.workerId }),
+        ...(worker === undefined ? {} : { accepts }),
+        workerId: place,
         projectId: run.projectId,
         withRoom: Option.isSome(low),
         planned,
@@ -263,12 +276,13 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const moveOn = (yield* usageLimitOfRun(run)) === 'move'
       // Known to be out, it isn't started to find that out again: it waits, or asks. Tried again now and then where no reset is
       // known, it starts, as that try.
-      const use = { model: planned.model ?? null, workerId: worker?.workerId ?? null }
+      const planModel = planned.model ?? null
+      const use = { model: planModel, workerId: (yield* placeOf(run, step))({ agentId: planned.agentId, model: planModel }) }
       const out = Option.getOrNull(yield* limits.out(planned.agentId, run.projectId, use))
       const low =
         moveOn && worker !== undefined
           ? yield* limits.nearlyOut(planned.agentId, run.projectId, planned.model ?? undefined)
-          : yield* lowAtStart(run, planned)
+          : yield* lowAtStart(run, planned, use)
       if (out === null && Option.isNone(low)) return false
       if (
         !startFailed &&
@@ -314,7 +328,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   ) =>
     Effect.gen(function* () {
       const { agentId, accountId } = session
-      if ((yield* workerChoice(run, step)) !== undefined) return Option.none<{ accountId: string; said: string }>()
+      // On a worker it is that one's sign-in, whichever account it is under here.
+      if ((yield* placeOf(run, step))({ agentId, model }) !== null) return Option.none<{ accountId: string; said: string }>()
       const room = yield* limits.room(accountId, model ?? undefined)
       if (Option.isNone(room) || room.value.leftPercent >= NEARLY_OUT) return Option.none<{ accountId: string; said: string }>()
       if (Option.isSome(yield* limits.exhaustedAccount(accountId, { model })) || !(yield* limits.rotates(run.projectId)))
@@ -370,7 +385,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
           Option.isNone(
             yield* limits.exhausted(implement.agentId, run.projectId, {
               model: implement.model ?? null,
-              workerId: yield* taskWorker(run.taskId),
+              workerId: (yield* placeOf(run, 'settle'))({ agentId: implement.agentId, model: implement.model ?? null }),
             }),
           ) &&
           Option.isNone(yield* limits.nearlyOut(implement.agentId, run.projectId, implement.model ?? undefined))
@@ -403,13 +418,12 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
    * moves on (`insteadOf` has moved it, or it starts on what is left), and
    * none where the agent is out already, which `heldLow` holds it for.
    */
-  const lowAtStart = (run: RunRow, planned: PlanStep) =>
+  const lowAtStart = (run: RunRow, planned: PlanStep, use: QuotaUse) =>
     Effect.gen(function* () {
       if ((yield* usageLimitOfRun(run)) === 'move') return Option.none<Room>()
       // Turned off, its step goes elsewhere as it starts (Limits' `route`): never held for its reset.
       if (yield* isAgentOff(planned.agentId)) return Option.none<Room>()
-      if (Option.isSome(yield* limits.exhausted(planned.agentId, run.projectId, { model: planned.model ?? null })))
-        return Option.none<Room>()
+      if (Option.isSome(yield* limits.exhausted(planned.agentId, run.projectId, use))) return Option.none<Room>()
       return yield* limits.nearlyOut(planned.agentId, run.projectId, planned.model ?? undefined)
     })
 
@@ -494,7 +508,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
     Effect.gen(function* () {
       const currentModel = yield* modelOnStep(on.run.taskId, on.step, agentId)
       const worker = yield* workerChoice(on.run, on.step)
-      const use = { model: currentModel, workerId: worker?.workerId ?? null }
+      const place = yield* placeOf(on.run, on.step)
+      const use = { model: currentModel, workerId: place({ agentId, model: currentModel }) }
       const out = Option.getOrNull(
         yield* accountId === null ? limits.out(agentId, on.run.projectId, use) : limits.outAccount(accountId, use),
       )
@@ -509,14 +524,14 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         const tried: ModelChoice[] = []
         for (;;) {
           const next =
-            !off && worker === undefined && (yield* nextAccount(agentId, on.run.projectId, currentModel))
+            // On a worker, each account of the agent here is the one sign-in it has there.
+            !off && use.workerId === null && (yield* nextAccount(agentId, on.run.projectId, currentModel))
               ? { agentId, model: currentModel, ownWork: false }
               : yield* limits.free({
                   besides: besidesOf(agentId, off, out),
                   projectId: on.run.projectId,
-                  ...(worker === undefined
-                    ? {}
-                    : { accepts: (choice) => worker.accepts(choice) && !wasTried(tried, choice), workerId: worker.workerId }),
+                  ...(worker === undefined ? {} : { accepts: (choice) => worker.accepts(choice) && !wasTried(tried, choice) }),
+                  workerId: place,
                   ...(planned === undefined ? {} : { planned }),
                   from: { agentId, model: currentModel },
                   ...(other === undefined ? {} : { other, ...(on.step === 'review' ? { reviewing: true } : {}) }),
@@ -621,12 +636,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       })
       // Where the project asks but no one could take it over, there is nothing to choose: it waits for the reset, as where
       // nothing was free to move it to (DEV-173). Not started yet, nearly out, starting on what is left is a choice still.
-      const noOne =
-        policy === 'ask' &&
-        out !== null &&
-        resetsAt !== null &&
-        low === undefined &&
-        !(yield* limits.canTakeOver(choices, worker?.workerId ?? null))
+      const alone = policy === 'ask' && low === undefined && !(yield* limits.canTakeOver(choices, yield* placeOf(on.run, on.step)))
+      const noOne = alone && out !== null && resetsAt !== null
       if ((policy === 'ask' && !noOne) || ((out === null || resetsAt === null) && !(policy === 'move' && worker !== undefined)))
         return yield* stuck(
           on.run,
@@ -637,7 +648,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
               accountId,
               resetsAt,
               choices,
-              ...(out !== null && resetsAt === null ? { triesAt: out.until } : {}),
+              // Tried again by itself, unless who goes on with it is the person's to say: their project asks, and someone could.
+              ...(out !== null && resetsAt === null && (policy !== 'ask' || alone) ? { triesAt: out.until } : {}),
               ...(low === undefined ? {} : { left: low.leftPercent }),
             },
           },

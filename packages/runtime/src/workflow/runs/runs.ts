@@ -1,5 +1,5 @@
 import type { PlaceTo, TaskPlaced } from '../../workspace/workers/taskPlaces'
-import { workerChoiceFor } from '../../workspace/workers/workerOpening'
+import { stepPlaceFor, workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { readGoal } from '../../sessions/threadGoals'
 import { createHash } from 'node:crypto'
 import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRoute } from '@althar/contracts'
@@ -1739,7 +1739,8 @@ export class Runs extends Context.Service<
           const worker = on.step === 'review' ? undefined : yield* workerChoiceFor(workers, on.run.projectId, on.taskId)
           return yield* limits.free({
             besides: [failed.agentId],
-            ...(worker === undefined ? {} : { accepts: worker.accepts, workerId: worker.workerId }),
+            ...(worker === undefined ? {} : { accepts: worker.accepts }),
+            workerId: yield* stepPlaceFor(workers, on.run, on.step),
             projectId: on.run.projectId,
             from: own ? planned : failed,
             ...(planned === undefined ? {} : { planned }),

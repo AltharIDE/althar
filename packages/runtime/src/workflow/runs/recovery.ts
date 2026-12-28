@@ -41,7 +41,7 @@ import { backoff, contained } from '../../store/instance/failures'
 import { isAgentOff } from '../../agents/models/preferences'
 import { NO_REPORT } from '../../agents/models/missedReports'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
-import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
+import { type Limits, type ModelChoice, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
 import type { QuotaUse } from '../../agents/accounts/quotaBlocks'
 import { moveAttempt, moveAttemptFrom, reopenAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
@@ -70,8 +70,8 @@ import { moveRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { standInOf, whenBack } from '../../sessions/standIn'
 import { addItem } from '../../store/threads/threads'
-import { taskWorker, type WorkerExecutionPlatform } from '../../store/plans/workerExecution'
-import { workerChoiceFor } from '../../workspace/workers/workerOpening'
+import type { WorkerExecutionPlatform } from '../../store/plans/workerExecution'
+import { stepPlaceFor, workerChoiceFor } from '../../workspace/workers/workerOpening'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { summarize } from '../../store/words/words'
 
@@ -1284,7 +1284,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const out =
           agentId === null
             ? Option.none()
-            : yield* limits.out(agentId, current.projectId, { model, workerId: yield* workerOn(kind, current.taskId) })
+            : yield* limits.out(agentId, current.projectId, { model, workerId: yield* workerOn(kind, current, { agentId, model }) })
         const carried = yield* Effect.exit(
           Option.isSome(out)
             ? outOfUsage(
@@ -1600,9 +1600,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         })
       })
 
-    /** The worker a step runs on, whose own quotas count for it; none for a review, whose reviewer may read here instead. */
-    const workerOn = (step: StuckInfo['step'], taskId: string) =>
-      step === 'implement' || step === 'settle' ? taskWorker(taskId) : Effect.succeed(null)
+    /** The worker a step runs on for who takes it, whose own quotas count for it; null for here. */
+    const workerOn = (step: StuckInfo['step'], task: { readonly projectId: string; readonly taskId: string }, choice: ModelChoice) =>
+      Effect.map(stepPlaceFor(dependencies.workers, task, step), (place) => place(choice))
 
     /** When what waits for a quota goes on: `out`, while it is out; `quota`, where it isn't seen to work yet, so going on is a try of it. */
     interface Next {
@@ -1628,7 +1628,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         const { agentId, accountId, projectId, use } = waits
         const out = yield* accountId === null ? limits.out(agentId, projectId, use) : limits.outAccount(accountId, use)
         if (Option.isSome(out)) return { at: Date.parse(out.value.until), out: out.value } satisfies Next
-        const unsure = yield* accountId === null ? limits.exhausted(agentId, projectId, use) : limits.exhaustedAccount(accountId, use)
+        const unsure = yield* accountId === null ? limits.blocked(agentId, projectId, use) : limits.blockedAccount(accountId, use)
         if (Option.isNone(unsure)) return { at: 0 } satisfies Next
         const quota = unsure.value.accountId
         const last = triedAt.get(quota)
@@ -1978,7 +1978,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             agentId: hold.heldFor,
             accountId: hold.account ?? null,
             projectId: step.projectId,
-            use: { model: hold.model ?? null, workerId: yield* workerOn(stepOf(step.nodeKey), step.taskId) },
+            use: {
+              model: hold.model ?? null,
+              workerId: yield* workerOn(stepOf(step.nodeKey), step, { agentId: hold.heldFor, model: hold.model ?? null }),
+            },
           }
           const next: Next =
             off || connection || hold.why === undefined || hold.left !== undefined
@@ -2027,8 +2030,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               run: lookAtCause({ id: card.id, agentId: card.agentId, key: card.key, path: card.path }),
             })
         for (const id of causeLooked.keys()) if (!causes.some((card) => card.id === id)) causeLooked.delete(id)
-        // A step whose agent ran out with no reset known and nothing else free, which asked the person: it doesn't wait on them
-        // alone. Its usage seen to be back, or its next try due, it goes on, as their "Try again" would have it.
+        // A step whose agent ran out with no reset known and nothing else free, on a card that says when it is tried again: it
+        // doesn't wait on the person alone. Its usage seen to be back, or its next try due, it goes on, as their "Try again"
+        // would have it. One without a time to try asks who goes on with it, which stays the person's to say.
         const outs = yield* sql<{ id: string; projectId: ProjectId; taskId: string; payload: string }>`
             SELECT q.id, q.project_id, q.task_id, q.payload FROM attention_requests q
             JOIN tasks k ON k.id = q.task_id JOIN projects p ON p.id = q.project_id
@@ -2036,19 +2040,18 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         for (const card of outs) {
           const info = JSON.parse(card.payload) as StuckInfo
           const { agentId, limit, why } = info
-          if (why !== 'usage_limit' || agentId === null || limit === undefined || limit.resetsAt !== null || limit.left !== undefined)
-            continue
+          if (why !== 'usage_limit' || agentId === null || limit?.triesAt === undefined) continue
           const next = yield* Effect.gen(function* () {
             const model = yield* modelOnStep(card.taskId, info.step, agentId)
-            const use = { model, workerId: yield* workerOn(info.step, card.taskId) }
+            const use = { model, workerId: yield* workerOn(info.step, card, { agentId, model }) }
             return yield* nextTry({ agentId, accountId: limit.accountId, projectId: card.projectId, use })
           }).pipe(contained('Runs.held', () => undefined))
           if (next === undefined) continue
           due.push({ key: `usage:${card.id}`, at: next.at, run: trying(next, usageAgain(card.id, agentId, limit.accountId)) })
         }
         // A lead standing in for the one a usage limit stopped gives the thread back once that one has usage again (sessions/standIn.ts).
-        const standing = yield* sql<{ sessionId: string; threadId: string; projectId: ProjectId }>`
-            SELECT s.id AS session_id, s.thread_id, s.project_id FROM provider_sessions s
+        const standing = yield* sql<{ sessionId: string; threadId: string; projectId: ProjectId; workerId: string | null }>`
+            SELECT s.id AS session_id, s.thread_id, s.project_id, s.worker_id FROM provider_sessions s
             JOIN threads t ON t.id = s.thread_id
             WHERE s.state IN ('active', 'waiting_approval') AND t.kind IN ('coordinator', 'task')
               AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
@@ -2060,7 +2063,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             continue
           const standsIn = yield* standInOf(one.sessionId, limits.sameModel).pipe(contained('Runs.held', () => Option.none()))
           if (Option.isNone(standsIn)) continue
-          const at = yield* whenBack(standsIn.value, (given) => limits.spent(given, one.projectId)).pipe(
+          const at = yield* whenBack(standsIn.value, (given) => limits.spent({ ...given, workerId: one.workerId }, one.projectId)).pipe(
             contained('Runs.held', () => Option.none<number>()),
           )
           if (Option.isNone(at)) continue

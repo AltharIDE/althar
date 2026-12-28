@@ -168,7 +168,60 @@ describe('work whose quota is known to be out', () => {
   })
 })
 
+/** The agent's plan has nothing left by its reading, though no turn was refused; when it resets isn't said. */
+const usedUp = (agentId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const account = yield* accountOf(agentId)
+    const observedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+    const windows = JSON.stringify([{ kind: 'weekly', usedPercent: 100 }])
+    yield* sql`INSERT INTO plan_usage_readings ${sql.insert({ accountId: account.id, agentId, source: 'agent', plan: 'Plan', windows, observedAt })}`
+  })
+
+describe('work whose plan has nothing left by its reading', () => {
+  it.effect('isn’t started to be refused, where nothing else is free, and says when it is tried', () =>
+    Effect.gen(function* () {
+      const task = yield* planned([step('implement', 'opencode')])
+      yield* usedUp('opencode')
+      yield* task.start
+      const [call] = yield* until(calls, (all) => all.length === 1)
+      assert.strictEqual(call?.why, 'usage_limit')
+      assert.isNull(call?.limit?.resetsAt)
+      assert.isString(call?.limit?.triesAt)
+      assert.isEmpty(yield* started)
+    }).pipe(Effect.provide(withAgents({}, ['claude-code', 'codex'])), onTestClock),
+  )
+
+  it.effect('goes to another model where one is free', () =>
+    Effect.gen(function* () {
+      const task = yield* planned([step('implement', 'opencode')])
+      yield* usedUp('opencode')
+      yield* task.start
+      yield* until(cardOf(task.projectId), (card) => card?.phase === 'ready')
+      assert.notInclude(yield* started, 'opencode')
+    }).pipe(Effect.provide(withAgents({})), onTestClock),
+  )
+})
+
 describe('work that waits for a quota with no known reset', () => {
+  it.effect('stays the person’s to say where their project asks and another could take it, however long they are', () =>
+    Effect.gen(function* () {
+      const task = yield* planned([step('implement', 'opencode')])
+      yield* (yield* Policies).setUsageLimit(task.projectId, 'ask', (yield* Instance).personId)
+      yield* ranOut('opencode', null)
+      yield* task.start
+      const [call] = yield* until(calls, (all) => all.length === 1)
+      assert.isNull(call?.limit?.resetsAt)
+      assert.isUndefined(call?.limit?.triesAt)
+      yield* TestClock.adjust(Duration.hours(3))
+      assert.deepStrictEqual(
+        (yield* calls).map((one) => one.id),
+        [call?.id],
+      )
+      assert.isEmpty(yield* started)
+    }).pipe(Effect.provide(withAgents({})), onTestClock),
+  )
+
   it.effect('asks, saying when it is tried again, and tries by itself at pauses that grow until it works', () => {
     const usage: { until?: number } = {}
     return Effect.gen(function* () {

@@ -9,6 +9,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Accounts } from '../../src/agents/accounts/accounts'
+import { keepRanOut } from '../../src/agents/accounts/quotaBlocks'
 import { Instance } from '../../src/store/instance/instance'
 import type { RuntimeOptions } from '../../src/store/instance/config'
 import type { WorkerExecution } from '../../src/store/plans/workerExecution'
@@ -92,40 +94,49 @@ const cards = (projectId: string) =>
     return snapshot.items.flatMap((item) => (item.kind === 'task' ? [item.content] : []))
   })
 
-/** A task with a review, placed on the worker, started: done once its card is ready. */
-const reviewedOnWorker = Effect.gen(function* () {
-  const projects = yield* Projects
-  const instance = yield* Instance
-  const plans = yield* Plans
-  const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
-  const title = 'Check the build [lead:edit] [lead:finish] [review:pass]'
-  const task = yield* projects.createTask({
-    envelope: yield* Runtime.envelope('task.create', {}),
-    projectId: project.projectId,
-    title,
-    description: withWork(title, true),
-    draft: true,
-  })
-  const id = yield* plans.propose({
-    projectId: project.projectId as ProjectId,
-    taskId: task.taskId,
-    actorId: instance.personId,
-    steps: [
-      { key: 'implement', agentId: 'claude-code', model: null, skipped: false },
-      { key: 'review', agentId: 'codex', model: null, skipped: false },
-    ],
-    reason: null,
-  })
-  yield* plans.start(id, instance.personId, workerId)
-  const sql = yield* SqlClient.SqlClient
-  const reviewer = sql<{ thread: string; agent: string }>`
+/**
+ * A task with a review, placed on the worker, started: done once its card is ready. `outOn`: its reviewer's agent is known to
+ * be out of usage there, on that worker, or, where null, on this computer.
+ */
+const reviewedAfter = (outOn?: string | null) =>
+  Effect.gen(function* () {
+    const projects = yield* Projects
+    const instance = yield* Instance
+    const plans = yield* Plans
+    const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+    const title = 'Check the build [lead:edit] [lead:finish] [review:pass]'
+    const task = yield* projects.createTask({
+      envelope: yield* Runtime.envelope('task.create', {}),
+      projectId: project.projectId,
+      title,
+      description: withWork(title, true),
+      draft: true,
+    })
+    const id = yield* plans.propose({
+      projectId: project.projectId as ProjectId,
+      taskId: task.taskId,
+      actorId: instance.personId,
+      steps: [
+        { key: 'implement', agentId: 'claude-code', model: null, skipped: false },
+        { key: 'review', agentId: 'codex', model: null, skipped: false },
+      ],
+      reason: null,
+    })
+    if (outOn !== undefined) {
+      const [account] = yield* (yield* Accounts).of('codex')
+      const quota = { provider: null, pool: null, workerId: outOn, resetsAt: null, refused: true }
+      yield* keepRanOut({ agentId: 'codex', agentName: 'Codex', accountId: account?.id ?? '', quota })
+    }
+    yield* plans.start(id, instance.personId, workerId)
+    const sql = yield* SqlClient.SqlClient
+    const reviewer = sql<{ thread: string; agent: string }>`
     SELECT t.id AS thread, s.agent_id AS agent FROM threads t JOIN provider_sessions s ON s.thread_id = t.id
     WHERE t.task_id = ${task.taskId} AND t.kind = 'step'`
-  const [step] = yield* until(reviewer, (rows) => rows.length > 0)
-  yield* until(cards(project.projectId), (all) => all.some((card) => card.phase === 'ready'))
-  const [lead] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId} AND access = 'write'`
-  return { lead: lead?.path ?? '', step: step?.thread ?? '' }
-})
+    const [step] = yield* until(reviewer, (rows) => rows.length > 0)
+    yield* until(cards(project.projectId), (all) => all.some((card) => card.phase === 'ready'))
+    const [lead] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId} AND access = 'write'`
+    return { lead: lead?.path ?? '', step: step?.thread ?? '', reviewer: step?.agent ?? '' }
+  })
 
 const withWorkers = (workers: NonNullable<RuntimeOptions['workers']>) =>
   Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { workers })))
@@ -134,7 +145,7 @@ describe('a task’s review on its worker', () => {
   it.live('runs beside the task’s folder there, in a copy of what the round reads', () => {
     const { asked, workers } = onWorker(true)
     return Effect.gen(function* () {
-      const { lead, step } = yield* reviewedOnWorker
+      const { lead, step } = yield* reviewedAfter()
       assert.deepStrictEqual(asked.leads, ['claude-code'])
       // Opened beside the lead's folder, by its path on the workspace, in a copy of the workspace's review copy of it.
       assert.deepStrictEqual(asked.reviewers, [{ providerId: 'codex', worktree: lead, copy: reviewCopyOf(lead), directory: '' }])
@@ -151,12 +162,33 @@ describe('a task’s review on its worker', () => {
   it.live('runs on the workspace where the reviewer’s agent can’t run on the worker, and says why', () => {
     const { asked, workers } = onWorker(false)
     return Effect.gen(function* () {
-      const { step } = yield* reviewedOnWorker
+      const { step } = yield* reviewedAfter()
       assert.deepStrictEqual(asked.reviewers, [])
       const said = (yield* items(step)).filter(
         (item) => item.kind === 'notice' && String(item.content.title ?? '') === 'Reviewing on the workspace, not on build-box.',
       )
       assert.lengthOf(said, 1)
+    }).pipe(Effect.provide(withWorkers(workers)))
+  })
+
+  it.live('goes there though the reviewer’s agent is out of usage here, whose sign-in it doesn’t use', () => {
+    const { asked, workers } = onWorker(true)
+    return Effect.gen(function* () {
+      const { reviewer } = yield* reviewedAfter(null)
+      assert.strictEqual(reviewer, 'codex')
+      assert.lengthOf(asked.reviewers, 1)
+    }).pipe(Effect.provide(withWorkers(workers)))
+  })
+
+  it.live('goes to another reviewer where the worker’s own sign-in is out, never started there to find that out', () => {
+    const { asked, workers } = onWorker(true)
+    return Effect.gen(function* () {
+      const { reviewer } = yield* reviewedAfter(workerId)
+      assert.notStrictEqual(reviewer, 'codex')
+      assert.notInclude(
+        asked.reviewers.map((one) => one.providerId),
+        'codex',
+      )
     }).pipe(Effect.provide(withWorkers(workers)))
   })
 })
