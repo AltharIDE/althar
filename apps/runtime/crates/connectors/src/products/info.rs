@@ -22,6 +22,7 @@ use crate::credentials::AdapterOptions;
 use crate::http::{Fetch, without_trailing_slashes};
 use crate::model::{CodeHost, Hosting, Product, Service, Tracker};
 use crate::trackers::linear::{Linear, access_linear};
+use crate::trackers::trello::{Trello, access_trello};
 
 /// A product's hosted service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -511,6 +512,8 @@ static TRELLO_INFO: ProductInfo = ProductInfo {
             },
         ],
     },
+    make: Some(|options| tracker_alone(Trello::new(&options))),
+    access: Some(access_trello),
     // Trello allows a hundred calls in ten seconds a token.
     paced: Some(150),
     ..plain(Product::Trello, Service::Trello, "Trello")

@@ -12,12 +12,12 @@ use althar_connectors::shape::Shape;
 use althar_connectors::trackers::jira::text::{
     AdfNode, adf_of, markdown_of_adf, markdown_of_wiki, wiki_of,
 };
-use althar_connectors::trackers::linear;
 use althar_connectors::trackers::linear::resources::{
     LinearResource, linear_relation_change, linear_relations_request,
 };
+use althar_connectors::trackers::{linear, trello};
 use futures_util::future::BoxFuture;
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::form_urlencoded::Serializer;
 
 use crate::adapters::text;
@@ -238,6 +238,23 @@ fn of_linear(step: &Step) -> Option<Value> {
     }
 }
 
+fn of_trello(step: &Step) -> Option<Value> {
+    let input = &step.input;
+    match step.call.as_str() {
+        "madeAt" => ok(trello::made_at(text(&input[0]))),
+        "searchQuery" => {
+            let archive = match text(&input[1]) {
+                "open" => trello::Archive::Open,
+                _ => trello::Archive::Archived,
+            };
+            let mut query = input[0].clone();
+            query["state"] = json!("open");
+            ok(trello::search_query(&read(&query), archive))
+        }
+        _ => None,
+    }
+}
+
 impl Play for Helpers {
     fn play<'a>(&'a self, step: &'a Step) -> BoxFuture<'a, Option<Value>> {
         Box::pin(async move {
@@ -245,6 +262,7 @@ impl Play for Helpers {
                 "accessGitHub" => self.access(github::access_github, &step.input[0]).await,
                 "accessGitLab" => self.access(gitlab::access_gitlab, &step.input[0]).await,
                 "accessLinear" => self.access(linear::access_linear, &step.input[0]).await,
+                "accessTrello" => self.access(trello::access_trello, &step.input[0]).await,
                 "accessBitbucketCloud" => {
                     let access = cloud::access_bitbucket_cloud;
                     self.access(access, &step.input[0]).await
@@ -258,7 +276,8 @@ impl Play for Helpers {
                     .or_else(|| of_gitlab(step))
                     .or_else(|| of_bitbucket(step))
                     .or_else(|| of_jira(step))
-                    .or_else(|| of_linear(step)),
+                    .or_else(|| of_linear(step))
+                    .or_else(|| of_trello(step)),
             }
         })
     }

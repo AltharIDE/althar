@@ -11,7 +11,7 @@ How Althar talks to code hosts and trackers, in Rust: what `packages/connectors`
 | `credentials` | What signs Althar in, and signing in with a browser | `credentials/` |
 | `checks` | How a check asks what a connection may do | `checks/` |
 | `code_hosts` | An adapter for each code host (`github`, `gitlab`, `bitbucket`), and what several share: releases, mentions, posting a review a comment at a time, bringing a branch up to date in a copy | `codeHosts/` |
-| `trackers` | An adapter for each tracker that is one alone (`linear`), Linear's uploads and other resources, and Jira's text | `trackers/` |
+| `trackers` | An adapter for each tracker that is one alone (`linear`, `trello`), Linear's uploads and other resources, and Jira's text | `trackers/` |
 | `service_api` | A call past the model, as an agent writes one | `serviceApi/` |
 | `shape`, `json`, `dates` | An answer read as Effect's schemas read it, and JSON and dates as JavaScript writes them | |
 
