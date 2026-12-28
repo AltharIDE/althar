@@ -6,6 +6,7 @@
 //! here, as the agents said it against an API host that refused, dropped or failed them.
 
 use althar_kit::js::{self, patterns};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::Failure;
@@ -13,13 +14,15 @@ use super::reset::{Now, reset_time};
 use crate::json::stringify;
 
 /// A failure, classed.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Classified {
     /// What it is.
     pub failure: Failure,
     /// What the agent said.
     pub message: String,
     /// When a usage limit resets, as ISO 8601 in UTC, if the agent said.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<String>,
 }
 
@@ -232,7 +235,8 @@ pub fn raw_of(error: &Value) -> Option<String> {
 }
 
 /// How grave a failure an agent reported is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// The agent goes on: it is trying again by itself.
     Warning,

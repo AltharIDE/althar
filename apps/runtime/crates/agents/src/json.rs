@@ -188,15 +188,48 @@ fn mended(text: &str) -> String {
     out
 }
 
+/// Every whole number written as a fraction (`200000.0`, `2e5`) made the whole number JavaScript reads it as, so a count is
+/// one whichever way an agent's language writes it.
+fn whole(value: &mut Value) {
+    /// Every whole number up to here is a double of its own.
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    match value {
+        Value::Number(number) if number.is_f64() => {
+            let double = number.as_f64().unwrap_or_default();
+            if double.fract() == 0.0 && double.abs() <= EXACT {
+                *number = Number::from(double as i64);
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(whole),
+        Value::Object(fields) => fields.values_mut().for_each(whole),
+        _ => {}
+    }
+}
+
 /// `JSON.parse(text)`, or why it isn't JSON.
 pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
-    serde_json::from_str(text).or_else(|error| {
+    let read = serde_json::from_str(text).or_else(|error| {
         if text.contains("\\u") {
             serde_json::from_str(&mended(text))
         } else {
             Err(error)
         }
+    });
+    read.map(|mut value| {
+        whole(&mut value);
+        value
     })
+}
+
+/// A text field that says something once trimmed, trimmed.
+pub(crate) fn words(value: Option<&Value>) -> Option<&str> {
+    let text = althar_kit::js::trim(value?.as_str()?);
+    (!text.is_empty()).then_some(text)
+}
+
+/// A text field that isn't empty.
+pub(crate) fn filled(value: Option<&Value>) -> Option<&str> {
+    value?.as_str().filter(|text| !text.is_empty())
 }
 
 /// An object's fields: none for a list, a text or nothing.

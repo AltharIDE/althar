@@ -3,6 +3,7 @@
 //! runtime; the README says what of it is here.
 #![warn(missing_docs)]
 
+pub mod connection;
 mod dates;
 pub mod failures;
 pub mod json;
@@ -10,4 +11,6 @@ pub mod paths;
 pub mod processes;
 pub mod programs;
 pub mod registry;
+pub mod servers;
 pub mod system;
+pub mod usage;

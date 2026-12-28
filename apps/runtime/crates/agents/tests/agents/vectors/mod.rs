@@ -1,6 +1,7 @@
 //! Case for case: each vector is what the TypeScript makes of an input, and what the Rust makes of the same must be the
 //! same.
 
+mod events;
 mod failures;
 // Their files are laid out, and their paths written, as a Mac and Linux have them.
 #[cfg(unix)]
@@ -36,7 +37,8 @@ pub fn held(cases: &[Value], made: impl Iterator<Item = Value>) {
 }
 
 pub fn cases(file: &str) -> Vec<Value> {
-    serde_json::from_str(file).expect("the vectors are JSON")
+    let read = althar_agents::json::parse(file).expect("the vectors are JSON");
+    read.as_array().expect("cases").clone()
 }
 
 /// A text of a case's.

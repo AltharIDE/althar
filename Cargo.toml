@@ -63,6 +63,9 @@ libc = "=0.2.191"
 rustix = "=1.1.6"
 windows-sys = "=0.61.2"
 
+# The Agent Client Protocol's own types, to coding agents; the connection itself is ours (the plan's 1.6).
+agent-client-protocol-schema = { version = "=1.26.1", default-features = false }
+
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"
 toml = { version = "=1.2.3", default-features = false }

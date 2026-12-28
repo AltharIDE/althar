@@ -57,7 +57,8 @@ const TEXTS = [
   ]),
 ]
 
-const NOWS = ['2026-09-28T20:00:00.000Z', '2026-12-31T23:30:00.000Z', '2027-03-28T00:59:59.500Z'] as const
+// An autumn evening, a year's last, and the night the clocks go forward: past days, as the calendar doesn't matter to what is read.
+const NOWS = ['2026-09-28T20:00:00.000Z', '2025-12-31T23:30:00.000Z', '2026-03-29T00:59:59.500Z'] as const
 
 const ERRORS: ReadonlyArray<unknown> = [
   ...[-32000, -32602, -32601, -32010, -31001, -32002, -32603, 7].flatMap((code) => [

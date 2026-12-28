@@ -11,6 +11,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+agent-client-protocol-schema.workspace = true
 althar-kit = { path = "../kit" }
 jiff.workspace = true
 serde = { workspace = true, features = ["derive"] }

@@ -5,6 +5,7 @@ mod environment;
 mod owned;
 mod removal;
 
+pub(crate) use environment::sha256;
 pub use environment::{child_environment, environment_digest};
 pub use owned::{
     Capture, CapturedFrame, Direction, Exited, Owned, ProcessExit, Processes, SpawnOptions,
