@@ -151,9 +151,13 @@ export interface Host {
  * where a migration is pending), what an earlier launch left reconciled, and
  * every service up. A store that can't be copied or migrated, or that another
  * runtime has open, fails it, so nothing runs on it. Closing the scope it is
- * started in stops every session and records the end of the launch.
+ * started in stops every session and records the end of the launch. `beside` runs in the runtime once it is up: what a
+ * harness holds it by (`@althar/runtime/testing`), in a build with the test hooks alone.
  */
-export const startHost = (options: HostOptions) =>
+export const startHost = (
+  options: HostOptions,
+  beside: Effect.Effect<void, never, Layer.Success<ReturnType<typeof services>>> = Effect.void,
+) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(services(options))
     const instance = Context.get(context, Instance)
@@ -193,6 +197,7 @@ export const startHost = (options: HostOptions) =>
       ownServers: ownServers.pipe(Effect.provideContext(context)),
       ownSkills: ownSkills.pipe(Effect.provideContext(context)),
     }
+    yield* beside.pipe(Effect.provideContext(context))
     return host
   })
 

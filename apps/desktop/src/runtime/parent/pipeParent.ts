@@ -102,10 +102,10 @@ export const pipeOn = (fd = PARENT_FD): Channels => {
 /** What the app said of a connection: `open-window` or `close-window`, with its number, and for one opened its role. */
 const connectionSaid = (said: unknown) => {
   if (typeof said !== 'object' || said === null) return undefined
-  const { type, c, role } = said as { readonly type?: unknown; readonly c?: unknown; readonly role?: unknown }
+  const { type, c, role, as } = said as { readonly type?: unknown; readonly c?: unknown; readonly role?: unknown; readonly as?: unknown }
   if (type !== 'open-window' && type !== 'close-window') return undefined
   if (typeof c !== 'number' || !Number.isInteger(c) || c < 1 || c > 0xffff_ffff) return undefined
-  return { type, c, role: role === 'internal' ? ('internal' as const) : ('window' as const) }
+  return { type, c, role: role === 'internal' ? ('internal' as const) : ('window' as const), as }
 }
 
 /** How long the runtime has to stop once the app is gone, as the app gives it (`SHUTDOWN_GRACE`): nothing else is there to end it. */
@@ -136,7 +136,7 @@ export const pipeParent = (channels: Channels, leave: () => void = () => process
       channels.shut(connection.c)
       return control.post({ type: 'close-window', c: connection.c })
     }
-    hand({ port, role: connection.role })
+    hand({ port, role: connection.role, ...(connection.as === undefined ? {} : { as: connection.as }) })
   })
   control.closed(() => {
     calls.closed()

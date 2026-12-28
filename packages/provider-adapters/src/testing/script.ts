@@ -36,7 +36,7 @@ export type Act =
    */
   | {
       readonly call: string
-      readonly input?: ToolInput | ((given: string) => ToolInput)
+      readonly input?: ToolInput | ((given: string) => ToolInput | Promise<ToolInput>)
       readonly refused?: true
       readonly asks?: 'codex'
     }
@@ -89,6 +89,30 @@ export type Script = { readonly [R in Role]: Array<Turn> } & {
   /** A call refused, or not, unlike its act says; a prompt to a role after its last scripted turn, played from its markers. */
   readonly wrong: Array<string>
 }
+
+/** A script as the fake agent plays it: the turns it takes, and where it tells what it was given and answered. */
+export interface Playing {
+  /** The role's next turn, for a prompt it was given; none where it has none left, or never had one. */
+  readonly take: (role: Role, prompt: string) => Turn | undefined | Promise<Turn | undefined>
+  readonly given: { push(given: Script['given'][number]): unknown }
+  readonly answered: { push(answered: Answered): unknown }
+  readonly wrong: { push(wrong: string): unknown }
+  /** Over once all it told is kept: what a turn told is there before Althar hears the turn end. */
+  readonly kept?: () => Promise<void>
+}
+
+/** A script of this process's, as the fake plays it. */
+export const playing = (script: Script): Playing => ({
+  take: (role, prompt) => {
+    const turn = script[role].shift()
+    if (turn === undefined && script.given.some((one) => one.role === role))
+      script.wrong.push(`The ${role} was prompted after its last scripted turn: ${prompt.slice(0, 200)}`)
+    return turn
+  },
+  given: script.given,
+  answered: script.answered,
+  wrong: script.wrong,
+})
 
 /** A script with these turns, and none for the roles it doesn't name. */
 export const script = (turns: { readonly [R in Role]?: ReadonlyArray<Turn> } = {}): Script => ({

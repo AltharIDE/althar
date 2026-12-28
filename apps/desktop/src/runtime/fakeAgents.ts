@@ -2,8 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { agents, type AgentDefinition } from '@althar/provider-adapters'
-import { codexLikeMeanings, fakeAgent, fileHolds, fileScript } from '@althar/provider-adapters/testing'
+import { adapterNode, agents, type AgentDefinition } from '@althar/provider-adapters'
+import { codexLikeMeanings, FAKE_SCRIPT, fakeAgent, fileHolds, fileScript } from '@althar/provider-adapters/testing'
 import { type AgentEntry, Agents } from '@althar/runtime'
 import { Layer } from 'effect'
 
@@ -98,6 +98,21 @@ const turnsFile = process.env.ALTHAR_FAKE_AGENT_SCRIPT
 const turns = turnsFile === undefined ? undefined : fileScript(turnsFile)
 
 /**
+ * The fake agent as a process, its script served by a harness on the socket ALTHAR_FAKE_SCRIPT names: ALTHAR_FAKE_AGENT is
+ * its program (provider-adapters' fakeAgentMain.ts, bundled), run on the Node the adapters run on, and what it commits is
+ * dated as the harness dates it.
+ */
+const program = process.env.ALTHAR_FAKE_AGENT
+const inItsOwnProcess = (cwd: string, env: Readonly<Record<string, string>>) =>
+  program === undefined || process.env[FAKE_SCRIPT] === undefined
+    ? undefined
+    : {
+        _tag: 'Process' as const,
+        spec: { command: adapterNode(), args: [program], env, inheritEnv: [FAKE_SCRIPT, 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE'] },
+        cwd,
+      }
+
+/**
  * Every other agent the registry has, as it is, where ALTHAR_FAKE_EVERY_AGENT
  * is set: for what the window shows with all of them. None is started; where
  * its command isn't on this computer, it shows as not there, to download or
@@ -120,7 +135,9 @@ export const fakeAgents = Layer.succeed(
       const limited = out.get(real.id)
       return {
         definition: definition(real),
-        transport: (_cwd: string, env: Readonly<Record<string, string>> = {}) => {
+        transport: (cwd: string, env: Readonly<Record<string, string>> = {}) => {
+          const apart = inItsOwnProcess(cwd, env)
+          if (apart !== undefined) return apart
           const home = env.ALTHAR_FAKE_HOME
           const own = out.get(`${real.id}@${home === undefined ? 'usual' : basename(home)}`) ?? limited
           return {

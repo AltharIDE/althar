@@ -3,6 +3,7 @@ import { RelayReaches } from './api/clients/relayReach'
 import { Commands, Database, Ledger, type Migration, migrations } from '@althar/persistence-sqlite'
 import { usingLocated } from '@althar/provider-adapters'
 import { Context, Effect, Layer } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 
 import { startupLayer } from './kit/background/startup'
 
@@ -123,6 +124,8 @@ export interface RuntimeLayerOptions extends RuntimeOptions {
    * end-to-end tests do, so that what this computer has installed isn't what they find (`agents/installs/installs.ts`).
    */
   readonly agentSearch?: InstallsOptions['search']
+  /** What ids are made from: the platform's randomness, unless a harness gives its own (`@althar/runtime/testing`). Never in a packaged app. */
+  readonly random?: Layer.Layer<SecureRandom.SecureRandom>
 }
 
 /**
@@ -170,7 +173,7 @@ export const layer = (options: RuntimeLayerOptions) => {
         }),
       ),
     ),
-    Layer.provideMerge(WebCrypto),
+    Layer.provideMerge(options.random ?? WebCrypto),
     // What runs in the background, by name: this runtime's own (kit/background/background.ts).
     Layer.provideMerge(backgroundLayer),
     // A release never refuses a move its lifecycle forbids, whatever the environment says (store/records/records.ts).

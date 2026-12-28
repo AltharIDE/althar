@@ -15,7 +15,7 @@ import { stopBackgroundMethod, type StopBackgroundResponse } from '../connection
 import { type SteerRequest, type SteerResponse, steeringMethod } from '../connection/steering'
 import { REFUSAL_META } from '../registry/registry'
 import { recorded } from './recorded'
-import { type Role, roleOf, type Script, type Turn } from './script'
+import { type Playing, playing, type Role, roleOf, type Script, type Turn } from './script'
 
 /**
  * What Codex keeps in its own log of a thread, as it does (`$CODEX_HOME/logs_2.sqlite`, the columns Althar reads): only
@@ -446,8 +446,10 @@ export interface FakeAgentOptions {
    * one request at a time and is at its turn. It answers once this says no.
    */
   readonly holdsSets?: () => boolean
-  /** What a test says each role's turns do (`script.ts`): played before anything it was sent is read. */
-  readonly script?: Script
+  /** What a test says each role's turns do (`script.ts`), here or in another process (`socketScript.ts`): played before anything it was sent is read. */
+  readonly script?: Script | Playing
+  /** Called with the tools Althar offers a session, as it learns its role by them. */
+  readonly offered?: (role: Role, tools: ReadonlyArray<unknown>) => void
 }
 
 /** The holds a test opens, by marker, for an agent to go on from (`FakeAgentOptions.holds`). */
@@ -1048,12 +1050,14 @@ const toolsClient = async (tools: NonNullable<SessionState['tools']>) => {
  * Learns who a session is at its first prompt, by the tools Althar offers it (`roleOf`), never by what it was told. Where
  * they can't be listed, the prompt fails, saying so, rather than play a role it guessed.
  */
-const learnRole = async (session: SessionState) => {
+const learnRole = async (session: SessionState, offered: FakeAgentOptions['offered']) => {
   if (session.tools === undefined || session.role !== undefined) return
   try {
     const client = await toolsClient(session.tools)
     try {
-      session.role = roleOf(new Set((await client.listTools()).tools.map((tool) => tool.name)))
+      const { tools } = await client.listTools()
+      session.role = roleOf(new Set(tools.map((tool) => tool.name)))
+      offered?.(session.role, tools)
     } finally {
       await client.close()
     }
@@ -1081,7 +1085,7 @@ const playTurn = async (
   role: Role,
   turn: Turn,
   given: string,
-  script: Script,
+  script: Playing,
   aloud: {
     readonly say: (said: string) => Promise<void>
     readonly step: (title: string) => Promise<void>
@@ -1114,7 +1118,7 @@ const playTurn = async (
       } else if ('uses' in act) await aloud.step(act.uses)
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
-        const input = typeof act.input === 'function' ? act.input(given) : act.input
+        const input = typeof act.input === 'function' ? await act.input(given) : act.input
         if (act.asks === 'codex') {
           // As codex-acp 2.13.0 asks for an MCP tool: nothing in `_meta`, the call itself as its input.
           const toolCall = {
@@ -1199,6 +1203,7 @@ const playTurn = async (
   } finally {
     if (session.turn === steering) session.turn = undefined
     for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
+    await script.kept?.()
     await client?.close()
   }
 }
@@ -2031,6 +2036,7 @@ export const fakeAgentStreams = (options: FakeAgentOptions = {}) => {
 
 export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
   const now = options.now ?? Date.now
+  const script = options.script === undefined || 'take' in options.script ? options.script : playing(options.script)
   const modes = options.modes ?? 'config'
   const variants = options.variants === true
   /** The effort levels of the model a session is on. */
@@ -2344,10 +2350,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       }
 
       // Who it is, by the tools it is offered; then the turn the test scripted for that role, if any, whatever it was sent.
-      await learnRole(session)
+      await learnRole(session, options.offered)
       const { role } = session
-      const script = options.script
-      const scripted = role === undefined ? undefined : script?.[role].shift()
+      const scripted = role === undefined ? undefined : await script?.take(role, prompted)
       if (scripted !== undefined && role !== undefined && script !== undefined)
         return await playTurn(session, role, scripted, prompted, script, {
           ...aloud,
@@ -2356,8 +2361,6 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           serve: () => leaveRunning(params.sessionId, session, client, 'claude'),
         })
       // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).
-      if (role !== undefined && script?.given.some((one) => one.role === role) === true)
-        script.wrong.push(`The ${role} was prompted after its last scripted turn: ${prompted.slice(0, 200)}`)
       // What Althar answered each call it plays from its markers, kept where the test has a script.
       const heard = (call: string, answer: string, refused: boolean) =>
         role === undefined ? undefined : void script?.answered.push({ role, call, answer, refused })
