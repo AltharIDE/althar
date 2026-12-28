@@ -1,0 +1,192 @@
+import { createHash } from 'node:crypto'
+
+import { Api, IsCommand } from '@althar/contracts'
+import { type Client, hearing, keptAfter, type Who } from '@althar/contracts/conformance'
+import type { TestAsk } from '@althar/contracts/testing'
+import { played, type Received, type Script, script } from '@althar/provider-adapters/testing'
+import { Context, Effect, Exit, Scope } from 'effect'
+
+import { homeOn } from '../process/home'
+import { CLOCK } from '../process/processServer'
+import { processRuntime } from '../process/processRuntime'
+import type { Program } from '../process/programs'
+import { scriptServer } from '../process/scriptServer'
+import type { Scenario, Step } from './scenario'
+import { idsIn, type Places, placesIn, readTables, type Tables } from './tables'
+
+/** What a step gave, as the wire carried it. */
+export type Given = { readonly answer: unknown } | { readonly refused: unknown }
+
+/** Everything a runtime gave as a scenario ran against it, as it gave it: what two are compared by (compare/compare.ts). */
+export interface Ran {
+  readonly program: string
+  /** The run's own folder, in every path it made. */
+  readonly root: string
+  /** The ids its seed had: the same in every run. */
+  readonly known: ReadonlySet<string>
+  readonly steps: ReadonlyArray<{
+    readonly step: string
+    readonly given: Given
+    /** What the watch of the logs heard from the step before until this one settled. */
+    readonly feed: ReadonlyArray<unknown>
+  }>
+  /** What its agents were started with, offered, prompted and answered. */
+  readonly agents: Received & Pick<Script, 'given' | 'answered'>
+  readonly tables: Tables
+  /** Where its store stood once the last step had settled: what is past it, stopping wrote. */
+  readonly settled: Places
+}
+
+const nameOf = (step: Step) => ('call' in step ? step.call : 'watch' in step ? 'watch' : step.do)
+
+/** `value` with each reference in it (`Ref`) what it names among `kept`. */
+const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
+  if (typeof value === 'string' && value.startsWith('$')) {
+    let at: unknown = kept
+    for (const part of value.slice(1).split('.')) at = (at as Readonly<Record<string, unknown>> | undefined | null)?.[part]
+    if (at === undefined) throw new Error(`No step before kept ${value}`)
+    return at
+  }
+  if (Array.isArray(value)) return value.map((one) => resolved(one, kept))
+  if (typeof value === 'object' && value !== null)
+    return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, resolved(one, kept)]))
+  return value
+}
+
+/** What came on a connection, message by message: the last call's answer, and what its streams gave. */
+const wire = () => {
+  let last: Given | undefined
+  const events: Array<unknown> = []
+  return {
+    heard: (message: unknown) => {
+      if (!Array.isArray(message) || message[0] !== 1) return
+      const said = message[1] as {
+        readonly _tag: string
+        readonly values?: ReadonlyArray<unknown>
+        readonly exit?: { readonly _tag: string; readonly value?: unknown; readonly cause?: ReadonlyArray<{ readonly error?: unknown }> }
+      }
+      if (said._tag === 'Chunk') events.push(...(said.values ?? []))
+      if (said._tag === 'Exit' && said.exit !== undefined)
+        last =
+          said.exit._tag === 'Success'
+            ? { answer: said.exit.value ?? null }
+            : { refused: said.exit.cause?.map((one) => one.error ?? one) ?? null }
+    },
+    answer: () => {
+      const given = last
+      last = undefined
+      return given
+    },
+    events: () => events.splice(0),
+  }
+}
+
+/** Runs a scenario against a runtime of `program`'s, started for it on a copy of its seed, and stops it. */
+export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, unknown> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const home = yield* Effect.acquireRelease(
+        Effect.promise(() => homeOn(scenario.seed ?? 'empty', CLOCK)),
+        (made) => Effect.sync(made.remove),
+      )
+      const known = idsIn(home.profile)
+      const kept: Record<string, unknown> = {
+        repository: Object.fromEntries((scenario.repositories ?? []).map((name) => [name, home.repository(name)])),
+      }
+      const turns = script(scenario.turns)
+      const { path, received } = yield* scriptServer(turns)
+      const running = yield* Scope.make()
+      yield* Effect.addFinalizer((exit) => Scope.close(running, exit))
+      const runtime = yield* processRuntime({ program, home, start: { clock: CLOCK, ids: scenario.name }, script: path }).pipe(
+        Scope.provide(running),
+      )
+
+      const clients = new Map<Who, { readonly client: Client; readonly said: ReturnType<typeof wire> }>()
+      const clientOf = (who: Who) =>
+        Effect.suspend(() => {
+          const open = clients.get(who)
+          if (open !== undefined) return Effect.succeed(open)
+          const said = wire()
+          return runtime.connect(who, said.heard).pipe(
+            Scope.provide(running),
+            Effect.map((client) => {
+              clients.set(who, { client, said })
+              return { client, said }
+            }),
+          )
+        })
+
+      const { client: person } = yield* clientOf('person')
+      const positions = Effect.map(person.GetConnectionInfo({}), (info) => info.positions)
+      /** The logs watched from `from` on a connection of their own, objects with them, the threads' items among them. */
+      const watching = (threads: ReadonlyArray<string>, from: typeof positions extends Effect.Effect<infer P, infer _E> ? P : never) =>
+        Effect.gen(function* () {
+          const scope = yield* Scope.fork(running)
+          const said = wire()
+          const client = yield* Scope.provide(runtime.connect('person', said.heard), scope)
+          const watch = yield* Scope.provide(
+            hearing(
+              client.WatchFrom({ positions: from, objects: { kinds: ['card', 'item', 'project'], threads: [...threads] }, live: false }),
+            ),
+            scope,
+          )
+          /** What it heard since last asked, once it has heard every log as far as it stands. */
+          const heard = Effect.gen(function* () {
+            yield* watch.upTo(yield* positions, from)
+            return said.events()
+          })
+          return { heard, at: () => keptAfter(from, watch.heard), close: Scope.close(scope, Exit.void) }
+        })
+      let feed = yield* watching([], yield* positions)
+
+      const take = (step: Step, index: number): Effect.Effect<Given, unknown> =>
+        Effect.gen(function* () {
+          if ('watch' in step) {
+            const next = yield* watching(resolved(step.watch, kept) as ReadonlyArray<string>, feed.at())
+            yield* feed.close
+            feed = next
+            return { answer: null }
+          }
+          if ('do' in step) {
+            const { keep: _keep, ...asked } = step
+            return { answer: yield* runtime.ask(resolved(asked, kept) as TestAsk) }
+          }
+          const { client, said } = yield* clientOf(step.as ?? 'person')
+          const rpc = Api.requests.get(step.call)
+          const command = rpc !== undefined && Context.get(rpc.annotations, IsCommand)
+          const id = createHash('sha256').update(`${scenario.name}:${index}`).digest('hex').slice(0, 32)
+          const payload = { ...(command ? { commandId: `cmd_${id}` } : {}), ...(resolved(step.with ?? {}, kept) as object) }
+          const call = client[step.call] as unknown as (payload: unknown) => Effect.Effect<unknown, unknown>
+          const exit = yield* Effect.exit(call(payload))
+          // One its own client refused, as with a payload the contract doesn't take, never reached the runtime.
+          const given = said.answer() ?? (yield* Effect.flatMap(exit, () => Effect.die(new Error(`${step.call} was never answered`))))
+          if ('refused' in given !== (step.refused === true))
+            return yield* Effect.fail(
+              new Error(
+                `${scenario.name}, step ${index + 1}: ${step.call} was ${step.refused === true ? 'answered' : 'refused'}: ${JSON.stringify(given)}`,
+              ),
+            )
+          return given
+        })
+
+      const steps: Array<Ran['steps'][number]> = []
+      for (const [index, step] of scenario.steps.entries()) {
+        const given = yield* take(step, index)
+        if ('keep' in step && step.keep !== undefined && 'answer' in given) kept[step.keep] = given.answer
+        yield* runtime.settled
+        steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: yield* feed.heard })
+      }
+      const settled = placesIn(home.profile)
+      yield* runtime.stop
+      yield* Effect.sync(() => played(turns))
+      return {
+        program: program.name,
+        root: home.root,
+        known,
+        steps,
+        agents: { ...received, given: turns.given, answered: turns.answered },
+        tables: readTables(home.profile),
+        settled,
+      }
+    }),
+  )

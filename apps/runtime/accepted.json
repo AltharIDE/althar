@@ -1,0 +1,4 @@
+{
+  "about": "Each difference let be between the TypeScript runtime and the Rust one as the scenarios compare them (packages/runtime-conformance): where it is (`at`, as the report says it, `*` for anything), in which scenario where only in one, and why.",
+  "accepted": []
+}

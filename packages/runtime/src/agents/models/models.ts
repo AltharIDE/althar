@@ -468,7 +468,8 @@ export class Models extends Context.Service<
       // Found signed in: an account asked before its sign-in was done said nothing, and is asked again at the next read; one
       // signed in again may be someone else's sign-in now, offered other models, and is asked afresh.
       const signedIn = yield* signIns.signedIn
-      yield* (yield* Background).run(
+      const background = yield* Background
+      yield* background.run(
         'Models.signedIn',
         (loop) =>
           loop.stream(signedIn, ({ agentId, accountId, how }) =>
@@ -626,7 +627,8 @@ export class Models extends Context.Service<
           if (!probing.has(account.id) && isInstalled(installs, definition)) {
             const reservation = Symbol()
             probing.set(account.id, reservation)
-            yield* Effect.forkIn(
+            yield* background.fork(
+              'Models.probe',
               signIns.account(account).pipe(
                 Effect.flatMap(({ status }) => {
                   if (!ownsProbe(account.id, reservation)) return Effect.void

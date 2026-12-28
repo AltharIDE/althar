@@ -8,6 +8,8 @@ import { pipeHere, pipeOn, pipeParent } from './pipeParent'
 export interface ParentClient {
   readonly port: PortLike
   readonly role: 'window' | 'internal'
+  /** Who a harness has the connection served as, as it said it: read only in a build with the test hooks (testing/testControl.ts). */
+  readonly as?: unknown
 }
 
 /** What the runtime does with what its parent says: hears it, and serves each client it hands over. */

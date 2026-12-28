@@ -1,0 +1,58 @@
+import type { Api } from '@althar/contracts'
+import type { Who } from '@althar/contracts/conformance'
+import type { TestAsk } from '@althar/contracts/testing'
+import type { Role, Turn } from '@althar/provider-adapters/testing'
+import type { Rpc, RpcGroup } from 'effect/rpc'
+
+import type { Seed } from '../process/seeds'
+
+/*
+ * A scenario is data: the profile a runtime starts on, what its agents do, and the steps a client and the harness take,
+ * in order. It is JSON but for a tool's input a test makes of a prompt (`script({ … })`'s functions), so a recorded one
+ * is a file. The runner (run.ts) keeps what every step gave; nothing here says what that should be, as the other runtime
+ * does.
+ */
+
+/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path. */
+export type Ref = `$${string}`
+
+type Sent<T> = T extends string | number | boolean | null | undefined
+  ? T | Ref
+  : T extends ReadonlyArray<infer One>
+    ? ReadonlyArray<Sent<One>>
+    : { readonly [K in keyof T]: Sent<T[K]> }
+
+type CallOf<R> = R extends Rpc.Any
+  ? {
+      readonly call: R['_tag']
+      /** What it is given; a command's id is made of the scenario's name and the step's place. */
+      readonly with?: Sent<Omit<Rpc.Payload<R>, 'commandId'>>
+    }
+  : never
+
+/** A call of the API, then a settle, so what it answers and what follows from it are each whole. */
+export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
+  readonly as?: Who
+  /** The name its answer is kept under, for the steps after (`Ref`). */
+  readonly keep?: string
+  /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
+  readonly refused?: true
+}
+
+export type Step =
+  | Call
+  /** What only a harness asks (`@althar/contracts/testing`), its strings references too; then a settle. */
+  | (TestAsk & { readonly keep?: string })
+  /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
+  | { readonly watch: ReadonlyArray<string> }
+
+export interface Scenario {
+  readonly name: string
+  /** The profile it starts on; `empty` unless said. */
+  readonly seed?: Seed
+  /** Repositories made for it, each with one commit on main. */
+  readonly repositories?: ReadonlyArray<string>
+  /** What each role's agents do, turn by turn. */
+  readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
+  readonly steps: ReadonlyArray<Step>
+}

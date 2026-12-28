@@ -69,6 +69,12 @@ const fakePlan = (used: string | undefined): EndpointRead => {
 /* Electron's main process, over the parent port, or the native app, over its pipe (parent/parent.ts). */
 const parent = parentHere()
 
+/* A harness's hold on the runtime, where one started it: its clock, its ids and what it asks (testing/testControl.ts). Packaged builds leave this out. */
+const testing =
+  __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_TEST_CONTROL !== undefined
+    ? (await import('./testing/testControl')).testControl(process.env.ALTHAR_TEST_CONTROL, (message) => parent.post(message))
+    : undefined
+
 /* What the runtime couldn't handle goes to the main process, from the start, for a crash report (crashes.ts). */
 const crashes = watchCrashes((message) => parent.post(message))
 
@@ -179,6 +185,7 @@ const options = {
   // A copy of the store before an update migrates it, the newest three.
   backups: backupsIn(profile),
   ...failingUpdate,
+  ...(testing === undefined ? {} : { random: testing.random }),
   worktreeRoot: required('ALTHAR_WORKTREES'),
   // About › Storage measures the profile and the logs beside the worktrees.
   ...(process.env.ALTHAR_LOGS === undefined || process.env.ALTHAR_LOGS === ''
@@ -398,6 +405,7 @@ const program = Effect.gen(function* () {
             }
           : { ...options, ...fake, ...workerOptions, ownComputer },
       ),
+      testing?.beside,
     ).pipe(
       Effect.catchTags({
         MigrationFailed: (failure) => storeStopped('moving', failure.backup, failure.reason),
@@ -451,15 +459,21 @@ const program = Effect.gen(function* () {
   accept = (client) => void Queue.offerUnsafe(ports, client)
   for (const client of early.splice(0)) accept(client)
   for (;;) {
-    const { port, role } = yield* Queue.take(ports)
+    const client = yield* Queue.take(ports)
+    const { port, role } = client
     // Each window's connection lives until its port closes, as when it reloads.
-    yield* Effect.forkScoped(host.serve(refusing === undefined || refuses === undefined ? port : refusing(port, refuses), role))
+    yield* Effect.forkScoped(
+      testing?.served(client) ?? host.serve(refusing === undefined || refuses === undefined ? port : refusing(port, refuses), role),
+    )
   }
 })
 
 // The runtime's own lines go to stdout, for the main process to keep in runtime.log.
 const fiber = Effect.runFork(
-  Effect.scoped(program).pipe(Effect.provide(Logger.layer([stdoutLogger])), Effect.provideService(AfterOpen, Deferred.await(firstScreen))),
+  (testing === undefined ? Effect.scoped(program) : testing.on(Effect.scoped(program))).pipe(
+    Effect.provide(Logger.layer([stdoutLogger])),
+    Effect.provideService(AfterOpen, Deferred.await(firstScreen)),
+  ),
 )
 
 fiber.addObserver((exit) => {
@@ -553,6 +567,7 @@ const tellCommandLine = (on: boolean) => void socket.then((change) => Effect.run
 
 /** What the parent says, each message as it comes. */
 const hear = (message: unknown) => {
+  if (testing?.heard(message)) return
   const data = message as {
     readonly type?: string
     readonly requestId?: string

@@ -202,6 +202,13 @@ describe('a window’s connection over the pipe', () => {
     expect(clients[0]?.role).toBe('internal')
   })
 
+  it('says who a harness would have it served as', async () => {
+    const { send, clients } = pipe()
+    send(Buffer.concat([frame(0, { type: 'open-window', c: 1, as: 'device' }), frame(0, { type: 'open-window', c: 2 })]))
+    await until(() => clients.length === 2, 'the connections')
+    expect(clients.map((client) => client.as)).toEqual(['device', undefined])
+  })
+
   it('ends as the app closes it, with nothing said back, and the app hears when the runtime closes one', async () => {
     const { send, heard, clients } = pipe()
     send(Buffer.concat([frame(0, { type: 'open-window', c: 1 }), frame(0, { type: 'open-window', c: 2 })]))

@@ -9,6 +9,7 @@ export * from './recorded'
 export * from './fileHolds'
 export * from './fileScript'
 export * from './script'
+export * from './socketScript'
 
 /** The fake agent's process entry point, to run with Bun. */
 export const fakeAgentMain = fileURLToPath(new URL('./fakeAgentMain.ts', import.meta.url))
