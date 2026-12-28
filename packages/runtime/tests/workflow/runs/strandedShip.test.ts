@@ -170,6 +170,13 @@ const holder = (projectId: ProjectId) =>
     return task
   })
 
+/** Frees the place another task holds. */
+const stopOthers = (task: { readonly projectId: string; readonly taskId: string }) =>
+  Effect.gen(function* () {
+    const board = yield* Effect.orDie((yield* Queries).board(task.projectId))
+    for (const one of board.tasks) if (one.taskId !== task.taskId) yield* stop(one.taskId)
+  })
+
 const waiting = (taskId: string) =>
   until(shipSteps(taskId), (steps) => steps[0]?.state === 'held' && steps[0].holdReason === 'machine_busy')
 
@@ -205,6 +212,12 @@ describe('a Ship whose review waits for a place', () => {
         const card = yield* until(cardOf(task.projectId, task.taskId), (one) => one?.phase === 'running')
         // Its clock runs from this Ship: the task is open, with no settled time to stop it at.
         assert.isNull(card?.settledAt)
+        const [shipped] = yield* (yield* SqlClient.SqlClient)<{ startedAt: string }>`
+          SELECT max(a.started_at) AS started_at FROM run_attempts a JOIN runs r ON r.id = a.run_id WHERE r.task_id = ${task.taskId}`
+        assert.strictEqual(card?.startedAt, shipped?.startedAt)
+        // The task's screen reads the same from its thread.
+        const shown = (yield* (yield* Queries).thread(task.threadId)).task
+        assert.deepStrictEqual([shown.phase, shown.startedAt, shown.settledAt], ['running', shipped?.startedAt, null])
         assert.strictEqual(card?.step, 'review')
         assert.isNotNull(card?.queued)
         assert.deepInclude(yield* taskRow(task.taskId), { state: 'open', settledAt: null })
@@ -272,14 +285,15 @@ describe('a Ship an earlier Althar left waiting on a done task', () => {
         assert.isNull(card?.step)
         // How long it took, to when it settled: from its plan's run, not the Ship that came to nothing.
         assert.strictEqual(card?.startedAt, '2026-01-10T09:00:00.000Z')
+        const shown = (yield* (yield* Queries).thread(task.threadId)).task
+        assert.deepStrictEqual([shown.phase, shown.startedAt, shown.settledAt], ['ready', '2026-01-10T09:00:00.000Z', settledAt])
         const said = (yield* items(task.threadId)).filter(
           (item) => item.content['title'] === 'A Ship left waiting on this task has ended. Nothing went up.',
         )
         assert.lengthOf(said, 1)
         assert.lengthOf(github.changes, 1)
         assert.lengthOf(yield* reviewsAsked(task.taskId), task.reviews)
-        for (const one of (yield* Effect.orDie((yield* Queries).board(task.projectId))).tasks)
-          if (one.taskId !== task.taskId) yield* stop(one.taskId)
+        yield* stopOthers(task)
 
         yield* ship(task.taskId)
         yield* until(shipSteps(task.taskId), (all) => all.at(-1)?.step === 'publish' && all.at(-1)?.run === 'succeeded')
@@ -306,11 +320,84 @@ describe('a Ship an earlier Althar left waiting on a done task', () => {
       }).pipe(Effect.provide(oneAtOnce(github, file)))
       yield* Effect.gen(function* () {
         assert.strictEqual((yield* taskRow(task.taskId)).state, 'open')
-        for (const one of (yield* Effect.orDie((yield* Queries).board(task.projectId))).tasks)
-          if (one.taskId !== task.taskId) yield* stop(one.taskId)
+        yield* stopOthers(task)
         yield* until(shipSteps(task.taskId), (all) => all.at(-1)?.step === 'publish' && all.every((step) => step.run === 'succeeded'))
         assert.lengthOf(github.changes, 2)
       }).pipe(Effect.provide(oneAtOnce(github, file)))
     })
   })
+
+  it.live('finishes a review a restart had left waiting, and sends nothing until the person ships again', () => {
+    const { working, bare, github } = onGitHub()
+    const file = stored()
+    return Effect.gen(function* () {
+      const task = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* followUp(working, bare, github)
+        yield* holder(task.projectId)
+        yield* ship(task.taskId)
+        yield* waiting(task.taskId)
+        const since = '2026-01-15T10:00:00.000Z'
+        yield* asLeftBefore(task.taskId, '2026-01-10T10:00:00.000Z', since)
+        // Under way once, then held again by an Althar that restarted.
+        yield* sql`UPDATE node_attempts SET output = ${JSON.stringify({ place: { how: 'restart' }, since })} WHERE state = 'held'`
+        const [run] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${task.taskId} AND state = 'running'`
+        return { ...task, runId: run?.id ?? assert.fail('no Ship') }
+      }).pipe(Effect.provide(oneAtOnce(github, file)))
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        assert.strictEqual((yield* taskRow(task.taskId)).state, 'open')
+        yield* stopOthers(task)
+        yield* until(sql<{ state: string }>`SELECT state FROM runs WHERE id = ${task.runId}`, (rows) => rows[0]?.state === 'succeeded')
+        const steps = yield* shipSteps(task.taskId)
+        assert.include(
+          steps.map((step) => `${step.step} ${step.state}`),
+          'review succeeded',
+        )
+        // Its review is kept, and nothing went up: its commits still wait.
+        assert.lengthOf(github.changes, 1)
+        assert.strictEqual((yield* taskRow(task.taskId)).held, 1)
+        yield* until(cardOf(task.projectId, task.taskId), (card) => card?.phase === 'ready' && card.held?.commits === 1)
+        yield* ship(task.taskId)
+        yield* until(taskRow(task.taskId), (row) => row.held === 0)
+        assert.lengthOf(github.changes, 2)
+      }).pipe(Effect.provide(oneAtOnce(github, file)))
+    })
+  })
+})
+
+describe('a Ship cut short between being admitted and its first step', () => {
+  for (const state of ['open', 'done'] as const)
+    it.live(`ends as Althar starts, its commits kept for the next Ship, on a task ${state}`, () => {
+      const { working, bare, github } = onGitHub()
+      const file = stored()
+      return Effect.gen(function* () {
+        const task = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const task = yield* followUp(working, bare, github)
+          yield* holder(task.projectId)
+          yield* ship(task.taskId)
+          yield* waiting(task.taskId)
+          if (state === 'done') yield* asLeftBefore(task.taskId, '2026-01-10T10:00:00.000Z', '2026-01-15T10:00:00.000Z')
+          // As it stood once its run was written, nothing admitted on it yet.
+          yield* sql`DELETE FROM node_attempts WHERE state = 'held'`
+          yield* sql`DELETE FROM nodes WHERE NOT EXISTS (SELECT 1 FROM node_attempts a WHERE a.node_id = nodes.id)`
+          return task
+        }).pipe(Effect.provide(oneAtOnce(github, file)))
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const runs = yield* sql<{ state: string }>`SELECT state FROM runs WHERE task_id = ${task.taskId} ORDER BY created_at, rowid`
+          assert.deepStrictEqual(
+            runs.map((run) => run.state),
+            ['succeeded', 'cancelled'],
+          )
+          assert.deepInclude(yield* taskRow(task.taskId), { state, held: 1 })
+          assert.lengthOf(github.changes, 1)
+          yield* stopOthers(task)
+          yield* ship(task.taskId)
+          yield* until(taskRow(task.taskId), (row) => row.held === 0)
+          assert.lengthOf(github.changes, 2)
+        }).pipe(Effect.provide(oneAtOnce(github, file)))
+      })
+    })
 })
