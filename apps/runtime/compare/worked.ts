@@ -29,7 +29,8 @@ const write = (root: string, files: Readonly<Record<string, string | Uint8Array>
 
 const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 /** Lines enough for hunks to part, and for a finding's line to move. */
-const long = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => `const line${from + index} = ${from + index}\n`).join('')
+const long = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, index) => `const line${from + index} = ${from + index}\n`).join('')
 
 /** The files asked about in a task's worktree: changed, new, renamed, gone, bare of text, and none. */
 export const NAMED = [
@@ -183,7 +184,9 @@ export const workOn = ({ database, projects, tasks, coordinator }: Busy) => {
 
   // A file sent with a message of the thread, kept beneath the folder its agent works in; and one kept elsewhere.
   const input = id('input', 1)
-  const words = row<{ disposition: string; state: string }>(`SELECT disposition, state FROM user_inputs WHERE state <> 'superseded' LIMIT 1`)
+  const words = row<{ disposition: string; state: string }>(
+    `SELECT disposition, state FROM user_inputs WHERE state <> 'superseded' LIMIT 1`,
+  )
   put('user_inputs', {
     id: input,
     project_id: project,
@@ -199,7 +202,15 @@ export const workOn = ({ database, projects, tasks, coordinator }: Busy) => {
   write(outside, { 'notes.txt': 'Kept elsewhere.\n' })
   const sent = [join(one.path, '.althar/attachments/a1/notes.txt'), join(outside, 'notes.txt'), join(outside, 'gone.txt')]
   for (const [index, path] of sent.entries())
-    put('user_input_files', { project_id: project, user_input_id: input, position: index + 1, name: 'notes.txt', kind: 'file', bytes: 14, path })
+    put('user_input_files', {
+      project_id: project,
+      user_input_id: input,
+      position: index + 1,
+      name: 'notes.txt',
+      kind: 'file',
+      bytes: 14,
+      path,
+    })
 
   // The second changes a repository more.
   const two = folderOf(second.taskId)
@@ -225,7 +236,15 @@ export const workOn = ({ database, projects, tasks, coordinator }: Busy) => {
     created_at: at(1),
   })
   const like = row<{ kind: string; state: string }>('SELECT kind, state FROM repository_locations LIMIT 1')
-  put('repository_locations', { id: id('loc', 1), project_id: project, binding_id: binding, device_id: two.device, ...like, path: more, created_at: at(1) })
+  put('repository_locations', {
+    id: id('loc', 1),
+    project_id: project,
+    binding_id: binding,
+    device_id: two.device,
+    ...like,
+    path: more,
+    created_at: at(1),
+  })
   put('folders', {
     id: id('ws', 1),
     project_id: project,
@@ -250,7 +269,9 @@ export const workOn = ({ database, projects, tasks, coordinator }: Busy) => {
   git(three.root, 'worktree', 'remove', '--force', three.path)
   store.prepare(`UPDATE folders SET state = 'cleaned', cleaned_at = ? WHERE id = ?`).run(at(3), three.id)
 
-  const said = store.prepare('SELECT id FROM thread_items WHERE thread_id = ? ORDER BY sequence LIMIT 3').all(coordinator) as Array<{ id: string }>
+  const said = store.prepare('SELECT id FROM thread_items WHERE thread_id = ? ORDER BY sequence LIMIT 3').all(coordinator) as Array<{
+    id: string
+  }>
   store.exec('COMMIT')
   store.close()
   return { path: one.path, snapshot, reports, input, said: said.map((item) => item.id) }

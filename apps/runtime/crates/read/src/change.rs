@@ -1,11 +1,11 @@
 //! A pull request as Althar last saw it (`changeOf`, packages/runtime/src/connections/codeHosts/changeSnapshot.ts): its
 //! external link's snapshot, in the contract's shape.
 
-use althar_rt_store::ReadError;
 use althar_wire::generated::ChecksSummaryListItem;
 use serde_json::{Map, Value, json};
 
 use crate::json::{decoded, is_true, text, text_or_null};
+use crate::merge_needs::{needs_of, rules_of};
 
 /// The product a code host or tracker is (`productInfo`, packages/connectors), by a snapshot's word for it.
 pub const PRODUCTS: [&str; 9] = [
@@ -36,21 +36,13 @@ fn count(value: &Value, key: &str) -> Value {
     }
 }
 
-/// `changeOf`, as JSON of the contract's `ChangeSummary`; none where it isn't one. What merging it needs, worked out from
-/// the host's rules, isn't read here yet, so a snapshot with rules is owed.
-pub fn change_of(
-    value: &Value,
-    product: &str,
-    listening: bool,
-) -> Result<Option<Map<String, Value>>, ReadError> {
+/// `changeOf`, as JSON of the contract's `ChangeSummary`; none where it isn't one.
+pub fn change_of(value: &Value, product: &str, listening: bool) -> Option<Map<String, Value>> {
     let state = text(value, "state");
     let n = number(value, "number");
     if n.is_null() || !PRODUCTS.contains(&product) || !["open", "merged", "closed"].contains(&state)
     {
-        return Ok(None);
-    }
-    if value.get("rules").is_some_and(|rules| !rules.is_null()) {
-        return Err(ReadError::Owed("what merging a pull request needs"));
+        return None;
     }
     let null = Value::Null;
     let words = value.get("words").unwrap_or(&null);
@@ -102,9 +94,7 @@ pub fn change_of(
         "unpushed": 0,
         "diverged": null,
     });
-    let Some(said) = change.as_object_mut() else {
-        return Ok(None);
-    };
+    let said = change.as_object_mut()?;
     if let Some(target) = text_or_null(value, "target") {
         said.insert("target".to_owned(), target.into());
     }
@@ -116,5 +106,16 @@ pub fn change_of(
             said.insert(key.to_owned(), true.into());
         }
     }
-    Ok(Some(std::mem::take(said)))
+    let mut said = std::mem::take(said);
+    // What merging it needs, as its host last said, with what Althar knows of it; what is left to push is counted later.
+    if state == "open"
+        && let Some(rules) = rules_of(value.get("rules"))
+    {
+        let needs = needs_of(&said, &rules);
+        said.insert("needs".to_owned(), needs.into());
+        if let Some(can) = rules.can_bypass_queue {
+            said.insert("canBypassQueue".to_owned(), can.into());
+        }
+    }
+    Some(said)
 }

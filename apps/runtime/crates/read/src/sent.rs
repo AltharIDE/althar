@@ -159,7 +159,7 @@ impl<'a> Making<'a> {
             connection,
             reading,
             at: feed::cursor(connection)?,
-            cards: Cards::new(connection, &reading.instance)?,
+            cards: Cards::new(connection, reading)?,
             listed: OnceCell::new(),
         })
     }
@@ -179,7 +179,7 @@ impl<'a> Making<'a> {
     /// A task's card, or a project's own calls.
     fn card(&self, id: &str) -> Result<FeedObject, ReadError> {
         if let Some((project_id, row)) = self.cards.row(id)? {
-            let card = self.cards.read(&row)?.into_iter().next();
+            let card = self.cards.read_timed(&row)?;
             let calls = self.calls(&project_id)?;
             let device_id = &self.reading.instance.device_id;
             return Ok(task_card(device_id, &project_id, id, self.at, &calls, card));

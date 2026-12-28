@@ -27,17 +27,18 @@ it, but for the wire's types the native app stands on, and the merge queue doesn
 | The wire, shared and served (task 2) | Done: `packages/contracts/rust` (`althar-wire`), which the native app's client stands on too, and `apps/runtime/crates/protocol`. Held to Effect's server frame by frame; the TypeScript client and the native one both pass against it. |
 | Migrations as SQL, and a store that opens both ways (task 1) | Done: `apps/runtime/crates/record`, at migration 0130. |
 | Domain and kit (task 4) | Done: `apps/runtime/crates/{domain,kit}`. macOS's and Windows' process readers are tested in CI alone. |
-| Git (task 7, ahead of its wave) | `apps/runtime/crates/git` is done: `kit/git` and the push guard's hooks folder, each command held to the TypeScript's by a `git` that writes down how it was started. Worktrees and diffs (`workspace/worktrees`) are to come, and what writes a guard's environment and passes comes with the rules. |
+| Git (task 7, ahead of its wave) | `apps/runtime/crates/git` is done: `kit/git` and the push guard's hooks folder, each command held to the TypeScript's by a `git` that writes down how it was started. A task's worktree is read, compared, taken and removed by `apps/runtime/crates/place`; what makes one and keeps it in the record is to come, and what writes a guard's environment and passes comes with the rules. |
 | Agents (task 8, ahead of its wave) | `apps/runtime/crates/agents` has the registry, programs and processes, the ACP client with the check of an agent of the person's own, and failures: whole conversations with the fake agent are said and heard as the TypeScript's are. Sign-in, usage, the servers' keepers, finding skills and native Copilot's loop are to come ([its README](../../../apps/runtime/crates/agents/README.md)). |
 | The harness, A/A (task 3) | Done: [`packages/runtime-conformance`](../../../packages/runtime-conformance), and the test control it asks (`packages/contracts/src/testing/control.ts`). The contract's 15 cases pass against the TypeScript runtime as a process, and four scenarios give no difference in ten runs each. The Rust answers the control too, behind the cargo feature `testing`, which no build for people has; the recorded end-to-end transcripts are still to come. CI runs it (`runtime.yml`, `compared`), the Rust on the scenarios whose calls it serves. |
 | The write path (task 6) | Done, but for what sessions, runs and git do on it: the ledger with receipts and digests, `move` and the modules that alone write a state, FollowUps, and the card watcher. What either runtime left owed the other does, once (`apps/runtime/compare/switch.test.ts`). |
 
-**R1, the reads of a real profile, is under way** (task 5). `althar-runtime` starts as the app starts it and serves 63 of the contract's 361
-calls. 26 are reads: the home, the board, a thread's items, the collections a window keeps, what a project's screens show, search, and the
-change feed, each held to the TypeScript's answers on seeded stores (`apps/runtime/compare`, run by CI). 37 are commands that only write rows,
+**R1, the reads of a real profile, is under way** (task 5). `althar-runtime` starts as the app starts it and serves 69 of the contract's 361
+calls. 32 are reads: the home, the board, a thread's items and its code, the collections a window keeps, what a project's screens show, search,
+and the change feed, each held to the TypeScript's answers on seeded stores (`apps/runtime/compare`, run by CI). 37 are commands that only write rows,
 each held by a scenario of the harness: answers, refusals, commands sent again, the feed and every table. What isn't served is
-refused by name, and listed in [`owed.json`](../../../apps/runtime/owed.json), which only shrinks. The reads that need git, sessions or the
-agents' settings come with those.
+refused by name, and listed in [`owed.json`](../../../apps/runtime/owed.json), which only shrinks. The other reads that need git, sessions
+or the agents' settings come with those. A task's card is worked out whole, git asked, and no read is refused for one, however far behind the
+cards are written.
 
 Measured on a copy of the start-up profile, in medians of five, the Rust serving only these reads and the TypeScript everything, so it is this
 slice's cost and not yet the rewrite's saving: ready in 27 ms against 701 ms, and 15 MB at rest against 173 MB.
@@ -53,8 +54,9 @@ What the harness doesn't hold yet (`packages/runtime-conformance`):
 - **Digests are compared by their shape alone** (`request_digest`, `payload_digest`, `environment_digest`), since what they are made of
   holds each run's own paths. Vectors of fixed payloads hold the Rust's
   (`apps/runtime/crates/record/tests/vectors`, and `requestDigests.json` in the API's).
-- **A scenario that reads a board before it watches differs by the cards said**: the TypeScript looks at each card a screen first reads
-  again, git asked, and says it; the Rust doesn't until it works a card out whole.
+- **What of a task's card comes from its agents at work** is in no scenario, as the Rust runs none yet: who holds the places, what is on its way
+  or wasn't pushed, a merge that couldn't be looked at, and a worker's word. Its pictures on a pull request are left out too. All else of a
+  card is worked out whole, git asked (`apps/runtime/compare/cards.test.ts`).
 - **No scenario has a turn that waits on the person**, and a card's `turnsAt` isn't asked of a runtime run as a process.
 - **The end-to-end specs' calls aren't recorded yet** (`ALTHAR_RECORD_WIRE`), which is where most scenarios are to come from.
 - **A TypeScript runtime once didn't stop** after a lead's script went wrong. It wasn't seen again, and why isn't known.

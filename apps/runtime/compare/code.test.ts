@@ -45,7 +45,16 @@ describe('a thread’s code', () => {
       assert.isAbove(found?.findings.filter(({ at }) => at?.changed === true).length ?? 0, 0)
       assert.isAbove(found?.findings.filter(({ commit }) => commit !== undefined).length ?? 0, 0)
 
-      const names = [...NAMED, 'long.ts', 'src/long.ts:21', 'src/long.ts#L3-L5', 'line21', 'fresh()', 'more/new.ts', `${worked.path}/src/long.ts:4`]
+      const names = [
+        ...NAMED,
+        'long.ts',
+        'src/long.ts:21',
+        'src/long.ts#L3-L5',
+        'line21',
+        'fresh()',
+        'more/new.ts',
+        `${worked.path}/src/long.ts:4`,
+      ]
       for (const threadId of [...all.map((task) => task.threadId), coordinator]) {
         const messages = [{ names }, ...[...worked.said, 'item_gone'].map((itemId) => ({ itemId, names: ['README.md', 'README.md:1'] }))]
         yield* same(runtimes, 'FindCode', (client) => client.FindCode({ threadId, messages }))
@@ -60,7 +69,12 @@ describe('a thread’s code', () => {
 
         const sides: ReadonlyArray<FileSide | undefined> = [undefined, 'before', 'sent']
         for (const side of sides)
-          for (const path of [...NAMED, 'more/README.md', `${worked.path}/src/long.ts`, ...[1, 2, 3, 4].map((at) => `${worked.input}:${at}`)])
+          for (const path of [
+            ...NAMED,
+            'more/README.md',
+            `${worked.path}/src/long.ts`,
+            ...[1, 2, 3, 4].map((at) => `${worked.input}:${at}`),
+          ])
             for (const [offset, length] of [
               [0, 2 * 1024 * 1024],
               [3, 5],
@@ -75,7 +89,12 @@ describe('a thread’s code', () => {
       }
       for (const canvasId of [...kept.canvases, 'cnv_gone'])
         for (const number of [1, 2, 99])
-          yield* same(runtimes, 'ReadCanvasPiece', (client) => client.ReadCanvasPiece({ canvasId, number, offset: 0, length: 64 }), withoutVersion)
+          yield* same(
+            runtimes,
+            'ReadCanvasPiece',
+            (client) => client.ReadCanvasPiece({ canvasId, number, offset: 0, length: 64 }),
+            withoutVersion,
+          )
       for (const call of ['GetFileDiff', 'GetTaskFindings', 'FindCode', 'ReadCode', 'ReadFilePiece', 'ReadCanvasPiece'])
         assert.isAbove(runtimes.compared.get(call) ?? 0, 0, call)
       process.stderr.write(`Compared: ${[...runtimes.compared].map(([call, count]) => `${call} ${count}`).join(', ')}\n`)

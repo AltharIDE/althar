@@ -25,9 +25,9 @@ pub async fn get_thread_item(
 ) -> Answered<Option<ThreadItem>> {
     let read = services
         .queries
-        .read(lane(&caller), move |connection, reading| {
+        .read_cards(lane(&caller), move |connection, reading| {
             let instance = &reading.instance;
-            let cards = Cards::new(connection, instance)?;
+            let cards = Cards::new(connection, reading)?;
             let GetThreadItemPayload {
                 thread_id, item_id, ..
             } = &payload;
@@ -43,9 +43,9 @@ pub async fn get_thread_items(
 ) -> Answered<Vec<ThreadItem>> {
     let read = services
         .queries
-        .read(lane(&caller), move |connection, reading| {
+        .read_cards(lane(&caller), move |connection, reading| {
             let instance = &reading.instance;
-            let cards = Cards::new(connection, instance)?;
+            let cards = Cards::new(connection, reading)?;
             let mut asked = HashSet::new();
             let mut found = Vec::new();
             for id in payload.item_ids.iter().filter(|id| asked.insert(*id)) {
@@ -66,7 +66,7 @@ pub async fn get_collections(
 ) -> Answered<CollectionsRead> {
     let read = services
         .queries
-        .read(lane(&caller), move |connection, reading| {
+        .read_cards(lane(&caller), move |connection, reading| {
             collections::collections(connection, reading, &payload.collections)
         });
     read.await.map_err(read_failed("GetCollections"))
@@ -108,7 +108,7 @@ pub async fn read_file_piece(
     } = payload;
     let (of, sided) = (path.clone(), side);
     let queries = &services.queries;
-    let found = queries.read(lane(&caller), move |connection, reading| {
+    let found = queries.read_cards(lane(&caller), move |connection, reading| {
         files::source(connection, reading, &thread_id, &of, sided.as_ref())
     });
     let failed = read_failed("ReadFilePiece");
@@ -136,7 +136,7 @@ pub async fn read_canvas_piece(
     } = payload;
     let queries = &services.queries;
     let named = format!("{canvas_id} v{number}");
-    let found = queries.read(lane(&caller), move |connection, _| {
+    let found = queries.read_cards(lane(&caller), move |connection, _| {
         files::canvas_entry(connection, &canvas_id, number)
     });
     let failed = read_failed("ReadCanvasPiece");

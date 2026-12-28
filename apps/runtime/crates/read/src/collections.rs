@@ -67,7 +67,7 @@ pub fn collections(
         connection,
         reading,
         at,
-        cards: Cards::new(connection, &reading.instance)?,
+        cards: Cards::new(connection, reading)?,
     };
     let collections = asks.iter().map(|ask| reader.read(&Ask::from(ask)));
     Ok(CollectionsRead {
@@ -399,7 +399,7 @@ impl Reader<'_> {
         let device_id = &self.reading.instance.device_id;
         let calls = call_rows(self.connection, Some(project_id))?;
         let card = |row: &BoardRow| {
-            let card = self.cards.read(row)?.into_iter().next();
+            let card = self.cards.read_timed(row)?;
             Ok(task_card(
                 device_id, project_id, &row.id, self.at, &calls, card,
             ))

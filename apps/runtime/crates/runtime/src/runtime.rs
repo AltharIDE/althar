@@ -105,11 +105,7 @@ impl Runtime {
             artifacts: Artifacts::new(environment.artifacts()),
             app_version: environment.app_version.clone(),
         };
-        let reading = Reading {
-            instance: Arc::new(launch.instance.clone()),
-            config: Arc::new(config),
-            clock,
-        };
+        let reading = Reading::new(launch.instance.clone(), config, clock);
         finder::index(background, scope, reads.clone(), ledger.clone());
         let commands = ApiCommands::begin(
             ledger.clone(),

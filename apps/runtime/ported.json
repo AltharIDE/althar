@@ -550,10 +550,7 @@
         "apps/runtime/crates/place/tests/worktrees/readers.rs",
         "apps/runtime/crates/place/tests/worktrees/reading.rs"
       ],
-      "vectors": [
-        "apps/runtime/crates/place/tests/vectors/worktrees.json",
-        "apps/runtime/crates/place/tests/vectors/readers.json"
-      ]
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json", "apps/runtime/crates/place/tests/vectors/readers.json"]
     },
     "packages/runtime/tests/workspace/worktrees/diffs.test.ts": {
       "rust": [
@@ -561,10 +558,7 @@
         "apps/runtime/crates/place/tests/worktrees/readers.rs",
         "apps/runtime/crates/place/tests/worktrees/reading.rs"
       ],
-      "vectors": [
-        "apps/runtime/crates/place/tests/vectors/worktrees.json",
-        "apps/runtime/crates/place/tests/vectors/readers.json"
-      ]
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json", "apps/runtime/crates/place/tests/vectors/readers.json"]
     },
     "packages/runtime/tests/workspace/worktrees/fileBytes.test.ts": {
       "rust": [
@@ -596,6 +590,23 @@
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"],
       "owed": "Where a review's change starts is held; what its lead and reviewer are told comes with briefs (R4)."
+    },
+    "packages/runtime/tests/read/queries/keptCards.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/looked.rs"],
+      "owed": "A card worked out from the record and git is held by apps/runtime/compare/cards.test.ts, and looked at again once it is shown and a while old. The Rust keeps none but as it is written, so what this says of the keeping has no part there; an agent at work moving a card comes with sessions (R3)."
+    },
+    "packages/runtime/tests/read/queries/boardKeepsUp.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/looked.rs"],
+      "owed": "Cards come to what the TypeScript says, however far behind they are written, held by apps/runtime/compare/cards.test.ts; a card that fails and is tried again in a while isn't held by a test of its own, nor one an agent at work moves (R3)."
+    },
+    "packages/runtime/tests/connections/errands/errandWords.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"]
+    },
+    "packages/runtime/tests/connections/errands/errandNotes.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"],
+      "owed": "What a card says of a step, its waits and why it is held is held; the notes in a thread come with errands (R4)."
     }
   }
 }

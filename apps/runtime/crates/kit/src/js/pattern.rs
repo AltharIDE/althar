@@ -73,6 +73,23 @@ impl Pattern {
         }
     }
 
+    /// `text.replace(/…/g, (…groups) => with)`, the whole match first.
+    pub fn replace_each<const N: usize>(
+        &self,
+        text: &str,
+        mut with: impl FnMut([Option<&str>; N]) -> String,
+    ) -> String {
+        let Some(regex) = &self.0 else {
+            return text.to_owned();
+        };
+        let each = |found: &regex::Captures<'_>| {
+            with(std::array::from_fn(|at| {
+                found.get(at).map(|group| group.as_str())
+            }))
+        };
+        regex.replace_all(text, each).into_owned()
+    }
+
     /// `text.replace(/…/, '')`.
     pub fn without_first(&self, text: &str) -> String {
         match &self.0 {
