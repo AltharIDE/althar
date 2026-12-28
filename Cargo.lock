@@ -163,6 +163,7 @@ name = "althar-rt-store"
 version = "0.0.0"
 dependencies = [
  "althar-record",
+ "regex",
  "rusqlite",
  "tempfile",
  "thiserror",
@@ -203,6 +204,32 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "althar-tools"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-rt-store",
+ "althar-rules",
+ "althar-wire",
+ "bytes",
+ "futures-util",
+ "getrandom 0.4.3",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "regex",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

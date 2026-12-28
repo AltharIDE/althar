@@ -6,7 +6,7 @@ import { singleTypes } from '../../../src/agents/tools/toolSchemas'
 import { ToolServer, type ToolRole } from '../../../src/agents/tools/toolServer'
 import { computerOperations } from '../../../src/kit/bridges/computerBridge'
 import type { Tool } from '../../../src/store/tools/toolDefinition'
-import { inEachSession } from '../../support/toolSessions'
+import { inEachSession, NO_SESSION } from '../../support/toolSessions'
 import { takesOf } from '../../support/toolTakes'
 
 /*
@@ -87,9 +87,9 @@ describe('the tools agents are offered, as data', () => {
           const server = yield* ToolServer
           // A guard is given each tool its session may call, in order: added last, it hears those the others leave.
           if (first)
-            yield* server.guard(['coordinator', 'lead', 'reviewer'], (tool) =>
+            yield* server.guard(['coordinator', 'lead', 'reviewer'], (tool, { sessionId }) =>
               Effect.sync(() => {
-                hears.push(tool)
+                if (sessionId === NO_SESSION) hears.push(tool)
                 return null
               }),
             )

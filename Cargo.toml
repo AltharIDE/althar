@@ -51,6 +51,8 @@ hyper-util = "=0.1.21"
 prost = "=0.14.6"
 ring = "=0.17.14"
 rustls = { version = "=0.23.46", default-features = false }
+# A token compared in the same time wherever it differs, as rustls compares its own.
+subtle = "=2.6.1"
 tokio-rustls = { version = "=0.26.6", default-features = false }
 tokio-tungstenite = { version = "=0.30.0", default-features = false }
 tonic = { version = "=0.14.9", default-features = false }
@@ -61,6 +63,9 @@ webpki-roots = "=1.0.12"
 libc = "=0.2.191"
 rustix = "=1.1.6"
 windows-sys = "=0.61.2"
+
+# The Model Context Protocol's own SDK: the tools Althar serves its agents (the plan's 1.8).
+rmcp = { version = "=3.17.0", default-features = false }
 
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"

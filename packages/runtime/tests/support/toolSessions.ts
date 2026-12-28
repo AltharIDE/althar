@@ -40,6 +40,9 @@ const pullRequest = (at: { readonly working: string; readonly bare: string }, gi
   github.addPullRequest({ path: ['meridian', 'api'], title: 'Send back', author: 'ninemate', headSha: head, member: false })
 }
 
+/** The provider session of each: none's, so what the runtime's own agents ask of the server meanwhile is told apart. */
+export const NO_SESSION = 'none'
+
 /**
  * Asks something of a session of each kind, one after another, in a runtime that serves every tool there is, and answers
  * with what each said. The lead is asked before it has a helper: with one at work it isn't offered finish_step.
@@ -55,7 +58,7 @@ export const inEachSession = <A>(session: (who: string, access: ToolAccess) => E
     yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
     const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: at.working })
     const threadId = yield* (yield* Coordinator).thread(project.projectId)
-    const coordinator: ToolAccess = { role: 'coordinator', projectId: project.projectId, threadId, sessionId: 'none', taskId: null }
+    const coordinator: ToolAccess = { role: 'coordinator', projectId: project.projectId, threadId, sessionId: NO_SESSION, taskId: null }
     // A quick task, whose lead is offered everything a lead is, making it a change too.
     yield* callTool(coordinator, 'start_task', {
       title: 'Sketch the settings',

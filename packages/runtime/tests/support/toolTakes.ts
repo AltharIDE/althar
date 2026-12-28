@@ -38,6 +38,8 @@ const payloadOf = (check: SchemaAST.Check<never>) =>
 
 const checkOf = (check: SchemaAST.Check<never>): Check => {
   const expected = check.annotations?.expected
+  if (WORDS.some((one) => one !== 'expected' && check.annotations?.[one] !== undefined))
+    throw new Error('A check on a tool’s input says words of its own, not written here.')
   if (check._tag !== 'Filter' || check.aborted || typeof expected !== 'string')
     throw new Error('A tool’s input has a check not written here.')
   if (check.run === readsAsPattern.run) return { expected, readsAsPattern: 'value' }
@@ -109,7 +111,7 @@ const readOf = (ast: SchemaAST.AST): Takes => {
 }
 
 /** Words of its own a schema says in place of the reader's: none of the tools' has any, and the Rust reads none. */
-const WORDS = ['message', 'messageMissingKey', 'messageUnexpectedKey', 'expected']
+const WORDS = ['message', 'messageMissingKey', 'messageUnexpectedKey', 'expected', 'identifier']
 
 export const takesOf = (ast: SchemaAST.AST): Takes => {
   const own = WORDS.find((one) => ast.annotations?.[one] !== undefined || ast.context?.annotations?.[one] !== undefined)
