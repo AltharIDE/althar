@@ -384,6 +384,16 @@ describe('a Copilot account’s usage as GitHub says it', () => {
     ).toEqual([{ kind: 'monthly', label: 'Chat', usedPercent: 30, resetsAt: '2026-11-04T00:00:00.000Z', soft: true }])
   })
 
+  it('keeps a month’s reset however near it is, and takes none that has passed', () => {
+    const premium = { premium_interactions: { entitlement: 300, percent_remaining: 60 } }
+    const near = new Date(NOW.getTime() + 60_000).toISOString()
+    expect(windowsOf(answer(premium, { quota_reset_date_utc: near }))).toEqual([{ ...MONTH, resetsAt: near }])
+    for (const passed of [NOW.toISOString(), '1970-01-01T00:00:00Z'])
+      expect(windowsOf(answer(premium, { quota_reset_date_utc: passed })), passed).toEqual([
+        { kind: 'monthly', usedPercent: 40, soft: true },
+      ])
+  })
+
   it('has none for an account GitHub says nothing of, and a fault for another shape', () => {
     expect(copilotUserUsage({ login: 'octocat' }, NOW)).toEqual({ kind: 'none' })
     for (const odd of [null, 'x', answer({ premium_interactions: 'some' }), answer({ premium_interactions: {} })])
@@ -494,6 +504,20 @@ describe('Copilot’s quota as an account’s usage', () => {
       { kind: 'monthly', usedPercent: 100, resetsAt: '2026-11-01T00:00:00.000Z', soft: true },
       { kind: 'other', label: 'Three days', usedPercent: 40, soft: true },
     ])
+  })
+
+  it('keeps the reset of a short meter that comes in minutes, and not the time its server read it', () => {
+    const windowsAt = (resetsAt: Date) => {
+      const read = copilotUsage(
+        { meters: [{ id: 'session', percentRemaining: 12, unlimited: false, windowDuration: 'PT5H', resetsAt: resetsAt.toISOString() }] },
+        NOW,
+      )
+      return read.kind === 'usage' && read.usage.windows
+    }
+    const soon = new Date(NOW.getTime() + 10 * 60_000)
+    const five = { kind: 'five_hour', usedPercent: 88, soft: true }
+    expect(windowsAt(soon)).toEqual([{ ...five, resetsAt: soon.toISOString() }])
+    expect(windowsAt(new Date(NOW.getTime() + 1000))).toEqual([five])
   })
 
   it('takes no meters, or none with a share, for nothing said: never for out', () => {
