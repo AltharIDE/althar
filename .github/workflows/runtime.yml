@@ -9,8 +9,9 @@ name: runtime
 # - `verify`: the crates formatted, linted with warnings as errors, and tested on each platform the runtime switches on
 #   together, since processes, their groups, Job Objects and file locks differ on each.
 # - `together`: the two languages on the same thing. A profile either store made opens in the other, and neither opens
-#   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol; and the
-#   two clients of coding agents say and hear the same of one agent.
+#   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol; the two
+#   clients of coding agents say and hear the same of one agent; and the clients of the tool server, the protocol's own
+#   in each language, hear one thing of either server.
 # - `compared`: the harness that holds one runtime to the other (packages/runtime-conformance), each a process: the
 #   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing; then the Rust
 #   one held to the TypeScript's on the scenarios whose calls it serves.
@@ -31,20 +32,25 @@ on:
       - 'packages/runtime-conformance/**'
       - 'packages/runtime/scripts/**'
       - 'packages/runtime/src/api/testing/**'
+      - 'packages/runtime/src/agents/tools/toolServer.ts'
       - 'packages/runtime/src/kit/**'
       - 'packages/runtime/src/policy/**'
       - 'packages/runtime/src/store/artifacts/diagnostics.ts'
       - 'packages/runtime/src/store/instance/clientContext.ts'
       - 'packages/runtime/src/store/records/**'
-      - 'packages/runtime/src/store/tools/mcpActs.ts'
+      - 'packages/runtime/src/store/tools/**'
+      - 'packages/runtime/tests/agents/tools/tool*'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
       - 'packages/runtime/tests/store/tools/mcpActs.test.ts'
       - 'packages/runtime/tests/support/heldRules.ts'
       - 'packages/runtime/tests/support/rule*.ts'
+      - 'packages/runtime/tests/support/tool*.ts'
       - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
       - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
       - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
+      - 'packages/runtime/tools.json'
+      - 'packages/runtime/tools.md'
       - 'apps/desktop/e2e/startupProfile.ts'
       - 'apps/desktop/src/runtime/parent/**'
       - 'apps/desktop/src/runtime/testing/**'
@@ -98,6 +104,11 @@ jobs:
         working-directory: packages/runtime
       - run: bunx vitest run tests/vectors --maxWorkers=1
         working-directory: packages/provider-adapters
+      # Every tool as data (packages/runtime/tools.json), how their inputs are read, and the tool server's answers.
+      - run: >-
+          bunx vitest run tests/agents/tools/toolCatalog.test.ts tests/agents/tools/toolVectors.test.ts
+          tests/agents/tools/toolWire.test.ts --maxWorkers=1
+        working-directory: packages/runtime
 
   verify:
     name: Runtime in Rust (${{ matrix.os }})
@@ -108,7 +119,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
-      CRATES: -p althar-domain -p althar-kit -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-rt-store -p althar-rt-place -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-rt-store -p althar-rt-place -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:
         shell: bash
@@ -131,7 +142,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: rustup show
-      - run: cargo build --locked -p althar-record -p althar-protocol -p althar-agents --examples
+      - run: cargo build --locked -p althar-record -p althar-protocol -p althar-agents -p althar-tools --examples
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -163,6 +174,12 @@ jobs:
         env:
           ALTHAR_RUST_AGENT_CLIENT: ${{ github.workspace }}/target/debug/examples/heard
         run: bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts --maxWorkers=1
+      - name: The clients of the tool server hear one thing of either
+        working-directory: packages/runtime
+        env:
+          ALTHAR_RUST_TOOL_SERVER: ${{ github.workspace }}/target/debug/examples/tool_server
+          ALTHAR_RUST_TOOL_CLIENT: ${{ github.workspace }}/target/debug/examples/tool_client
+        run: bunx vitest run tests/agents/tools/toolClients.test.ts --maxWorkers=1
       - name: The Rust runtime's answers are the TypeScript's
         working-directory: packages/runtime
         run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts

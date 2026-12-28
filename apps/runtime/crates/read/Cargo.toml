@@ -19,6 +19,7 @@ althar-rules = { path = "../rules" }
 althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
 althar-rt-store = { path = "../store" }
+althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 regex.workspace = true
 rusqlite.workspace = true
@@ -29,5 +30,6 @@ tracing.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

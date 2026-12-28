@@ -1,0 +1,41 @@
+# Althar's tools, served to agents over MCP (packages/runtime/src/agents/tools and src/store/tools;
+# docs/plans/native/runtime.md, 1.8): the catalog, from packages/runtime/tools.json; how a call's input is read and refused;
+# and the server. What a tool does is its area's, registered here by name (`registry`).
+[package]
+name = "althar-tools"
+version = "0.0.0"
+publish = false
+description = "The server that gives Althar's agents their tools, in Rust: what each session is offered, its input read, and its answers, held to the TypeScript's"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-rt-store = { path = "../store" }
+althar-rules = { path = "../rules" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+bytes.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+regex.workspace = true
+ryu-js.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["raw_value"] }
+subtle.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "rt-multi-thread", "test-util"] }
+tracing-subscriber = { workspace = true, features = ["registry", "std"] }

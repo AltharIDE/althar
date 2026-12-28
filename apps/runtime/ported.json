@@ -483,6 +483,26 @@
     "packages/runtime/tests/policy/policies.test.ts": {
       "owed": "A project's rules as the store keeps them come with settings and policies (R2)."
     },
+    "packages/runtime/tests/agents/tools/toolListing.test.ts": {
+      "rust": ["apps/runtime/crates/tools/tests/listing.rs"],
+      "vectors": ["packages/runtime/tools.json", "apps/runtime/crates/tools/tests/vectors/guards.json"]
+    },
+    "packages/runtime/tests/agents/tools/toolSchemas.test.ts": {
+      "rust": ["apps/runtime/crates/tools/tests/listing.rs", "apps/runtime/crates/tools/tests/inputs.rs"],
+      "vectors": ["packages/runtime/tools.json", "apps/runtime/crates/tools/tests/vectors/inputs.json"],
+      "owed": "Splitting a list of types into branches (singleTypes) stays the TypeScript's: tools.json is written after it. A tool written in Rust alone needs it (R4)."
+    },
+    "packages/runtime/tests/agents/tools/quitting.test.ts": {
+      "rust": ["apps/runtime/crates/tools/tests/server.rs"]
+    },
+    "packages/runtime/tests/agents/tools/personsWord.test.ts": {
+      "owed": "Only read_turn is held, by apps/runtime/compare/tools.test.ts: errands, their steps and the word an asked-for tool acts on come with the coordinator (R4)."
+    },
+    "packages/runtime/tests/store/tools/toolDefinition.test.ts": {
+      "rust": ["apps/runtime/crates/tools/tests/log.rs", "apps/runtime/crates/tools/tests/failures.rs"],
+      "vectors": ["apps/runtime/crates/tools/tests/vectors/failures.json"],
+      "owed": "A defect's stack in the log: a panic's place is the panic hook's to say, which the runtime sets."
+    },
     "packages/runtime/tests/store/tools/mcpActs.test.ts": {
       "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/mcpActs.json"]

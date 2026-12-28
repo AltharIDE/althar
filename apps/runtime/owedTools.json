@@ -1,0 +1,274 @@
+{
+  "about": "The tools agents are listed that the Rust runtime doesn't do yet, by area, each area with what it waits for. A call to one is told so (crates/tools/src/server/calls.rs). It only shrinks: crates/read/tests/owed_tools.rs holds it to the handlers there are.",
+  "owed": [
+    {
+      "area": "Errands",
+      "needs": "The errands’ store and their steps (connections/errands/errands.ts), and Errands.execute, which every tool the person asks for goes through.",
+      "tools": [
+        "keep_errand",
+        "read_errands",
+        "pause_errand",
+        "resume_errand",
+        "cancel_errand"
+      ]
+    },
+    {
+      "area": "The code host",
+      "needs": "The connectors to GitHub, GitLab and Bitbucket, and the links kept of pull requests.",
+      "tools": [
+        "link_pull_request",
+        "read_checks (coordinator)",
+        "read_pull_request (coordinator)",
+        "read_check_log (coordinator)",
+        "read_pull_request (lead)",
+        "read_checks (lead)",
+        "read_check_log (lead)",
+        "rerun_check (lead)",
+        "read_default_branch_checks (lead)",
+        "hand_checks_to_person",
+        "reply_on_pull_request (lead)",
+        "edit_pull_request (lead)",
+        "attach_pull_request",
+        "find_pull_requests",
+        "rerun_check (coordinator)",
+        "read_default_branch_checks (coordinator)",
+        "mark_ready",
+        "close_pull_request",
+        "reopen_pull_request",
+        "update_branch",
+        "reply_on_pull_request (coordinator)",
+        "edit_pull_request (coordinator)"
+      ]
+    },
+    {
+      "area": "Pushes, releases and the merge queue",
+      "needs": "The connectors, git’s pushes under the rules, and the merge line’s store.",
+      "tools": [
+        "push_to_pull_request",
+        "push_tag (lead)",
+        "push_tag (coordinator)",
+        "create_branch",
+        "open_pull_request",
+        "read_release",
+        "approve_release_run",
+        "publish_release",
+        "rerun_failed_jobs",
+        "read_release_steps",
+        "merge_pull_request",
+        "leave_queue"
+      ]
+    },
+    {
+      "area": "Issues and their trackers",
+      "needs": "The connectors to the trackers, and the store of issue drafts and changes.",
+      "tools": [
+        "read_issue (lead)",
+        "change_issue",
+        "change_issues",
+        "comment_on_issue",
+        "read_issue (coordinator)",
+        "find_issues",
+        "draft_issue",
+        "set_part_of_issue",
+        "add_issue"
+      ]
+    },
+    {
+      "area": "Integrations",
+      "needs": "The connectors’ own calls, whose limits and secrets are the connections’ (coordinator/tools/integrationTools.ts).",
+      "tools": [
+        "list_integrations",
+        "code_host_api",
+        "tracker_api",
+        "read_issue_comments",
+        "list_linear_resource",
+        "read_linear_resource",
+        "save_linear_resource",
+        "read_issue_relations",
+        "change_issue_relation",
+        "edit_issue_comment",
+        "reply_to_issue_comment",
+        "read_issue_attachments",
+        "upload_issue_attachment",
+        "search_pull_requests",
+        "request_pull_request_reviewers",
+        "resolve_review_thread",
+        "mark_pull_request_draft",
+        "post_review"
+      ]
+    },
+    {
+      "area": "Worktrees and what runs in them",
+      "needs": "Git’s work on a worktree’s folder, the launches and what they print, and a page to take a picture of.",
+      "tools": [
+        "install_dependencies",
+        "record_setup",
+        "fetch_from_remote",
+        "screenshot",
+        "run_project",
+        "stop_project",
+        "set_run_command",
+        "keep_run"
+      ]
+    },
+    {
+      "area": "Reviews",
+      "needs": "The review drafts’ store and the runs of reviews.",
+      "tools": [
+        "draft_review",
+        "run_it",
+        "report_review",
+        "review_pull_request",
+        "offer_review",
+        "skip_review",
+        "review_after_merge",
+        "add_review",
+        "answer_review_after_merge"
+      ]
+    },
+    {
+      "area": "A step’s own tools",
+      "needs": "The runs of a task’s steps and their reports (workflow/runs/runTools.ts), and the artifacts’ writes.",
+      "tools": [
+        "report_goal",
+        "read_gallery",
+        "finish_step",
+        "wait_for_person",
+        "wait_for",
+        "show_pictures"
+      ]
+    },
+    {
+      "area": "Helpers",
+      "needs": "The agents a lead starts beside it, and their threads.",
+      "tools": [
+        "ask_helper",
+        "start_helper",
+        "stop_helper"
+      ]
+    },
+    {
+      "area": "What a coordinator reads",
+      "needs": "The words a coordinator reads a project, a task and a thread in: the rules’ own (policy/rules/ruleContext.ts), what each task stands at from git and its host, and the agents’ lists of models.",
+      "tools": [
+        "project_overview",
+        "list_tasks",
+        "find_tasks",
+        "read_task",
+        "read_thread",
+        "read_task_diff",
+        "list_presets",
+        "list_models"
+      ]
+    },
+    {
+      "area": "Plans, tasks and what they do next",
+      "needs": "The store’s commands on tasks, plans and runs, and the sessions they start and are written to.",
+      "tools": [
+        "draft_task",
+        "tune_preset",
+        "propose_plan",
+        "start_task",
+        "set_goal",
+        "start_artifact",
+        "rename_task",
+        "message_lead",
+        "change_lead",
+        "try_again",
+        "compact_lead",
+        "make_it_a_change",
+        "stop_task",
+        "hold_task",
+        "wait_for_tasks",
+        "restart_task",
+        "settle_task",
+        "push_task",
+        "ship_task",
+        "start_change",
+        "join_changes",
+        "add_part",
+        "change_part",
+        "remove_part",
+        "work_toward",
+        "find_base_again",
+        "open_task_pull_request",
+        "push_task_branch",
+        "resolve_conflicts",
+        "move_to_front",
+        "start_anyway",
+        "stop_following",
+        "answer_stuck_step",
+        "accept_task",
+        "push_accepted_task"
+      ]
+    },
+    {
+      "area": "Automations",
+      "needs": "The store’s writes of automations, and their runs.",
+      "tools": [
+        "propose_automation",
+        "change_automation",
+        "pause_automation",
+        "resume_automation",
+        "run_automation_now"
+      ]
+    },
+    {
+      "area": "Notes",
+      "needs": "The store’s writes of a project’s notes.",
+      "tools": [
+        "keep_note",
+        "drop_note"
+      ]
+    },
+    {
+      "area": "Settings",
+      "needs": "Every setting an agent may read, in words, and its write (coordinator/tools/settingsTools.ts).",
+      "tools": [
+        "read_settings",
+        "change_settings"
+      ]
+    },
+    {
+      "area": "Canvases",
+      "needs": "The copies of canvases in agents’ folders, the store’s writes of versions and comments, and a page to look at one in.",
+      "tools": [
+        "canvas_get",
+        "canvas_publish",
+        "canvas_look",
+        "canvas_open",
+        "canvas_resolve",
+        "canvas_archive"
+      ]
+    },
+    {
+      "area": "The page beside a conversation",
+      "needs": "The desktop app’s end of it, over the host port. What each call asks of the page is read here already.",
+      "tools": [
+        "page_state",
+        "page_open",
+        "page_move",
+        "page_viewport",
+        "page_snapshot",
+        "page_screenshot",
+        "page_logs",
+        "page_click",
+        "page_hover",
+        "page_type",
+        "page_press",
+        "page_scroll",
+        "page_select",
+        "page_wait",
+        "page_evaluate",
+        "page_dialog"
+      ]
+    },
+    {
+      "area": "This computer’s apps",
+      "needs": "The host’s program that drives them, and who holds an app. A call is read here already.",
+      "tools": [
+        "computer"
+      ]
+    }
+  ]
+}

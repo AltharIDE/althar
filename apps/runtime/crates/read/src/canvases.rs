@@ -181,7 +181,7 @@ fn summary(connection: &Connection, canvas: &Canvas) -> Result<Option<Value>, Re
 }
 
 /// A canvas's versions as their facts (`factsOf`), in an order.
-fn versions(
+pub(crate) fn versions(
     connection: &Connection,
     canvas_id: &str,
     order: &str,
@@ -216,7 +216,7 @@ fn versions(
 }
 
 /// The comments sent on a canvas, oldest first, each with what became of it last.
-fn comments(connection: &Connection, canvas_id: &str) -> Result<Vec<Value>, ReadError> {
+pub(crate) fn comments(connection: &Connection, canvas_id: &str) -> Result<Vec<Value>, ReadError> {
     let mut comments = rows(
         connection,
         "SELECT id, version, anchor, body, created_at FROM canvas_comments WHERE canvas_id = ?1 ORDER BY created_at, position",

@@ -70,6 +70,13 @@ impl Object {
     }
 }
 
+/// An object of these fields, each name of which comes once.
+impl FromIterator<(String, Json)> for Object {
+    fn from_iter<T: IntoIterator<Item = (String, Json)>>(fields: T) -> Self {
+        Self(fields.into_iter().collect())
+    }
+}
+
 /// The place in a list a name is, as JavaScript reads one: a whole number below 2^32 - 1, written plainly.
 fn place(key: &str) -> Option<u32> {
     let plain = key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));

@@ -52,6 +52,8 @@ prost = "=0.14.6"
 ring = "=0.17.14"
 rustls = { version = "=0.23.46", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
+# A token compared in the same time wherever it differs, as rustls compares its own.
+subtle = "=2.6.1"
 tokio-rustls = { version = "=0.26.6", default-features = false }
 tokio-tungstenite = { version = "=0.30.0", default-features = false }
 tonic = { version = "=0.14.9", default-features = false }
