@@ -1,29 +1,39 @@
 name: runtime
 
-# The runtime in Rust (apps/runtime; docs/plans/native/runtime.md): its crates formatted, linted with warnings as errors
-# and tested on each platform it switches on together, Linux, macOS and Windows, since processes, their groups and Job
-# Objects differ on each. What it generates from the TypeScript (the domain's vocabularies and lifecycles, the error
-# codes) and the vectors it is held to are current: `bun run check` in packages/domain and packages/runtime runs the
-# generators' `--check` too, and here they run on their own, so a word, an edge or a code can't change on one side only.
+# The runtime in Rust (docs/plans/native/runtime.md): its crates (apps/runtime/crates/*) and the wire they serve
+# (packages/contracts/rust), in the repository's root workspace.
+#
+# - `generated`: what the crates take from the TypeScript (vocabularies, lifecycles, error codes, the wire) is what it
+#   would write now, and the vectors they are held to are what the TypeScript answers now, so a word, an edge or a code
+#   can't change on one side only.
+# - `verify`: the crates formatted, linted with warnings as errors, and tested on each platform the runtime switches on
+#   together, since processes, their groups, Job Objects and file locks differ on each.
+# - `together`: the two languages on the same thing. A profile either store made opens in the other, and neither opens
+#   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol.
+#
+# Until the Rust runtime ships it holds up nobody else's change: the merge queue doesn't wait for this workflow.
 on:
-  # From queue.yml, for a pull request in the merge queue.
-  workflow_call:
   workflow_dispatch:
   pull_request:
     paths:
       - 'apps/runtime/**'
-      - 'packages/domain/src/**'
-      - 'packages/domain/scripts/**'
-      - 'packages/domain/tests/**'
-      - 'packages/runtime/src/kit/**'
+      - 'packages/contracts/**'
+      - 'packages/domain/**'
+      - 'packages/persistence-sqlite/**'
+      - 'packages/transport-node/src/**'
+      - 'packages/transport-node/tests/stream/rustServer.test.ts'
       - 'packages/runtime/scripts/**'
+      - 'packages/runtime/src/kit/**'
+      - 'packages/runtime/src/store/instance/clientContext.ts'
       - 'packages/runtime/tests/kit/**'
-      - 'packages/contracts/src/versions/errorCodes.ts'
-      - 'packages/contracts/src/versions/open.ts'
+      - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
+      - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
+      - 'apps/desktop/e2e/startupProfile.ts'
+      - 'apps/native/crates/contract/**'
       - '.github/workflows/runtime.yml'
       - '.bun-version'
+      - '.node-version'
       - 'bun.lock'
-      - 'package.json'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -49,31 +59,71 @@ jobs:
         with:
           node-version-file: .node-version
       - run: bun install --frozen-lockfile --ignore-scripts
-      # What the crates generate from the TypeScript is what it would generate now.
+      - run: bun scripts/rust.ts --check
+        working-directory: packages/contracts
       - run: bun scripts/rust.ts --check
         working-directory: packages/domain
       - run: bun scripts/rustErrors.ts --check
         working-directory: packages/runtime
-      # The vectors the crates read are what the TypeScript answers now.
+      - run: bun scripts/sql.ts --check
+        working-directory: packages/persistence-sqlite
       - run: bun run test tests/states/lifecycles.test.ts tests/values/ids.test.ts tests/values/time.test.ts --maxWorkers=1
         working-directory: packages/domain
-      - run: bunx vitest run tests/kit/time/slotVectors.test.ts --maxWorkers=1
-        working-directory: packages/runtime
-      - run: bunx vitest run tests/kit/errors/codeVectors.test.ts --maxWorkers=1
+      - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
 
   verify:
     name: Runtime in Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
+    env:
+      CRATES: -p althar-domain -p althar-kit -p althar-record -p althar-wire -p althar-protocol
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       - run: rustup show
       - if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
-      - run: cargo clippy --locked -p althar-domain -p althar-kit --all-targets -- -D warnings
-      - run: cargo test --locked -p althar-domain -p althar-kit
+      - run: cargo clippy --locked $CRATES --all-targets -- -D warnings
+      - run: cargo test --locked $CRATES
+
+  together:
+    name: Runtime in Rust, with the TypeScript
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - run: cargo build --locked -p althar-record -p althar-protocol --examples
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      # The store's test makes a populated profile with the desktop app's own seed (apps/desktop/e2e/startupProfile.ts).
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - name: A profile opens in either store
+        working-directory: packages/persistence-sqlite
+        run: bun run test:rust
+      - name: The protocol's vectors are what the TypeScript runtime says
+        working-directory: packages/runtime
+        run: bunx vitest run tests/api/clients/callAuthority.test.ts tests/api/clients/rpcFrames.test.ts --maxWorkers=1
+      - name: The TypeScript client on the Rust protocol
+        working-directory: packages/transport-node
+        env:
+          ALTHAR_RUST_CONTRACT_SERVER: ${{ github.workspace }}/target/debug/examples/contract_server
+        run: bunx vitest run tests/stream/rustServer.test.ts --maxWorkers=1
+      - name: The native client on the Rust protocol
+        working-directory: apps/native
+        env:
+          ALTHAR_CONTRACT_SERVER: ${{ github.workspace }}/target/debug/examples/contract_server
+        run: cargo test --locked -p althar-contract --test server

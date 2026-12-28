@@ -7,10 +7,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
-getrandom = "=0.4.3"
-serde = { version = "=1.0.229", features = ["derive"] }
-tracing = "=0.1.44"
+getrandom.workspace = true
+serde = { workspace = true, features = ["derive"] }
+tracing.workspace = true
 
 [dev-dependencies]
-serde_json = "=1.0.154"
+serde_json.workspace = true

@@ -260,6 +260,8 @@ pub enum ErrorCode {
     },
     /// A git command that failed: what git said only the workspace has, which its message says.
     GitFailed,
+    /// The workspace's computer has no git to run, and the system it runs (`on`), by which it gets one.
+    GitMissing { on: GitSystem },
     /// An account not signed out: still there (`staying`), with the command that signs it out (`line`); or about to be
     /// removed, which its workspace says, naming its computer.
     SignOutFailed {
@@ -312,6 +314,8 @@ pub enum ErrorCode {
     CoordinatorUnavailable { name: String },
     /// The workspace's profile, in use by another copy of Althar.
     DatabaseInUse,
+    /// Not saved: the disk the workspace keeps its record on has no room left.
+    DiskFull,
     /// A saved place in the workspace's history a client can't go on from: unconfirmed, the history moved while it was read,
     /// another workspace's or a newer database's (`elsewhere`), not the history's now (`mismatch`), or older than it keeps.
     /// A watch says it of one log as an event, and goes on with the others; it fails whole only for another workspace's places.
@@ -336,8 +340,24 @@ pub enum ErrorCode {
     RelayRefused { why: RelayRefusedWhy },
     /// A pairing code that won't do: invalid, expired or used; too many active; or phones can't reach the workspace yet.
     PairingRefused { why: PairingRefusedWhy },
-    /// An approval the workspace couldn't verify, one not there any more, or a security key it couldn't register (`key_refused`).
+    /// An approval the workspace couldn't verify, as a phone's signature that fails; one not there any more; a security key
+    /// it couldn't register (`key_refused`); a challenge asked for another call, command or payload than the one sent
+    /// with it, or another device's (`mismatch`); or one asked for a call the device makes without one (`not_needed`).
     ApprovalRefused { why: ApprovalRefusedWhy },
+    /// A call sent with an approval the workspace can't read: the phone asks for a challenge, and signs it (ADR-119).
+    ApprovalRequired,
+    /// A challenge expired, used already, or unknown, as after the workspace restarted: the phone asks for another.
+    ApprovalExpired,
+    /// What the call acts on changed since its challenge was made: the phone shows it as it is now and asks again.
+    ApprovalStale { revision: String },
+    /// The device has no approver the owner let approve, or it was revoked: approvals need turning on again.
+    ApprovalNotEnrolled,
+    /// An approval key not enrolled, or an approver not changed: the enrollment expired, used or unknown (`enrollment`),
+    /// another device's (`other_device`); a device not paired with the workspace any more (`device`); a key that isn't
+    /// P-256 or a signature with it that fails (`proof`); a key another approver has (`key_taken`); an attestation that
+    /// doesn't verify or shows a key weaker than the workspace takes (`attestation`), or one the workspace can't verify
+    /// yet (`attestation_unavailable`); an approver not there (`not_found`) or revoked (`revoked`).
+    ApproverRefused { why: ApproverRefusedWhy },
     /// A message refused while another tool has its conversation open: which, by the agent it is.
     OpenElsewhere { agent: OpenElsewhereAgent },
     /// A workspace that takes no workers, takes them only by its operator's certificates, or whose workers' projects its operator sets.
@@ -637,6 +657,7 @@ impl ErrorCode {
             Self::ConnectorFailed { .. } => "ConnectorFailed",
             Self::PushRefused { .. } => "PushRefused",
             Self::GitFailed => "GitFailed",
+            Self::GitMissing { .. } => "GitMissing",
             Self::SignOutFailed { .. } => "SignOutFailed",
             Self::AccountRefused { .. } => "AccountRefused",
             Self::OutwardUncertain => "OutwardUncertain",
@@ -651,6 +672,7 @@ impl ErrorCode {
             Self::TurnInProgress => "TurnInProgress",
             Self::CoordinatorUnavailable { .. } => "CoordinatorUnavailable",
             Self::DatabaseInUse => "DatabaseInUse",
+            Self::DiskFull => "DiskFull",
             Self::SnapshotRequired { .. } => "SnapshotRequired",
             Self::RequestFailed => "RequestFailed",
             Self::ConnectionClosed => "ConnectionClosed",
@@ -661,6 +683,11 @@ impl ErrorCode {
             Self::RelayRefused { .. } => "RelayRefused",
             Self::PairingRefused { .. } => "PairingRefused",
             Self::ApprovalRefused { .. } => "ApprovalRefused",
+            Self::ApprovalRequired => "ApprovalRequired",
+            Self::ApprovalExpired => "ApprovalExpired",
+            Self::ApprovalStale { .. } => "ApprovalStale",
+            Self::ApprovalNotEnrolled => "ApprovalNotEnrolled",
+            Self::ApproverRefused { .. } => "ApproverRefused",
             Self::OpenElsewhere { .. } => "OpenElsewhere",
             Self::WorkersOff { .. } => "WorkersOff",
             Self::WorkerRefused { .. } => "WorkerRefused",
@@ -1077,7 +1104,7 @@ impl FolderRefusal {
     }
 }
 
-/// Why a repository couldn't be cloned: single sign-on first, not there for the sign-in, or git failed otherwise.
+/// Why a repository couldn't be cloned: single sign-on first, not there for the sign-in, its host not reached, or git failed otherwise.
 ///
 /// A newer workspace may say others: one this release doesn't know reads as `Unknown`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1085,6 +1112,7 @@ impl FolderRefusal {
 pub enum CloneRefusal {
     Sso,
     NotFound,
+    Unreachable,
     Failed,
     /// One a newer workspace says that this release doesn't know: read as `unknown`, and never sent.
     #[serde(other, skip_serializing)]
@@ -1097,6 +1125,7 @@ impl CloneRefusal {
         match self {
             Self::Sso => "sso",
             Self::NotFound => "not_found",
+            Self::Unreachable => "unreachable",
             Self::Failed => "failed",
             Self::Unknown => "unknown",
         }
@@ -1447,6 +1476,32 @@ impl RepositorySwitch {
             Self::WriteSkills => "writeSkills",
             Self::WriteOpenSpec => "writeOpenSpec",
             Self::PushProtected => "pushProtected",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// The system a workspace's computer runs, by which it gets git.
+///
+/// A newer workspace may say others: one this release doesn't know reads as `Unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitSystem {
+    Macos,
+    Windows,
+    Linux,
+    /// One a newer workspace says that this release doesn't know: read as `unknown`, and never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl GitSystem {
+    /// The word as the wire has it, and `unknown` for one this release doesn't know.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Macos => "macos",
+            Self::Windows => "windows",
+            Self::Linux => "linux",
             Self::Unknown => "unknown",
         }
     }
@@ -1829,6 +1884,8 @@ pub enum ApprovalRefusedWhy {
     Unverified,
     Unavailable,
     KeyRefused,
+    Mismatch,
+    NotNeeded,
     /// One a newer workspace says that this release doesn't know: read as `unknown`, and never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -1841,6 +1898,46 @@ impl ApprovalRefusedWhy {
             Self::Unverified => "unverified",
             Self::Unavailable => "unavailable",
             Self::KeyRefused => "key_refused",
+            Self::Mismatch => "mismatch",
+            Self::NotNeeded => "not_needed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// What `ApproverRefused` says in its `why`.
+///
+/// A newer workspace may say others: one this release doesn't know reads as `Unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApproverRefusedWhy {
+    Enrollment,
+    OtherDevice,
+    Device,
+    Proof,
+    KeyTaken,
+    Attestation,
+    AttestationUnavailable,
+    NotFound,
+    Revoked,
+    /// One a newer workspace says that this release doesn't know: read as `unknown`, and never sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl ApproverRefusedWhy {
+    /// The word as the wire has it, and `unknown` for one this release doesn't know.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Enrollment => "enrollment",
+            Self::OtherDevice => "other_device",
+            Self::Device => "device",
+            Self::Proof => "proof",
+            Self::KeyTaken => "key_taken",
+            Self::Attestation => "attestation",
+            Self::AttestationUnavailable => "attestation_unavailable",
+            Self::NotFound => "not_found",
+            Self::Revoked => "revoked",
             Self::Unknown => "unknown",
         }
     }
@@ -2703,7 +2800,6 @@ pub const BARE: &[&str] = &[
     "NothingToWaitFor",
     "NotHeld",
     "RulesChanged",
-    "GitFailed",
     "OutwardUncertain",
     "DraftUntitled",
     "CommandIdReused",

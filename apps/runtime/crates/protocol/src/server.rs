@@ -552,6 +552,8 @@ fn start<H: Router<Caller>>(
         connection: connection.clone(),
         shared: shared.clone(),
     };
+    // Not background work: a call is its connection's, which holds it here and ends it as it closes.
+    #[allow(clippy::disallowed_methods)]
     let task = tasks.spawn(call.run(routed, waiting));
     if let Some(flight) = shared.flights().calls.get_mut(&id) {
         flight.task = Some(task);

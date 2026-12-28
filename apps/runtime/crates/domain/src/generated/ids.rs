@@ -10,6 +10,7 @@ use crate::ids::id_kinds;
 id_kinds! {
     Workspace = "home", WorkspaceId, "workspace";
     Device = "dev", DeviceId, "device";
+    Approver = "apr", ApproverId, "approver";
     Actor = "act", ActorId, "actor";
     Project = "proj", ProjectId, "project";
     Policy = "pol", PolicyId, "policy";

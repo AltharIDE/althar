@@ -2,6 +2,9 @@
 //! whole or not at all, a reader reads what was committed and never waits for the writer, and a lane holds thirty-two
 //! reads, eight of them at its thread at once.
 
+// A test may start a bare task: the rule is the runtime's, whose work a test waits for by name.
+#![allow(clippy::disallowed_methods)]
+
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 

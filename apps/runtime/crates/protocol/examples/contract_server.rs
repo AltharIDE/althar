@@ -10,6 +10,9 @@
 //! schemas (`thread.json`: `ThreadSnapshot` sampled with the seed `thread`, and six `ThreadItem`s with `thread:items`, as
 //! the TypeScript server samples its own).
 
+// A test may start a bare task: the rule is the runtime's, whose work a test waits for by name.
+#![allow(clippy::disallowed_methods)]
+
 use std::io::{BufRead, Write};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -121,7 +124,7 @@ impl Router<Caller> for ContractServer {
                     stopped,
                 }))
             }
-            _ => unanswered(tag),
+            _ => unanswered(tag, payload),
         }
     }
 }

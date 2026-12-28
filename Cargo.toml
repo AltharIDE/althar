@@ -14,6 +14,7 @@ license = "Apache-2.0"
 # are more than the runtime wants they are off here, so a member turns on only what it uses.
 [workspace.dependencies]
 # The async runtime and what goes with it (the plan's 1.3).
+futures-core = "=0.3.34"
 futures-util = { version = "=0.3.34", default-features = false }
 tokio = "=1.54.1"
 tokio-stream = "=0.1.19"
@@ -23,6 +24,9 @@ tokio-util = "=0.7.20"
 # and write a profile with the same engine, with FTS5 and JSON (the plan's 1.5).
 libsqlite3-sys = "=0.40.0"
 rusqlite = "=0.43.0"
+
+# Random bytes, for ids.
+getrandom = "=0.4.3"
 
 # The wire's and the store's JSON: floats read exactly and written as JavaScript writes them.
 ryu-js = { version = "=1.0.4", default-features = false }

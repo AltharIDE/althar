@@ -11,6 +11,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 base64 = "0.22.1"
 # A stream's chunks, for the server's side of a stream: the trait alone, so a client on any executor takes it.

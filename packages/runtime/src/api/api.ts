@@ -25,7 +25,7 @@ import { Instance } from '../store/instance/instance'
 import { Nudges } from '../read/host/nudges'
 import { ApiCommands } from './clients/apiCommands'
 import { ClientIdentities } from './clients/identities'
-import { AdminListener, ApprovedBy, CurrentClient, refusedBy, senderOf } from '../store/instance/clientContext'
+import { AdminListener, ApprovedBy, CurrentClient, refusalOf, refusedBy, senderOf } from '../store/instance/clientContext'
 import type { DecisionSender } from '../store/records/envelope'
 import { UsageData } from '../read/usage/usageData'
 import { Queries } from '../read/queries/queries'
@@ -148,9 +148,6 @@ export const handlers = apiLayer(
   }),
 )
 
-/** What a call only the person's own clients may make answers another with (`AdminOnly`). */
-const notAdmin = () => Effect.fail(codedError({ _tag: 'Forbidden', why: 'admin' }))
-
 /** A call a phone approved (ADR-119), made as the person's: from that phone, its approver and its challenge, for that call alone. */
 const approvedAs = <A, E, R>(effect: Effect.Effect<A, E, R>, approved: Approved) =>
   Effect.provideService(effect, ApprovedBy, approved.sender)
@@ -263,11 +260,15 @@ export const connection = (
               // A phone's approval of this call alone lifts what refuses a socket (ADR-119); without one, refused as before.
               const approved =
                 refused === 'socket' || refused === 'admin' ? yield* approvals.admit(identity, listener, rpc, headers, payload) : undefined
-              if (approved === undefined && refused === 'socket') return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
-              // This computer's own, asked from another: as a window there refuses it before it goes (`refusedHere`).
-              if (refused === 'here') return yield* codedError({ _tag: 'WorkspaceKeeps', call: rpc._tag }, { detail: rpc._tag })
+              if (approved === undefined && refused === 'socket') return yield* refusalOf(refused, rpc._tag)
+              if (refused === 'here') return yield* refusalOf(refused, rpc._tag)
               // Refused as the call's own failure, so a command's receipt keeps it as before.
-              const allowed = approved !== undefined ? approvedAs(effect, approved) : refused === 'admin' ? notAdmin() : effect
+              const allowed =
+                approved !== undefined
+                  ? approvedAs(effect, approved)
+                  : refused === 'admin'
+                    ? Effect.fail(refusalOf(refused, rpc._tag))
+                    : effect
               const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
               const lane = allowed.pipe(
                 Effect.provideService(Foreground, !background),
