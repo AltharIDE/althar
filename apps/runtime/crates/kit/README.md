@@ -6,8 +6,9 @@ The runtime's kit in Rust: what `packages/runtime/src/kit` is to the TypeScript 
 | --- | --- | --- |
 | `clock` | What time it is and a sleep on it: the computer's (`SystemClock`), or one a test or the harness moves by hand (`SteppedClock`) | Effect's `Clock` and `TestClock` |
 | `background` | Background work by name (`every`, `run`, `fork`) in a `Scope`, its rounds marked, and `settled`, `tick` and `late` for tests; the queues and listeners that wake a loop where the registry sees it; the keyed lock; the lag watchdog; what a launch waits for | `kit/background` |
-| `machine` | Commands started in lanes on threads of their own, output capped; process groups and the staged stop, Job Objects on Windows; the process reader | `kit/machine`, `provider-adapters/src/processes` |
+| `machine` | Commands started in lanes on threads of their own, output capped; process groups and the staged stop, a share of the processor for each worker's (Linux's cgroups), Job Objects on Windows; the process reader | `kit/machine`, `provider-adapters/src/processes` |
 | `time` | An automation's slots, in the computer's zone of the moment | `kit/time` |
+| `js` | Text as JavaScript measures and trims it, and its patterns (`Pattern`, `patterns!`) | |
 | `errors` | The codes of the errors the runtime tells a client of, generated from the TypeScript | `contracts/src/versions/errorCodes.ts`, `kit/errors/errorCodes.ts` |
 
 ## Background work starts by name

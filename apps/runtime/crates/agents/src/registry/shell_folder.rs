@@ -93,3 +93,65 @@ impl ShellFolder {
         last_folder(&tail_of(transcript)?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::json;
+
+    use super::*;
+
+    const WORKTREE: &str = "/Users/someone/Charrette/meridian/retry/app";
+
+    fn entry(cwd: &str, said: &str) -> String {
+        format!(
+            "{}\n",
+            json!({ "type": "assistant", "cwd": cwd, "said": said })
+        )
+    }
+
+    /// A transcript in a home's folder of this name, not there yet, and the home.
+    fn transcript(folder: &str, session: &str) -> (tempfile::TempDir, PathBuf) {
+        let home = tempfile::tempdir().expect("a home");
+        let folder = home.path().join("projects").join(folder);
+        fs::create_dir_all(&folder).expect("a project's folder");
+        (home, folder.join(format!("{session}.jsonl")))
+    }
+
+    fn of(home: &tempfile::TempDir, session: &str) -> ShellFolder {
+        ShellFolder::of_claude(&home.path().to_string_lossy(), WORKTREE, session)
+    }
+
+    #[test]
+    fn is_the_newest_entrys_folder_read_again_each_time() {
+        let name = "-Users-someone-Charrette-meridian-retry-app";
+        let (home, path) = transcript(name, "abc-123");
+        let shell = of(&home, "abc-123");
+        // No transcript yet: nothing to say.
+        assert_eq!(shell.now(), None);
+        let inner = format!("{WORKTREE}/packages/ui");
+        let mut said = entry(WORKTREE, "") + &entry(&inner, "");
+        fs::write(&path, &said).expect("written");
+        assert_eq!(shell.now().as_deref(), Some(&*inner));
+        // An entry without one, or a line cut short, says nothing; the newest that does is where it is.
+        said += "{\"type\":\"summary\"}\n{\"cwd\": \"/cut";
+        fs::write(&path, &said).expect("written");
+        assert_eq!(shell.now().as_deref(), Some(&*inner));
+        said += &format!("\n{}", entry(WORKTREE, ""));
+        fs::write(&path, &said).expect("written");
+        assert_eq!(shell.now().as_deref(), Some(WORKTREE));
+    }
+
+    #[test]
+    fn is_found_where_claude_code_named_the_folder_otherwise() {
+        let name = "-Users-someone-Charrette-meridian-retry-ap-1a2b3c";
+        let (home, path) = transcript(name, "def-456");
+        let last = format!("{WORKTREE}/src");
+        // The first is longer than all that is read of the file.
+        let said = entry(&format!("{WORKTREE}/docs"), &"x".repeat(300_000)) + &entry(&last, "");
+        fs::write(path, said).expect("written");
+        assert_eq!(of(&home, "def-456").now(), Some(last));
+        assert_eq!(of(&home, "none-such").now(), None);
+    }
+}

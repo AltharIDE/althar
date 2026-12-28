@@ -9,7 +9,8 @@ name: runtime
 # - `verify`: the crates formatted, linted with warnings as errors, and tested on each platform the runtime switches on
 #   together, since processes, their groups, Job Objects and file locks differ on each.
 # - `together`: the two languages on the same thing. A profile either store made opens in the other, and neither opens
-#   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol.
+#   one the other holds; the contract's clients, the TypeScript one and the native app's, call the Rust protocol; and the
+#   two clients of coding agents say and hear the same of one agent.
 # - `compared`: the harness that holds one runtime to the other (packages/runtime-conformance), each a process: the
 #   protocol's cases, and every scenario run on two of the TypeScript's, which must differ in nothing.
 #
@@ -24,7 +25,8 @@ on:
       - 'packages/persistence-sqlite/**'
       - 'packages/transport-node/src/**'
       - 'packages/transport-node/tests/stream/rustServer.test.ts'
-      - 'packages/provider-adapters/src/testing/**'
+      - 'packages/provider-adapters/src/**'
+      - 'packages/provider-adapters/tests/vectors/**'
       - 'packages/runtime-conformance/**'
       - 'packages/runtime/scripts/**'
       - 'packages/runtime/src/api/testing/**'
@@ -90,6 +92,8 @@ jobs:
           bunx vitest run tests/policy/rules tests/policy/permissions/callAccess.test.ts tests/store/tools/mcpActs.test.ts
           tests/workspace/tasks/automationWords.test.ts --maxWorkers=1
         working-directory: packages/runtime
+      - run: bunx vitest run tests/vectors --maxWorkers=1
+        working-directory: packages/provider-adapters
 
   verify:
     name: Runtime in Rust (${{ matrix.os }})
@@ -100,7 +104,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
-      CRATES: -p althar-domain -p althar-kit -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-rt-store -p althar-rt-read -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-rt-store -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:
         shell: bash
@@ -119,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: rustup show
-      - run: cargo build --locked -p althar-record -p althar-protocol --examples
+      - run: cargo build --locked -p althar-record -p althar-protocol -p althar-agents --examples
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -146,6 +150,11 @@ jobs:
         env:
           ALTHAR_CONTRACT_SERVER: ${{ github.workspace }}/target/debug/examples/contract_server
         run: cargo test --locked -p althar-contract --test server
+      - name: The TypeScript's client and the Rust's with the same agents
+        working-directory: packages/provider-adapters
+        env:
+          ALTHAR_RUST_AGENT_CLIENT: ${{ github.workspace }}/target/debug/examples/heard
+        run: bunx vitest run tests/vectors/heardLive.test.ts --maxWorkers=1
       - name: The Rust runtime's answers are the TypeScript's
         working-directory: packages/runtime
         run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts

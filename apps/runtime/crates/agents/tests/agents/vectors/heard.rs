@@ -61,7 +61,9 @@ async fn replayed(
 
 #[tokio::test]
 async fn it_says_and_hears_what_the_typescript_client_does() {
-    let cases = cases(include_str!("../../vectors/heard.json"));
+    let mut cases = cases(include_str!("../../vectors/heard.json"));
+    // A file's address in a prompt is written as this system has its paths.
+    cases.retain(|case| cfg!(unix) || !super::text(case, "name").starts_with("pictures and files"));
     let background = Background::new(SystemClock::shared());
     let connector = Connector::new(&Processes::new(&background, Variables::none()));
     let mut differ = Vec::new();

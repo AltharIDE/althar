@@ -1,9 +1,10 @@
 //! Why an agent failed, as the TypeScript reads it (`provider-adapters/tests/vectors/failureVectors.test.ts`).
 
+#[cfg(unix)]
+use althar_agents::failures::LocalCauseKind;
 use althar_agents::failures::{
-    self, Classified, LocalCause, LocalCauseKind, Now, Severity, StartFailure, Told, classify,
-    closing_error_line, closing_failure_of, first_error_line, local_cause_of, start_failure_of,
-    structured_failure,
+    self, Classified, LocalCause, Now, Severity, StartFailure, Told, classify, closing_error_line,
+    closing_failure_of, first_error_line, local_cause_of, start_failure_of, structured_failure,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
