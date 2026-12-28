@@ -1,6 +1,6 @@
 //! Which workspace this is, and who acts in it (packages/runtime/src/store/instance/instance.ts). The TypeScript finds
-//! or makes each as it starts; this runtime only reads the record so far, so it finds them, and won't serve a profile
-//! the TypeScript never opened.
+//! or makes each as it starts; this runtime opens only profiles it has opened (docs/plans/native/runtime.md, 1.5), so
+//! it finds them.
 
 use rusqlite::Connection;
 

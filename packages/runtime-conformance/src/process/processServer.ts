@@ -30,7 +30,7 @@ export const CLOCK = '2026-12-01T09:00:00.000Z'
 export const processServer = (program: Program): Effect.Effect<Server, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const home = yield* Effect.acquireRelease(
-      Effect.promise(() => homeOn('empty', CLOCK)),
+      Effect.sync(() => homeOn(undefined, CLOCK)),
       (made) => Effect.sync(made.remove),
     )
     const { path } = yield* scriptServer(script({ lead: turns, helper: turns, coordinator: turns, reviewer: turns }))

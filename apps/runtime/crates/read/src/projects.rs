@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::Reading;
 use crate::attention::waiting_in;
 use crate::calls::CallRow;
+use crate::nulls::said_null;
 
 /// The projects a person made, `tasks` and `calls` being what waits on them. No agent works in this runtime, so none is
 /// in a turn or waits for its account's usage to reset: a project's `working` counts the steps held for a usage limit.
@@ -73,8 +74,8 @@ pub fn projects(
             slug: found.slug,
             last_work_at: found.last_work_at,
             repository: found.repository,
+            extra: said_null("coordinatorThreadId", found.coordinator_thread_id.is_none()),
             coordinator_thread_id: found.coordinator_thread_id,
-            extra: Default::default(),
         })
     };
     found.into_iter().map(summary).collect()

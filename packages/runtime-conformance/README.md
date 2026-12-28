@@ -20,6 +20,8 @@ From `packages/runtime-conformance`:
 
 It is started as the native app starts it, its parent's channel on fd 3 (`ALTHAR_PARENT=pipe`), and answers the test control on that channel: [`control.ts`](../contracts/src/testing/control.ts) is its wire form. It starts the fake agent as a process, from `ALTHAR_FAKE_AGENT`, and passes `ALTHAR_FAKE_SCRIPT` on to it.
 
+The Rust runtime has the test control only when it is built for it: `cargo build -p althar-runtime --features althar-runtime/testing`. An ordinary build passes over `ALTHAR_TEST_CONTROL`.
+
 ## Add a scenario
 
 A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, and steps. A step is a call of the contract's with its input, or something asked of the harness (`{ do: 'advance', ms }`).
@@ -35,10 +37,12 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 }
 ```
 
+- **`seed` is the profile it starts on:** `empty`, `startup` (24 projects and 1,200 tasks) or `opened` (two projects with a repository, and a few tasks), the last two opened by the TypeScript runtime first, as a runtime that makes no profile of its own needs.
 - **`keep` names what a step gave,** and `$name.path.0.id` is that, in a later one.
 - **A call that is refused says so** (`refused: true`); any other refusal fails the scenario.
 - **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
 - **A turn that ends waiting on the person counts as settled.**
+- **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time.
 
 ## What is compared
 

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout } from 'node:timers/promises'
 
 /** A table as it is in the store: its key's columns, and its rows in the order they were made. */
 export interface Table {
@@ -63,3 +64,25 @@ export const placesIn = (profile: string): Places =>
 
 /** Every id in a profile's store; none where it has no store yet. */
 export const idsIn = (profile: string): ReadonlySet<string> => new Set(JSON.stringify(readTables(profile)).match(ID) ?? [])
+
+/** Whether a profile's search holds all that was written: nothing marked to read again, and what was there before it filled. */
+const searchable = (profile: string): boolean =>
+  opened(
+    profile,
+    (db) =>
+      db
+        .prepare(
+          `SELECT 1 FROM sqlite_master WHERE name = 'finder_dirty' AND NOT EXISTS (SELECT 1 FROM finder_dirty)
+            AND (SELECT count(*) FROM finder_progress WHERE done = 1) = 5`,
+        )
+        .get() !== undefined,
+  ) ?? true
+
+/**
+ * Waits until search holds all that was written. Its index looks at what changed every 300 ms of the computer's own
+ * time, asleep between, which is settled: a runtime read sooner is told by how fast its run was. One that never
+ * indexes is read as it is, and differs.
+ */
+export const indexed = async (profile: string): Promise<void> => {
+  for (const until = Date.now() + 20_000; Date.now() < until && !searchable(profile);) await setTimeout(50)
+}

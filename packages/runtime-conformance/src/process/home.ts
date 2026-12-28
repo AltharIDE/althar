@@ -3,8 +3,6 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, r
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type Seed, seeded } from './seeds'
-
 /*
  * A run's own folder, and in it all a runtime and its agents touch: the profile, a copy of the seed's; the home their
  * settings and git's are read from; the temporary folder; and the repositories a scenario opens. Nothing of the
@@ -26,11 +24,11 @@ const writable = (folder: string) => {
   for (const entry of readdirSync(folder, { withFileTypes: true })) if (entry.isDirectory()) writable(join(folder, entry.name))
 }
 
-export const homeOn = async (seed: Seed, clock: string): Promise<Home> => {
+/** A run's folder, its profile a copy of the one at `from`, or none yet. */
+export const homeOn = (from: string | undefined, clock: string): Home => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-run-')))
   const inside = (name: string) => join(root, name)
   for (const name of ['home', 'tmp', 'worktrees', 'logs', 'repositories']) mkdirSync(inside(name))
-  const from = await seeded(seed)
   const profile = inside('profile')
   if (from !== undefined) cpSync(from, profile, { recursive: true })
   writeFileSync(

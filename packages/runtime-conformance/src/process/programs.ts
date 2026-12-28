@@ -52,5 +52,6 @@ const build = (folder: string, config: string) =>
 /** Builds what the runs start, from the sources as they are now: a second or two each. */
 export const buildPrograms = () => {
   build(HERE, 'vite.agent.config.ts')
-  if ([reference(), underTest()].some(({ args }) => args.includes(BUNDLE))) build(DESKTOP, 'vite.node.config.ts')
+  // Whichever two are compared: the TypeScript one makes the seeds too.
+  build(DESKTOP, 'vite.node.config.ts')
 }

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::attention::blocker_abandoned;
 use crate::json::{decoded, parse};
+use crate::nulls::{SaysNulls, with_nulls};
 
 /// How many settled tasks the board shows: the most recent.
 pub const SETTLED_SHOWN: i64 = 30;
@@ -126,10 +127,12 @@ impl<'a> Cards<'a> {
             .filter(|_| !self.moved.contains(&row.id))
         {
             // One another version wrote, that this one can't read, isn't shown.
-            let cards = decoded::<Vec<BoardTask>>(Some(&parse(view)));
-            if let Some(cards) =
+            let view = parse(view);
+            let cards = decoded::<Vec<BoardTask>>(Some(&view));
+            if let Some(mut cards) =
                 cards.filter(|cards| cards.iter().all(|card| stands_for(card, row)))
             {
+                cards.say_nulls(&view);
                 return Ok(cards);
             }
         }
@@ -240,7 +243,7 @@ fn at_home(card: BoardTask, project_id: &str) -> Result<HomeTask, ReadError> {
     if let Some(card) = card.as_object_mut() {
         card.insert("projectId".to_owned(), project_id.into());
     }
-    serde_json::from_value(card).map_err(unreadable)
+    with_nulls(&card).map_err(unreadable)
 }
 
 /// The card of a settled task with nothing on record but itself, its thread and its place on a board, or none for any
@@ -297,7 +300,7 @@ fn bare(connection: &Connection, row: &BoardRow) -> Result<Option<BoardTask>, Re
     if let Some(card) = card.as_object_mut().filter(|_| row.state == "abandoned") {
         card.insert("discarded".to_owned(), true.into());
     }
-    serde_json::from_value(card)
+    with_nulls(&card)
         .map(Some)
         .map_err(|error| ReadError::unreadable(format!("the card of {}", row.id), error))
 }

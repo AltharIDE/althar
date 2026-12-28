@@ -681,7 +681,7 @@ describe('the API', () => {
         const status = yield* client.Status({})
         assert.strictEqual(status.apiVersion, API_VERSION)
         // What the workspace has it says to every client, a window too, so one of a newer release makes none it lacks.
-        assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
+        assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, API_CALLS.toSorted())
         assert.deepStrictEqual(
           status.agents.map((agent) => [agent.id, agent.signIn]),
           [

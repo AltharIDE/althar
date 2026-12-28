@@ -129,6 +129,7 @@ dependencies = [
 name = "althar-rt-read"
 version = "0.0.0"
 dependencies = [
+ "althar-domain",
  "althar-kit",
  "althar-record",
  "althar-rt-store",
@@ -139,7 +140,9 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tokio",
+ "tracing",
  "unicode-normalization",
 ]
 
@@ -147,11 +150,14 @@ dependencies = [
 name = "althar-rt-store"
 version = "0.0.0"
 dependencies = [
+ "althar-domain",
+ "althar-kit",
  "althar-record",
  "rusqlite",
  "tempfile",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -168,6 +174,7 @@ dependencies = [
 name = "althar-runtime"
 version = "0.0.0"
 dependencies = [
+ "althar-domain",
  "althar-kit",
  "althar-protocol",
  "althar-record",
@@ -175,8 +182,12 @@ dependencies = [
  "althar-rt-read",
  "althar-rt-store",
  "althar-wire",
+ "base64 0.22.1",
+ "jiff",
+ "ring",
  "rusqlite",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

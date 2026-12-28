@@ -7,6 +7,7 @@ use std::time::Instant;
 use althar_kit::background::{Background, Scope};
 use althar_protocol::pipe::pipe;
 use althar_runtime::environment::{Environment, given_back};
+use althar_runtime::ground::Ground;
 use althar_runtime::host::{Ending, STOPS_WITHIN, run};
 use althar_runtime::{log, parent};
 
@@ -51,6 +52,7 @@ fn started(began: Instant) -> Result<Ending, Box<dyn std::error::Error>> {
     parent::started_by_app(by.as_deref())?;
     let taken = parent::take()?;
     let environment = Environment::read(|name| std::env::var_os(name))?;
+    let ground = Ground::read(|name| std::env::var_os(name))?;
     log::to_stdout();
 
     let cores = std::thread::available_parallelism().map_or(ANSWERING.0, usize::from);
@@ -75,7 +77,7 @@ fn started(began: Instant) -> Result<Ending, Box<dyn std::error::Error>> {
             std::process::exit(1);
         });
         let control = pipe.control.clone();
-        let ending = run(environment, pipe, began).await;
+        let ending = run(environment, ground, pipe, began).await;
         control.flushed().await;
         Ok::<_, parent::NoParent>(ending)
     })?;

@@ -3,136 +3,12 @@
 
 #![cfg(unix)]
 
-use std::io::{Read, Write};
-use std::mem::ManuallyDrop;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+mod support;
 
-use althar_record::{Options, Store};
-use althar_wire::wire;
+use std::process::Command;
+
 use serde_json::{Value, json};
-use tempfile::TempDir;
-
-const PROGRAM: &str = env!("CARGO_BIN_EXE_althar-runtime");
-
-struct App {
-    child: Child,
-    pipe: UnixStream,
-}
-
-/// The program started on `profile`, as the app starts it.
-fn start(profile: &Path) -> App {
-    let (pipe, theirs) = UnixStream::pair().unwrap();
-    pipe.set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
-    let mut command = Command::new(PROGRAM);
-    command
-        .env("ALTHAR_PARENT", "pipe")
-        .env("ALTHAR_PROFILE", profile)
-        .env("ALTHAR_WORKTREES", profile.join("worktrees"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let fd = theirs.as_raw_fd();
-    // SAFETY: between fork and exec it only duplicates a descriptor, which is safe to do there; `theirs` is open until
-    // after the spawn, and a copy made by `dup2` isn't closed as the program starts.
-    unsafe {
-        command.pre_exec(move || {
-            let theirs = BorrowedFd::borrow_raw(fd);
-            if fd == 3 {
-                // Its own number: only what closes it on exec is taken off.
-                rustix::io::fcntl_setfd(theirs, rustix::io::FdFlags::empty())?;
-                return Ok(());
-            }
-            let mut third = ManuallyDrop::new(OwnedFd::from_raw_fd(3));
-            rustix::io::dup2(theirs, &mut third)?;
-            Ok(())
-        });
-    }
-    let child = command.spawn().unwrap();
-    App { child, pipe }
-}
-
-impl App {
-    fn post(&mut self, id: u32, message: Value) {
-        let body = wire::encode_json(&message).unwrap();
-        self.pipe.write_all(&id.to_be_bytes()).unwrap();
-        self.pipe
-            .write_all(&(body.len() as u32).to_be_bytes())
-            .unwrap();
-        self.pipe.write_all(&body).unwrap();
-    }
-
-    /// The next message on the control channel.
-    fn said(&mut self) -> Value {
-        let mut four = [0; 4];
-        self.pipe.read_exact(&mut four).unwrap();
-        assert_eq!(u32::from_be_bytes(four), 0);
-        self.pipe.read_exact(&mut four).unwrap();
-        let mut body = vec![0; u32::from_be_bytes(four) as usize];
-        self.pipe.read_exact(&mut body).unwrap();
-        wire::decode_json(&body).unwrap()
-    }
-
-    /// What it says as any start begins.
-    fn begins(&mut self) {
-        for stage in ["device", "data"] {
-            assert_eq!(
-                self.said(),
-                json!({ "type": "startup-stage", "stage": stage })
-            );
-        }
-    }
-
-    fn ready(&mut self) {
-        self.begins();
-        assert_eq!(self.said(), json!({ "type": "runtime-ready" }));
-        assert_eq!(self.said(), json!({ "type": "listening", "ports": [] }));
-    }
-
-    /// How it exited, within a few seconds, and what it wrote.
-    fn ended(mut self) -> (Option<i32>, String, String) {
-        let began = Instant::now();
-        while self.child.try_wait().unwrap().is_none() {
-            if began.elapsed() > Duration::from_secs(10) {
-                self.child.kill().unwrap();
-                panic!("It didn't stop");
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let output = self.child.wait_with_output().unwrap();
-        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
-        (
-            output.status.code(),
-            text(&output.stdout),
-            text(&output.stderr),
-        )
-    }
-}
-
-/// A profile a runtime has opened: its store, and who the workspace is.
-fn profile() -> TempDir {
-    let folder = tempfile::tempdir().unwrap();
-    let database = folder.path().join("althar.sqlite");
-    drop(Store::open(Options::file(&database)).unwrap());
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
-        .execute_batch(
-            "INSERT INTO actors (id, kind, display_name, agent_id, created_at) VALUES
-               ('act_11111111111111111111111111111111', 'person', 'You', NULL, '2026-11-01T10:00:00.000Z'),
-               ('act_22222222222222222222222222222222', 'system', 'Althar', NULL, '2026-11-01T10:00:00.000Z'),
-               ('act_33333333333333333333333333333333', 'agent', 'Coordinator', 'coordinator', '2026-11-01T10:00:00.000Z');
-             INSERT INTO devices (id, name, created_at) VALUES ('dev_11111111111111111111111111111111', 'Test Mac', '2026-11-01T10:00:00.000Z');
-             INSERT INTO runtime_workspaces (singleton, id, device_id, person_id, created_at)
-               VALUES (1, 'home_11111111111111111111111111111111', 'dev_11111111111111111111111111111111', 'act_11111111111111111111111111111111', '2026-11-01T10:00:00.000Z');",
-        )
-        .unwrap();
-    folder
-}
+use support::{PROGRAM, profile, start};
 
 #[test]
 fn serves_until_it_is_told_to_stop() {
@@ -246,4 +122,63 @@ fn refuses_a_profile_nothing_opened_and_a_start_that_isnt_the_apps() {
         String::from_utf8(output.stderr).unwrap(),
         "Not started by Electron or the native app: no parent to serve\n"
     );
+}
+
+/// What the harness holds a runtime by is in no build but its own (`testing`): this one takes the computer's time and
+/// ids whatever the environment says, and never answers what only a harness asks.
+#[cfg(not(feature = "testing"))]
+#[test]
+fn an_ordinary_build_has_no_test_control() {
+    let profile = profile();
+    let control = r#"{"clock":"2001-01-01T00:00:00.000Z","ids":"a seed"}"#;
+    let mut app = support::start_with(profile.path(), &[("ALTHAR_TEST_CONTROL", control)]);
+    app.ready();
+    app.post(
+        0,
+        json!({ "type": "test", "requestId": "1", "do": "settle" }),
+    );
+    app.post(0, json!({ "type": "own-skills", "requestId": "s" }));
+    // The next thing it says answers what came after.
+    assert_eq!(app.said()["requestId"], "s");
+    app.post(0, json!({ "type": "shutdown" }));
+    assert_eq!(app.ended().0, Some(0));
+    let launched: String = support::store(profile.path())
+        .query_row("SELECT started_at FROM runtime_instances", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(launched.as_str() > "2026", "{launched}");
+}
+
+#[test]
+fn records_its_launch_and_settles_what_an_earlier_one_left() {
+    let profile = profile();
+    support::store(profile.path())
+        .execute_batch(
+            "INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) VALUES
+               ('rt_11111111111111111111111111111111', 'dev_11111111111111111111111111111111', 4194305, '1.0.0', '2026-11-01T10:00:00.000Z');
+             INSERT INTO processes (id, device_id, runtime_instance_id, purpose, executable, state, pid, os_started_at, launched_at) VALUES
+               ('proc_11111111111111111111111111111111', 'dev_11111111111111111111111111111111', 'rt_11111111111111111111111111111111', (SELECT word FROM vocab_process_purpose LIMIT 1), 'x', 'running', 4194305, '2026-11-01T10:00:00.000Z', '2026-11-01T10:00:00.000Z');",
+        )
+        .unwrap();
+    let mut app = start(profile.path());
+    app.ready();
+    app.post(0, json!({ "type": "shutdown" }));
+    assert_eq!(app.ended().0, Some(0));
+    let store = support::store(profile.path());
+    let (launches, ended): (i64, i64) = store
+        .query_row(
+            "SELECT count(*), count(ended_at) FROM runtime_instances",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((launches, ended), (2, 2));
+    let process: (String, Option<String>) = store
+        .query_row("SELECT state, signal FROM processes", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    // Nothing runs by its pid, nor its group: gone, and how is unknown.
+    assert_eq!(process, ("unknown".into(), None));
 }

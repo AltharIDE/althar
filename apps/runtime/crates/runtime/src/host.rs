@@ -6,14 +6,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use althar_kit::background::{AfterOpen, Background, Opener, Scope};
-use althar_kit::clock::SystemClock;
 use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
 use serde_json::{Value, json};
 
 use crate::environment::{Environment, last_opened_by};
+use crate::ground::Ground;
 use crate::runtime::{Runtime, StartError};
 use crate::sealing::Sealing;
+#[cfg(feature = "testing")]
+use crate::testing::control::{self, TestControl};
 
 /// How long the runtime has to stop once the app is gone: nothing else is there to end it.
 pub const STOPS_WITHIN: Duration = Duration::from_secs(20);
@@ -36,8 +38,10 @@ struct Told {
     online: Option<bool>,
 }
 
-/// Serves the app until it says to stop, or is gone. `began` is when the program started, for its log.
-pub async fn run(environment: Environment, pipe: Pipe, began: Instant) -> Ending {
+/// Serves the app until it says to stop, or is gone, on `ground`. `began` is when the program started, for its log.
+pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: Instant) -> Ending {
+    #[cfg(feature = "testing")]
+    let mut ground = ground;
     let Pipe {
         mut said,
         mut clients,
@@ -52,7 +56,7 @@ pub async fn run(environment: Environment, pipe: Pipe, began: Instant) -> Ending
     // The app shows how far a slow start has come: the device's part has nothing to it here.
     control.post(&json!({ "type": "startup-stage", "stage": "device" }));
     control.post(&json!({ "type": "startup-stage", "stage": "data" }));
-    let background = Background::new(SystemClock::shared());
+    let background = Background::new(ground.clock.clone());
     let scope = Scope::new();
     let (after_open, opener) = AfterOpen::gate();
     let mut host = Host {
@@ -61,10 +65,13 @@ pub async fn run(environment: Environment, pipe: Pipe, began: Instant) -> Ending
         sealing: Arc::default(),
         told: Told::default(),
         runtime: None,
+        #[cfg(feature = "testing")]
+        testing: (ground.stand.take())
+            .map(|stand| TestControl::new(stand, control.clone(), background.clone())),
     };
 
     let ending = {
-        let starting = Runtime::start(&environment, after_open);
+        let starting = Runtime::start(&environment, ground, after_open, &background, &scope);
         tokio::pin!(starting);
         let mut started = false;
         loop {
@@ -72,7 +79,7 @@ pub async fn run(environment: Environment, pipe: Pipe, began: Instant) -> Ending
                 // What the app says first, so a stop said while the store opens is heard before what came of it.
                 biased;
                 message = said.recv() => match message {
-                    Some(message) => if host.hear(&message) == Heard::Stop { break Ending::Stopped },
+                    Some(message) => if host.hear(&message, &scope) == Heard::Stop { break Ending::Stopped },
                     // The pipe has ended: the app is gone.
                     None => break Ending::Stopped,
                 },
@@ -97,7 +104,13 @@ pub async fn run(environment: Environment, pipe: Pipe, began: Instant) -> Ending
     tracing::info!("Runtime stopping");
     // Every connection ends before the store is let go of, as its last handle goes with the runtime.
     scope.close().await;
-    host.runtime = None;
+    if let Some(runtime) = host.runtime.take() {
+        #[cfg(feature = "testing")]
+        if let Some(testing) = &host.testing {
+            testing.down();
+        }
+        runtime.stop().await;
+    }
     ending
 }
 
@@ -114,11 +127,19 @@ struct Host {
     sealing: Arc<Sealing>,
     told: Told,
     runtime: Option<Arc<Runtime>>,
+    /// The conformance harness's hold on it, where one started it.
+    #[cfg(feature = "testing")]
+    testing: Option<TestControl>,
 }
 
 impl Host {
     fn ready(&mut self, runtime: Runtime, environment: &Environment) {
-        self.runtime = Some(Arc::new(runtime));
+        let runtime = Arc::new(runtime);
+        #[cfg(feature = "testing")]
+        if let Some(testing) = &self.testing {
+            testing.up(runtime.clone());
+        }
+        self.runtime = Some(runtime);
         self.control.post(&json!({ "type": "runtime-ready" }));
         // The ports the runtime listens on, which no canvas may reach (ADR-104): agents' tools aren't served yet, so none.
         self.control
@@ -138,10 +159,21 @@ impl Host {
             role,
             incoming,
             outgoing,
+            #[cfg(feature = "testing")]
+            opened_as,
         } = client;
         // Until its connection closes, as when a window reloads. Its way out goes with it, which closes the app's end.
         background.run("Host.window", scope, move |_| async move {
-            let ended = runtime.serve(role, incoming, outgoing).await;
+            let identity = runtime.person(role);
+            #[cfg(feature = "testing")]
+            let identity = match opened_as {
+                Some(opened) => match control::identity(&runtime, opened).await {
+                    Ok(identity) => identity,
+                    Err(why) => return tracing::warn!(why = %why, "A harness's client couldn't be registered"),
+                },
+                None => identity,
+            };
+            let ended = runtime.serve(identity, incoming, outgoing).await;
             if let althar_protocol::Ended::Broken(why) = ended {
                 tracing::warn!(why, "A window's connection broke the protocol");
             }
@@ -149,7 +181,12 @@ impl Host {
     }
 
     /// Takes one message of the app's. One it doesn't know, or that doesn't read, is passed over.
-    fn hear(&mut self, message: &Value) -> Heard {
+    #[cfg_attr(not(feature = "testing"), allow(unused_variables))]
+    fn hear(&mut self, message: &Value, scope: &Scope) -> Heard {
+        #[cfg(feature = "testing")]
+        if (self.testing.as_ref()).is_some_and(|testing| testing.heard(message, scope)) {
+            return Heard::GoesOn;
+        }
         let request = message["requestId"].as_str();
         let on = |key: &str| message[key].as_bool();
         match message["type"].as_str() {

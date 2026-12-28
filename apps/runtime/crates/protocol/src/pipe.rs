@@ -43,9 +43,23 @@ pub enum Role {
     Internal,
 }
 
+/// Whom a harness has a connection served as, beside the person's window (`OpenedAs`,
+/// packages/contracts/src/testing/control.ts).
+#[cfg(feature = "testing")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenedAs {
+    /// Another of the person's devices.
+    Device,
+    /// Another person's window.
+    Actor,
+}
+
 /// A connection the app opened, to be served.
 pub struct Client {
     pub role: Role,
+    /// Whom it is served as instead, where a harness opened it.
+    #[cfg(feature = "testing")]
+    pub opened_as: Option<OpenedAs>,
     pub incoming: PortIn,
     pub outgoing: PortOut,
 }
@@ -320,6 +334,12 @@ fn heard(
     say: &mpsc::UnboundedSender<Value>,
     hand: &mpsc::UnboundedSender<Client>,
 ) {
+    #[cfg(feature = "testing")]
+    let opened_as = match message.get("as").and_then(Value::as_str) {
+        Some("device") => Some(OpenedAs::Device),
+        Some("actor") => Some(OpenedAs::Actor),
+        _ => None,
+    };
     match Connection::said(&message) {
         None => {
             let _ = say.send(message);
@@ -350,6 +370,8 @@ fn heard(
             drop(ports);
             let _ = hand.send(Client {
                 role,
+                #[cfg(feature = "testing")]
+                opened_as,
                 incoming: PortIn {
                     frames: incoming,
                     served,

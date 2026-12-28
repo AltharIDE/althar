@@ -13,9 +13,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+althar-domain = { path = "../domain" }
+althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
 rusqlite.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
 
 [dev-dependencies]

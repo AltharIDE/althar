@@ -1,0 +1,79 @@
+import { createHash } from 'node:crypto'
+
+import { script } from '@althar/provider-adapters/testing'
+import { Effect } from 'effect'
+
+import { startupProfile } from '../../../../apps/desktop/e2e/startupProfile'
+import { type Home, homeOn } from './home'
+import { processRuntime } from './processRuntime'
+import { indexed } from '../scenario/tables'
+import { typescript } from './programs'
+import { scriptServer } from './scriptServer'
+
+/** The day before a scenario's, so what a run makes is told from what its seed had by the time alone. */
+const DAY_BEFORE = '2026-11-30T09:00:00.000Z'
+
+/** The TypeScript runtime on a home, the day before a scenario's, until the scope closes. */
+const openedOn = (home: Home, ids: string) =>
+  Effect.gen(function* () {
+    const { path } = yield* scriptServer(script({}))
+    return yield* processRuntime({ program: typescript(), home, start: { clock: DAY_BEFORE, ids }, script: path })
+  })
+
+/** 24 projects, 1,200 tasks and their threads, 48 of the tasks open (startupProfile.ts), once the TypeScript runtime opened it. */
+export const startupOpened = (folder: string): Promise<string> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = homeOn(yield* Effect.promise(() => startupProfile(folder)), DAY_BEFORE)
+        const runtime = yield* openedOn(home, 'startup')
+        yield* runtime.settled
+        yield* Effect.promise(() => indexed(home.profile))
+        yield* runtime.stop
+        return home.profile
+      }),
+    ),
+  )
+
+/**
+ * A profile the TypeScript runtime opened, filled a little and closed: two projects with a repository each, and tasks
+ * that are open, abandoned and set aside. A runtime that opens only a profile a released Althar opened first
+ * (docs/plans/native/runtime.md, 1.5) starts from it, and so does a scenario of what needs no git of its own: the
+ * projects and tasks it acts on are there. Its folders stay beside it, as its record names them.
+ */
+export const openedProfile = (): Promise<string> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = homeOn(undefined, DAY_BEFORE)
+        const runtime = yield* openedOn(home, 'opened')
+        const client = yield* runtime.connect()
+        let commands = 0
+        /** The next command's id, the same each time the profile is made. */
+        const commandId = () => `cmd_${createHash('sha256').update(`opened:${++commands}`).digest('hex').slice(0, 32)}` as never
+        const project = (repository: string, name: string) =>
+          Effect.gen(function* () {
+            const { grant } = yield* client.GrantWorkspaceFolder({ path: home.repository(repository) })
+            return yield* client.OpenProject({ commandId: commandId(), grant, name })
+          })
+        const task = (projectId: string, title: string) =>
+          Effect.gen(function* () {
+            const made = yield* client.CreateTask({ commandId: commandId(), projectId, title })
+            yield* runtime.ask({ do: 'advance', ms: 60_000 })
+            yield* runtime.settled
+            return made.id
+          })
+        const ledger = yield* project('ledger', 'Ledger')
+        yield* task(ledger.id, 'Round to the cent')
+        yield* task(ledger.id, 'Page on failure')
+        yield* client.AbandonTask({ commandId: commandId(), taskId: yield* task(ledger.id, 'Import the old book') })
+        yield* client.ShelveTask({ commandId: commandId(), taskId: yield* task(ledger.id, 'What a cent is'), shelf: 'scratch' })
+        const site = yield* project('site', 'The site')
+        yield* task(site.id, 'A dark page')
+        yield* runtime.settled
+        yield* Effect.promise(() => indexed(home.profile))
+        yield* runtime.stop
+        return home.profile
+      }),
+    ),
+  )

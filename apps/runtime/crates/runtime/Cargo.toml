@@ -16,7 +16,13 @@ workspace = true
 name = "althar-runtime"
 path = "src/main.rs"
 
+[features]
+# The conformance harness's hold on the runtime (src/testing): a clock and ids it moves, and what it asks. No build for
+# people has it, and one with it is held only where ALTHAR_TEST_CONTROL is set.
+testing = ["althar-protocol/testing", "dep:base64", "dep:jiff", "dep:ring", "dep:serde"]
+
 [dependencies]
+althar-domain = { path = "../domain" }
 althar-kit = { path = "../kit" }
 althar-protocol = { path = "../protocol" }
 althar-record = { path = "../record" }
@@ -24,6 +30,10 @@ althar-rt-api = { path = "../api" }
 althar-rt-read = { path = "../read" }
 althar-rt-store = { path = "../store" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
+base64 = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

@@ -7,7 +7,7 @@ use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_wire::generated::{
     BoardTask, CardObject, CardObjectHere, CardObjectHereLocalTaken, CheckoutWait, FeedObject,
-    GoneObject, GoneObjectOf, HeardBoardCall,
+    GoneObject, GoneObjectOf, HeardBoardCall, Holder,
 };
 use rusqlite::Connection;
 use serde_json::Value;
@@ -60,10 +60,13 @@ pub fn task_card(
         return gone(GoneObjectOf::Card, task_id, at);
     }
     let here = task.as_mut().and_then(|task| {
-        let taken = task.plan.as_mut()?.local_taken.take()?;
-        Some(CardObjectHere {
+        let plan = task.plan.as_mut()?;
+        // Nobody working Local is said too: a null its plan keeps beside what its type knows (`nulls`).
+        let nobody = plan.extra.remove("localTaken").is_some();
+        let taken = plan.local_taken.take();
+        (nobody || taken.is_some()).then(|| CardObjectHere {
             device_id: device_id.to_owned(),
-            local_taken: Some(CardObjectHereLocalTaken {
+            local_taken: taken.map(|taken| CardObjectHereLocalTaken {
                 task_id: taken.task_id,
                 ..Default::default()
             }),
@@ -77,9 +80,17 @@ pub fn task_card(
             .and_then(|queued| queued.holders.as_mut());
         for holder in holders.into_iter().flatten() {
             if holder.task_id != task_id {
-                holder.title = String::new();
-                holder.thread_id = None;
-                holder.running = Vec::new();
+                *holder = Holder {
+                    task_id: std::mem::take(&mut holder.task_id),
+                    kept: holder.kept,
+                    title: String::new(),
+                    thread_id: None,
+                    running: Vec::new(),
+                    agent_id: None,
+                    reason: None,
+                    role: None,
+                    extra: Default::default(),
+                };
             }
         }
         if let Some(CheckoutWait::Taken(taken)) = task.waits_for_checkout.as_mut() {

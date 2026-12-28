@@ -99,6 +99,9 @@ jobs:
         run: cargo fmt --all -- --check
       - run: cargo clippy --locked $CRATES --all-targets -- -D warnings
       - run: cargo test --locked $CRATES
+      # The conformance harness's hold on it, which a build for people doesn't have.
+      - run: cargo clippy --locked -p althar-runtime --features althar-runtime/testing --all-targets -- -D warnings
+      - run: cargo test --locked -p althar-runtime --features althar-runtime/testing
 
   together:
     name: Runtime in Rust, with the TypeScript

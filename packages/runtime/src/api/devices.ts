@@ -51,8 +51,9 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
                 : identity.role === 'paired_device'
                   ? { calls: [...pairedCallsOf(listener && isAdmin(identity, instance))] }
                   : {}),
-              // What this workspace has, so a client of a newer release makes none of what it doesn't.
-              has: [...API_CALLS],
+              // What this workspace has, so a client of a newer release makes none of what it doesn't: by name, whichever
+              // runtime answers.
+              has: API_CALLS.toSorted(),
               ...(relays.length === 0 ? {} : { relays: [...relays] }),
               // How each kind of object the feed sends is worked out: a client drops a kind whose number moved.
               projections: { ...PROJECTIONS },

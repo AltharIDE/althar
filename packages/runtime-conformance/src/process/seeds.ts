@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { startupProfile } from '../../../../apps/desktop/e2e/startupProfile'
+import { openedProfile, startupOpened } from './openedProfile'
 
 /*
  * The profiles a run starts on, each made once for the process and copied for every runtime, so the ids of what is in
@@ -12,8 +12,10 @@ import { startupProfile } from '../../../../apps/desktop/e2e/startupProfile'
 const makers = {
   /** No profile: the runtime makes its own. */
   empty: undefined,
-  /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open (apps/desktop/e2e/startupProfile.ts). */
-  startup: startupProfile,
+  /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open, which the TypeScript runtime opened. */
+  startup: startupOpened,
+  /** One the TypeScript runtime opened: two projects, and tasks open, abandoned and set aside. */
+  opened: openedProfile,
 } satisfies Readonly<Record<string, ((folder: string) => Promise<string>) | undefined>>
 
 export type Seed = keyof typeof makers

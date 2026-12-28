@@ -13,6 +13,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What a connection the conformance harness opens says of whom it is served as. No build for people has it.
+testing = []
+
 [dependencies]
 althar-wire = { path = "../../../../packages/contracts/rust" }
 futures-core.workspace = true

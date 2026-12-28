@@ -1,10 +1,14 @@
 //! The runtime, put together (docs/plans/native/runtime.md, 1.2 to 1.4), as apps/desktop/src/runtime/runtime.ts puts
 //! the TypeScript's: what the app starts it with ([`environment`]), its end of the pipe ([`parent`]), what the two say
-//! to each other ([`host`]), the layers below made into one service ([`runtime`]), and its log ([`log`]).
+//! to each other ([`host`]), the layers below made into one service ([`runtime`]) on a clock and randomness ([`ground`]),
+//! and its log ([`log`]).
 
 pub mod environment;
+pub mod ground;
 pub mod host;
 pub mod log;
 pub mod parent;
 pub mod runtime;
 pub mod sealing;
+#[cfg(feature = "testing")]
+pub mod testing;

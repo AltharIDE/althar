@@ -11,8 +11,9 @@ import { CLOCK } from '../process/processServer'
 import { processRuntime } from '../process/processRuntime'
 import type { Program } from '../process/programs'
 import { scriptServer } from '../process/scriptServer'
+import { seeded } from '../process/seeds'
 import type { Scenario, Step } from './scenario'
-import { idsIn, type Places, placesIn, readTables, type Tables } from './tables'
+import { idsIn, indexed, type Places, placesIn, readTables, type Tables } from './tables'
 
 /** What a step gave, as the wire carried it. */
 export type Given = { readonly answer: unknown } | { readonly refused: unknown }
@@ -86,7 +87,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
   Effect.scoped(
     Effect.gen(function* () {
       const home = yield* Effect.acquireRelease(
-        Effect.promise(() => homeOn(scenario.seed ?? 'empty', CLOCK)),
+        Effect.map(
+          Effect.promise(async () => seeded(scenario.seed ?? 'empty')),
+          (from) => homeOn(from, CLOCK),
+        ),
         (made) => Effect.sync(made.remove),
       )
       const known = idsIn(home.profile)
@@ -178,6 +182,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         settles.push(placesIn(home.profile))
         steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: yield* feed.heard })
       }
+      yield* Effect.promise(() => indexed(home.profile))
       yield* runtime.stop
       yield* Effect.sync(() => played(turns))
       return {
