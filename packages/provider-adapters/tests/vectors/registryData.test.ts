@@ -7,7 +7,8 @@ import { at, dataOf, PLACES } from './registryData'
 
 /*
  * What the Rust reads its agents from: every entry of the registry as data, for each system Althar runs on, with the
- * agents a person can connect (registry/catalog.ts) and where keys are kept (registry/secrets.ts). Written with
+ * agents a person can connect (registry/catalog.ts), the folders each reads in a project (failures/localCause.ts) and
+ * where keys are kept (registry/secrets.ts). Written with
  * `ALTHAR_WRITE_VECTORS=1`; without it, this fails where the file isn't what the registry says now.
  */
 
@@ -19,8 +20,12 @@ const registryAt = (place: (typeof PLACES)[number]) =>
     const { agents, PLAIN_STRATEGY, REFUSAL_META, BWRAP_TRY } = await import('../../src/registry/registry')
     const { ACP_BLOCKED, ACP_PROFILES, ACP_REGISTRY_URL } = await import('../../src/registry/catalog')
     const { CLI_SIGN_INS, SECRET_PLACES } = await import('../../src/registry/secrets')
+    const { projectFolders } = await import('../../src/failures/localCause')
     return {
-      agents: Object.values(agents).map(dataOf),
+      agents: Object.values(agents).map((agent) => ({
+        ...dataOf(agent),
+        ...(projectFolders[agent.id] === undefined ? {} : { projectFolders: projectFolders[agent.id] }),
+      })),
       catalog: { url: ACP_REGISTRY_URL, blocked: ACP_BLOCKED, profiles: ACP_PROFILES },
       secrets: { places: SECRET_PLACES, cliSignIns: CLI_SIGN_INS },
       plainStrategy: PLAIN_STRATEGY,

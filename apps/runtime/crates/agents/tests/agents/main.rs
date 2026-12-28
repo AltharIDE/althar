@@ -2,6 +2,7 @@
 //! failures answer, against the vectors `packages/provider-adapters/tests/vectors` keeps, and the client against the fake
 //! agent itself.
 
+mod failures;
 #[cfg(unix)]
 mod processes;
 mod registry;

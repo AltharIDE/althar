@@ -28,6 +28,7 @@ version = "0.0.0"
 dependencies = [
  "althar-kit",
  "jiff",
+ "rusqlite",
  "rustix",
  "ryu-js",
  "serde",

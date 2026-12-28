@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use althar_agents::registry::{Adapters, Registry, Sandbox};
+use althar_agents::registry::{Adapters, Agent, Registry, Sandbox};
 use althar_agents::system::{Computer, Place, Variables};
 
 /// A computer of a test's own.
@@ -24,6 +24,13 @@ pub fn computer(place: Place, env: Variables, home: &str) -> Computer {
 pub fn registry(computer: Computer, packages: &Path, starts: bool) -> Registry {
     let adapters = Adapters::new("<node>", packages);
     Registry::with_sandbox(computer, adapters, Sandbox::found(starts)).expect("the registry")
+}
+
+/// Every agent, on a Linux computer.
+pub fn agents() -> Vec<Agent> {
+    let packages = packages();
+    let computer = computer(Place::Linux, Variables::none(), "/home");
+    registry(computer, packages.path(), false).agents().to_vec()
 }
 
 /// A folder with a package of each adapter that ships with Althar in it.

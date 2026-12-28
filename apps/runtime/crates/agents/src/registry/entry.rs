@@ -49,6 +49,9 @@ pub struct Entry {
     pub(super) not_started: Option<ways::NotStarted>,
     /// Where it keeps a sign-in.
     pub home: Home,
+    /// The folders of its own it reads in a project: where a file of the name stops it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_folders: Vec<String>,
     /// What its permission options mean.
     pub permissions: PermissionMeanings,
     /// The service its model runs on: none where it runs on whichever provider the person picks.

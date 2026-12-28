@@ -396,6 +396,7 @@ impl Entry {
                 shared: Shared::Only(Vec::new()),
                 accounts: Some(Accounts::One),
             },
+            project_folders: Vec::new(),
             permissions: PermissionMeanings::default(),
             service: None,
             version: None,

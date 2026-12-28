@@ -257,7 +257,10 @@
           }
         ],
         "usualOnDevice": "claude-usual"
-      }
+      },
+      "projectFolders": [
+        ".claude"
+      ]
     },
     {
       "id": "codex",
@@ -417,6 +420,10 @@
         "skillsSaidBy": "$"
       },
       "skillsKeptIn": "codex",
+      "projectFolders": [
+        ".codex",
+        ".agents"
+      ],
       "on": {
         "darwin": {
           "launch": {
@@ -1027,7 +1034,10 @@
         "usage": "listing",
         "plan": "OpenCode",
         "sharesOthers": true
-      }
+      },
+      "projectFolders": [
+        ".opencode"
+      ]
     },
     {
       "id": "copilot",

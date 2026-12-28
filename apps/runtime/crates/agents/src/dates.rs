@@ -1,6 +1,7 @@
 //! Times as agents write them, read as JavaScript's `Date.parse` reads the forms its standard names: a date, or a date and
 //! a time with its offset, or with none, which is this computer's own time.
 
+use althar_kit::clock::iso_of_millis;
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
@@ -25,9 +26,37 @@ pub fn date_parse(text: &str) -> Option<i64> {
     Some(at.as_millisecond())
 }
 
+/// `new Date(at).toISOString()`: none past the times JavaScript has.
+pub fn iso(at: i64) -> Option<String> {
+    /// A hundred million days either side of the epoch.
+    const FURTHEST: i64 = 8_640_000_000_000_000;
+    if !(-FURTHEST..=FURTHEST).contains(&at) {
+        return None;
+    }
+    let text = iso_of_millis(at);
+    // A year of five digits or more has its sign and six.
+    let year = text.find('-').unwrap_or_default();
+    Some(if year > 4 {
+        format!("+{text:0>width$}", width = text.len() + 6 - year)
+    } else {
+        text
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_a_time_as_javascript_does() {
+        assert_eq!(iso(0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
+        assert_eq!(
+            iso(8_640_000_000_000_000).as_deref(),
+            Some("+275760-09-13T00:00:00.000Z")
+        );
+        assert_eq!(iso(8_640_000_000_000_001), None);
+        assert_eq!(iso(i64::MAX), None);
+    }
 
     #[test]
     fn reads_what_javascripts_standard_names() {

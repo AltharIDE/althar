@@ -37,6 +37,7 @@ pub use session::{
 pub use shell_folder::ShellFolder;
 pub use sign_in::Provider;
 
+use crate::failures::session_log::codex_log_said;
 use crate::paths::join;
 use crate::programs::installs::{self, Located};
 use crate::programs::{bundled, installs::in_a_terminal};
@@ -246,6 +247,28 @@ impl Strategy {
     /// Whether it keeps a log of its sessions, read for a cause on this computer.
     pub fn has_session_log(&self) -> bool {
         self.session_log.is_some()
+    }
+
+    /// What its own log says of a session since a turn began (in ms), read for a cause on this computer, from the
+    /// environment an account's sessions run with: its own home where they are pointed at one, else the usual one. Empty
+    /// where there is none. It reads the disk.
+    pub fn session_log(
+        &self,
+        computer: &Computer,
+        env: &Variables,
+        session: &str,
+        since: i64,
+    ) -> String {
+        match self.session_log {
+            None => String::new(),
+            Some(ways::SessionLog::Codex) => {
+                let home = env
+                    .get("CODEX_HOME")
+                    .or_else(|| computer.env.get("CODEX_HOME"))
+                    .map_or_else(|| Path::new(&computer.home).join(".codex"), PathBuf::from);
+                codex_log_said(&home, session, since)
+            }
+        }
     }
 
     /// Where switchers people use keep its accounts, each in a folder of its own: read by name only.

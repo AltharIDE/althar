@@ -16,6 +16,7 @@ jiff.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # An object's fields in the order they came, as JavaScript keeps them: what an agent sent is kept and sent on as it was.
 serde_json = { workspace = true, features = ["preserve_order"] }
+rusqlite = { workspace = true, features = ["bundled"] }
 ryu-js.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
