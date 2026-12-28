@@ -1,0 +1,11 @@
+//! How the runtime talks to coding agents: what each agent is, how its program is found, started and stopped, what it
+//! says over the Agent Client Protocol, and why one failed. What `packages/provider-adapters` is to the TypeScript
+//! runtime; the README says what of it is here.
+#![warn(missing_docs)]
+
+mod dates;
+pub mod json;
+pub mod paths;
+pub mod programs;
+pub mod registry;
+pub mod system;

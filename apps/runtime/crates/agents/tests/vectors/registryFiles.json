@@ -1,0 +1,13 @@
+{
+  "home/.codex/config.toml": "[mcp_servers.github]\ncommand = \"gh-mcp\"\n[mcp_servers.althar]\ncommand = \"a\"\n[mcp_servers.\"dotted.name\"]\nurl = \"u\"\n[mcp_servers.9]\nurl = \"https://nine.example\"\n[mcp_servers.odd]\nargs = []\n",
+  "work/config.toml": "mcp_servers = { linear = { url = \"https://linear.example/mcp\" } }\n",
+  "repo/.codex/config.toml": "[mcp_servers.github]\nurl = \"https://other.example\"\n[mcp_servers.repo]\ncommand = \"r\"\n",
+  "repo/packages/.codex/config.toml": "not toml",
+  "home/.config/opencode/opencode.json": "{\"mcp\":{\"github\":{\"type\":\"remote\"},\"7\":{},\"althar\":{}}}",
+  "home/.config/opencode/opencode.jsonc": "{ // said \"here\"\n \"mcp\": { \"linear\": { \"url\": \"https://x/*y*/\", }, }, /* end */ }",
+  "home/.opencode/opencode.json": "{\"mcp\":[\"a\"]}",
+  "repo/opencode.json": "{\"mcp\":{\"repo\":{}}}",
+  "repo/packages/ui/.opencode/opencode.jsonc": "{\"mcp\":{\"ui\":{}, \"github\": {}}}",
+  "other/opencode.json": "{\"mcp\":{\"other\":{}}}",
+  "xdg/opencode/config.json": "{\"mcp\":{\"xdg\":null}}"
+}

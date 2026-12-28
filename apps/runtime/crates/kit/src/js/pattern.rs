@@ -153,7 +153,8 @@ fn translated(source: &str, any_case: bool) -> String {
     out
 }
 
-/// A pattern of the TypeScript's under a name, made when it is first met.
+/// Patterns of the TypeScript's under a name each, made when it is first met, and a test that every one is read.
+#[macro_export]
 macro_rules! patterns {
     ($($(#[$about:meta])* $name:ident = $make:ident($source:literal);)*) => {
         $($(#[$about])* static $name: std::sync::LazyLock<$crate::js::Pattern> =
@@ -166,7 +167,7 @@ macro_rules! patterns {
         }
     };
 }
-pub(crate) use patterns;
+pub use patterns;
 
 #[cfg(test)]
 mod tests {

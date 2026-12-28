@@ -6,10 +6,7 @@
 //! Every place in a text is a byte's, never a UTF-16 unit's: the rules only look for ASCII characters and slice beside
 //! them, so both name the same place. What counts units says so (`len`, the wildcards of `places::wildcard`).
 
-pub mod pattern;
-
-pub use althar_kit::js::{is_space, length as len, trim};
-pub use pattern::Pattern;
+pub use althar_kit::js::{Pattern, is_space, length as len, pattern, trim};
 
 /// What `.` doesn't match, without the `s` flag.
 pub fn ends_line(c: char) -> bool {

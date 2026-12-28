@@ -1,0 +1,30 @@
+[package]
+name = "althar-agents"
+version = "0.0.0"
+publish = false
+description = "How the runtime talks to coding agents in Rust: the registry of agents as data, their programs and processes, the connection over ACP and why one failed"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+jiff.workspace = true
+serde = { workspace = true, features = ["derive"] }
+# An object's fields in the order they came, as JavaScript keeps them: what an agent sent is kept and sent on as it was.
+serde_json = { workspace = true, features = ["preserve_order"] }
+ryu-js.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+toml = { workspace = true, features = ["parse", "preserve_order", "serde"] }
+tracing.workspace = true
+url.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+tempfile.workspace = true
