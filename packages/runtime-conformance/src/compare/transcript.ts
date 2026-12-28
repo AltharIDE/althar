@@ -1,7 +1,7 @@
 import type { Role } from '@althar/provider-adapters/testing'
 
 import type { Ran } from '../scenario/run'
-import { alike, isApart, type Naming } from './normalize'
+import { alike, causesTold, isApart, type Naming } from './normalize'
 
 /*
  * What a run said, as another run of the same scenario says it too: each step's answer or refusal, what its feed held
@@ -19,6 +19,7 @@ interface Heard {
   readonly log?: string
   readonly aggregateType?: string
   readonly aggregateId?: string
+  readonly command?: string
   readonly objects?: ReadonlyArray<{ readonly kind: string; readonly of?: string; readonly id: string }>
 }
 
@@ -31,10 +32,15 @@ const feedOf = (events: ReadonlyArray<unknown>, text: (text: string) => string) 
   const logs: Record<string, Array<unknown>> = {}
   const cards = new Set<string>()
   const objects: Record<string, unknown> = {}
+  const told = causesTold()
   for (const event of events as ReadonlyArray<Heard>) {
     const { objects: moved, ...change } = event
     if (event.aggregateType === 'card') cards.add(text(event.aggregateId ?? ''))
-    else (logs[text(event.log ?? '')] ??= []).push(alike({ ...change, sequence: undefined, checkpoint: undefined }, text, isApart))
+    else {
+      const cause = told(event.log, event.aggregateType, event.command) ? {} : { command: undefined }
+      const said = { ...change, ...cause, sequence: undefined, checkpoint: undefined }
+      ;(logs[text(event.log ?? '')] ??= []).push(alike(said, text, isApart))
+    }
     for (const object of moved ?? []) objects[text(`${object.of ?? object.kind} ${object.id}`)] = alike(object, text, isApart)
   }
   return { logs, cards: [...cards].toSorted(), objects }

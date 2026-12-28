@@ -25,6 +25,24 @@ const PORT = /\b(127\.0\.0\.1|localhost):\d+/g
 const isOrder = (field: string, value: unknown) =>
   field === 'cursor' || field === 'positions' || (field === 'at' && typeof value === 'number')
 
+/**
+ * Whether a change's cause is compared, asked of each change in a log's order. A change names the command it was made
+ * under only while that is still being answered (the ledger's `ChangeCause`), so what the turn a command started writes
+ * names it or not by which comes first, the write or the answer: from a turn's first change on, the commands before it
+ * aren't compared. One given after it is.
+ */
+export const causesTold = () => {
+  const before = new Map<unknown, Set<unknown>>()
+  const raced = new Set<unknown>()
+  return (log: unknown, kind: unknown, command: unknown): boolean => {
+    const commands = before.get(log) ?? new Set()
+    before.set(log, commands)
+    if (kind === 'turn_delivery') for (const one of commands) raced.add(one)
+    if (command !== null && command !== undefined) commands.add(command)
+    return !raced.has(command)
+  }
+}
+
 export interface Naming {
   /** `text` with each id in it by its name, which it is given here where it has none. */
   readonly named: (text: string) => string

@@ -39,8 +39,10 @@ interface Sent {
 }
 
 const lines = (socket: Socket, each: (line: string) => void) => {
-  createInterface({ input: socket }).on('line', each)
-  socket.on('error', () => socket.destroy())
+  const gone = () => void socket.destroy()
+  socket.on('error', gone)
+  // The reader says its input's error again as its own: an agent killed with an answer unread resets the socket.
+  createInterface({ input: socket }).on('line', each).on('error', gone)
 }
 
 /** Serves `script` to fake agents on the socket at `path`, until closed: what they received beside their turns. */
@@ -107,7 +109,9 @@ export const serveScript = async (script: Script, path: string) => {
 }
 
 /** The script another process serves at `path`, as the options of a fake agent that plays it. */
-export const scriptAt = async (path: string): Promise<Pick<FakeAgentOptions, 'script' | 'promptAsked' | 'sessionAsked' | 'offered'>> => {
+export const scriptAt = async (
+  path: string,
+): Promise<Pick<FakeAgentOptions, 'promptAsked' | 'sessionAsked' | 'offered'> & { readonly script: Playing }> => {
   const socket = connect(path)
   await new Promise<void>((resolve, reject) => {
     socket.once('connect', resolve)
