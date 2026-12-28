@@ -16,4 +16,5 @@ pub mod products;
 pub mod secret;
 pub mod service_api;
 pub mod shape;
+pub mod trackers;
 pub mod web;

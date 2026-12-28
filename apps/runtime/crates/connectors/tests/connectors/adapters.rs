@@ -24,12 +24,12 @@ impl Made {
 }
 
 /// Bytes, as the vectors hold them.
-fn bytes(kept: &Value) -> Vec<u8> {
+pub fn bytes(kept: &Value) -> Vec<u8> {
     let kept = kept["$bytes"].as_str().expect("bytes");
     STANDARD.decode(kept).expect("base64")
 }
 
-fn text(value: &Value) -> &str {
+pub fn text(value: &Value) -> &str {
     value.as_str().expect("a text")
 }
 

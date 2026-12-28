@@ -5,18 +5,20 @@ use althar_connectors::checks::access::{Access, AccessInput};
 use althar_connectors::code_hosts::github::{self, Known, PullRules, RulesetRule, Rulesets};
 use althar_connectors::model::{ChangeToReview, IssueQuery, from_outside};
 use althar_connectors::products;
+use althar_connectors::service_api::{issue_comment_request, prepare_api};
 use althar_connectors::shape::Shape;
+use althar_connectors::trackers::jira::text::{
+    AdfNode, adf_of, markdown_of_adf, markdown_of_wiki, wiki_of,
+};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
-use crate::replay::{Play, Stage, Step, credential, ok, read};
+use crate::adapters::text;
+use crate::replay::{Play, Stage, Step, credential, ended, ok, read};
+use crate::service::discussed;
 
 /// The calls that are of no adapter being played.
 pub struct Helpers(pub Stage);
-
-fn text(value: &Value) -> &str {
-    value.as_str().expect("a text")
-}
 
 fn shaped<S: Shape>(value: &Value) -> S {
     S::fits(value).unwrap_or_else(|| panic!("not its shape: {value}"))
@@ -63,6 +65,17 @@ fn of_hosting(step: &Step) -> Option<Value> {
     }
 }
 
+fn of_jira(step: &Step) -> Option<Value> {
+    let first = step.input.first()?;
+    match step.call.as_str() {
+        "markdownOfAdf" => ok(markdown_of_adf(&shaped::<AdfNode>(first))),
+        "markdownOfWiki" => ok(markdown_of_wiki(text(first))),
+        "adfOf" => ok(adf_of(text(first))),
+        "wikiOf" => ok(wiki_of(text(first))),
+        _ => None,
+    }
+}
+
 fn of_github(step: &Step) -> Option<Value> {
     let input = &step.input;
     let first = || &input[0];
@@ -103,6 +116,17 @@ fn of_github(step: &Step) -> Option<Value> {
                 merges: &read::<Vec<_>>(&known["merges"]),
             }))
         }
+        "issueCommentRequest" => {
+            let product = products::product_info(text(&step.input[0]))?.product;
+            let options = &step.input[3];
+            let (id, parent) = (options["id"].as_str(), options["parent"].as_str());
+            let (issue, body) = (discussed(&step.input[1]), text(&step.input[2]));
+            ended(issue_comment_request(product, issue, body, id, parent))
+        }
+        "prepareApi" => {
+            let product = read(first());
+            ended(prepare_api(product, text(&input[1]), &read(&input[2])))
+        }
         "classicTokenPage" => ok(products::classic_token_page(text(first()))),
         "expiryOf" => ok(github::expiry_of(first().as_str())),
         _ => None,
@@ -114,7 +138,9 @@ impl Play for Helpers {
         Box::pin(async move {
             match step.call.as_str() {
                 "accessGitHub" => self.access(github::access_github, &step.input[0]).await,
-                _ => of_hosting(step).or_else(|| of_github(step)),
+                _ => of_hosting(step)
+                    .or_else(|| of_github(step))
+                    .or_else(|| of_jira(step)),
             }
         })
     }

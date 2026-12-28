@@ -8,6 +8,7 @@ mod helpers;
 mod http;
 mod limits;
 mod replay;
+mod service;
 mod web;
 
 use adapters::Made;
@@ -16,7 +17,8 @@ use calls::Alone;
 use facts::Facts;
 use helpers::Helpers;
 use http::Calls;
-use replay::{Case, Play, Stage, cases, held};
+use replay::{Case, Input, Play, Stage, cases, held};
+use service::Service;
 
 macro_rules! alone {
     ($($name:ident: $file:literal,)*) => {
@@ -61,8 +63,12 @@ async fn says_of_each_product_what_the_typescript_does() {
 
 /// Whoever a case is of: a product's adapter, by the product's own name, or what an adapter works out by itself.
 fn whoever(stage: &Stage, case: &Case) -> Box<dyn Play> {
-    match product_info(&case.input.make).and_then(|info| info.make) {
-        Some(make) => Made::by(make, stage.options(&case.input.options)),
+    let Input { make, options, .. } = &case.input;
+    if let Some(service) = Service::of(stage, make, options) {
+        return service;
+    }
+    match product_info(make).and_then(|info| info.make) {
+        Some(make) => Made::by(make, stage.options(options)),
         None => Box::new(Helpers(stage.clone())),
     }
 }
@@ -79,6 +85,9 @@ macro_rules! adapters {
 adapters! {
     github_does_as_the_typescript_does: "github",
     github_answers_as_the_typescript_does: "githubAnswers",
+    turns_jiras_text_as_the_typescript_does: "jiraText",
+    discusses_an_issue_as_the_typescript_does: "issueDiscussion",
+    checks_a_call_past_the_model_as_the_typescript_does: "api",
     github_says_what_a_merge_needs_as_the_typescript_does: "githubRules",
 }
 
@@ -92,7 +101,8 @@ fn standing(file: &str) -> Vec<Case> {
         let of = case.input.make.to_lowercase();
         let of = of
             .trim_start_matches("access")
-            .trim_start_matches("hosting ");
+            .trim_start_matches("hosting ")
+            .trim_start_matches("serviceapi ");
         STANDS
             .iter()
             .any(|product| of.split('.').next() == Some(*product))
@@ -114,4 +124,13 @@ async fn checks_a_connection_as_the_typescript_does() {
 #[tokio::test(start_paused = true)]
 async fn does_a_hosts_own_ways_as_the_typescript_does() {
     held(&standing(include_str!("../vectors/hosting.json")), whoever).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn attaches_a_file_as_the_typescript_does() {
+    held(
+        &standing(include_str!("../vectors/issueAttachments.json")),
+        whoever,
+    )
+    .await;
 }

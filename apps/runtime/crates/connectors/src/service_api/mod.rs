@@ -1,6 +1,19 @@
 //! A service's API past the model, for the tools that reach further: each call prepared and checked before it is signed in,
 //! at the connection's own root, never at a place a caller names.
 
+mod attachments;
+mod client;
+mod discussion;
+mod graphql;
+mod lexer;
+mod prepare;
+
+pub use client::Client;
+pub use discussion::{
+    DiscussedIssue, IssueDiscussion, comment_on_issue, issue_comment_request, read_issue_discussion,
+};
+pub use prepare::prepare_api;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
