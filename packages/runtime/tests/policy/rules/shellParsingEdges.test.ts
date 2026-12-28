@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { commandsIn, copied, parseCommandLine, takesScript, unwrap, withoutQuotedHeredocs } from '../../../src/policy/rules/shellCommands'
+import { commandsIn, copied, parseCommandLine, takesScript, unwrap, withoutQuotedHeredocs } from '../../support/heldRules'
 
 /*
  * Command lines written less usually than the rules' own cases: a shell's script inside a compound command, a `case`

@@ -1,0 +1,15 @@
+[
+{"name":"machine","input":{"platform":"linux","home":"/home/ada","cwd":"/repo/packages/runtime","temp":"/tmp"},"output":[{"worktree":"/tmp/althar-guarded-10/work","defaultBranch":"main","taskBranch":"althar/retry"},{"worktree":"/tmp/althar-guarded-11/work","defaultBranch":"main","taskBranch":"althar/retry"},{"worktree":"/work/meridian","defaultBranch":"main","taskBranch":"althar/retry"},{"worktree":"/tmp/althar-guarded-13/work","defaultBranch":"main","taskBranch":"althar/retry"}]},
+{"name":"disk 1","input":{"real":{"/tmp":"/tmp","/dev/null":"/dev/null","/dev/stdout":"/dev/stdout","/dev/stderr":"/dev/stderr","/tmp/althar-guarded-10/work":"/tmp/althar-guarded-10/work","/tmp/althar-guarded-11/work":"/tmp/althar-guarded-11/work","/tmp/althar-guarded-12/work":"/tmp/althar-guarded-12/work","/work/meridian":null,"/work":null,"/":"/","/tmp/althar-guarded-13/work":"/tmp/althar-guarded-13/work","/tmp/althar-guarded-13":"/tmp/althar-guarded-13"},"isFolder":{"/tmp/althar-guarded-12/work":true,"/tmp/althar-guarded-13":true}},"output":null},
+{"name":"gitRunsOf 1","input":["git push -q origin althar/retry:main 2>&1",{"context":0}],"output":[{"words":"git push -q origin althar/retry:main","folder":"/tmp/althar-guarded-10/work","push":{"remote":"origin"}}]},
+{"name":"gitRunsOf 2","input":["git push -q origin althar/retry:main",{"context":1}],"output":[{"words":"git push -q origin althar/retry:main","folder":"/tmp/althar-guarded-11/work","push":{"remote":"origin"}}]},
+{"name":"gitRunsOf 3","input":["cd '/tmp/althar-guarded-12/work' && git push -q origin althar/retry:main",{"context":1}],"output":[{"words":"git push -q origin althar/retry:main","folder":"/tmp/althar-guarded-12/work","push":{"remote":"origin"}}]},
+{"name":"gitRunsOf 4","input":["git push --force origin 'althar/retry' 2>&1 | tail -3",{"context":2}],"output":[{"words":"git push --force origin althar/retry","folder":"/work/meridian","push":{"remote":"origin"}}]},
+{"name":"gitRunsOf 5","input":["GIT_TRACE=1 /usr/bin/git  push origin HEAD:main && echo done",{"context":2}],"output":[{"words":"git push origin HEAD:main","folder":"/work/meridian","push":{"remote":"origin"}}]},
+{"name":"gitRunsOf 6","input":["ls",{"context":2}],"output":[]},
+{"name":"gitRunsOf 7","input":["git push origin HEAD:main",{"context":3}],"output":[{"words":"git push origin HEAD:main","folder":"/tmp/althar-guarded-13/work","push":{"remote":"origin"}}]},
+{"name":"gitRunsOf 8","input":["cd '/tmp/althar-guarded-13' && git -C work branch -D feature/other",{"context":3}],"output":[{"words":"git -C work branch -D feature/other","folder":"/tmp/althar-guarded-13/work"}]},
+{"name":"gitRunsOf 9","input":["git push --repo=upstream -f",{"context":3}],"output":[{"words":"git push --repo=upstream -f","folder":"/tmp/althar-guarded-13/work","push":{"remote":"upstream"}}]},
+{"name":"gitRunsOf 10","input":["git push",{"context":3}],"output":[{"words":"git push","folder":"/tmp/althar-guarded-13/work","push":{}}]},
+{"name":"gitRunsOf 11","input":["cd \"$(cat where)\" && git push origin HEAD:main",{"context":3}],"output":[{"words":"git push origin HEAD:main"}]}
+]
