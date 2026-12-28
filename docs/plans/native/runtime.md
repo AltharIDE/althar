@@ -15,6 +15,30 @@ Proposed 20 December 2026, from a read-only survey of `/home/user/althar`. Paths
 
 ---
 
+## Where it stands, 28 December 2026
+
+Paused by the owner on 21 December so the window could be finished first, and taken up again on 28 December, while the native app waits for the
+owner's own checks. It is worked on in the native app's branch and comes to main with it, but nothing that ships runs any of
+it, but for the wire's types the native app stands on, and the merge queue doesn't wait for its workflow
+([`runtime.yml`](../../../.github/workflows/runtime.yml)).
+
+| Part of R0 | State |
+|---|---|
+| The wire, shared and served (task 2) | Done: `packages/contracts/rust` (`althar-wire`), which the native app's client stands on too, and `apps/runtime/crates/protocol`. Held to Effect's server frame by frame; the TypeScript client and the native one both pass against it. |
+| Migrations as SQL, and a store that opens both ways (task 1) | Done: `apps/runtime/crates/record`, at migration 0130. |
+| Domain and kit (task 4) | Done: `apps/runtime/crates/{domain,kit}`. macOS's and Windows' process readers are tested in CI alone. |
+| The harness, A/A (task 3) | Next: nothing of it is written. |
+
+What the TypeScript gained since the plan, which the Rust owes:
+
+- **A phone's approval of one call** (ADR-119, `packages/runtime/src/api/clients/approvals.ts`): it lifts the refusal of a socket or of an
+  administrator's call, for that call alone. The Rust protocol refuses such a call flatly (`apps/runtime/crates/protocol/src/rules.rs`), and
+  needs the same way in before R5.
+
+The counts below are of 20 December. Today the runtime is 171,000 lines, the contract has 361 calls, and there are 130 migrations.
+
+---
+
 ## Decided by the owner, 20 December 2026
 
 - **The runtime is rewritten in Rust**, as this plan says; `docs/plans/shape.md`, `docs/decisions/foundations.md` and `docs/decisions/agents.md` are amended with it.

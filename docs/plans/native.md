@@ -739,7 +739,8 @@ Proposed on 20 December 2026. Wave 0 has started: the native workspace
 
 21 December: the runtime's rewrite is paused for this week, and the native
 window ships on the Node runtime as it is; its branches (`claude/runtime-r0-*`)
-are kept. The kit's styles are being compiled from its CSS modules, so each
+are kept (taken up again on 28 December: [where it stands](native/runtime.md)).
+The kit's styles are being compiled from its CSS modules, so each
 area's components are ported onto one engine, not hand-written boxes.
 
 21 December, the shell's windows: the app opens its window as Electron's does

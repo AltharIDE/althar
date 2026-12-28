@@ -7,8 +7,8 @@ we are of it, how to work on it, and what is left, in the order it matters. Wher
 
 - **What it is.** Althar's window, kit and everything Electron's main process did, rewritten in Rust on [GPUI](https://gpui.rs). Every section
   of the app is ported.
-- **What it isn't.** The runtime is still TypeScript on Node, the same program the Electron app runs. Its rewrite was started, then paused by the
-  owner on 21 December. The agents' adapters stay on Node too.
+- **What it isn't.** The runtime is still TypeScript on Node, the same program the Electron app runs. Its own rewrite in
+  Rust goes on beside this one ([where it stands](runtime.md)) and nothing here waits for it. The agents' adapters stay on Node too.
 - **Where it is.** On one branch, `claude/busy-bardeen-0ie3jc`, as the draft [#1617](https://github.com/AltharIDE/althar/pull/1617). Main has
   none of it, and no release carries it.
 - **How sure we are.** Its tests pass on macOS, Windows and Linux. No one has yet confirmed the last version on a real Mac, on a real Windows
@@ -122,7 +122,7 @@ The first build takes long, as it builds GPUI and the helper that draws web page
 
 | Decision | Why | By |
 | --- | --- | --- |
-| The runtime and the adapters stay on Node | The window was where the memory was, and one rewrite at a time | the owner, 21 December |
+| The runtime ships on Node, and so do the adapters | The window was where the memory was, and one rewrite at a time. The runtime's own rewrite goes on beside it since 28 December, and nothing here waits for it | the owner, 21 and 28 December |
 | All three systems switch at once | One app to keep, not two | the owner |
 | Our own kit on gpui-base, not gpui-component's | Its look can't be changed enough to be Althar's | [the plan](../native.md#the-kit) |
 | Chromium for pages, the same on every system, fetched on first use | Three systems' own web views would each have faults only a person at that machine finds | the owner, 21 December |
@@ -180,7 +180,7 @@ app where only specs changed since.
 | --- | --- |
 | `claude/busy-bardeen-0ie3jc` | The one that counts |
 | `claude/native-*` | **Never merge one.** All that mattered is in the branch above, checked commit by commit today. Its commits were made again under the owner's name, so a merge brings back some 4,500 old ones. They can be deleted |
-| `claude/runtime-r0-*` | Keep: the start of the runtime's rewrite |
+| `claude/runtime-r0-*` | The start of the runtime's rewrite, carried onto this branch on 28 December: safe to delete |
 | `claude/fixes-0.13.1` | One mend of the Electron app that main lacks: a graph's markers take the room their words do (`aca69080a`) |
 
 `land/shared` and `land/native` aren't on GitHub. `node apps/native/scripts/landing.ts HEAD` makes them here in a minute.
@@ -242,7 +242,7 @@ app where only specs changed since.
    and the web are read from it.
 3. **Resolve styles as the app is built,** the owner's stretch, kept on 21 December with [the notes for it](../native.md#where-it-stands). A misspelt class
    would then fail to compile, and less would run in the app. Measure what the engine costs first.
-4. **The runtime in Rust,** paused: [its plan](runtime.md). It is now where most of the app's memory is.
+4. **The runtime in Rust,** under way: [its plan, and where it stands](runtime.md). It is now where most of the app's memory is.
 5. **Many people, many places.** The store already reads every screen from a synced feed, for [the sync plan](sync.md). Still open:
    the store encrypted on disk, how many workspaces stay connected, and whether the phone takes the Rust store.
 
