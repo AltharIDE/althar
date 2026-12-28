@@ -185,14 +185,16 @@ Althar shows how much of each plan's windows is left, and steers new work away f
   - follow a redirect;
   - read another field, apart from an account id the provider asks for;
   - change anything in the agent's home or keychain.
-- **The URLs are fixed in the registry** (`usageSources.ts`), and a source off the list is refused. The list is Claude Code's `api.anthropic.com/api/oauth/usage` with Claude Code's own sign-in, Codex's `chatgpt.com/backend-api/wham/usage` (only where its app-server can't answer), Kimi Code's, and Grok Build's. The person decided Anthropic's endpoint may be read this way, as Orca reads it.
+- **The URLs are fixed in the registry** (`usageSources.ts`), and a source off the list is refused. The list is Claude Code's `api.anthropic.com/api/oauth/usage` with Claude Code's own sign-in, Codex's `chatgpt.com/backend-api/wham/usage` (only where its app-server can't answer), Kimi Code's, Grok Build's, and a Qwen subscription's `api.qwen.ai/api/v1/usage`. The person decided Anthropic's endpoint may be read this way, as Orca reads it.
 - **Rate:**
   - at most one call per account a minute, and one every five minutes for Anthropic's;
   - none for Claude Code while a session has reported its windows in the last five minutes;
   - a 429 waits as long as its `Retry-After` says.
 - **Failures show as what they are:** "sign-in expired" (the agent renews it, never Althar), "the usage source changed", or "can't reach it". They never show as zeros or "no limits".
 - **One module opens a credential store** (`credentialStore.ts`), imported only by the reader. A contract test (`usageSources.test.ts`) holds all of the above. Tests and the end-to-end app read no real sign-in.
-- **Not read:** Copilot, Junie, Mistral Vibe, Qwen Code, Antigravity, and OpenCode's other plan sign-ins. Each says why in the registry, and their limits are still recognised when they hit.
+- **Read with no agent's credential:** Copilot CLI through the server its SDK drives, GitHub Copilot with the sign-in Althar was given itself, and Mistral Vibe through a session already open.
+- **Not read:** Junie, Antigravity, Qwen Code's plan keys, and OpenCode's other plan sign-ins. Each says why in the registry. Their limits are still recognised when they hit, and the plan gauge says the account is out until its reset, or that no reset was given.
+- **Numbers go with their sign-in.** What was read of an account is dropped as it signs out or in again, so one sign-in's numbers are never shown as another's.
 
 ## What a task used
 

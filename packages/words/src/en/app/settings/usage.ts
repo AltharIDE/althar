@@ -43,7 +43,7 @@ export const usage = {
     /** An account that ran out: when it resets, and the time left. */
     limited: (at: string, left: string | null) => (left === null ? `Out of usage. Resets ${at}.` : `Out of usage. Resets ${at}, ${left}.`),
     /** The same, where nothing said when it resets: `at` is when Althar tries it again. */
-    limitedNoReset: (at: string) => `Out of usage, with no reset time given. Tried again at ${at}.`,
+    limitedNoReset: (at: string) => `Out of usage, with no reset time given. It’s tried again at ${at}.`,
   },
   /** The bar's Updates, a row an update. */
   updates: {

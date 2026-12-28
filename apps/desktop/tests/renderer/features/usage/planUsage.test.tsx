@@ -483,7 +483,7 @@ describe('what the window says of a plan', () => {
       const again = '2026-10-15T11:05:00.000Z'
       const [agent] = planOf(planUsage([{ ...key, limit: { resetsAt: null, checksAt: again } }]), NOW).agents
       expect(agent).toMatchObject({ left: 0, limit: 'usage limit, no reset time', until: null })
-      expect(agent?.accounts[0]?.limited).toBe(`Out of usage, with no reset time given. Tried again at ${clock(again, NOW)}.`)
+      expect(agent?.accounts[0]?.limited).toBe(`Out of usage, with no reset time given. It’s tried again at ${clock(again, NOW)}.`)
     })
 
     it('is out over a reading from before that had room, and says nothing twice where its window shows it', () => {

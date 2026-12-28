@@ -307,7 +307,7 @@ export const OutUnread: Story = {
     await userEvent.click(page.getByRole('button', { name: /^OpenCode Go/ }))
     await userEvent.click(page.getByRole('button', { name: /^Junie/ }))
     await expect(page.getByText('Out of usage. Resets Fri 09:00, in 2d 18h.')).toBeInTheDocument()
-    await expect(page.getByText('Out of usage, with no reset time given. Tried again at 15:40.')).toBeInTheDocument()
+    await expect(page.getByText('Out of usage, with no reset time given. It’s tried again at 15:40.')).toBeInTheDocument()
     // Nothing to put right: it is said, not raised.
     await expect(page.queryAllByRole('alert')).toHaveLength(0)
   },

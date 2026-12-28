@@ -376,7 +376,7 @@ export const JUNIE_OUT: PlanAgent = {
       name: null,
       age: null,
       fault: 'Junie shows its JetBrains AI credits only in its own /stats, not to other apps.',
-      limited: 'Out of usage, with no reset time given. Tried again at 15:40.',
+      limited: 'Out of usage, with no reset time given. It’s tried again at 15:40.',
       windows: [],
     },
   ],
