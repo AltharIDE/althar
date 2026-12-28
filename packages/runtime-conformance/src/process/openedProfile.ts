@@ -22,6 +22,19 @@ const openedOn = (home: Home, ids: string) =>
     return yield* processRuntime({ program: typescript(), home, start: { clock: DAY_BEFORE, ids }, script: path })
   })
 
+/**
+ * Says its cards are read as far as its record goes, once it has settled. They are, but the runtime writes how far only
+ * every few seconds: a profile closed sooner would say more or less by how fast its machine is.
+ */
+const readWhole = (profile: string) => {
+  const db = new DatabaseSync(join(profile, 'althar.sqlite'), { timeout: 5_000 })
+  try {
+    db.exec('UPDATE board_cards_as_of SET cursor = (SELECT coalesce(max(cursor), 0) FROM change_log)')
+  } finally {
+    db.close()
+  }
+}
+
 /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open (startupProfile.ts), once the TypeScript runtime opened it. */
 export const startupOpened = (folder: string): Promise<string> =>
   Effect.runPromise(
@@ -31,6 +44,7 @@ export const startupOpened = (folder: string): Promise<string> =>
         const runtime = yield* openedOn(home, 'startup')
         yield* runtime.settled
         yield* Effect.promise(() => indexed(home.profile))
+        yield* Effect.sync(() => readWhole(home.profile))
         yield* runtime.stop
         return home.profile
       }),
@@ -137,6 +151,7 @@ export const openedProfile = (): Promise<string> =>
         yield* client.AddRepositories({ commandId: commandId(), projectId: ledger.id, grant })
         yield* runtime.settled
         yield* Effect.promise(() => indexed(home.profile))
+        yield* Effect.sync(() => readWhole(home.profile))
         yield* runtime.stop
         noted(home.profile, ledger.id)
         drawn(home.profile, ledger.id)
