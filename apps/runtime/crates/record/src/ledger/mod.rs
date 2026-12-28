@@ -129,6 +129,11 @@ pub struct Writing<'t> {
 }
 
 impl Writing<'_> {
+    /// The time in milliseconds since the epoch.
+    pub fn millis(&self) -> i64 {
+        self.making.millis()
+    }
+
     /// The time as a column has it.
     pub fn timestamp(&self) -> Result<String, WriteError> {
         self.making.timestamp()

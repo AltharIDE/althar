@@ -14,8 +14,10 @@ use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, Services};
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
+use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::{Artifacts, Config, Instance, Lane, Launch, ReadError, Reads};
+use althar_rt_workflow::runs::follow_person;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use tokio::sync::watch;
 
@@ -47,6 +49,7 @@ pub struct Runtime {
     api: Arc<Api>,
     launch: Launch,
     ledger: Ledger,
+    follow_ups: FollowUps,
     behind: Behind,
 }
 
@@ -127,6 +130,15 @@ impl Runtime {
             cards,
             stands,
         );
+        let follow_ups = FollowUps::new(
+            ledger.clone(),
+            background.clone(),
+            scope.child(),
+            launch.id.clone(),
+        );
+        follow_person(&follow_ups, &ledger, scope, &launch.instance.person_id);
+        // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens.
+        follow_ups.resume().await;
         let services = Services {
             queries,
             after_open,
@@ -138,6 +150,7 @@ impl Runtime {
             api: Arc::new(Api(Arc::new(services))),
             launch,
             ledger,
+            follow_ups,
             behind: Behind::default(),
         })
     }
@@ -150,6 +163,11 @@ impl Runtime {
     /// What everything it writes goes through.
     pub fn ledger(&self) -> &Ledger {
         &self.ledger
+    }
+
+    /// What follows from what ends in it, owed and given by name.
+    pub fn follow_ups(&self) -> &FollowUps {
+        &self.follow_ups
     }
 
     /// Records that it ended, once nothing of it runs any more.

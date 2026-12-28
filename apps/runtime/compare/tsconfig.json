@@ -3,10 +3,13 @@
   "compilerOptions": {
     "paths": {
       "@althar/contracts": ["../../../packages/contracts/src/index.ts"],
+      "@althar/domain": ["../../../packages/domain/src/index.ts"],
+      "@althar/persistence-sqlite": ["../../../packages/persistence-sqlite/src/index.ts"],
       "@althar/testing/vectors": ["../../../packages/runtime/node_modules/@althar/testing/src/vectors/vectors.ts"],
       "@effect/vitest": ["../../../packages/runtime/node_modules/@effect/vitest/dist/index.d.ts"],
       "effect": ["../../../packages/runtime/node_modules/effect/dist/index.d.ts"],
-      "effect/rpc": ["../../../packages/runtime/node_modules/effect/dist/rpc/index.d.ts"]
+      "effect/rpc": ["../../../packages/runtime/node_modules/effect/dist/rpc/index.d.ts"],
+      "effect/sql": ["../../../packages/runtime/node_modules/effect/dist/sql/index.d.ts"]
     },
     "typeRoots": ["../../../packages/runtime/node_modules/@types", "../../../node_modules/@types"]
   },

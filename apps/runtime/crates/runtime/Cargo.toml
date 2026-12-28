@@ -29,6 +29,7 @@ althar-record = { path = "../record" }
 althar-rt-api = { path = "../api" }
 althar-rt-read = { path = "../read" }
 althar-rt-store = { path = "../store" }
+althar-rt-workflow = { path = "../workflow" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64 = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }

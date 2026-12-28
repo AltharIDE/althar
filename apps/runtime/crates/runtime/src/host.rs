@@ -135,15 +135,16 @@ struct Host {
 impl Host {
     fn ready(&mut self, runtime: Runtime, environment: &Environment) {
         let runtime = Arc::new(runtime);
-        #[cfg(feature = "testing")]
-        if let Some(testing) = &self.testing {
-            testing.up(runtime.clone());
-        }
-        self.runtime = Some(runtime);
+        self.runtime = Some(runtime.clone());
         self.control.post(&json!({ "type": "runtime-ready" }));
         // The ports the runtime listens on, which no canvas may reach (ADR-104): agents' tools aren't served yet, so none.
         self.control
             .post(&json!({ "type": "listening", "ports": [] }));
+        // What the harness asked while it started is answered from here on, after the app has heard it is ready.
+        #[cfg(feature = "testing")]
+        if let Some(testing) = &self.testing {
+            testing.up(runtime);
+        }
         tracing::info!(
             version = environment.app_version,
             pid = std::process::id(),

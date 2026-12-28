@@ -189,7 +189,11 @@ dependencies = [
  "althar-kit",
  "althar-record",
  "althar-rules",
+ "futures-util",
+ "regex",
  "rusqlite",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
@@ -204,6 +208,9 @@ dependencies = [
  "althar-kit",
  "althar-record",
  "althar-rt-store",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -232,6 +239,7 @@ dependencies = [
  "althar-rt-api",
  "althar-rt-read",
  "althar-rt-store",
+ "althar-rt-workflow",
  "althar-wire",
  "base64 0.22.1",
  "jiff",

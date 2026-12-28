@@ -35,7 +35,7 @@ export type Client = Effect.Success<ReturnType<typeof clientOver>>
 export const artifactsOf = (database: string) => join(dirname(database), 'artifacts')
 
 /** The TypeScript runtime over a store, settled, and a window's client of it, until the scope closes. */
-const typescript = (database: string, worktreeRoot: string) =>
+export const typescript = (database: string, worktreeRoot: string) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(
       services({
@@ -67,26 +67,28 @@ const typescript = (database: string, worktreeRoot: string) =>
     return yield* clientOver(emitterPort(channel.port2, (data) => data))
   })
 
+/** A program of the Rust's, `name`, built now by cargo from what `of` says of it. */
+export const cargoBuilt = (name: string, ...of: ReadonlyArray<string>) => {
+  const said = execFileSync('cargo', ['build', '--locked', '--quiet', ...of, '--message-format=json'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  let built: string | undefined
+  for (const line of said.split('\n')) {
+    if (!line.startsWith('{')) continue
+    const message = JSON.parse(line) as { reason?: string; target?: { name?: string }; executable?: string | null }
+    if (message.reason === 'compiler-artifact' && message.target?.name === name && typeof message.executable === 'string')
+      built = message.executable
+  }
+  if (built === undefined) throw new Error(`cargo built no \`${name}\`.`)
+  return built
+}
+
 /** The Rust runtime's program: the one ALTHAR_RUNTIME names, else built now. */
 export const program = (() => {
   let built: string | undefined
-  return () => {
-    built ??= process.env.ALTHAR_RUNTIME
-    if (built !== undefined) return built
-    const said = execFileSync('cargo', ['build', '--locked', '--quiet', '-p', 'althar-runtime', '--message-format=json'], {
-      cwd: root,
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    })
-    for (const line of said.split('\n')) {
-      if (!line.startsWith('{')) continue
-      const message = JSON.parse(line) as { reason?: string; target?: { name?: string }; executable?: string | null }
-      if (message.reason === 'compiler-artifact' && message.target?.name === 'althar-runtime' && typeof message.executable === 'string')
-        built = message.executable
-    }
-    if (built === undefined) throw new Error('cargo built no `althar-runtime`.')
-    return built
-  }
+  return () => (built ??= process.env.ALTHAR_RUNTIME ?? cargoBuilt('althar-runtime', '-p', 'althar-runtime'))
 })()
 
 /** The program started on a profile as the app starts it: what it says on the control channel, and windows opened to it. */
@@ -163,7 +165,7 @@ export const started = (
 export type Started = ReturnType<typeof started>
 
 /** The Rust runtime over a profile, ready and past its first screen, and a window's client of it, until the scope closes. */
-const rust = (profile: string, worktreeRoot: string) =>
+export const rust = (profile: string, worktreeRoot: string) =>
   Effect.gen(function* () {
     const runtime = yield* Effect.acquireRelease(
       Effect.sync(() => started(profile, worktreeRoot)),

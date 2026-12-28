@@ -241,6 +241,51 @@
       "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/automationWords.json"],
       "owed": "Only what the rules decide is held: an automation's own words come with automations (R2)."
+    },
+    "packages/persistence-sqlite/tests/writes/canonicalJson.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
+      "vectors": ["apps/runtime/crates/record/tests/vectors/json.json", "apps/runtime/crates/record/tests/vectors/payloadDigests.json"]
+    },
+    "packages/persistence-sqlite/tests/writes/commands.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
+      "owed": "A receipt kept for each actor apart, and one of a command that returns nothing, have no Rust case of their own."
+    },
+    "packages/persistence-sqlite/tests/writes/ledger.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
+      "owed": "Filling the feed's history with its tasks and threads, and naming those of every kind of change, have no Rust case of their own: the harness compares them for the changes its scenarios make."
+    },
+    "packages/runtime/tests/store/records/followUps.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/follow_ups.rs"],
+      "vectors": [
+        "apps/runtime/crates/store/tests/vectors/followUps.json",
+        "apps/runtime/crates/store/tests/vectors/followUpsRead.json",
+        "apps/runtime/crates/store/tests/vectors/followedBy.json",
+        "apps/runtime/crates/store/tests/vectors/redact.json"
+      ],
+      "owed": "A refused move inside a reaction is kept as its failure here, and doesn't fail the test that made it; the lines the log says of a restart have no Rust case."
+    },
+    "packages/runtime/tests/store/records/records.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
+      "owed": "The words the log says of a forbidden move made in a release have no Rust case."
+    },
+    "packages/runtime/tests/store/records/taskStates.test.ts": {
+      "rust": ["apps/runtime/crates/record/tests/ledger.rs"],
+      "owed": "Only a task's moves along its lifecycle are held; its writes that fail come with the commands that move one (R4)."
+    },
+    "packages/runtime/tests/store/records/attentionRequests.test.ts": {
+      "owed": "Only a call answered by the person's words is held, by apps/runtime/compare/switch.test.ts: the rest come with permissions and runs (R3, R4)."
+    },
+    "packages/runtime/tests/store/records/nodeAttempts.test.ts": {
+      "owed": "Its module is written and moves along the shared lifecycles; its cases come with runs (R4)."
+    },
+    "packages/runtime/tests/store/records/runStates.test.ts": {
+      "owed": "Its module is written and moves along the shared lifecycles; its cases come with runs (R4)."
+    },
+    "packages/runtime/tests/store/records/planStates.test.ts": {
+      "owed": "Its module is written and moves along the shared lifecycles; its cases come with plans (R4)."
+    },
+    "packages/runtime/tests/store/records/linkSnapshots.test.ts": {
+      "owed": "Its module is written; its cases come with changes (R4)."
     }
   }
 }
