@@ -110,7 +110,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - run: cargo clippy --locked $CRATES --all-targets -- -D warnings
-      - run: cargo test --locked $CRATES
+      # Every crate's tests, though one fails: what differs on a system is said in one run.
+      - run: cargo test --locked --no-fail-fast $CRATES
 
   together:
     name: Runtime in Rust, with the TypeScript

@@ -14,7 +14,7 @@ patterns! {
 /// A repository's stash entries' messages, `stash@{0}` first, from git's own record of them (the stash's reflog in the
 /// git folder its worktrees share); none where it can't be read.
 pub(crate) fn stashes_in<D: Disk + ?Sized>(disk: &D, folder: &str) -> Vec<String> {
-    let paths = if cfg!(windows) {
+    let paths = if disk.is_windows() {
         Paths::windows(folder, Vec::new())
     } else {
         Paths::posix(folder)
