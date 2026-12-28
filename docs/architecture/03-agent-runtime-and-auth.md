@@ -578,7 +578,8 @@ flowchart LR
   of it, nor does one on another provider or worker. What a reading shows is
   kept as it is read, both ways: a quota with nothing left is out before any
   turn is refused, its reset known or not, and one with room again stays back.
-  A reading that is missing, failed or old changes neither.
+  A reading that is missing, failed or old changes neither, and one let go,
+  as a plan that can't be read any more, is kept that way first.
 - **It is the subscription's, where that is known.** Claude Code's status says
   who is signed in, for which organization and on what plan, and Codex's
   sign-in in Althar says who, on a plan of their own. Althar keeps a
@@ -602,8 +603,10 @@ flowchart LR
   four, eight, sixteen and every twenty-four, one step at a time however many
   wait. New work stays off it (`exhausted`) for seven days, and then goes on
   it one step at a time, where nothing known to work is there to take it. A
-  try that is refused starts both over; none ends it by itself (`blocked`),
-  but for forty days with nothing seen, longer than any plan's window.
+  try that is refused starts both over; no time ends it by itself
+  (`blocked`), however long the workspace was left. Of its history, what was
+  seen over forty days before the last is left out, longer than any plan's
+  window.
 - **A person's own pick goes to it all the same,** and then waits, moves or
   asks by the project's rule. What an agent picks for them is refused, unless
   it says the person named it (`person_asked`), in a turn their own message

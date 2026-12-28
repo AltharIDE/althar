@@ -16,7 +16,7 @@ import { type Account, Accounts } from './accounts'
 import { Agents } from '../../store/instance/config'
 import { NotFound } from '../../kit/errors/errors'
 import { accountsOf, accountStrategyOf, Policies, usageLimitOf } from '../../policy/policies'
-import { askedOf, blocksUse, type QuotaBlock, quotaBlocks, quotasOf, type QuotaUse, signedInAgain } from './quotaBlocks'
+import { askedOf, blocksUse, lookedAtAgain, type QuotaBlock, quotaBlocks, quotasOf, type QuotaUse, signedInAgain } from './quotaBlocks'
 import { SignIns } from './signIns'
 import { type AgentModels, Models, takesWork } from '../models/models'
 import { isAgentOff } from '../models/preferences'
@@ -319,7 +319,10 @@ export class Limits extends Context.Service<
     out(agentId: string, projectId?: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, Failure>
     /** As `out`, for placing new work: with no reset known, still out, but for one step at a time as a try, once that is long ago. */
     exhausted(agentId: string, projectId?: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, Failure>
-    /** As `out`, until it is seen to work again: a try that is due says nothing of whether it does. */
+    /**
+     * As `out`, until it is seen to work again: a try that is due says nothing of whether it does, and time alone never
+     * ends it. With no reset known, `until` is when it is looked at again.
+     */
     blocked(agentId: string, projectId?: string, use?: QuotaUse): Effect.Effect<Option.Option<Out>, Failure>
     /** Whether the project moves work on to the agent's next account when one runs out: the person's to turn on (ADR-012). */
     rotates(projectId: string): Effect.Effect<boolean, Failure>
@@ -539,14 +542,14 @@ export class Limits extends Context.Service<
         })
 
       /** When the block is over for what waits for it, for new work, or at all: `Limits.out`, `exhausted` and `blocked` say how they differ. */
-      const overAt = (block: QuotaBlock, work: OutFor) =>
-        work === 'waiting' ? block.triedAgainAt : work === 'known' || block.trying ? block.endsAt : block.tryAt
+      const overAt = (block: QuotaBlock, work: OutFor, now: number) =>
+        work === 'waiting' ? block.triedAgainAt : work === 'known' || block.trying ? lookedAtAgain(block, now) : block.tryAt
       const outOf = (account: Pick<Account, 'id' | 'agentId'>, use: QuotaUse, work: OutFor) =>
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis
           const found = (yield* stopping(account, use))
             .filter((block) => use.refused !== true || block.refused)
-            .map((block) => ({ resetsAt: block.resetsAt, until: overAt(block, work) }))
+            .map((block) => ({ resetsAt: block.resetsAt, until: overAt(block, work, now) }))
             .filter((block) => Date.parse(block.until) > now)
           // All of them stop it: it is back once the last is over, whose reset isn't known where any's isn't.
           const last = found.toSorted((a, b) => b.until.localeCompare(a.until))[0]

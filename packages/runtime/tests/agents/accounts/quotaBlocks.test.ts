@@ -11,7 +11,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
 import { Limits } from '../../../src/agents/accounts/limits'
-import { blockOf, poolOf, type QuotaFact, usedUp } from '../../../src/agents/accounts/quotaBlocks'
+import { blockOf, lookedAtAgain, poolOf, type QuotaFact, usedUp } from '../../../src/agents/accounts/quotaBlocks'
 import { Models } from '../../../src/agents/models/models'
 import { modelsNow, usableModels } from '../../../src/agents/models/usableModels'
 import * as Runtime from '../../../src/runtime'
@@ -278,10 +278,17 @@ describe('whose quota a refusal is of', () => {
     assert.isUndefined(blockOf([fact(0, at(72))], Date.parse(at(72))))
   })
 
-  it('is out still past the seven days a step may try it after, where no reset is known', () => {
-    const block = blockOf([fact(0)], Date.parse(at(8 * 24)))
-    assert.strictEqual(block?.tryAt, at(7 * 24))
-    assert.strictEqual(block?.endsAt, at(40 * 24))
+  it('is out still however long ago, where no reset is known, and looked at again each day once a step may try it', () => {
+    for (const [days, next] of [
+      [6, 7],
+      [7, 8],
+      [41, 42],
+      [400, 401],
+    ] as const) {
+      const block = blockOf([fact(0)], Date.parse(at(days * 24)))
+      assert.strictEqual(block?.tryAt, at(7 * 24))
+      assert.strictEqual(lookedAtAgain(block!, Date.parse(at(days * 24))), at(next * 24))
+    }
   })
 
   it('counts a reading with nothing left as no try, nor as a refusal', () => {

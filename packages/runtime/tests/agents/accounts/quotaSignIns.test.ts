@@ -228,6 +228,19 @@ describe('what a reading shows', () => {
   )
 })
 
+describe('a quota read with nothing left after its last reset passed', () => {
+  it.effect('is kept as out anew, though the reading gives no reset', () =>
+    Effect.gen(function* () {
+      const { one } = yield* two
+      yield* reading(one, 100, yield* iso(Duration.minutes(1)))
+      yield* TestClock.adjust(Duration.minutes(2))
+      yield* reading(one, 100)
+      yield* forgetReading
+      assert.isTrue(yield* isOut(one))
+    }).pipe(Effect.provide(runtime(':memory:', {})), onTestClock),
+  )
+})
+
 describe('a quota with no known reset, a week on', () => {
   it.effect('is out still, open to one new step at a time as a try, and picked after an account known to work', () =>
     Effect.gen(function* () {
@@ -249,6 +262,72 @@ describe('a quota with no known reset, a week on', () => {
       assert.isTrue(yield* isOut(one))
       yield* next
       yield* session(one, 'completed', true)
+      assert.isTrue(Option.isNone(yield* limits.blockedAccount(one.id)))
+    }).pipe(Effect.provide(runtime(':memory:', {})), onTestClock),
+  )
+})
+
+describe('a quota with no known reset, longer ago than any plan’s window', () => {
+  /** Puts what is kept that long ago, rather than running a clock through it with all the runtime does on one. */
+  const ago = (days: number) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE account_statuses SET observed_at = ${yield* iso(Duration.days(-days))} WHERE rowid = (SELECT max(rowid) FROM account_statuses)`
+    })
+
+  it.effect('is out still, in every project, with one step at a time to try it', () =>
+    Effect.gen(function* () {
+      const limits = yield* Limits
+      const { one } = yield* two
+      yield* ranOut(one, { resetsAt: null })
+      const now = yield* Clock.currentTimeMillis
+      for (const days of [39, 40, 41, 400]) {
+        yield* ago(days)
+        const known = Option.getOrThrow(yield* limits.blockedAccount(one.id))
+        assert.isNull(known.resetsAt)
+        assert.isAbove(Date.parse(known.until), now)
+        assert.lengthOf(yield* limits.blocks(one.id), 1)
+        assert.isFalse(yield* isOut(one))
+      }
+      // The account known to work goes first, whichever project asks.
+      for (const name of ['One', 'Two']) {
+        const { projectId } = (yield* task(name)).project
+        assert.notStrictEqual((yield* limits.pick({ agentId: 'codex', projectId })).id, one.id)
+      }
+      yield* session(one, 'starting', false)
+      assert.isTrue(yield* isOut(one))
+    }).pipe(Effect.provide(runtime(':memory:', {})), onTestClock),
+  )
+
+  it.effect('is back once a turn on it completed since, that one long ago too', () =>
+    Effect.gen(function* () {
+      const limits = yield* Limits
+      const { one } = yield* two
+      const sql = yield* SqlClient.SqlClient
+      yield* ranOut(one, { resetsAt: null })
+      yield* ago(90)
+      yield* session(one, 'completed', true)
+      const worked = yield* iso(Duration.days(-60))
+      yield* sql`UPDATE turn_deliveries SET requested_at = ${worked}, delivered_at = ${worked}, ended_at = ${worked}`
+      assert.isTrue(Option.isNone(yield* limits.blockedAccount(one.id)))
+    }).pipe(Effect.provide(runtime(':memory:', {})), onTestClock),
+  )
+
+  it.effect('is over by the reset an earlier refusal gave, or by being seen back, however old both are', () =>
+    Effect.gen(function* () {
+      const limits = yield* Limits
+      const { one } = yield* two
+      yield* ranOut(one, { resetsAt: yield* iso(Duration.days(-80)) })
+      yield* ago(90)
+      yield* ranOut(one, { resetsAt: null })
+      yield* ago(85)
+      assert.isTrue(Option.isNone(yield* limits.blockedAccount(one.id)))
+      yield* ranOut(one, { resetsAt: null })
+      yield* ago(70)
+      assert.isTrue(Option.isSome(yield* limits.blockedAccount(one.id)))
+      yield* reading(one, 10)
+      yield* forgetReading
+      yield* ago(60)
       assert.isTrue(Option.isNone(yield* limits.blockedAccount(one.id)))
     }).pipe(Effect.provide(runtime(':memory:', {})), onTestClock),
   )

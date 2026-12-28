@@ -31,8 +31,8 @@ export const RECHECKS = [1, 2, 4, 8, 16, 24].map((hours) => Duration.hours(hours
 /** How long after a quota with no known reset was last refused one new step may be placed on it, as a try: past a five-hour or weekly window. */
 export const TRY_AFTER = Duration.days(7)
 
-/** Longer than any plan's window: a quota refused that long ago has reset since, whether or not its agent said when. */
-const KEPT = Duration.days(40)
+/** Longer than any plan's window: what was seen of a quota that long before the last of it says nothing more of it. */
+const SUPERSEDED = Duration.days(40)
 
 /** A quota that is out. */
 export interface QuotaBlock {
@@ -52,8 +52,6 @@ export interface QuotaBlock {
   readonly tryAt: string
   /** New work is on it now, as that try: no other goes there meanwhile. */
   readonly trying: boolean
-  /** When it is over whatever is seen: its reset, or once every window a plan has is past. */
-  readonly endsAt: string
   /** A turn was refused for it, where false says only that a reading showed nothing left. */
   readonly refused: boolean
 }
@@ -111,6 +109,16 @@ export const blocksUse = (
 
 const after = (iso: string, pause: Duration.Duration) => new Date(Date.parse(iso) + Duration.toMillis(pause)).toISOString()
 
+/**
+ * When a quota out until it is seen to work is looked at next: its reset, or where none is known, when new work may try it, and
+ * from then on each day. That time ends nothing by itself, however long ago it ran out.
+ */
+export const lookedAtAgain = (block: Pick<QuotaBlock, 'resetsAt' | 'tryAt'>, now: number): string => {
+  if (block.resetsAt !== null) return block.resetsAt
+  const since = now - Date.parse(block.tryAt)
+  return since < 0 ? block.tryAt : after(block.tryAt, Duration.days(Math.floor(since / Duration.toMillis(Duration.days(1))) + 1))
+}
+
 /** One quota's block from what was seen of it, in order, since it last worked; none where there is nothing, or its reset is over. */
 export const blockOf = (seen: ReadonlyArray<QuotaFact>, now: number): Omit<QuotaBlock, 'trying'> | undefined => {
   let resetsAt: string | null = null
@@ -132,8 +140,7 @@ export const blockOf = (seen: ReadonlyArray<QuotaFact>, now: number): Omit<Quota
   }
   const last = seen.at(-1)
   if (last === undefined) return undefined
-  const endsAt = resetsAt ?? after(last.observedAt, KEPT)
-  if (Date.parse(endsAt) <= now) return undefined
+  if (resetsAt !== null && Date.parse(resetsAt) <= now) return undefined
   return {
     provider: last.provider,
     pool: last.pool,
@@ -142,7 +149,6 @@ export const blockOf = (seen: ReadonlyArray<QuotaFact>, now: number): Omit<Quota
     resetsAt,
     triedAgainAt: resetsAt ?? due,
     tryAt: resetsAt ?? after(last.observedAt, TRY_AFTER),
-    endsAt,
     refused,
   }
 }
@@ -346,15 +352,19 @@ const factsOf = ({ accountId, now, quotas }: Asked) =>
     const subscription = signIn?.subscription ?? null
     const reading = yield* readingOf(accountId)
     // Of this sign-in, or of any on the same subscription; a worker's own whichever account it was under. Another agent's
-    // provider within it says nothing here, as each agent names its own.
+    // provider within it says nothing here, as each agent names its own. The last of each quota is read however old it is, as
+    // only a reset or being seen to work ends it, with what was seen shortly before: older history is over with it.
     const rows = yield* sql<Omit<QuotaFact, 'resetsAt' | 'refused'> & { state: string; windows: string; source: string }>`
-      SELECT s.state, s.provider, s.pool, s.worker_id, s.windows, s.source, s.observed_at
-      FROM account_statuses s JOIN principals p ON p.id = s.principal_id
-      WHERE s.state IN ('limited', 'ok') AND s.observed_at > ${new Date(now - Duration.toMillis(KEPT)).toISOString()} AND (
-        (s.worker_id IS NOT NULL AND p.agent_id = (SELECT agent_id FROM agent_accounts WHERE id = ${accountId}))
-        OR (p.account_id = ${accountId} AND s.worker_id IS NULL AND (p.rowid >= ${began?.row ?? 0} OR p.subscription = ${subscription}))
-        OR (p.subscription = ${subscription} AND s.worker_id IS NULL AND s.provider IS NULL))
-      ORDER BY s.observed_at, s.rowid`
+      SELECT state, provider, pool, worker_id, windows, source, observed_at FROM (
+        SELECT s.state, s.provider, s.pool, s.worker_id, s.windows, s.source, s.observed_at, s.rowid AS row,
+          max(s.observed_at) OVER (PARTITION BY s.provider, s.pool, s.worker_id) AS last
+        FROM account_statuses s JOIN principals p ON p.id = s.principal_id
+        WHERE s.state IN ('limited', 'ok') AND (
+          (s.worker_id IS NOT NULL AND p.agent_id = (SELECT agent_id FROM agent_accounts WHERE id = ${accountId}))
+          OR (p.account_id = ${accountId} AND s.worker_id IS NULL AND (p.rowid >= ${began?.row ?? 0} OR p.subscription = ${subscription}))
+          OR (p.subscription = ${subscription} AND s.worker_id IS NULL AND s.provider IS NULL)))
+      WHERE observed_at > strftime('%Y-%m-%dT%H:%M:%fZ', last, ${`-${Duration.toDays(SUPERSEDED)} days`})
+      ORDER BY observed_at, row`
     const seen = new Map<string, Array<QuotaFact>>()
     for (const row of rows) {
       const key = keyOf(row)
@@ -393,6 +403,11 @@ const factsOf = ({ accountId, now, quotas }: Asked) =>
             [...(seen.get(key) ?? []), fact].toSorted((a, b) => a.observedAt.localeCompare(b.observedAt)),
           )
         }
+    // One whose last reset has passed is over, whatever worked since: no turn is read for it.
+    for (const [key, facts] of seen) {
+      const reset = facts.at(-1)?.resetsAt ?? null
+      if (reset !== null && Date.parse(reset) <= now) seen.delete(key)
+    }
     if (seen.size === 0) return { reading, seen, accounts: [accountId] }
     // The accounts on the same subscription now, whose turns show that it works too.
     const others =
@@ -403,31 +418,39 @@ const factsOf = ({ accountId, now, quotas }: Asked) =>
           WHERE p.subscription = ${subscription} AND p.account_id IS NOT NULL AND p.account_id <> ${accountId}
             AND p.id = (SELECT l.id FROM principals l WHERE l.account_id = p.account_id ORDER BY l.observed_at DESC, l.rowid DESC LIMIT 1)`
     const since = new Map([[accountId, from], ...others.map((one) => [one.accountId, one.from ?? ''] as const)])
-    const first = [...seen.values()].flat().reduce((least, one) => (one.observedAt < least ? one.observedAt : least), '~')
-    // Sent after it ran out, not only ended after: a turn under way as it did says nothing of it.
-    const worked = yield* sql<{ accountId: string; model: string | null; workerId: string | null; deliveredAt: string }>`
-      SELECT s.account_id, coalesce(d.model, s.model) AS model, s.worker_id, max(d.delivered_at) AS delivered_at
-      FROM provider_sessions s JOIN turn_deliveries d ON d.provider_session_id = s.id
-      WHERE (${sql.in('s.account_id', [...since.keys()])}
-          OR (s.worker_id IS NOT NULL AND s.agent_id = (SELECT agent_id FROM agent_accounts WHERE id = ${accountId})))
-        AND d.state = 'completed' AND d.delivered_at > ${first}
-      GROUP BY s.account_id, coalesce(d.model, s.model), s.worker_id`
     // On this sign-in, or on another account's on the same subscription; a worker's own goes through every one here.
-    const here = (turn: (typeof worked)[number]) => turn.workerId !== null || turn.deliveredAt >= (since.get(turn.accountId) ?? '')
-    for (const [key, facts] of seen) {
-      const left = facts.filter(
-        (one) =>
-          !worked.some(
-            (turn) =>
-              turn.deliveredAt > one.observedAt &&
-              turn.workerId === one.workerId &&
-              here(turn) &&
-              (turn.model === null ? one.provider === null && one.pool === null : uses(one, turn.model, quotas.providerOf)),
-          ),
-      )
-      if (left.length === 0) seen.delete(key)
-      else seen.set(key, left)
-    }
+    const letGoWorked = (from: string) =>
+      Effect.gen(function* () {
+        // Sent after it ran out, not only ended after: a turn under way as it did says nothing of it.
+        const worked = yield* sql<{ accountId: string; model: string | null; workerId: string | null; deliveredAt: string }>`
+          SELECT s.account_id, coalesce(d.model, s.model) AS model, s.worker_id, max(d.delivered_at) AS delivered_at
+          FROM provider_sessions s JOIN turn_deliveries d ON d.provider_session_id = s.id
+          WHERE (${sql.in('s.account_id', [...since.keys()])}
+              OR (s.worker_id IS NOT NULL AND s.agent_id = (SELECT agent_id FROM agent_accounts WHERE id = ${accountId})))
+            AND d.state = 'completed' AND d.delivered_at > ${from}
+          GROUP BY s.account_id, coalesce(d.model, s.model), s.worker_id`
+        const here = (turn: (typeof worked)[number]) => turn.workerId !== null || turn.deliveredAt >= (since.get(turn.accountId) ?? '')
+        for (const [key, facts] of seen) {
+          const left = facts.filter(
+            (one) =>
+              !worked.some(
+                (turn) =>
+                  turn.deliveredAt > one.observedAt &&
+                  turn.workerId === one.workerId &&
+                  here(turn) &&
+                  (turn.model === null ? one.provider === null && one.pool === null : uses(one, turn.model, quotas.providerOf)),
+              ),
+          )
+          if (left.length === 0) seen.delete(key)
+          else seen.set(key, left)
+        }
+      })
+    const first = () => [...seen.values()].flat().reduce((least, one) => (one.observedAt < least ? one.observedAt : least), '~')
+    // The latest turns settle nearly all of them: every turn since one ran out long ago is read only where those don't.
+    const lately = new Date(now - Duration.toMillis(SUPERSEDED)).toISOString()
+    const oldest = first()
+    yield* letGoWorked(oldest < lately ? lately : oldest)
+    if (oldest < lately && first() < lately) yield* letGoWorked(first())
     return { reading, seen, accounts: [...since.keys()] }
   })
 
@@ -476,9 +499,12 @@ export const keepRead = (whose: Whose, asked: Asked) =>
     for (const { pool, resetsAt, observedAt } of usedUp(reading, asked.now))
       for (const provider of asked.quotas.read) {
         const last = seen.get(keyOf({ provider, pool, workerId: null }))?.findLast((one) => one.kept !== undefined)?.kept
-        // Kept already, to the same reset: each reading of it needn't be kept again.
-        if (last !== undefined && (resetsAt === null || (last !== null && Math.abs(Date.parse(last) - Date.parse(resetsAt)) <= 60_000)))
-          continue
+        // Kept already, to the same reset, or to one still to come as this was read: each reading of it needn't be kept again.
+        const stands = (kept: string | null) =>
+          resetsAt === null
+            ? kept === null || Date.parse(kept) > Date.parse(observedAt)
+            : kept !== null && Math.abs(Date.parse(kept) - Date.parse(resetsAt)) <= 60_000
+        if (last !== undefined && stands(last)) continue
         yield* keepStatus(whose, 'limited', { provider, pool, workerId: null, resetsAt, refused: false }, observedAt)
       }
   })
@@ -498,10 +524,11 @@ const keptOpen = (accountId: string) =>
     return open
   })
 
-/** Another sign-in takes the account: what the last one was seen to have back is kept with it, and its reading goes. */
+/** Another sign-in takes the account: what the last one's reading showed, and was seen to have back, is kept with it, and its reading goes. */
 const nextSignIn = (whose: Whose, asked: Asked, subscription: string | null) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+    yield* keepRead(whose, asked)
     const open = new Set((yield* quotaBlocks(asked)).map(keyOf))
     for (const [key, quota] of yield* keptOpen(asked.accountId))
       if (!open.has(key)) yield* keepStatus(whose, 'ok', { ...quota, resetsAt: null, refused: false })
