@@ -5,6 +5,7 @@ import { Accounts } from '../agents/accounts/accounts'
 import { AccountSignIns } from '../agents/accounts/accountSignIns'
 import { RuntimeConfig } from '../store/instance/config'
 import { Folders } from '../workspace/projects/folders'
+import { Limits } from '../agents/accounts/limits'
 import { PlanUsage } from '../agents/accounts/planUsage'
 import { Policies } from '../policy/policies'
 import { Models } from '../agents/models/models'
@@ -18,6 +19,7 @@ import type { ApiKit } from './kit'
 export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
   Effect.gen(function* () {
     const planUsage = yield* PlanUsage
+    const limits = yield* Limits
     const folders = yield* Folders
     const signIns = yield* SignIns
     const accounts = yield* Accounts
@@ -45,6 +47,8 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
             // Signed out, it offers its agent's models no more, and every screen says so: checked again, its plan with it.
             yield* models.forgetAccount(accountId)
             yield* signIns.account(yield* accounts.get(accountId), true)
+            // What ran out was that sign-in's: the next may be another subscription.
+            yield* limits.signedInAgain(accountId)
             yield* planUsage.retell
           }),
         ),
@@ -72,6 +76,9 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
             // Signed in again in Terminal, it may be someone else's sign-in, offered other models: asked afresh, and again as
             // its sign-in is checked for a while, as Althar can't see the sign-in end there.
             else yield* models.signingIn(accountId)
+            // Nor who it is then. One signed out is on a new sign-in, which ran out of nothing; one signed in still may be on the
+            // same, so what it ran out of stays, until it is seen to work.
+            if ((yield* signIns.cached(yield* accounts.get(accountId)))?.status !== 'signed_in') yield* limits.signedInAgain(accountId)
             // Opened where the app can, in Terminal; elsewhere the person runs it.
             return { line, opened: config.openTerminal === undefined ? false : yield* config.openTerminal(line) }
           }),

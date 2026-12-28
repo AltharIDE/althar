@@ -323,6 +323,12 @@ export class Limits extends Context.Service<
     blocks(accountId: string): Effect.Effect<ReadonlyArray<QuotaBlock>, SqlError.SqlError>
     /** The same as the window shows them: each with the models it stops, by the agent's ids, or null for every one. */
     quotasOut(accountId: string): Effect.Effect<ReadonlyArray<QuotaOut>, SqlError.SqlError>
+    /**
+     * Lets go what the account ran out of here, with the reading of its plan, as it signs out or another sign-in takes its place:
+     * they were the sign-in's before, which may be someone else's. One back on the same subscription is refused once, and out
+     * again. A worker's own sign-in is not touched by it.
+     */
+    signedInAgain(accountId: string): Effect.Effect<void, SqlError.SqlError>
     /** How much room an account's plan has, for a model where named: its tightest window as last read; none where nothing is read. */
     room(accountId: string, model?: string): Effect.Effect<Option.Option<Room>, SqlError.SqlError>
     /**
@@ -1061,6 +1067,14 @@ export class Limits extends Context.Service<
               resetsAt: block.resetsAt,
             }))
           }).pipe(Effect.catchTag('NotFound', () => Effect.succeed([]))),
+        signedInAgain: (accountId) =>
+          sql.withTransaction(
+            Effect.gen(function* () {
+              yield* sql`UPDATE account_statuses SET state = 'ok' WHERE state = 'limited' AND worker_id IS NULL
+                AND principal_id IN (SELECT id FROM principals WHERE account_id = ${accountId})`
+              yield* sql`DELETE FROM plan_usage_readings WHERE account_id = ${accountId}`
+            }),
+          ),
         blocks: (accountId) =>
           accounts.get(accountId).pipe(
             Effect.flatMap(blocksOf),

@@ -99,7 +99,7 @@ const accountOf = (agentId: string) =>
   )
 
 /** A turn on the account that ended on its limit, as Sessions writes one: with what is known of whose limit it was. */
-const ranOut = (accountId: string, more: { readonly resetsAt?: string; readonly provider?: string } = {}) =>
+const ranOut = (accountId: string, more: { readonly resetsAt?: string; readonly provider?: string; readonly workerId?: string } = {}) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const observedAt = yield* iso()
@@ -112,6 +112,7 @@ const ranOut = (accountId: string, more: { readonly resetsAt?: string; readonly 
       windows: JSON.stringify([{ kind: 'usage', ...(more.resetsAt === undefined ? {} : { resetsAt: more.resetsAt }) }]),
       source: 'error',
       provider: more.provider ?? null,
+      workerId: more.workerId ?? null,
       observedAt,
     })}`
   })
@@ -197,6 +198,24 @@ describe('a quota that ran out', () => {
       yield* TestClock.adjust(Duration.minutes(1))
       yield* completed(account.id, OTHER, yield* iso(), yield* iso())
       assert.deepStrictEqual(yield* offered(projectId), [OTHER])
+    }).pipe(Effect.provide(live()), onTestClock),
+  )
+
+  it.effect('is let go with its reading as the account signs in again, but not one of a worker’s own sign-in', () =>
+    Effect.gen(function* () {
+      yield* project
+      const sql = yield* SqlClient.SqlClient
+      const limits = yield* Limits
+      const account = yield* accountOf('opencode')
+      const resetsAt = yield* iso(Duration.days(3))
+      const windows: ReadonlyArray<UsageWindow> = [{ kind: 'weekly', usedPercent: 100, resetsAt }]
+      yield* sql`INSERT INTO plan_usage_readings ${sql.insert({ accountId: account.id, agentId: 'opencode', source: 'agent', plan: 'OpenCode Go', windows: JSON.stringify(windows), observedAt: yield* iso() })}`
+      yield* ranOut(account.id, { resetsAt })
+      yield* ranOut(account.id, { resetsAt, workerId: 'worker-one' })
+      yield* limits.signedInAgain(account.id)
+      assert.isTrue(Option.isNone(yield* limits.exhaustedAccount(account.id)))
+      assert.isTrue(Option.isNone(yield* limits.room(account.id)))
+      assert.isTrue(Option.isSome(yield* limits.exhaustedAccount(account.id, { workerId: 'worker-one' })))
     }).pipe(Effect.provide(live()), onTestClock),
   )
 

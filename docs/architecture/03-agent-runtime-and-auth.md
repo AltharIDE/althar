@@ -576,6 +576,12 @@ flowchart LR
   of it, nor does one on another provider or worker. A reading that is
   missing, failed or old never clears it, and one that can't be read any more
   leaves what it showed used up kept, until it resets.
+- **It was the sign-in's.** As an account signs out, or signs in again in
+  Althar, what its sign-in ran out of is let go with its reading, as the next
+  may be on another subscription; no agent's status says whose it is. One back
+  on the same subscription is refused once more, and out again. Signed in
+  again in Terminal while its agent says it still is, it stays out until it is
+  seen to work, as nothing says that the sign-in changed.
 - **Where no reset is known,** new work stays off it (`exhausted`) for up to
   seven days, while what already waits for it tries it again (`out`) after an
   hour, then two, four, eight, sixteen and every twenty-four, one step at a
