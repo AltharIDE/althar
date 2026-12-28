@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::issues::{Issue, Named, Priority, StatusCategory};
 use super::kinds::words;
 use crate::dates::date_parse;
-use crate::json::said;
+use crate::json::{Num, number_in, said};
 
 words! {
     /// Which issues a search finds by where their work stands.
@@ -126,6 +126,28 @@ pub struct IssueQuery {
 }
 
 impl IssueQuery {
+    /// Every issue in a state, narrowed by nothing more.
+    pub fn of(state: IssueState, limit: usize) -> Self {
+        Self {
+            text: None,
+            container: None,
+            state,
+            mine: None,
+            labels: None,
+            status: None,
+            project: None,
+            milestone: None,
+            cycle: None,
+            assignee: None,
+            priority: None,
+            parent: None,
+            updated_since: None,
+            keys: None,
+            cursor: None,
+            limit,
+        }
+    }
+
     /// Whether it narrows by a filter.
     pub fn narrows(&self, filter: IssueFilter) -> bool {
         fn some<T>(list: Option<&Vec<T>>) -> bool {
@@ -266,7 +288,7 @@ impl IssueQuery {
 }
 
 /// Two names alike, in any case, their spaces trimmed.
-fn alike(a: &str, b: &str) -> bool {
+pub(crate) fn alike(a: &str, b: &str) -> bool {
     trim(a).to_lowercase() == trim(b).to_lowercase()
 }
 
@@ -323,4 +345,11 @@ fn whole_at(text: &str) -> usize {
     text.get(..end)
         .and_then(|digits| digits.parse().ok())
         .unwrap_or_default()
+}
+
+/// The page a cursor says, from the first.
+pub(crate) fn page_of_cursor(cursor: Option<&str>) -> Num {
+    let page = cursor.and_then(number_in).map(Num);
+    page.filter(|page| page.is_whole() && page.0 >= 1.0)
+        .unwrap_or(Num(1.0))
 }

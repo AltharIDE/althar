@@ -11,6 +11,7 @@ use super::links::KnownHosts;
 use super::servers::jira_cloud_site_of;
 use crate::checks::access::Access;
 use crate::code_hosts::github::{GITHUB_HOSTING, GitHub, access_github};
+use crate::code_hosts::gitlab::{GITLAB_HOSTING, GitLab, access_gitlab};
 use crate::credentials::AdapterOptions;
 use crate::http::{Fetch, without_trailing_slashes};
 use crate::model::{CodeHost, Hosting, Product, Service, Tracker};
@@ -354,6 +355,9 @@ static GITLAB_INFO: ProductInfo = ProductInfo {
         prefixes: &["glpat-"],
         ..plain(Product::GitLab, Service::GitLab, "GitLab").token
     },
+    hosting: Some(&GITLAB_HOSTING),
+    make: Some(|options| both(GitLab::new(&options))),
+    access: Some(access_gitlab),
     ..plain(Product::GitLab, Service::GitLab, "GitLab")
 };
 

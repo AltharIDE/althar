@@ -8,6 +8,7 @@ mod helpers;
 mod http;
 mod limits;
 mod replay;
+mod reviews;
 mod service;
 mod web;
 
@@ -18,6 +19,7 @@ use facts::Facts;
 use helpers::Helpers;
 use http::Calls;
 use replay::{Case, Input, Play, Stage, cases, held};
+use reviews::Reviews;
 use service::Service;
 
 macro_rules! alone {
@@ -89,23 +91,45 @@ adapters! {
     discusses_an_issue_as_the_typescript_does: "issueDiscussion",
     checks_a_call_past_the_model_as_the_typescript_does: "api",
     github_says_what_a_merge_needs_as_the_typescript_does: "githubRules",
+    gitlab_does_as_the_typescript_does: "gitlab",
+    gitlab_answers_as_the_typescript_does: "gitlabAnswers",
+    gitlab_says_what_a_merge_needs_as_the_typescript_does: "gitlabRules",
 }
 
-/// The products whose adapters stand: the cases of the others wait for theirs.
-const STANDS: [&str; 1] = ["github"];
+#[tokio::test(start_paused = true)]
+async fn posts_a_review_as_the_typescript_does() {
+    let cases = cases(include_str!("../vectors/hostReviews.json"));
+    held(&cases, |stage, case| Box::new(Reviews::new(stage, case))).await;
+}
+
+/// The product a call is of, where its name says one: `accessGitLab`, `hosting gitlab.page`.
+fn product_of(call: &str) -> Option<&str> {
+    match call {
+        "accessBitbucketCloud" => return Some("bitbucket_cloud"),
+        "accessBitbucketDataCenter" => return Some("bitbucket_dc"),
+        "accessGitHub" => return Some("github"),
+        "accessGitLab" => return Some("gitlab"),
+        "accessJira" => return Some("jira_cloud"),
+        "accessLinear" => return Some("linear"),
+        "accessTrello" => return Some("trello"),
+        _ => {}
+    }
+    let of = call.strip_prefix("hosting ");
+    let of = of.or_else(|| call.strip_prefix("serviceApi "));
+    let of = of.unwrap_or(call).split('.').next()?;
+    product_info(of).map(|_| of)
+}
 
 /// The cases of a file many products share, of those whose adapters stand.
 fn standing(file: &str) -> Vec<Case> {
+    let stands = |call: &str| {
+        let info = product_of(call).and_then(product_info);
+        info.is_none_or(|info| info.make.is_some())
+    };
     let mut cases = cases(file);
     cases.retain(|case| {
-        let of = case.input.make.to_lowercase();
-        let of = of
-            .trim_start_matches("access")
-            .trim_start_matches("hosting ")
-            .trim_start_matches("serviceapi ");
-        STANDS
-            .iter()
-            .any(|product| of.split('.').next() == Some(*product))
+        let steps = &case.input.steps;
+        stands(&case.input.make) && steps.iter().all(|step| stands(&step.call))
     });
     assert!(!cases.is_empty(), "no case is of an adapter that stands");
     cases

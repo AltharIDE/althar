@@ -2,6 +2,9 @@
 
 mod boxed;
 pub mod branch_copy;
+mod branch_update;
 pub mod github;
+pub mod gitlab;
+pub mod host_reviews;
 pub mod mentions;
 pub mod releases;

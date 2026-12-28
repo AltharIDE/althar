@@ -3,13 +3,13 @@
 use serde_json::{Value, json};
 
 use super::answers::{IssueAnswer, IssueCommentAnswer, NameAnswer, User, person_of};
-use super::find::{issue_states, same};
+use super::find::issue_states;
 use super::{GitHub, PRODUCT, failed};
 use crate::errors::{ConnectorFailed, Reason};
-use crate::json::{Num, fields, number_in};
+use crate::json::{Num, as_number, fields, number_in};
 use crate::model::{
     Choice, ChosenField, Container, Issue, IssueComment, IssueField, Mine, NewIssue, NewLink,
-    Started, Status, StatusCategory, cant_change,
+    Started, Status, StatusCategory, alike, cant_change,
 };
 use crate::products::escapes::encode_component;
 use crate::shape::{Either, shape};
@@ -463,7 +463,7 @@ impl GitHub {
     ) -> Result<Option<String>, ConnectorFailed> {
         let people = self.choices_of(owner, name, ChosenField::Assignee).await?;
         let mut people = people.into_iter();
-        let found = people.find(|person| same(&person.id, typed) || same(&person.name, typed));
+        let found = people.find(|person| alike(&person.id, typed) || alike(&person.name, typed));
         Ok(found.map(|person| person.id))
     }
 
@@ -483,7 +483,7 @@ impl GitHub {
         title: &str,
     ) -> Result<Option<Board>, ConnectorFailed> {
         let boards = self.boards(owner).await?;
-        Ok(boards.into_iter().find(|board| same(&board.title, title)))
+        Ok(boards.into_iter().find(|board| alike(&board.title, title)))
     }
 
     /// An issue's place on each project board it is on.
@@ -501,9 +501,4 @@ impl GitHub {
         let items = issue.map(|issue| issue.items.nodes).unwrap_or_default();
         Ok(items.into_iter().flatten().collect())
     }
-}
-
-/// `Number(id)`, as JSON has it: null for what is no number.
-pub(super) fn as_number(id: &str) -> Value {
-    number_in(id).map_or(Value::Null, |id| Num(id).value())
 }

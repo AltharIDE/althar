@@ -10,10 +10,10 @@ use super::listing::words_in;
 use super::{GITHUB_TRACKING, GitHub, PRODUCT};
 use crate::errors::{ConnectorFailed, Reason};
 use crate::http::together;
-use crate::json::{Num, number_in};
+use crate::json::Num;
 use crate::model::{
-    Asked, Choice, Issue, IssueFilter, IssuePage, IssueQuery, StatusCategory, cant_find,
-    in_issue_state, page_at,
+    Asked, Choice, Issue, IssueFilter, IssuePage, IssueQuery, StatusCategory, alike, cant_find,
+    in_issue_state, page_at, page_of_cursor,
 };
 use crate::shape::shape;
 
@@ -94,11 +94,6 @@ fn status_search(statuses: &[&str]) -> Option<&'static str> {
     })
 }
 
-/// Two names alike, in any case.
-pub(super) fn same(a: &str, b: &str) -> bool {
-    trim(a).to_lowercase() == trim(b).to_lowercase()
-}
-
 /// Which of GitHub's statuses a query finds, by their ids: those its state allows, of those its status names or categories
 /// pick.
 pub fn statuses_of(query: &IssueQuery) -> Vec<&'static str> {
@@ -107,7 +102,7 @@ pub fn statuses_of(query: &IssueQuery) -> Vec<&'static str> {
         let wanted = wanted.filter(|wanted| wanted.names.len() + wanted.categories.len() > 0);
         let named = |name: &String| {
             let mut words = std::iter::once(&state.name).chain(state.also);
-            words.any(|word| same(word, name))
+            words.any(|word| alike(word, name))
         };
         in_issue_state(query.state, state.category)
             && wanted.is_none_or(|wanted| {
@@ -206,13 +201,6 @@ pub fn issue_search_of(
     }
     said.retain(|word| !word.is_empty());
     Some(said.join(" "))
-}
-
-/// The page a cursor says, from the first.
-pub(crate) fn page_of_cursor(cursor: Option<&str>) -> Num {
-    let page = cursor.and_then(number_in).map(Num);
-    page.filter(|page| page.is_whole() && page.0 >= 1.0)
-        .unwrap_or(Num(1.0))
 }
 
 /// A number typed where nothing says which repository it is in, or something that names no issue.

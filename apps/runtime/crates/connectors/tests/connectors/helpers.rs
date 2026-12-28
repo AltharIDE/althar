@@ -3,6 +3,7 @@
 
 use althar_connectors::checks::access::{Access, AccessInput};
 use althar_connectors::code_hosts::github::{self, Known, PullRules, RulesetRule, Rulesets};
+use althar_connectors::code_hosts::gitlab::{self, GitLabKnown};
 use althar_connectors::model::{ChangeToReview, IssueQuery, from_outside};
 use althar_connectors::products;
 use althar_connectors::service_api::{issue_comment_request, prepare_api};
@@ -12,6 +13,7 @@ use althar_connectors::trackers::jira::text::{
 };
 use futures_util::future::BoxFuture;
 use serde_json::Value;
+use url::form_urlencoded::Serializer;
 
 use crate::adapters::text;
 use crate::replay::{Play, Stage, Step, credential, ended, ok, read};
@@ -133,13 +135,49 @@ fn of_github(step: &Step) -> Option<Value> {
     }
 }
 
+fn of_gitlab(step: &Step) -> Option<Value> {
+    let input = &step.input;
+    let first = || &input[0];
+    match step.call.as_str() {
+        "readyTitle" => ok(gitlab::ready_title(text(first()))),
+        "jobState" => ok(gitlab::job_state(text(first()), read(&input[1]))),
+        "verdictOf" => ok(gitlab::verdict_of(&shaped(first()))),
+        "issueStatesOf" => ok(gitlab::issue_states_of(&read(first()))),
+        "issueParamsOf" => {
+            let assignee = input.get(1).and_then(|resolved| resolved.get("assignee"));
+            let resolved = gitlab::IssueParamsResolved {
+                assignee: assignee.map(read),
+            };
+            let params = gitlab::issue_params_of(&read(first()), &resolved);
+            ok(params.map(|params| {
+                let asked = Serializer::new(String::new()).extend_pairs(params).finish();
+                Value::String(asked)
+            }))
+        }
+        "gitlabRulesOf" => {
+            let known = first();
+            ok(gitlab::gitlab_rules_of(&GitLabKnown {
+                project: shaped(&known["project"]),
+                request: shaped(&known["request"]),
+                approvals: shaped(&known["approvals"]),
+                state: shaped(&known["state"]),
+                reviewers: shaped(&known["reviewers"]),
+            }))
+        }
+        "roleOf" => ok(gitlab::role_of(read(first()))),
+        _ => None,
+    }
+}
+
 impl Play for Helpers {
     fn play<'a>(&'a self, step: &'a Step) -> BoxFuture<'a, Option<Value>> {
         Box::pin(async move {
             match step.call.as_str() {
                 "accessGitHub" => self.access(github::access_github, &step.input[0]).await,
+                "accessGitLab" => self.access(gitlab::access_gitlab, &step.input[0]).await,
                 _ => of_hosting(step)
                     .or_else(|| of_github(step))
+                    .or_else(|| of_gitlab(step))
                     .or_else(|| of_jira(step)),
             }
         })

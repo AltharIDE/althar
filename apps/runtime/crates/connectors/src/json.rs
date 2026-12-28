@@ -235,6 +235,11 @@ impl<'de> Deserialize<'de> for Num {
     }
 }
 
+/// `Number(id)`, as JSON has it: null for what is no number.
+pub fn as_number(id: &str) -> Value {
+    number_in(id).map_or(Value::Null, |id| Num(id).value())
+}
+
 /// `Number(text)`, of a text with something in it, where that is a finite number.
 pub fn number_in(text: &str) -> Option<f64> {
     let text = althar_kit::js::trim(text);

@@ -3,10 +3,10 @@
 use serde_json::{Value, json};
 
 use super::answers::IssueAnswer;
-use super::issues::{Named, as_number, no_field, parsed};
+use super::issues::{Named, no_field, parsed};
 use super::{GITHUB_TRACKING, GitHub, PRODUCT};
 use crate::errors::{ConnectorFailed, Reason};
-use crate::json::fields;
+use crate::json::{as_number, fields};
 use crate::model::{AddRemove, Choice, Issue, IssueChange, IssueField, cant_change};
 use crate::products::escapes::encode_component;
 

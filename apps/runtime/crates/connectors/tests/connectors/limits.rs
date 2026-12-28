@@ -25,20 +25,20 @@ const TOKEN: &str = "made-up-for-a-test";
 type Answer = Box<dyn Fn(&Request) -> Option<Response> + Send + Sync>;
 
 /// A service that answers by what it is asked, or never where that is none, and keeps what was asked.
-struct Service {
+pub struct Service {
     answer: Answer,
     asked: Mutex<Vec<Request>>,
 }
 
 impl Service {
-    fn new(answer: impl Fn(&Request) -> Option<Response> + Send + Sync + 'static) -> Arc<Self> {
+    pub fn new(answer: impl Fn(&Request) -> Option<Response> + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             answer: Box::new(answer),
             asked: Mutex::default(),
         })
     }
 
-    fn asked(&self) -> Vec<Request> {
+    pub fn asked(&self) -> Vec<Request> {
         self.asked.lock().expect("what was asked").clone()
     }
 }
@@ -67,7 +67,7 @@ impl MergeInCopy for NoMerge {
     }
 }
 
-fn options(service: &Arc<Service>, clock: SharedClock) -> AdapterOptions {
+pub fn options(service: &Arc<Service>, clock: SharedClock) -> AdapterOptions {
     AdapterOptions {
         fetch: Arc::clone(service) as Arc<dyn Fetch>,
         api_url: "https://api.test".to_owned(),
@@ -85,7 +85,7 @@ fn http(service: &Arc<Service>) -> Http {
     Http::new(Product::GitHub, &options(service, clock))
 }
 
-fn json(text: impl Into<Bytes>, headers: &[(&str, &str)]) -> Response {
+pub fn json(text: impl Into<Bytes>, headers: &[(&str, &str)]) -> Response {
     Response::whole(200, headers.iter().copied().collect(), text)
 }
 
