@@ -361,6 +361,68 @@ export const OPENCODE_GO_OUT: PlanAgent = {
   accounts: OPENCODE_GO_CONNECTED.accounts.map((account) => ({ ...account, limited: 'Out of usage. Resets Fri 09:00, in 2d 18h.' })),
 }
 
+/** OpenCode Go with room, and the ChatGPT sign-in beside it out: Go's figures stand, and ChatGPT's end is said apart. */
+export const OPENCODE_CHATGPT_OUT: PlanAgent = {
+  ...OPENCODE_GO,
+  accounts: OPENCODE_GO.accounts.map((account) => ({
+    ...account,
+    othersLimited: ['ChatGPT is out of usage. Resets Fri 09:00, in 2d 18h.'],
+  })),
+}
+
+/** A Qwen subscription read in part: how much of its credits is left, with no length of the window and no reset, which its answer left out. */
+export const QWEN_PARTIAL: PlanAgent = {
+  id: 'qwen',
+  name: 'Qwen Code',
+  brand: Brand.Alibaba,
+  left: 38,
+  limit: 'Credits limit',
+  until: null,
+  account: null,
+  accounts: [
+    {
+      id: 'qwen-usual',
+      name: null,
+      age: null,
+      fault: null,
+      windows: [
+        {
+          id: 'other:Credits',
+          label: 'Credits',
+          left: 38,
+          until: null,
+          resets: 'no reset time',
+          resetsTitle: 'The provider gave no reset time for this window.',
+        },
+      ],
+    },
+  ],
+}
+
+/** Kimi Code read before, whose endpoint can't be reached now: its last figures, quieter, with how old they are and why. */
+export const KIMI_UNREACHABLE: PlanAgent = {
+  id: 'kimi',
+  name: 'Kimi Code',
+  brand: Brand.Moonshot,
+  left: 54,
+  limit: 'weekly limit',
+  until: 'Fri 09:00',
+  account: null,
+  accounts: [
+    {
+      id: 'kimi-usual',
+      name: null,
+      age: 'Last read 2 hours ago',
+      fault: 'No reply. Tries again soon.',
+      stale: true,
+      windows: [
+        { id: 'five_hour', label: '5 hours', left: 80, until: '15:40', resets: 'in 50m', resetsTitle: 'Resets 15:40 · in 50m' },
+        { id: 'weekly', label: 'Week', left: 54, until: 'Fri 09:00', resets: 'in 1d 18h', resetsTitle: 'Resets Fri 09:00 · in 1d 18h' },
+      ],
+    },
+  ],
+}
+
 /** Junie out, with no reset time given: that it isn't known, and when Althar tries it again. */
 export const JUNIE_OUT: PlanAgent = {
   id: 'junie',

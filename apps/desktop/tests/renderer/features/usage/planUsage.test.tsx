@@ -494,6 +494,37 @@ describe('what the window says of a plan', () => {
       expect([shown?.left, shown?.limit, shown?.accounts[0]?.limited]).toEqual([0, 'five-hour limit', undefined])
     })
 
+    it('is out until what ran out resets, whatever another window says of its own', () => {
+      const limit = { resetsAt: DAYS, checksAt: DAYS }
+      const five = { kind: 'five_hour', label: null, resetsAt: RESET } as const
+      // A shorter window used up until earlier, one with a little left, and one a plan works on past: none is what ran out.
+      for (const usedPercent of [100, 99.6]) {
+        const [agent] = planOf(planUsage([usageAccount({ windows: [{ ...five, usedPercent }], limit })]), NOW).agents
+        expect(agent).toMatchObject({ left: 0, limit: 'usage limit', until: clock(DAYS, NOW) })
+        expect(agent?.accounts[0]?.limited).toContain('Out of usage.')
+      }
+      // The window that is what ran out says it, though another, nearly used, comes back sooner.
+      const week = { kind: 'weekly', label: null, usedPercent: 100, resetsAt: DAYS } as const
+      const [shown] = planOf(planUsage([usageAccount({ windows: [{ ...five, usedPercent: 99.6 }, week], limit })]), NOW).agents
+      expect(shown).toMatchObject({ left: 0, limit: 'weekly limit', until: clock(DAYS, NOW) })
+      expect(shown?.accounts[0]?.limited).toBeUndefined()
+    })
+
+    it('says which provider through it ran out, and leaves the plan beside it as it is', () => {
+      const chatGpt = { provider: 'ChatGPT', resetsAt: DAYS, checksAt: DAYS }
+      const go = { ...key, paidBy: 'plan' as const, plan: 'OpenCode Go', source: 'agent' as const, observedAt: NOW.toISOString() }
+      const windows = [{ kind: 'weekly' as const, label: null, usedPercent: 42, resetsAt: DAYS }]
+      const [row] = planOf(planUsage([{ ...go, windows, otherLimits: [chatGpt] }]), NOW).agents
+      expect([row?.name, row?.left, row?.accounts[0]?.limited]).toEqual(['OpenCode Go', 58, undefined])
+      expect(row?.accounts[0]?.othersLimited).toEqual([`ChatGPT is out of usage. Resets ${clock(DAYS, NOW)}, in 3d 22h.`])
+      // With nothing read of the account it still has a row to say so, until it is back.
+      const alone = { ...key, otherLimits: [{ ...chatGpt, resetsAt: null }] }
+      const [connected] = planOf(planUsage([alone]), NOW).agents
+      expect(connected).toMatchObject({ connected: 'Connected' })
+      expect(connected?.accounts[0]?.othersLimited?.[0]).toContain('ChatGPT is out of usage, with no reset time given.')
+      expect(planOf(planUsage([alone]), new Date('2026-10-19T09:00:01.000Z')).agents).toEqual([])
+    })
+
     it('leaves the figure to the agent’s account with room, and never says an agent is out that another account can run', () => {
       const work = { ...codexWork, limit: { resetsAt: DAYS, checksAt: DAYS } }
       const [codex] = planOf(planUsage([work, codexSide]), NOW).agents

@@ -48,6 +48,9 @@ const namedUnread = (account: AccountUsage) =>
 /** One whose plan was read here until its sign-in ended: it stays, with its Sign in, and none of its numbers. */
 const lapsed = (account: AccountUsage) => account.lapsed === true && account.fault?.kind === 'sign_in_again'
 
+/** One of whose providers ran out, while the rest run (ChatGPT in OpenCode): it has a row to say so, read or not. */
+const partlyOut = (account: AccountUsage, now: Date) => othersOut(account, now).length > 0
+
 /** Numbers older than this say how old they are. */
 const OLD = 15 * 60_000
 
@@ -56,16 +59,32 @@ const leftOf = (window: UsageWindow) => Math.max(0, Math.min(100, Math.round(100
 /** Whether a reset time has passed: its window has started again, and how much of it is used no one has said yet. */
 const past = (resetsAt: string | null, now: Date) => resetsAt !== null && Date.parse(resetsAt) <= now.getTime()
 
+type Limit = NonNullable<AccountUsage['limit']>
+
+/** Whether what ran out is still out: until its reset, or, with none known, until it is tried again, by the window's own clock. */
+const lasts = (limit: Limit, now: Date) => !past(limit.resetsAt ?? limit.checksAt, now)
+
+/** That the account ran out, while it lasts. */
+const limitOf = ({ limit }: AccountUsage, now: Date) => (limit !== undefined && lasts(limit, now) ? limit : undefined)
+
+/** The other providers through it that ran out, while each lasts. */
+const othersOut = (account: AccountUsage, now: Date) => (account.otherLimits ?? []).filter((limit) => lasts(limit, now))
+
+/** How far apart two times of one reset may be: an error gives it to the minute. */
+const SAME_RESET = 60_000
+
 /**
- * That the account ran out, while it lasts: until its reset, or, with none known, until it is tried again, by the window's own
- * clock. A window that shows it already, with nothing left of it, says it better: nothing more then.
+ * The window that shows what ran out itself: all of it used, until the same reset. Any other, an earlier reset's or one only
+ * nearly used, says something else, and never stands in for it.
  */
-const limitOf = (account: AccountUsage, now: Date) => {
-  const { limit } = account
-  if (limit === undefined || past(limit.resetsAt ?? limit.checksAt, now)) return undefined
-  const shown = account.windows.some((window) => leftOf(window) === 0 && (window.resetsAt !== null || limit.resetsAt === null))
-  return shown ? undefined : limit
-}
+const shownBy = (limit: Limit, account: AccountUsage) =>
+  account.windows.find(
+    (window) =>
+      window.usedPercent >= 100 &&
+      window.resetsAt !== null &&
+      limit.resetsAt !== null &&
+      Math.abs(Date.parse(window.resetsAt) - Date.parse(limit.resetsAt)) <= SAME_RESET,
+  )
 
 /** What the account's room is, and of what: none left where it ran out, else its tightest window's. */
 interface Figure {
@@ -104,7 +123,8 @@ const tightest = (account: AccountUsage): UsageWindow | undefined => {
 
 const figureOf = (account: AccountUsage, now: Date): Figure | undefined => {
   const limit = limitOf(account, now)
-  if (limit !== undefined)
+  const shows = limit === undefined ? undefined : shownBy(limit, account)
+  if (limit !== undefined && shows === undefined)
     return {
       account,
       left: 0,
@@ -112,16 +132,22 @@ const figureOf = (account: AccountUsage, now: Date): Figure | undefined => {
       resetsAt: limit.resetsAt,
       elapsed: undefined,
     }
-  const window = tightest(account)
+  const window = shows ?? tightest(account)
   if (window === undefined) return undefined
   return { account, left: leftOf(window), limit: limitWords(window), resetsAt: window.resetsAt, elapsed: elapsedOf(window, now) }
 }
 
 /** That it ran out, in a sentence: when it resets, or that no one said, and when it is tried again. */
-const limitedWords = (limit: NonNullable<AccountUsage['limit']>, now: Date) =>
+const limitedWords = (limit: Limit, now: Date) =>
   limit.resetsAt === null
     ? text.limitedNoReset(clock(limit.checksAt, now))
     : text.limited(clock(limit.resetsAt, now), timeLeft(limit.resetsAt, now))
+
+/** The same of one provider through it. */
+const providerWords = (limit: NonNullable<AccountUsage['otherLimits']>[number], now: Date) =>
+  limit.resetsAt === null
+    ? text.providerLimitedNoReset(limit.provider, clock(limit.checksAt, now))
+    : text.providerLimited(limit.provider, clock(limit.resetsAt, now), timeLeft(limit.resetsAt, now))
 
 /** Why an account's numbers are missing or old, in the runtime's one short line (`usageSaid`), or why nothing reads them. */
 const faultOf = (account: AccountUsage) => account.fault?.message ?? null
@@ -181,6 +207,7 @@ const accountOf = (account: AccountUsage, several: boolean, now: Date, read: Acc
   // Numbers a failed read left are the last good ones, not now's: they say how old, drawn quieter, with no tick for the time.
   const stale = account.fault !== null
   const limit = limitOf(account, now)
+  const others = othersOut(account, now)
   return {
     id: account.accountId,
     name: several ? account.accountName : null,
@@ -190,7 +217,8 @@ const accountOf = (account: AccountUsage, several: boolean, now: Date, read: Acc
         : null,
     fault: faultOf(account),
     ...(stale && read.windows.length > 0 ? { stale: true } : {}),
-    ...(limit === undefined ? {} : { limited: limitedWords(limit, now) }),
+    ...(limit === undefined || shownBy(limit, account) !== undefined ? {} : { limited: limitedWords(limit, now) }),
+    ...(others.length === 0 ? {} : { othersLimited: others.map((one) => providerWords(one, now)) }),
     // Its sign-in gone: no work starts on it, and its card in the peek says so, with its own Sign in.
     ...(account.fault?.kind === 'sign_in_again' ? { signedOut: true } : {}),
     windows: [...read.windows, ...(read.resetWindows ?? [])].map((window): PlanWindow => {
@@ -223,6 +251,9 @@ export const planOf = (usage: PlanUsage | null, now: Date): { readonly agents: P
     if (read.resetSince || (read.resetWindows?.length ?? 0) > 0 || read.windows.length > 0) wasRead.add(account.accountId)
     byAgent.set(account.agentId, [...(byAgent.get(account.agentId) ?? []), account])
   }
+  /** One with no figure that still has a row, for what it says: a plan named, one lapsed, a provider of its out. */
+  const says = (account: AccountUsage) =>
+    !wasRead.has(account.accountId) && (namedUnread(account) || lapsed(account) || partlyOut(account, now))
   for (const [agentId, accounts] of byAgent) {
     const read = accounts.flatMap((account) => figureOf(account, now) ?? [])
     const [first] = accounts
@@ -233,7 +264,7 @@ export const planOf = (usage: PlanUsage | null, now: Date): { readonly agents: P
       // Every window read has reset since: no figure, never all of its plan left, and each account says how old and why.
       const reset = accounts.filter((account) => wasRead.has(account.accountId))
       // A plan named but never read: connected, or needing its sign-in, each account saying why in the detail.
-      const named = accounts.filter((account) => !wasRead.has(account.accountId) && (namedUnread(account) || lapsed(account)))
+      const named = accounts.filter(says)
       const shown = [...reset, ...named]
       if (shown.length === 0) continue
       const out = shown.every((account) => account.fault?.kind === 'sign_in_again')
@@ -258,10 +289,7 @@ export const planOf = (usage: PlanUsage | null, now: Date): { readonly agents: P
     // An account read before, every window of which has reset since: its rows say so, beside the accounts still read.
     const reset = accounts.filter((account) => wasRead.has(account.accountId) && !read.some((one) => one.account === account))
     // Another account on the plan, connected but unread (a fresh OpenCode Go key in a new account), is in the detail too.
-    const named = accounts.filter(
-      (account) =>
-        !wasRead.has(account.accountId) && (namedUnread(account) || lapsed(account)) && !read.some((one) => one.account === account),
-    )
+    const named = accounts.filter((account) => says(account) && !read.some((one) => one.account === account))
     // The figure is of the account new work would start on: one signed out runs nothing, as the runtime skips it.
     const runs = (account: AccountUsage) => account.fault?.kind !== 'sign_in_again'
     const usable = read.filter(({ account }) => runs(account))

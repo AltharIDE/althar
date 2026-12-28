@@ -44,6 +44,10 @@ export const usage = {
     limited: (at: string, left: string | null) => (left === null ? `Out of usage. Resets ${at}.` : `Out of usage. Resets ${at}, ${left}.`),
     /** The same, where nothing said when it resets: `at` is when Althar tries it again. */
     limitedNoReset: (at: string) => `Out of usage, with no reset time given. It’s tried again at ${at}.`,
+    /** One provider through an account that ran out, while the rest run: ChatGPT in OpenCode. */
+    providerLimited: (name: string, at: string, left: string | null) =>
+      left === null ? `${name} is out of usage. Resets ${at}.` : `${name} is out of usage. Resets ${at}, ${left}.`,
+    providerLimitedNoReset: (name: string, at: string) => `${name} is out of usage, with no reset time given. It’s tried again at ${at}.`,
   },
   /** The bar's Updates, a row an update. */
   updates: {

@@ -123,9 +123,15 @@ const standing = (agent: PlanAgent, account: PlanAccount) => {
 /** A read that failed and tries again by itself, over figures it left; else why there are none, or none fresh. */
 const noteIcon = (account: PlanAccount): IconName => (account.stale === true ? 'reload' : 'info')
 
-/** That an account ran out, first, as it is what stops work on it. */
+/** That an account ran out, or a provider through it, first, as it is what stops work there. */
 const Limited = ({ account }: { account: PlanAccount }) =>
-  account.limited === undefined || account.signedOut === true ? null : <Note icon="clock">{account.limited}</Note>
+  account.signedOut === true
+    ? null
+    : [...(account.limited === undefined ? [] : [account.limited]), ...(account.othersLimited ?? [])].map((line) => (
+        <Note key={line} icon="clock">
+          {line}
+        </Note>
+      ))
 
 /** An account, where it is the agent's only one: its windows, under what is wrong. */
 function Only({ agent, account, t, onSignIn }: { agent: PlanAgent; account: PlanAccount; t: PlanPeekText; onSignIn: SignIn | undefined }) {
@@ -207,7 +213,11 @@ function Detail({ agent, t, onSignIn }: { agent: PlanAgent; t: PlanPeekText; onS
   const several = agent.accounts.length > 1
   // Nothing read of it: every account without windows, and nothing said of why but a sign-in the row puts right.
   const nothing = agent.accounts.every(
-    (account) => account.windows.length === 0 && account.limited === undefined && (account.fault === null || agent.stopped !== undefined),
+    (account) =>
+      account.windows.length === 0 &&
+      account.limited === undefined &&
+      account.othersLimited === undefined &&
+      (account.fault === null || agent.stopped !== undefined),
   )
   return (
     <>

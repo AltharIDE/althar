@@ -75,14 +75,28 @@ is shown. An account a turn found out of usage is Out in the peek until it is
 back, over an older reading that had room and with no reading at all: with
 its reset, or saying that none was given and when it is tried again. Whether
 it is out, and until when, is `Limits`' alone (`limits.ts`); plan usage only
-says it (`AccountUsage.limit`) and keeps nothing of it.
+says it (`AccountUsage.limit`) and keeps nothing of it. Of its windows only one
+all used until that same reset stands in for it: a shorter one used up, or one
+nearly so, comes back sooner.
+
+An OpenCode account reaches several providers, and its reading is of OpenCode
+Go's plan alone. So a limit is recorded with the provider whose model the turn
+ran on: Go's is the row's, another's (ChatGPT's) is said beside Go's figures
+(`AccountUsage.otherLimits`), and only a turn on that provider, or a reading of
+its own plan, shows it is back. Where every provider it is signed in to is out,
+the account is. Which work this stops is the runtime's to place, still by the
+account as a whole.
 
 ### Whose numbers they are
 
 Numbers are a sign-in's. Signing an account out, or in again, drops what was
 read of it, in memory and in the store, with any read still under way
-(`PlanUsage.forget`). A sign-in that ended by itself keeps its row, to sign in
-again from, and none of its numbers. A signed-out account is never asked.
+(`PlanUsage.forget`), and with what a session started on the sign-in before
+still says. That it had run out goes too: it was the one before's. In Terminal,
+nothing tells Althar that the sign-in changed, so an account whose agent still
+says it is signed in stays out, and one whose agent can't tell (Junie) is tried
+again. An account signed out, here or by itself, keeps its row, to sign in again
+from, and none of its numbers. It is never asked.
 
 ### What was gone through
 
@@ -94,7 +108,7 @@ and no turn run. None was tried against a real account.
 | Claude Code | our two sources | as they were |
 | Codex | 0.180.0's app-server schema | as they were; a limit reached, a spend limit and credits run out now count though no window is full |
 | Kimi Code | kimi-code `ad911e3` | shares in place of counts |
-| Grok Build | our source | as it was. A week it confirms with no share is read as unused |
+| Grok Build | our source, Orca's reader | a week with no share given is unknown, no longer read as unused: a free account's answer leaves it out |
 | Copilot CLI, GitHub Copilot | copilot-sdk `82226c0`, CodexBar `4fe80b98` | `meters`; GitHub's own answer for Althar's connection |
 | Mistral Vibe | mistral-vibe 3.2.9, run against a local stand-in with a made-up key | `_account/read`. The stand-in counts as self-hosted, so it answered no budget: that shape is from Vibe's source |
 | Qwen Code | qwen-code `46f44cd2` | the subscription's endpoint |

@@ -17,10 +17,13 @@ import {
   CODEX_SIGNED_OUT,
   COPILOT_MONTH,
   JUNIE_OUT,
+  KIMI_UNREACHABLE,
+  OPENCODE_CHATGPT_OUT,
   OPENCODE_GO,
   OPENCODE_GO_CONNECTED,
   OPENCODE_GO_OUT,
   OPENCODE_GO_SIGN_IN,
+  QWEN_PARTIAL,
 } from '../../fixtures/home/plan'
 import { Brand } from '../../foundations/brands/brands'
 import { LOAD_BUSY, LOAD_SLOTS } from '../../fixtures/home/load'
@@ -321,6 +324,36 @@ export const AccountOut: Story = {
     await userEvent.click(page.getByRole('button', { name: /^Claude Code/ }))
     await expect(within(page.getByRole('group', { name: 'Work' })).getByText('Out of usage. Resets 17:00, in 2h 10m.')).toBeInTheDocument()
     await expect(within(page.getByRole('group', { name: 'Personal' })).queryByText(/Out of usage/)).toBeNull()
+  },
+}
+
+/** One provider through OpenCode out, while OpenCode Go has room: said first, over Go's figures, which stand as they are. */
+export const ProviderOut: Story = {
+  args: { agents: [OPENCODE_CHATGPT_OUT, CLAUDE_PLENTY], defaultOpen: true },
+  play: async ({ canvasElement }) => {
+    const page = within(document.body)
+    await expect(within(canvasElement).getByRole('button', { name: /^Plan usage: OpenCode Go has 58% left/ })).toBeInTheDocument()
+    await userEvent.click(page.getByRole('button', { name: /^OpenCode Go/ }))
+    await expect(page.getByText('ChatGPT is out of usage. Resets Fri 09:00, in 2d 18h.')).toBeInTheDocument()
+    await expect(page.getByText('Week')).toBeInTheDocument()
+  },
+}
+
+/**
+ * A reading that says only part, beside one that is out of date: Qwen Code's is fresh, its credits with no reset time given;
+ * Kimi Code's couldn't be read again, so its figures are quieter, with their age and why.
+ */
+export const PartialAndUnavailable: Story = {
+  args: { agents: [QWEN_PARTIAL, KIMI_UNREACHABLE], defaultOpen: true },
+  play: async () => {
+    const page = within(document.body)
+    await userEvent.click(page.getByRole('button', { name: /^Qwen Code/ }))
+    await expect(page.getByText('no reset time')).toBeInTheDocument()
+    await expect(page.queryByText(/Last read/)).toBeNull()
+    await userEvent.click(page.getByRole('button', { name: /^Kimi Code/ }))
+    await expect(page.getByText('No reply. Tries again soon.')).toBeInTheDocument()
+    await expect(page.getByText('Last read 2 hours ago')).toBeInTheDocument()
+    await expect(page.queryAllByRole('alert')).toHaveLength(0)
   },
 }
 

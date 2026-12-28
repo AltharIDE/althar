@@ -46,6 +46,8 @@ export interface PlanAccount {
   signedOut?: boolean
   /** That it ran out, and until when, in a sentence, where no window of its says so: its windows, if any, are from before. */
   limited?: string
+  /** Which of its providers ran out, each in a sentence, where the agent reaches several and the rest still run: its windows hold. */
+  othersLimited?: readonly string[]
   windows: readonly PlanWindow[]
 }
 
