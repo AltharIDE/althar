@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::commanded::Commanded;
 use crate::commands::{Gives, Request};
 use crate::errors::not_yet_served;
-use crate::{Services, devices, home, marks, projects, settings, tasks, threads, workspace};
+use crate::{Services, devices, home, keeps, marks, projects, settings, tasks, threads, workspace};
 
 /// The API, as far as it is served.
 pub struct Api(pub Arc<Services>);
@@ -142,6 +142,14 @@ served! {
     command SeeTask => tasks::see_task;
     command KeepTaskForLater => tasks::keep_task_for_later;
     command SettledWithOnePress => tasks::settled_with_one_press;
+    command KeepRunnable gives("id") => keeps::keep_runnable;
+    command DropRunnable => keeps::drop_runnable;
+    command OrderRunnables => keeps::order_runnables;
+    command SeeCanvas => keeps::see_canvas;
+    command SetArtifactsHome => keeps::set_artifacts_home;
+    command ClearView => keeps::clear_view;
+    command ShowEarlier => keeps::show_earlier;
+    command UndoClearView => keeps::undo_clear_view;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
     stream WatchLive => workspace::watch_live;

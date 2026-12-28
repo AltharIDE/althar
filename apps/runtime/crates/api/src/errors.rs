@@ -3,8 +3,8 @@
 //! `codeOf`, packages/runtime/src/kit/errors/errorCodes.ts), and where a call not served yet is refused.
 
 use althar_kit::errors::{
-    CommandRefusedWhy, ErrorCode as Code, Gone, InstructionsRefusedWhy, NoteRefusedWhy,
-    ProjectRefusal, TaskRefusal, gone,
+    CommandRefusedWhy, ErrorCode as Code, Gone, InstructionsRefusedWhy, LaunchRefusedWhy,
+    NoteRefusedWhy, ProjectRefusal, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_store::{ActError, ReadError};
@@ -13,6 +13,7 @@ use althar_wire::generated::{
     ErrorCodeSnapshotRequiredWhy,
 };
 use althar_wire::server::Failure;
+use althar_words::args::Launch;
 use althar_words::words;
 use serde_json::Value;
 
@@ -123,6 +124,7 @@ fn code_words(code: &Code) -> Option<String> {
     let general = errors.general.codes;
     let said = match code {
         Code::CommandIdReused => general.command_id_reused,
+        Code::NothingToClear => general.nothing_to_clear,
         Code::CommandRefused { why } => {
             let table = &errors.workspace.command_refused;
             match why {
@@ -168,6 +170,28 @@ fn code_words(code: &Code) -> Option<String> {
                 TaskRefusal::Unknown => return None,
             }
         }
+        Code::LaunchRefused {
+            why,
+            repository,
+            repositories,
+            task,
+            ..
+        } => {
+            let has: Vec<&str> = (repositories.iter().flatten().map(String::as_str)).collect();
+            let of = Launch {
+                repository: repository.as_deref().unwrap_or_default(),
+                repositories: &has,
+                in_task: *task == Some(true),
+                ..Launch::default()
+            };
+            let table = &errors.work.launch_refused;
+            return match why {
+                LaunchRefusedWhy::NoRepositoryNamed => Some(table.no_repository_named(&of)),
+                LaunchRefusedWhy::RunnableGone => Some(table.runnable_gone()),
+                LaunchRefusedWhy::WhichRepositoryIn => Some(table.which_repository_in(&of)),
+                _ => None,
+            };
+        }
         Code::InstructionsRefused {
             why: InstructionsRefusedWhy::Long,
             most: Some(most),
@@ -184,7 +208,12 @@ pub fn coded(code: &Code) -> Box<ApiError> {
 
 /// The error of a code, by the reason it had before codes (`codedError`).
 pub fn coded_as(reason: &str, code: &Code) -> Box<ApiError> {
-    let message = code_words(code).unwrap_or_else(|| {
+    coded_with(reason, code, None)
+}
+
+/// The error of a code, with what this workspace says of it where a client has no words of its own (`said`).
+fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box<ApiError> {
+    let message = code_words(code).or(said).unwrap_or_else(|| {
         tracing::error!(code = code.tag(), "A code has no words here yet");
         words().errors.general.unsaid.to_owned()
     });
@@ -202,6 +231,7 @@ pub fn coded_as(reason: &str, code: &Code) -> Box<ApiError> {
 pub fn act_failed(tag: &'static str) -> impl Fn(ActError) -> Failure {
     move |error| match error {
         ActError::Refused(code) => Failure::Fail(coded(&code)),
+        ActError::Said { code, words } => Failure::Fail(coded_with(code.tag(), &code, Some(words))),
         ActError::Read(error) => read_failed(tag)(error),
         ActError::Write(WriteError::CommandIdReused { .. }) => {
             Failure::Fail(coded(&Code::CommandIdReused))

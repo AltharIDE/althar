@@ -55,9 +55,33 @@ const noted = (profile: string, projectId: string) => {
   }
 }
 
+/** A canvas its coordinator would have published there, at its third version, the first of them never opened. */
+const drawn = (profile: string, projectId: string) => {
+  const db = new DatabaseSync(join(profile, 'althar.sqlite'))
+  try {
+    const id = `cnv_${createHash('sha256').update('opened:canvas').digest('hex').slice(0, 32)}`
+    const coordinator = `(SELECT id FROM actors WHERE kind = 'person')`
+    db.prepare(
+      `INSERT INTO canvases (id, project_id, name, title, kind, created_by_actor_id, created_at)
+        VALUES (?, ?, 'cents', 'What a cent is', 'markdown', ${coordinator}, ?)`,
+    ).run(id, projectId, DAY_BEFORE)
+    const version = db.prepare(
+      `INSERT INTO canvas_versions (canvas_id, number, base, manifest, entry, entry_sha256, kind, title, files, bytes, actor_id, thread_id, created_at)
+        SELECT ?, ?, ?, ?, 'cents.md', ?, 'markdown', 'What a cent is', 1, 12, ${coordinator}, id, ?
+        FROM threads WHERE project_id = ? AND kind = 'coordinator'`,
+    )
+    for (const number of [1, 2, 3]) {
+      const held = createHash('sha256').update(`opened:canvas:${number}`).digest('hex')
+      version.run(id, number, number === 1 ? null : number - 1, held, held, DAY_BEFORE, projectId)
+    }
+  } finally {
+    db.close()
+  }
+}
+
 /**
  * A profile the TypeScript runtime opened, filled a little and closed: two projects, one of two repositories, tasks that
- * are open, abandoned and set aside, and notes. A runtime that opens only a profile a released Althar opened first
+ * are open, abandoned and set aside, notes and a canvas. A runtime that opens only a profile a released Althar opened first
  * (docs/plans/native/runtime.md, 1.5) starts from it, and so does a scenario of what needs no git of its own: the
  * projects and tasks it acts on are there. Its folders stay beside it, as its record names them.
  */
@@ -96,6 +120,7 @@ export const openedProfile = (): Promise<string> =>
         yield* Effect.promise(() => indexed(home.profile))
         yield* runtime.stop
         noted(home.profile, ledger.id)
+        drawn(home.profile, ledger.id)
         return home.profile
       }),
     ),

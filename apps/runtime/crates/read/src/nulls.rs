@@ -1,10 +1,11 @@
-//! What a card says is null, said as null. The contract's schema writes a field that may be left out and one that may be
+//! What a card, or a canvas, says is null, said as null. The contract's schema writes a field that may be left out and one that may be
 //! null alike, so a generated type of an answer reads both as none and leaves both out (packages/contracts/scripts/
 //! rust.ts), where the TypeScript sends a card as it was worked out: `handed: null`, for one. A null a card is made or
 //! kept with goes in what its type keeps beside what it knows, so the card is sent as it was.
 
 use althar_wire::generated::{
-    BoardTask, BoardTaskPlan, ChangeSummary, HeldForLimit, HomeTask, TaskCard,
+    BoardTask, BoardTaskPlan, CanvasDetail, CanvasSummary, ChangeSummary, HeldForLimit, HomeTask,
+    TaskCard,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -95,6 +96,18 @@ impl SaysNulls for ChangeSummary {
 impl SaysNulls for HeldForLimit {
     fn say_nulls(&mut self, said: &Value) {
         keep(&mut self.extra, said, &["accountId"]);
+    }
+}
+
+impl SaysNulls for CanvasSummary {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["chat", "saved", "seen"]);
+    }
+}
+
+impl SaysNulls for CanvasDetail {
+    fn say_nulls(&mut self, said: &Value) {
+        self.summary.say_nulls(&said["summary"]);
     }
 }
 

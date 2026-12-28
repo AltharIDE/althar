@@ -6,8 +6,10 @@
 pub mod acts;
 pub mod artifacts;
 pub mod cards;
+pub mod chat_view;
 pub mod config;
 pub mod cpu;
+pub mod device;
 pub mod follow_ups;
 pub mod instance;
 pub mod launch;

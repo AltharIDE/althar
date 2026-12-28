@@ -1,0 +1,20 @@
+# The runtime's coordinator layer (docs/plans/native/runtime.md, 1.2): the coordinator, its tools and its canvases
+# (packages/runtime/src/coordinator). So far what the person says of a project's artifacts that needs no git: that they
+# opened one, and where they go.
+[package]
+name = "althar-rt-coordinator"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-domain = { path = "../domain" }
+althar-record = { path = "../record" }
+althar-rt-store = { path = "../store" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+regex.workspace = true

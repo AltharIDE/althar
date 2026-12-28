@@ -7,6 +7,7 @@ pub mod commands;
 mod devices;
 pub mod errors;
 mod home;
+mod keeps;
 mod marks;
 mod projects;
 mod receipts;

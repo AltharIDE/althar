@@ -8,7 +8,8 @@ use rusqlite::{Connection, Row};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::json::{made, parse};
+use crate::json::parse;
+use crate::nulls::with_nulls;
 
 /// A canvas itself, without its versions.
 struct Canvas {
@@ -49,10 +50,8 @@ pub fn list(
     for canvas in &found {
         all.extend(summary(connection, canvas)?);
     }
-    made(
-        || format!("the canvases of {project_id}"),
-        Value::Array(all),
-    )
+    with_nulls(&Value::Array(all))
+        .map_err(|error| ReadError::unreadable(format!("the canvases of {project_id}"), error))
 }
 
 /// One canvas whole: its versions, oldest first, and the comments sent on it. One with no version isn't there.
@@ -71,7 +70,8 @@ pub fn get(connection: &Connection, canvas_id: &str) -> Result<CanvasDetail, Rea
         "versions": versions(connection, canvas_id, "ORDER BY v.number")?,
         "comments": comments(connection, canvas_id)?,
     });
-    made(|| format!("the canvas {canvas_id}"), detail)
+    with_nulls(&detail)
+        .map_err(|error| ReadError::unreadable(format!("the canvas {canvas_id}"), error))
 }
 
 /// The bytes of a Markdown, Mermaid or SVG entry the window reads to draw, at most (`CANVAS_LIMITS.text`).

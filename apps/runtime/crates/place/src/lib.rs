@@ -2,4 +2,5 @@
 
 pub mod instructions;
 pub mod projects;
+pub mod runnables;
 pub mod settings;

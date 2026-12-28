@@ -1,0 +1,112 @@
+//! What the person keeps of a project beside its tasks, of the `launches`, `canvases` and `threads` areas
+//! (packages/runtime/src/api): how it runs, the artifacts they opened and where those go, and what they show of its chat.
+
+use althar_record::fields;
+use althar_rt_coordinator::canvases;
+use althar_rt_place::runnables::{self, Keep};
+use althar_rt_store::chat_view;
+use althar_wire::generated::{
+    ClearViewPayload, DropRunnablePayload, KeepRunnablePayload, KeepRunnableSuccess,
+    OrderRunnablesPayload, SeeCanvasPayload, SetArtifactsHomePayload, ShowEarlierPayload,
+    UndoClearViewPayload,
+};
+use althar_wire::server::Answered;
+
+use crate::commanded::{Commanded, act};
+
+/// `KeepRunnable`.
+pub async fn keep_runnable(asked: Commanded<KeepRunnablePayload>) -> Answered<KeepRunnableSuccess> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        let keep = Keep {
+            project_id: &given.project_id,
+            id: given.id.as_deref(),
+            name: given.name.as_deref(),
+            command: given.command.as_deref(),
+            repository: given.repository.as_deref(),
+        };
+        let actor_id = &asked.caller.identity.actor_id;
+        let id = runnables::keep(writing, asked.instance(), actor_id, &keep)?;
+        Ok(KeepRunnableSuccess {
+            id,
+            extra: Default::default(),
+        })
+    })
+    .await
+}
+
+/// `DropRunnable`.
+pub async fn drop_runnable(asked: Commanded<DropRunnablePayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        let actor_id = &asked.caller.identity.actor_id;
+        runnables::drop(writing, actor_id, &given.project_id, &given.id)
+    })
+    .await
+}
+
+/// `OrderRunnables`.
+pub async fn order_runnables(asked: Commanded<OrderRunnablesPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        let actor_id = &asked.caller.identity.actor_id;
+        runnables::order(writing, actor_id, &given.project_id, &given.ids)
+    })
+    .await
+}
+
+/// `SeeCanvas`.
+pub async fn see_canvas(asked: Commanded<SeeCanvasPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        canvases::see(writing, &given.canvas_id, given.version.into())
+    })
+    .await
+}
+
+/// `SetArtifactsHome`.
+pub async fn set_artifacts_home(asked: Commanded<SetArtifactsHomePayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        canvases::set_home(
+            writing,
+            asked.instance(),
+            &given.project_id,
+            given.home.as_ref(),
+        )
+    })
+    .await
+}
+
+/// `ClearView`.
+pub async fn clear_view(asked: Commanded<ClearViewPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let thread_id = asked.payload.thread_id.as_str();
+        let envelope = asked.envelope("thread.clear_view", fields! { "threadId" => thread_id });
+        chat_view::clear(writing, &envelope, thread_id)
+    })
+    .await
+}
+
+/// `ShowEarlier`.
+pub async fn show_earlier(asked: Commanded<ShowEarlierPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        let thread_id = given.thread_id.as_str();
+        let payload = fields! { "threadId" => thread_id, "open" => given.open };
+        let envelope = asked.envelope("thread.show_earlier", payload);
+        chat_view::show_earlier(writing, &envelope, thread_id, given.open)
+    })
+    .await
+}
+
+/// `UndoClearView`.
+pub async fn undo_clear_view(asked: Commanded<UndoClearViewPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let thread_id = asked.payload.thread_id.as_str();
+        let payload = fields! { "threadId" => thread_id };
+        let envelope = asked.envelope("thread.undo_clear_view", payload);
+        chat_view::undo_clear(writing, &envelope, thread_id)
+    })
+    .await
+}
