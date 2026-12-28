@@ -15,25 +15,40 @@ const MOST: usize = 1024 * 1024;
 /// How long a command that ran out of time has to go, once it is stopped, for the last it said to be read.
 const GOES_WITHIN: Duration = Duration::from_secs(2);
 
+/// What a command is given of the environment Althar runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Given {
+    /// What an agent may inherit (`child_environment`).
+    Allowed,
+    /// All of it, as the person's own terminal would give it: what an agent signs in and out with.
+    Whole,
+}
+
 /// A command in an account's home, `home` being the variables that point the agent at it: what is started, and all of its
 /// environment. One that lives out on the device (a Flatpak's host) is run there, with what this put together.
 pub(crate) fn in_home(
     spec: &LaunchSpec,
     home: &Variables,
     parent: &Variables,
+    given: Given,
 ) -> (LaunchSpec, Variables) {
-    // What an agent may inherit of the environment Althar runs in, never all of it.
-    let env = |spec: &LaunchSpec| child_environment(spec, parent).with(home);
+    let env = |spec: &LaunchSpec| match given {
+        Given::Allowed => child_environment(spec, parent).with(home),
+        Given::Whole => parent.clone().with(&spec.env).with(home),
+    };
     let own = env(spec);
     let Some(out) = &spec.on_device else {
         return (spec.clone(), own);
     };
     let out = out.at(&StartsIn {
         cwd: None,
-        env: own,
+        env: own.clone(),
     });
     // The wrapper may inherit more of Althar's environment, as reaching the device needs.
-    let env = env(&out);
+    let env = match given {
+        Given::Allowed => env(&out),
+        Given::Whole => own,
+    };
     (out, env)
 }
 
@@ -73,14 +88,14 @@ pub(crate) async fn run_to_end(
     (spec, env): (&LaunchSpec, &Variables),
     spawner: &dyn Spawner,
     within: Duration,
-    again: impl Fn(&str) -> bool,
+    again: impl Fn(&Ran) -> bool,
 ) -> Ran {
     /// How many more times such a command is asked.
     const ASKED_AGAIN: usize = 2;
     let mut tries = ASKED_AGAIN;
     loop {
         let ran = run_once(spec, env, spawner, within).await;
-        if ran.well() || tries == 0 || !again(&ran.output()) {
+        if ran.well() || tries == 0 || !again(&ran) {
             return ran;
         }
         tries -= 1;

@@ -2,7 +2,6 @@
 //! nothing of it is left once it has answered or whoever asked has gone. What is said and heard is held against the
 //! TypeScript's client in `usageLive.test.ts`.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,25 +16,9 @@ use althar_kit::machine::reader::runs;
 use althar_kit::machine::spawner::Lanes;
 use serde_json::{Value, json};
 
-use crate::support::{computer, packages, registry, until};
+use crate::support::{computer, packages, program, registry, until};
 
 const LONG: Duration = Duration::from_secs(20);
-
-/// A folder with a program of this name, and an environment that finds it.
-fn program(name: &str, script: &str) -> (tempfile::TempDir, Variables) {
-    let folder = tempfile::tempdir().expect("a folder");
-    let file = folder.path().join(name);
-    std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).expect("a program");
-    let mode = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(&file, mode).expect("one that runs");
-    let path = format!("{}:/usr/bin:/bin", folder.path().display());
-    let env = [
-        ("PATH", path.as_str()),
-        ("ALTHAR_TEST_PROVIDER_KEY", "not-for-an-agent"),
-        ("CODEX_HOME", "/accounts/usual"),
-    ];
-    (folder, Variables::from_iter(env))
-}
 
 fn here(env: &Variables) -> Computer {
     computer(Place::Linux, env.clone(), "/home")

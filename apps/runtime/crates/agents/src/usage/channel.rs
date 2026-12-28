@@ -12,7 +12,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 
 use super::{UsageRead, codex_usage, copilot_usage};
 use crate::json::{parse, stringify};
-use crate::processes::{Exited, Owned, Processes, SpawnOptions, in_home};
+use crate::processes::{Exited, Given, Owned, Processes, SpawnOptions, in_home};
 use crate::registry::{Agent, UsageChannel};
 use crate::system::Variables;
 
@@ -55,7 +55,7 @@ pub async fn read_agent_usage(agent: &Agent, processes: &Processes, asking: &Ask
     let speaks = agent.usage.as_ref().map(|usage| usage.kind);
     let framed = speaks == Some(UsageChannel::CopilotSdkServer);
     // Only what an agent may inherit, and the account's home: never the whole environment.
-    let (mut launched, env) = in_home(&spec, &asking.home, processes.parent());
+    let (mut launched, env) = in_home(&spec, &asking.home, processes.parent(), Given::Allowed);
     launched.env = env;
     launched.on_device = None;
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());

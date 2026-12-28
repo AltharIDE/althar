@@ -73,3 +73,21 @@ pub fn processes() -> althar_agents::processes::Processes {
     let background = althar_kit::background::Background::new(clock);
     althar_agents::processes::Processes::new(&background, Variables::of_this_process())
 }
+
+/// A folder with a program of this name, and an environment that finds it.
+#[cfg(unix)]
+pub fn program(name: &str, script: &str) -> (tempfile::TempDir, Variables) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join(name);
+    std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).expect("a program");
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&file, mode).expect("one that runs");
+    let path = format!("{}:/usr/bin:/bin", folder.path().display());
+    let env = [
+        ("PATH", path.as_str()),
+        ("ALTHAR_TEST_PROVIDER_KEY", "not-for-an-agent"),
+        ("CODEX_HOME", "/accounts/usual"),
+    ];
+    (folder, Variables::from_iter(env))
+}

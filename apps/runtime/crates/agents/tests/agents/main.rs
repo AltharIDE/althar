@@ -9,6 +9,8 @@ mod failures;
 #[cfg(unix)]
 mod processes;
 mod registry;
+#[cfg(unix)]
+mod sign_in;
 mod support;
 #[cfg(unix)]
 mod tree;

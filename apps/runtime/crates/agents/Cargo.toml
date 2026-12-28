@@ -15,7 +15,8 @@ agent-client-protocol-schema.workspace = true
 althar-kit = { path = "../kit" }
 futures-util.workspace = true
 getrandom.workspace = true
-hyper = { workspace = true, features = ["http1", "server"] }
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
 reqwest = { workspace = true, features = ["rustls-no-provider", "stream"] }

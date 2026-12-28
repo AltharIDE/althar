@@ -13,6 +13,7 @@ pub mod programs;
 pub mod registry;
 pub mod secret;
 pub mod servers;
+pub mod sign_in;
 pub mod system;
 pub mod usage;
 pub mod web;

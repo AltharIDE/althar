@@ -29,6 +29,7 @@ pub use pairs::{
     Classification, EndpointSource, UsagePair, UsageSourceSpec, no_reading_of, plan_pair_of,
     usage_pairs,
 };
+pub(crate) use providers::capitalized;
 pub use providers::{
     chat_gpt_usage_windows, claude_usage_windows, grok_usage_windows, kimi_usage_windows,
 };

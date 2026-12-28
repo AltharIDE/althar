@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { budget } from '@althar/testing'
 import { afterAll, assert, beforeAll, describe, it } from 'vitest'
 
-import { clients, pathWith, timeless, type UsageQuestion } from './bothClients'
+import { clients, joined, pathWith, standIn, timeless, type UsageQuestion } from './bothClients'
 import { answer, chunked, type Played, playedServer, type PlayedServer } from './playedServer'
 import { program } from './rustClient'
 
@@ -162,19 +162,6 @@ describe.skipIf(program === undefined)('the Rust client and the TypeScript one, 
     assert.isTrue(server.heard().every((asked) => asked.line.startsWith('CONNECT ')))
   })
 
-  /** A program that writes down how it was started and all it reads, and answers as `says` does. */
-  const standIn = (kept: string, says: string) => `
-const { appendFileSync } = require('node:fs')
-const keep = (what) => appendFileSync(${JSON.stringify(kept)}, JSON.stringify(what) + '\\n')
-keep({ args: process.argv.slice(2), env: Object.entries(process.env).filter(([name]) => !['PWD', 'SHLVL', '_', 'OLDPWD'].includes(name)).sort() })
-const frame = (message) => {
-  const text = JSON.stringify(message)
-  return 'Content-Length: ' + Buffer.byteLength(text) + '\\r\\n\\r\\n' + text
-}
-const line = (message) => JSON.stringify(message) + '\\n'
-process.stdin.on('data', (data) => keep(String(data)))
-${says}`
-
   const agentCases: Record<string, { readonly program: string; readonly usage: UsageQuestion; readonly says: string }> = {}
   const answers = { rateLimits: { limitId: 'codex', planType: 'plus', primary: { usedPercent: 40, windowDurationMins: 300 } } }
   const codex = (says: string) => ({
@@ -296,12 +283,3 @@ process.stdin.on('data', (data) => {
       assert.deepStrictEqual(await both.rust({ usage }, env), await both.typescript({ usage }, env))
   })
 })
-
-/** What a stand-in kept: how it was started each time, and all it read as one text, however it came. */
-const joined = (kept: string): ReadonlyArray<unknown> => {
-  const all = kept
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as unknown)
-  return [...all.filter((one) => typeof one !== 'string'), all.filter((one) => typeof one === 'string').join('')]
-}

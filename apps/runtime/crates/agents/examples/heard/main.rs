@@ -1,6 +1,6 @@
 //! Plays one case of `packages/provider-adapters/tests/vectors/heardCases.ts` with this client, against the agent it
 //! names as a process, and prints what it heard; or checks the agent as one of the person's own, and prints how that
-//! went; or answers another question of theirs (`usage`). For the TypeScript to hold against its own client
+//! went; or answers another question of theirs (`usage`, `sign_in`). For the TypeScript to hold against its own client
 //! (`heardLive.test.ts` and the others there).
 
 use std::io::Read as _;
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 #[path = "../../tests/agents/driven.rs"]
 mod driven;
+mod sign_in;
 mod usage;
 
 #[derive(Deserialize)]
@@ -70,9 +71,11 @@ async fn main() {
     let mut asked = parse(&said).expect("JSON");
     let background = Background::new(SystemClock::shared());
     let processes = Processes::new(&background, Variables::of_this_process());
-    let answer = match asked.get_mut("usage").map(Value::take) {
-        Some(asked) => usage::answered(asked, &background, &processes).await,
-        None => {
+    let mut of = |what: &str| asked.get_mut(what).map(Value::take);
+    let answer = match (of("usage"), of("signIn")) {
+        (Some(asked), _) => usage::answered(asked, &background, &processes).await,
+        (_, Some(asked)) => sign_in::answered(asked, &processes).await,
+        _ => {
             let asked = Asked::deserialize(asked).expect("a case or a check");
             answered(asked, &processes).await
         }

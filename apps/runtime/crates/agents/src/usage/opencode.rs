@@ -15,7 +15,7 @@ use super::windows::{NO_USE, Unrecognized, iso_time, said};
 use super::{AccountUsage, UsageRead, UsageSource, UsageWindow, WindowKind};
 use crate::dates;
 use crate::json::{fields, number_of, parse};
-use crate::processes::{Ran, in_home, run_to_end};
+use crate::processes::{Given, Ran, in_home, run_to_end};
 use crate::registry::{Agent, LaunchSpec, PaidBy, open_code_pays};
 use crate::system::Variables;
 
@@ -137,8 +137,8 @@ async fn ran(
     spawner: &dyn Spawner,
     within: Duration,
 ) -> Ran {
-    let (launched, env) = in_home(spec, home, &agent.computer().env);
-    let again = |output: &str| agent.not_started(output);
+    let (launched, env) = in_home(spec, home, &agent.computer().env, Given::Allowed);
+    let again = |ran: &Ran| agent.not_started(&ran.output());
     run_to_end((&launched, &env), spawner, within, again).await
 }
 

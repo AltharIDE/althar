@@ -206,8 +206,7 @@
       "vectors": ["apps/runtime/crates/agents/tests/vectors/programs.json"]
     },
     "packages/provider-adapters/tests/programs/outOnDevice.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/processes.rs"],
-      "owed": "Reading a sign-in out on the device, and signing out there, come with the sign-in, a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/processes.rs", "apps/runtime/crates/agents/tests/agents/sign_in.rs"]
     },
     "packages/provider-adapters/tests/programs/programFits.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/programs.rs"],
@@ -288,18 +287,24 @@
       "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json", "apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/signIn/signIn.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/registry.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json"],
-      "owed": "Running the commands, and an account's home, come with the sign-in, a later piece of the agents (R3). What the commands print is read already."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/registry.rs", "apps/runtime/crates/agents/tests/agents/sign_in.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json"]
     },
     "packages/provider-adapters/tests/signIn/signInFlow.test.ts": {
-      "owed": "It comes with the sign-in, a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/sign_in.rs", "apps/runtime/crates/agents/tests/agents/vectors/sign_in.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/signIn.json"]
     },
     "packages/provider-adapters/tests/signIn/signInFlowEdges.test.ts": {
-      "owed": "It comes with the sign-in, a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/sign_in.rs"]
     },
     "packages/provider-adapters/tests/signIn/signInProxy.test.ts": {
-      "owed": "It comes with the sign-in, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/src/sign_in/proxy/tests.rs",
+        "apps/runtime/crates/agents/src/sign_in/names.rs",
+        "apps/runtime/crates/agents/src/sign_in/nameservers.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/sign_in.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/signIn.json"]
     },
     "packages/provider-adapters/tests/testing/fileHolds.test.ts": {
       "none": "It holds the fake agent, which stays the TypeScript's for both runtimes."

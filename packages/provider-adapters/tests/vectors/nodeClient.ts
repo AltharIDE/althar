@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs'
 
+import { Effect } from 'effect'
+
 import { agents } from '../../src/registry/registry'
+import { signInCheck, signOut } from '../../src/signIn/signIn'
+import { type SignInFlowEvent, startSignInFlow } from '../../src/signIn/signInFlow'
 import { readAgentUsage } from '../../src/usage/usage'
 import { usageReader } from '../../src/usage/usageRead'
 import { readOpenCodeCredentials, readOpenCodeGoUsage } from '../../src/usage/usageSources'
-import type { Question, UsageQuestion } from './bothClients'
+import type { Question, SignInQuestion, UsageQuestion } from './bothClients'
 
 /*
  * The TypeScript's end of a question both clients are asked (`bothClients.ts`): a program of its own, on the Node the app
@@ -23,5 +27,41 @@ const usage = async (asked: UsageQuestion): Promise<unknown> => {
   return reads
 }
 
+const signIn = async (asked: SignInQuestion): Promise<unknown> => {
+  const agent = agents[asked.agent]
+  const home = asked.home ?? {}
+  if (asked.what !== 'flow') {
+    const answer: Effect.Effect<unknown> = (asked.what === 'check' ? signInCheck : signOut)(agent, undefined, home)
+    return Effect.runPromise(answer)
+  }
+  const said: Array<SignInFlowEvent> = []
+  const opened: Array<string> = []
+  const does = [...(asked.does ?? [])]
+  const over = await new Promise<string>((resolve) => {
+    const act = () => {
+      if (does[0]?.after !== said.length) return
+      const { paste, cancel } = does.shift() ?? {}
+      if (paste !== undefined) handle?.paste(paste)
+      if (cancel === true) handle?.cancel()
+      if (cancel === true) setTimeout(() => resolve('stopped'), asked.listens ?? 0)
+    }
+    const say = (event: SignInFlowEvent) => {
+      said.push(event)
+      if (event.kind === 'done' || event.kind === 'failed') return resolve('over')
+      act()
+    }
+    const handle = startSignInFlow(agent, say, {
+      way: asked.way,
+      home,
+      timeout: asked.within,
+      openUrl: (url) => void opened.push(url),
+    })
+    if (handle === null) return resolve('none')
+    act()
+  })
+  return { over, said, opened }
+}
+
 const asked = JSON.parse(readFileSync(0, 'utf8')) as Question
-process.stdout.write(JSON.stringify((await usage(asked.usage)) ?? null), () => process.exit(0))
+const answer = 'usage' in asked ? await usage(asked.usage) : await signIn(asked.signIn)
+process.stdout.write(JSON.stringify(answer ?? null), () => process.exit(0))

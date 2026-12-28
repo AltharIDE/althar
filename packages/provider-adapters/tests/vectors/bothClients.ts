@@ -27,9 +27,21 @@ export type UsageQuestion =
       readonly times: number
     }
 
-export interface Question {
-  readonly usage: UsageQuestion
-}
+export type SignInQuestion =
+  | { readonly what: 'check' | 'out'; readonly agent: AgentId; readonly home?: Home }
+  | {
+      readonly what: 'flow'
+      readonly agent: AgentId
+      readonly way: 'browser' | 'device'
+      readonly home?: Home
+      readonly within: number
+      /** What the person does once so much has been said, each in turn: pastes a code, or stops it. */
+      readonly does?: ReadonlyArray<{ readonly after: number; readonly paste?: string; readonly cancel?: true }>
+      /** How long what is said after it is stopped is listened to, in ms. */
+      readonly listens?: number
+    }
+
+export type Question = { readonly usage: UsageQuestion } | { readonly signIn: SignInQuestion }
 
 const answered = (command: string, args: ReadonlyArray<string>, question: Question, env: Record<string, string>): Promise<unknown> =>
   new Promise((resolve, reject) => {
@@ -67,3 +79,25 @@ export const pathWith = (folder: string, name: string, script: string): Record<s
 /** What an answer says, but for the times in it. */
 export const timeless = (answer: unknown): unknown =>
   JSON.parse(JSON.stringify(answer).replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, '<time>'))
+
+/** A program that writes down how it was started and all it reads, and answers as `says` does. */
+export const standIn = (kept: string, says: string) => `
+const { appendFileSync } = require('node:fs')
+const keep = (what) => appendFileSync(${JSON.stringify(kept)}, JSON.stringify(what) + '\\n')
+keep({ args: process.argv.slice(2), env: Object.entries(process.env).filter(([name]) => !['PWD', 'SHLVL', '_', 'OLDPWD'].includes(name)).sort() })
+const frame = (message) => {
+  const text = JSON.stringify(message)
+  return 'Content-Length: ' + Buffer.byteLength(text) + '\\r\\n\\r\\n' + text
+}
+const line = (message) => JSON.stringify(message) + '\\n'
+process.stdin.on('data', (data) => keep(String(data)))
+${says}`
+
+/** What a stand-in kept: how it was started each time, and all it read as one text, however it came. */
+export const joined = (kept: string): ReadonlyArray<unknown> => {
+  const all = kept
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as unknown)
+  return [...all.filter((one) => typeof one !== 'string'), all.filter((one) => typeof one === 'string').join('')]
+}

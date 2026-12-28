@@ -6,7 +6,7 @@ mod environment;
 mod owned;
 mod removal;
 
-pub(crate) use command::{Ran, in_home, run_to_end};
+pub(crate) use command::{Given, Ran, in_home, run_to_end};
 pub(crate) use environment::sha256;
 pub use environment::{child_environment, environment_digest};
 pub use owned::{
