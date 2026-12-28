@@ -13,8 +13,8 @@ use url::Url;
 use super::access::{AccessInput, AccessLine, AccessNeed, AccessReason, AccessReport, AccessState};
 use crate::http::{Headers, NoReply, Redirects, Request, Response, decoded, host_of, message_of};
 use crate::json::{parse, stringify};
-use crate::secret::Secret;
 use crate::shape::Shape;
+use althar_web::Secret;
 
 /// How long a service has to answer each question.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(15);

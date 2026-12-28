@@ -7,7 +7,7 @@ use std::fmt;
 use althar_kit::js::is_space;
 use url::Url;
 
-use crate::http::{NoReply, UNANSWERED};
+use super::NoReply;
 
 /// The proxies requests go by. Printed, it says which there are, never their addresses, which may carry a password.
 #[derive(Clone, Default)]
@@ -66,7 +66,7 @@ impl Proxies {
     }
 
     /// The proxy an address is reached by: none where it goes direct, and a refusal where the one named can't be used.
-    pub(super) fn to(&self, url: &Url) -> Result<Option<Url>, NoReply> {
+    pub(crate) fn to(&self, url: &Url) -> Result<Option<Url>, NoReply> {
         let https = url.scheme() == "https";
         let proxy = if https { self.https.as_ref() } else { None };
         let Some(proxy) = proxy.or(self.http.as_ref()) else {
@@ -79,7 +79,7 @@ impl Proxies {
         }
         match proxy {
             Proxy::At(url) => Ok(Some(url.clone())),
-            Proxy::Unreadable => Err(UNANSWERED),
+            Proxy::Unreadable => Err(NoReply),
         }
     }
 }
@@ -138,7 +138,7 @@ mod tests {
         match proxies(env).to(&Url::parse(to).expect("a URL")) {
             Ok(None) => "direct".to_owned(),
             Ok(Some(url)) => url.to_string(),
-            Err(_) => "refused".to_owned(),
+            Err(NoReply) => "refused".to_owned(),
         }
     }
 
@@ -149,11 +149,9 @@ mod tests {
     fn goes_by_the_proxy_node_would() {
         let (a, b) = ("http://a:1", "http://b:2");
         assert_eq!(way(&[], S), "direct");
-        assert_eq!(
-            way(&[("https_proxy", a), ("HTTPS_PROXY", b)], S),
-            "http://a:1/"
-        );
-        assert_eq!(way(&[("https_proxy", ""), ("HTTPS_PROXY", b)], S), "direct");
+        let both = |small| way(&[("https_proxy", small), ("HTTPS_PROXY", b)], S);
+        assert_eq!(both(a), "http://a:1/");
+        assert_eq!(both(""), "direct");
         assert_eq!(way(&[("HTTP_PROXY", a)], S), "http://a:1/");
         assert_eq!(way(&[("HTTPS_PROXY", a)], P), "direct");
         assert_eq!(

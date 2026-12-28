@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use crate::code_hosts::branch_copy::MergeInCopy;
 use crate::http::Fetch;
 use crate::model::Asked;
-use crate::secret::Secret;
+use althar_web::Secret;
 
 /// What signs Althar in to a service. Printed, its tokens say only that there are some.
 #[derive(Clone, Debug, PartialEq, Eq)]

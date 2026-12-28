@@ -11,7 +11,7 @@ use althar_connectors::products::{
     KnownHosts, identify, jira_cloud_site_of, links_in, looks_like_jira, new_pull_request_link,
     parse_link, parse_remote,
 };
-use althar_connectors::secret::Secret;
+use althar_web::Secret;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 

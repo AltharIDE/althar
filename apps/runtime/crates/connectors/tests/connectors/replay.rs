@@ -13,8 +13,8 @@ use althar_connectors::errors::{
 use althar_connectors::http::{Fetch, Headers, NoReply, Redirects, Request, Response, UNANSWERED};
 use althar_connectors::json::{Fields, stringify};
 use althar_connectors::model::{Asked, PushTarget};
-use althar_connectors::secret::Secret;
 use althar_kit::clock::{Clock as _, SteppedClock};
+use althar_web::Secret;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;

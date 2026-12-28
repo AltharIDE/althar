@@ -11,7 +11,7 @@ use super::super::Failed;
 use super::super::decoder::Decoder;
 use super::{CUT_OFF, CopilotResponse, UNREADABLE};
 use crate::json::parse;
-use crate::web::NoReply;
+use althar_web::NoReply;
 
 /// The most of an event that is held, in JavaScript's units.
 const LONGEST: usize = 4_000_000;

@@ -8,7 +8,7 @@ use futures_util::StreamExt as _;
 use futures_util::future::BoxFuture;
 use futures_util::stream::{self, BoxStream};
 
-use crate::secret::Secret;
+use althar_web::Secret;
 
 /// The header that signs a request in.
 pub const AUTHORIZATION: &str = "authorization";

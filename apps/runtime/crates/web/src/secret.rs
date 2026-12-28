@@ -1,8 +1,8 @@
-//! A token of an account's, held for as long as one call needs it.
+//! A token of an account's, held for as long as a call needs it.
 
 use std::fmt;
 
-/// A text that is a secret: a token, or a file's text with one in it. Printed, it says only that there is one, and it is
+/// A text that is a secret: a token, a sign-in's code, a header made of one, or a file's text with one in it. Printed, it says only that there is one, and it is
 /// handed on by nothing but `told`, so where one goes is found by that name.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);

@@ -13,8 +13,8 @@ use althar_connectors::http::{
     Request, Response, paged, without_trailing_slashes,
 };
 use althar_connectors::model::Product;
-use althar_connectors::secret::Secret;
 use althar_kit::clock::{SharedClock, SteppedClock};
+use althar_web::Secret;
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use futures_util::{StreamExt as _, stream};

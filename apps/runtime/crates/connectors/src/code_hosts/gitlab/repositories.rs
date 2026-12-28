@@ -12,8 +12,8 @@ use crate::model::{
     Repository, RepositoryOwner,
 };
 use crate::products::escapes::encode_component;
-use crate::secret::Secret;
 use crate::shape::{Shape, shape};
+use althar_web::Secret;
 
 shape! {
     /// A project the account is a member of, as a list of them says it, for choosing one to clone.

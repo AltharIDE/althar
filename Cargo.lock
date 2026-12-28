@@ -43,6 +43,7 @@ version = "0.0.0"
 dependencies = [
  "agent-client-protocol-schema",
  "althar-kit",
+ "althar-web",
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.4.3",
@@ -54,8 +55,6 @@ dependencies = [
  "rmcp",
  "rusqlite",
  "rustix",
- "rustls",
- "rustls-native-certs",
  "ryu-js",
  "serde",
  "serde_json",
@@ -70,7 +69,6 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "url",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -79,6 +77,7 @@ version = "0.0.0"
 dependencies = [
  "althar-connectors",
  "althar-kit",
+ "althar-web",
  "base64 0.22.1",
  "bytes",
  "futures-util",
@@ -87,8 +86,6 @@ dependencies = [
  "regex",
  "reqwest",
  "ring",
- "rustls",
- "rustls-native-certs",
  "ryu-js",
  "serde",
  "serde_json",
@@ -98,7 +95,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -377,6 +373,21 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "althar-web"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

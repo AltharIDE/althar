@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use althar_connectors::credentials::Credential;
 use althar_connectors::http::{CUT_OFF, Fetch as _, Headers, Redirects, Request, UNANSWERED};
-use althar_connectors::web::{Proxies, Web};
+use althar_web::{Proxies, Web};
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -87,7 +87,7 @@ fn moved(status: u16, to: &str) -> String {
 
 fn asking(url: String) -> Request {
     let bearer = Credential::Bearer {
-        token: althar_connectors::secret::Secret::new(TOKEN),
+        token: althar_web::Secret::new(TOKEN),
     };
     Request {
         method: "GET".to_owned(),

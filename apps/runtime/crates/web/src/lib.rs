@@ -1,9 +1,10 @@
-//! What Althar itself asks of the network for agents: a provider's usage, Copilot's models, the person's MCP servers.
-//! Over HTTP/1.1, as the TypeScript's `fetch` goes: by the proxy the environment names, trusting the certificates this
-//! computer trusts beside Mozilla's own, following no redirect. What a request carries, a token among it, is in none of
+//! The network as Althar itself asks it: code hosts and trackers, a provider's usage, Copilot's models, the person's MCP
+//! servers. Over HTTP/1.1, as the TypeScript's `fetch` goes: by the proxy the environment names, trusting the certificates
+//! this computer trusts beside Mozilla's own, following no redirect. What a request carries, a token among it, is in none of
 //! its errors: one that got no answer says only that.
 
 mod proxies;
+mod secret;
 
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
@@ -13,8 +14,7 @@ use reqwest::redirect::Policy;
 use rustls::{ClientConfig, RootCertStore};
 
 pub use proxies::Proxies;
-
-use crate::secret::Secret;
+pub use secret::Secret;
 
 /// How long a connection nothing goes over is kept for the next request, as Node keeps one.
 const KEPT: Duration = Duration::from_secs(4);
@@ -74,7 +74,7 @@ impl Web {
     /// The client a server of the person's is asked with: it follows a redirect that keeps what was asked, and only to
     /// where the server is, as what signs a request in is the server's alone. None where the address's proxy can't be
     /// used.
-    pub(crate) async fn client_within_origin(&self, url: &str) -> Result<reqwest::Client, NoReply> {
+    pub async fn client_within_origin(&self, url: &str) -> Result<reqwest::Client, NoReply> {
         self.usable(&reqwest::Url::parse(url).map_err(|_| NoReply)?)?;
         let policy = || {
             Policy::custom(|attempt| {
@@ -117,10 +117,7 @@ impl Web {
     }
 
     /// Sends a request and gives the answer once its head has come, whatever its status.
-    pub(crate) async fn send(
-        &self,
-        request: reqwest::Request,
-    ) -> Result<reqwest::Response, NoReply> {
+    pub async fn send(&self, request: reqwest::Request) -> Result<reqwest::Response, NoReply> {
         self.usable(request.url())?;
         let client = self.client().await?;
         client.execute(request).await.map_err(|_| NoReply)
@@ -128,20 +125,20 @@ impl Web {
 }
 
 /// A header's value, without the space around it, as `fetch` takes one; what can't be one sends no request.
-pub(crate) fn header_value(text: &str) -> Result<HeaderValue, NoReply> {
+pub fn header_value(text: &str) -> Result<HeaderValue, NoReply> {
     let text = text.trim_matches([' ', '\t', '\r', '\n']);
     HeaderValue::from_str(text).map_err(|_| NoReply)
 }
 
 /// The header that sends a token to where it is for, which nothing prints.
-pub(crate) fn bearer(token: &Secret) -> Result<HeaderValue, NoReply> {
+pub fn bearer(token: &Secret) -> Result<HeaderValue, NoReply> {
     let mut value = header_value(&format!("Bearer {}", token.told()))?;
     value.set_sensitive(true);
     Ok(value)
 }
 
 /// Whether an address is where another is: the same scheme, host and port, or its `https:` form.
-fn within_origin(from: &reqwest::Url, to: &reqwest::Url) -> bool {
+pub fn within_origin(from: &reqwest::Url, to: &reqwest::Url) -> bool {
     let safer = from.scheme() == "http" && to.scheme() == "https";
     let place = from.host_str() == to.host_str()
         && (from.origin() == to.origin()
@@ -179,7 +176,8 @@ fn client(proxies: &Arc<RwLock<Proxies>>, redirects: Policy) -> Option<reqwest::
 }
 
 /// The certificates trusted: Mozilla's, as Node brings them, and those this computer trusts, a company's own among them
-/// (`--use-system-ca`). `SSL_CERT_FILE` and `SSL_CERT_DIR` name others on Linux, as they do for Node.
+/// (`--use-system-ca`), as its own GitLab or Jira often needs. `SSL_CERT_FILE` and `SSL_CERT_DIR` name others on Linux, as
+/// they do for Node.
 fn tls() -> Option<ClientConfig> {
     let mut roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),

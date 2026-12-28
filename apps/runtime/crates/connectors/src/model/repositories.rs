@@ -154,5 +154,5 @@ pub struct PushTarget {
     /// Its address, with no credential in it.
     pub url: String,
     /// An `http.extraHeader` value, or none when the URL needs none (a local remote, in tests).
-    pub header: Option<crate::secret::Secret>,
+    pub header: Option<althar_web::Secret>,
 }

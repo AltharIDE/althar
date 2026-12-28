@@ -36,8 +36,8 @@ use crate::model::{
     PULL_REQUEST, Product, PushTarget, Repository,
 };
 use crate::products::escapes::{branch_path, encode_component};
-use crate::secret::Secret;
 use crate::shape::Shape;
+use althar_web::Secret;
 use answers::Listed;
 
 const PRODUCT: Product = Product::BitbucketCloud;

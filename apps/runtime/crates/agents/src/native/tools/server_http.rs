@@ -15,7 +15,7 @@ use rmcp::transport::streamable_http_client::{
 };
 use sse_stream::Sse;
 
-use crate::web::{NoReply, Web};
+use althar_web::{NoReply, Web};
 
 type Headers = HashMap<HeaderName, HeaderValue>;
 type Refused = StreamableHttpError<NoReply>;

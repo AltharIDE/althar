@@ -8,10 +8,10 @@ use althar_agents::native::{
     NativeProcesses, Natives,
 };
 use althar_agents::processes::Processes;
-use althar_agents::secret::Secret;
 use althar_agents::system::Variables;
-use althar_agents::web::{Proxies, Web};
 use althar_kit::machine::groups::StopReport;
+use althar_web::Secret;
+use althar_web::Web;
 use futures_util::future::{BoxFuture, FutureExt as _, ready};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -87,7 +87,7 @@ impl NativeProcesses for Recorded {
 
 pub async fn answered(asked: Value, processes: &Processes) -> Value {
     let Asked { options, case } = Asked::deserialize(asked).expect("a conversation");
-    let web = Web::new(Proxies::of(&Variables::of_this_process()));
+    let web = Web::new(Variables::of_this_process().proxies());
     let natives = Natives::new(processes, &web);
     let recorded = Arc::new(Recorded::default());
     let copilot = Copilot::new(Arc::new(HttpCopilot::new(&web, "1.2.3", Arc::new(Account))));

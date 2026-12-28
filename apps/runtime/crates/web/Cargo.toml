@@ -1,0 +1,25 @@
+# The network as Althar itself asks it (docs/plans/native/runtime.md, the crate table): under what agents need of it
+# (`althar-agents`) and what code hosts and trackers do (`althar-connectors`), so both go by one proxy, one set of
+# certificates and one pool of connections.
+[package]
+name = "althar-web"
+version = "0.0.0"
+publish = false
+description = "How the runtime reaches the network in Rust: by the person's proxy, trusting the certificates this computer trusts, with a token that prints as a secret"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+reqwest = { workspace = true, features = ["rustls-no-provider", "stream"] }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls-native-certs.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+url.workspace = true
+webpki-roots.workspace = true

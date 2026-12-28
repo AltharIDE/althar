@@ -13,7 +13,6 @@ How the runtime talks to coding agents in Rust: what `packages/provider-adapters
 | `usage` | What an account has left of its plan: as Claude Code says it while it works, as an agent's own channel answers (`channel`, `opencode`), and from a provider's address with the account's token (`reader`), which only `credentials` ever takes out of a file or the keychain | `usage/*` |
 | `sign_in` | An account's sign-in: whether it is in, signing it in inside Althar by its agent's own login (`flow`, and `claude`, `codex` and `acp` for how each is spoken to), signing it out, and the way out of its own a login on a Mac needs (`proxy`, which finds addresses by `names` and `nameservers`) | `signIn/*` |
 | `native` | Althar's own agent, in this process: its turns, its tools and the person's servers (`tools`, which `rmcp` speaks to), at the other end of `Transport::InProcess`; and Copilot's models, asked by Chat Completions, Responses or Messages (`copilot`, whose `http` alone holds the account's credential) | `native/*`, and what `accounts/copilot.ts` of the runtime sends |
-| `web`, `secret` | What Althar asks of the network itself, by the person's proxy and the certificates this computer trusts, and a token that prints as "a secret" | Node's `fetch` as the app starts it |
 | `json`, `dates`, `paths`, `system` | JSON, dates and paths as JavaScript reads and writes them, and the computer that is asked of | |
 
 The runtime asks an entry, never an agent's id.

@@ -7,7 +7,7 @@ How Althar talks to code hosts and trackers, in Rust: what `packages/connectors`
 | `model` | `CodeHost`, `Tracker`, what each can do, and what they give and take | `model/model.ts` |
 | `products` | Every product: where it is, how a person signs in to it; and the links, remotes and servers it is known by | `products/` |
 | `http` | A call to a service: signed in, bounded in time and size, its answer checked against a shape and its failure classified | `http/http.ts`, `http/errors.ts` |
-| `web` | The network itself: the proxy, the certificates, and where a redirect may take what a request carries | what `fetch` does for the TypeScript |
+| `web` | The network itself (`althar-web`) as `Fetch`: where a redirect may take what a request carries | what `fetch` does for the TypeScript |
 | `credentials` | What signs Althar in, and signing in with a browser | `credentials/` |
 | `checks` | How a check asks what a connection may do | `checks/` |
 | `code_hosts` | An adapter for each code host (`github`, `gitlab`, `bitbucket`), and what several share: releases, mentions, posting a review a comment at a time, bringing a branch up to date in a copy | `codeHosts/` |

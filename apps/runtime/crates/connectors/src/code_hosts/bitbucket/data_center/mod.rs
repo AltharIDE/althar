@@ -33,8 +33,8 @@ use crate::model::{
     PULL_REQUEST, Product, PushTarget, Repository,
 };
 use crate::products::escapes::encode_component;
-use crate::secret::Secret;
 use crate::shape::Shape;
+use althar_web::Secret;
 use answers::Listed;
 
 const PRODUCT: Product = Product::BitbucketDataCenter;

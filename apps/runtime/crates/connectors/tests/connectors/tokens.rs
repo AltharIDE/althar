@@ -7,8 +7,8 @@ use althar_connectors::model::{
     ChosenField, CodeHost as _, Container, IssueChange, IssueQuery, IssueState, Mine, NewIssue,
     NewLink, Product, Tracker as _,
 };
-use althar_connectors::secret::Secret;
 use althar_connectors::testing::{FakeIssue, FakeService, FakeServiceOptions, by_token, routed};
+use althar_web::Secret;
 use tokio::sync::Semaphore;
 
 fn linear() -> Arc<FakeService> {

@@ -7,7 +7,7 @@ use althar_agents::native::{
     CopilotResponse, Failed, Initiator, NativeMessage, NativeModel, NativeRequest, OfferedTool,
     copilot_failure, copilot_models, copilot_reply, copilot_request,
 };
-use althar_agents::web::NoReply;
+use althar_web::NoReply;
 use futures_util::stream;
 use serde::Deserialize;
 use serde_json::{Value, json};

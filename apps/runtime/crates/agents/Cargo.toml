@@ -13,20 +13,19 @@ workspace = true
 [dependencies]
 agent-client-protocol-schema.workspace = true
 althar-kit = { path = "../kit" }
+althar-web = { path = "../web" }
 futures-util.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 jiff.workspace = true
-reqwest = { workspace = true, features = ["rustls-no-provider", "stream"] }
+reqwest = { workspace = true, features = ["stream"] }
 rmcp = { workspace = true, features = ["client", "server", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 serde = { workspace = true, features = ["derive"] }
 # An object's fields in the order they came, as JavaScript keeps them: what an agent sent is kept and sent on as it was.
 serde_json = { workspace = true, features = ["preserve_order"] }
 rusqlite = { workspace = true, features = ["bundled"] }
-rustls = { workspace = true, features = ["ring", "std", "tls12"] }
-rustls-native-certs.workspace = true
 ryu-js.workspace = true
 sha2.workspace = true
 # What `rmcp` names an event of a server's by, where a client of one's own hands it on.
@@ -39,7 +38,6 @@ toml = { workspace = true, features = ["parse", "preserve_order", "serde"] }
 tracing.workspace = true
 unicode-normalization.workspace = true
 url.workspace = true
-webpki-roots.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "process"] }

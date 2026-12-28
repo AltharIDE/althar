@@ -9,7 +9,7 @@ use crate::errors::ConnectorFailed;
 use crate::model::{
     Account, CheckState, FindBy, Hosting, IssueField, IssueFilter, MergeRules, Product,
 };
-use crate::secret::Secret;
+use althar_web::Secret;
 
 /// What a test says of a change, by its number, asked each time it is read.
 pub type Said<T> = Arc<dyn Fn(u64) -> T + Send + Sync>;

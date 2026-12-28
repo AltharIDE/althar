@@ -31,7 +31,7 @@ use crate::connection::Transport;
 use crate::json::{Fields, number_value};
 use crate::processes::Processes;
 use crate::system::Variables;
-use crate::web::Web;
+use althar_web::Web;
 
 /// Why something of this agent's failed, in words to show.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

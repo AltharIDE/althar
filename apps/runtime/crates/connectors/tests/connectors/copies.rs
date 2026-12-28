@@ -11,9 +11,9 @@ use std::time::Duration;
 use althar_connectors::code_hosts::branch_copy::{BranchAt, CopyMerge, CopyMerged, MergeInCopy};
 use althar_connectors::code_hosts::branch_copy_git::GitCopies;
 use althar_connectors::model::PushTarget;
-use althar_connectors::secret::Secret;
 use althar_kit::clock::SystemClock;
 use althar_kit::machine::spawner::{Command, Lanes, Spawner, Started};
+use althar_web::Secret;
 use tempfile::TempDir;
 
 /// Git as the person who made these repositories runs it.

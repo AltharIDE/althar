@@ -8,11 +8,11 @@ use althar_connectors::code_hosts::releases::GateKind;
 use althar_connectors::errors::ConnectorFailed;
 use althar_connectors::model::{Container, ForkSource, ForkedFrom, Issue, MergeRules, Product};
 use althar_connectors::products::Adapter;
-use althar_connectors::secret::Secret;
 use althar_connectors::testing::{
     By, CheckRerun, FakeCheck, FakeComment, FakeFailure, FakeGate, FakeIssue, FakeListing,
     FakePullRequest, FakeRun, FakeService, FakeServiceOptions, PushUrl, Said,
 };
+use althar_web::Secret;
 use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};

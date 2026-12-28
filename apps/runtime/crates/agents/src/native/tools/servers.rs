@@ -32,7 +32,7 @@ use crate::json::{Fields, stringify, text};
 use crate::processes::sha256;
 use crate::registry::LaunchSpec;
 use crate::system::Variables;
-use crate::web::{NoReply, Web, header_value};
+use althar_web::{NoReply, Web, header_value};
 
 /// How long a server has for one answer.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(60);

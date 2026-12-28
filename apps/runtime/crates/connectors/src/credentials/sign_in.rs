@@ -20,8 +20,8 @@ use crate::errors::{ConnectorFailed, Ended, NotSignedIn, Reason, SignInEnded};
 use crate::http::{Fetch, Headers, NoReply, Redirects, Request, decoded};
 use crate::json::{Num, parse};
 use crate::model::Product;
-use crate::secret::Secret;
 use crate::shape::{Shape, shape};
+use althar_web::Secret;
 
 /// How long a sign-in endpoint is waited for. A renewal can't be called off once asked, since its refresh token may be spent
 /// by then, so the request bounds itself.

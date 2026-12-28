@@ -12,7 +12,7 @@ use crate::model::{
     PushTarget, Repository, merged_for_good, not_open, still_open,
 };
 use crate::products::escapes::{branch_path, encode_component};
-use crate::secret::Secret;
+use althar_web::Secret;
 
 althar_kit::js::patterns! {
     /// GitHub's refusal of a second pull request from a branch.
