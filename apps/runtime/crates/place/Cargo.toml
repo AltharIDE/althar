@@ -19,9 +19,12 @@ althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
 althar-rt-store = { path = "../store" }
+althar-rules = { path = "../rules" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64.workspace = true
 futures-util = { workspace = true, features = ["std"] }
+rusqlite.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
@@ -31,7 +34,6 @@ tracing.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-serde.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -217,9 +217,11 @@ dependencies = [
  "althar-kit",
  "althar-record",
  "althar-rt-store",
+ "althar-rules",
  "althar-wire",
  "base64 0.22.1",
  "futures-util",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",
@@ -235,12 +237,14 @@ name = "althar-rt-read"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-record",
  "althar-rt-place",
  "althar-rt-store",
  "althar-rules",
  "althar-wire",
+ "futures-util",
  "regex",
  "rusqlite",
  "serde",
@@ -305,6 +309,7 @@ name = "althar-runtime"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-protocol",
  "althar-record",

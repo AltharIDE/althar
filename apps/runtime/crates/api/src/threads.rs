@@ -3,14 +3,16 @@
 
 use std::collections::HashSet;
 
+use althar_rt_place::worktrees::file_bytes::PieceAsked;
 use althar_rt_read::cards::Cards;
 use althar_rt_read::collections;
+use althar_rt_read::files::{self, Asking};
 use althar_rt_read::items::item_shown;
 use althar_rt_read::output;
 use althar_rt_store::ReadError;
 use althar_wire::generated::{
-    CollectionsRead, GetCollectionsPayload, GetThreadItemPayload, GetThreadItemsPayload,
-    OutputText, ReadOutputPayload, ThreadItem,
+    CollectionsRead, FilePiece, GetCollectionsPayload, GetThreadItemPayload, GetThreadItemsPayload,
+    OutputText, ReadCanvasPiecePayload, ReadFilePiecePayload, ReadOutputPayload, ThreadItem,
 };
 use althar_wire::server::Answered;
 
@@ -80,4 +82,68 @@ pub async fn read_output(
         output::text,
     );
     read.await.map_err(read_failed("ReadOutput"))
+}
+
+/// A piece, by where it starts and how long it is: the contract lets none be less than nothing.
+fn piece_asked(offset: i64, length: i64, version: Option<String>) -> PieceAsked {
+    PieceAsked {
+        offset: u64::try_from(offset).unwrap_or_default(),
+        length: u64::try_from(length).unwrap_or_default(),
+        version,
+    }
+}
+
+/// `ReadFilePiece`.
+pub async fn read_file_piece(
+    (services, caller, payload): Asked<ReadFilePiecePayload>,
+) -> Answered<FilePiece> {
+    let ReadFilePiecePayload {
+        thread_id,
+        path,
+        side,
+        offset,
+        length,
+        version,
+        ..
+    } = payload;
+    let (of, sided) = (path.clone(), side);
+    let queries = &services.queries;
+    let found = queries.read(lane(&caller), move |connection, reading| {
+        files::source(connection, reading, &thread_id, &of, sided.as_ref())
+    });
+    let failed = read_failed("ReadFilePiece");
+    let source = found.await.map_err(&failed)?;
+    let asking = Asking {
+        git: &queries.git,
+        held: &queries.held,
+    };
+    let piece = piece_asked(offset, length, version);
+    let read = asking.piece(source, &path, side.as_ref(), &piece);
+    read.await.map_err(failed)
+}
+
+/// `ReadCanvasPiece`.
+pub async fn read_canvas_piece(
+    (services, caller, payload): Asked<ReadCanvasPiecePayload>,
+) -> Answered<FilePiece> {
+    let ReadCanvasPiecePayload {
+        canvas_id,
+        number,
+        offset,
+        length,
+        version,
+        ..
+    } = payload;
+    let queries = &services.queries;
+    let named = format!("{canvas_id} v{number}");
+    let found = queries.read(lane(&caller), move |connection, _| {
+        files::canvas_entry(connection, &canvas_id, number)
+    });
+    let failed = read_failed("ReadCanvasPiece");
+    let digest = found.await.map_err(&failed)?;
+    let kept = queries.reading.config.artifacts.file(&digest);
+    let (root, file) = kept.ok_or_else(|| failed(ReadError::not_found("file", named)))?;
+    let piece = piece_asked(offset, length, version);
+    let read = files::canvas_piece(root, &file, &piece);
+    read.await.map_err(failed)
 }

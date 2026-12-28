@@ -14,6 +14,7 @@ mod presets;
 mod projects;
 mod receipts;
 pub mod router;
+mod search;
 mod settings;
 mod tasks;
 mod threads;

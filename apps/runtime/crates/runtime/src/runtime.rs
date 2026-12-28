@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use althar_domain::MovePolicy;
+use althar_git::{Git, Parts};
 use althar_kit::background::{AfterOpen, Background, Queue, Scope};
+use althar_kit::machine::spawner::Lanes;
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
@@ -117,7 +119,13 @@ impl Runtime {
         )
         .await
         .map_err(LaunchError::from)?;
-        let queries = Queries::new(reading, reads);
+        let git = Git::new(Parts {
+            spawner: Arc::new(Lanes::new()),
+            clock: reading.clock.clone(),
+            opened: after_open.clone(),
+            environment: althar_git::environment::Environment::of_this_process(),
+        });
+        let queries = Queries::new(reading, reads, git);
         let stands = queries
             .read(Lane::Interactive, |connection, _| feed::cursor(connection))
             .await

@@ -14,9 +14,11 @@ pub mod canvases;
 pub mod card_watcher;
 pub mod cards;
 pub mod change;
+pub mod code;
 pub mod collections;
 pub mod devices;
 pub mod feed;
+pub mod files;
 pub mod finder;
 pub mod home;
 pub mod items;
@@ -32,10 +34,13 @@ pub mod rework;
 pub mod search;
 pub mod sent;
 pub mod tasks;
+pub mod worktrees;
 
 use std::sync::Arc;
 
+use althar_git::Git;
 use althar_kit::clock::SharedClock;
+use althar_rt_place::worktrees::file_bytes::HeldFiles;
 use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, ReadError, Reads};
 
 /// A reader's connection, as a read is given it.
@@ -56,14 +61,21 @@ pub struct Queries {
     reads: Reads,
     /// Where an answer that takes the processor is made.
     pub cpu: Cpu,
+    /// What a read of a worktree asks once its reader is given back.
+    pub git: Git,
+    /// Files read whole for the pieces asked of them.
+    pub held: Arc<HeldFiles>,
 }
 
 impl Queries {
-    pub fn new(reading: Reading, reads: Reads) -> Self {
+    pub fn new(reading: Reading, reads: Reads, git: Git) -> Self {
+        let held = Arc::new(HeldFiles::new(reading.clock.clone()));
         Self {
             reading,
             reads,
             cpu: Cpu::default(),
+            git,
+            held,
         }
     }
 

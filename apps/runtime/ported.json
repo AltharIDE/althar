@@ -583,9 +583,9 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"]
     },
     "packages/runtime/tests/workspace/worktrees/taskFindings.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/worktrees/readers.rs"],
+      "rust": ["apps/runtime/crates/place/src/worktrees/task_findings.rs", "apps/runtime/crates/place/tests/worktrees/readers.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/readers.json"],
-      "owed": "A line carried through hunks is held; a reviewer's path, a finding's title and a task's findings placed in its change come with GetTaskFindings (R2)."
+      "owed": "What a review found is held, placed in its change, here and by apps/runtime/compare/code.test.ts; how a review's report is kept as findings, their titles with it, comes with reviews (R4)."
     },
     "packages/runtime/tests/workspace/worktrees/historyRewrite.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],

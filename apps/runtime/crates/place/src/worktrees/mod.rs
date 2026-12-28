@@ -14,9 +14,10 @@ pub mod new_files;
 pub mod removal;
 pub mod review_copy;
 pub mod room;
+pub mod task_findings;
 
 /// Work on the disk, off the threads that answer; none where it was stopped before it was done.
-async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     tokio::task::spawn_blocking(work).await.ok()
 }
 
