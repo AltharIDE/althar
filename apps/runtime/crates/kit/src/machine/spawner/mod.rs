@@ -183,7 +183,12 @@ impl Ended {
 
     /// A command that couldn't start, with Node's words for why.
     fn failed(command: &OsStr, error: &std::io::Error) -> Self {
-        let code = error.raw_os_error().and_then(platform::error_name);
+        // A program Rust itself didn't find on Windows' path comes with no code of the system's.
+        let missing = error.kind() == std::io::ErrorKind::NotFound;
+        let code = match error.raw_os_error() {
+            Some(raw) => platform::error_name(raw),
+            None => missing.then_some("ENOENT"),
+        };
         let name = command.to_string_lossy();
         let message = match code {
             Some(code) => format!("spawn {name} {code}"),

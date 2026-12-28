@@ -289,8 +289,19 @@ async fn lowers_background_work_below_the_persons() {
         },
     );
     assert_eq!(first_line(&mut lowered), "BelowNormal");
+    // What isn't lowered runs as this test does, which a hosted machine may itself run below normal.
+    let own = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!(
+            "(Get-Process -Id {}).PriorityClass",
+            std::process::id()
+        ))
+        .output()
+        .expect("its own class");
+    let own = String::from_utf8_lossy(&own.stdout).trim().to_owned();
+    assert!(!own.is_empty());
     let (mut plain_child, _plain) = spawn(script, &plain());
-    assert_eq!(first_line(&mut plain_child), "Normal");
+    assert_eq!(first_line(&mut plain_child), own);
     lowered.wait().expect("its end");
     plain_child.wait().expect("its end");
 }
