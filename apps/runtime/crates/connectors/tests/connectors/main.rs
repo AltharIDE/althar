@@ -3,6 +3,7 @@
 
 mod adapters;
 mod calls;
+mod copies;
 mod facts;
 mod helpers;
 mod http;

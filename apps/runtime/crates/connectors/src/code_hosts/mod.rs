@@ -3,6 +3,7 @@
 pub mod bitbucket;
 mod boxed;
 pub mod branch_copy;
+pub mod branch_copy_git;
 mod branch_update;
 pub mod github;
 pub mod gitlab;
