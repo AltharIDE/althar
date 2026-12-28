@@ -417,6 +417,6 @@ pub fn nothing_built(facts: &Facts<'_>, task_id: &str) -> Result<bool, ReadError
     if worktrees.is_empty() {
         return Ok(false);
     }
-    let pictures = super::trees::pictures(facts.connection, task_id)?;
+    let pictures = althar_rt_store::evidence::handed_pictures(facts.connection, task_id)?;
     Ok(facts.asked.nothing_built(worktrees, pictures))
 }

@@ -11,6 +11,7 @@ use althar_git::{Git, GitFailed};
 use althar_kit::js::patterns;
 use althar_rt_place::worktrees::diffs::{changed_between, changed_files};
 use althar_rt_store::ReadError;
+use althar_rt_store::evidence::{Handed, handed_as};
 use althar_wire::generated::{ChangedFile, ChangedFileStatus};
 use serde_json::{Value, json};
 
@@ -53,16 +54,6 @@ pub struct Tree {
     pub folder_id: String,
     pub state: String,
     pub change_target: Option<ChangeTarget>,
-}
-
-/// A picture its lead handed as evidence: its path, and the worktree it is in where that is known.
-pub type Handed = (String, Option<String>);
-
-/// Whether a file is one of the pictures handed.
-pub fn handed_as(pictures: &[Handed], worktree: &Path, file: &str) -> bool {
-    pictures
-        .iter()
-        .any(|(path, of)| path == file && of.as_deref().is_none_or(|of| Path::new(of) == worktree))
 }
 
 /// What git is asked of a task's worktrees.

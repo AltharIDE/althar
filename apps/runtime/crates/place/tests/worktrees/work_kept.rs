@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use althar_rt_place::worktrees::checkouts::{
     GaveBack, give_back, overwritten_by, read_checkout, take_checkout,
 };
+use althar_rt_place::worktrees::restored::{restore_detached_worktree, restore_worktree};
 
 use crate::stage::{Stage, althar, git, write};
 
@@ -76,4 +77,73 @@ async fn a_failure_that_is_no_overwrite_names_no_files() {
         .await
         .unwrap_err();
     assert_eq!(overwritten_by(&failed), Vec::<String>::new());
+}
+
+/// The TypeScript has git prune first, and the person's worktree on a disk that isn't plugged in is forgotten: its commits on
+/// no branch, and what is staged in it.
+#[tokio::test]
+async fn a_worktree_put_back_never_has_git_forget_another_whose_folder_is_away() {
+    let (stage, repo) = with_a_log();
+    let (theirs, task) = (
+        stage.root.join("disk/theirs"),
+        stage.root.join("trees/task"),
+    );
+    let at = |path: &PathBuf| path.to_str().unwrap().to_owned();
+    git(&repo, &["worktree", "add", "-q", "--detach", &at(&theirs)]);
+    git(
+        &theirs,
+        &["commit", "-q", "--allow-empty", "-m", "On no branch"],
+    );
+    write(&theirs.join("staged.md"), "staged\n");
+    git(&theirs, &["add", "staged.md"]);
+    let commit = git(&theirs, &["rev-parse", "HEAD"]);
+    fs::rename(stage.root.join("disk"), stage.root.join("unplugged")).unwrap();
+    git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "althar/x", &at(&task)],
+    );
+    let start = git(&task, &["rev-parse", "HEAD"]);
+    let (althar, _) = althar();
+    for detached in [false, true, true] {
+        fs::remove_dir_all(&task).unwrap();
+        if detached {
+            let back = restore_detached_worktree(&althar, &repo, &task, &start);
+            back.await.unwrap();
+        } else {
+            let back = restore_worktree(&althar, &repo, &task, "althar/x");
+            back.await.unwrap();
+        }
+    }
+    // As the task's worktree is named by a link, too, or stood elsewhere on its branch.
+    git(&task, &["switch", "-q", "althar/x"]);
+    fs::rename(stage.root.join("trees"), stage.root.join("moved")).unwrap();
+    let link = stage.root.join("link");
+    std::os::unix::fs::symlink(stage.root.join("moved"), &link).unwrap();
+    fs::remove_dir_all(link.join("task")).unwrap();
+    let named = link.join("task");
+    let back = restore_worktree(&althar, &repo, &named, "althar/x");
+    back.await.unwrap();
+    assert_eq!(git(&named, &["branch", "--show-current"]), "althar/x");
+    fs::rename(stage.root.join("unplugged"), stage.root.join("disk")).unwrap();
+    assert_eq!(git(&theirs, &["rev-parse", "HEAD"]), commit);
+    assert_eq!(git(&theirs, &["status", "--porcelain"]), "A  staged.md");
+}
+
+/// One that is locked is kept, and git says so.
+#[tokio::test]
+async fn a_locked_worktree_is_never_forgotten() {
+    let (stage, repo) = with_a_log();
+    let task = stage.root.join("task");
+    let at = task.to_str().unwrap();
+    git(&repo, &["worktree", "add", "-q", "-b", "althar/x", at]);
+    git(&repo, &["worktree", "lock", at]);
+    fs::remove_dir_all(&task).unwrap();
+    let (althar, _) = althar();
+    let back = restore_worktree(&althar, &repo, &task, "althar/x").await;
+    let said = back.unwrap_err().stderr.clone();
+    assert!(
+        said.contains("locked") || said.contains("already"),
+        "{said}"
+    );
+    assert!(git(&repo, &["worktree", "list"]).contains("[althar/x] locked"));
 }

@@ -4,8 +4,10 @@
 mod calls;
 mod coordinator;
 mod folder_calls;
+mod mending;
 mod readers;
 mod reading;
+mod record_calls;
 mod removing;
 mod stage;
 mod work_kept;
@@ -21,6 +23,15 @@ const LOSES_WORK: [&str; 1] = ["a checkout with an ignored file in the way"];
 /// Every case of packages/runtime/tests/workspace/worktrees/vectors kept in a file run on a repository made by the same steps: the git it
 /// asks for, what it answers and what is on the disk after are the TypeScript's.
 async fn does_as_the_typescript_does(cases: &str, at_least: usize) {
+    held(cases, at_least, |_| false).await;
+}
+
+/// What makes room in the repository for a worktree put back: a prune there, and here the one record in the way (`restored`).
+fn makes_room(args: &Value) -> bool {
+    args[0] == "worktree" && args[1] != "add" && args[1] != "repair"
+}
+
+async fn held(cases: &str, at_least: usize, aside: fn(&Value) -> bool) {
     let cases: Vec<Value> = serde_json::from_str(cases).expect("the vectors are JSON");
     assert!(cases.len() > at_least, "only {} cases", cases.len());
     let mut differ = Vec::new();
@@ -35,7 +46,14 @@ async fn does_as_the_typescript_does(cases: &str, at_least: usize) {
         let calls = case["input"]["calls"].as_array().expect("calls").iter();
         let calls = calls.filter(|call| call[0] != "step");
         for ((call, made), kept) in calls.zip(&made).zip(kept) {
-            if made != kept {
+            let but = |told: &Value| {
+                let mut told = told.clone();
+                if let Some(git) = told["git"].as_array_mut() {
+                    git.retain(|args| !aside(args));
+                }
+                told
+            };
+            if but(made) != but(kept) {
                 differ.push(format!(
                     "{name}: {call}\n  TypeScript: {kept}\n  Rust:       {made}"
                 ));
@@ -59,4 +77,10 @@ async fn every_case_does_to_a_repository_what_the_typescript_does() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_case_does_beside_a_tasks_own_folder_what_the_typescript_does() {
     does_as_the_typescript_does(include_str!("../vectors/folders.json"), 25).await;
+}
+
+/// A task's folders and the record at once: links repaired, folders brought back, a quick task's branch, bases found again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_case_keeps_in_the_record_what_the_typescript_does() {
+    held(include_str!("../vectors/records.json"), 30, makes_room).await;
 }

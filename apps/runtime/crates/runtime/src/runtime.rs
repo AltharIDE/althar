@@ -14,6 +14,7 @@ use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, Services};
+use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_store::follow_ups::FollowUps;
@@ -53,6 +54,8 @@ pub struct Runtime {
     ledger: Ledger,
     follow_ups: FollowUps,
     behind: Behind,
+    /// Worktrees whose link to their repository broke, mended while it runs.
+    _mends: Mends,
 }
 
 impl Runtime {
@@ -121,6 +124,14 @@ impl Runtime {
             opened: after_open.clone(),
             environment: althar_git::environment::Environment::of_this_process(),
         });
+        let repair = WorktreeRepair::new(repair::Parts {
+            git: git.clone(),
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            worktree_root: environment.worktrees.clone(),
+            clock: reading.clock.clone(),
+        });
+        let mends = repair.begin(background, scope, after_open.clone());
         let queries = Queries::new(reading, reads, git);
         let stands = queries
             .read(Lane::Interactive, |connection, _| feed::cursor(connection))
@@ -156,6 +167,7 @@ impl Runtime {
             ledger,
             follow_ups,
             behind: Behind::default(),
+            _mends: mends,
         })
     }
 

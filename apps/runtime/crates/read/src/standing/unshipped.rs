@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use althar_git::Git;
 
-use super::on_git::{Handed, IN_TARGET, handed_as, there};
+use althar_rt_store::evidence::{Handed, handed_as};
+
+use super::on_git::{IN_TARGET, there};
 
 /// Where Althar keeps, by worktree, the commit the person left out what came before: only what comes after counts.
 const LEFT_OUT: &str = "refs/althar/left-out/";

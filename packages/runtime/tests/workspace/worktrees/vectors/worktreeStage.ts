@@ -220,6 +220,8 @@ export const runCase = async (
   one: Case,
   asked: Array<ReadonlyArray<string>>,
   made: Functions = functions(),
+  /** Lets go of what the functions hold in the case's folder, before it goes. */
+  ended: () => Promise<void> = () => Promise.resolve(),
 ): Promise<ReadonlyArray<unknown>> => {
   // Never in a long folder of the computer's own, as macOS' is, which could look like a secret in what is logged.
   const root = realpathSync(mkdtempSync('/tmp/althar-place-'))
@@ -260,6 +262,7 @@ export const runCase = async (
   } finally {
     for (const name of Object.keys(process.env)) if (!(name in before)) delete process.env[name]
     Object.assign(process.env, before)
+    await ended()
     rmSync(root, { recursive: true, force: true })
   }
 }

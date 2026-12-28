@@ -12,10 +12,10 @@ use althar_git::remotes::Which;
 use futures_util::StreamExt;
 
 use super::on_git::{
-    Against, Ahead, AskedAgainst, AskedAhead, AskedOfTrees, Handed, OnTrees, against, ahead,
-    on_trees,
+    Against, Ahead, AskedAgainst, AskedAhead, AskedOfTrees, OnTrees, against, ahead, on_trees,
 };
 use super::unshipped::{Building, Shipping, Unshipped, nothing_built, unshipped};
+use althar_rt_store::evidence::Handed;
 
 /// How many are asked at once: each may start git.
 const AT_ONCE: usize = 8;

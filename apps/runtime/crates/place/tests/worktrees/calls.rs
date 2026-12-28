@@ -21,18 +21,21 @@ use althar_rt_place::worktrees::diffs::{
 use althar_rt_place::worktrees::file_bytes::{HeldFiles, PieceAsked, blob_piece, disk_piece};
 use althar_rt_place::worktrees::removal::{NotRemoved, remove_worktree};
 use althar_rt_place::worktrees::review_copy::snapshot_for_review;
-use althar_rt_place::worktrees::room::files_of;
+use althar_rt_place::worktrees::room::{Room, files_of};
 use althar_rt_store::ReadError;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::record_calls::OnRecord;
+
 pub struct Functions {
     git: Git,
     held: HeldFiles,
+    on_record: OnRecord,
 }
 
 /// A failure by its code, as a client is told it.
-fn told(code: &ErrorCode) -> Value {
+pub fn told(code: &ErrorCode) -> Value {
     serde_json::to_value(code).expect("JSON")
 }
 
@@ -154,7 +157,24 @@ impl Functions {
         Self {
             git,
             held: HeldFiles::new(Arc::new(SystemClock)),
+            on_record: OnRecord::default(),
         }
+    }
+
+    /// Git as Althar runs it, asked while another is.
+    pub async fn on_git(&self, folder: PathBuf, args: Value) -> Result<Value, Value> {
+        let said = self.git.git(&folder, strings(&args)).await;
+        said.map(Value::from).map_err(git_failed)
+    }
+
+    /// What is free on the disk, from now on.
+    pub async fn with_room(&self, room: Room) {
+        self.on_record.with_room(&self.git, room).await;
+    }
+
+    /// Brings a task's folders back, asked while another is.
+    pub async fn back(&self, task: &str) -> Result<bool, Value> {
+        self.on_record.back(task).await
     }
 
     /// Calls a function by its name in the TypeScript.
@@ -235,6 +255,8 @@ impl Functions {
                 let piece = blob_piece(git, &self.held, at, text(1), text(2), &asked).await;
                 answered(piece).map(versioned)
             }
+            "launch" | "rows" | "sweep" | "mend" | "git" | "bringBack" | "unbranched"
+            | "branchOnFirstWrite" | "findBasesAgain" => self.on_record.call(git, name, args).await,
             _ => crate::folder_calls::call(git, name, args).await,
         }
     }

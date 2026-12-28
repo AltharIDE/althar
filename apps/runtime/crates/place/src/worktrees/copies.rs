@@ -16,9 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use althar_agents::paths::normalize;
 use althar_agents::processes::remove_fully;
-use althar_agents::system::System;
 use althar_git::files::{node_says, quoted};
 use althar_git::{Git, GitFailed, Target};
 use althar_kit::background::KeyedLock;
@@ -27,7 +25,7 @@ use althar_kit::files::real_path;
 use althar_kit::js::{self, patterns};
 use futures_util::future::BoxFuture;
 
-use super::on_disk;
+use super::{on_disk, resolved};
 
 /// How long a copy's remote has to answer: what waits for the copy waits for it.
 pub const REMOTE_WITHIN: Duration = Duration::from_secs(15);
@@ -115,12 +113,6 @@ pub(super) fn kind_of(path: &Path) -> Kind {
         Ok(_) => Kind::Other,
         Err(_) => Kind::None,
     }
-}
-
-/// A path git named from a folder, whole.
-fn resolved(from: &Path, named: &str) -> PathBuf {
-    let system = System::here();
-    normalize(system, &from.join(named).to_string_lossy()).into()
 }
 
 /// A path without the `.git` it ends in, and `end`: what Althar keeps of a mirror beside it.
@@ -287,9 +279,7 @@ impl Copies {
     /// Reads a copy while no refresh of it is under way, so what is read is the copy as checked out, never half of one.
     pub async fn while_held<F: Future>(&self, root: &Path, read: F) -> F::Output {
         let key = resolved(root, "").to_string_lossy().into_owned();
-        self.refreshing
-            .with_lock(key.trim_end_matches('/'), read)
-            .await
+        self.refreshing.with_lock(&key, read).await
     }
 
     /// A copy at `path`, detached at `base` as the remote has it, or offline as this computer has it: made if it isn't

@@ -314,6 +314,7 @@ dependencies = [
  "althar-protocol",
  "althar-record",
  "althar-rt-api",
+ "althar-rt-place",
  "althar-rt-read",
  "althar-rt-store",
  "althar-rt-workflow",

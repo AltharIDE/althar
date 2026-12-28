@@ -11,6 +11,8 @@ use althar_agents::processes::{RemoveFailed, remove_fully};
 use althar_git::{Git, GitFailed};
 use althar_kit::js::patterns;
 
+use super::restored::forget_gone;
+
 /// Why a worktree wasn't removed.
 #[derive(Debug, thiserror::Error)]
 pub enum NotRemoved {
@@ -66,6 +68,7 @@ pub async fn remove_worktree(git: &Git, repository: &Path, path: &Path) -> Resul
         return Err(forced.into());
     }
     remove_folder(path).await?;
-    git.git(repository, ["worktree", "prune"]).await?;
+    // The record of this one alone, where the TypeScript prunes every worktree whose folder isn't there now (`restored`).
+    forget_gone(git, repository, path, None).await?;
     Ok(())
 }

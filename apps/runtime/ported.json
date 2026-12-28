@@ -569,8 +569,8 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"]
     },
     "packages/runtime/tests/workspace/worktrees/room.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs"],
-      "owed": "What a folder needs and when it is refused is held; a new task's, a review's copy and a folder brought back come with tasks (R2) and reviews (R4)."
+      "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/mending.rs"],
+      "owed": "What a folder needs, when it is refused and one brought back are held; a new task's and a review's copy come with tasks (R2) and reviews (R4)."
     },
     "packages/runtime/tests/workspace/worktrees/worktreeRemoval.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/main.rs"],
@@ -583,8 +583,8 @@
     },
     "packages/runtime/tests/workspace/worktrees/historyRewrite.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"],
-      "owed": "Finding a base after a rewrite is held; what records it, and Ship and merging that ask for it, come with tasks and changes (R2, R4)."
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json", "apps/runtime/crates/place/tests/vectors/records.json"],
+      "owed": "Finding a base after a rewrite, and what records it, are held; Ship and merging that ask for it come with changes (R4)."
     },
     "packages/runtime/tests/workspace/worktrees/unknownBase.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
@@ -607,6 +607,28 @@
       "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"],
       "owed": "What a card says of a step, its waits and why it is held is held; the notes in a thread come with errands (R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/worktreeRepair.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/mending.rs",
+        "apps/runtime/crates/runtime/tests/program.rs",
+        "apps/runtime/crates/git/tests/git/links.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/worktreeRepairWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/worktrees/repair_words.rs"]
+    },
+    "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
+      "owed": "A quick task's branch as its lead first writes, in one repository or several, is held; its turns, rounds, plans and moves come with tasks and sessions (R2, R3)."
+    },
+    "packages/runtime/tests/workflow/tasks/folderCleanup.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/mending.rs", "apps/runtime/crates/place/tests/worktrees/work_kept.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
+      "owed": "A folder brought back is held; what removes one, measures it and sets it up again comes with launches (R2)."
     },
     "packages/runtime/tests/workspace/worktrees/coordinatorCopies.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/coordinator.rs"],
