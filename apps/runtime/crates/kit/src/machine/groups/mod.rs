@@ -24,10 +24,14 @@ use tokio::time::Instant;
 
 use super::reader;
 
+#[cfg(target_os = "linux")]
+pub mod cgroups;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 use unix as platform;
+#[cfg(unix)]
+pub use unix::hand_over;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -141,6 +145,9 @@ pub struct TreeOptions {
     /// The worker whose commands share one scheduling job on Windows: letters, digits, `-` and `_`, up to 128 of them;
     /// any other, or none, is `anonymous`'s.
     pub owner: Option<String>,
+    /// The Linux group its processes join before the command runs (`cgroups`); where it won't take them, they run as
+    /// they would have.
+    pub cgroup: Option<std::path::PathBuf>,
 }
 
 /// A tree of processes Althar owns: the process it started and everything that started in turn. Let go without being
@@ -374,6 +381,7 @@ mod tests {
             owner_of(&TreeOptions {
                 background: true,
                 owner: owner.map(str::to_owned),
+                ..TreeOptions::default()
             })
             .to_owned()
         };

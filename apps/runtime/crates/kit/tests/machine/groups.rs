@@ -151,7 +151,7 @@ async fn lowers_background_work_and_what_it_starts() {
         "sleep 30 & echo $!; wait",
         &TreeOptions {
             background: true,
-            owner: None,
+            ..plain()
         },
     );
     let started: u32 = first_line(&mut child).parse().expect("a pid");
@@ -286,6 +286,7 @@ async fn lowers_background_work_below_the_persons() {
         &TreeOptions {
             background: true,
             owner: Some("althar-kit-test".to_owned()),
+            ..plain()
         },
     );
     assert_eq!(first_line(&mut lowered), "BelowNormal");

@@ -41,6 +41,28 @@ pub fn packages() -> tempfile::TempDir {
 }
 
 /// A folder by its real path.
+#[cfg(unix)]
 pub fn real(path: &Path) -> std::path::PathBuf {
     std::fs::canonicalize(path).expect("a real path")
+}
+
+/// Waits until `done` says so, looking every 10 ms, for up to `limit`; whether it did.
+#[cfg(unix)]
+pub async fn until(limit: std::time::Duration, mut done: impl FnMut() -> bool) -> bool {
+    let end = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < end {
+        if done() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    done()
+}
+
+/// Where a test's processes start: on a registry of its own, in this process's environment.
+#[cfg(unix)]
+pub fn processes() -> althar_agents::processes::Processes {
+    let clock = althar_kit::clock::SystemClock::shared();
+    let background = althar_kit::background::Background::new(clock);
+    althar_agents::processes::Processes::new(&background, Variables::of_this_process())
 }

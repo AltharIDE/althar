@@ -183,6 +183,20 @@ impl Ended {
 
     /// A command that couldn't start, with Node's words for why.
     fn failed(command: &OsStr, error: &std::io::Error) -> Self {
+        Self {
+            code: None,
+            signal: None,
+            error: Some(StartError::of(command, error)),
+            stdout: String::new(),
+            stderr: String::new(),
+            over: false,
+        }
+    }
+}
+
+impl StartError {
+    /// Why a command couldn't start, in Node's words.
+    pub fn of(command: &OsStr, error: &std::io::Error) -> Self {
         // A program Rust itself didn't find on Windows' path comes with no code of the system's.
         let missing = error.kind() == std::io::ErrorKind::NotFound;
         let code = match error.raw_os_error() {
@@ -195,17 +209,15 @@ impl Ended {
             None => format!("spawn {name}: {error}"),
         };
         Self {
-            code: None,
-            signal: None,
-            error: Some(StartError {
-                message,
-                code: code.map(str::to_owned),
-            }),
-            stdout: String::new(),
-            stderr: String::new(),
-            over: false,
+            message,
+            code: code.map(str::to_owned),
         }
     }
+}
+
+/// How a process ended, by its status, as Node says it: its exit code, or the signal that ended it.
+pub fn exit_of(status: std::process::ExitStatus) -> (Option<i64>, Option<String>) {
+    platform::exit_of(status)
 }
 
 /// A command started: its end, and a way to stop it.

@@ -4,8 +4,10 @@
 #![warn(missing_docs)]
 
 mod dates;
+pub mod failures;
 pub mod json;
 pub mod paths;
+pub mod processes;
 pub mod programs;
 pub mod registry;
 pub mod system;

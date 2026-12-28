@@ -41,6 +41,50 @@ pub(crate) fn lower(command: &mut Command) {
     }
 }
 
+/// Has the command join a Linux group before it runs, so everything it starts is in it. Where the group can't be opened
+/// or won't take it, it runs where it was.
+#[cfg(target_os = "linux")]
+pub(crate) fn joins(command: &mut Command, group: &std::path::Path) {
+    use std::os::fd::AsRawFd as _;
+
+    let Ok(members) = std::fs::OpenOptions::new()
+        .write(true)
+        .open(group.join("cgroup.procs"))
+    else {
+        return;
+    };
+    // SAFETY: the closure runs in the child between fork and exec; it calls only write, which is async-signal-safe, on a
+    // file it holds open, and ignores what it answers. "0" is the process that writes it.
+    unsafe {
+        command.pre_exec(move || {
+            libc::write(members.as_raw_fd(), c"0".as_ptr().cast(), 1);
+            Ok(())
+        });
+    }
+}
+
+/// Hands the command a file as the descriptor `at`, past its own three.
+pub(crate) fn passes_on(command: &mut Command, file: std::os::fd::OwnedFd, at: libc::c_int) {
+    use std::os::fd::AsRawFd as _;
+
+    // SAFETY: the closure runs in the child between fork and exec; it calls only dup2 and fcntl, which are
+    // async-signal-safe, on a file it holds open: `at` is the child's own from here, and stays open past exec.
+    unsafe {
+        command.pre_exec(move || {
+            let given = file.as_raw_fd();
+            let done = if given == at {
+                libc::fcntl(at, libc::F_SETFD, 0)
+            } else {
+                libc::dup2(given, at)
+            };
+            if done == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// A pid as the system takes it, for one that can be signalled: never 0 or 1, which as a group would be this process's
 /// own or every process's.
 pub(crate) fn signallable(pid: u32) -> Option<libc::pid_t> {

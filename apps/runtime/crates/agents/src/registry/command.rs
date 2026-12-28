@@ -151,8 +151,9 @@ impl PartialEq for OutOnDevice {
 }
 
 /// How to start a process: a command, its arguments, extra environment, and which of Althar's own environment variables it
-/// may inherit beyond the common ones (`processes::environment`).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// may inherit beyond the common ones (`processes::environment`). One printed says no argument: a launch out on the
+/// device carries its environment in them.
+#[derive(Clone, Default, PartialEq)]
 pub struct LaunchSpec {
     /// The program.
     pub command: String,
@@ -170,6 +171,16 @@ pub struct LaunchSpec {
     pub verbatim: bool,
     /// Where this command isn't here but out on the device (a Flatpak): how it is run there instead.
     pub on_device: Option<OutOnDevice>,
+}
+
+impl fmt::Debug for LaunchSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LaunchSpec")
+            .field("command", &self.command)
+            .field("args", &format_args!("{} of them", self.args.len()))
+            .field("env", &self.env)
+            .finish_non_exhaustive()
+    }
 }
 
 impl LaunchSpec {
