@@ -1,10 +1,8 @@
 import { mcpCallOf, type PermissionRequest } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 
-import { irreversibleOf } from '../../../src/policy/rules/irreversible'
-import { mcpActOf } from '../../../src/store/tools/mcpActs'
-import { MVP_RULES, type RuleContext } from '../../../src/policy/rules/ruleContext'
-import { decide } from '../../../src/policy/rules/rules'
+import type { RuleContext } from '../../../src/policy/rules/ruleContext'
+import { decide, irreversibleOf, mcpActOf, MVP_RULES } from '../../support/heldRules'
 
 const context: RuleContext = { worktree: '/work/althar/runs', defaultBranch: 'main', taskBranch: 'althar/runs' }
 const everything: RuleContext = { ...context, project: { ...MVP_RULES, mode: 'allow' } }

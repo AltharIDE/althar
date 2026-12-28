@@ -7,8 +7,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { guard, guardEnv, guardHolds, passGuard } from '../../../src/policy/rules/pushGuard'
-import { gitRunsOf } from '../../../src/policy/rules/rules'
 import { guardStopIn } from '../../../src/store/tools/toolCalls'
+import { gitRunsOf } from '../../support/heldRules'
 
 /*
  * A lead's git stops what can't be undone from its task (ADR-071), wherever

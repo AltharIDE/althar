@@ -7,12 +7,23 @@ import type { PermissionRequest } from '@althar/provider-adapters'
 import { removeTreeSync } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 
-import { ALTHAR_TOOL, OFFLINE, decideReader } from '../../../src/policy/rules/readerRules'
-import { MVP_RULES, type ProjectRuleSet, RULES, type RuleContext, sayRules } from '../../../src/policy/rules/ruleContext'
-import { cdTarget, commandOf, pathsOf } from '../../../src/policy/rules/rulePaths'
-import { alwaysOf, decide, matchesPattern, refusesHostsUnder } from '../../../src/policy/rules/rules'
-import { parseCommandLine, shortCommand, withoutQuotedHeredocs } from '../../../src/policy/rules/shellCommands'
+import { ALTHAR_TOOL, OFFLINE } from '../../../src/policy/rules/readerRules'
+import { MVP_RULES, type ProjectRuleSet, RULES, type RuleContext } from '../../../src/policy/rules/ruleContext'
 import { essentials } from '../../../src/store/tools/toolCalls'
+import {
+  alwaysOf,
+  cdTarget,
+  commandOf,
+  decide,
+  decideReader,
+  matchesPattern,
+  parseCommandLine,
+  pathsOf,
+  refusesHostsUnder,
+  sayRules,
+  shortCommand,
+  withoutQuotedHeredocs,
+} from '../../support/heldRules'
 
 const worktree = '/work/meridian/retry/app'
 /**

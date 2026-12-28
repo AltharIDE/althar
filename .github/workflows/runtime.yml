@@ -29,10 +29,15 @@ on:
       - 'packages/runtime/scripts/**'
       - 'packages/runtime/src/api/testing/**'
       - 'packages/runtime/src/kit/**'
-      - 'packages/runtime/src/policy/rules/pushGuard.ts'
+      - 'packages/runtime/src/policy/**'
       - 'packages/runtime/src/store/instance/clientContext.ts'
+      - 'packages/runtime/src/store/tools/mcpActs.ts'
       - 'packages/runtime/tests/kit/**'
-      - 'packages/runtime/tests/policy/rules/pushGuard.test.ts'
+      - 'packages/runtime/tests/policy/**'
+      - 'packages/runtime/tests/store/tools/mcpActs.test.ts'
+      - 'packages/runtime/tests/support/heldRules.ts'
+      - 'packages/runtime/tests/support/rule*.ts'
+      - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
       - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
       - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
       - 'apps/desktop/e2e/startupProfile.ts'
@@ -79,6 +84,11 @@ jobs:
       - run: bun run test tests/states/lifecycles.test.ts tests/values/ids.test.ts tests/values/time.test.ts --maxWorkers=1
         working-directory: packages/domain
       - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors --maxWorkers=1
+        working-directory: packages/runtime
+      # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts).
+      - run: >-
+          bunx vitest run tests/policy/rules tests/policy/permissions/callAccess.test.ts tests/store/tools/mcpActs.test.ts
+          tests/workspace/tasks/automationWords.test.ts --maxWorkers=1
         working-directory: packages/runtime
 
   verify:

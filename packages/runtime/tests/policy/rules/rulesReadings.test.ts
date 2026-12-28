@@ -3,10 +3,8 @@ import { resolve } from 'node:path'
 import type { PermissionRequest } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 
-import { decideReader } from '../../../src/policy/rules/readerRules'
 import type { RuleContext } from '../../../src/policy/rules/ruleContext'
-import { decide, decideInside, gitRunsOf, tallyKindOf } from '../../../src/policy/rules/rules'
-import { parseCommandLine, shortCommand } from '../../../src/policy/rules/shellCommands'
+import { decide, decideInside, decideReader, gitRunsOf, parseCommandLine, shortCommand, tallyKindOf } from '../../support/heldRules'
 
 /*
  * How the rules read a line where they read it only in part: what a script,

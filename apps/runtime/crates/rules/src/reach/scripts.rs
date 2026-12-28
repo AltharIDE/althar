@@ -1,0 +1,207 @@
+//! What a repository's package.json files say: its package manager, its workspaces, and the scripts worth running by hand,
+//! each with the command that runs it (packages/runtime/src/kit/machine/runCommand.ts, as far as `reach` needs it).
+
+use crate::js::{self, pattern::patterns};
+use crate::json::{Json, Object};
+use crate::paths::Paths;
+use crate::system::Disk;
+
+patterns! {
+    /// A workspaces pattern for the folders in one, `apps/*` or `apps/**`, and that folder.
+    WILD = new(r"^(.*?)/\*\*?$");
+}
+
+/// The package managers, by the lockfile that names each.
+const MANAGERS: [(&str, &str); 5] = [
+    ("bun.lock", "bun"),
+    ("bun.lockb", "bun"),
+    ("pnpm-lock.yaml", "pnpm"),
+    ("yarn.lock", "yarn"),
+    ("package-lock.json", "npm"),
+];
+
+/// Scripts only an install, a publish or a version bump runs: never something to run by hand.
+const LIFECYCLE: [&str; 11] = [
+    "preinstall",
+    "install",
+    "postinstall",
+    "prepare",
+    "prepublish",
+    "prepublishOnly",
+    "prepack",
+    "postpack",
+    "preversion",
+    "version",
+    "postversion",
+];
+
+/// A repository on the disk: the folder a project works in, and its root, where that is above it.
+#[derive(Clone, Copy)]
+pub(super) struct Repository<'a> {
+    pub folder: &'a str,
+    pub root: &'a str,
+    pub paths: &'a Paths,
+    pub disk: &'a dyn Disk,
+}
+
+/// A script a package.json says.
+pub(super) struct Script {
+    pub name: String,
+    /// What the script itself says.
+    pub body: String,
+    /// What runs it from the repository's root: `bun run dev`, `bun --filter @althar/ui storybook`.
+    pub command: String,
+}
+
+impl Repository<'_> {
+    /// Whether a file is in the folder or at the root.
+    pub fn has(&self, file: &str) -> bool {
+        [self.folder, self.root]
+            .iter()
+            .any(|at| self.disk.exists(&self.paths.join(&[at, file])))
+    }
+
+    /// The package manager its lockfile names, or none.
+    pub fn manager(&self) -> Option<&'static str> {
+        MANAGERS
+            .iter()
+            .find(|(lockfile, _)| self.has(lockfile))
+            .map(|(_, name)| *name)
+    }
+
+    /// The package.json in a folder; none where it has none, or one that doesn't read.
+    fn manifest_in(&self, folder: &str) -> Option<Object> {
+        let text = self
+            .disk
+            .read(&self.paths.join(&[folder, "package.json"]))?;
+        match serde_json::from_str(&text).ok()? {
+            Json::Object(manifest) => Some(manifest),
+            _ => None,
+        }
+    }
+
+    /// The folders a workspaces pattern names: for `apps/*`, each folder in apps with a package.json; for `apps/web`, that
+    /// one.
+    fn workspace_folders(&self, pattern: &str) -> Vec<String> {
+        if pattern.starts_with('!') {
+            return Vec::new();
+        }
+        let is_package = |folder: &str| {
+            let manifest = self.paths.join(&[folder, "package.json"]);
+            self.disk.exists(&manifest)
+        };
+        let Some([_, wild]) = WILD.exec::<2>(pattern.trim_end_matches('/')) else {
+            let folder = self.paths.join(&[self.folder, pattern]);
+            // The TypeScript looks for its package.json by the pattern as it is written.
+            let there = self
+                .disk
+                .exists(&self.paths.join(&[self.folder, pattern, "package.json"]));
+            return if there { vec![folder] } else { Vec::new() };
+        };
+        let parent = self.paths.join(&[self.folder, wild.unwrap_or("")]);
+        let mut folders: Vec<String> = self
+            .disk
+            .folders(&parent)
+            .iter()
+            .map(|name| self.paths.join(&[&parent, name]))
+            .filter(|child| is_package(child))
+            .collect();
+        // As JavaScript sorts text, by its UTF-16 units.
+        folders.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        folders
+    }
+
+    /// Each workspace's folder and package.json, where it has one that reads.
+    fn workspaces(&self, manifest: &Object) -> Vec<(String, Object)> {
+        let named = manifest.get("workspaces");
+        let patterns = named
+            .and_then(Json::array)
+            .or_else(|| named?.field("packages")?.array())
+            .unwrap_or(&[]);
+        let folders = patterns
+            .iter()
+            .filter_map(Json::text)
+            .flat_map(|pattern| self.workspace_folders(pattern));
+        js::once(folders)
+            .into_iter()
+            .filter_map(|folder| {
+                let inner = self.manifest_in(&folder)?;
+                Some((folder, inner))
+            })
+            .collect()
+    }
+
+    /// Every package its package.json and its workspaces' depend on.
+    pub fn packages(&self) -> Vec<String> {
+        let Some(manifest) = self.manifest_in(self.folder) else {
+            return Vec::new();
+        };
+        let workspaces = self.workspaces(&manifest);
+        let manifests = std::iter::once(&manifest).chain(workspaces.iter().map(|(_, inner)| inner));
+        let named = manifests.flat_map(|manifest| {
+            ["dependencies", "devDependencies", "optionalDependencies"]
+                .into_iter()
+                .filter_map(|field| manifest.get(field)?.object())
+                .flat_map(Object::keys)
+                .map(str::to_owned)
+        });
+        js::once(named)
+    }
+
+    /// The scripts of its package.json, then of each of its workspaces.
+    pub fn scripts(&self) -> Vec<Script> {
+        let Some(manifest) = self.manifest_in(self.folder) else {
+            return Vec::new();
+        };
+        let manager = self.manager().unwrap_or("npm");
+        let mut scripts: Vec<Script> = scripts_of(&manifest)
+            .into_iter()
+            .map(|(name, body)| Script {
+                name: name.to_owned(),
+                body: body.to_owned(),
+                command: format!("{manager} run {name}"),
+            })
+            .collect();
+        for (folder, inner) in self.workspaces(&manifest) {
+            // With `/`, as a package manager's filter and the person write it, on Windows too.
+            let path = self.paths.relative(self.folder, &folder);
+            let path = path.replace(self.paths.separator(), "/");
+            let named = inner.get("name").and_then(Json::text);
+            // A workspace with no name is named by its folder, which Yarn can't run it by.
+            if named.is_none() && manager == "yarn" {
+                continue;
+            }
+            let workspace = named.map_or_else(|| format!("./{path}"), str::to_owned);
+            for (name, body) in scripts_of(&inner) {
+                scripts.push(Script {
+                    name: name.to_owned(),
+                    body: body.to_owned(),
+                    command: in_workspace(manager, &workspace, name),
+                });
+            }
+        }
+        scripts
+    }
+}
+
+/// How a workspace's script runs from the repository's root, by the package manager's own words for it.
+fn in_workspace(manager: &str, workspace: &str, script: &str) -> String {
+    match manager {
+        "bun" | "pnpm" => format!("{manager} --filter {workspace} {script}"),
+        "yarn" => format!("yarn workspace {workspace} {script}"),
+        _ => format!("npm run {script} --workspace {workspace}"),
+    }
+}
+
+/// A package.json's scripts worth running by hand, as name and body.
+fn scripts_of(manifest: &Object) -> Vec<(&str, &str)> {
+    let scripts = manifest.get("scripts").and_then(Json::object);
+    scripts.map_or_else(Vec::new, |scripts| {
+        scripts
+            .entries()
+            .into_iter()
+            .filter(|(name, _)| !LIFECYCLE.contains(name))
+            .filter_map(|(name, body)| Some((name, body.text()?)))
+            .collect()
+    })
+}

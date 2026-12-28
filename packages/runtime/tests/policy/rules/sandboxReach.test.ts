@@ -1,4 +1,3 @@
-import { hostOf, runsOutside } from '@althar/contracts'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,21 +13,24 @@ import { Policies } from '../../../src/policy/policies'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { essentials } from '../../../src/store/tools/toolCalls'
 import * as Runtime from '../../../src/runtime'
+import { agents, SECRET_PLACES } from '@althar/provider-adapters'
+import { Sessions } from '../../../src/sessions/sessions'
+import { upFrontSaid } from '../../../src/sessions/state'
 import {
   ALWAYS,
-  commandsIn,
+  cachesOf,
+  hostOf,
   hostsIn,
   hostsOfRemote,
   hostsOfTracker,
+  reachedIn as commandsIn,
   runCommandsOf,
+  runsOutside,
   setupCommandsOf,
+  TOOL_PLACES,
   withEdits,
   writesIn,
-} from '../../../src/policy/rules/sandboxReach'
-import { agents, SECRET_PLACES } from '@althar/provider-adapters'
-import { cachesOf, TOOL_PLACES } from '../../../src/policy/rules/toolPlaces'
-import { Sessions } from '../../../src/sessions/sessions'
-import { upFrontSaid } from '../../../src/sessions/state'
+} from '../../support/heldRules'
 import { fakeSandbox, repository, runtime, sessionMetas, turns, until } from '../../support/support'
 
 /*

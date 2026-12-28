@@ -1,0 +1,113 @@
+//! What a lead's sandbox lets through from the start, and the guard its git runs, held to the TypeScript's
+//! (packages/runtime/tests/policy/rules/reachVectors.test.ts, with `ALTHAR_WRITE_VECTORS=1`).
+
+#[path = "support/disk.rs"]
+mod disk;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use althar_rules::push_guard::{GUARD, HOOK, HOOKS};
+use althar_rules::reach::{always, commands_in, hosts_in, hosts_of_remote, writes_in};
+use althar_rules::system::{Machine, Platform};
+use althar_rules::tool_places::{TOOL_PLACES, caches_of};
+use disk::MadeDisk;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Debug, Deserialize)]
+struct Case {
+    name: String,
+    input: Value,
+    output: Value,
+}
+
+/// A repository, by its files.
+#[derive(Debug, Deserialize)]
+struct Repository {
+    folder: String,
+    root: String,
+    files: BTreeMap<String, String>,
+}
+
+fn worked_out(repository: &Repository) -> Value {
+    let Repository {
+        folder,
+        root,
+        files,
+    } = repository;
+    let machine = Machine {
+        platform: Platform::Linux,
+        home: "/home/ada".to_owned(),
+        cwd: "/repo/packages/runtime".to_owned(),
+        drives: Vec::new(),
+        temp: "/tmp".to_owned(),
+        disk: Arc::new(MadeDisk::of_files(files.clone())),
+    };
+    let commands = |platform| commands_in(folder, root, platform, &machine);
+    assert_eq!(commands(Platform::Windows), commands(Platform::Linux));
+    json!({
+        "commands": [commands(Platform::MacOs), commands(Platform::Linux)],
+        "hosts": hosts_in(folder, root, &machine),
+        "writes": writes_in(folder, root, Platform::Linux, &machine),
+    })
+}
+
+fn hold(vectors: &str) {
+    let cases: Vec<Case> = serde_json::from_str(vectors).expect("the vectors are JSON");
+    let mut held: BTreeMap<String, usize> = BTreeMap::new();
+    for Case {
+        name,
+        input,
+        output,
+    } in cases
+    {
+        let (kind, rest) = name.split_once(' ').unwrap_or((&name, ""));
+        *held.entry(kind.to_owned()).or_default() += 1;
+        let answer = match kind {
+            // Held where the list is, `places/secrets.rs`.
+            "secrets" => continue,
+            "tool" => {
+                let tool = TOOL_PLACES.iter().find(|tool| tool.name == rest);
+                let tool = tool.unwrap_or_else(|| panic!("{rest} isn't listed"));
+                let platforms: Vec<Platform> = serde_json::from_value(input).expect("systems");
+                json!(
+                    platforms
+                        .iter()
+                        .map(|&on| caches_of(tool, on))
+                        .collect::<Vec<_>>()
+                )
+            }
+            "always" => json!(always(serde_json::from_value(input).expect("a system"))),
+            "hooks" => {
+                let mut hooks = HOOKS;
+                hooks.sort_unstable();
+                assert_eq!(json!(hooks), input);
+                json!([HOOK])
+            }
+            "guard" => json!(GUARD),
+            "repository" => worked_out(&serde_json::from_value(input).expect("a repository")),
+            "remote" => json!(hosts_of_remote(input.as_str().expect("a remote"))),
+            kind => panic!("no vector is of {kind}"),
+        };
+        assert_eq!(answer, output, "{name}");
+    }
+    assert_eq!(held.get("tool"), Some(&TOOL_PLACES.len()));
+    assert!(
+        held.get("repository") >= Some(&100) && held.get("remote") >= Some(&50),
+        "{held:?}"
+    );
+}
+
+#[test]
+fn lets_through_what_the_typescript_does() {
+    hold(include_str!("vectors/reach.json"));
+}
+
+/// More repositories than are kept, from `ALTHAR_FUZZ`, a file `reachVectors.test.ts` wrote with more of them.
+#[test]
+#[ignore = "needs a file made for it"]
+fn lets_through_what_the_typescript_does_of_more() {
+    let file = std::env::var("ALTHAR_FUZZ").expect("ALTHAR_FUZZ names a file");
+    hold(&std::fs::read_to_string(file).expect("the file reads"));
+}

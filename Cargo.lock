@@ -173,10 +173,15 @@ dependencies = [
 name = "althar-rules"
 version = "0.0.0"
 dependencies = [
+ "althar-access",
+ "althar-domain",
  "althar-kit",
  "regex",
+ "ryu-js",
  "serde",
  "serde_json",
+ "tempfile",
+ "url",
 ]
 
 [[package]]
