@@ -136,7 +136,7 @@ fn of_github(step: &Step) -> Option<Value> {
         }
         "issueCommentRequest" => {
             let product = products::product_info(text(&step.input[0]))?.product;
-            let options = &step.input[3];
+            let options = step.input.get(3).cloned().unwrap_or_default();
             let (id, parent) = (options["id"].as_str(), options["parent"].as_str());
             let (issue, body) = (discussed(&step.input[1]), text(&step.input[2]));
             ended(issue_comment_request(product, issue, body, id, parent))

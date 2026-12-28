@@ -185,4 +185,33 @@ describe('What GitLab needs before a merge request merges', () => {
     assert.deepStrictEqual(asked('requested_changes'), [{ kind: 'changes_requested', state: 'unmet', who: ['cy'] }])
     assert.deepStrictEqual(asked('ci_must_pass'), [{ kind: 'changes_requested', state: 'unknown', who: ['cy'] }])
   })
+
+  it('approvals no one is left to give, a code owner’s rule that names no one, and what it says nothing of', () => {
+    const needsOf = (given: Partial<Parameters<typeof gitlabRulesOf>[0]>) =>
+      gitlabRulesOf({ project: {}, request: {}, approvals: null, state: null, reviewers: null, ...given }).needs
+    assert.deepStrictEqual(needsOf({}), [])
+    assert.deepStrictEqual(needsOf({ approvals: { approvals_left: 1 } }), [{ kind: 'approvals', state: 'unmet', have: 0, who: [] }])
+    assert.deepStrictEqual(needsOf({ approvals: { approvals_required: 1 } }), [
+      { kind: 'approvals', state: 'met', have: 0, need: 1, who: [] },
+    ])
+    assert.deepStrictEqual(needsOf({ approvals: {} }), [])
+    assert.deepStrictEqual(
+      needsOf({ state: { rules: [{ rule_type: 'code_owner' }, { rule_type: 'code_owner', approvals_required: 1, approved: false }] } }),
+      [{ kind: 'code_owners', state: 'waiting', who: [] }],
+    )
+    assert.deepStrictEqual(needsOf({ request: { detailed_merge_status: 'requested_changes' } }), [
+      { kind: 'changes_requested', state: 'unmet' },
+    ])
+    const discussions = { only_allow_merge_if_all_discussions_are_resolved: true }
+    assert.deepStrictEqual(
+      [true, false, undefined].map((resolved) =>
+        needsOf({ project: discussions, request: resolved === undefined ? {} : { blocking_discussions_resolved: resolved } }),
+      ),
+      ['met', 'unmet', 'unknown'].map((state) => [{ kind: 'conversations', state }] as never),
+    )
+    assert.deepStrictEqual(needsOf({ project: { merge_method: 'rebase_merge' } }), [{ kind: 'up_to_date', state: 'unknown' }])
+    assert.deepStrictEqual(needsOf({ request: { detailed_merge_status: 'need_rebase', diverged_commits_count: 0 } }), [
+      { kind: 'up_to_date', state: 'unmet' },
+    ])
+  })
 })

@@ -171,4 +171,50 @@ describe('authenticated service calls', () => {
       assert.strictEqual((yield* Effect.flip(api.request({ query: 'query { viewer { id } }' }))).reason, 'unauthorized')
     }),
   )
+
+  it.effect('refuses a call that isn’t one its service takes, and says which rule it breaks', () =>
+    Effect.gen(function* () {
+      const github = 'https://api.github.com'
+      const query = 'query { viewer { id } }'
+      const refused = [
+        ['github', 'http://api.github.com', { path: '/user' }, 'must use HTTPS'],
+        ['jira_cloud', 'https://jira.test/rest/api/3', { query, namespace: 'agile' }, 'does not take a Jira API namespace'],
+        ['github', github, { query, path: '/user' }, 'without path, body or another method'],
+        ['github', github, { query, body: {} }, 'without path, body or another method'],
+        ['github', github, { query, method: 'GET' }, 'without path, body or another method'],
+        ['trello', 'https://api.trello.com/1', { query }, 'has no GraphQL API'],
+        ['linear', 'https://api.linear.app', { path: '/issues' }, 'take a GraphQL query or mutation'],
+        ['github', github, {}, 'starting with one slash'],
+        ['github', github, { path: '/issues', method: 'TRACE' }, 'Unsupported API method'],
+        ['github', github, { path: '/issues', body: { a: 1 } }, 'takes no request body'],
+        ['github', github, { path: '/graphql', method: 'POST' }, 'must use query'],
+        ['github', github, { path: '/repos/a/b?x=1', method: 'PATCH' }, 'outside the fallback'],
+      ] as const
+      for (const [product, root, request, why] of refused) {
+        const error = yield* Effect.flip(prepareApi(product, root, request))
+        assert.strictEqual(error.reason, 'rejected')
+        assert.include(error.message, why)
+      }
+      // This computer's own server is called without TLS, and a query says it is a POST where it says anything.
+      for (const host of ['localhost', '127.0.0.1'])
+        assert.strictEqual((yield* prepareApi('gitlab', `http://${host}:8080/api/v4`, { path: '/user' })).write, false)
+      assert.isFalse((yield* prepareApi('github', github, { query, method: 'POST' })).write)
+    }),
+  )
+  it.effect('says a GraphQL answer it can’t read, or one with no data, is no answer', () =>
+    Effect.gen(function* () {
+      for (const answer of [[1], {}, { data: null }, { data: 'done' }]) {
+        const { fetch } = stubFetch([['POST', 'https://api.linear.app/graphql', { json: answer }]])
+        const api = makeServiceApi('linear', {
+          fetch,
+          apiUrl: 'https://api.linear.app',
+          webUrl: 'https://linear.app',
+          credential: Effect.succeed({ kind: 'key', token: 't' }),
+        })
+        const error = yield* Effect.flip(api.request({ query: 'query { viewer { id } }' }))
+        assert.strictEqual(error.reason, 'invalid_response')
+        assert.include(error.message, Array.isArray(answer) ? 'did not return GraphQL' : 'returned no data')
+      }
+    }),
+  )
 })

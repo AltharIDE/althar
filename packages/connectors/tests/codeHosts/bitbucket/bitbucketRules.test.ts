@@ -226,4 +226,37 @@ describe('What Bitbucket Data Center needs before a pull request merges', () => 
       [{ kind: 'approvals', state: 'met', have: 0, who: [] }],
     )
   })
+
+  it('someone with no name is counted nowhere, and a veto that says nothing isn’t a line', () => {
+    assert.deepStrictEqual(
+      dataCenterRulesOf({ reviewers: [], merge: { canMerge: false, vetoes: [{}, { summaryMessage: 'Needs work' }] } }),
+      { requiredChecks: null, needs: [{ kind: 'changes_requested', state: 'unmet' }] },
+    )
+    const nobody = { role: 'REVIEWER', approved: true, state: 'changes_requested' }
+    const pull = {
+      participants: [
+        nobody,
+        { ...nobody, user: {} },
+        { ...nobody, user: null, approved: false, state: null },
+        { ...nobody, user: { nickname: null, display_name: 'Ana' }, approved: false },
+      ],
+    }
+    const on = (kind: string, value?: number) => ({ kind, pattern: 'ma*', branch_match_kind: 'glob', ...(value === undefined ? {} : { value }) })
+    const needsOf = (values: ReadonlyArray<ReturnType<typeof on>>, from: object = pull) =>
+      cloudRulesOf({ target: 'main', pull: from, restrictions: { values } }).needs
+    assert.deepStrictEqual(needsOf([on('require_no_changes_requested')]), [{ kind: 'changes_requested', state: 'unmet', who: ['Ana'] }])
+    // Changes asked for that no restriction holds it to are no line, and neither is one with no number to it.
+    assert.deepStrictEqual(needsOf([on('require_approvals_to_merge')]), [])
+    assert.deepStrictEqual(needsOf([]), [])
+    assert.deepStrictEqual(needsOf([], {}), [])
+    // No one left to ask: it isn't waited on.
+    assert.deepStrictEqual(needsOf([on('require_approvals_to_merge', 2)], {}), [
+      { kind: 'approvals', state: 'unmet', have: 0, need: 2, who: [] },
+      { kind: 'changes_requested', state: 'met' },
+    ])
+    assert.deepStrictEqual(cloudRulesOf({ target: 'main', pull, restrictions: null }).needs, [
+      { kind: 'approvals', state: 'unknown', have: 0, who: [] },
+      { kind: 'changes_requested', state: 'unknown', who: ['Ana'] },
+    ])
+  })
 })

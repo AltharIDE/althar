@@ -1297,4 +1297,19 @@ describe('Trello', () => {
       assert.lengthOf(sent, 1)
     }),
   )
+
+  it.effect('reads a comment with no words, by a member with no name of their own', () =>
+    Effect.gen(function* () {
+      const { tracker } = trello([
+        [
+          'GET',
+          /\/actions\?filter=commentCard/,
+          { json: [{ id: 'a', date: '2026-10-11T09:00:00.000Z', data: {}, memberCreator: { id: 'mem1', username: 'taco' } }] },
+        ],
+      ])
+      assert.deepStrictEqual(yield* tracker.comments(found, 5), [
+        { author: { id: 'mem1', login: 'taco', name: null, bot: false }, body: '', at: '2026-10-11T09:00:00.000Z' },
+      ])
+    }),
+  )
 })

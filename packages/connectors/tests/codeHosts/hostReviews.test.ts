@@ -1,6 +1,8 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
+import * as plainHttp from '../../src/http/http'
+import * as plainReviews from '../../src/codeHosts/hostReviews'
 import { stubFetch, type Route } from '../stub'
 import { makeHttp, postHostReview, reviewCommitMatches } from '../held'
 
@@ -360,6 +362,141 @@ describe('posting reviews on GitLab and Bitbucket', () => {
       assert.isTrue(reviewCommitMatches(head, head.slice(0, 12)))
       assert.isFalse(reviewCommitMatches(head, baseSha.slice(0, 12)))
       assert.isFalse(reviewCommitMatches(head.slice(0, 7), head.slice(0, 12)))
+    }),
+  )
+
+  it.effect('refuses a review with nothing in it, or of no line of a file, before posting anything', () =>
+    Effect.gen(function* () {
+      const f = fixtures[1]
+      const { http, sent } = client('bitbucket_cloud', [['GET', f.base, { json: f.head }]])
+      const refused = (path?: string, line = 1) => {
+        const comments = path === undefined ? [] : [{ path, line, body: 'Said' }]
+        const review = { event: 'comment', body: ' ', commit: null, comments } as const
+        return Effect.map(Effect.flip(postHostReview('bitbucket_cloud', http, f.base, review, me)), (error) => error.message)
+      }
+      assert.include(yield* refused(), 'needs a summary or inline comments')
+      for (const path of ['', '/etc/a', 'a\\b', 'a/../b', './a']) assert.include(yield* refused(path), 'without traversal')
+      assert.include(yield* refused('a.ts', 0), 'must be positive integers')
+      assert.isTrue(sent.every(({ method }) => method === 'GET'))
+    }),
+  )
+  it.effect('reads GitLab’s diffs page after page for the old line a comment’s line was, past a line taken out', () =>
+    Effect.gen(function* () {
+      const f = fixtures[0]
+      const other = { old_path: 'o', new_path: 'o', diff: '' }
+      const diff = 'diff --git a/old.ts b/new.ts\n@@ -1,3 +1,3 @@\n-gone\n+came\n kept\n last'
+      const { http, sent } = client('gitlab', [
+        ['GET', f.base, { json: f.head }],
+        ['GET', `${f.base}/diffs?per_page=100&page=1`, { json: Array.from({ length: 100 }, () => other) }],
+        ['GET', `${f.base}/diffs?per_page=100&page=2`, { json: [{ old_path: 'old.ts', new_path: 'new.ts', diff }] }],
+        ...gitLabNoteRoutes(),
+      ])
+      const review = (line: number) => ({ event: 'comment', body: '', commit: head, comments: [{ path: 'new.ts', line, body: 'On it' }] }) as const
+      yield* postHostReview('gitlab', http, f.base, review(3), me)
+      assert.nestedInclude(sent.find((one) => one.url === drafts && one.method === 'POST')?.body as object, {
+        'position.new_line': 3,
+        'position.old_line': 3,
+        'position.old_path': 'old.ts',
+      })
+      const outside = yield* Effect.flip(postHostReview('gitlab', http, f.base, review(9), me))
+      assert.include(outside.message, 'outside the current diff: new.ts:9')
+    }),
+  )
+  it.effect('waits for GitLab’s diff of the head, and posts nothing where the head or the diff moved meanwhile', () =>
+    Effect.gen(function* () {
+      const f = fixtures[0]
+      const refs = f.head.diff_refs
+      const posting = (heads: ReadonlyArray<unknown>) => {
+        let read = 0
+        const { http, sent } = client('gitlab', [
+          ['GET', f.base, () => ({ json: heads[Math.min(read++, heads.length - 1)] })],
+          ['GET', `${f.base}/diffs?per_page=100&page=1`, { json: [{ old_path: 'a', new_path: 'a', diff: '@@ -0,0 +1 @@\n+a' }] }],
+          ['DELETE', `${drafts}/7`, { status: 204 }],
+          ...gitLabNoteRoutes(),
+        ])
+        const review = { event: 'comment', body: '', commit: head, comments: [{ path: 'a', line: 1, body: 'Said' }] } as const
+        return Effect.map(Effect.flip(postHostReview('gitlab', http, f.base, review, me)), (error) => {
+          assert.isFalse(sent.some((one) => one.url === bulkPublish))
+          return error.message
+        })
+      }
+      assert.include(yield* posting([{ ...f.head, diff_refs: { ...refs, head_sha: baseSha } }]), 'still preparing the diff')
+      assert.include(yield* posting([f.head, { ...f.head, sha: baseSha }]), 'The head moved while preparing the review')
+      assert.include(yield* posting([f.head, { ...f.head, diff_refs: { ...refs, start_sha: head } }]), 'The diff changed while preparing')
+    }),
+  )
+  it.effect('refuses a line outside Data Center’s diff, or in one of another head, and names a file the diff doesn’t', () =>
+    Effect.gen(function* () {
+      const f = fixtures[2]
+      const posting = (diff: object, type = 'CONTEXT') => {
+        const { http, sent } = client('bitbucket_dc', [
+          ['GET', f.base, { json: f.head }],
+          [
+            'GET',
+            `${f.base}/diff/src/a%20b.ts?withComments=false`,
+            { json: { ...diff, diffs: [{ hunks: [{ segments: [{ type, lines: [{}, { destination: 9 }] }] }] }] } },
+          ],
+          ['POST', `${f.base}/comments`, { json: { id: 'eight' } }],
+        ])
+        const review = { event: 'comment', body: 'Read', commit: head, comments: [{ path: 'src/a b.ts', line: 9, body: 'Said' }] } as const
+        return { posted: postHostReview('bitbucket_dc', http, f.base, review, me), sent }
+      }
+      assert.include((yield* Effect.flip(posting({}, 'REMOVED').posted)).message, 'outside the current diff: src/a b.ts:9')
+      assert.include((yield* Effect.flip(posting({ toHash: baseSha }).posted)).message, 'The diff head moved')
+      const { posted, sent } = posting({ fromHash: 'c'.repeat(40), toHash: head })
+      assert.deepStrictEqual(yield* posted, { id: 'eight', url: null })
+      assert.nestedInclude(sent.find((one) => one.method === 'POST')?.body as object, {
+        'anchor.fromHash': 'c'.repeat(40),
+        'anchor.srcPath': 'src/a b.ts',
+        'anchor.lineType': 'CONTEXT',
+      })
+    }),
+  )
+  it.effect('says where GitLab refuses to ask for changes, or has no way to, and where the head moved as the verdict went', () =>
+    Effect.gen(function* () {
+      const f = fixtures[0]
+      const review = { event: 'request_changes', body: '', commit: head, comments: [] } as const
+      const { http } = client('gitlab', [
+        ['GET', f.base, { json: f.head }],
+        [
+          'POST',
+          'https://gitlab.test/api/graphql',
+          { json: { data: { mergeRequestRequestChanges: { errors: ['Not a reviewer', 'Not open'] } } } },
+        ],
+      ])
+      assert.include((yield* Effect.flip(postHostReview('gitlab', http, f.base, review, me))).message, 'needs its GraphQL review operation')
+      const graphql = { url: 'https://gitlab.test/api/graphql', project: 'a/b', number: 2 }
+      const refused = yield* Effect.flip(postHostReview('gitlab', http, f.base, review, me, graphql))
+      assert.strictEqual(refused.message, 'Not a reviewer; Not open')
+
+      const cloud = fixtures[1]
+      let approved = false
+      const moving = client('bitbucket_cloud', [
+        ['GET', cloud.base, () => ({ json: approved ? { ...cloud.head, source: { commit: { hash: baseSha } } } : cloud.head })],
+        ['POST', `${cloud.base}/approve`, () => ((approved = true), { json: {} })],
+      ])
+      const moved = yield* Effect.flip(
+        postHostReview('bitbucket_cloud', moving.http, cloud.base, { ...review, event: 'approve' }, me),
+      )
+      assert.include(moved.message, 'its outcome needs checking')
+      assert.include(moved.message, 'Part of this review was posted')
+    }),
+  )
+  it.effect('posts one review of a merge request at a time', () =>
+    Effect.gen(function* () {
+      const f = fixtures[0]
+      const { fetch } = stubFetch([['GET', f.base, { json: f.head }], ...gitLabNoteRoutes()])
+      // Two at once are no vector, which keeps one call at a time: the Rust's own test holds it.
+      const http = plainHttp.makeHttp({ product: 'gitlab', fetch, authorization: Effect.succeed('Bearer test-token') })
+      const post = plainReviews.postHostReview(
+        'gitlab',
+        http,
+        f.base,
+        { event: 'comment', body: 'Review', commit: head, comments: [] },
+        me,
+      )
+      const again = yield* Effect.all([post, Effect.flip(post)], { concurrency: 2 })
+      assert.include(again[1].message, 'Another review of this merge request is being posted')
     }),
   )
 })

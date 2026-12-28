@@ -974,4 +974,84 @@ describe('task types, sprint points and subtasks', () => {
       )
     }),
   )
+
+  it.effect('names a person by their email, or their id, where they have no name', () =>
+    Effect.gen(function* () {
+      const people = [
+        { id: 185, username: null, email: 'linus@meridian.dev' },
+        { id: '186', email: null },
+      ]
+      const { tracker } = clickup([
+        ['GET', `${API}/list/901`, { json: { ...list, statuses: undefined } }],
+        ['GET', `${API}/list/901/member`, { json: { members: people } }],
+      ])
+      assert.deepStrictEqual(yield* tracker.choicesIn('901', 'assignee'), [
+        { id: '185', name: 'linus@meridian.dev', also: ['linus@meridian.dev'] },
+        { id: '186', name: '186', also: [] },
+      ])
+      assert.deepStrictEqual(yield* tracker.choicesIn('901', 'status'), [])
+      assert.strictEqual((yield* Effect.flip(tracker.choicesIn('901', 'milestone'))).reason, 'rejected')
+      for (const [user, login] of [
+        [people[0], 'linus@meridian.dev'],
+        [people[1], '186'],
+      ] as const) {
+        const signedIn = clickup([['GET', `${API}/user`, { json: { user } }]])
+        assert.deepInclude(yield* signedIn.tracker.account, { login, name: null })
+      }
+    }),
+  )
+
+  it.effect('refuses to start or close a task on a list with no statuses, or to change one whose id isn’t a task’s', () =>
+    Effect.gen(function* () {
+      const { tracker, sent } = clickup([taskOn(), ['GET', `${API}/list/901`, { json: { id: '901', name: 'Bare' } }]])
+      assert.include((yield* Effect.flip(tracker.start(issueOf(task())))).message, 'no status for work in progress')
+      assert.include((yield* Effect.flip(tracker.update(issueOf(task()), { close: true }))).message, 'no closed or done status')
+      const asked = sent.length
+      const odd = yield* Effect.flip(tracker.update(issueOf(task({ id: '../user' })), { title: 'T' }))
+      assert.strictEqual(odd.reason, 'not_found')
+      const nowhere = yield* Effect.flip(tracker.issue('9011/not-a-key'))
+      assert.strictEqual(nowhere.reason, 'not_found')
+      assert.lengthOf(sent, asked)
+    }),
+  )
+
+  it.effect('says what went wrong as it asks each workspace for a custom id, where it isn’t that none has it', () =>
+    Effect.gen(function* () {
+      const { tracker } = clickup([
+        ['GET', `${API}/team`, { json: teams }],
+        ['GET', /\/task\/DEV-12\?/, { status: 401, json: { err: 'Token invalid', ECODE: 'OAUTH_025' } }],
+      ])
+      assert.strictEqual((yield* Effect.flip(tracker.issue('DEV-12'))).reason, 'unauthorized')
+    }),
+  )
+
+  it.effect('lists ClickUp’s own type alone where a plan has no others, and files on a list with no space without tags', () =>
+    Effect.gen(function* () {
+      const { tracker, sent } = clickup([
+        ['GET', `${API}/task/86a1b2c3d`, { json: { team_id: '9011223344' } }],
+        ['GET', `${API}/team/9011223344/custom_item`, { status: 403, json: { err: 'Not on your plan' } }],
+        ['GET', `${API}/list/901`, { json: { ...list, space: null } }],
+        ['POST', `${API}/list/901/task`, { json: task({ id: 'new4', markdown_description: 'Written', team_id: null }) }],
+        ['GET', `${API}/task/new4?include_markdown_description=true`, { status: 500 }],
+      ])
+      assert.deepStrictEqual(yield* tracker.choices(issueOf(task()), 'type'), [{ id: 'task', name: 'Task' }])
+      const filed = yield* tracker.create('901', { title: 'T', body: 'Body', labels: ['bug'] })
+      assert.strictEqual(filed.body, 'Written')
+      assert.notProperty(sent.find((one) => one.method === 'POST')?.body as object, 'tags')
+    }),
+  )
+
+  it.effect('finds tasks that say no workspace of theirs, without a type', () =>
+    Effect.gen(function* () {
+      const { tracker, sent } = clickup([
+        ['GET', /\/list\/901\/task\?/, { json: { tasks: [task({ team_id: null, custom_id: null })], last_page: true } }],
+      ])
+      const page = yield* tracker.find({ container: '901', state: 'all', limit: 10 })
+      assert.deepStrictEqual(
+        page.issues.map((one) => [one.key, one.type]),
+        [['86a1b2c3d', undefined]],
+      )
+      assert.isFalse(sent.some((one) => one.url.includes('custom_item')))
+    }),
+  )
 })
