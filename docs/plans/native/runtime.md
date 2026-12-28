@@ -35,6 +35,14 @@ What the TypeScript gained since the plan, which the Rust owes:
   administrator's call, for that call alone. The Rust protocol refuses such a call flatly (`apps/runtime/crates/protocol/src/rules.rs`), and
   needs the same way in before R5.
 
+What the harness doesn't hold yet (`packages/runtime-conformance`):
+
+- **Digests are compared by their shape alone** (`request_digest`, `payload_digest`, `environment_digest`), since what they are made of
+  holds each run's own paths. The Rust needs vectors of them, made of fixed payloads, before commands are ported.
+- **No scenario has a turn that waits on the person**, and a card's `turnsAt` isn't asked of a runtime run as a process.
+- **The end-to-end specs' calls aren't recorded yet** (`ALTHAR_RECORD_WIRE`), which is where most scenarios are to come from.
+- **A TypeScript runtime once didn't stop** after a lead's script went wrong. It wasn't seen again, and why isn't known.
+
 The counts below are of 20 December. Today the runtime is 171,000 lines, the contract has 361 calls, and there are 130 migrations.
 
 ---
