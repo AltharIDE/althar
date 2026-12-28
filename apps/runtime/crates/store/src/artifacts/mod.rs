@@ -1,5 +1,15 @@
-//! The artifact store (packages/runtime/src/store/artifacts/artifacts.ts), as far as reads need it: bytes kept by their
-//! SHA-256 in files under the profile, which the record names. Nothing here writes one.
+//! The artifact store (packages/runtime/src/store/artifacts): bytes kept by their SHA-256 in files under the profile, which
+//! the record names ([`keep`]), and what an agent hands back beside its words as an item keeps it: pictures and files
+//! ([`handed`]), a command's output ([`output`]) and what a failed one printed, in short ([`diagnostics`]).
+
+pub mod diagnostics;
+pub mod handed;
+mod keep;
+pub mod output;
+pub mod pictures;
+
+pub use keep::{About, Kept, Put, Subject, record};
+pub use pictures::{picture_size, picture_type};
 
 use std::path::{Path, PathBuf};
 

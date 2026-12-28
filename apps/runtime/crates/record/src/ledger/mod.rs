@@ -10,8 +10,8 @@ mod receipts;
 mod rows;
 mod statement;
 
-use std::cell::Cell;
-use std::sync::Arc;
+use std::cell::{Cell, RefCell};
+use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, Transaction};
 
@@ -88,18 +88,23 @@ impl Ledger {
                         making: &making,
                         cause,
                         fed: Cell::new(false),
+                        after: RefCell::new(Vec::new()),
                     };
                     let given = body(&writing).map_err(Failed::Body)?;
-                    Ok((given, writing.fed.get()))
+                    Ok((given, writing.fed.get(), Mutex::new(writing.after.take())))
                 },
-                move |(_, fed)| {
+                move |(_, fed, after)| {
+                    let after = after.lock().map(|mut after| std::mem::take(&mut *after));
+                    for then in after.unwrap_or_default() {
+                        then();
+                    }
                     if *fed {
                         grown();
                     }
                 },
             )
             .await
-            .map(|(given, _)| given)
+            .map(|(given, _, _)| given)
             .map_err(|failed| match failed {
                 Failed::Body(error) => error,
                 Failed::Store(error) => E::from(WriteError::Store(error)),
@@ -126,9 +131,19 @@ pub struct Writing<'t> {
     cause: Option<Cause>,
     /// Whether anything was put on the feed.
     fed: Cell<bool>,
+    /// What is done once it is committed.
+    after: RefCell<Vec<Then>>,
 }
 
+type Then = Box<dyn FnOnce() + Send>;
+
 impl Writing<'_> {
+    /// Does this once what is written is committed, before whoever wrote it goes on, and never where it isn't: on the
+    /// writer's thread, so it only passes it on.
+    pub fn once_kept(&self, then: impl FnOnce() + Send + 'static) {
+        self.after.borrow_mut().push(Box::new(then));
+    }
+
     /// The time in milliseconds since the epoch.
     pub fn millis(&self) -> i64 {
         self.making.millis()

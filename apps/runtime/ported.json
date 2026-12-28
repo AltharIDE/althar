@@ -603,6 +603,87 @@
       "rust": ["apps/runtime/crates/read/tests/presets.rs", "apps/runtime/crates/place/src/preset_parts.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/planPresets.json"]
     },
+    "packages/runtime/tests/store/threads/agentActivity.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/items.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/items.json"],
+      "owed": "What a screen reads of a kept compaction is the reads' (apps/runtime/crates/read)."
+    },
+    "packages/runtime/tests/store/threads/recorderEdges.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json"],
+      "owed": "What it says under a call to a server that was down is held; who tells it which were comes with sessions (R3)."
+    },
+    "packages/runtime/tests/store/threads/threads.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"],
+      "owed": "Its cases of streaming that end as a scope closes come with sessions, which close it (R3); those of the registry, the platform and the feed are held where those are (kit, agents, record)."
+    },
+    "packages/runtime/tests/store/threads/threadTranscript.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadStore.json"]
+    },
+    "packages/runtime/tests/store/threads/threadCompatibility.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/items.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/items.json"],
+      "owed": "What the screens read of older content is the reads' (apps/runtime/crates/read)."
+    },
+    "packages/runtime/tests/store/threads/drafts.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json"]
+    },
+    "packages/runtime/tests/store/threads/issueChangeWords.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json"],
+      "owed": "The answers the tools give of a proposed change (its card, what was left off) come with the tools that propose one (R4)."
+    },
+    "packages/runtime/tests/store/threads/lastMessage.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"],
+      "owed": "The turn that is told to say it again comes with turns (R3)."
+    },
+    "packages/runtime/tests/store/threads/missingMcpLine.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"]
+    },
+    "packages/runtime/tests/store/threads/storeBefore.test.ts": {
+      "owed": "It reads a store an older release left through the migrations, which are the TypeScript's own SQL: apps/runtime/crates/record runs them, with no case of this one."
+    },
+    "packages/runtime/tests/store/artifacts/diagnostics.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/tool_words.rs", "apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/toolWords.json", "apps/runtime/crates/store/tests/vectors/recorder.json"]
+    },
+    "packages/runtime/tests/store/artifacts/handed.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/tool_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/toolWords.json"],
+      "owed": "What a screen reads of pictures and files is the reads'; keeping nothing where a file can't be written has no Rust case."
+    },
+    "packages/runtime/tests/store/artifacts/handedEdges.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/tool_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/toolWords.json"]
+    },
+    "packages/runtime/tests/store/artifacts/evidence.test.ts": {
+      "owed": "Evidence comes with the steps that hand it (R4)."
+    },
+    "packages/runtime/tests/store/artifacts/evidenceWords.test.ts": {
+      "owed": "Evidence comes with the steps that hand it (R4)."
+    },
+    "packages/runtime/tests/store/artifacts/canvasLook.test.ts": {
+      "owed": "Looking at a canvas comes with the canvas's tools (R4)."
+    },
+    "packages/runtime/tests/store/tools/mcpThread.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json"],
+      "owed": "What a screen reads of a kept call is the reads'."
+    },
+    "packages/runtime/tests/store/words/words.test.ts": {
+      "owed": "A pull request's words come with changes (R4)."
+    },
+    "packages/runtime/tests/store/words/pushFailure.test.ts": {
+      "owed": "A push's words come with changes (R4)."
+    },
+    "packages/runtime/tests/store/words/errorWords.test.ts": {
+      "owed": "An error's words are @althar/words', which each client says by its code; what the runtime says itself comes with sessions (R3)."
+    },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     }

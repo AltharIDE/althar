@@ -36,17 +36,21 @@ on:
       - 'packages/runtime/src/agents/tools/toolServer.ts'
       - 'packages/runtime/src/kit/**'
       - 'packages/runtime/src/policy/**'
-      - 'packages/runtime/src/store/artifacts/diagnostics.ts'
+      - 'packages/runtime/src/store/artifacts/**'
       - 'packages/runtime/src/store/instance/clientContext.ts'
       - 'packages/runtime/src/store/records/**'
+      - 'packages/runtime/src/store/threads/**'
       - 'packages/runtime/src/store/tools/**'
       - 'packages/runtime/tests/agents/tools/inPlaceVectors.test.ts'
       - 'packages/runtime/tests/agents/tools/tool*'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
+      - 'packages/runtime/tests/store/threads/*Vectors.test.ts'
       - 'packages/runtime/tests/store/tools/mcpActs.test.ts'
+      - 'packages/runtime/tests/store/tools/toolWordVectors.test.ts'
       - 'packages/runtime/tests/support/heldRules.ts'
       - 'packages/runtime/tests/support/rule*.ts'
+      - 'packages/runtime/tests/support/storeVectors.ts'
       - 'packages/runtime/tests/support/tool*.ts'
       - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
       - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
@@ -98,6 +102,14 @@ jobs:
       - run: bun run test tests/states/lifecycles.test.ts tests/values/ids.test.ts tests/values/time.test.ts --maxWorkers=1
         working-directory: packages/domain
       - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors tests/agents/tools/inPlaceVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # What each card of a thread keeps, and what the store writes of a thread (packages/runtime/tests/support/storeVectors.ts).
+      - run: bun scripts/rustCards.ts --check
+        working-directory: packages/runtime
+      - run: >-
+          bunx vitest run tests/store/threads/itemVectors.test.ts tests/store/threads/recorderVectors.test.ts
+          tests/store/threads/threadStoreVectors.test.ts tests/store/threads/threadWordVectors.test.ts
+          tests/store/tools/toolWordVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts).
       - run: >-

@@ -91,7 +91,6 @@ dependencies = [
  "althar-kit",
  "base64 0.22.1",
  "futures-util",
- "icu_collator",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -107,6 +106,7 @@ name = "althar-kit"
 version = "0.0.0"
 dependencies = [
  "futures-util",
+ "icu_collator",
  "jiff 1.1.1",
  "libc",
  "regex",
@@ -252,10 +252,12 @@ dependencies = [
 name = "althar-rt-store"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-domain",
  "althar-kit",
  "althar-record",
  "althar-rules",
+ "base64 0.22.1",
  "futures-util",
  "regex",
  "rusqlite",
@@ -265,6 +267,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

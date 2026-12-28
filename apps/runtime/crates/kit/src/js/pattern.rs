@@ -26,6 +26,14 @@ impl Pattern {
         Self::of(source, true)
     }
 
+    /// The pattern JavaScript writes `/source/m`, its `^` at the start of each line that follows a `\n`. Its `$` is still
+    /// the text's end alone: one that needs a line's is written another way.
+    pub fn by_lines(source: &str) -> Self {
+        let made = Regex::new(&format!("(?m){}", translated(source, false)));
+        debug_assert!(made.is_ok(), "{source}: {made:?}");
+        Self(made.ok())
+    }
+
     fn of(source: &str, any_case: bool) -> Self {
         let made = Regex::new(&translated(source, any_case));
         debug_assert!(made.is_ok(), "{source}: {made:?}");
@@ -186,6 +194,15 @@ mod tests {
         assert!(Pattern::new(r"^[^\s;&|<>()']+$").test("a[b]~"));
         assert!(Pattern::new(r"^[[&&~]+$").test("[&~"));
         assert!(!Pattern::new(r"^a$").test("a\n"));
+    }
+
+    #[test]
+    fn reads_line_by_line() {
+        let quoted = Pattern::by_lines(r"^\s*>.*");
+        assert_eq!(
+            quoted.replace_all("a\r\n\n > b\nc > d", " "),
+            "a\r\n \nc > d"
+        );
     }
 
     #[test]
