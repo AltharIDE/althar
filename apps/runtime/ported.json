@@ -245,9 +245,8 @@
       "owed": "What each usage channel reads comes with usage, a later piece of the agents (R3)."
     },
     "packages/provider-adapters/tests/servers/agentServers.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"],
-      "owed": "Reading each agent's own servers from its settings comes with the keepers, a later piece of the agents (R3). Which server a call goes to is held."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs", "apps/runtime/crates/agents/tests/agents/vectors/servers.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json", "apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/servers/heldSkills.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/registry.rs"],
@@ -262,22 +261,28 @@
       "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json"]
     },
     "packages/provider-adapters/tests/servers/serverKeepers.test.ts": {
-      "owed": "The keepers of an agent's servers are a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/servers.rs", "apps/runtime/crates/agents/tests/agents/vectors/in_place.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/servers.json", "apps/runtime/crates/agents/tests/vectors/inPlace.json"]
     },
     "packages/provider-adapters/tests/servers/serverLists.test.ts": {
-      "owed": "The keepers of an agent's servers are a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/servers.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/servers/serverStatus.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
       "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"]
     },
     "packages/provider-adapters/tests/servers/setupNames.test.ts": {
-      "owed": "The keepers of an agent's servers are a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/servers.rs", "apps/runtime/crates/agents/src/servers/setup_names.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/servers/skills.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"],
-      "owed": "Finding skills in the folders each agent reads comes with skills, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/vectors/events.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/servers.rs",
+        "apps/runtime/crates/agents/src/servers/found_skills.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json", "apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/signIn/signIn.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/registry.rs"],

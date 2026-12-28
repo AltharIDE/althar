@@ -9,7 +9,8 @@ How the runtime talks to coding agents in Rust: what `packages/provider-adapters
 | `processes` | An agent's process: its environment, a temporary folder of its own, its start in a tree Althar reaches whole, and its stop | `processes/*` |
 | `connection` | The client: `Connector` connects, `Connection` starts sessions, `Session` runs turns, and `qualify` checks an agent of the person's own | `connection/*` |
 | `failures` | What a failure is classed as, when a limit resets, and whether the reason is on this computer | `failures/*` |
-| `servers`, `usage` | What an agent says of the person's servers and skills, and Claude Code of its plan, as they work | `servers/serverStatus.ts`, `skills.ts`, `usage/usage.ts` |
+| `servers` | The person's servers and skills: as an agent says them as it works, and as each keeps them on this computer, read, written (`keepers`, `edit_in_place`) and found | `servers/*`, and `editInPlace` of the runtime's `mcpSync.ts` |
+| `usage` | What Claude Code says of its plan as it works | `usage/usage.ts` |
 | `json`, `dates`, `paths`, `system` | JSON, dates and paths as JavaScript reads and writes them, and the computer that is asked of | |
 
 The runtime asks an entry, never an agent's id.
@@ -20,6 +21,8 @@ The runtime asks an entry, never an agent's id.
 - **A session's closing is waited for two seconds.** The TypeScript waits for ever, so an agent that never answers keeps its process.
 - **An update ACP's schema refuses is an `Other`,** with its raw payload. The TypeScript's SDK drops it, with a line in the log.
 - **A batch of messages is answered as an invalid request.** ACP has none; the TypeScript's SDK closes the connection on one.
+- **An agent's file is written whole or not at all,** beside itself and then in its place, through a link and with its mode; one that isn't JSON, or isn't text, is refused. The TypeScript writes over the file itself, whatever is in it, and its sync alone looks first.
+- **Why a `config.toml` can't be read is said in the `toml` crate's words,** after the same opening.
 - **Windows has no keeper.** A Job Object of the kit's holds each tree.
 
 ## Still the TypeScript's
@@ -28,8 +31,6 @@ The runtime asks an entry, never an agent's id.
 | --- | --- |
 | Running a sign-in, its proxy and an account's home (`signIn/*`) | `sign_in`, beside `registry/sign_in.rs`, which reads what the commands print |
 | Asking for usage (`usage/usageSources.ts`, Codex's app-server) | `usage`, a module for each source |
-| Keeping an agent's servers (`servers/serverKeepers.ts` and what it stands on) | `servers/keepers` |
-| Finding skills on disk (`servers/skills.ts`) | `servers/skills.rs` |
 | Native Copilot's loop (`native/*`) | `native`, at the other end of `Transport::InProcess` |
 
 ## Checks

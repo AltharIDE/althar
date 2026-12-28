@@ -267,6 +267,19 @@ impl Texts {
         self.iter()
             .find_map(|(one, value)| (one == name).then_some(value))
     }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Sets a name's value: in its place where it is there, last where it isn't.
+    pub fn set(&mut self, name: &str, value: String) {
+        match self.0.iter_mut().find(|(one, _)| one == name) {
+            Some(there) => there.1 = value,
+            None => self.0.push((name.to_owned(), value)),
+        }
+    }
 }
 
 impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Texts {

@@ -10,4 +10,6 @@ mod failures;
 mod processes;
 mod registry;
 mod support;
+#[cfg(unix)]
+mod tree;
 mod vectors;
