@@ -201,18 +201,24 @@ async fn a_reader_reads_while_the_writer_holds_a_transaction() {
 async fn a_lane_holds_thirty_two_reads_and_one_past_waits() {
     let (_folder, store) = file_store();
     let (open, wait) = gate();
-    // The first read holds the lane's thread until the gate opens.
+    // The first read holds the lane's thread until the gate opens: the others come once it does.
+    let (started, has_started) = oneshot::channel::<()>();
     let holding = {
         let store = store.clone();
         tokio::spawn(async move {
             store
                 .read(Lane::Background, move |connection| {
+                    let _ = started.send(());
                     wait();
                     connection.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))
                 })
                 .await
         })
     };
+    tokio::time::timeout(STARTS, has_started)
+        .await
+        .unwrap()
+        .unwrap();
     let mut reads = Vec::new();
     for n in 0..40_i64 {
         let store = store.clone();
