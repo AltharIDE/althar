@@ -92,7 +92,8 @@ account as a whole.
 Numbers are a sign-in's. Signing an account out, or in again, drops what was
 read of it, in memory and in the store, with any read still under way
 (`PlanUsage.forget`), and with what a session started on the sign-in before
-still says. That it had run out goes too: it was the one before's. In Terminal,
+still says. That it had run out goes too: it was the one before's, as is a limit
+that a turn begun on it reaches later. In Terminal,
 nothing tells Althar that the sign-in changed, so an account whose agent still
 says it is signed in stays out, and one whose agent can't tell (Junie) is tried
 again. An account signed out, here or by itself, keeps its row, to sign in again

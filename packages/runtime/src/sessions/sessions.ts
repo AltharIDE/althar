@@ -1568,6 +1568,7 @@ export class Sessions extends Context.Service<
         setups,
         shownWhereRead,
         signedIn: signedRemote(yield* Effect.serviceOption(Connections)),
+        signInsEnded: planUsage.signInsEnded,
         leaveOff: (running) => leaveOne(running, true),
         takeOver,
         get taskBrief(): SessionTurnsDependencies['taskBrief'] {
@@ -1578,7 +1579,7 @@ export class Sessions extends Context.Service<
       })
 
       /** A usage limit belongs to the account the session runs on (docs/architecture/03, ADR-012), not the agent. */
-      const accountLimited = (running: Running, resetsAt: string | undefined) =>
+      const accountLimited = (running: Running, resetsAt: string | undefined, signInsEnded: number) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const agentId = running.entry.definition.id
@@ -1595,8 +1596,10 @@ export class Sessions extends Context.Service<
               ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1), s.model) AS model
             FROM provider_sessions s WHERE s.id = ${running.sessionId}`
           const provider = on?.model == null ? undefined : running.entry.definition.signIn.providers?.of(on.model)
-          yield* sql.withTransaction(
+          const recorded = yield* sql.withTransaction(
             Effect.gen(function* () {
+              // Signed out or in again since the turn began, the account isn't out: the sign-in it ran on was.
+              if ((yield* planUsage.signInsEnded(accountId)) !== signInsEnded) return false
               const [known] = yield* sql<{
                 id: string
               }>`SELECT id FROM principals WHERE account_id = ${accountId} ORDER BY observed_at DESC LIMIT 1`
@@ -1624,10 +1627,11 @@ export class Sessions extends Context.Service<
                 payload: { agentId, accountId, resetsAt },
                 actorId: instance.systemId,
               })
+              return true
             }),
           )
           // Plan usage says it is out at once, and until when, whether or not its usage can be read.
-          yield* planUsage.retell
+          if (recorded) yield* planUsage.retell
         })
 
       const { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning, underWay, unlessCalledOff } =

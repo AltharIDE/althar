@@ -17,6 +17,7 @@ import { Instance } from '../../src/store/instance/instance'
 import { Live } from '../../src/store/instance/live'
 import { Accounts } from '../../src/agents/accounts/accounts'
 import { PlanUsage } from '../../src/agents/accounts/planUsage'
+import { SignIns } from '../../src/agents/accounts/signIns'
 import { Permissions } from '../../src/policy/permissions/permissions'
 import { Policies } from '../../src/policy/policies'
 import type { PortLook, PortsSeen, Ran } from '../../src/kit/machine/ports'
@@ -1240,6 +1241,51 @@ describe('sessions', () => {
         ),
       ),
     )
+
+    it.live.each([
+      { meanwhile: 'nothing', kept: true },
+      { meanwhile: 'signed in again', kept: false },
+      { meanwhile: 'signed out', kept: false },
+      // Still signed in as last checked, with Terminal open to sign in: nothing says that anything changed.
+      { meanwhile: 'signing in', kept: true },
+    ] as const)('takes a turn’s limit for the sign-in it began on: $meanwhile meanwhile, kept $kept', ({ meanwhile, kept }) => {
+      let letGo = () => {}
+      const held = new Promise<void>((resolve) => (letGo = resolve))
+      let asked = false
+      return Effect.gen(function* () {
+        const usage = yield* PlanUsage
+        const sql = yield* SqlClient.SqlClient
+        const { task: created } = yield* task()
+        yield* begin(created.threadId, 'claude-code')
+        const [account] = yield* (yield* Accounts).of('claude-code')
+        yield* (yield* SignIns).account(account!, true)
+        yield* say(created.threadId, scenarios.usageLimit)
+        yield* until(
+          Effect.sync(() => asked),
+          (is) => is,
+        )
+        if (meanwhile === 'signed in again') yield* usage.forget(account!.id)
+        if (meanwhile === 'signed out') yield* usage.forget(account!.id, 'signed_out')
+        if (meanwhile === 'signing in') yield* usage.forget(account!.id, 'signing_in')
+        letGo()
+        const [turn] = yield* ended(created.threadId, 1)
+        assert.strictEqual(turn!.state, 'failed')
+        // Stopped, it has written all that followed from its turn.
+        yield* (yield* Sessions).stop(created.threadId)
+        const states = yield* sql<{ state: string }>`SELECT state FROM account_statuses`
+        assert.deepStrictEqual(states, kept ? [{ state: 'limited' }] : [])
+      }).pipe(
+        Effect.provide(
+          runtime(
+            ':memory:',
+            {},
+            {
+              agents: fakeAgents({ promptAsked: (prompt) => (prompt.includes(scenarios.usageLimit) ? ((asked = true), held) : undefined) }),
+            },
+          ),
+        ),
+      )
+    })
 
     it.live('takes no plan usage from a session once its account signed in again', () =>
       Effect.gen(function* () {

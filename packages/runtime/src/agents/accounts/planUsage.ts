@@ -227,6 +227,12 @@ export class PlanUsage extends Context.Service<
     /** Which of the account's sign-ins it is on, by how many times that has changed this run. */
     readonly signInNow: (accountId: string) => Effect.Effect<number>
     /**
+     * How many times this run a sign-in of the account's has ended: signed out, or another in its place. What ran out before the
+     * last of them was the one before's. Unlike `signInNow`, it stays as it was where a sign-in is only opened in Terminal while
+     * the account is still signed in, which may change nothing.
+     */
+    readonly signInsEnded: (accountId: string) => Effect.Effect<number>
+    /**
      * Puts aside the warning that the account's sign-in ends at `endsAt`, for good: only another sign-in raises one again. Only
      * for an account there is: what is kept goes with the account when it is removed (`Accounts.remove`).
      */
@@ -326,6 +332,8 @@ export class PlanUsage extends Context.Service<
         // the sign-in it is of has gone, nor an older one after a newer. Taken within `hearing`, never around it.
         const writes = Semaphore.makeUnsafe(1)
         const signInNow = (accountId: string) => Effect.sync(() => changes.get(accountId) ?? 0)
+        /** How many of those are known to have ended the sign-in before (`signInsEnded`). */
+        const ends = new Map<string, number>()
         /* How many times sessions have said each account's windows: an endpoint's answer to a question asked before the last of them doesn't replace it. */
         const sayings = new Map<string, number>()
         /* Each account's windows, by the saying that last said each: those said since the endpoint was asked stay over its answer. */
@@ -944,6 +952,7 @@ export class PlanUsage extends Context.Service<
         return PlanUsage.of({
           retell: told,
           signInNow,
+          signInsEnded: (accountId) => Effect.sync(() => ends.get(accountId) ?? 0),
           forget: (accountId, why) =>
             Effect.gen(function* () {
               yield* hydrate
@@ -964,7 +973,11 @@ export class PlanUsage extends Context.Service<
               )
               // What ran out was the sign-in's before. In Terminal nothing says that it changed: where its agent says it is still
               // signed in it stays out; one signed out, or whose agent can't tell (Junie's), is tried on the person's word.
-              if (why !== 'signing_in' || (yield* signIns.cached(account))?.status !== 'signed_in') yield* limits.signedInAgain(accountId)
+              if (why !== 'signing_in' || (yield* signIns.cached(account))?.status !== 'signed_in') {
+                // Counted first: a limit of the one before being recorded meanwhile is either let go below, or sees this and isn't.
+                ends.set(accountId, (ends.get(accountId) ?? 0) + 1)
+                yield* limits.signedInAgain(accountId)
+              }
               yield* told
             }),
           dismiss: (accountId, endsAt, stage) =>
