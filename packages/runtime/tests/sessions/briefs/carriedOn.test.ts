@@ -78,9 +78,20 @@ const connected = (database: string, agent: Script) =>
         ),
       )
     const say = (threadId: string, body: string) => client.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
-    /** Says it where no session is left, as the window does: queued, then the agent started for it. */
+    /**
+     * Says it where no session is left, as the window does: queued, then the agent started for it, unless Althar started one
+     * for what waits first, which the window takes as started too.
+     */
     const sayAfresh = (threadId: string, body: string, agentId = 'codex') =>
-      Effect.andThen(say(threadId, body), client.StartSession({ commandId: commandId(), threadId, agentId }))
+      Effect.andThen(
+        say(threadId, body),
+        client.StartSession({ commandId: commandId(), threadId, agentId }).pipe(
+          Effect.catchIf(
+            (error) => 'code' in error && error.code?._tag === 'SessionRunning',
+            () => Effect.void,
+          ),
+        ),
+      )
     return { client, store, sql, answered, say, sayAfresh }
   })
 type Connected = Effect.Success<ReturnType<typeof connected>>
