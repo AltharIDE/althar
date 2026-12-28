@@ -11,34 +11,50 @@ use serde_json::Value;
 
 use crate::json::{Fields, Num, entries};
 
-/// What is wrong with an answer, and where.
+/// What is wrong with an answer, and where: one thing, or, where it could have been either of two, why it is neither.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Misread {
+pub struct Misread(Vec<Wrong>);
+
+/// One thing wrong, and its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Wrong {
     said: String,
     at: String,
 }
 
 impl Misread {
     fn of(said: impl Into<String>) -> Self {
-        Self {
+        Self(vec![Wrong {
             said: said.into(),
             at: String::new(),
-        }
+        }])
     }
 
     fn within(mut self, place: &str) -> Self {
-        self.at.insert_str(0, place);
+        for wrong in &mut self.0 {
+            wrong.at.insert_str(0, place);
+        }
+        self
+    }
+
+    fn and(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
         self
     }
 }
 
 impl std::fmt::Display for Misread {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.said)?;
-        if self.at.is_empty() {
-            return Ok(());
+        for (index, Wrong { said, at }) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str("\n")?;
+            }
+            f.write_str(said)?;
+            if !at.is_empty() {
+                write!(f, "\n  at {at}")?;
+            }
         }
-        write!(f, "\n  at {}", self.at)
+        Ok(())
     }
 }
 
@@ -217,7 +233,11 @@ pub enum Either<A, B> {
 
 impl<A: Shape, B: Shape> Shape for Either<A, B> {
     fn named() -> String {
-        format!("{} | {}", A::named(), B::named())
+        let (first, second) = (A::named(), B::named());
+        if first == second {
+            return first;
+        }
+        format!("{first} | {second}")
     }
 
     fn is(value: &Value) -> bool {
@@ -225,11 +245,16 @@ impl<A: Shape, B: Shape> Shape for Either<A, B> {
     }
 
     fn inside(value: &Value) -> Result<Self, Misread> {
-        if A::is(value) {
-            A::inside(value).map(Self::A)
-        } else {
-            B::inside(value).map(Self::B)
+        if !A::is(value) {
+            return B::inside(value).map(Self::B);
         }
+        A::inside(value).map(Self::A).or_else(|wrong| {
+            if !B::is(value) {
+                return Err(wrong);
+            }
+            let other = B::inside(value).map(Self::B);
+            other.map_err(|other| wrong.and(other))
+        })
     }
 }
 
@@ -324,6 +349,16 @@ mod tests {
             wrong(&json!({"a": "", "c": null, "d": [{"f": ""}, {"f": 2}]})),
             "Expected string\n  at [\"d\"][1][\"f\"]"
         );
+    }
+
+    #[test]
+    fn says_why_a_value_is_neither_of_two_kinds() {
+        let wrong = |value| Either::<Inner, Outer>::read(&value).map_err(|wrong| wrong.to_string());
+        let either = "Missing key\n  at [\"f\"]\nExpected string\n  at [\"a\"]";
+        assert_eq!(wrong(json!({"a": 1})), Err(either.to_owned()));
+        assert_eq!(wrong(json!(1)), Err("Expected object".to_owned()));
+        let second = wrong(json!({"a": "", "c": null}));
+        assert!(matches!(second, Ok(Either::B(_))));
     }
 
     #[test]

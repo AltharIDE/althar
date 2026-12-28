@@ -24,6 +24,7 @@ pub use kinds::*;
 pub use refusals::*;
 pub use repositories::*;
 pub use reviews::*;
+pub(crate) use search::whole_at;
 pub use search::*;
 pub use tracker::*;
 

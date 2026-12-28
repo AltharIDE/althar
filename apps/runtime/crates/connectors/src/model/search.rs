@@ -336,7 +336,7 @@ pub fn page_at(issues: &[Issue], cursor: Option<&str>, limit: usize) -> IssuePag
 }
 
 /// `Math.max(0, Number.parseInt(text, 10) || 0)`: the whole number a text starts with, or none.
-fn whole_at(text: &str) -> usize {
+pub(crate) fn whole_at(text: &str) -> usize {
     let text = trim(text);
     let text = text.strip_prefix('+').unwrap_or(text);
     let end = text

@@ -54,14 +54,10 @@ async fn calls_a_service_as_the_typescript_does() {
     .await;
 }
 
-/// What waits for the adapters: their capabilities, their hosts' own ways, and the trackers' tables of them.
-const OWED: [&str; 4] = ["capabilitiesOf", "hostingOf", "findTable", "changeTable"];
-
 #[tokio::test(start_paused = true)]
 async fn says_of_each_product_what_the_typescript_does() {
-    let mut cases = cases(include_str!("../vectors/productFacts.json"));
-    cases.retain(|case| !OWED.contains(&case.input.make.as_str()));
-    held(&cases, |_, _| Box::new(Facts)).await;
+    let cases = cases(include_str!("../vectors/productFacts.json"));
+    held(&cases, |stage, _| Box::new(Facts(stage.clone()))).await;
 }
 
 /// Whoever a case is of: a product's adapter, by the product's own name, or what an adapter works out by itself.
@@ -99,6 +95,7 @@ adapters! {
     asks_for_linears_resources_as_the_typescript_does: "linearResources",
     trello_does_as_the_typescript_does: "trello",
     clickup_does_as_the_typescript_does: "clickup",
+    jira_does_as_the_typescript_does: "jira",
     the_bitbuckets_do_as_the_typescript_does: "bitbucket",
     bitbucket_cloud_answers_as_the_typescript_does: "bitbucketCloudAnswers",
     the_bitbuckets_say_what_a_merge_needs_as_the_typescript_does: "bitbucketRules",

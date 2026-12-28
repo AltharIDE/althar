@@ -22,6 +22,7 @@ use crate::credentials::AdapterOptions;
 use crate::http::{Fetch, without_trailing_slashes};
 use crate::model::{CodeHost, Hosting, Product, Service, Tracker};
 use crate::trackers::clickup::{ClickUp, access_clickup};
+use crate::trackers::jira::{Jira, access_jira};
 use crate::trackers::linear::{Linear, access_linear};
 use crate::trackers::trello::{Trello, access_trello};
 
@@ -457,6 +458,8 @@ static JIRA_CLOUD_INFO: ProductInfo = ProductInfo {
     // A site is its origin, whatever page of it was pasted.
     address: Some(site_of),
     token: ATLASSIAN_TOKEN,
+    make: Some(|options| tracker_alone(Jira::cloud(&options))),
+    access: Some(access_jira),
     // Jira Cloud counts calls’ cost a while.
     paced: Some(100),
     ..plain(Product::JiraCloud, Service::Jira, "Jira")
@@ -471,6 +474,8 @@ static JIRA_DC_INFO: ProductInfo = ProductInfo {
         settings: jira_tokens,
         ..plain(Product::JiraDataCenter, Service::Jira, "").token
     },
+    make: Some(|options| tracker_alone(Jira::data_center(&options))),
+    access: Some(access_jira),
     ..plain(Product::JiraDataCenter, Service::Jira, "Jira Data Center")
 };
 

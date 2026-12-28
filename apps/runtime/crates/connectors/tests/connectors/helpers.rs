@@ -6,7 +6,7 @@ use althar_connectors::code_hosts::bitbucket::{self, CloudKnown, cloud, data_cen
 use althar_connectors::code_hosts::github::{self, Known, PullRules, RulesetRule, Rulesets};
 use althar_connectors::code_hosts::gitlab::{self, GitLabKnown};
 use althar_connectors::model::{ChangeToReview, IssueQuery, from_outside};
-use althar_connectors::products;
+use althar_connectors::products::{self, site_of};
 use althar_connectors::service_api::{issue_comment_request, prepare_api};
 use althar_connectors::shape::Shape;
 use althar_connectors::trackers::jira::text::{
@@ -15,7 +15,7 @@ use althar_connectors::trackers::jira::text::{
 use althar_connectors::trackers::linear::resources::{
     LinearResource, linear_relation_change, linear_relations_request,
 };
-use althar_connectors::trackers::{clickup, linear, trello};
+use althar_connectors::trackers::{clickup, jira, linear, trello};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use url::form_urlencoded::Serializer;
@@ -79,6 +79,17 @@ fn of_jira(step: &Step) -> Option<Value> {
         "markdownOfWiki" => ok(markdown_of_wiki(text(first))),
         "adfOf" => ok(adf_of(text(first))),
         "wikiOf" => ok(wiki_of(text(first))),
+        "levelOf" => ok(jira::level_of(text(first))),
+        "jiraLabelOf" => ok(jira::jira_label_of(text(first))),
+        "siteOf" => ok(site_of(text(first))),
+        "jqlFor" => {
+            let names = |of: &str| read::<Vec<String>>(&step.input[1][of]);
+            let found = jira::Found {
+                people: names("people"),
+                priorities: names("priorities"),
+            };
+            ok(jira::jql_for(&read(first), &found))
+        }
         _ => None,
     }
 }
@@ -264,6 +275,7 @@ impl Play for Helpers {
                 "accessLinear" => self.access(linear::access_linear, &step.input[0]).await,
                 "accessTrello" => self.access(trello::access_trello, &step.input[0]).await,
                 "accessClickUp" => self.access(clickup::access_clickup, &step.input[0]).await,
+                "accessJira" => self.access(jira::access_jira, &step.input[0]).await,
                 "accessBitbucketCloud" => {
                     let access = cloud::access_bitbucket_cloud;
                     self.access(access, &step.input[0]).await
