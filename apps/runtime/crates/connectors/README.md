@@ -10,7 +10,7 @@ How Althar talks to code hosts and trackers, in Rust: what `packages/connectors`
 | `web` | The network itself: the proxy, the certificates, and where a redirect may take what a request carries | what `fetch` does for the TypeScript |
 | `credentials` | What signs Althar in, and signing in with a browser | `credentials/` |
 | `checks` | How a check asks what a connection may do | `checks/` |
-| `code_hosts` | An adapter for each code host (`github`, `gitlab`), and what several share: releases, mentions, posting a review a comment at a time, bringing a branch up to date in a copy | `codeHosts/` |
+| `code_hosts` | An adapter for each code host (`github`, `gitlab`, `bitbucket`), and what several share: releases, mentions, posting a review a comment at a time, bringing a branch up to date in a copy | `codeHosts/` |
 | `trackers` | What is each tracker's own: Jira's text, Linear's uploads | `trackers/` |
 | `service_api` | A call past the model, as an agent writes one | `serviceApi/` |
 | `shape`, `json`, `dates` | An answer read as Effect's schemas read it, and JSON and dates as JavaScript writes them | |

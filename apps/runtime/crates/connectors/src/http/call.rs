@@ -45,8 +45,17 @@ pub struct Http {
     clock: SharedClock,
     headers: &'static [(&'static str, &'static str)],
     free_when_unchanged: bool,
+    signed_in: Option<SignedIn>,
     etags: Mutex<Etags>,
     allowance: Mutex<Allowance>,
+}
+
+/// How a service whose 401 is also its word for an account that may not do something says whether its token still signs one in.
+pub struct SignedIn {
+    /// What is asked, whose answer's headers say it.
+    pub at: String,
+    /// Whether they do.
+    pub said: fn(&Headers) -> Result<(), ConnectorFailed>,
 }
 
 /// A bounded JSON answer.
@@ -91,6 +100,7 @@ impl Http {
             clock: Arc::clone(&options.clock),
             headers: &[],
             free_when_unchanged: false,
+            signed_in: None,
             etags: Mutex::default(),
             allowance: Mutex::default(),
         }
@@ -105,6 +115,12 @@ impl Http {
     /// Of a service that leaves an answer of 304 out of what it counts against the account: GitHub does.
     pub fn free_when_unchanged(mut self) -> Self {
         self.free_when_unchanged = true;
+        self
+    }
+
+    /// Of a service whose 401 to a JSON call is a refusal of the account, unless the token signs no one in.
+    pub fn with_refusals_of(mut self, signed_in: SignedIn) -> Self {
+        self.signed_in = Some(signed_in);
         self
     }
 
@@ -278,8 +294,32 @@ impl Http {
         }
     }
 
+    /// An answer, a 401 in it told apart where the service means two things by one.
+    async fn told_apart<T>(&self, asked: Result<T, ConnectorFailed>) -> Result<T, ConnectorFailed> {
+        match (asked, &self.signed_in) {
+            (Err(refused), Some(signed_in)) if refused.status == Some(401) => {
+                (signed_in.said)(&self.headers(&signed_in.at).await?)?;
+                Err(self
+                    .failed(Reason::Forbidden, refused.message)
+                    .with_status(401))
+            }
+            (asked, _) => asked,
+        }
+    }
+
     /// A JSON call, its answer read as a shape.
     pub async fn json<S: Shape>(
+        &self,
+        method: &str,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<S, ConnectorFailed> {
+        let asked = self.json_as_said(method, url, body).await;
+        self.told_apart(asked).await
+    }
+
+    /// The same, a 401 left as the service says it.
+    pub async fn json_as_said<S: Shape>(
         &self,
         method: &str,
         url: &str,
@@ -320,6 +360,11 @@ impl Http {
 
     /// A JSON GET, answered from the cache when its ETag says nothing changed.
     pub async fn cached<S: Shape>(&self, url: &str) -> Result<S, ConnectorFailed> {
+        let asked = self.cached_as_said(url).await;
+        self.told_apart(asked).await
+    }
+
+    async fn cached_as_said<S: Shape>(&self, url: &str) -> Result<S, ConnectorFailed> {
         let known = lock(&self.etags).get(url);
         let call = Call {
             etag: known.as_ref().map(|known| known.etag.as_str()),

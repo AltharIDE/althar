@@ -1,5 +1,6 @@
 //! The code hosts, each its own adapter, and what they share.
 
+pub mod bitbucket;
 mod boxed;
 pub mod branch_copy;
 mod branch_update;

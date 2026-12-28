@@ -10,6 +10,12 @@ use url::form_urlencoded::Serializer;
 use super::links::KnownHosts;
 use super::servers::jira_cloud_site_of;
 use crate::checks::access::Access;
+use crate::code_hosts::bitbucket::cloud::{
+    BITBUCKET_CLOUD_HOSTING, BitbucketCloud, access_bitbucket_cloud,
+};
+use crate::code_hosts::bitbucket::data_center::{
+    BITBUCKET_DC_HOSTING, BitbucketDataCenter, access_bitbucket_data_center,
+};
 use crate::code_hosts::github::{GITHUB_HOSTING, GitHub, access_github};
 use crate::code_hosts::gitlab::{GITLAB_HOSTING, GitLab, access_gitlab};
 use crate::credentials::AdapterOptions;
@@ -168,7 +174,8 @@ const PURPOSE: &str =
     "Althar pushes task branches, opens their pull requests and reads their checks.";
 
 /// Where an Atlassian account's API tokens are made and listed, for Jira Cloud and Bitbucket Cloud alike.
-const ATLASSIAN_TOKENS: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
+pub(crate) const ATLASSIAN_TOKENS: &str =
+    "https://id.atlassian.com/manage-profile/security/api-tokens";
 
 /// github.com, whose pages and API are not at the places a company's own server has them.
 const GITHUB: &str = "https://github.com";
@@ -224,6 +231,14 @@ pub fn site_of(web_url: &str) -> String {
         |_| without_trailing_slashes(web_url).to_owned(),
         |url| url.origin().ascii_serialization(),
     )
+}
+
+/// An adapter that is a code host alone.
+fn host_alone(made: impl CodeHost + 'static) -> Adapter {
+    Adapter {
+        host: Some(Arc::new(made)),
+        tracker: None,
+    }
 }
 
 /// An adapter that is a code host and a tracker.
@@ -369,6 +384,9 @@ static BITBUCKET_CLOUD_INFO: ProductInfo = ProductInfo {
     }),
     api_for: |_| "https://api.bitbucket.org/2.0".to_owned(),
     token: ATLASSIAN_TOKEN,
+    hosting: Some(&BITBUCKET_CLOUD_HOSTING),
+    make: Some(|options| host_alone(BitbucketCloud::new(&options))),
+    access: Some(access_bitbucket_cloud),
     ..plain(Product::BitbucketCloud, Service::Bitbucket, "Bitbucket")
 };
 
@@ -381,6 +399,9 @@ static BITBUCKET_DC_INFO: ProductInfo = ProductInfo {
         settings: |web_url| under(web_url, "/plugins/servlet/access-tokens/manage"),
         ..plain(Product::BitbucketDataCenter, Service::Bitbucket, "").token
     },
+    hosting: Some(&BITBUCKET_DC_HOSTING),
+    make: Some(|options| host_alone(BitbucketDataCenter::new(&options))),
+    access: Some(access_bitbucket_data_center),
     ..plain(
         Product::BitbucketDataCenter,
         Service::Bitbucket,

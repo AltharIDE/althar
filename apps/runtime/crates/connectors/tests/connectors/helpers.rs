@@ -2,6 +2,7 @@
 //! tests call them.
 
 use althar_connectors::checks::access::{Access, AccessInput};
+use althar_connectors::code_hosts::bitbucket::{self, CloudKnown, cloud, data_center};
 use althar_connectors::code_hosts::github::{self, Known, PullRules, RulesetRule, Rulesets};
 use althar_connectors::code_hosts::gitlab::{self, GitLabKnown};
 use althar_connectors::model::{ChangeToReview, IssueQuery, from_outside};
@@ -169,15 +170,61 @@ fn of_gitlab(step: &Step) -> Option<Value> {
     }
 }
 
+fn of_bitbucket(step: &Step) -> Option<Value> {
+    let input = &step.input;
+    let first = || &input[0];
+    let strategies = || read::<Vec<String>>(first());
+    let chosen = input.get(1).and_then(Value::as_str);
+    match step.call.as_str() {
+        "mergesOf" => ok(cloud::merges_of(&strategies(), chosen)),
+        "strategyOf" => ok(cloud::strategy_of(&strategies(), chosen)),
+        "statusState" => ok(cloud::status_state(text(first()))),
+        "iso" => ok(cloud::time_as_kept(text(first()))),
+        "slugOf" => ok(cloud::slug_of(text(first()))),
+        "dataCenter.mergesOf" => ok(data_center::merges_of(&strategies(), chosen)),
+        "dataCenter.strategyOf" => ok(data_center::strategy_of(&strategies(), chosen)),
+        "dataCenter.buildState" => ok(data_center::build_state(text(first()))),
+        "dataCenter.atLeast" => {
+            let wanted: Vec<u32> = read(&input[1]);
+            ok(data_center::at_least(text(first()), &wanted))
+        }
+        "globTakes" => ok(bitbucket::glob_takes(text(first()), text(&input[1]))),
+        "cloudRulesOf" => {
+            let known = first();
+            let restrictions: Option<bitbucket::CloudRestrictions> = shaped(&known["restrictions"]);
+            ok(bitbucket::cloud_rules_of(&CloudKnown {
+                target: text(&known["target"]),
+                pull: &shaped(&known["pull"]),
+                restrictions: restrictions.as_ref(),
+            }))
+        }
+        "dataCenterRulesOf" => {
+            let reviewers: Vec<bitbucket::DataCenterReviewer> = shaped(&first()["reviewers"]);
+            let merge = shaped(&first()["merge"]);
+            ok(bitbucket::data_center_rules_of(&reviewers, &merge))
+        }
+        _ => None,
+    }
+}
+
 impl Play for Helpers {
     fn play<'a>(&'a self, step: &'a Step) -> BoxFuture<'a, Option<Value>> {
         Box::pin(async move {
             match step.call.as_str() {
                 "accessGitHub" => self.access(github::access_github, &step.input[0]).await,
                 "accessGitLab" => self.access(gitlab::access_gitlab, &step.input[0]).await,
+                "accessBitbucketCloud" => {
+                    let access = cloud::access_bitbucket_cloud;
+                    self.access(access, &step.input[0]).await
+                }
+                "accessBitbucketDataCenter" => {
+                    let access = data_center::access_bitbucket_data_center;
+                    self.access(access, &step.input[0]).await
+                }
                 _ => of_hosting(step)
                     .or_else(|| of_github(step))
                     .or_else(|| of_gitlab(step))
+                    .or_else(|| of_bitbucket(step))
                     .or_else(|| of_jira(step)),
             }
         })

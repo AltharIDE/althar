@@ -94,6 +94,9 @@ adapters! {
     gitlab_does_as_the_typescript_does: "gitlab",
     gitlab_answers_as_the_typescript_does: "gitlabAnswers",
     gitlab_says_what_a_merge_needs_as_the_typescript_does: "gitlabRules",
+    the_bitbuckets_do_as_the_typescript_does: "bitbucket",
+    bitbucket_cloud_answers_as_the_typescript_does: "bitbucketCloudAnswers",
+    the_bitbuckets_say_what_a_merge_needs_as_the_typescript_does: "bitbucketRules",
 }
 
 #[tokio::test(start_paused = true)]
