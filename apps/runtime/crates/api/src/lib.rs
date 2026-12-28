@@ -6,6 +6,7 @@ mod devices;
 pub mod errors;
 mod home;
 pub mod router;
+mod threads;
 mod workspace;
 
 use std::sync::Arc;

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
@@ -205,22 +205,29 @@ export const answer = <A, E>(asked: Effect.Effect<A, E>): Effect.Effect<unknown>
 const plain = (value: unknown): unknown => (value === undefined ? null : JSON.parse(JSON.stringify(value)))
 
 /**
- * The keys the contract may leave out or send as null, whose null the Rust's generated types can't hold apart from the
- * key left out (`Option` is both), so it leaves the key out: the wire's generator is where that is put right. Each is
- * named here as a store shows it, and no other null may go.
+ * The keys the contract may leave out or send as null, as its schema has them: not required, and null twice, as itself
+ * and as what is left out. The Rust's generated types can't hold such a null apart from the key left out (`Option` is
+ * both), so it leaves the key out, which every client reads the same way: the wire's generator is where that would be
+ * put right. No other null may go.
  */
-const NULL_LEFT_OUT = new Set([
-  'automation',
-  'coordinatorThreadId',
-  'handed',
-  'reviewing',
-  'toward',
-  'unshipped',
-  'worksInWhy',
-])
+const NULL_LEFT_OUT = (() => {
+  const found = new Set<string>()
+  const look = (shape: unknown): void => {
+    if (typeof shape !== 'object' || shape === null) return
+    const { properties, required = [] } = shape as {
+      properties?: Record<string, { anyOf?: Array<{ type?: string }> }>
+      required?: string[]
+    }
+    for (const [key, one] of Object.entries(properties ?? {}))
+      if (!required.includes(key) && (one.anyOf ?? []).filter(({ type }) => type === 'null').length > 1) found.add(key)
+    Object.values(shape).forEach(look)
+  }
+  look(JSON.parse(readFileSync(join(root, 'packages/contracts/api.schema.json'), 'utf8')))
+  return found
+})()
 
 /** An answer without the nulls the other leaves out, where the wire can't say them. */
-const but = (value: unknown, other: unknown): unknown => {
+export const but = (value: unknown, other: unknown): unknown => {
   if (Array.isArray(value)) return value.map((one, at) => but(one, Array.isArray(other) ? other[at] : undefined))
   if (typeof value !== 'object' || value === null) return value
   const its = (typeof other === 'object' && other !== null ? other : {}) as Record<string, unknown>
@@ -242,7 +249,9 @@ export const same = <A, E>(
     const ts = yield* answer(ask(runtimes.ts))
     const rs = yield* answer(ask(runtimes.rs))
     assert.deepStrictEqual(except(rs), but(except(ts), except(rs)), call)
-    runtimes.compared.set(call, (runtimes.compared.get(call) ?? 0) + 1)
+    // Two refusals alike are said as that: a call asked wrongly is refused by both, and shows nothing of what it reads.
+    const said = 'refused' in ts ? `${call} (refused)` : call
+    runtimes.compared.set(said, (runtimes.compared.get(said) ?? 0) + 1)
     return ts as { readonly answered?: A; readonly refused?: { readonly message: string } }
   })
 

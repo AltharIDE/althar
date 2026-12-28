@@ -13,7 +13,7 @@ use futures_util::stream::{once, pending};
 use serde_json::Value;
 
 use crate::errors::not_yet_served;
-use crate::{Services, devices, home, workspace};
+use crate::{Services, devices, home, threads, workspace};
 
 /// The API, as far as it is served.
 pub struct Api(pub Arc<Services>);
@@ -44,6 +44,9 @@ served! {
     answer GetHome => home::get_home;
     answer GetBoard => home::get_board;
     answer GetOlderSettled => home::get_older_settled;
+    answer GetThreadItem => threads::get_thread_item;
+    answer GetThreadItems => threads::get_thread_items;
+    answer GetCollections => threads::get_collections;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
     stream WatchLive => workspace::watch_live;

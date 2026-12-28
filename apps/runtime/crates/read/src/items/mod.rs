@@ -7,6 +7,7 @@
 
 mod handed;
 mod rows;
+mod shown;
 
 use althar_rt_store::ReadError;
 use althar_rules::shell::short_command;
@@ -18,10 +19,12 @@ use althar_wire::generated::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::automations;
 use crate::calls::question_of;
 use crate::change::{PRODUCTS, change_of};
 use crate::json::{decoded, is_true, parse, text, text_or_none, text_or_null};
 pub use rows::{ItemRow, Where, item_rows};
+pub use shown::{item_shown, shown};
 
 type Object = Map<String, Value>;
 
@@ -59,7 +62,7 @@ fn one_of<'a>(value: &'a Value, key: &str, known: &[&str], or: &'a str) -> &'a s
 }
 
 /// The entries of a list the contract reads as `T`.
-fn those<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Vec<Value> {
+fn those<T: serde::de::DeserializeOwned + serde::Serialize>(value: Option<&Value>) -> Vec<Value> {
     let reads = |one: &&Value| decoded::<T>(Some(one)).is_some();
     handed::entries(value)
         .iter()
@@ -69,7 +72,7 @@ fn those<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Vec<Value> {
 }
 
 /// A list the contract reads whole as `T`s, or none of it.
-fn all<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Vec<Value> {
+fn all<T: serde::de::DeserializeOwned + serde::Serialize>(value: Option<&Value>) -> Vec<Value> {
     let read = those::<T>(value);
     if read.len() == handed::entries(value).len() {
         read
@@ -125,6 +128,12 @@ fn card(row: &ItemRow, mut kept: Value) -> Option<ThreadItem> {
     // Where an automation stood before a change its card shows is kept for Undo, not for the window.
     if row.kind == "automation" {
         content.remove("wasState");
+        // Its own rules, as a call's payload is held to them: a card that breaks one doesn't read.
+        for key in ["definition", "was"] {
+            if let Some(value) = content.get(key).filter(|value| !value.is_null()) {
+                automations::definition(value.clone())?;
+            }
+        }
     }
     decoded(Some(&said_as(row, kept)))
 }

@@ -6,7 +6,7 @@ use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_wire::generated::{
     HeardHomeCall, HomeEvent, HomeEventAnswered, HomeEventAnsweredBy, HomeSnapshot, HomeTask,
-    ProjectList, ThreadItem,
+    ProjectList, ProjectSummary, ThreadItem,
 };
 use rusqlite::Connection;
 use serde_json::json;
@@ -34,12 +34,20 @@ fn waiting(
 }
 
 /// Every project, newest first, and how much waits on the person in each.
+pub fn projects_listed(
+    connection: &Connection,
+    reading: &Reading,
+) -> Result<Vec<ProjectSummary>, ReadError> {
+    let (tasks, calls) = waiting(connection, reading)?;
+    projects(connection, reading, &tasks, &calls)
+}
+
+/// [`projects_listed`], with where the feed stood.
 pub fn project_list(connection: &Connection, reading: &Reading) -> Result<ProjectList, ReadError> {
     let (at, positions) = feed::standing_now(connection, &reading.instance)?;
-    let (tasks, calls) = waiting(connection, reading)?;
     Ok(ProjectList {
         cursor: at,
-        projects: projects(connection, reading, &tasks, &calls)?,
+        projects: projects_listed(connection, reading)?,
         positions: Some(positions),
         extra: Default::default(),
     })

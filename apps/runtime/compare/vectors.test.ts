@@ -30,7 +30,7 @@ const RUNS = [
 ]
 const LAST = ['', ' | tail -20', ' 2>&1 | (grep x)', ' ) )', ' &> all.log & wait', ' ;; b || c |& d', '\nls #end']
 
-describe("SQL both ask by", () => {
+describe('SQL both ask by', () => {
   it('names the thread and the task a change is of', () => {
     const kept = (name: string) => readFileSync(join(crates, `read/src/sql/${name}.sql`), 'utf8').trimEnd()
     assert.strictEqual(kept('threadOfChange'), threadOfChange.trimEnd())
@@ -45,10 +45,25 @@ describe('what Rust works out as the TypeScript does', () => {
     // Every line the TypeScript's own tests shorten, by what they write.
     const tests = join(import.meta.dirname, '../../../packages/runtime/tests/policy/rules')
     for (const file of readdirSync(tests).filter((name) => name.endsWith('.test.ts')))
-      for (const [, written = ''] of readFileSync(join(tests, file), 'utf8').matchAll(/shortCommand\(('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")\)/g))
+      for (const [, written = ''] of readFileSync(join(tests, file), 'utf8').matchAll(
+        /shortCommand\(('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")\)/g,
+      ))
         lines.add(new Function(`return ${written}`)() as string)
     for (const first of FIRST) for (const runs of RUNS) for (const last of LAST) lines.add(`${first}${runs}${last}`)
-    for (const line of ['\u00a0a\u2003b ', 'a\u00a0b', 'flatpak-spawn --host --env X ls', 'env', '((a))', '( ( a ) )', '{ a; }', 'a\\', "'open", '"open', "$'open"]) lines.add(line)
+    for (const line of [
+      '\u00a0a\u2003b ',
+      'a\u00a0b',
+      'flatpak-spawn --host --env X ls',
+      'env',
+      '((a))',
+      '( ( a ) )',
+      '{ a; }',
+      'a\\',
+      "'open",
+      '"open',
+      "$'open",
+    ])
+      lines.add(line)
     for (const line of lines) vector(line, line, shortCommand(line))
     kept()
   })
@@ -59,23 +74,73 @@ describe('what Rust works out as the TypeScript does', () => {
     const { vector, kept } = vectors(join(crates, 'rules/tests/vectors/toolWords.json'))
     const names = ['propose_plan', 'create_pull_request_review', 'getIssueByID2', 'a.b-c', '__', '', 'x__y', 'a b', 'é_É', 'Ka']
     const servers = ['althar', 'ALTHAR', 'linear', 'my-server_2', 'sér', '']
-    const titles = ['Run tests', ' mcp ', 'mcp__', 'mcp____a', 'mcp_____a__b', 'mcp.', 'mcp.a', 'althar', 'althar.', 'althar.\nx', 'althar-propose_plan', 'İ', 'mcp__é__a']
+    const titles = [
+      'Run tests',
+      ' mcp ',
+      'mcp__',
+      'mcp____a',
+      'mcp_____a__b',
+      'mcp.',
+      'mcp.a',
+      'althar',
+      'althar.',
+      'althar.\nx',
+      'althar-propose_plan',
+      'İ',
+      'mcp__é__a',
+    ]
     for (const server of servers)
       for (const name of names)
-        titles.push(`mcp__${server}__${name}`, ` mcp.${server}.${name}\u00a0`, `${server}_${name}`, `${server}.${name}`, `${server}:${name}`, `${server}/${name}`)
+        titles.push(
+          `mcp__${server}__${name}`,
+          ` mcp.${server}.${name}\u00a0`,
+          `${server}_${name}`,
+          `${server}.${name}`,
+          `${server}:${name}`,
+          `${server}/${name}`,
+        )
     for (const title of new Set(titles)) vector(title, title, { named: mcpNameOf(title) ?? null, plain: plainTitle(title) })
     kept()
   })
 
   it('a question’s headline and its background', () => {
     const { vector, kept } = vectors(join(crates, 'rules/tests/vectors/questions.json'))
-    const long = 'It could keep every answer it gives in one place, or a table for each kind, and which is better depends on you, me; and more'
+    const long =
+      'It could keep every answer it gives in one place, or a table for each kind, and which is better depends on you, me; and more'
     const asked = [
-      '', 'Which database?', 'Which database? Postgres has `jsonb`. SQLite is a file.', 'See 1.2.3 for it', 'One. Two', 'One.Two three! Four',
-      '# Title\n\nWhich **one**?\n- a\n- b\r* c\u2028> d\n\n  1. e\n   2) f\n    3) g', '- \n- - x', '\n\n- x', '#no', '####### seven', '###### six',
-      '```ts\ncode\n``` after ```open', '`a` and `b\nc` `', '[a link](http://x (y) z) and [b][c] [d](e', '__a__ ~~b~~ ***c***',
-      long, `${long}. And so on.`, `${long.replaceAll(' ', '_')}?`, `${'😀 '.repeat(60)}?`, `${'x'.repeat(107)}😀 y`, `${'a'.repeat(100)},;: ${'b'.repeat(30)}`,
-      `${'a'.repeat(109)}?`, `${'a'.repeat(110)}?`, `a ${'b'.repeat(120)}`, ` ${'b'.repeat(120)}`, 'It ends so… Then?', 'Wait… what?', '\u0085- x', 'a\ufeffb? c', '>quoted? yes', '> > twice', '1.no 2. yes',
+      '',
+      'Which database?',
+      'Which database? Postgres has `jsonb`. SQLite is a file.',
+      'See 1.2.3 for it',
+      'One. Two',
+      'One.Two three! Four',
+      '# Title\n\nWhich **one**?\n- a\n- b\r* c\u2028> d\n\n  1. e\n   2) f\n    3) g',
+      '- \n- - x',
+      '\n\n- x',
+      '#no',
+      '####### seven',
+      '###### six',
+      '```ts\ncode\n``` after ```open',
+      '`a` and `b\nc` `',
+      '[a link](http://x (y) z) and [b][c] [d](e',
+      '__a__ ~~b~~ ***c***',
+      long,
+      `${long}. And so on.`,
+      `${long.replaceAll(' ', '_')}?`,
+      `${'😀 '.repeat(60)}?`,
+      `${'x'.repeat(107)}😀 y`,
+      `${'a'.repeat(100)},;: ${'b'.repeat(30)}`,
+      `${'a'.repeat(109)}?`,
+      `${'a'.repeat(110)}?`,
+      `a ${'b'.repeat(120)}`,
+      ` ${'b'.repeat(120)}`,
+      'It ends so… Then?',
+      'Wait… what?',
+      '\u0085- x',
+      'a\ufeffb? c',
+      '>quoted? yes',
+      '> > twice',
+      '1.no 2. yes',
     ]
     for (const text of asked) vector(text, text, { headline: headlineOf(text), background: backgroundOf(text) })
     kept()

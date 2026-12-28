@@ -11,17 +11,6 @@ use crate::calls::{board_call, call_rows};
 use crate::cards::{BoardRow, Cards, SETTLED_SHOWN};
 use crate::feed;
 
-fn board_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BoardRow> {
-    Ok(BoardRow {
-        id: row.get(0)?,
-        state: row.get(1)?,
-        created_at: row.get(2)?,
-        settled_at: row.get(3)?,
-        kept_at: row.get(4)?,
-        view: row.get(5)?,
-    })
-}
-
 fn cards(
     connection: &Connection,
     reading: &Reading,
@@ -53,7 +42,7 @@ pub fn board(
         ORDER BY settled_at DESC, id DESC LIMIT ?2))
       ORDER BY k.created_at, k.id",
         (project_id, SETTLED_SHOWN),
-        board_row,
+        BoardRow::read,
     )?;
     let settled: Option<i64> = first(
         connection,
@@ -90,7 +79,7 @@ pub fn older_settled(
           AND (k.settled_at < ?2 OR (k.settled_at = ?2 AND k.id < ?3))
         ORDER BY k.settled_at DESC, k.id DESC LIMIT ?4",
         (project_id, before, task_id, SETTLED_SHOWN),
-        board_row,
+        BoardRow::read,
     )?;
     cards(connection, reading, &older)
 }

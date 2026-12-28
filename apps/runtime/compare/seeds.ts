@@ -46,7 +46,10 @@ export const busy = ({ items, turns, old }: { readonly items: number; readonly t
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const context = yield* Layer.build(
-          Layer.provideMerge(Layer.mergeAll(Folders.layer, Queries.layer), runtime(database, {}, { connectors: fakeConnectors({ github }) })),
+          Layer.provideMerge(
+            Layer.mergeAll(Folders.layer, Queries.layer),
+            runtime(database, {}, { connectors: fakeConnectors({ github }) }),
+          ),
         )
         return yield* Effect.gen(function* () {
           const instance = yield* Instance

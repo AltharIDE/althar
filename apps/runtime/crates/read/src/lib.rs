@@ -7,14 +7,17 @@
 //! the TypeScript's own, but for its parameters; where it isn't, the module says so.
 
 pub mod attention;
+mod automations;
 pub mod board;
 pub mod calls;
 pub mod cards;
 pub mod change;
+pub mod collections;
 pub mod feed;
 pub mod home;
 pub mod items;
 mod json;
+pub mod objects;
 pub mod projects;
 
 use std::sync::Arc;

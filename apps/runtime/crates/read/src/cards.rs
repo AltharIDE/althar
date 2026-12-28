@@ -13,9 +13,10 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Instance, ReadError};
 use althar_wire::generated::{BoardTask, HomeTask, TaskKind, TaskPhase};
 use rusqlite::Connection;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::attention::blocker_abandoned;
+use crate::json::{decoded, parse};
 
 /// How many settled tasks the board shows: the most recent.
 pub const SETTLED_SHOWN: i64 = 30;
@@ -30,6 +31,20 @@ pub struct BoardRow {
     /// When the person kept it for later.
     pub kept_at: Option<String>,
     pub view: Option<String>,
+}
+
+impl BoardRow {
+    /// A row of its id, state, when it was made, settled and kept, and its card as last written, in that order.
+    pub fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            state: row.get(1)?,
+            created_at: row.get(2)?,
+            settled_at: row.get(3)?,
+            kept_at: row.get(4)?,
+            view: row.get(5)?,
+        })
+    }
 }
 
 /// The tasks that moved, as the record says, after the cards were last written (`readUpTo` and `movedSince` as the
@@ -111,7 +126,7 @@ impl<'a> Cards<'a> {
             .filter(|_| !self.moved.contains(&row.id))
         {
             // One another version wrote, that this one can't read, isn't shown.
-            let cards = serde_json::from_str::<Vec<BoardTask>>(view).ok();
+            let cards = decoded::<Vec<BoardTask>>(Some(&parse(view)));
             if let Some(cards) =
                 cards.filter(|cards| cards.iter().all(|card| stands_for(card, row)))
             {
@@ -122,6 +137,40 @@ impl<'a> Cards<'a> {
             Some(card) => Ok(vec![card]),
             None => Err(ReadError::Owed("a card worked out from its task")),
         }
+    }
+
+    /// A task's card as its item in the coordinator's thread shows it, by the task's id (`cardOfAtOnce`): as its board has
+    /// it, but for what its board shows beside it; none where there is no such task, or it has no card.
+    pub fn of_task(&self, task_id: &str) -> Result<Option<Value>, ReadError> {
+        let row = first(
+            self.connection,
+            "SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, v.view FROM tasks k
+        LEFT JOIN board_card_views v ON v.task_id = k.id
+        WHERE k.id = ?1",
+            [task_id],
+            BoardRow::read,
+        )?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let Some(card) = self.read(&row)?.into_iter().next() else {
+            return Ok(None);
+        };
+        let mut card = serde_json::to_value(card)
+            .map_err(|error| ReadError::unreadable(format!("the card of {task_id}"), error))?;
+        if let Some(card) = card.as_object_mut() {
+            for beside in [
+                "state",
+                "createdAt",
+                "settledAt",
+                "changed",
+                "here",
+                "nothingBuilt",
+            ] {
+                card.remove(beside);
+            }
+        }
+        Ok(Some(card))
     }
 
     /// The tasks the home shows, across every project, as their cards on the board say them (`homeTasks`): open ones,
@@ -176,7 +225,7 @@ impl<'a> Cards<'a> {
 
 /// Whether the home shows a task (`onHome`): running, stopped or waiting on a call, ready to accept, or a plan waiting for
 /// a task that was abandoned.
-fn on_home(card: &BoardTask) -> bool {
+pub fn on_home(card: &BoardTask) -> bool {
     use TaskPhase::{Ready, Running, Stopped, Waiting};
     matches!(card.phase, Running | Waiting | Stopped | Ready)
         || blocker_abandoned(card.phase, card.waits_for.as_deref())
