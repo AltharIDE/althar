@@ -51,7 +51,8 @@ const twoProviders = Layer.effect(
                     { id: 'other-plan', name: 'Other plan', connections: 'two', pays: 'plan' as const },
                   ],
                   of: (model: string) => (model.includes('/') ? model.slice(0, model.indexOf('/')) : undefined),
-                  plans: ['opencode-go', 'other-plan'],
+                  // As the real one's: its usage reading is of OpenCode Go, and says nothing of the others.
+                  plans: ['opencode-go'],
                 },
               },
             } satisfies AgentDefinition,
@@ -198,6 +199,22 @@ describe('a quota that ran out', () => {
       yield* TestClock.adjust(Duration.minutes(1))
       yield* completed(account.id, OTHER, yield* iso(), yield* iso())
       assert.deepStrictEqual(yield* offered(projectId), [OTHER])
+    }).pipe(Effect.provide(live()), onTestClock),
+  )
+
+  it.effect('isn’t cleared by a later reading of the agent’s other provider with room', () =>
+    Effect.gen(function* () {
+      const projectId = yield* project
+      const sql = yield* SqlClient.SqlClient
+      const account = yield* accountOf('opencode')
+      yield* ranOut(account.id, { provider: 'other-plan', resetsAt: yield* iso(Duration.days(3)) })
+      assert.deepStrictEqual(yield* offered(projectId), [GO])
+      yield* TestClock.adjust(Duration.minutes(1))
+      const windows: ReadonlyArray<UsageWindow> = [{ kind: 'weekly', usedPercent: 10, resetsAt: yield* iso(Duration.days(5)) }]
+      yield* sql`INSERT INTO plan_usage_readings ${sql.insert({ accountId: account.id, agentId: 'opencode', source: 'agent', plan: 'OpenCode Go', windows: JSON.stringify(windows), observedAt: yield* iso() })}`
+      assert.deepStrictEqual(yield* offered(projectId), [GO])
+      assert.isTrue(Option.isSome(yield* (yield* Limits).outAccount(account.id, { model: OTHER })))
+      assert.isTrue(Option.isNone(yield* (yield* Limits).outAccount(account.id, { model: GO })))
     }).pipe(Effect.provide(live()), onTestClock),
   )
 
