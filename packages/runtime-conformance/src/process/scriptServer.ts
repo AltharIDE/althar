@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type Script, serveScript } from '@althar/provider-adapters/testing'
+import { type Script, scriptSocket, serveScript } from '@althar/provider-adapters/testing'
 import { Effect } from 'effect'
 
 /**
@@ -16,7 +16,7 @@ export const scriptServer = (script: Script) =>
       Effect.sync(() => mkdtempSync(join(tmpdir(), 'althar-script-'))),
       (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
     )
-    const path = process.platform === 'win32' ? `\\\\.\\pipe\\${folder.replaceAll(/[\\/:]/g, '-')}` : join(folder, 's')
+    const path = scriptSocket(folder)
     const served = yield* Effect.acquireRelease(
       Effect.promise(() => serveScript(script, path)),
       ({ close }) => Effect.promise(close),

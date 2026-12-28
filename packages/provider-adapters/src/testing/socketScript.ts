@@ -1,4 +1,5 @@
 import { createServer, connect, type Socket } from 'node:net'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import type { FakeAgentOptions } from './fakeAgent'
@@ -15,6 +16,10 @@ import { type Act, type Playing, playing, type Role, type Script, type ToolInput
 
 /** The variable that names the socket a fake agent's process takes its script from. */
 export const FAKE_SCRIPT = 'ALTHAR_FAKE_SCRIPT'
+
+/** Where a script is served from a folder of the test's own: a socket in it, or on Windows, whose sockets are pipes, one named after it. */
+export const scriptSocket = (folder: string) =>
+  process.platform === 'win32' ? `\\\\.\\pipe\\${folder.replaceAll(/[\\/:]/g, '-')}` : join(folder, 's')
 
 /** What the agents of a script received beside their turns, in the order it came. */
 export interface Received {

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
 
 import { script } from '../../src/testing/script'
-import { scriptAt, serveScript } from '../../src/testing/socketScript'
+import { scriptAt, scriptSocket, serveScript } from '../../src/testing/socketScript'
 
 describe('a script served to agents in processes of their own', () => {
   let dir: string
@@ -14,7 +14,7 @@ describe('a script served to agents in processes of their own', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   it('gives each role its turns, has the test make an input of the prompt, and keeps what the agent received', async () => {
-    const path = join(dir, 'script')
+    const path = scriptSocket(dir)
     const played = script({ lead: [[{ say: 'On it.' }, { call: 'finish_step', input: (given) => ({ summary: given }) }]] })
     const served = await serveScript(played, path)
     const agent = await scriptAt(path)
@@ -31,7 +31,7 @@ describe('a script served to agents in processes of their own', () => {
   })
 
   it('goes on serving once an agent is gone with an answer unread', async () => {
-    const path = join(dir, 'script')
+    const path = scriptSocket(dir)
     const served = await serveScript(script({}), path)
     const gone = connect(path)
     await new Promise<void>((resolve) => void gone.once('connect', resolve))
