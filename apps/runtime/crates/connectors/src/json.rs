@@ -178,6 +178,14 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
     })
 }
 
+/// An object of the fields given, in their order: one that is none is left out of it.
+pub fn fields<const N: usize>(given: [(&str, Option<Value>); N]) -> Value {
+    let given = given
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_owned(), value?)));
+    Value::Object(given.collect())
+}
+
 /// A number as JavaScript has every one: a double, written with no point where it is whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 pub struct Num(pub f64);

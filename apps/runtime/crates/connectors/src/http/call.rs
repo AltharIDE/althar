@@ -108,6 +108,11 @@ impl Http {
         self
     }
 
+    /// The product it goes to.
+    pub fn product(&self) -> Product {
+        self.product
+    }
+
     /// The time.
     pub fn now(&self) -> i64 {
         self.clock.now_millis()

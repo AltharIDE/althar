@@ -12,7 +12,7 @@ use althar_connectors::errors::{
 };
 use althar_connectors::http::{Fetch, Headers, NoReply, Redirects, Request, Response, UNANSWERED};
 use althar_connectors::json::{Fields, stringify};
-use althar_connectors::model::Asked;
+use althar_connectors::model::{Asked, PushTarget};
 use althar_connectors::secret::Secret;
 use althar_kit::clock::{Clock as _, SteppedClock};
 use base64::Engine as _;
@@ -339,9 +339,13 @@ pub fn failure(kept: &Value) -> ConnectorFailed {
     }
 }
 
+/// Where git pushes, its sign-in told: only a test tells it.
+pub fn target(to: &PushTarget) -> Value {
+    json!({ "url": to.url, "header": to.header.as_ref().map(Secret::told) })
+}
+
 fn branch_at(branch: &BranchAt) -> Value {
-    let header = branch.target.header.as_ref().map(Secret::told);
-    json!({ "target": { "url": branch.target.url, "header": header }, "branch": branch.branch })
+    json!({ "target": target(&branch.target), "branch": branch.branch })
 }
 
 impl MergeInCopy for Stage {

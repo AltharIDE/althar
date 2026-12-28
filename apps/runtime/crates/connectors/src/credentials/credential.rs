@@ -40,16 +40,34 @@ pub enum Credential {
     },
 }
 
+/// A name and a token, as basic sign-in's header has them.
+fn basic(user: &str, token: &Secret) -> Secret {
+    let both = STANDARD.encode(format!("{user}:{}", token.told()));
+    Secret::new(format!("Basic {both}"))
+}
+
 impl Credential {
+    /// The token itself, whatever goes with it.
+    pub fn token(&self) -> &Secret {
+        match self {
+            Self::Bearer { token }
+            | Self::Key { token }
+            | Self::Basic { token, .. }
+            | Self::App { token, .. } => token,
+        }
+    }
+
+    /// The `Authorization` header git signs in with: the token as the password of the name the host takes one under.
+    pub fn as_git_user(&self, user: &str) -> Secret {
+        basic(user, self.token())
+    }
+
     /// The `Authorization` header it makes.
     pub fn authorization(&self) -> Secret {
         match self {
             Self::Bearer { token } => Secret::new(format!("Bearer {}", token.told())),
             Self::Key { token } => token.clone(),
-            Self::Basic { user, token } => {
-                let both = STANDARD.encode(format!("{user}:{}", token.told()));
-                Secret::new(format!("Basic {both}"))
-            }
+            Self::Basic { user, token } => basic(user, token),
             // In OAuth's header, so neither goes in a URL.
             Self::App { key, token } => Secret::new(format!(
                 "OAuth oauth_consumer_key=\"{}\", oauth_token=\"{}\"",

@@ -1,0 +1,121 @@
+//! What an adapter works out without asking its service anything, and its access check: called by name, as the TypeScript's
+//! tests call them.
+
+use althar_connectors::checks::access::{Access, AccessInput};
+use althar_connectors::code_hosts::github::{self, Known, PullRules, RulesetRule, Rulesets};
+use althar_connectors::model::{ChangeToReview, IssueQuery, from_outside};
+use althar_connectors::products;
+use althar_connectors::shape::Shape;
+use futures_util::future::BoxFuture;
+use serde_json::Value;
+
+use crate::replay::{Play, Stage, Step, credential, ok, read};
+
+/// The calls that are of no adapter being played.
+pub struct Helpers(pub Stage);
+
+fn text(value: &Value) -> &str {
+    value.as_str().expect("a text")
+}
+
+fn shaped<S: Shape>(value: &Value) -> S {
+    S::fits(value).unwrap_or_else(|| panic!("not its shape: {value}"))
+}
+
+impl Helpers {
+    fn asked_of(&self, kept: &Value) -> AccessInput {
+        let of = |name: &str| kept.get(name).cloned().unwrap_or_default();
+        AccessInput {
+            fetch: std::sync::Arc::new(self.0.clone()),
+            clock: self.0.clock.shared(),
+            api_url: text(&kept["apiUrl"]).to_owned(),
+            web_url: text(&kept["webUrl"]).to_owned(),
+            hosted: read(&of("hosted")),
+            credential: credential(&kept["credential"]),
+            auth: read(&of("auth")),
+            scopes: read(&of("scopes")),
+            repositories: read(&of("repositories")),
+            pushes: read(&of("pushes")),
+            app_slug: read(&of("appSlug")),
+        }
+    }
+
+    async fn access(&self, access: Access, kept: &Value) -> Option<Value> {
+        ok(access(&self.asked_of(kept)).await)
+    }
+}
+
+/// What a code host does its own way, as `hosting <product>.<what>` names it.
+fn of_hosting(step: &Step) -> Option<Value> {
+    let (product, what) = step.call.strip_prefix("hosting ")?.split_once('.')?;
+    let hosting = products::product_info(product)?.hosting?;
+    let input = &step.input;
+    match what {
+        "changeRef" => ok((hosting.change_ref)(read(&input[0]))),
+        "says.tokenWrites" => ok(hosting.says.token_writes?(text(&input[0]))),
+        "page" => ok((hosting.page)(
+            text(&input[0]),
+            &read::<Vec<String>>(&input[1]),
+        )),
+        "mentions" => ok((hosting.mentions)(text(&input[0]), text(&input[1]))),
+        "calls.change" => ok(hosting.calls.change(&read(&input[0]), read(&input[1]))),
+        _ => None,
+    }
+}
+
+fn of_github(step: &Step) -> Option<Value> {
+    let input = &step.input;
+    let first = || &input[0];
+    match step.call.as_str() {
+        "leftQueueOf" => ok(github::left_queue_of(first().as_str())),
+        "checkRunState" => ok(github::check_run_state(text(first()), input[1].as_str())),
+        "fromOutside" => {
+            let change: ChangeToReview = read(first());
+            ok(from_outside(change.member, change.fork.as_deref()))
+        }
+        "searchOf" => ok(github::search_of(
+            &read::<Vec<String>>(first()),
+            &read(&input[1]),
+        )),
+        "issueSearchOf" => {
+            let resolved = input.get(2).cloned().unwrap_or_default();
+            let resolved = github::IssueSearchResolved {
+                assignee: resolved.get("assignee").map(read),
+                project: resolved.get("project").and_then(read),
+            };
+            let query: IssueQuery = read(first());
+            ok(github::issue_search_of(&query, text(&input[1]), &resolved))
+        }
+        "statusesOf" => ok(github::statuses_of(&read(first()))),
+        "rulesetsOf" => {
+            let rules: Vec<RulesetRule> = shaped(first());
+            ok(github::rulesets_of(&rules))
+        }
+        "mergeRulesOf" => {
+            let known = first();
+            let pull: PullRules = shaped(&known["pull"]);
+            let rulesets: Rulesets = read(&known["rulesets"]);
+            ok(github::merge_rules_of(&Known {
+                pull: &pull,
+                rulesets: &rulesets,
+                behind: read(&known["behind"]),
+                strict: read(&known["strict"]),
+                merges: &read::<Vec<_>>(&known["merges"]),
+            }))
+        }
+        "classicTokenPage" => ok(products::classic_token_page(text(first()))),
+        "expiryOf" => ok(github::expiry_of(first().as_str())),
+        _ => None,
+    }
+}
+
+impl Play for Helpers {
+    fn play<'a>(&'a self, step: &'a Step) -> BoxFuture<'a, Option<Value>> {
+        Box::pin(async move {
+            match step.call.as_str() {
+                "accessGitHub" => self.access(github::access_github, &step.input[0]).await,
+                _ => of_hosting(step).or_else(|| of_github(step)),
+            }
+        })
+    }
+}

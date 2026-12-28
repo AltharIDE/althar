@@ -10,6 +10,7 @@ use url::form_urlencoded::Serializer;
 use super::links::KnownHosts;
 use super::servers::jira_cloud_site_of;
 use crate::checks::access::Access;
+use crate::code_hosts::github::{GITHUB_HOSTING, GitHub, access_github};
 use crate::credentials::AdapterOptions;
 use crate::http::{Fetch, without_trailing_slashes};
 use crate::model::{CodeHost, Hosting, Product, Service, Tracker};
@@ -224,6 +225,15 @@ pub fn site_of(web_url: &str) -> String {
     )
 }
 
+/// An adapter that is a code host and a tracker.
+fn both(made: impl CodeHost + Tracker + 'static) -> Adapter {
+    let made = Arc::new(made);
+    Adapter {
+        host: Some(made.clone()),
+        tracker: Some(made),
+    }
+}
+
 /// A product with nothing of its own yet, for the ones below to say what is theirs.
 const fn plain(product: Product, service: Service, name: &'static str) -> ProductInfo {
     ProductInfo {
@@ -308,6 +318,9 @@ static GITHUB_INFO: ProductInfo = ProductInfo {
     },
     // GitHub asks a second between writes (its secondary limits).
     paced: Some(1_000),
+    hosting: Some(&GITHUB_HOSTING),
+    make: Some(|options| both(GitHub::new(&options))),
+    access: Some(access_github),
     ..plain(Product::GitHub, Service::GitHub, "GitHub")
 };
 
