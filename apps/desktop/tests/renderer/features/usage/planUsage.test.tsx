@@ -847,6 +847,7 @@ describe('a step held before its agent ran out', () => {
     expect(waitsWords('Codex', '14:00', undefined, 3)).toBe('Waiting for Codex until 14:00')
     expect(waitsWords('Codex', '14:00', 'review', 0)).toBe('The review waits: Codex is out of usage until 14:00')
     expect(waitsWords('Codex', '14:00')).toBe('Codex is out of usage until 14:00')
+    expect(waitsWords('Codex', '14:00', 'review', undefined, true)).toBe('The review waits: Codex is out of usage, trying again at 14:00')
   })
 })
 

@@ -448,10 +448,11 @@ release (Tier D), and provider-signed reasoning is lost either way.
 
 ## Usage limits
 
-A usage limit belongs to an account (`ProviderPrincipal`), so it pauses every
-session on that account at once ([05](05-workflow-engine.md)). The agent's
-other accounts are not out, and moving on tries them first (Several
-accounts, below). ACP does not report plan windows yet. Althar detects limits
+A usage limit belongs to a quota of an account (`ProviderPrincipal`), so it
+pauses every session on that quota at once, in every project of the workspace
+([05](05-workflow-engine.md)). The agent's other accounts are not out, and
+moving on tries them first (Several accounts, below).
+[Whose quota ran out](#whose-quota-ran-out) says how one is told from another. ACP does not report plan windows yet. Althar detects limits
 in two layers:
 
 1. **From errors, on every agent.** Each adapter classifies a failed turn as
@@ -545,6 +546,47 @@ type AccountStatus = {
   observedAt: string
 }
 ```
+
+### Whose quota ran out
+
+An account has one quota, or several: one for each provider an agent reaches
+through a sign-in of its own (OpenCode's), and one for models the plan limits
+apart (Opus's week). `account_statuses` keeps each time one ran out: the
+`provider` and `pool` it was, null for the whole account; the `worker_id`
+where it ran out on a worker, which uses its own sign-in; and its reset, where
+the error or the plan's reading gave one. `agents/accounts/quotaBlocks.ts`
+reads what is out from it, the same for every project and after a restart.
+
+```mermaid
+flowchart LR
+    limit["A turn reaches its limit"] --> kept["account_statuses:<br/>provider, pool, worker, reset"]
+    lost["A reading with nothing left<br/>can't be read any more"] --> kept
+    kept --> out["Limits: which quotas are out"]
+    out --> new["New work: exhausted<br/>model list, team, reviewer, helpers"]
+    out --> waiting["Waiting work: out<br/>held steps, messages, asks"]
+    reset["Its reset passes"] --> back["Back"]
+    room["A newer reading has room"] --> back
+    turn["A turn sent after it completes"] --> back
+    back --> out
+```
+
+- **A quota is out until its reset, or until it is seen to work**: a reading
+  taken after with room in every window that limits it, or a turn on it sent
+  after it ran out that completed. A turn already under way then says nothing
+  of it, nor does one on another provider or worker. A reading that is
+  missing, failed or old never clears it, and one that can't be read any more
+  leaves what it showed used up kept, until it resets.
+- **Where no reset is known,** new work stays off it (`exhausted`) for up to
+  seven days, while what already waits for it tries it again (`out`) after an
+  hour, then two, four, eight, sixteen and every twenty-four, one step at a
+  time however many wait. With nothing else to run on, an automation's run is
+  such a try too.
+- **On a worker,** a limit reached there counts for that worker alone. One on
+  this computer's sign-in counts for work on a worker as well, as the same
+  subscription is most often signed in at both.
+- **Two agents signed in to one subscription** are two quotas: Althar can't
+  tell without reading whose sign-in each is. The second is found out at its
+  own first limit.
 
 With the windows, the scheduler moves or holds new work before the limit is
 reached rather than after ([05](05-workflow-engine.md), Usage limits): an

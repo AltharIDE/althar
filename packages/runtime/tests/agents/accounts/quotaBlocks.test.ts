@@ -11,8 +11,9 @@ import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../../../src/agents/accounts/accounts'
 import { Limits } from '../../../src/agents/accounts/limits'
+import { blockOf, poolOf, type QuotaFact, usedUp } from '../../../src/agents/accounts/quotaBlocks'
 import { Models } from '../../../src/agents/models/models'
-import { usableModels } from '../../../src/agents/models/usableModels'
+import { modelsNow, usableModels } from '../../../src/agents/models/usableModels'
 import * as Runtime from '../../../src/runtime'
 import { Agents } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
@@ -213,5 +214,93 @@ describe('a quota that ran out', () => {
         assert.notInclude(yield* offered(projectId), GO)
       }).pipe(Effect.provide(live(database)))
     }).pipe(onTestClock)
+  })
+})
+
+describe('whose quota a refusal is of', () => {
+  const at = (hours: number) => new Date(Date.UTC(2026, 0, 1) + hours * 3_600_000).toISOString()
+  const fact = (hours: number, resetsAt: string | null = null): QuotaFact => ({
+    provider: null,
+    pool: null,
+    workerId: null,
+    resetsAt,
+    refused: true,
+    observedAt: at(hours),
+  })
+  const now = Date.parse(at(1))
+
+  it('waits longer after each try that fails, and no longer for several refused at once', () => {
+    assert.strictEqual(blockOf([fact(0)], now)?.triedAgainAt, at(1))
+    assert.strictEqual(blockOf([fact(0), fact(0.5)], now)?.triedAgainAt, at(1))
+    assert.strictEqual(blockOf([fact(0), fact(1)], now)?.triedAgainAt, at(3))
+    const tries = [0, 1, 3, 7, 15, 31, 55, 79].map((hours) => fact(hours))
+    assert.strictEqual(blockOf(tries, Date.parse(at(79)))?.triedAgainAt, at(103))
+  })
+
+  it('keeps a reset it knows when a later refusal names none, and is over once it passes', () => {
+    assert.strictEqual(blockOf([fact(0, at(72)), fact(2)], now)?.resetsAt, at(72))
+    assert.isUndefined(blockOf([fact(0, at(72))], Date.parse(at(72))))
+  })
+
+  it('takes no new work for seven days where no reset is known', () => {
+    assert.isDefined(blockOf([fact(0)], Date.parse(at(7 * 24 - 1))))
+    assert.isUndefined(blockOf([fact(0)], Date.parse(at(7 * 24))))
+  })
+
+  it('is of the models with a limit of their own only where the plan’s others have room', () => {
+    const reading = (weekly: number) => ({
+      observedAt: at(0),
+      windows: [
+        { kind: 'weekly' as const, usedPercent: weekly, resetsAt: at(50) },
+        { kind: 'weekly' as const, model: 'opus', usedPercent: 100, resetsAt: at(90) },
+      ],
+    })
+    assert.deepStrictEqual(poolOf(reading(40), 'claude-opus-5-6', undefined, now), { pool: 'opus', resetsAt: at(90) })
+    assert.isNull(poolOf(reading(100), 'claude-opus-5-6', undefined, now))
+    assert.isNull(poolOf(reading(40), 'claude-sonnet-5-6', undefined, now))
+    // The refusal's reset is the plan's own window's, which ran out since the reading.
+    assert.isNull(poolOf(reading(97), 'claude-opus-5-6', at(50), now))
+  })
+})
+
+describe('what is said of a quota that is out', () => {
+  it.effect('names its provider and reset beside the models, and leaves the other provider’s in', () =>
+    Effect.gen(function* () {
+      const projectId = yield* project
+      const account = yield* accountOf('opencode')
+      yield* ranOut(account.id, { provider: 'opencode-go' })
+      const said = yield* modelsNow(yield* usableModels(projectId))
+      assert.include(said, '- opencode-go in Fake opencode: when it resets isn’t known')
+      assert.deepStrictEqual(yield* (yield* Limits).quotasOut(account.id), [{ provider: 'opencode-go', models: [GO], resetsAt: null }])
+      // The account goes on with its other provider, so it isn't out as a whole.
+      assert.isTrue(Option.isNone(yield* (yield* Limits).exhaustedAccount(account.id)))
+    }).pipe(Effect.provide(live()), onTestClock),
+  )
+
+  it.effect('moves work to the agent’s other provider, where only the one it was on ran out', () =>
+    Effect.gen(function* () {
+      const projectId = yield* project
+      const account = yield* accountOf('opencode')
+      yield* ranOut(account.id, { provider: 'opencode-go' })
+      const to = yield* (yield* Limits).free({ besides: ['claude-code', 'codex'], projectId, from: { agentId: 'opencode', model: GO } })
+      assert.deepInclude(to, { agentId: 'opencode', model: OTHER })
+    }).pipe(Effect.provide(live()), onTestClock),
+  )
+})
+
+describe('a reading that showed nothing left', () => {
+  it('keeps what was used up, each pool to its last reset, once it can’t be read', () => {
+    const [soon, late] = ['2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z']
+    const windows: ReadonlyArray<UsageWindow> = [
+      { kind: 'five_hour', usedPercent: 100, resetsAt: soon },
+      { kind: 'weekly', usedPercent: 100, resetsAt: late },
+      { kind: 'weekly', model: 'opus', usedPercent: 100, resetsAt: soon },
+      { kind: 'monthly', usedPercent: 60, resetsAt: late },
+      { kind: 'other', spend: true, usedPercent: 100, resetsAt: late },
+    ]
+    assert.deepStrictEqual(usedUp({ windows, observedAt: soon }, Date.UTC(2026, 0, 1)), [
+      { pool: null, resetsAt: late },
+      { pool: 'opus', resetsAt: soon },
+    ])
   })
 })

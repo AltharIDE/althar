@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { words } from '@althar/words'
+
 import { LIMIT_OPTIONS } from '../../fixtures/world/kestrel'
 import { CODEX, GEMINI_PRO, OPUS, SONNET } from '../../fixtures/world/models'
 import { LimitAnswer } from '../../foundations/vocabulary'
@@ -40,6 +42,15 @@ export const PausedSeveral: Story = {
 }
 /** The agent didn't say when it resets: the models free now, or trying it again. */
 export const ResetUnknown: Story = { args: { resets: null, onWait: undefined, onAgain: fn() } }
+/** Nor is its reset known, but it is tried again by itself: when, and the ways on meanwhile. */
+export const TriedAgain: Story = {
+  args: {
+    resets: null,
+    onWait: undefined,
+    onAgain: fn(),
+    text: { what: (agent) => words.app.task.limit.what(agent, null, undefined, '15:00') },
+  },
+}
 /** Every other model is out too: it can only wait. */
 export const NoneFree: Story = { args: { options: none } }
 /** Nothing else is free and the reset isn't known: only trying again. */
