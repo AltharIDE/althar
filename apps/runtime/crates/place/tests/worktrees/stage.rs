@@ -99,12 +99,12 @@ impl Spawner for Recording {
 }
 
 impl Recording {
-    /// What git was asked since this was last asked, past the hooks turned off and without `aside`: each command once, in
-    /// the order the vectors have them.
-    fn taken(&self, aside: &str) -> Value {
+    /// What git was asked since this was last asked, past the hooks turned off: each command once, in the order the vectors
+    /// have them.
+    fn taken(&self) -> Value {
         let asked = std::mem::take(&mut *self.asked.lock().expect("asked"));
         let args = asked.into_iter().map(|args| {
-            let kept = args.into_iter().skip(2).filter(|arg| arg != aside);
+            let kept = args.into_iter().skip(2);
             Value::from(kept.collect::<Vec<_>>())
         });
         let mut all: Vec<Value> = args.collect();
@@ -339,7 +339,7 @@ fn shortened(value: &Value) -> Value {
 }
 
 /// Runs a case in a folder of its own: for each call the git it asked for, and what it answered.
-pub async fn run_case(case: &Value, aside: &str) -> Vec<Value> {
+pub async fn run_case(case: &Value) -> Vec<Value> {
     let stage = Stage::new();
     let root = stage.root.to_str().expect("text").to_owned();
     let mut names = BTreeMap::new();
@@ -369,7 +369,7 @@ pub async fn run_case(case: &Value, aside: &str) -> Vec<Value> {
             }
             _ => {
                 let answered = functions.call(name, args).await;
-                let git = recording.taken(aside);
+                let git = recording.taken();
                 told.push(match answered {
                     Ok(answer) => json!({ "git": git, "answer": answer }),
                     Err(failed) => json!({ "git": git, "failed": failed }),

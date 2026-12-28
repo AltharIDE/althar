@@ -17,11 +17,6 @@ mod work_kept;
 use serde_json::Value;
 use stage::run_case;
 
-/// What `KEEPING_IGNORED` puts in a switch the TypeScript makes without it: work is lost there (`work_kept`).
-const OURS: &str = "--no-overwrite-ignore";
-/// The cases the TypeScript loses work in, which `work_kept` holds the Rust to another answer in.
-const LOSES_WORK: [&str; 1] = ["a checkout with an ignored file in the way"];
-
 /// Every case of packages/runtime/tests/workspace/worktrees/vectors kept in a file run on a repository made by the same steps: the git it
 /// asks for, what it answers and what is on the disk after are the TypeScript's.
 async fn does_as_the_typescript_does(cases: &str, at_least: usize) {
@@ -56,10 +51,7 @@ async fn held(cases: &str, at_least: usize, aside: fn(&Value) -> bool) {
     let mut differ = Vec::new();
     for case in &cases {
         let name = case["name"].as_str().expect("a name");
-        if LOSES_WORK.contains(&name) {
-            continue;
-        }
-        let made = run_case(&case["input"], OURS).await;
+        let made = run_case(&case["input"]).await;
         let kept = case["output"].as_array().expect("answers");
         assert_eq!(made.len(), kept.len(), "{name}");
         let calls = case["input"]["calls"].as_array().expect("calls").iter();
