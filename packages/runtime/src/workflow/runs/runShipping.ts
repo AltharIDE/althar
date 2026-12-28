@@ -7,7 +7,6 @@ import { Cause, Clock, Deferred, Duration, Effect, Exit, Option, Queue, Schema, 
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from '../../store/artifacts/artifacts'
-import { moveAttention } from '../../store/records/attentionRequests'
 import type { Order } from '../busy/busy'
 import { touchCard } from '../../store/threads/cards'
 import type { Changes } from '../changes/changes'
@@ -49,9 +48,10 @@ import {
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
 import { backFirst } from '../../workspace/workers/workerPush'
-import { moveRun, newRun } from '../../store/records/runStates'
+import { newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
+import { reopenedToShip, retireRun } from './strandedShips'
 import { moveTask } from '../../store/records/taskStates'
 import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
@@ -899,61 +899,11 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               // one durable write: restart can resume neither an old implementation nor a half-admitted replacement.
               if (!(yield* stoppedPredecessor) || (yield* sessions.busy(task.threadId)) || (yield* atWork(taskId)))
                 return yield* new ShipRefused({ taskId, why: 'working' })
-              const attempts = yield* sql<{ id: string; nodeId: string; output: string | null }>`
-                    SELECT a.id, a.node_id, a.output FROM node_attempts a JOIN nodes n ON n.id = a.node_id
-                    JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ${last.id}
-                      AND a.state NOT IN ('succeeded', 'failed', 'cancelled', 'superseded')`
-              for (const attempt of attempts) {
-                const revision = yield* moveAttempt(attempt.id, {
-                  to: 'cancelled',
-                  set: {
-                    holdReason: null,
-                    output: JSON.stringify({ ...(JSON.parse(attempt.output ?? '{}') as object), stopped: true, replacedByShip: runId }),
-                    endedAt: at,
-                  },
-                  by: 'runShipping.ship',
-                })
-                yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
-                yield* fact({
-                  projectId: task.projectId,
-                  aggregateType: 'node_attempt',
-                  aggregateId: attempt.id,
-                  revision,
-                  type: 'node_attempt.cancelled',
-                  payload: { stopped: true, replacedByShip: runId },
-                  actorId,
-                })
-              }
-              const calls = yield* sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${taskId}
-                    AND state = 'open' AND node_attempt_id IN (SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
-                      JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ${last.id})`
-              for (const call of calls) {
-                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'runShipping.ship' })
-                yield* fact({
-                  projectId: task.projectId,
-                  aggregateType: 'attention_request',
-                  aggregateId: call.id,
-                  revision,
-                  type: 'attention_request.withdrawn',
-                  payload: { replacedByShip: runId },
-                  actorId,
-                })
-              }
-              const active = yield* sql<{ id: string }>`SELECT id FROM run_attempts WHERE run_id = ${last.id} AND state = 'active'`
-              for (const attempt of active) yield* change('run_attempts', attempt.id, { state: 'interrupted', endedAt: at })
-              const executions = yield* sql<{ id: string }>`SELECT id FROM workflow_executions WHERE run_id = ${last.id}`
-              for (const execution of executions) yield* change('workflow_executions', execution.id, { state: 'cancelled', endedAt: at })
-              const revision = yield* moveRun(last.id, { to: 'cancelled', set: { endedAt: at }, by: 'runShipping.ship' })
-              yield* fact({
-                projectId: task.projectId,
-                aggregateType: 'run',
-                aggregateId: last.id,
-                revision,
-                type: 'run.cancelled',
-                payload: { replacedByShip: runId },
-                actorId,
-              })
+              yield* retireRun({ id: last.id, taskId, projectId: task.projectId }, { replacedByShip: runId }, actorId, 'runShipping.ship')
             }
+            // Open while its Ship is under way, as in a round: what waits, for a place or a reset, is only started on a task
+            // that isn't settled. Its end settles it again where nothing of it is left to merge.
+            yield* reopenedToShip({ id: taskId, projectId: task.projectId }, actorId, 'runShipping.ship')
             yield* newRun(
               'running',
               {
@@ -1132,8 +1082,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           if ((after.length === 0 && fresh.length === 0 && Object.keys(rebranching ?? {}).length === 0) || opens === null)
             return { went, published: undefined }
           const opened = yield* changes.ofTask(run.taskId)
-          // Its new work going out, a merged task is open again, until that merges too.
-          yield* reopened(run.taskId, run.projectId)
+          // Its new work going out, a merged task is open again, until that merges too: were it settled since its Ship began.
+          yield* reopenedToShip({ id: run.taskId, projectId: run.projectId }, instance.systemId, 'runShipping.shipEnding')
           // A task that ends with its branch pushes it, as it stands, and opens nothing (a task is a conversation plus parts:
           // dropping its pull request leaves it a branch).
           const published = yield* publishForStep(run, attemptId, {
@@ -1559,28 +1509,6 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         yield* changes.releaseHolds(input.taskId, 'shipped', undefined, heads)
       }
       for (const one of open) yield* changes.mergeAsItStands(input.taskId, one.url)
-    })
-
-  /** A merged task whose new work goes out is open again, until that merges too; inside its own transaction. */
-  const reopened = (taskId: string, projectId: ProjectId) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const [now] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${taskId}`
-          if (now?.state !== 'done') return
-          const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null }, by: 'runShipping.reopened' })
-          yield* fact({
-            projectId,
-            aggregateType: 'task',
-            aggregateId: taskId,
-            revision,
-            type: 'task.reopened',
-            payload: { shipped: true },
-            actorId: instance.systemId,
-          })
-        }),
-      )
     })
 
   /**
