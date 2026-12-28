@@ -1,0 +1,45 @@
+# @althar/runtime-conformance
+
+Holds a runtime to the TypeScript one ([docs/plans/native/runtime.md](../../docs/plans/native/runtime.md)). Each is run as a process, on a copy of the same profile, with the same clock, ids and agent's script; then every answer, the feed, what the agents received and every table of the database are compared.
+
+## Use it
+
+From `packages/runtime-conformance`:
+
+| Command | What it does |
+| --- | --- |
+| `bun run scenarios` | Every scenario against the pair, and what differs. Without a program named, the TypeScript runtime against itself |
+| `ALTHAR_RUNTIME_PROGRAM=<path> bun run scenarios` | The same, with that program under test: an executable, or a bundle Node runs |
+| `bun run test tests/conformance.test.ts` | The contract's own cases (`@althar/contracts/conformance`) against the program under test |
+| `bun run check` | Format, type-aware lint and type checks |
+| `bun run test:coverage` | Everything, with the coverage gate |
+
+`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times. The TypeScript runtime and the fake agent are built from the sources before the tests.
+
+## What a runtime needs
+
+It is started as the native app starts it, its parent's channel on fd 3 (`ALTHAR_PARENT=pipe`), and answers the test control on that channel: [`control.ts`](../contracts/src/testing/control.ts) is its wire form. It starts the fake agent as a process, from `ALTHAR_FAKE_AGENT`, and passes `ALTHAR_FAKE_SCRIPT` on to it.
+
+## Add a scenario
+
+A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, and steps. A step is a call of the contract's with its input, or something asked of the harness (`{ do: 'advance', ms }`).
+
+```ts
+{
+  name: 'a project renamed',
+  repositories: ['ledger'],
+  steps: [
+    { do: 'project', path: '$repository.ledger', keep: 'project' },
+    { call: 'GetBoard', with: { projectId: '$project' } },
+  ],
+}
+```
+
+- **`keep` names what a step gave,** and `$name.path.0.id` is that, in a later one.
+- **A call that is refused says so** (`refused: true`); any other refusal fails the scenario.
+- **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
+- **A turn that ends waiting on the person counts as settled.**
+
+## What is compared
+
+What two runs of one runtime give differently is made alike in `src/compare/`, each with why: ids are named by where they first come, the run's folder and ports by what they are, and a few columns by their form alone (`dbDiff.ts`). A difference the two runtimes are let have is in [`apps/runtime/accepted.json`](../../apps/runtime/accepted.json) with its reason; the list is empty.
