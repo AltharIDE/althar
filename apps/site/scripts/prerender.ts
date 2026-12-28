@@ -35,6 +35,7 @@ const LAZY: Partial<Record<PagePath, string>> = {
   '/changelog': 'src/changelog/Changelog.tsx',
   '/enterprise': 'src/enterprise/Home.tsx',
   '/compare/t3-code': 'src/compare/Compare.tsx',
+  '/compare/conductor': 'src/compare/Compare.tsx',
   '/compare/conductor-alternatives': 'src/posts/Post.tsx',
 }
 type Manifest = Record<string, { file: string; css?: string[]; imports?: string[]; dynamicImports?: string[]; isEntry?: boolean }>

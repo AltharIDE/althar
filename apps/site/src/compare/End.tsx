@@ -57,7 +57,7 @@ export function Checked({ c, className }: { c: Comparison; className?: string })
       Checked on {checkedOn(c)} against{' '}
       {c.sources.map((source, i) => (
         <span key={source.href}>
-          {i > 0 && ' and '}
+          {i > 0 && (i === c.sources.length - 1 ? (c.sources.length > 2 ? ', and ' : ' and ') : ', ')}
           <a href={source.href} target="_blank" rel="noreferrer">
             {source.name}
           </a>
