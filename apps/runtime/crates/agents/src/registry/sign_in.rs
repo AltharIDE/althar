@@ -46,7 +46,7 @@ fn open_code_signed_in(output: &str) -> Option<bool> {
 }
 
 /// How a provider's sign-in at OpenCode is paid for, by its provider and method: none where the method hasn't been seen.
-fn open_code_pays(provider: &str, method: &str) -> Option<PaidBy> {
+pub(crate) fn open_code_pays(provider: &str, method: &str) -> Option<PaidBy> {
     match (provider, method) {
         ("opencode-go", _) => Some(PaidBy::Plan),
         ("opencode", _) | (_, "key") => Some(PaidBy::Key),

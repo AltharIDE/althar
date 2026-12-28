@@ -22,10 +22,10 @@ pub type Output = Box<dyn AsyncRead + Send + Unpin>;
 
 /// Numbers and tells the chunks of both streams, in the order they crossed.
 #[derive(Clone)]
-pub(super) struct Tap(Option<Arc<(Capture, Mutex<u64>)>>);
+pub(crate) struct Tap(Option<Arc<(Capture, Mutex<u64>)>>);
 
 impl Tap {
-    pub(super) fn new(capture: Option<Capture>) -> Self {
+    pub(crate) fn new(capture: Option<Capture>) -> Self {
         Self(capture.map(|capture| Arc::new((capture, Mutex::new(0)))))
     }
 
@@ -100,7 +100,7 @@ fn read_line(line: &[u8], rpc: &Rpc, out: &Queue<String>, peer: &dyn Peer) {
 }
 
 /// Reads an agent's messages until its stream ends or breaks, then closes the connection.
-pub(super) async fn read(
+pub(crate) async fn read(
     mut from: Output,
     tap: Tap,
     rpc: Rpc,
@@ -144,7 +144,7 @@ pub(super) async fn read(
 
 /// Writes what is sent to an agent, each message on a line of its own. One that can't be written closes the connection.
 /// It holds the agent's input open for as long as it runs.
-pub(super) async fn write(
+pub(crate) async fn write(
     looping: althar_kit::background::Loop,
     mut to: Input,
     tap: Tap,

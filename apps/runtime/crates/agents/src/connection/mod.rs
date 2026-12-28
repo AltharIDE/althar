@@ -19,12 +19,12 @@ mod permissions;
 mod prompt;
 mod qualification;
 mod questions;
-mod rpc;
+pub(crate) mod rpc;
 mod session;
 mod start;
 mod steering;
 mod turn;
-mod wire;
+pub(crate) mod wire;
 
 pub use activity::{
     SubAgentCall, WebCall, page_of, pages_in, parent_of, sub_agent_of, web_call_of,

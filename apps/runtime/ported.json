@@ -103,7 +103,7 @@
       "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"]
     },
     "packages/provider-adapters/tests/connection/qualification.test.ts": {
-      "rust": ["apps/runtime/crates/agents/src/connection/qualification.rs", "apps/runtime/crates/agents/examples/heard.rs"]
+      "rust": ["apps/runtime/crates/agents/src/connection/qualification.rs", "apps/runtime/crates/agents/examples/heard/main.rs"]
     },
     "packages/provider-adapters/tests/connection/questionWords.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
@@ -150,19 +150,34 @@
       "vectors": ["apps/runtime/crates/agents/tests/vectors/failures.json"]
     },
     "packages/provider-adapters/tests/native/nativeAgent.test.ts": {
-      "owed": "Native Copilot's loop in this process is a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/native.rs", "apps/runtime/crates/agents/examples/heard/native.rs"]
     },
     "packages/provider-adapters/tests/native/nativeAgentEdges.test.ts": {
-      "owed": "Native Copilot's loop in this process is a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/native.rs", "apps/runtime/crates/agents/examples/heard/native.rs"]
     },
     "packages/provider-adapters/tests/native/nativeCopilot.test.ts": {
-      "owed": "Native Copilot's loop in this process is a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/vectors/native.rs",
+        "apps/runtime/crates/agents/examples/heard/native.rs",
+        "apps/runtime/crates/agents/tests/agents/native.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/native.json"]
     },
     "packages/provider-adapters/tests/native/nativeCopilotEdges.test.ts": {
-      "owed": "Native Copilot's loop in this process is a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/vectors/native.rs",
+        "apps/runtime/crates/agents/src/native/decoder.rs",
+        "apps/runtime/crates/agents/src/native/copilot/http.rs",
+        "apps/runtime/crates/agents/examples/heard/native.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/native.json"]
     },
     "packages/provider-adapters/tests/native/nativeTools.test.ts": {
-      "owed": "Native Copilot's loop in this process is a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/native.rs",
+        "apps/runtime/crates/agents/src/native/tools/files.rs",
+        "apps/runtime/crates/agents/examples/heard/native.rs"
+      ]
     },
     "packages/provider-adapters/tests/processes/keeper.test.ts": {
       "none": "Windows' keeper is gone: a Job Object of the kit's holds each tree."
@@ -206,8 +221,7 @@
       "vectors": ["apps/runtime/crates/agents/tests/vectors/programs.json"]
     },
     "packages/provider-adapters/tests/programs/outOnDevice.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/processes.rs"],
-      "owed": "Reading a sign-in out on the device, and signing out there, come with the sign-in, a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/processes.rs", "apps/runtime/crates/agents/tests/agents/sign_in.rs"]
     },
     "packages/provider-adapters/tests/programs/programFits.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/programs.rs"],
@@ -240,14 +254,16 @@
       "rust": ["apps/runtime/crates/agents/src/registry/shell_folder.rs", "apps/runtime/crates/agents/tests/agents/registry.rs"]
     },
     "packages/provider-adapters/tests/registry/strategy.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/registry.rs", "apps/runtime/crates/agents/tests/agents/vectors/registry.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json"],
-      "owed": "What each usage channel reads comes with usage, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/registry.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/registry.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/usage.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json", "apps/runtime/crates/agents/tests/vectors/usage.json"]
     },
     "packages/provider-adapters/tests/servers/agentServers.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"],
-      "owed": "Reading each agent's own servers from its settings comes with the keepers, a later piece of the agents (R3). Which server a call goes to is held."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs", "apps/runtime/crates/agents/tests/agents/vectors/servers.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json", "apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/servers/heldSkills.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/registry.rs"],
@@ -262,36 +278,48 @@
       "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json"]
     },
     "packages/provider-adapters/tests/servers/serverKeepers.test.ts": {
-      "owed": "The keepers of an agent's servers are a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/servers.rs", "apps/runtime/crates/agents/tests/agents/vectors/in_place.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/servers.json", "apps/runtime/crates/agents/tests/vectors/inPlace.json"]
     },
     "packages/provider-adapters/tests/servers/serverLists.test.ts": {
-      "owed": "The keepers of an agent's servers are a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/servers.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/servers/serverStatus.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
       "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"]
     },
     "packages/provider-adapters/tests/servers/setupNames.test.ts": {
-      "owed": "The keepers of an agent's servers are a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/servers.rs", "apps/runtime/crates/agents/src/servers/setup_names.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/servers/skills.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"],
-      "owed": "Finding skills in the folders each agent reads comes with skills, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/vectors/events.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/servers.rs",
+        "apps/runtime/crates/agents/src/servers/found_skills.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json", "apps/runtime/crates/agents/tests/vectors/servers.json"]
     },
     "packages/provider-adapters/tests/signIn/signIn.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/registry.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json"],
-      "owed": "Running the commands, and an account's home, come with the sign-in, a later piece of the agents (R3). What the commands print is read already."
+      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/registry.rs", "apps/runtime/crates/agents/tests/agents/sign_in.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json"]
     },
     "packages/provider-adapters/tests/signIn/signInFlow.test.ts": {
-      "owed": "It comes with the sign-in, a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/sign_in.rs", "apps/runtime/crates/agents/tests/agents/vectors/sign_in.rs"],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/signIn.json"]
     },
     "packages/provider-adapters/tests/signIn/signInFlowEdges.test.ts": {
-      "owed": "It comes with the sign-in, a later piece of the agents (R3)."
+      "rust": ["apps/runtime/crates/agents/tests/agents/sign_in.rs"]
     },
     "packages/provider-adapters/tests/signIn/signInProxy.test.ts": {
-      "owed": "It comes with the sign-in, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/src/sign_in/proxy/tests.rs",
+        "apps/runtime/crates/agents/src/sign_in/names.rs",
+        "apps/runtime/crates/agents/src/sign_in/nameservers.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/sign_in.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/signIn.json"]
     },
     "packages/provider-adapters/tests/testing/fileHolds.test.ts": {
       "none": "It holds the fake agent, which stays the TypeScript's for both runtimes."
@@ -303,12 +331,26 @@
       "none": "It holds the fake agent, which stays the TypeScript's for both runtimes."
     },
     "packages/provider-adapters/tests/usage/usage.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"],
-      "owed": "Codex's app-server and its limits come with usage, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/vectors/events.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/usage.rs",
+        "apps/runtime/crates/agents/tests/agents/usage.rs",
+        "apps/runtime/crates/agents/examples/heard/usage.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json", "apps/runtime/crates/agents/tests/vectors/usage.json"]
     },
     "packages/provider-adapters/tests/usage/usageSources.test.ts": {
-      "owed": "It comes with usage, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/vectors/usage.rs",
+        "apps/runtime/crates/agents/tests/agents/usage.rs",
+        "apps/runtime/crates/agents/src/usage/pairs.rs",
+        "apps/runtime/crates/agents/src/usage/reader/tests.rs",
+        "apps/runtime/crates/agents/src/usage/credentials.rs",
+        "apps/runtime/crates/agents/src/usage/string_finder.rs",
+        "apps/runtime/crates/agents/examples/heard/usage.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/usage.json", "apps/runtime/crates/agents/tests/vectors/credentials.json"],
+      "none": "That the registry is frozen and the package exports no reader of a test's is the TypeScript's own: the Rust's data is static, and a policy is the crate's alone."
     },
     "packages/runtime/tests/kit/git/commitIdentity.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/identity.rs"],

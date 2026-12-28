@@ -74,6 +74,9 @@ pub struct SpawnOptions {
     /// Agents' work, below what the person waits on, so Althar's window, and every other app, answers while agents build
     /// and test. What the process starts takes it from it.
     pub background: bool,
+    /// Gives it all of the environment Althar runs in, as the person's own terminal would, and these over its own: a
+    /// sign-in, in an account's home. It starts where the device has it, not in the folder.
+    pub in_full: Option<Variables>,
 }
 
 /// How much of what a process wrote to its stderr is kept, for diagnostics.
@@ -149,6 +152,11 @@ impl Processes {
         &self.background
     }
 
+    /// The environment Althar runs in, which theirs come of.
+    pub(crate) fn parent(&self) -> &Variables {
+        &self.parent
+    }
+
     /// Starts a command in a folder. Cut short, it leaves nothing running.
     pub async fn spawn(
         &self,
@@ -210,24 +218,31 @@ impl Processes {
             command: spec.command.clone(),
             reason: error.to_string(),
         })?;
-        let mut given = child_environment(spec, &self.parent);
+        let mut given = match options.in_full {
+            Some(_) => Variables::clone(&self.parent).with(&spec.env),
+            None => child_environment(spec, &self.parent),
+        };
         if let Some(temp) = &temp {
             for name in ["TMPDIR", "TEMP", "TMP"] {
                 given.set(name, temp.0.to_string_lossy());
             }
         }
+        if let Some(over) = &options.in_full {
+            given = given.with(over);
+        }
         // A command that lives out on the device (a Flatpak's host) is run there, with what this put together; what it
         // runs may inherit more of Althar's environment, as reaching the device needs.
         let out = spec.on_device.as_ref().map(|out| {
+            let named = options.in_full.is_none();
             out.at(&StartsIn {
-                cwd: Some(cwd.to_string_lossy().into_owned()),
+                cwd: named.then(|| cwd.to_string_lossy().into_owned()),
                 env: given.clone(),
             })
         });
         let launched = out.as_ref().unwrap_or(spec);
         let env = match &out {
-            Some(out) => child_environment(out, &self.parent),
-            None => given,
+            Some(out) if options.in_full.is_none() => child_environment(out, &self.parent),
+            _ => given,
         };
         let failed = |error: &std::io::Error| AgentStartFailed {
             command: launched.command.clone(),

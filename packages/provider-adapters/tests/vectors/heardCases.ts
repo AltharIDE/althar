@@ -6,6 +6,7 @@ import {
   type AgentConnection,
   type AgentSession,
   connect,
+  type InProcessAgent,
   type NewSessionOptions,
   type PermissionDecision,
   type PromptPart,
@@ -370,8 +371,12 @@ const rudeMain = fileURLToPath(new URL('./rudeAgentMain.ts', import.meta.url))
 export const startedBy = (one: HeardCase): NonNullable<HeardCase['started']> =>
   one.started ?? { command: 'bun', args: one.rude === undefined ? [agentMain, JSON.stringify(one.agent)] : [rudeMain, one.rude], env: {} }
 
-/** What the TypeScript client hears of a case. */
-export const heardOf = (one: HeardCase, capture: (frame: CapturedFrame) => void = () => undefined): Effect.Effect<Heard> =>
+/** What the TypeScript client hears of a case: of the agent it names, or of one in this process. */
+export const heardOf = (
+  one: HeardCase,
+  capture: (frame: CapturedFrame) => void = () => undefined,
+  agent?: InProcessAgent,
+): Effect.Effect<Heard> =>
   Effect.scoped(
     Effect.gen(function* () {
       const asked: Array<unknown> = []
@@ -395,13 +400,16 @@ export const heardOf = (one: HeardCase, capture: (frame: CapturedFrame) => void 
 
       const connecting = yield* Effect.exit(
         connect({
-          transport: {
-            _tag: 'Process',
-            spec: startedBy(one),
-            cwd: process.cwd(),
-            capture,
-            ...(one.expectedVersion === undefined ? {} : { expectedVersion: one.expectedVersion }),
-          },
+          transport:
+            agent === undefined
+              ? {
+                  _tag: 'Process',
+                  spec: startedBy(one),
+                  cwd: process.cwd(),
+                  capture,
+                  ...(one.expectedVersion === undefined ? {} : { expectedVersion: one.expectedVersion }),
+                }
+              : { _tag: 'InProcess', agent },
           onPermission: (request) =>
             Effect.andThen(
               asks(request),

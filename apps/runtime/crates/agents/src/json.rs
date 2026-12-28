@@ -250,6 +250,48 @@ pub fn over(mut under: Fields, over: Fields) -> Fields {
     under
 }
 
+/// A number JavaScript worked out, as JSON writes it: a whole one with no point.
+pub(crate) fn number_value(double: f64) -> Value {
+    let mut value = Number::from_f64(double).map_or(Value::Null, Value::Number);
+    whole(&mut value);
+    value
+}
+
+/// `Number(text)`, of a text with something in it, where that is a finite number.
+pub(crate) fn number_in(text: &str) -> Option<f64> {
+    let text = althar_kit::js::trim(text);
+    let digits = |prefix: [&str; 2], radix| {
+        let digits = text
+            .strip_prefix(prefix[0])
+            .or_else(|| text.strip_prefix(prefix[1]))?;
+        let plain = digits.chars().all(|digit| digit.is_digit(radix));
+        (plain && !digits.is_empty()).then(|| {
+            let add = |sum: f64, digit: char| {
+                sum * f64::from(radix) + f64::from(digit.to_digit(radix).unwrap_or_default())
+            };
+            digits.chars().fold(0.0, add)
+        })
+    };
+    // Rust reads `inf`, `nan` and `infinity` too, the first two of which are no number to JavaScript.
+    let written = text
+        .chars()
+        .all(|c| matches!(c, '0'..='9' | '.' | '+' | '-' | 'e' | 'E'));
+    digits(["0x", "0X"], 16)
+        .or_else(|| digits(["0o", "0O"], 8))
+        .or_else(|| digits(["0b", "0B"], 2))
+        .or_else(|| written.then(|| text.parse().ok()).flatten())
+        .filter(|double: &f64| double.is_finite())
+}
+
+/// A share or a sum given as a number, or as a number in a text.
+pub(crate) fn number_of(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => number_in(text),
+        _ => None,
+    }
+}
+
 /// An object of texts, in JavaScript's order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Texts(Vec<(String, String)>);
@@ -266,6 +308,19 @@ impl Texts {
     pub fn get(&self, name: &str) -> Option<&str> {
         self.iter()
             .find_map(|(one, value)| (one == name).then_some(value))
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Sets a name's value: in its place where it is there, last where it isn't.
+    pub fn set(&mut self, name: &str, value: String) {
+        match self.0.iter_mut().find(|(one, _)| one == name) {
+            Some(there) => there.1 = value,
+            None => self.0.push((name.to_owned(), value)),
+        }
     }
 }
 

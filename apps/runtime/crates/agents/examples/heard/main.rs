@@ -1,6 +1,7 @@
 //! Plays one case of `packages/provider-adapters/tests/vectors/heardCases.ts` with this client, against the agent it
 //! names as a process, and prints what it heard; or checks the agent as one of the person's own, and prints how that
-//! went. For the TypeScript to hold against its own client (`heardLive.test.ts` there).
+//! went; or answers another question of theirs (`usage`, `sign_in`, `native`). For the TypeScript to hold against its own client
+//! (`heardLive.test.ts` and the others there).
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,11 @@ use althar_kit::clock::SystemClock;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[path = "../tests/agents/driven.rs"]
+#[path = "../../tests/agents/driven.rs"]
 mod driven;
+mod native;
+mod sign_in;
+mod usage;
 
 #[derive(Deserialize)]
 struct Asked {
@@ -65,8 +69,18 @@ async fn answered(asked: Asked, processes: &Processes) -> Value {
 async fn main() {
     let mut said = String::new();
     std::io::stdin().read_to_string(&mut said).expect("a case");
-    let asked = Asked::deserialize(parse(&said).expect("JSON")).expect("a case or a check");
+    let mut asked = parse(&said).expect("JSON");
     let background = Background::new(SystemClock::shared());
     let processes = Processes::new(&background, Variables::of_this_process());
-    println!("{}", stringify(&answered(asked, &processes).await));
+    let mut of = |what: &str| asked.get_mut(what).map(Value::take);
+    let answer = match (of("usage"), of("signIn"), of("native")) {
+        (Some(asked), _, _) => usage::answered(asked, &background, &processes).await,
+        (_, Some(asked), _) => sign_in::answered(asked, &processes).await,
+        (_, _, Some(asked)) => native::answered(asked, &processes).await,
+        _ => {
+            let asked = Asked::deserialize(asked).expect("a case or a check");
+            answered(asked, &processes).await
+        }
+    };
+    println!("{}", stringify(&answer));
 }

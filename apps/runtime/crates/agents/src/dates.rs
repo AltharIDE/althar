@@ -1,5 +1,6 @@
 //! Times as agents write them, read as JavaScript's `Date.parse` reads the forms its standard names: a date, or a date and
-//! a time with its offset, or with none, which is this computer's own time.
+//! a time with its offset, or with none, which is this computer's own time; or as `toUTCString` writes one, which is how
+//! HTTP does.
 
 use althar_kit::clock::iso_of_millis;
 use jiff::Timestamp;
@@ -15,6 +16,9 @@ pub fn date_parse(text: &str) -> Option<i64> {
     }
     if let Ok(at) = text.parse::<Timestamp>() {
         return Some(at.as_millisecond());
+    }
+    if let Ok(at) = jiff::fmt::rfc2822::parse(text) {
+        return Some(at.timestamp().as_millisecond());
     }
     let (at, zone) = if text.contains([':', 'T', 't']) {
         (text.parse::<DateTime>().ok()?, TimeZone::system())
@@ -65,6 +69,7 @@ mod tests {
             "2026-12-01T12:00:00Z",
             "2026-12-01T12:00:00.000Z",
             "2026-12-01T14:00:00+02:00",
+            "Tue, 01 Dec 2026 12:00:00 GMT",
         ] {
             assert_eq!(date_parse(text), noon, "{text}");
         }

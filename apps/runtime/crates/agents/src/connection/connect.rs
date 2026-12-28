@@ -406,6 +406,7 @@ impl Connector {
                     // An agent and all it starts, its builds and tests, run in the background: Althar's window, and the
                     // person's other apps, first.
                     background: true,
+                    in_full: None,
                 };
                 let mut owned = self.processes.spawn(&spec, &cwd, options).await?;
                 let (input, output): (Input, Output) = match owned.take_stdio() {

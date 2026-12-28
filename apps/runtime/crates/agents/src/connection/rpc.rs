@@ -57,7 +57,7 @@ pub(super) fn parse_error() -> Value {
 }
 
 /// A method Althar doesn't take.
-pub(super) fn method_not_found(method: &str) -> Value {
+pub(crate) fn method_not_found(method: &str) -> Value {
     let data = json!({ "method": method });
     error_of(
         -32601,

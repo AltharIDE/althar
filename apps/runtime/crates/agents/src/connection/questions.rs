@@ -17,7 +17,7 @@ use althar_kit::js;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
-use crate::json::{Fields, entries, fields, words};
+use crate::json::{self, Fields, entries, fields, words};
 
 /// One option of a choice, by the value the agent wants back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,29 +269,9 @@ pub fn takes_words(field: &QuestionField) -> bool {
     matches!(field.kind, QuestionKind::Text | QuestionKind::Number) || field.words_field.is_some()
 }
 
-/// `Number(text)`, of a text with something in it, where that is a number a form can hold.
+/// `Number(text)`, where that is a number a form can hold.
 fn number_in(text: &str) -> Option<Number> {
-    let digits = |prefix: [&str; 2], radix| {
-        let digits = text
-            .strip_prefix(prefix[0])
-            .or_else(|| text.strip_prefix(prefix[1]))?;
-        let plain = digits.chars().all(|digit| digit.is_digit(radix));
-        (plain && !digits.is_empty()).then(|| {
-            let add = |sum: f64, digit: char| {
-                sum * f64::from(radix) + f64::from(digit.to_digit(radix).unwrap_or_default())
-            };
-            digits.chars().fold(0.0, add)
-        })
-    };
-    // Rust reads `inf`, `nan` and `infinity` too, which a form can't hold.
-    let written = text
-        .chars()
-        .all(|c| matches!(c, '0'..='9' | '.' | '+' | '-' | 'e' | 'E'));
-    let double = digits(["0x", "0X"], 16)
-        .or_else(|| digits(["0o", "0O"], 8))
-        .or_else(|| digits(["0b", "0B"], 2))
-        .or_else(|| written.then(|| text.parse().ok()).flatten())
-        .filter(|double: &f64| double.is_finite())?;
+    let double = json::number_in(text)?;
     if double.fract() == 0.0 && double.abs() < 9_007_199_254_740_992.0 {
         return Some(Number::from(double as i64));
     }

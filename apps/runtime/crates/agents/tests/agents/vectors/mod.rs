@@ -5,11 +5,18 @@ mod answers;
 mod events;
 mod failures;
 mod heard;
+#[cfg(unix)]
+mod in_place;
+mod native;
 // Their files are laid out, and their paths written, as a Mac and Linux have them.
 #[cfg(unix)]
 mod programs;
 #[cfg(unix)]
 mod registry;
+#[cfg(unix)]
+mod servers;
+mod sign_in;
+mod usage;
 
 use serde_json::Value;
 

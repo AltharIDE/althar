@@ -31,6 +31,7 @@ on:
       - 'packages/provider-adapters/tests/vectors/**'
       - 'packages/runtime-conformance/**'
       - 'packages/runtime/scripts/**'
+      - 'packages/runtime/src/agents/tools/mcpSync.ts'
       - 'packages/runtime/src/api/testing/**'
       - 'packages/runtime/src/agents/tools/toolServer.ts'
       - 'packages/runtime/src/kit/**'
@@ -39,6 +40,7 @@ on:
       - 'packages/runtime/src/store/instance/clientContext.ts'
       - 'packages/runtime/src/store/records/**'
       - 'packages/runtime/src/store/tools/**'
+      - 'packages/runtime/tests/agents/tools/inPlaceVectors.test.ts'
       - 'packages/runtime/tests/agents/tools/tool*'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
@@ -95,7 +97,7 @@ jobs:
         working-directory: packages/persistence-sqlite
       - run: bun run test tests/states/lifecycles.test.ts tests/values/ids.test.ts tests/values/time.test.ts --maxWorkers=1
         working-directory: packages/domain
-      - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors --maxWorkers=1
+      - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors tests/agents/tools/inPlaceVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts).
       - run: >-
@@ -173,7 +175,7 @@ jobs:
         working-directory: packages/provider-adapters
         env:
           ALTHAR_RUST_AGENT_CLIENT: ${{ github.workspace }}/target/debug/examples/heard
-        run: bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts --maxWorkers=1
+        run: bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts tests/vectors/usageLive.test.ts tests/vectors/signInLive.test.ts tests/vectors/nativeLive.test.ts --maxWorkers=1
       - name: The clients of the tool server hear one thing of either
         working-directory: packages/runtime
         env:
