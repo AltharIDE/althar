@@ -1,0 +1,508 @@
+{
+  "host": {
+    "says who it signs in as, and finds the repository": [
+      { "call": "account", "expect": [["{it.login}", "filled"]] },
+      {
+        "call": "repository",
+        "with": ["{path}"],
+        "as": "repository",
+        "expect": [
+          ["{it.path}", "is", "{path}"],
+          ["{it.defaultBranch}", "filled"],
+          ["{it.canPush}", "is", true]
+        ]
+      },
+      { "call": "pushTarget", "with": ["{repository}"], "expect": [["{it.url}", "filled"]] }
+    ],
+    "opens a change once, however often it is asked, and hears what is said on it": [
+      { "call": "repository", "with": ["{path}"], "as": "repository" },
+      { "do": "branch", "as": "source" },
+      { "call": "findChange", "with": ["{repository}", "{source}"], "expect": [["{it}", "is", null]] },
+      { "call": "findChanges", "with": ["{repository}", "{source}"], "expect": [["{it}", "is", []]] },
+      {
+        "let": {
+          "title": "Althar contract",
+          "body": "Opened by the connectors contract.",
+          "source": "{source}",
+          "target": "{repository.defaultBranch}",
+          "draft": true
+        },
+        "as": "request"
+      },
+      { "call": "openChange", "with": ["{repository}", "{request}"], "as": "opened" },
+      {
+        "steps": [
+          {
+            "check": [
+              ["{opened.state}", "is", "open"],
+              ["{opened.source}", "is", "{source}"]
+            ]
+          },
+          { "when": [["{host.capabilities.drafts}", "is", true]], "check": [["{opened.draft}", "is", true]] },
+          {
+            "call": "openChange",
+            "with": ["{repository}", "{request}"],
+            "expect": [["{it.number}", "is", "{opened.number}", "a second open adopts the first"]]
+          },
+          { "call": "findChange", "with": ["{repository}", "{source}"], "expect": [["{it.number}", "is", "{opened.number}"]] },
+          {
+            "call": "findChanges",
+            "with": ["{repository}", "{source}"],
+            "expect": [
+              ["{it}", "holds", 1],
+              ["{it.0.number}", "is", "{opened.number}"]
+            ]
+          },
+          {
+            "call": "change",
+            "with": ["{repository}", "{opened.number}"],
+            "as": "read",
+            "expect": [["{it.title}", "is", "Althar contract"]]
+          },
+          {
+            "when": [["{host.capabilities.drafts}", "is", true]],
+            "call": "markReady",
+            "with": ["{repository}", "{read}"],
+            "expect": [["{it.draft}", "is", false]]
+          },
+          { "call": "activity", "with": ["{repository}", "{opened.number}", null], "as": "before" },
+          {
+            "call": "reply",
+            "with": ["{repository}", "{opened.number}", { "body": "A reply from the contract.", "threadId": null }],
+            "as": "reply",
+            "expect": [["{it.body}", "is", "A reply from the contract."]]
+          },
+          { "let": "{before.cursor}", "as": "since" },
+          { "when": [["{since}", "is", ""]], "let": null, "as": "since" },
+          {
+            "call": "activity",
+            "with": ["{repository}", "{opened.number}", "{since}"],
+            "expect": [
+              ["{it.comments}", "has", { "id": "{reply.id}" }],
+              ["{it.cursor}", "is from", "{before.cursor}"]
+            ]
+          },
+          { "call": "change", "with": ["{repository}", "{opened.number}"], "as": "pushed" },
+          {
+            "when": [["{pushed.headSha}", "is not", null]],
+            "call": "checks",
+            "with": ["{repository}", "{pushed.headSha}"],
+            "expect": [["{it}", "is a list"]]
+          },
+          {
+            "says": "Where the host takes reviews: the change read as one to review is the account's own, from inside; a comment posts.",
+            "when": [["{host.capabilities.reviews}", "is", true]],
+            "steps": [
+              {
+                "call": "changeToReview",
+                "with": ["{repository}", "{opened.number}"],
+                "as": "toReview",
+                "expect": [
+                  ["{it.number}", "is", "{opened.number}"],
+                  ["{it.member}", "is", true],
+                  ["{it.fork}", "is", null]
+                ]
+              },
+              {
+                "call": "postReview",
+                "with": [
+                  "{repository}",
+                  "{opened.number}",
+                  { "event": "comment", "body": "A review from the contract.", "commit": "{toReview.headSha}", "comments": [] }
+                ],
+                "expect": [["{it.id}", "filled"]]
+              }
+            ]
+          },
+          {
+            "says": "Where the host takes pictures: one uploads, and Althar's own comment is written anew to show it.",
+            "when": [["{host.capabilities.pictures}", "is", true]],
+            "steps": [
+              {
+                "call": "uploadPicture",
+                "with": [
+                  "{repository}",
+                  {
+                    "bytes": {
+                      "$bytes": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+                    },
+                    "name": "contract.png",
+                    "mediaType": "image/png"
+                  }
+                ],
+                "as": "url",
+                "expect": [["{it}", "starts", "https://"]]
+              },
+              {
+                "call": "editComment",
+                "with": ["{repository}", "{opened.number}", "{reply.id}", "A picture from the contract.\n\n![contract]({url})"],
+                "expect": [
+                  ["{it.id}", "is", "{reply.id}"],
+                  ["{it.body}", "says", "{url}"]
+                ]
+              }
+            ]
+          }
+        ],
+        "finally": [{ "do": "cleanup", "with": ["{opened}"] }]
+      }
+    ],
+    "lists the repository among those it reaches, and says where it can make one": [
+      { "says": "Only read: a repository made can't be taken back, so the fake alone makes one (contract.fake.test.ts)." },
+      { "call": "repositories", "as": "listed" },
+      { "find": "{listed}", "where": ["path", "is, in any case", "{path}"], "as": "found", "expect": [["{it.webUrl}", "filled"]] },
+      { "call": "owners", "as": "owners", "expect": [["{it}", "filled"]] },
+      {
+        "each": "{owners}",
+        "as": "owner",
+        "steps": [
+          {
+            "check": [
+              ["{owner.id}", "filled"],
+              ["{owner.name}", "filled"]
+            ]
+          }
+        ]
+      },
+      { "check": [["{owners}", "has first, if at all", { "kind": "user" }]] }
+    ]
+  },
+  "merging": {
+    "says how a branch merges, where it is, and whether a change has its head": [
+      { "call": "repository", "with": ["{path}"], "as": "repository" },
+      {
+        "call": "mergeWays",
+        "with": ["{repository}", "{repository.defaultBranch}"],
+        "expect": [["{it.queue}", "is one of", [null, "merge_queue", "merge_train"]]]
+      },
+      { "call": "branchHead", "with": ["{repository}", "{repository.defaultBranch}"], "as": "head", "expect": [["{it}", "filled"]] },
+      { "do": "ready", "as": "number" },
+      { "call": "change", "with": ["{repository}", "{number}"], "as": "change" },
+      {
+        "call": "contains",
+        "with": ["{repository}", "{change}", "{head}"],
+        "expect": [["{it}", "is", true, "a change opened from the default branch has its head"]]
+      }
+    ],
+    "merges only at the head it was given, in the way it says, and takes one out of the queue again": [
+      { "call": "repository", "with": ["{path}"], "as": "repository" },
+      { "call": "mergeWays", "with": ["{repository}", "{repository.defaultBranch}"], "as": "ways" },
+      { "call": "branchHead", "with": ["{repository}", "{repository.defaultBranch}"], "as": "before" },
+      { "do": "ready", "as": "number" },
+      { "call": "change", "with": ["{repository}", "{number}"], "as": "change" },
+      { "let": { "...": "{change}", "headSha": "a-head-nobody-saw" }, "as": "stale" },
+      { "says": "A head that moved is refused.", "call": "merge", "with": ["{repository}", "{stale}"], "fails": { "reason": "rejected" } },
+      { "let": { "method": "{repository.merges.last}" }, "as": "how" },
+      {
+        "says": "Through a queue, only at the head it was given.",
+        "when": [["{ways.queue}", "is not", null]],
+        "steps": [
+          { "call": "enqueue", "with": ["{repository}", "{stale}"], "fails": { "reason": "rejected" } },
+          {
+            "call": "enqueue",
+            "with": ["{repository}", "{change}"],
+            "as": "queued",
+            "expect": [
+              ["{it.state}", "is", "open"],
+              ["{it.queued}", "is", true]
+            ]
+          },
+          { "call": "leaveQueue", "with": ["{repository}", "{queued}"], "expect": [["{it.queued}", "is not", true]] }
+        ]
+      },
+      {
+        "says": "Auto-merge turns on, or, where the host would merge the change now and won't turn it on for it (GitHub's, as `gh pr merge --auto` merges a clean pull request at once), merges it at the head given.",
+        "when": [["{ways.queue}", "is", null]],
+        "steps": [
+          {
+            "when": [["{ways.autoMerge}", "is", true]],
+            "steps": [
+              { "call": "merge", "with": ["{repository}", "{change}", { "auto": true, "...": "{how}" }], "as": "merged" },
+              {
+                "when": [["{merged.state}", "is not", "merged"]],
+                "steps": [
+                  {
+                    "check": [
+                      ["{merged.state}", "is", "open"],
+                      ["{merged.autoMerge}", "is", true]
+                    ]
+                  },
+                  { "call": "leaveQueue", "with": ["{repository}", "{merged}"], "expect": [["{it.autoMerge}", "is not", true]] }
+                ]
+              }
+            ]
+          },
+          {
+            "when": [["{ways.autoMerge}", "is", false]],
+            "call": "merge",
+            "with": ["{repository}", "{change}", { "auto": true }],
+            "fails": { "reason": "rejected" }
+          },
+          {
+            "when": [["{merged.state}", "is not", "merged"]],
+            "call": "merge",
+            "with": ["{repository}", "{change}", "{how}"],
+            "as": "merged"
+          },
+          {
+            "says": "A merge that takes long lands later: it is done only once a read shows it.",
+            "when": [["{merged.state}", "is not", "merged"]],
+            "check": [["{merged.state}", "is", "open"]]
+          },
+          {
+            "when": [["{merged.state}", "is", "merged"]],
+            "steps": [
+              {
+                "call": "branchHead",
+                "with": ["{repository}", "{repository.defaultBranch}"],
+                "as": "after",
+                "expect": [["{it}", "is not", "{before}", "the target moves on to the merge"]]
+              },
+              { "do": "ready", "as": "number" },
+              { "call": "change", "with": ["{repository}", "{number}"], "as": "next" },
+              { "call": "contains", "with": ["{repository}", "{next}", "{after}"], "expect": [["{it}", "is", true]] }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "releasing": {
+    "tags the default branch’s head once, refuses a tag that exists unless moving it was asked for, and deletes it": [
+      { "call": "repository", "with": ["{path}"], "as": "repository" },
+      { "do": "tagName", "as": "name" },
+      { "call": "commitOf", "with": ["{repository}", "{repository.defaultBranch}"], "as": "head" },
+      { "call": "tag", "with": ["{repository}", "{name}"], "expect": [["{it}", "is", null]] },
+      {
+        "call": "pushTag",
+        "with": ["{repository}", { "name": "{name}", "commit": "{head}" }],
+        "expect": [
+          ["{it.name}", "is", "{name}"],
+          ["{it.commit}", "is", "{head}"]
+        ]
+      },
+      { "call": "tag", "with": ["{repository}", "{name}"], "expect": [["{it.commit}", "is", "{head}"]] },
+      {
+        "call": "commitOf",
+        "with": ["{repository}", "{name}"],
+        "expect": [["{it}", "is", "{head}", "a tag is a ref the host resolves"]]
+      },
+      {
+        "says": "Asked again for the same commit, it is there already: nothing to do.",
+        "call": "pushTag",
+        "with": ["{repository}", { "name": "{name}", "commit": "{head}" }],
+        "expect": [["{it.commit}", "is", "{head}"]]
+      },
+      {
+        "says": "On another commit, it is taken: refused, and left where it was.",
+        "call": "pushTag",
+        "with": ["{repository}", { "name": "{name}", "commit": "{otherCommit}" }],
+        "fails": { "reason": "rejected", "says": ["Moving a tag must be asked for"] }
+      },
+      { "call": "tag", "with": ["{repository}", "{name}"], "expect": [["{it.commit}", "is", "{head}"]] },
+      {
+        "call": "pushTag",
+        "with": ["{repository}", { "name": "{name}", "commit": "{otherCommit}", "move": true }],
+        "expect": [["{it.commit}", "is", "{otherCommit}"]]
+      },
+      { "call": "tag", "with": ["{repository}", "{name}"], "expect": [["{it.commit}", "is", "{otherCommit}"]] },
+      { "call": "deleteTag", "with": ["{repository}", "{name}"] },
+      { "call": "tag", "with": ["{repository}", "{name}"], "expect": [["{it}", "is", null]] },
+      { "call": "deleteTag", "with": ["{repository}", "{name}"] }
+    ],
+    "publishes a release as the host does, once": [
+      { "call": "repository", "with": ["{path}"], "as": "repository" },
+      { "do": "tagName", "as": "name" },
+      { "call": "commitOf", "with": ["{repository}", "{repository.defaultBranch}"], "as": "head" },
+      { "call": "pushTag", "with": ["{repository}", { "name": "{name}", "commit": "{head}" }] },
+      { "let": [{ "name": "althar-{name}.dmg", "bytes": { "$bytes": "AQID" }, "mediaType": "application/octet-stream" }], "as": "files" },
+      {
+        "says": "Nothing to publish before CI drafts it.",
+        "when": [["{host.releasing}", "is", "draft"]],
+        "steps": [
+          { "call": "publishRelease", "with": ["{repository}", "{name}", {}], "fails": { "reason": "not_found" } },
+          { "do": "draft", "with": ["{name}"] },
+          { "call": "release", "with": ["{repository}", "{name}"], "expect": [["{it.state}", "is", "draft"]] },
+          { "call": "publishRelease", "with": ["{repository}", "{name}", {}], "expect": [["{it.state}", "is", "published"]] },
+          { "call": "release", "with": ["{repository}", "{name}"], "expect": [["{it.state}", "is", "published"]] },
+          { "call": "publishRelease", "with": ["{repository}", "{name}", {}], "expect": [["{it.state}", "is", "published"]] }
+        ]
+      },
+      {
+        "says": "No drafts: making the release is publishing it.",
+        "when": [["{host.releasing}", "is", "made"]],
+        "steps": [
+          { "call": "release", "with": ["{repository}", "{name}"], "expect": [["{it}", "is", null]] },
+          {
+            "call": "publishRelease",
+            "with": ["{repository}", "{name}", { "name": "Althar {name}", "notes": "New: releases." }],
+            "as": "made",
+            "expect": [
+              ["{it.tag}", "is", "{name}"],
+              ["{it.state}", "is", "published"]
+            ]
+          },
+          { "call": "publishRelease", "with": ["{repository}", "{name}", {}], "expect": [["{it.id}", "is", "{made.id}"]] }
+        ]
+      },
+      {
+        "when": [["{host.releasing}", "is", "downloads"]],
+        "steps": [
+          { "call": "release", "with": ["{repository}", "{name}"], "expect": [["{it.state}", "is", "tagged"]] },
+          { "call": "publishRelease", "with": ["{repository}", "{name}", {}], "fails": { "reason": "rejected" } },
+          {
+            "call": "publishRelease",
+            "with": ["{repository}", "{name}", { "files": "{files}" }],
+            "expect": [["{it.files}", "has one", { "name": "{files.0.name}" }]]
+          },
+          {
+            "call": "publishRelease",
+            "with": ["{repository}", "{name}", { "files": "{files}" }],
+            "expect": [["{it.files}", "has one", { "name": "{files.0.name}" }, "a file in Downloads already is not put there twice"]]
+          }
+        ]
+      },
+      {
+        "when": [["{host.releasing}", "is", "tag"]],
+        "steps": [
+          { "call": "release", "with": ["{repository}", "{name}"], "expect": [["{it.state}", "is", "tagged"]] },
+          {
+            "call": "publishRelease",
+            "with": ["{repository}", "{name}", { "files": "{files}" }],
+            "fails": { "reason": "rejected", "says": ["the tag is the release"] }
+          }
+        ]
+      },
+      { "call": "deleteTag", "with": ["{repository}", "{name}"] }
+    ],
+    "reads a run on a tag, approves what the account may, and says so with the host’s button where it may not": [
+      { "call": "repository", "with": ["{path}"], "as": "repository" },
+      { "do": "tagName", "as": "name" },
+      { "call": "commitOf", "with": ["{repository}", "{repository.defaultBranch}"], "as": "head" },
+      { "call": "pushTag", "with": ["{repository}", { "name": "{name}", "commit": "{head}" }] },
+      { "do": "startRun", "with": ["{name}"] },
+      { "call": "runs", "with": ["{repository}", "{name}"], "expect": [["{it}", "filled"]], "as": "runs" },
+      { "let": "{runs.0}", "as": "run" },
+      { "check": [["{run.ref}", "is", "{name}"]] },
+      {
+        "says": "Data Center's builds are another service's: nothing waits on Althar, and nothing is approved here.",
+        "when": [["{host.releasing}", "is", "tag"]],
+        "steps": [
+          { "check": [["{run.gates}", "is", []]] },
+          {
+            "call": "approveRun",
+            "with": [
+              "{repository}",
+              "{run}",
+              { "id": "x", "name": "release", "kind": "environment", "approvable": true, "url": "{run.url}" }
+            ],
+            "fails": { "reason": "forbidden", "says": ["another service"] }
+          }
+        ]
+      },
+      {
+        "says": "Bitbucket's manual steps have no API: the person's press, linked.",
+        "when": [["{host.releasing}", "is", "downloads"]],
+        "steps": [
+          { "check": [["{run.gates}", "filled"]] },
+          {
+            "each": "{run.gates}",
+            "as": "gate",
+            "steps": [
+              {
+                "check": [
+                  ["{gate.kind}", "is", "manual_step"],
+                  ["{gate.approvable}", "is", false],
+                  ["{gate.url}", "is not", null]
+                ]
+              },
+              {
+                "call": "approveRun",
+                "with": ["{repository}", "{run}", "{gate}"],
+                "fails": { "reason": "rejected", "says": ["{gate.url}"] }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "when": [["{host.releasing}", "is one of", ["draft", "made"]]],
+        "steps": [
+          { "find": "{run.gates}", "where": ["name", "is", "release"], "as": "mine", "expect": [["{it.approvable}", "is", true]] },
+          { "find": "{run.gates}", "where": ["name", "is", "production"], "as": "theirs" },
+          {
+            "says": "GitLab says who may give one only by refusing it.",
+            "when": [["{host.releasing}", "is", "draft"]],
+            "check": [["{theirs.approvable}", "is", false]]
+          },
+          {
+            "call": "approveRun",
+            "with": ["{repository}", "{run}", "{theirs}"],
+            "fails": { "reason": "forbidden", "says": ["can’t approve", "{theirs.url}"] }
+          },
+          {
+            "call": "approveRun",
+            "with": ["{repository}", "{run}", "{mine}"],
+            "expect": [["{it.gates}", "has no", { "id": "{mine.id}" }]]
+          },
+          {
+            "call": "runs",
+            "with": ["{repository}", "{name}"],
+            "expect": [["{it.0.gates}", "has no", { "id": "{mine.id}" }, "given, it waits on it no longer"]]
+          }
+        ]
+      },
+      { "call": "deleteTag", "with": ["{repository}", "{name}"] }
+    ],
+    "runs a run’s failed jobs again, as the host can": [
+      { "call": "repository", "with": ["{path}"], "as": "repository" },
+      { "do": "tagName", "as": "name" },
+      { "call": "commitOf", "with": ["{repository}", "{repository.defaultBranch}"], "as": "head" },
+      { "call": "pushTag", "with": ["{repository}", { "name": "{name}", "commit": "{head}" }] },
+      { "do": "failedRun", "with": ["{name}"] },
+      { "call": "runs", "with": ["{repository}", "{name}"], "as": "runs", "expect": [["{it.0.state}", "is", "failed"]] },
+      {
+        "when": [["{host.releasing}", "is", "tag"]],
+        "call": "rerunFailed",
+        "with": ["{repository}", "{runs.0}"],
+        "fails": { "says": ["another service"] }
+      },
+      {
+        "when": [["{host.releasing}", "is not", "tag"]],
+        "steps": [
+          { "call": "rerunFailed", "with": ["{repository}", "{runs.0}"], "expect": [["{it}", "is", true]] },
+          { "call": "runs", "with": ["{repository}", "{name}"], "expect": [["{it.0.state}", "is one of", ["queued", "running"]]] }
+        ]
+      },
+      { "call": "deleteTag", "with": ["{repository}", "{name}"] }
+    ]
+  },
+  "tracker": {
+    "reads an issue, lists the account’s, and comments": [
+      { "call": "account", "expect": [["{it.login}", "filled"]] },
+      {
+        "call": "issue",
+        "with": ["{ref}"],
+        "as": "issue",
+        "expect": [
+          ["{it.ref}", "is", "{ref}"],
+          ["{it.title}", "filled"],
+          ["{it.status.category}", "is one of", ["triage", "backlog", "todo", "started", "done", "cancelled"]]
+        ]
+      },
+      { "call": "mine", "with": [{ "limit": 5 }], "expect": [["{it}", "is a list"]] },
+      { "call": "comment", "with": ["{issue}", "A comment from the Althar connectors contract."] },
+      {
+        "when": [["{host.capabilities.links}", "is", true]],
+        "call": "link",
+        "with": ["{issue}", { "url": "https://example.com/althar-contract", "title": "Althar contract" }]
+      },
+      {
+        "when": [["{host.capabilities.changes}", "has", "status"]],
+        "call": "choices",
+        "with": ["{issue}", "status"],
+        "expect": [["{it}", "filled"]]
+      }
+    ]
+  }
+}

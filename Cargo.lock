@@ -74,6 +74,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-connectors"
+version = "0.0.0"
+dependencies = [
+ "althar-connectors",
+ "althar-kit",
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "getrandom 0.4.3",
+ "jiff 1.1.1",
+ "regex",
+ "reqwest",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
 name = "althar-domain"
 version = "0.0.0"
 dependencies = [

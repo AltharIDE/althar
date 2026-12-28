@@ -2,15 +2,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { parse } from 'graphql'
 
-import { makeServiceApi } from '../../../src/serviceApi/api'
-import {
-  LINEAR_RESOURCES,
-  linearRelationChange,
-  linearRelationsRequest,
-  linearResourceRequest,
-  type LinearResource,
-} from '../../../src/trackers/linear/linearResources'
+import { LINEAR_RESOURCES, type LinearResource } from '../../../src/trackers/linear/linearResources'
 import { stubFetch, variablesOf } from '../../stub'
+import { linearRelationChange, linearRelationsRequest, linearResourceRequest, makeServiceApi } from '../../held'
 
 describe('Linear workspace resources', () => {
   it('builds reads, paginated lists, creates and updates from the resource’s exact GraphQL contract', () => {
@@ -127,4 +121,37 @@ describe('Linear workspace resources', () => {
       assert.lengthOf(sent, 2)
     }),
   )
+
+  it.effect('sends a file nowhere but where Linear keeps files, and only with the headers of a file', () =>
+    Effect.gen(function* () {
+      const uploading = (result: unknown) => {
+        const { fetch, sent } = stubFetch([['POST', 'https://api.linear.app/graphql', { json: { data: { result } } }]])
+        const api = makeServiceApi('linear', {
+          fetch,
+          apiUrl: 'https://api.linear.app',
+          webUrl: 'https://linear.app',
+          credential: Effect.succeed({ kind: 'key', token: 't' }),
+        })
+        return Effect.map(Effect.flip(api.uploadAttachment('i', 'report', 'text/plain', new Uint8Array([1]))), (error) => {
+          assert.strictEqual(error.reason, 'invalid_response')
+          assert.lengthOf(sent, 1)
+          return error.message
+        })
+      }
+      const to = (uploadUrl: string, headers: ReadonlyArray<{ key: string; value: string }> = []) =>
+        uploading({ success: true, uploadFile: { uploadUrl, assetUrl: 'https://uploads.linear.app/report', headers } })
+      assert.include(yield* uploading({ success: 'yes' }), 'did not return an upload destination')
+      assert.include(yield* uploading({ success: false, uploadFile: null }), 'did not prepare the attachment upload')
+      assert.include(yield* uploading({ success: true, uploadFile: null }), 'did not prepare the attachment upload')
+      assert.include(yield* to('nowhere'), 'an invalid upload URL')
+      for (const url of ['http://uploads.linear.app/a', 'https://files.example.test/a', 'https://a:b@uploads.linear.app/a'])
+        assert.include(yield* to(url), 'an unsupported upload destination')
+      assert.include(yield* to('https://uploads.linear.app/a', [{ key: 'Authorization', value: 'x' }]), 'an unsupported upload header')
+    }),
+  )
+
+  it('asks for the first fifty of all of them where nothing narrows a list', () => {
+    const plan = linearResourceRequest('project', 'list', {})
+    assert.deepStrictEqual(plan.variables, { first: 50, after: null, filter: {} })
+  })
 })

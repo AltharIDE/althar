@@ -1,10 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeServiceApi } from '../../src/serviceApi/api'
-import { issueCommentRequest, readIssueDiscussion } from '../../src/serviceApi/issueDiscussion'
 import type { Product } from '../../src/model/model'
 import { stubFetch, type Route, variablesOf } from '../stub'
+import { issueCommentRequest, makeServiceApi, readIssueDiscussion } from '../held'
 
 const at = (product: Product, root: string, routes: ReadonlyArray<Route>) => {
   const { fetch, sent } = stubFetch(routes)
@@ -164,6 +163,94 @@ describe('complete issue discussions', () => {
         path: '/comment/90',
         body: { comment_text: 'Edited' },
       })
+    }),
+  )
+
+  it.effect('reads a first page where none is named, and says where a discussion ends', () =>
+    Effect.gen(function* () {
+      const issue = { id: 'i', ref: 'a/b#12' }
+      const github = at('github', 'https://api.github.com', [
+        ['GET', 'https://api.github.com/repos/a/b/issues/12/comments?per_page=50&page=1', { json: [{ id: 3 }] }],
+      ])
+      assert.deepStrictEqual(yield* readIssueDiscussion('github', github.api, issue), { comments: [{ id: 3 }], next: null })
+      // A note that isn't in a thread has none to reply in.
+      const gitlab = at('gitlab', 'https://gitlab.com/api/v4', [
+        [
+          'GET',
+          'https://gitlab.com/api/v4/projects/a%2Fb/issues/12/discussions?per_page=50&page=1',
+          { json: [{ id: 'alone', individual_note: true, notes: [{ id: 3 }] }] },
+        ],
+      ])
+      assert.deepStrictEqual(yield* readIssueDiscussion('gitlab', gitlab.api, issue), { comments: [{ id: 3, threadId: null }], next: null })
+      const linear = at('linear', 'https://api.linear.app', [
+        [
+          'POST',
+          'https://api.linear.app/graphql',
+          { json: { data: { issue: { comments: { nodes: [{ id: 'c' }], pageInfo: { hasNextPage: false, endCursor: 'end' } } } } } },
+        ],
+      ])
+      assert.isNull((yield* readIssueDiscussion('linear', linear.api, issue)).next)
+      const trello = at('trello', 'https://api.trello.com/1', [
+        ['GET', 'https://api.trello.com/1/cards/i/actions?filter=commentCard&limit=50&memberCreator=true', { json: [{ id: 'a' }] }],
+      ])
+      assert.isNull((yield* readIssueDiscussion('trello', trello.api, issue)).next)
+    }),
+  )
+
+  it.effect('leaves Data Center’s wiki text and a Cloud body that isn’t a document as they are', () =>
+    Effect.gen(function* () {
+      const url = (version: string) => `https://jira.test/rest/api/${version}/issue/DEV-1/comment?orderBy=created&startAt=0&maxResults=50`
+      const comments = [{ id: 'c', body: '*Full* text' }]
+      const { api } = at('jira_dc', 'https://jira.test/rest/api/2', [['GET', url('2'), { json: { startAt: 0, total: 1, comments } }]])
+      assert.deepStrictEqual(yield* readIssueDiscussion('jira_dc', api, { id: 'i', ref: 'DEV-1' }), { comments, next: null })
+      const cloud = at('jira_cloud', 'https://jira.test/rest/api/3', [['GET', url('3'), { json: { startAt: 0, total: 1, comments } }]])
+      assert.deepStrictEqual((yield* readIssueDiscussion('jira_cloud', cloud.api, { id: 'i', ref: 'DEV-1' })).comments, comments)
+    }),
+  )
+
+  it.effect('says what of a discussion it can’t read', () =>
+    Effect.gen(function* () {
+      const jira = 'https://jira.test/rest/api/3'
+      const { api } = at('jira_cloud', jira, [
+        ['GET', `${jira}/issue/DEV-1/comment?orderBy=created&startAt=0&maxResults=50`, { json: { startAt: 0, total: 3, comments: [] } }],
+        ['GET', `${jira}/issue/DEV-2/comment?orderBy=created&startAt=0&maxResults=50`, { json: { comments: 'none' } }],
+      ])
+      const empty = yield* Effect.flip(readIssueDiscussion('jira_cloud', api, { id: 'i', ref: 'DEV-1' }))
+      assert.include(empty.message, 'before its reported end')
+      const strange = yield* Effect.flip(readIssueDiscussion('jira_cloud', api, { id: 'i', ref: 'DEV-2' }))
+      assert.include(strange.message, 'an invalid discussion page')
+      const github = at('github', 'https://api.github.com', [])
+      const nowhere = yield* Effect.flip(readIssueDiscussion('github', github.api, { id: 'i', ref: 'DEV-1' }))
+      assert.include(nowhere.message, 'needs its repository and number')
+      const bitbucket = at('bitbucket_cloud', 'https://api.bitbucket.org/2.0', [])
+      const none = yield* Effect.flip(readIssueDiscussion('bitbucket_cloud', bitbucket.api, { id: 'i', ref: 'a/b#1' }))
+      assert.include(none.message, 'no issue discussion API')
+      assert.lengthOf([...github.sent, ...bitbucket.sent], 0)
+    }),
+  )
+
+  it.effect('edits a comment where each tracker keeps it, in the text it writes', () =>
+    Effect.gen(function* () {
+      const issue = { id: 'i', ref: 'a/b#12' }
+      const linear = yield* issueCommentRequest('linear', issue, 'Said')
+      assert.deepStrictEqual(linear.variables, { input: { issueId: 'i', body: 'Said' } })
+      assert.deepStrictEqual((yield* issueCommentRequest('linear', issue, 'Edited', { id: 'c' })).variables, {
+        id: 'c',
+        input: { body: 'Edited' },
+      })
+      assert.deepStrictEqual(yield* issueCommentRequest('gitlab', issue, 'Edited', { id: '42' }), {
+        method: 'PUT',
+        path: '/projects/a%2Fb/issues/12/notes/42',
+        body: { body: 'Edited' },
+      })
+      assert.deepStrictEqual(yield* issueCommentRequest('jira_dc', { id: 'i', ref: 'DEV-1' }, '**Edited**', { id: '42' }), {
+        method: 'PUT',
+        path: '/issue/DEV-1/comment/42',
+        body: { body: '*Edited*' },
+      })
+      assert.include((yield* Effect.flip(issueCommentRequest('github', issue, 'Edited'))).message, 'by its ID')
+      const none = yield* Effect.flip(issueCommentRequest('bitbucket_cloud', issue, 'Edited', { id: '1' }))
+      assert.include(none.message, 'no issue comment API')
     }),
   )
 })

@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeBitbucketCloud } from '../../../src/codeHosts/bitbucket/bitbucketCloud'
 import type { Check, Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { makeBitbucketCloud } from '../../held'
 
 /*
  * Bitbucket Cloud's answers that leave things out: people known only by

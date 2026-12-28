@@ -9,7 +9,7 @@ import { Effect } from 'effect'
 import { mergeInCopy } from '../../src/codeHosts/branchCopy'
 import { updateInCopy } from '../../src/codeHosts/branchUpdate'
 import { type BranchUpdate, type ChangeRequest, type Product, type Repository } from '../../src/model/model'
-import { makeFakeService } from '../../src/testing'
+import { makeFakeService } from '../held'
 
 /*
  * Bringing a branch up to date (ADR-081), on every host's fake: the same

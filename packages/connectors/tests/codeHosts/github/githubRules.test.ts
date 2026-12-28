@@ -1,10 +1,10 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeGitHub } from '../../../src/codeHosts/github/github'
-import { mergeRulesOf, NO_RULESETS, type PullRules, rulesetsOf } from '../../../src/codeHosts/github/githubRules'
+import { NO_RULESETS, type PullRules } from '../../../src/codeHosts/github/githubRules'
 import type { ChangeRequest, Repository } from '../../../src/model/model'
 import { type Route, stubFetch, variablesOf } from '../../stub'
+import { makeGitHub, mergeRulesOf, rulesetsOf } from '../../held'
 
 const API = 'https://api.github.com'
 const REPO = `${API}/repos/meridian/api`
@@ -419,5 +419,83 @@ describe('What a branch’s rulesets require', () => {
       { kind: 'changes_requested', state: 'met' },
       { kind: 'linear_history', state: 'unknown' },
     ])
+  })
+
+  const needsOf = (pull: ReturnType<typeof rules>, more: Partial<Parameters<typeof mergeRulesOf>[0]> = {}) =>
+    mergeRulesOf({ pull: pull as unknown as PullRules, rulesets: NO_RULESETS, behind: null, strict: false, merges: ['merge'], ...more })
+      .needs
+
+  it('rules with nothing to them, or that name no check, require nothing', () => {
+    assert.deepStrictEqual(
+      rulesetsOf([
+        { type: 'pull_request' },
+        { type: 'pull_request', parameters: { required_approving_review_count: 'two' } },
+        { type: 'required_status_checks', parameters: null },
+        { type: 'required_status_checks', parameters: { required_status_checks: 'all' } },
+        { type: 'required_status_checks', parameters: { required_status_checks: ['test', null, { context: 1 }, {}] } },
+      ]),
+      NO_RULESETS,
+    )
+  })
+
+  it('a review by no one GitHub names is counted nowhere, and one asked of no one is waited on by no one', () => {
+    const nobodys = rules({
+      reviewDecision: 'REVIEW_REQUIRED',
+      latestOpinionatedReviews: { nodes: [{ state: 'APPROVED', author: null }, { state: 'CHANGES_REQUESTED', author: null }, null] },
+      reviewRequests: { nodes: [{ asCodeOwner: true, requestedReviewer: null }, { asCodeOwner: true, requestedReviewer: {} }, null] },
+    })
+    assert.deepStrictEqual(needsOf(nobodys), [
+      { kind: 'approvals', state: 'unmet', have: 0, who: [] },
+      { kind: 'changes_requested', state: 'met' },
+    ])
+    assert.deepStrictEqual(needsOf(rules({ latestOpinionatedReviews: null, reviewRequests: null, head: { nodes: [] } })), [])
+  })
+
+  it('what is asked and done is met: a code owner’s review, conversations resolved, every commit signed', () => {
+    const done = rules({
+      reviewDecision: 'APPROVED',
+      baseRef: protection({ requiresCodeOwnerReviews: true, requiresConversationResolution: true, requiresSignatures: true }),
+      latestOpinionatedReviews: { nodes: [{ state: 'APPROVED', author: { login: 'ana' } }] },
+      reviewThreads: { totalCount: 1, nodes: [{ isResolved: true }] },
+      commits: { totalCount: 1, nodes: [{ commit: { signature: { isValid: true } } }] },
+    })
+    assert.deepStrictEqual(needsOf(done), [
+      { kind: 'approvals', state: 'met', have: 1, need: 1, who: ['ana'] },
+      { kind: 'code_owners', state: 'met' },
+      { kind: 'changes_requested', state: 'met' },
+      { kind: 'conversations', state: 'met', have: 1, need: 1 },
+      { kind: 'signatures', state: 'met', have: 0 },
+    ])
+  })
+
+  it('behind its target by GitHub’s own word, it is behind by one at least', () => {
+    const behind = rules({ mergeStateStatus: 'BEHIND' })
+    assert.deepStrictEqual(
+      [null, 0, 3].map((by) => needsOf(behind, { behind: by })),
+      [1, 1, 3].map((have) => [{ kind: 'up_to_date' as const, state: 'unmet' as const, have }]),
+    )
+    assert.deepStrictEqual(needsOf(rules(), { behind: 2, strict: null }), [{ kind: 'up_to_date', state: 'unknown', have: 2 }])
+  })
+
+  it('a block is explained by a required check that failed or never ran, a status’s too, and not by those that passed', () => {
+    const blocked = (...ran: ReadonlyArray<Record<string, unknown>>) =>
+      needsOf(rules({ mergeStateStatus: 'BLOCKED', head: contexts(...ran.map((one) => ({ isRequired: true, ...one }))) })).length === 0
+    const run = (conclusion: string | null, status = 'COMPLETED') => ({ __typename: 'CheckRun', name: 'test', status, conclusion })
+    const status = (state: string) => ({ __typename: 'StatusContext', context: 'ci/build', state })
+    assert.deepStrictEqual(
+      [
+        run('FAILURE'),
+        run(null),
+        run('SUCCESS', 'QUEUED'),
+        status('FAILURE'),
+        run('SUCCESS'),
+        run('SKIPPED'),
+        run('NEUTRAL'),
+        status('SUCCESS'),
+      ].map((one) => blocked(one)),
+      [true, true, true, true, false, false, false, false],
+    )
+    // One with no name at all is no check to require.
+    assert.isFalse(blocked({ __typename: 'CheckRun' }))
   })
 })

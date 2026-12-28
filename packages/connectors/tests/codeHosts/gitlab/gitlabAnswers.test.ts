@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeGitLab } from '../../../src/codeHosts/gitlab/gitlab'
 import type { ChangeRequest, Check, Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { makeGitLab } from '../../held'
 
 /*
  * GitLab's answers that leave things out: a person without a name, a merge

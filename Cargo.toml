@@ -49,8 +49,8 @@ http-body-util = "=0.1.5"
 hyper = "=1.12.0"
 hyper-util = "=0.1.21"
 prost = "=0.14.6"
-# HTTP as a client: a provider's usage, Copilot's models, the person's MCP servers (the plan's 1.6). On rustls with ring as
-# everything here is; 0.13.4 is the last on base64 0.22, which the rest of the lock has.
+# HTTP as a client: code hosts and trackers, a provider's usage, Copilot's models, the person's MCP servers (the plan's
+# 1.6). On rustls with ring as everything here is; 0.13.4 is the last on base64 0.22, which the rest of the lock has.
 reqwest = { version = "=0.13.4", default-features = false }
 ring = "=0.17.14"
 rustls = { version = "=0.23.46", default-features = false }

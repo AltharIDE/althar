@@ -1,11 +1,10 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { fromOutside } from '../src/model/model'
-import { makeFakeService } from '../src/testing'
 import { hostContract, mergeContract, releaseContract, trackerContract } from './contract'
+import { fromOutside, makeFakeService, pushedTo } from './held'
 
-const fake = makeFakeService({ pushUrl: (path) => `/tmp/fake/${path.join('/')}.git` })
+const fake = makeFakeService({ pushUrl: pushedTo('/tmp/fake') })
 fake.addRepository(['meridian', 'api'])
 fake.addIssue({ ref: 'MER-231', title: 'Rate-limit refunds like charges' })
 let branches = 0
@@ -176,7 +175,7 @@ describe('The fake, reviewing someone else’s pull request', () => {
 describe('The fake, listing and making repositories', () => {
   it.effect('lists its repositories last pushed first, as each was added, and makes an empty one where the account may', () =>
     Effect.gen(function* () {
-      const service = makeFakeService({ pushUrl: (path) => `/tmp/fake/${path.join('/')}.git` })
+      const service = makeFakeService({ pushUrl: pushedTo('/tmp/fake') })
       service.addRepository(['meridian', 'old'], 'main', { archived: true, pushedAt: '2025-01-01T00:00:00.000Z' })
       service.addRepository(['meridian', 'api'], 'main', { private: true, description: 'The API', pushedAt: '2026-10-01T09:00:00.000Z' })
       service.addRepository(['you', 'scratch'])

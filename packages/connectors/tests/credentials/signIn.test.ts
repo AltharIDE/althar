@@ -2,8 +2,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { authorizeUrl, awaitDeviceFlow, exchangeCode, makePkce, refreshToken, startDeviceFlow } from '../../src/credentials/signIn'
+import { makePkce } from '../../src/credentials/signIn'
 import { type Answer, stubFetch } from '../stub'
+import { authorizeUrl, awaitDeviceFlow, exchangeCode, refreshToken, startDeviceFlow } from '../held'
 
 const START = Date.parse('1970-01-01T00:00:00.000Z')
 
@@ -234,11 +235,20 @@ describe('a refresh', () => {
   )
 })
 
+/** A pair always the same, RFC 7636's own (appendix B), so what is kept of a call with it is too. */
+const PAIR = {
+  verifier: 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk',
+  challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+  state: 'the-state-sent',
+}
+
 describe('a browser sign-in with PKCE', () => {
   it('carries a challenge only this process can answer', () => {
-    const pkce = makePkce()
-    assert.match(pkce.verifier, /^[A-Za-z0-9_-]{43}$/)
-    assert.notStrictEqual(pkce.challenge, pkce.verifier)
+    const made = makePkce()
+    assert.match(made.verifier, /^[A-Za-z0-9_-]{43}$/)
+    assert.notStrictEqual(made.challenge, made.verifier)
+    assert.notStrictEqual(makePkce().verifier, made.verifier)
+    const pkce = PAIR
     const url = new URL(
       authorizeUrl({
         authorizeUrl: 'https://linear.app/oauth/authorize',
@@ -254,7 +264,6 @@ describe('a browser sign-in with PKCE', () => {
     assert.strictEqual(url.searchParams.get('code_challenge_method'), 'S256')
     assert.strictEqual(url.searchParams.get('state'), pkce.state)
     assert.strictEqual(url.searchParams.get('prompt'), 'consent')
-    assert.notStrictEqual(makePkce().verifier, pkce.verifier)
   })
 
   it.effect('redeems the code with the verifier', () =>
@@ -266,7 +275,7 @@ describe('a browser sign-in with PKCE', () => {
           { json: { access_token: 'lin_oauth', token_type: 'Bearer', expires_in: 86_400, scope: 'read write' } },
         ],
       ])
-      const pkce = makePkce()
+      const pkce = PAIR
       const token = yield* exchangeCode({
         product: 'linear',
         fetch,
@@ -285,6 +294,35 @@ describe('a browser sign-in with PKCE', () => {
         redirect_uri: 'http://127.0.0.1:5000/callback',
         code_verifier: pkce.verifier,
       })
+    }),
+  )
+})
+
+describe('a sign-in the service says little of', () => {
+  const token = 'https://git.northwind.dev/oauth/token'
+  const asking = (answer: Answer) =>
+    refreshToken({
+      product: 'gitlab',
+      fetch: stubFetch([['POST', token, answer]]).fetch,
+      tokenUrl: token,
+      clientId: 'a',
+      refreshToken: 'old',
+    })
+
+  it.effect('has a token with no end where none is said, and fails where there is neither a token nor why', () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* asking({ json: { access_token: 'made-up-for-a-test', expires_in: null } }), {
+        accessToken: 'made-up-for-a-test',
+        refreshToken: 'old',
+        expiresAt: null,
+        scope: null,
+      })
+      const silent = yield* Effect.flip(asking({ json: {} }))
+      assert.deepStrictEqual([silent.reason, silent.message], ['rejected', 'No token in the answer'])
+      const page = yield* Effect.flip(asking({ status: 404, text: '<html>Not here</html>' }))
+      assert.deepStrictEqual([page.reason, page.status], ['invalid_response', 404])
+      const refused = yield* Effect.flip(asking({ status: 401, text: 'nope' }))
+      assert.strictEqual(refused.reason, 'unauthorized')
     }),
   )
 })

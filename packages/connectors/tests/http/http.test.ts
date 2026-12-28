@@ -2,19 +2,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Logger, Schema } from 'effect'
 
 import { ConnectorFailed } from '../../src/http/errors'
-import {
-  messageOf,
-  graphqlFailure,
-  ETAG_TEXT_KEPT,
-  ETAGS_KEPT,
-  failureOf,
-  makeHttp,
-  PAGES_FOLLOWED,
-  paged,
-  withoutTrailingSlashes,
-} from '../../src/http/http'
+import { ETAG_TEXT_KEPT, ETAGS_KEPT, makeHttp as makeUnheld, PAGES_FOLLOWED, paged } from '../../src/http/http'
 import type { Product } from '../../src/model/model'
 import { stubFetch } from '../stub'
+import { failureOf, graphqlFailure, makeHttp, messageOf, withoutTrailingSlashes } from '../held'
 
 const Thing = Schema.Struct({ name: Schema.String })
 it('normalizes URL endings while preserving long internal slash runs and non-slash suffixes', () => {
@@ -581,7 +572,8 @@ describe('a GraphQL call', () => {
 it.effect('caps streamed downloads even without content-length and preserves binary bytes', () =>
   Effect.gen(function* () {
     let cancelled = false
-    const http = makeHttp({
+    // Its body never ends, and what keeps a call reads one to its end first.
+    const http = makeUnheld({
       product: 'github',
       authorization: Effect.succeed('Bearer secret'),
       fetch: async () =>
@@ -602,7 +594,7 @@ it.effect('caps streamed downloads even without content-length and preserves bin
     assert.equal(error.reason, 'rejected')
     assert.equal(error.sizeLimit, 4)
     assert.isTrue(cancelled)
-    const binary = makeHttp({
+    const binary = makeUnheld({
       product: 'github',
       authorization: Effect.succeed('Bearer secret'),
       fetch: async () => new Response(new Uint8Array([0, 255, 80])),
@@ -676,4 +668,15 @@ describe('a listing read page after page', () => {
       assert.lengthOf(logged, 0)
     }),
   )
+})
+
+it('reads an escaped sign by its number, in either form, and none that is no character', () => {
+  const said = (message: string, status = 422) => failureOf('gitlab', status, new Headers(), JSON.stringify({ message }), 0)
+  assert.strictEqual(messageOf(JSON.stringify({ message: 'It&#39;s &#x27;main&#x27;&#0;&#x110000;' }), 'Error'), "It's 'main'")
+  // Nothing left once its markup is taken out: the status's own words.
+  assert.strictEqual(messageOf(JSON.stringify({ message: '<br><hr/>' }), 'Bad <b>gateway</b>'), 'Bad gateway')
+  assert.strictEqual(messageOf(JSON.stringify({ errors: [{ code: 'custom' }] }), 'Error'), 'Error')
+  assert.strictEqual(said('Maximum file size 20 KiB').uploadLimit, 20 * 1024)
+  assert.strictEqual(said('It exceeds the maximum size of 1.5 KB').uploadLimit, 1500)
+  assert.strictEqual(graphqlFailure('github', { message: '<br>' }, 200).message, 'The service refused the request')
 })
