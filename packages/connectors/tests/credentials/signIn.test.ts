@@ -325,4 +325,13 @@ describe('a sign-in the service says little of', () => {
       assert.strictEqual(refused.reason, 'unauthorized')
     }),
   )
+
+  it.effect('says nothing of an answer it can’t read that may have a token in it', () =>
+    Effect.gen(function* () {
+      const shaped = yield* Effect.flip(asking({ json: { access_token: { value: 'made-up-for-a-test' } } }))
+      const broken = yield* Effect.flip(asking({ status: 502, text: '{"access_token":"made-up-for-a-test' }))
+      assert.deepStrictEqual([shaped.reason, broken.reason], ['invalid_response', 'unreachable'])
+      for (const { message } of [shaped, broken]) assert.strictEqual(message, 'The service’s answer couldn’t be read')
+    }),
+  )
 })
