@@ -233,7 +233,8 @@ const moneyOf = (value: unknown) => numberOf(record(value)?.val)
  * The windows in Grok's billing answer (`/v1/billing?format=credits`, its
  * own fields or under `config`): the week's credits used, in percent, and the
  * month's spend against its limit where it has one, each until its period
- * ends. A week the answer confirms with no share given is unused.
+ * ends. A week with no share given is unknown, never unused: a free account's answer leaves it out while another cap of
+ * its own runs down (Orca, rate-limits/providers/grok/grok-fetcher.ts).
  */
 export const grokUsageWindows = (answer: unknown): ReadonlyArray<UsageWindow> => {
   const body = record(answer)
@@ -245,7 +246,7 @@ export const grokUsageWindows = (answer: unknown): ReadonlyArray<UsageWindow> =>
   const limit = moneyOf(config.monthlyLimit)
   const used = moneyOf(config.used)
   const monthly = limit !== undefined && limit > 0 && used !== undefined
-  const weekly = numberOf(config.creditUsagePercent) ?? (period?.type === 'USAGE_PERIOD_TYPE_WEEKLY' && !monthly ? 0 : undefined)
+  const weekly = numberOf(config.creditUsagePercent)
   if (weekly !== undefined)
     windows.push({ kind: 'weekly', usedPercent: percent(weekly), ...(ends === undefined ? {} : { resetsAt: ends }) })
   if (monthly)

@@ -806,14 +806,16 @@ describe('the providers’ answers', () => {
       expect(() => qwenUsageWindows(odd), JSON.stringify(odd)).toThrow()
   })
 
-  it('reads Grok’s week of credits and its month of spend, and a confirmed week with no share as unused', () => {
+  it('reads Grok’s week of credits and its month of spend, and says nothing of a week with no share given', () => {
     expect(
       grokUsageWindows({
         config: { creditUsagePercent: 72, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2026-10-27T00:00:00Z' } },
       }),
     ).toEqual([{ kind: 'weekly', usedPercent: 72, resetsAt: '2026-10-27T00:00:00.000Z' }])
-    expect(grokUsageWindows({ currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2026-10-27T00:00:00Z' } })).toEqual([
-      { kind: 'weekly', usedPercent: 0, resetsAt: '2026-10-27T00:00:00.000Z' },
+    // Only its reset: how much is used is unknown, and a full week left would say an account that ran out is back.
+    expect(() => grokUsageWindows({ currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2026-10-27T00:00:00Z' } })).toThrow()
+    expect(grokUsageWindows({ creditUsagePercent: 0, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY' } })).toEqual([
+      { kind: 'weekly', usedPercent: 0 },
     ])
     expect(grokUsageWindows({ monthlyLimit: { val: '200' }, used: { val: 50 }, billingPeriodEnd: '2026-11-01T00:00:00Z' })).toEqual([
       { kind: 'monthly', usedPercent: 25, resetsAt: '2026-11-01T00:00:00.000Z' },
