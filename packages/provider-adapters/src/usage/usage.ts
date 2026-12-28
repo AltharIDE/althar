@@ -285,9 +285,6 @@ export interface CopilotQuota {
   readonly quotaSnapshots: Readonly<Record<string, CopilotQuotaSnapshot | undefined>>
 }
 
-/** How far ahead of its reading a reset date of its SDK's server must be to be one: past the two clocks' difference, and no more. */
-const COPILOT_CLOCKS = 2 * 60_000
-
 /** How long an ISO 8601 duration of one unit is, in minutes, as a meter gives its window; undefined for any other. */
 const durationMinutes = (duration: unknown): number | undefined => {
   const said = typeof duration === 'string' ? /^P(?:(\d+)([DWM])|T(\d+)([HM]))$/.exec(duration) : null
@@ -298,15 +295,15 @@ const durationMinutes = (duration: unknown): number | undefined => {
 }
 
 /**
- * A reset Copilot gives, where it is one still to come. Its SDK's server may give when it fetched the quota, or 1970
- * (github/copilot-sdk#2619), so one of its own is one only past `COPILOT_CLOCKS`; GitHub's own answer gives the date itself.
+ * A reset Copilot gives, where it is one still to come at `now`, when its answer came. Its SDK's server may give instead when
+ * it fetched the quota, or 1970 (github/copilot-sdk#2619): it runs on this computer, by the same clock, so never later than that.
  */
-const copilotReset = (raw: unknown, now: Date, ahead = 0): string | undefined => {
+const copilotReset = (raw: unknown, now: Date): string | undefined => {
   if (raw === null || raw === undefined) return undefined
   const at = typeof raw === 'string' ? Date.parse(raw) : Number.NaN
   if (Number.isNaN(at)) throw new Unrecognized('a reset date that is no date')
   // Kept, one that isn't ahead would count the window as reset the moment it was read.
-  return at > now.getTime() + ahead ? new Date(at).toISOString() : undefined
+  return at > now.getTime() ? new Date(at).toISOString() : undefined
 }
 
 /** The meters a turn doesn't draw on: completions are the editor's. */
@@ -328,7 +325,7 @@ const copilotMeters = (meters: ReadonlyArray<unknown>, now: Date): UsageWindow[]
     const kind = minutes === undefined && meter.id === 'premium_interactions' ? 'monthly' : windowKind(minutes)
     const label =
       kind === 'other' && typeof meter.windowDisplayName === 'string' ? meter.windowDisplayName : meter.id === 'chat' ? 'Chat' : undefined
-    const resetsAt = copilotReset(meter.resetsAt, now, COPILOT_CLOCKS)
+    const resetsAt = copilotReset(meter.resetsAt, now)
     return [
       {
         kind,
@@ -371,7 +368,7 @@ export const copilotUsage = (result: unknown, now: Date): UsageRead => {
           ? 100 - left
           : undefined
     if (share === undefined) throw new Unrecognized('a quota without a use')
-    const resetsAt = copilotReset(quota.resetDate, now, COPILOT_CLOCKS)
+    const resetsAt = copilotReset(quota.resetDate, now)
     return {
       kind: 'usage',
       usage: {

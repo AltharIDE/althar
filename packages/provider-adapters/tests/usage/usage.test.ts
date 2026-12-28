@@ -459,7 +459,7 @@ describe('Copilot’s quota as an account’s usage', () => {
   })
 
   it('takes no reset from a date that isn’t ahead: its server gives when it fetched the quota, or 1970', () => {
-    for (const resetDate of [NOW.toISOString(), new Date(NOW.getTime() + 60_000).toISOString(), '1970-01-01T00:00:00.000Z'])
+    for (const resetDate of [NOW.toISOString(), new Date(NOW.getTime() - 40_000).toISOString(), '1970-01-01T00:00:00.000Z'])
       expect(with_({ ...PREMIUM, resetDate }), resetDate).toMatchObject({
         usage: { windows: [{ kind: 'monthly', usedPercent: 40, soft: true }] },
       })
@@ -506,7 +506,7 @@ describe('Copilot’s quota as an account’s usage', () => {
     ])
   })
 
-  it('keeps the reset of a short meter that comes in minutes, and not the time its server read it', () => {
+  it('keeps a reset of its SDK’s server however near it is, and not the time its server read it', () => {
     const windowsAt = (resetsAt: Date) => {
       const read = copilotUsage(
         { meters: [{ id: 'session', percentRemaining: 12, unlimited: false, windowDuration: 'PT5H', resetsAt: resetsAt.toISOString() }] },
@@ -514,10 +514,16 @@ describe('Copilot’s quota as an account’s usage', () => {
       )
       return read.kind === 'usage' && read.usage.windows
     }
-    const soon = new Date(NOW.getTime() + 10 * 60_000)
     const five = { kind: 'five_hour', usedPercent: 88, soft: true }
-    expect(windowsAt(soon)).toEqual([{ ...five, resetsAt: soon.toISOString() }])
-    expect(windowsAt(new Date(NOW.getTime() + 1000))).toEqual([five])
+    for (const ahead of [1000, 60_000, 10 * 60_000]) {
+      const soon = new Date(NOW.getTime() + ahead)
+      expect(windowsAt(soon)).toEqual([{ ...five, resetsAt: soon.toISOString() }])
+      expect(copilotUsage({ quotaSnapshots: { premium_interactions: { ...PREMIUM, resetDate: soon.toISOString() } } }, NOW)).toMatchObject({
+        usage: { windows: [{ kind: 'monthly', resetsAt: soon.toISOString() }] },
+      })
+    }
+    // Fetched just before its answer came, or kept from an earlier one.
+    for (const ago of [0, 1, 40_000]) expect(windowsAt(new Date(NOW.getTime() - ago))).toEqual([five])
   })
 
   it('takes no meters, or none with a share, for nothing said: never for out', () => {
