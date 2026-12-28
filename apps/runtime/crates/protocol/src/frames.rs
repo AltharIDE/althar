@@ -65,3 +65,39 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, body: &[u8]) -> 
     }
     writer.flush().await
 }
+
+/// A connection's frames as they come, each a message's wire JSON: `None` once no more will.
+#[allow(async_fn_in_trait)] // Each is used at a type the caller names, which says whether its future may be sent.
+pub trait Incoming {
+    async fn next(&mut self) -> io::Result<Option<Vec<u8>>>;
+}
+
+/// The way a connection's frames go out.
+#[allow(async_fn_in_trait)] // As `Incoming`.
+pub trait Outgoing {
+    async fn send(&mut self, body: Vec<u8>) -> io::Result<()>;
+    /// Nothing more goes: said to the other side where there is a way to.
+    async fn close(&mut self);
+}
+
+/// The frames of a stream that is one connection's own.
+pub struct Frames<R>(pub R);
+
+impl<R: AsyncRead + Unpin> Incoming for Frames<R> {
+    async fn next(&mut self) -> io::Result<Option<Vec<u8>>> {
+        read_frame(&mut self.0, MAX_FRAME).await
+    }
+}
+
+/// The frames out on a stream that is one connection's own.
+pub struct FramesOut<W>(pub W);
+
+impl<W: AsyncWrite + Unpin> Outgoing for FramesOut<W> {
+    async fn send(&mut self, body: Vec<u8>) -> io::Result<()> {
+        write_frame(&mut self.0, &body).await
+    }
+
+    async fn close(&mut self) {
+        let _ = self.0.shutdown().await;
+    }
+}

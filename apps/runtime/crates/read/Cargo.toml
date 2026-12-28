@@ -1,0 +1,26 @@
+# The runtime's read layer (docs/plans/native/runtime.md, 1.2): what each screen reads, ported query by query from
+# packages/runtime/src/read/queries, and the change feed clients follow. It reads the record and answers in the
+# contract's own types; it writes nothing.
+[package]
+name = "althar-rt-read"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-rt-store = { path = "../store" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+rusqlite.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+althar-record = { path = "../record" }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -58,6 +58,7 @@ dependencies = [
  "futures-core",
  "serde_json",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -101,6 +102,69 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "althar-rt-api"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-protocol",
+ "althar-record",
+ "althar-rt-read",
+ "althar-rt-store",
+ "althar-wire",
+ "futures-util",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "althar-rt-read"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-record",
+ "althar-rt-store",
+ "althar-wire",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "althar-rt-store"
+version = "0.0.0"
+dependencies = [
+ "althar-record",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "althar-runtime"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-protocol",
+ "althar-record",
+ "althar-rt-api",
+ "althar-rt-read",
+ "althar-rt-store",
+ "althar-wire",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

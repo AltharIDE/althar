@@ -1,0 +1,13 @@
+//! What the host started the runtime with (`RuntimeConfig`, packages/runtime/src/store/instance/config.ts), as far as
+//! what is served needs it.
+
+use std::path::PathBuf;
+
+/// The runtime's options, as its host gave them.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Where tasks' worktrees go, each project's in a folder by its slug.
+    pub worktree_root: PathBuf,
+    /// The Althar this is, as the app says it.
+    pub app_version: String,
+}

@@ -1,0 +1,23 @@
+# The runtime's store layer (docs/plans/native/runtime.md, 1.2): what every layer above reads the record through. Who
+# this workspace is, what it was started with, reads on the record's reader lanes, work that takes the processor off the
+# threads that answer, and JavaScript's own rules where what is kept or shown was made by them.
+[package]
+name = "althar-rt-store"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-record = { path = "../record" }
+rusqlite.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

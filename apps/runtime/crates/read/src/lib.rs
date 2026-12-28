@@ -1,0 +1,54 @@
+//! The runtime's read layer (packages/runtime/src/read; docs/plans/native/runtime.md, 1.2 and 1.4): what each screen
+//! reads, a module a screen as the TypeScript has them, and the change feed ([`feed`]).
+//!
+//! A read is a function on a reader's connection: [`Queries`] runs it on the lane its caller waits on, all its statements
+//! in one read transaction, so everything an answer says is of one moment. (The TypeScript's statements each read what
+//! was committed by then, and its answers say the feed's place from before the first, which holds here too.) The SQL is
+//! the TypeScript's own, but for its parameters; where it isn't, the module says so.
+
+pub mod feed;
+
+use std::sync::Arc;
+
+use althar_kit::clock::SharedClock;
+use althar_rt_store::{Config, Cpu, Instance, Lane, ReadError, Reads};
+use rusqlite::Connection;
+
+/// What a read reads beside the record: whose workspace it is, what the runtime was started with, and the time.
+#[derive(Clone)]
+pub struct Reading {
+    pub instance: Arc<Instance>,
+    pub config: Arc<Config>,
+    pub clock: SharedClock,
+}
+
+/// Every screen's reads (`Queries`, packages/runtime/src/read/queries/queries.ts).
+#[derive(Clone)]
+pub struct Queries {
+    pub reading: Reading,
+    reads: Reads,
+    /// Where an answer that takes the processor is made.
+    pub cpu: Cpu,
+}
+
+impl Queries {
+    pub fn new(reading: Reading, reads: Reads) -> Self {
+        Self {
+            reading,
+            reads,
+            cpu: Cpu::default(),
+        }
+    }
+
+    /// Runs a read on `lane`'s reader.
+    pub async fn read<T: Send + 'static>(
+        &self,
+        lane: Lane,
+        read: impl FnOnce(&Connection, &Reading) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, ReadError> {
+        let reading = self.reading.clone();
+        self.reads
+            .run(lane, move |connection| read(connection, &reading))
+            .await
+    }
+}

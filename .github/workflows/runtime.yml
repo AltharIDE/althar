@@ -81,7 +81,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
-      CRATES: -p althar-domain -p althar-kit -p althar-record -p althar-wire -p althar-protocol
+      CRATES: -p althar-domain -p althar-kit -p althar-record -p althar-wire -p althar-protocol -p althar-rt-store -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:
         shell: bash

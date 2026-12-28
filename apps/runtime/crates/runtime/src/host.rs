@@ -1,0 +1,312 @@
+//! What the runtime and the app say to each other on the control channel, and the runtime's life between its start and
+//! its end (apps/desktop/src/runtime/runtime.ts): each message with the shape the TypeScript gives it, so the app can't
+//! tell which of the two it started.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use althar_kit::background::{AfterOpen, Background, Opener, Scope};
+use althar_kit::clock::SystemClock;
+use althar_protocol::pipe::{Client, Control, Pipe};
+use althar_record::OpenError;
+use serde_json::{Value, json};
+
+use crate::environment::{Environment, last_opened_by};
+use crate::runtime::{Runtime, StartError};
+use crate::sealing::Sealing;
+
+/// How long the runtime has to stop once the app is gone: nothing else is there to end it.
+pub const STOPS_WITHIN: Duration = Duration::from_secs(20);
+
+/// How the runtime ended, for the program's exit code.
+#[derive(Debug)]
+pub enum Ending {
+    /// Told to, or its app gone.
+    Stopped,
+    /// It couldn't start, for a reason the app has no screen for.
+    Failed(StartError),
+}
+
+/// What the app told the runtime of itself and the person, as it last said it.
+#[derive(Debug, Default)]
+struct Told {
+    /// The interface's language (`language`): what the runtime says itself is English until it has the words.
+    locale: Option<String>,
+    /// Whether the computer is online (`online`, ADR-060).
+    online: Option<bool>,
+}
+
+/// Serves the app until it says to stop, or is gone. `began` is when the program started, for its log.
+pub async fn run(environment: Environment, pipe: Pipe, began: Instant) -> Ending {
+    let Pipe {
+        mut said,
+        mut clients,
+        control,
+    } = pipe;
+    tracing::info!(
+        stage = "runtime-entry",
+        elapsed_ms = began.elapsed().as_millis() as u64,
+        pid = std::process::id(),
+        "Startup"
+    );
+    // The app shows how far a slow start has come: the device's part has nothing to it here.
+    control.post(&json!({ "type": "startup-stage", "stage": "device" }));
+    control.post(&json!({ "type": "startup-stage", "stage": "data" }));
+    let background = Background::new(SystemClock::shared());
+    let scope = Scope::new();
+    let (after_open, opener) = AfterOpen::gate();
+    let mut host = Host {
+        control: control.clone(),
+        opener,
+        sealing: Arc::default(),
+        told: Told::default(),
+        runtime: None,
+    };
+
+    let ending = {
+        let starting = Runtime::start(&environment, after_open);
+        tokio::pin!(starting);
+        let mut started = false;
+        loop {
+            tokio::select! {
+                // What the app says first, so a stop said while the store opens is heard before what came of it.
+                biased;
+                message = said.recv() => match message {
+                    Some(message) => if host.hear(&message) == Heard::Stop { break Ending::Stopped },
+                    // The pipe has ended: the app is gone.
+                    None => break Ending::Stopped,
+                },
+                outcome = &mut starting, if !started => {
+                    started = true;
+                    match outcome {
+                        Ok(runtime) => host.ready(runtime, &environment),
+                        Err(error) => match not_started(&error, &environment) {
+                            // The app shows what stopped it, and says when to end: until then nothing is served.
+                            Some(message) => control.post(&message),
+                            None => break Ending::Failed(error),
+                        },
+                    }
+                }
+                // A connection opened before the runtime is ready waits here, its frames held by the pipe.
+                Some(client) = clients.recv(), if host.runtime.is_some() => {
+                    host.serve(client, &background, &scope);
+                }
+            }
+        }
+    };
+    tracing::info!("Runtime stopping");
+    // Every connection ends before the store is let go of, as its last handle goes with the runtime.
+    scope.close().await;
+    host.runtime = None;
+    ending
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Heard {
+    GoesOn,
+    Stop,
+}
+
+struct Host {
+    control: Control,
+    opener: Opener,
+    /// Secrets the app is asked to seal or open: by the layers that keep them, as they come.
+    sealing: Arc<Sealing>,
+    told: Told,
+    runtime: Option<Arc<Runtime>>,
+}
+
+impl Host {
+    fn ready(&mut self, runtime: Runtime, environment: &Environment) {
+        self.runtime = Some(Arc::new(runtime));
+        self.control.post(&json!({ "type": "runtime-ready" }));
+        // The ports the runtime listens on, which no canvas may reach (ADR-104): agents' tools aren't served yet, so none.
+        self.control
+            .post(&json!({ "type": "listening", "ports": [] }));
+        tracing::info!(
+            version = environment.app_version,
+            pid = std::process::id(),
+            "Runtime ready"
+        );
+    }
+
+    fn serve(&self, client: Client, background: &Background, scope: &Scope) {
+        let Some(runtime) = self.runtime.clone() else {
+            return;
+        };
+        let Client {
+            role,
+            incoming,
+            outgoing,
+        } = client;
+        // Until its connection closes, as when a window reloads. Its way out goes with it, which closes the app's end.
+        background.run("Host.window", scope, move |_| async move {
+            let ended = runtime.serve(role, incoming, outgoing).await;
+            if let althar_protocol::Ended::Broken(why) = ended {
+                tracing::warn!(why, "A window's connection broke the protocol");
+            }
+        });
+    }
+
+    /// Takes one message of the app's. One it doesn't know, or that doesn't read, is passed over.
+    fn hear(&mut self, message: &Value) -> Heard {
+        let request = message["requestId"].as_str();
+        let on = |key: &str| message[key].as_bool();
+        match message["type"].as_str() {
+            Some("shutdown") => return Heard::Stop,
+            Some("first-screen") => self.opener.open(),
+            Some("language") => {
+                if let Some(locale) = message["locale"].as_str() {
+                    self.told.locale = Some(locale.to_owned());
+                }
+            }
+            Some("online") => self.told.online = on("online").or(self.told.online),
+            Some("sealed") => self.sealing.answer(message),
+            Some(kind @ ("facts" | "names" | "work")) => {
+                if let Some(request) = request {
+                    self.unanswered(kind, request);
+                }
+            }
+            // None are kept here, or none that this runtime can tell: what the TypeScript says while its store isn't open.
+            Some(kind @ ("own-servers" | "own-skills" | "settled-among")) => {
+                if let Some(request) = request {
+                    self.control
+                        .post(&json!({ "type": kind, "requestId": request, "value": [] }));
+                }
+            }
+            _ => {}
+        }
+        Heard::GoesOn
+    }
+
+    /// What the app asks for a report, or before it quits: it goes on without, and says what it can itself.
+    fn unanswered(&self, kind: &str, request: &str) {
+        let error = if self.runtime.is_some() {
+            "Althar’s new runtime doesn’t say this yet."
+        } else {
+            "The store isn’t open."
+        };
+        self.control
+            .post(&json!({ "type": kind, "requestId": request, "error": error }));
+    }
+}
+
+/// What the app is told of a start its screens have words for; none for any other, which ends the program.
+fn not_started(error: &StartError, environment: &Environment) -> Option<Value> {
+    let StartError::Store(error) = error else {
+        return None;
+    };
+    tracing::warn!(tag = error.tag(), error = %error, "The store didn't open");
+    let failed = |stopped: &str, backup: Option<&std::path::Path>, reason: &str| {
+        json!({
+            "type": "store-failed",
+            "stopped": stopped,
+            "backup": backup.map(|path| path.to_string_lossy()),
+            "reason": reason,
+        })
+    };
+    match error {
+        OpenError::MigrationFailed { backup, reason, .. } => {
+            Some(failed("moving", backup.as_deref(), reason))
+        }
+        OpenError::ForeignKeyViolations { tables, backup } => {
+            let reason = format!(
+                "Rows in {} point at rows that aren’t there.",
+                tables.join(", ")
+            );
+            Some(failed("moving", backup.as_deref(), &reason))
+        }
+        OpenError::BackupFailed { reason, .. } => Some(failed("copying", None, reason)),
+        OpenError::DatabaseSchemaTooNew {
+            applied, supported, ..
+        } => {
+            let reason =
+                format!("The store is at migration {applied}, and this Althar knows {supported}");
+            let mut newer = failed("newer", None, &reason);
+            newer["version"] = last_opened_by(&environment.profile).into();
+            Some(newer)
+        }
+        OpenError::DatabaseInUse { .. } => Some(json!({
+            "type": "profile-in-use",
+            "reason": "Another copy of Althar is using this profile.",
+        })),
+        OpenError::DatabaseInMaintenance { .. } | OpenError::CouldNotOpen { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(error: OpenError) -> Option<Value> {
+        let profile = tempfile::tempdir().unwrap();
+        std::fs::write(
+            profile.path().join("opened-by.json"),
+            r#"{"version":"2.0.1"}"#,
+        )
+        .unwrap();
+        let environment = Environment {
+            profile: profile.path().to_owned(),
+            worktrees: "/w".into(),
+            app_version: "0.0.0".into(),
+        };
+        not_started(&StartError::Store(error), &environment)
+    }
+
+    #[test]
+    fn says_each_failed_start_as_the_typescript_does() {
+        let filename = || "/p/althar.sqlite".into();
+        assert_eq!(
+            told(OpenError::MigrationFailed {
+                filename: filename(),
+                backup: Some("/p/backups/one.sqlite".into()),
+                reason: "no such table".into(),
+            }),
+            Some(
+                json!({ "type": "store-failed", "stopped": "moving", "backup": "/p/backups/one.sqlite", "reason": "no such table" })
+            )
+        );
+        assert_eq!(
+            told(OpenError::ForeignKeyViolations {
+                tables: vec!["runs".into(), "tasks".into()],
+                backup: None,
+            }),
+            Some(
+                json!({ "type": "store-failed", "stopped": "moving", "backup": null, "reason": "Rows in runs, tasks point at rows that aren’t there." })
+            )
+        );
+        assert_eq!(
+            told(OpenError::BackupFailed {
+                folder: "/p/backups".into(),
+                reason: "disk full".into(),
+            }),
+            Some(
+                json!({ "type": "store-failed", "stopped": "copying", "backup": null, "reason": "disk full" })
+            )
+        );
+        assert_eq!(
+            told(OpenError::DatabaseSchemaTooNew {
+                filename: filename(),
+                applied: 9,
+                supported: 7,
+            }),
+            Some(
+                json!({ "type": "store-failed", "stopped": "newer", "backup": null, "reason": "The store is at migration 9, and this Althar knows 7", "version": "2.0.1" })
+            )
+        );
+        assert_eq!(
+            told(OpenError::DatabaseInUse {
+                filename: filename()
+            }),
+            Some(
+                json!({ "type": "profile-in-use", "reason": "Another copy of Althar is using this profile." })
+            )
+        );
+        assert_eq!(
+            told(OpenError::DatabaseInMaintenance {
+                filename: filename()
+            }),
+            None
+        );
+    }
+}

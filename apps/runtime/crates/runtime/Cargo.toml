@@ -1,0 +1,38 @@
+# The runtime, put together (docs/plans/native/runtime.md, 1.2 and 1.4): the program the app starts in the TypeScript's
+# place, with what it takes in its environment, its app at the other end of the pipe, how it starts, fails to and stops,
+# and the layers below made into one service.
+[package]
+name = "althar-runtime"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "althar-runtime"
+path = "src/main.rs"
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-protocol = { path = "../protocol" }
+althar-record = { path = "../record" }
+althar-rt-api = { path = "../api" }
+althar-rt-read = { path = "../read" }
+althar-rt-store = { path = "../store" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["registry", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs", "std"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
