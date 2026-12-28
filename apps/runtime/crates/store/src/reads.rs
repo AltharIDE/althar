@@ -1,6 +1,8 @@
 //! Reads on the record's lanes, as `run(onReaders(…))` has them in the TypeScript (packages/runtime/src/read/queries/
 //! kit.ts): each given the reader's connection, its statements prepared once and kept.
 
+use althar_git::GitFailed;
+use althar_kit::errors::ErrorCode;
 use althar_record::{Store, StoreError};
 use rusqlite::{Connection, OptionalExtension, Params, Row};
 
@@ -15,12 +17,18 @@ pub enum ReadError {
     /// Asked for what can't be done, by the TypeScript's name for its error and the words it says of it.
     #[error("{words}")]
     Refused { by: &'static str, words: String },
+    /// Asked for what can't be done, by its code, whose words a client has.
+    #[error("{}", .0.tag())]
+    Coded(Box<ErrorCode>),
     /// Something the record keeps isn't of the shape it is kept in.
     #[error("{what} doesn't read: {reason}")]
     Unreadable { what: String, reason: String },
     /// A part of a read that isn't ported yet, by what it is: the answer would be wrong without it, so there is none.
     #[error("{0} isn't read here yet")]
     Owed(&'static str),
+    /// Git failed what the read asked of it.
+    #[error(transparent)]
+    Git(#[from] GitFailed),
     /// SQLite refused it, or the store has closed.
     #[error(transparent)]
     Store(#[from] StoreError),

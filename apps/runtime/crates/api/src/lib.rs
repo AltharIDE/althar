@@ -6,6 +6,7 @@ mod commanded;
 pub mod commands;
 mod devices;
 pub mod errors;
+mod git_words;
 mod home;
 mod keeps;
 mod marks;

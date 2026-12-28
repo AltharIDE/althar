@@ -543,6 +543,59 @@
     },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
+    },
+    "packages/runtime/tests/workspace/worktrees/code.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/readers.rs",
+        "apps/runtime/crates/place/tests/worktrees/reading.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/place/tests/vectors/worktrees.json",
+        "apps/runtime/crates/place/tests/vectors/readers.json"
+      ]
+    },
+    "packages/runtime/tests/workspace/worktrees/diffs.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/readers.rs",
+        "apps/runtime/crates/place/tests/worktrees/reading.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/place/tests/vectors/worktrees.json",
+        "apps/runtime/crates/place/tests/vectors/readers.json"
+      ]
+    },
+    "packages/runtime/tests/workspace/worktrees/fileBytes.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/reading.rs",
+        "apps/runtime/crates/place/src/worktrees/file_bytes.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/room.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs"],
+      "owed": "What a folder needs and when it is refused is held; a new task's, a review's copy and a folder brought back come with tasks (R2) and reviews (R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/worktreeRemoval.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/taskFindings.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/readers.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/readers.json"],
+      "owed": "A line carried through hunks is held; a reviewer's path, a finding's title and a task's findings placed in its change come with GetTaskFindings (R2)."
+    },
+    "packages/runtime/tests/workspace/worktrees/historyRewrite.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"],
+      "owed": "Finding a base after a rewrite is held; what records it, and Ship and merging that ask for it, come with tasks and changes (R2, R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/unknownBase.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"],
+      "owed": "Where a review's change starts is held; what its lead and reviewer are told comes with briefs (R4)."
     }
   }
 }

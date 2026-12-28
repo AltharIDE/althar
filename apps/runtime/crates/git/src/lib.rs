@@ -33,5 +33,6 @@ pub mod stands_on;
 pub mod worktree_links;
 
 pub use failure::{GitFailed, GitFailure};
+pub use js::by_language;
 pub use runner::{Git, Outcome, Parts, RunsAs, git_in};
 pub use sign_in::Target;

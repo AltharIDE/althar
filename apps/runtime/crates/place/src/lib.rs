@@ -7,3 +7,4 @@ pub mod projects;
 pub mod runnables;
 pub mod settings;
 pub mod tool_roles;
+pub mod worktrees;

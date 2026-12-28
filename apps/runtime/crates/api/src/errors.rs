@@ -2,9 +2,11 @@
 //! facts its words need and those words for clients already released (`words`, packages/runtime/src/store/words/words.ts;
 //! `codeOf`, packages/runtime/src/kit/errors/errorCodes.ts), and where a call not served yet is refused.
 
+use althar_git::GitFailed;
 use althar_kit::errors::{
-    CommandRefusedWhy, ErrorCode as Code, Gone, InstructionsRefusedWhy, LaunchRefusedWhy,
-    NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal, TaskRefusal, gone,
+    CommandRefusedWhy, DocumentRefusedWhy, ErrorCode as Code, GitSystem, Gone,
+    InstructionsRefusedWhy, LaunchRefusedWhy, NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal,
+    TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_store::{ActError, ReadError};
@@ -16,6 +18,8 @@ use althar_wire::server::Failure;
 use althar_words::args::Launch;
 use althar_words::words;
 use serde_json::Value;
+
+use crate::git_words;
 
 /// What is said of a failure there are no other words for.
 const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
@@ -55,6 +59,11 @@ pub fn read_failed(tag: &'static str) -> impl Fn(ReadError) -> Failure {
     move |error| match error {
         ReadError::NotFound { kind, .. } => not_found(kind),
         ReadError::Refused { by, words } => ApiError::new(by, &words).into(),
+        ReadError::Coded(code) => Failure::Fail(coded(&code)),
+        ReadError::Git(failed) => {
+            tracing::warn!(call = tag, error = %failed, "Git didn't do what a call asked");
+            Failure::Fail(git_failed(&failed))
+        }
         ReadError::Owed(part) => {
             tracing::warn!(
                 call = tag,
@@ -73,6 +82,14 @@ pub fn read_failed(tag: &'static str) -> impl Fn(ReadError) -> Failure {
             ApiError::new(reason, UNSAID).into()
         }
     }
+}
+
+/// A git command that failed, in its own words, and all it said for its Details.
+fn git_failed(failure: &GitFailed) -> Box<ApiError> {
+    let said = git_words::said(failure, None);
+    let mut error = coded_with("GitFailed", &failure.error_code(), Some(said));
+    error.detail = git_words::detail(failure);
+    error
 }
 
 /// Something the call named isn't there any more (`NotFound`), by the runtime's kind for it.
@@ -125,6 +142,25 @@ fn code_words(code: &Code) -> Option<String> {
     let said = match code {
         Code::CommandIdReused => general.command_id_reused,
         Code::NothingToClear => general.nothing_to_clear,
+        Code::NoRoom { free, needed } => return Some(general.no_room(*free, *needed)),
+        Code::DocumentRefused { why } => {
+            let table = &errors.project.document_refused;
+            match why {
+                DocumentRefusedWhy::NotMarkdown => table.not_markdown,
+                DocumentRefusedWhy::Outside => table.outside,
+                DocumentRefusedWhy::TooLarge => table.too_large,
+                DocumentRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::GitMissing { on } => {
+            let table = &errors.project.git_missing;
+            match on {
+                GitSystem::Macos => table.macos,
+                GitSystem::Windows => table.windows,
+                GitSystem::Linux => table.linux,
+                GitSystem::Unknown => return None,
+            }
+        }
         Code::CommandRefused { why } => {
             let table = &errors.workspace.command_refused;
             match why {
