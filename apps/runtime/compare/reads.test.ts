@@ -1,9 +1,10 @@
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import type { CollectionAsk, CollectionPlace } from '@althar/contracts'
 import { afterAll, assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Stream } from 'effect'
 
 import { both, type Both, early, same } from './compare'
 import { keepAll } from './kept'
@@ -260,6 +261,23 @@ const settings = (runtimes: Both, projects: ReadonlyArray<string>) =>
         yield* same(runtimes, 'SearchTasks', (client) => client.SearchTasks({ text, ...(limit === undefined ? {} : { limit }) }), once)
     yield* same(runtimes, 'ListClientDevices', (client) => client.ListClientDevices({}))
   })
+
+describe('a call not served yet', () => {
+  it.live('is refused by its name, whichever it is, and never answered with less', () =>
+    Effect.gen(function* () {
+      const { rs } = yield* both(yield* busy({ items: 0, turns: 0, old: 0 }))
+      const { calls } = JSON.parse(readFileSync(join(import.meta.dirname, '../owed.json'), 'utf8')) as { calls: ReadonlyArray<string> }
+      const refused = (call: string, asked: Effect.Effect<unknown, unknown>) =>
+        Effect.map(Effect.flip(asked), (error) => {
+          assert.include(error as object, { _tag: 'ApiError', reason: 'NotYetServed', detail: call })
+        })
+      assert.includeMembers([...calls], ['GetSettings', 'GetThread', 'AbandonTask', 'WatchAttention'])
+      yield* refused('GetSettings', rs.GetSettings({}))
+      yield* refused('GetThread', rs.GetThread({ threadId: 'thr_1' }))
+      yield* refused('WatchAttention', Stream.runDrain(rs.WatchAttention({})))
+    }).pipe(Effect.scoped),
+  )
+})
 
 describe('a quiet store of many projects', () => {
   it.live('is read as the TypeScript reads it', () =>

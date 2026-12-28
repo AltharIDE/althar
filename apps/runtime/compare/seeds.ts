@@ -1,5 +1,3 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert } from '@effect/vitest'
@@ -16,12 +14,13 @@ import { Projects } from '../../../packages/runtime/src/workspace/projects/proje
 import { lengthen, onGitHub, ready, settled } from '../../../packages/runtime/tests/real/seed'
 import { fakeConnectors, HOST, runtime, settle } from '../../../packages/runtime/tests/support/support'
 import type { Seeded } from './compare'
+import { folder } from './folders'
 
 /* The stores the two runtimes are asked about. */
 
 /** A person's many projects, none at work: the desktop's own profile for its startup tests, 1,200 tasks in 24 projects. */
 export const quiet = Effect.promise(async (): Promise<Seeded> => {
-  const home = mkdtempSync(join(tmpdir(), 'althar-compare-quiet-'))
+  const home = folder('quiet')
   const profile = await startupProfile(home)
   return { database: join(profile, 'althar.sqlite'), worktreeRoot: join(home, 'worktrees') }
 })
@@ -40,7 +39,7 @@ export interface Busy extends Seeded {
  */
 export const busy = ({ items, turns, old }: { readonly items: number; readonly turns: number; readonly old: number }) =>
   Effect.gen(function* () {
-    const home = mkdtempSync(join(tmpdir(), 'althar-compare-busy-'))
+    const home = folder('busy')
     const database = join(home, 'althar.sqlite')
     const { checkouts, github } = onGitHub(() => 0, 2)
     return yield* Effect.scoped(

@@ -1,6 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { MessageChannel } from 'node:worker_threads'
@@ -15,6 +14,7 @@ import { channelsOver } from '../../desktop/src/runtime/parent/channels'
 import { connection, services } from '../../../packages/runtime/src/api/api'
 import { Secrets } from '../../../packages/runtime/src/connections/secrets'
 import { fakeAgents, fakeConnectors, ROOMY, settle } from '../../../packages/runtime/tests/support/support'
+import { folder } from './folders'
 
 /*
  * The two runtimes over one store, and their answers compared: the TypeScript's in process, over a message channel as a
@@ -43,8 +43,8 @@ const typescript = (database: string, worktreeRoot: string) =>
         agents: fakeAgents({}),
         secrets: Secrets.memory(),
         connectors: fakeConnectors({}),
-        accountsRoot: mkdtempSync(join(tmpdir(), 'althar-compare-accounts-')),
-        agentsRoot: mkdtempSync(join(tmpdir(), 'althar-compare-agents-')),
+        accountsRoot: folder('accounts'),
+        agentsRoot: folder('agents'),
         busy: { machine: ROOMY },
         checksAppear: Duration.zero,
       }),
@@ -183,7 +183,7 @@ export interface Seeded {
 export const both = (seeded: Seeded) =>
   Effect.gen(function* () {
     const ts = yield* typescript(seeded.database, seeded.worktreeRoot)
-    const profile = mkdtempSync(join(tmpdir(), 'althar-compare-profile-'))
+    const profile = folder('profile')
     yield* Effect.promise(async () => {
       const from = new DatabaseSync(seeded.database, { readOnly: true })
       await backup(from, join(profile, 'althar.sqlite'))
@@ -259,7 +259,7 @@ export const same = <A, E>(
 
 /** A profile's folder holding a copy of a store and nothing else, for a start of its own. */
 export const profileOf = (database: string) => {
-  const profile = mkdtempSync(join(tmpdir(), 'althar-compare-profile-'))
+  const profile = folder('profile')
   mkdirSync(profile, { recursive: true })
   if (existsSync(database)) copyFileSync(database, join(profile, 'althar.sqlite'))
   return profile
