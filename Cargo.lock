@@ -314,13 +314,16 @@ name = "althar-runtime"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-protocol",
  "althar-record",
  "althar-rt-api",
+ "althar-rt-place",
  "althar-rt-read",
  "althar-rt-store",
  "althar-rt-workflow",
+ "althar-rules",
  "althar-wire",
  "base64 0.22.1",
  "jiff 1.1.1",

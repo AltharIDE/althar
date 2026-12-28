@@ -20,7 +20,8 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, devices, home, keeps, marks, presets, projects, settings, tasks, threads, workspace,
+    Services, devices, home, keeps, marks, presets, projects, rules as project_rules, settings,
+    tasks, threads, workspace,
 };
 
 /// The API, as far as it is served.
@@ -158,6 +159,9 @@ served! {
     command ResetPreset => presets::reset_preset;
     command RemovePreset => presets::remove_preset;
     command DeclinePresetOffer => presets::decline_preset_offer;
+    command SetUsageLimit => project_rules::set_usage_limit;
+    command SetProjectAccounts => project_rules::set_project_accounts;
+    command SetTaskAllowEverything => project_rules::set_task_allow_everything;
     command SetToolInProject => settings::set_tool_in_project;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;

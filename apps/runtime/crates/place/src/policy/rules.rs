@@ -348,3 +348,16 @@ fn kind_of(word: &str) -> Option<RuleId> {
         .into_iter()
         .find(|kind| kind_word(*kind) == word)
 }
+
+/// The rules an automation's run is decided by (`runRules`, packages/runtime/src/workspace/tasks/automated.ts): its
+/// project's, everything allowed where it allows everything, and pushing to the default branch never allowed, which
+/// allowing everything doesn't go past.
+pub fn run_rules(mut project: ProjectRuleSet, allows_everything: bool) -> ProjectRuleSet {
+    if allows_everything {
+        project.mode = Mode::Allow;
+    }
+    if !project.never.contains(&RuleId::DefaultBranch) {
+        project.never.push(RuleId::DefaultBranch);
+    }
+    project
+}

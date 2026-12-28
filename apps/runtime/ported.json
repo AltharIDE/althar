@@ -501,29 +501,90 @@
       "owed": "Finding a call's project in the store (projectOf's reads) comes with the reads a member's connection makes."
     },
     "packages/runtime/tests/policy/permissions/allowAlways.test.ts": {
-      "rust": ["apps/runtime/crates/rules/src/always.rs"],
-      "owed": "All but the rule an always answer keeps comes with permissions (R3)."
+      "rust": [
+        "apps/runtime/crates/rules/src/always.rs",
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "An agent hearing each answer over its own protocol, and a change of the rules made by the window's SetProjectRules, come with sessions and changes (R3, R4)."
     },
     "packages/runtime/tests/policy/permissions/allowEverything.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "A task's agents at work meanwhile come with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/judgedEdits.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json"],
+      "owed": "The judging session itself comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/permissionEdges.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json", "apps/runtime/crates/place/tests/vectors/judge.json"],
+      "owed": "The judging session itself, its model, its account and its process, comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/permissionJudge.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": [
+        "apps/runtime/crates/place/tests/judge.rs",
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json", "apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "The judging session itself, its model, its limits, its time and its process, comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/questions.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": [
+        "apps/runtime/crates/rules/src/questions.rs",
+        "apps/runtime/crates/rules/tests/vectors.rs",
+        "apps/runtime/crates/place/tests/permissions.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "An agent asking over its own protocol, across a restart and its task's stop, comes with sessions and runs (R3)."
     },
     "packages/runtime/tests/policy/permissions/questionsKept.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "Telling the agent that starts next comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/policies.test.ts": {
-      "owed": "A project's rules as the store keeps them come with settings and policies (R2)."
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"]
+    },
+    "packages/runtime/tests/policy/permissions/judgeVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json", "apps/runtime/crates/place/tests/vectors/tally.json"]
+    },
+    "packages/runtime/tests/policy/permissions/permissionVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"]
+    },
+    "packages/runtime/tests/policy/conventionVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"]
+    },
+    "packages/runtime/tests/policy/policyVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"]
+    },
+    "packages/runtime/tests/policy/reviewInstructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"],
+      "owed": "A reviewer's brief comes with the briefs (R3)."
+    },
+    "packages/runtime/tests/policy/plansAndReviews.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"],
+      "owed": "A plan started once its countdown is over comes with runs (R3)."
+    },
+    "packages/runtime/tests/policy/instructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/instructions.rs", "apps/runtime/crates/place/tests/policies.rs"],
+      "owed": "A lead and a coordinator told them again as they change come with sessions (R3)."
+    },
+    "packages/runtime/tests/policy/conventions.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"],
+      "owed": "The names as a task's change keeps them, by its repository, come with changes (R4)."
     },
     "packages/runtime/tests/agents/tools/toolListing.test.ts": {
       "rust": ["apps/runtime/crates/tools/tests/listing.rs"],

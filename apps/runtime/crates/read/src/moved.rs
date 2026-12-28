@@ -8,10 +8,12 @@ use althar_rt_store::reads::{first, rows};
 use rusqlite::Connection;
 
 /// The commands whose change of a task its card is brought up to: what they touch is read again whole.
-const KNOWN: [&str; 6] = [
+const KNOWN: [&str; 7] = [
     "RenameTask",
     "SeeTask",
     "KeepTaskForLater",
+    // What a task is allowed is its thread's to show: no card says it.
+    "SetTaskAllowEverything",
     "SavePreset",
     "RemovePreset",
     "DeclinePresetOffer",
@@ -52,7 +54,7 @@ pub fn moving(connection: &Connection, after: i64, to: i64) -> Result<Vec<Moving
             let method: Option<String> = row.get(6)?;
             let event: Option<String> = row.get(7)?;
             let known = match (of.as_str(), event.as_deref()) {
-                ("task", Some("task.renamed" | "task.kept")) => true,
+                ("task", Some("task.renamed" | "task.kept" | "task.allow_everything_set")) => true,
                 // Its card in the coordinator's thread, touched so it is read again: the thread's item doesn't change.
                 ("thread_item", _) => method.is_some_and(|method| KNOWN.contains(&method.as_str())),
                 _ => false,

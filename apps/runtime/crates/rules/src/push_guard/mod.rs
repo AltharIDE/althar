@@ -126,7 +126,12 @@ impl Guard {
         git: &impl Git,
         machine: &Machine,
     ) -> io::Result<()> {
-        let lines = pass_lines(runs, git, machine);
+        self.let_past(session, &pass_lines(runs, git, machine))
+    }
+
+    /// Writes a session's pass of the lines [`pass_lines`] gave, for a caller that asked git before it had what it allows
+    /// kept.
+    pub fn let_past(&self, session: &str, lines: &str) -> io::Result<()> {
         if lines.is_empty() {
             return Ok(());
         }

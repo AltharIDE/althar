@@ -35,7 +35,7 @@ pub enum Decided {
 }
 
 /// How many tokens a turn used, as the agent counts them.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(missing_docs)] // Each is its name.
 pub struct TokenUsage {
@@ -259,7 +259,7 @@ pub struct PlanEntry {
 }
 
 /// What a session has cost so far.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cost {
     /// How much.
     pub amount: f64,

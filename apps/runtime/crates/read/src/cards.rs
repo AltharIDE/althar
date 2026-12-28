@@ -119,6 +119,12 @@ impl<'a> Cards<'a> {
         Ok((view, cards))
     }
 
+    /// Whether a card worked out as `view` is as it was last said: its text is what was written as that was, and nothing
+    /// moved it since but what can't move the calls it waits on.
+    pub fn as_said(&self, row: &BoardRow, view: &str) -> bool {
+        row.view.as_deref() == Some(view) && self.moved.get(&row.id) != Some(&false)
+    }
+
     /// A task as its board shows it: none where it has no card.
     pub fn read(&self, row: &BoardRow) -> Result<Vec<BoardTask>, ReadError> {
         Ok(self.written(row)?.1)

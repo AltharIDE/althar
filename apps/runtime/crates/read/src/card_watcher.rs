@@ -310,7 +310,12 @@ fn read_round(
                 continue;
             }
             Ok(None) => (moved_in, None, None),
-            Ok(Some((project_id, view, whole))) => (project_id, Some(view), Some(whole)),
+            // Not yet said by this launch, one that stands as it was last said is no news either.
+            Ok(Some(shown)) if shown.as_said && !last.contains_key(&id) => {
+                read.came_out.push(id);
+                continue;
+            }
+            Ok(Some(shown)) => (shown.project_id, Some(shown.view), Some(shown.whole)),
         };
         read.came_out.push(id.clone());
         if whole.is_some() && last.get(&id) == whole.as_ref() {
@@ -368,20 +373,34 @@ fn calls_of<'c>(
     Ok(calls.get(project_id).map_or(&[], Vec::as_slice))
 }
 
-/// A task's card, by its project, as its view keeps it and with its calls; none where the task is gone.
+/// A task's card, by its project, as its view keeps it and with its calls.
+struct Shown {
+    project_id: String,
+    view: String,
+    whole: String,
+    /// Whether it is as it was last said, by whichever launch.
+    as_said: bool,
+}
+
+/// A task's card; none where the task is gone.
 fn card_shown(
     connection: &Connection,
     cards: &Cards<'_>,
     calls: &mut HashMap<String, Vec<CallRow>>,
     task_id: &str,
-) -> Result<Option<(String, String, String)>, ReadError> {
+) -> Result<Option<Shown>, ReadError> {
     let Some((project_id, row)) = cards.row(task_id)? else {
         return Ok(None);
     };
     let (view, _) = cards.written(&row)?;
     let its = waiting(calls_of(connection, calls, &project_id)?, Some(task_id));
     let whole = format!("{view}\n{}", shown_as_text(&its)?);
-    Ok(Some((project_id, view, whole)))
+    Ok(Some(Shown {
+        project_id,
+        as_said: cards.as_said(&row, &view),
+        view,
+        whole,
+    }))
 }
 
 fn shown_as_text(calls: &[althar_wire::generated::HeardBoardCall]) -> Result<String, ReadError> {

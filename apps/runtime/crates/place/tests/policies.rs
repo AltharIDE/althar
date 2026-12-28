@@ -2,38 +2,22 @@
 //! held to the TypeScript's (packages/runtime/tests/policy/policyVectors.test.ts).
 #![cfg(unix)]
 
-#[path = "../../store/tests/support/mod.rs"]
-mod support;
+mod common;
 
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_place::instructions;
-use althar_rt_place::policy::revisions::{
-    self, Reviser, RulesChange, Said, seed_rules, starting_rules,
-};
+use althar_rt_place::policy::revisions::{self, Reviser, seed_rules, starting_rules};
 use althar_rt_place::policy::rules::ProjectRules;
 use althar_rt_place::settings::{new_project_defaults, plans_and_reviews};
-use althar_rt_store::{ActError, Instance, ReadError};
+use althar_rt_store::{ActError, ReadError};
 use althar_rules::always::AlwaysRule;
 use althar_rules::context::Mode;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use support::home::{Home, PERSON, PROJECT, list};
-use support::vectors;
-
-const SYSTEM: &str = "act_00000000000000000000000000000002";
-
-fn instance() -> Instance {
-    Instance {
-        workspace_id: "ws_00000000000000000000000000000001".to_owned(),
-        device_id: "dev_00000000000000000000000000000001".to_owned(),
-        person_id: PERSON.to_owned(),
-        system_id: SYSTEM.to_owned(),
-        coordinator_id: PERSON.to_owned(),
-    }
-}
+use common::support::home::{Home, PERSON, PROJECT, list};
+use common::support::vectors;
+use common::{change_of, instance, json, read_as, same};
 
 fn mode(mode: Mode) -> &'static str {
     match mode {
@@ -42,20 +26,6 @@ fn mode(mode: Mode) -> &'static str {
         Mode::Ask => "ask",
         Mode::Allow => "allow",
     }
-}
-
-fn json(value: &impl Serialize) -> Json {
-    Json::parse(&serde_json::to_string(value).unwrap()).unwrap()
-}
-
-fn read_as<T: DeserializeOwned>(value: &Json) -> T {
-    serde_json::from_str(&value.text()).unwrap()
-}
-
-/// The same whatever order each object's fields are in.
-#[track_caller]
-fn same(name: &str, mine: &Json, theirs: &Json) {
-    assert_eq!(mine.canonical(), theirs.canonical(), "{name}");
 }
 
 #[test]
@@ -100,45 +70,6 @@ fn a_revisions_rules_read_as_they_hold() {
         same(&case.name, &mine, &Json::parse(&theirs).unwrap());
         // Written again, it is what it was.
         same(&case.name, &rules.json().unwrap(), &case.input);
-    }
-}
-
-/// What can be taken back, as a change says it: left out, null, or said.
-fn said<T: DeserializeOwned>(change: &Json, name: &str) -> Said<T> {
-    match change.get(name) {
-        None => Said::Not,
-        Some(Json::Null) => Said::Back,
-        Some(value) => Said::As(read_as(value)),
-    }
-}
-
-fn change_of(change: &Json) -> RulesChange {
-    fn of<T: DeserializeOwned>(change: &Json, name: &str) -> Option<T> {
-        change.get(name).map(read_as)
-    }
-    RulesChange {
-        permissions: of(change, "permissions"),
-        allow_everything: of(change, "allowEverything"),
-        always_ask: of(change, "alwaysAsk"),
-        never: of(change, "never"),
-        always_allow: of(change, "alwaysAllow"),
-        commands: of(change, "commands"),
-        end: said(change, "end"),
-        resolve_conflicts: of(change, "resolveConflicts"),
-        push_commits: of(change, "pushCommits"),
-        post_screenshots: of(change, "postScreenshots"),
-        trusted_bots: of(change, "trustedBots"),
-        leads_reach_web: of(change, "leadsReachWeb"),
-        branch_pattern: said(change, "branchPattern"),
-        title_pattern: said(change, "titlePattern"),
-        repository_files: of(change, "repositoryFiles"),
-        move_issues: of(change, "moveIssues"),
-        link_issues: of(change, "linkIssues"),
-        after_merge_review: of(change, "afterMergeReview"),
-        works_in: of(change, "worksIn"),
-        usage_limit: of(change, "usageLimit"),
-        accounts: of(change, "accounts"),
-        sandbox: of(change, "sandbox"),
     }
 }
 

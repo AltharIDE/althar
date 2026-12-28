@@ -116,6 +116,11 @@ jobs:
           bunx vitest run tests/policy/rules tests/policy/permissions/callAccess.test.ts tests/store/tools/mcpActs.test.ts
           tests/workspace/tasks/automationWords.test.ts --maxWorkers=1
         working-directory: packages/runtime
+      # A project's rules, its conventions, and each request and question from asked to answered, over a store the test makes.
+      - run: >-
+          bunx vitest run tests/policy/policyVectors.test.ts tests/policy/conventionVectors.test.ts
+          tests/policy/permissions/permissionVectors.test.ts tests/policy/permissions/judgeVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
       - run: bunx vitest run tests/vectors --maxWorkers=1
         working-directory: packages/provider-adapters
       # Every tool as data (packages/runtime/tools.json), how their inputs are read, and the tool server's answers.

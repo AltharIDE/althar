@@ -3,6 +3,9 @@
 
 pub mod conventions;
 pub mod names;
+pub mod permissions;
+pub mod questions;
 pub mod review_instructions;
 pub mod revisions;
 pub mod rules;
+pub mod tally;

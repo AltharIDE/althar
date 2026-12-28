@@ -2,18 +2,11 @@
 //! (packages/runtime/tests/policy/conventionVectors.test.ts). Each repository is made by the steps its vector gives.
 #![cfg(unix)]
 
-#[path = "../../store/tests/support/mod.rs"]
-mod support;
+mod common;
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
 
-use althar_git::environment::Environment;
-use althar_git::{Git, Parts};
-use althar_kit::background::AfterOpen;
-use althar_kit::clock::SystemClock;
-use althar_kit::machine::spawner::Lanes;
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_place::policy::conventions::{
@@ -26,8 +19,9 @@ use althar_rt_place::policy::review_instructions::{
     Instructed, in_brief, instructions_of, of_change, of_merged, of_pull_request, section,
 };
 
-use support::home::{Home, list, long_words, text};
-use support::vectors;
+use common::git;
+use common::support::home::{Home, list, long_words, text};
+use common::support::vectors;
 
 const TASK: &str = "task_00000000000000000000000000000001";
 const ANOTHER: &str = "task_00000000000000000000000000000002";
@@ -111,22 +105,6 @@ fn descriptions_are_written_in_a_template() {
         let placed = place_summary(template, "Did it.\n\n\nAll.");
         Json::List(vec![placed.into(), untick(template).into()])
     });
-}
-
-/// Althar's git, reading no config but a repository's own.
-fn git() -> Git {
-    let quiet = [
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-        ("GIT_CONFIG_GLOBAL", "/dev/null"),
-    ];
-    let own = std::env::vars().filter(|(name, _)| !name.starts_with("GIT_"));
-    let own = own.chain(quiet.map(|(name, value)| (name.to_owned(), value.to_owned())));
-    Git::new(Parts {
-        spawner: Arc::new(Lanes::new()),
-        clock: Arc::new(SystemClock),
-        opened: AfterOpen::immediate(),
-        environment: Environment::of(own),
-    })
 }
 
 fn run_git(folder: &Path, args: &[&str]) -> String {
