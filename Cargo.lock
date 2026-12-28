@@ -69,6 +69,7 @@ dependencies = [
 name = "althar-connectors"
 version = "0.0.0"
 dependencies = [
+ "althar-connectors",
  "althar-kit",
  "base64 0.22.1",
  "bytes",
@@ -77,6 +78,7 @@ dependencies = [
  "jiff 1.1.1",
  "regex",
  "reqwest",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "ryu-js",

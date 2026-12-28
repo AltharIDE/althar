@@ -30,6 +30,7 @@ import type { CopyMerge, MergeInCopy } from '../src/codeHosts/branchCopy'
 import type { Credential } from '../src/credentials/credential'
 import type { Fetch } from '../src/http/http'
 import type { Hosting } from '../src/model/model'
+import { type FakeService, type FakeServiceOptions, makeFakeService as makeFake } from '../src/testing'
 
 /*
  * The adapters, for a test that plays a service to one: each as it is, and all it did kept as a vector in
@@ -40,11 +41,12 @@ import type { Hosting } from '../src/model/model'
  * rather than from where it is written, and changes nothing else.
  *
  * The vectors are kept on Linux alone, and only by a file run whole: a run of some of its tests would keep a part. A case
- * past `KEPT_WITHIN` isn't kept: it is of how much a text or an answer may hold, which the Rust's own tests say.
+ * past `KEPT_WITHIN` isn't kept: it is of how much a text or an answer may hold, which the Rust's own tests say. The fake
+ * (`makeFakeService`) is held the same way, with what a test does on it as other people and reads of it.
  */
 
-/** How long a case may be, as the file holds it, to be kept: one that asked a service, and one of a text alone. */
-const KEPT_WITHIN = { asked: 200_000, alone: 20_000 }
+/** How long a case may be, as the file holds it, to be kept: one that asked a service, one of the fake, and one of a text alone. */
+const KEPT_WITHIN = { asked: 200_000, fake: 100_000, alone: 20_000 }
 
 /** What answered a request: a status, its headers and its body, or why nothing did. */
 interface Answered {
@@ -303,9 +305,24 @@ const heard = <O extends object>(kept: ReturnType<typeof newCase>, options: O): 
   return given as O
 }
 
-/** What of its options a case keeps: neither the network nor what is asked for on each call. */
+/** What a test says of a fake by a function that is all in a table, by what it is asked of: the vectors hold the table. */
+export const told = <T>(says: Readonly<Record<string, T>>) =>
+  Object.assign((of: string | number): T | undefined => says[String(of)], { says })
+
+/** The same, whatever it is asked of. */
+export const always = <T>(says: T) => Object.assign((): T => says, { says })
+
+/** Where a push goes, each repository in a folder of its own path within one. */
+export const pushedTo = (says: string) => Object.assign((path: ReadonlyArray<string>) => `${says}/${path.join('/')}.git`, { says })
+
+/** What of its options a case keeps: neither the network nor what is asked for on each call, but what a function says in full. */
 const optionsOf = (options: object) =>
-  Object.fromEntries(Object.entries(options).filter(([, value]) => typeof value !== 'function' && !Effect.isEffect(value)))
+  Object.fromEntries(
+    Object.entries(options).flatMap(([key, value]): ReadonlyArray<readonly [string, unknown]> => {
+      if (typeof value === 'function') return 'says' in value ? [[key, value.says]] : []
+      return Effect.isEffect(value) ? [] : [[key, value]]
+    }),
+  )
 
 /** Any function, whose parameters the wrapper below hands on as they came. */
 type Called = (...given: ReadonlyArray<never>) => unknown
@@ -314,11 +331,44 @@ type Given = ReadonlyArray<unknown>
 /** What an adapter or a call is made with, where it is given the network in it. */
 const carriesFetch = (one: unknown): one is object => typeof one === 'object' && one !== null && 'fetch' in one
 
+/** What the vectors call the fake. */
+const FAKE = 'fake'
+
+/** What a test reads of a fake, which is no call: what it can do, and what was done to it. */
+const READS: ReadonlySet<string> = new Set<keyof FakeService>([
+  'words',
+  'capabilities',
+  'releasing',
+  'repositoriesMade',
+  'merged',
+  'updated',
+  'changes',
+  'reruns',
+  'created',
+  'issueChanges',
+  'branchesUpdated',
+  'uploads',
+  'reviewsPosted',
+  'branchesDeleted',
+  'calls',
+  'tagsPushed',
+  'tagsDeleted',
+  'approvals',
+  'published',
+  'rerunRuns',
+])
+
 /** The case each held adapter is kept in, for a call that is made over one. */
 const HELD = new WeakMap<object, ReturnType<typeof newCase>>()
 
-/** A maker of adapters, each it makes kept as a case with every call made of it. What it takes before its options is in the case's name for it. */
-const heldMaker = <F extends Called>(name: string, make: F): F =>
+/** An input as it was given, without what was left undefined at its end, where a call tells that from null. */
+const untilSaid = (input: Given): Given => input.slice(0, input.findLastIndex((one) => one !== undefined) + 1)
+
+/**
+ * A maker of adapters, each it makes kept as a case with every call made of it. What it takes before its options is in the
+ * case's name for it. Of a fake, what a test reads of it is kept too (`reads`).
+ */
+const heldMaker = <F extends Called>(name: string, make: F, reads: ReadonlySet<string> = new Set()): F =>
   ((...given: Given) => {
     const before = given.slice(0, -1)
     const options = given.at(-1) as object
@@ -329,7 +379,11 @@ const heldMaker = <F extends Called>(name: string, make: F): F =>
         const value: unknown = Reflect.get(target, key, receiver)
         if (typeof key !== 'string') return value
         if (typeof value === 'function')
-          return (...input: Given) => kept.called(key, input, () => (value as (...input: Given) => unknown).apply(target, [...input]))
+          return (...input: Given) =>
+            kept.called(key, reads.size === 0 ? input : untilSaid(input), () =>
+              (value as (...input: Given) => unknown).apply(target, [...input]),
+            )
+        if (reads.has(key)) return kept.called(key, [], () => value)
         return Effect.isEffect(value) ? kept.called(key, [], () => value) : value
       },
     })
@@ -387,7 +441,8 @@ afterAll(() => {
   let count = 0
   for (const { name, make, options, steps, said } of cases) {
     const one = JSON.stringify([steps, said])
-    const within = steps.some(({ asked }) => asked.length > 0) ? KEPT_WITHIN.asked : KEPT_WITHIN.alone
+    const asked = steps.some((step) => step.asked.length > 0)
+    const within = make === FAKE ? KEPT_WITHIN.fake : asked ? KEPT_WITHIN.asked : KEPT_WITHIN.alone
     if (steps.length === 0 || one.length > within || one.includes('"$deep"')) continue
     kept.vector(name, { make, options, steps }, said)
     count += 1
@@ -478,6 +533,10 @@ export const makeTrello = heldMaker('trello', trello.makeTrello)
 export const makeClickUp = heldMaker('clickup', clickup.makeClickUp)
 export const makeServiceApi = heldMaker('serviceApi', serviceApi.makeServiceApi)
 export const makeHttp = heldMaker('http', http.makeHttp)
+
+const heldFake = heldMaker(FAKE, makeFake, READS)
+/** A fake of a service, with all a test did as other people on it and read of it: the Rust one must say the same. */
+export const makeFakeService = (options: FakeServiceOptions = {}): FakeService => heldFake(options)
 
 export const commentOnIssue = heldOver('commentOnIssue', issueDiscussion.commentOnIssue)
 export const issueCommentRequest = heldCall('issueCommentRequest', issueDiscussion.issueCommentRequest)

@@ -4,8 +4,12 @@
 /// `CodeHost`'s calls that every host has.
 macro_rules! host_calls {
     () => {
+        host_calls!(|it| it.http.product());
+    };
+    (|$it:ident| $product:expr) => {
         fn product(&self) -> crate::model::Product {
-            self.http.product()
+            let $it = self;
+            $product
         }
 
         fn account(&self) -> Asked<'_, crate::model::Account> {
@@ -252,9 +256,13 @@ pub(crate) use host_calls;
 
 /// `HostReleases`'s calls.
 macro_rules! release_calls {
-    ($host:ty, $way:expr) => {
+    ($host:ty, $way:path) => {
+        release_calls!($host, |_it| $way);
+    };
+    ($host:ty, |$it:ident| $way:expr) => {
         impl crate::code_hosts::releases::HostReleases for $host {
             fn releasing(&self) -> crate::code_hosts::releases::ReleaseWay {
+                let $it = self;
                 $way
             }
 
@@ -338,13 +346,18 @@ pub(crate) use release_calls;
 
 /// `Tracker`'s calls.
 macro_rules! tracker_calls {
-    ($tracker:ty, $capabilities:expr) => {
+    ($tracker:ty, & $capabilities:path) => {
+        tracker_calls!($tracker, |it| it.http.product(), |_it| &$capabilities);
+    };
+    ($tracker:ty, |$it:ident| $product:expr, |$of:ident| $capabilities:expr) => {
         impl crate::model::Tracker for $tracker {
             fn product(&self) -> crate::model::Product {
-                self.http.product()
+                let $it = self;
+                $product
             }
 
             fn capabilities(&self) -> &crate::model::TrackerCapabilities {
+                let $of = self;
                 $capabilities
             }
 

@@ -16,5 +16,7 @@ pub mod products;
 pub mod secret;
 pub mod service_api;
 pub mod shape;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod trackers;
 pub mod web;

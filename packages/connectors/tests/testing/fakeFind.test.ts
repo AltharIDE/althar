@@ -2,8 +2,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import type { IssueQuery } from '../../src/model/model'
-import { makeFakeService } from '../../src/testing'
 import { trackerCapabilities } from '../../src/trackers/trackers'
+import { makeFakeService } from '../held'
 
 /* The fake finds issues by every filter as the model means it, a page at a time, and only by those its product's adapter does. */
 

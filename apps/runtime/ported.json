@@ -565,7 +565,7 @@
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     },
     "packages/connectors/tests/checks/access.test.ts": {
-      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/access.json"]
     },
     "packages/connectors/tests/codeHosts/bitbucket/bitbucket.test.ts": {
@@ -581,9 +581,8 @@
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/bitbucketRules.json"]
     },
     "packages/connectors/tests/codeHosts/branchUpdate.test.ts": {
-      "rust": ["apps/runtime/crates/connectors/tests/connectors/copies.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
-      "vectors": ["apps/runtime/crates/connectors/tests/vectors/gitlab.json", "apps/runtime/crates/connectors/tests/vectors/bitbucket.json"],
-      "owed": "The fake's branches brought up to date: the Rust fake, behind a feature `testing`, comes after its adapters"
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/copies.rs", "apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/branchUpdate.json", "apps/runtime/crates/connectors/tests/vectors/gitlab.json", "apps/runtime/crates/connectors/tests/vectors/bitbucket.json"]
     },
     "packages/connectors/tests/codeHosts/github/github.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
@@ -618,7 +617,9 @@
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/releases.json"]
     },
     "packages/connectors/tests/contract.fake.test.ts": {
-      "owed": "The Rust fake, behind a feature `testing`, comes after its adapters, with the contract both fakes and every adapter pass"
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/contract.fake.json"],
+      "owed": "The contract run by the Rust itself, on its fake and on every adapter"
     },
     "packages/connectors/tests/credentials/signIn.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs", "apps/runtime/crates/connectors/tests/connectors/limits.rs"],
@@ -653,7 +654,7 @@
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/servers.json"]
     },
     "packages/connectors/tests/real/real.test.ts": {
-      "owed": "Nothing: it calls real accounts, on demand; the Rust run of the same contract comes with the fake"
+      "owed": "Nothing: it calls real accounts, on demand"
     },
     "packages/connectors/tests/serviceApi/api.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/service.rs"],
@@ -667,11 +668,29 @@
       "rust": ["apps/runtime/crates/connectors/tests/connectors/service.rs"],
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/issueDiscussion.json"]
     },
+    "packages/connectors/tests/testing/fakeChanges.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeChanges.json"]
+    },
+    "packages/connectors/tests/testing/fakeChecks.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/tokens.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeChecks.json"]
+    },
     "packages/connectors/tests/testing/fakeFind.test.ts": {
-      "owed": "The Rust fake, behind a feature `testing`, comes after its adapters"
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeFind.json"]
+    },
+    "packages/connectors/tests/testing/fakeIssues.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/tokens.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeIssues.json"]
     },
     "packages/connectors/tests/testing/fakeListing.test.ts": {
-      "owed": "The Rust fake, behind a feature `testing`, comes after its adapters"
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeListing.json"]
+    },
+    "packages/connectors/tests/testing/fakeReleases.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeReleases.json"]
     },
     "packages/connectors/tests/trackers/clickup/clickup.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],

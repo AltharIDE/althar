@@ -4,26 +4,26 @@
 use serde::{Deserialize, Serialize};
 
 use crate::json::Num;
-use crate::model::Product;
+use crate::model::{Product, words};
 
-/// What kind of failure it was.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    /// The token is missing, expired or revoked; sign in again.
-    Unauthorized,
-    /// Signed in, but this account may not do it.
-    Forbidden,
-    /// It isn't there, or this account can't see it.
-    NotFound,
-    /// Too many calls; `retry_at` says when to try again.
-    RateLimited,
-    /// The network, or the service, didn't answer.
-    Unreachable,
-    /// The service refused the request as it stands, such as a pull request whose branch has nothing to merge.
-    Rejected,
-    /// An answer Althar couldn't read.
-    InvalidResponse,
+words! {
+    /// What kind of failure it was.
+    Reason {
+        /// The token is missing, expired or revoked; sign in again.
+        Unauthorized = "unauthorized",
+        /// Signed in, but this account may not do it.
+        Forbidden = "forbidden",
+        /// It isn't there, or this account can't see it.
+        NotFound = "not_found",
+        /// Too many calls; `retry_at` says when to try again.
+        RateLimited = "rate_limited",
+        /// The network, or the service, didn't answer.
+        Unreachable = "unreachable",
+        /// The service refused the request as it stands, such as a pull request whose branch has nothing to merge.
+        Rejected = "rejected",
+        /// An answer Althar couldn't read.
+        InvalidResponse = "invalid_response",
+    }
 }
 
 /// A call that didn't do what was asked. Its words are the service's own or Althar's, never what the call carried.

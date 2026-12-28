@@ -5,18 +5,21 @@ mod adapters;
 mod calls;
 mod copies;
 mod facts;
+mod fakes;
 mod helpers;
 mod http;
 mod limits;
 mod replay;
 mod reviews;
 mod service;
+mod tokens;
 mod web;
 
 use adapters::Made;
 use althar_connectors::products::product_info;
 use calls::Alone;
 use facts::Facts;
+use fakes::Fake;
 use helpers::Helpers;
 use http::Calls;
 use replay::{Case, Input, Play, Stage, cases, held};
@@ -66,6 +69,9 @@ fn whoever(stage: &Stage, case: &Case) -> Box<dyn Play> {
     if let Some(service) = Service::of(stage, make, options) {
         return service;
     }
+    if make == "fake" {
+        return Fake::of(options);
+    }
     match product_info(make).and_then(|info| info.make) {
         Some(make) => Made::by(make, stage.options(options)),
         None => Box::new(Helpers(stage.clone())),
@@ -103,6 +109,14 @@ adapters! {
     checks_a_connection_as_the_typescript_does: "access",
     does_a_hosts_own_ways_as_the_typescript_does: "hosting",
     attaches_a_file_as_the_typescript_does: "issueAttachments",
+    the_fake_passes_what_the_typescripts_does: "contract.fake",
+    the_fake_has_pull_requests_as_the_typescripts_does: "fakeChanges",
+    the_fake_has_checks_as_the_typescripts_does: "fakeChecks",
+    the_fake_has_issues_as_the_typescripts_does: "fakeIssues",
+    the_fake_finds_issues_as_the_typescripts_does: "fakeFind",
+    the_fake_lists_as_the_typescripts_does: "fakeListing",
+    the_fake_releases_as_the_typescripts_does: "fakeReleases",
+    the_fake_brings_a_branch_up_to_date_as_the_typescripts_does: "branchUpdate",
 }
 
 #[tokio::test(start_paused = true)]

@@ -13,6 +13,7 @@ How Althar talks to code hosts and trackers, in Rust: what `packages/connectors`
 | `code_hosts` | An adapter for each code host (`github`, `gitlab`, `bitbucket`), and what several share: releases, mentions, posting a review a comment at a time, bringing a branch up to date in a copy | `codeHosts/` |
 | `trackers` | An adapter for each tracker that is one alone (`linear`, `jira`, `trello`, `clickup`), and Linear's uploads and other resources; and the tables of what each finds and changes | `trackers/` |
 | `service_api` | A call past the model, as an agent writes one | `serviceApi/` |
+| `testing` | A code host and tracker in memory, which a test acts on as other people, behind the feature `testing` | `testing/` |
 | `shape`, `json`, `dates` | An answer read as Effect's schemas read it, and JSON and dates as JavaScript writes them | |
 
 ## A credential goes to its service and nowhere else
@@ -25,7 +26,7 @@ A token is a `Secret` from where it is read to where it is sent, and a `Secret` 
 
 ## Held to the TypeScript
 
-`packages/connectors/tests/held.ts` keeps what the TypeScript's own tests make an adapter do: a call and its input, every request it sent with what it was answered, and what it said. `tests/connectors/replay.rs` plays the same answers to the Rust, which must send the same requests, in the same order and at the same time, and say the same. No service is asked anything. After a change to the TypeScript, in `packages/connectors`:
+`packages/connectors/tests/held.ts` keeps what the TypeScript's own tests make an adapter do: a call and its input, every request it sent with what it was answered, and what it said. `tests/connectors/replay.rs` plays the same answers to the Rust, which must send the same requests, in the same order and at the same time, and say the same. No service is asked anything. The fake is held the same way, with what a test does on it as other people and reads of it (`tests/connectors/fakes.rs`). After a change to the TypeScript, in `packages/connectors`:
 
 ```sh
 ALTHAR_WRITE_VECTORS=1 bunx vitest run --maxWorkers=1

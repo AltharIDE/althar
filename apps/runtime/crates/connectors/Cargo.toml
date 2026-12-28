@@ -13,6 +13,11 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A code host and tracker that lives in memory (src/testing), for the tests of what stands on this crate and the harness that
+# compares the two runtimes. No build for people has it.
+testing = ["dep:ring"]
+
 [dependencies]
 althar-kit = { path = "../kit" }
 base64.workspace = true
@@ -22,6 +27,7 @@ getrandom.workspace = true
 jiff = { workspace = true }
 regex.workspace = true
 reqwest = { workspace = true, features = ["rustls-no-provider", "stream"] }
+ring = { workspace = true, optional = true }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-native-certs.workspace = true
 ryu-js.workspace = true
@@ -36,4 +42,6 @@ url.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+# Itself, with its fake: its own tests hold the fake to the TypeScript's.
+althar-connectors = { path = ".", features = ["testing"] }
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "test-util", "time"] }

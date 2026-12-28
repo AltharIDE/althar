@@ -7,7 +7,6 @@ import type { Credential } from '../../src/credentials/credential'
 import type { Fetch } from '../../src/http/http'
 import { probe, UNREADABLE, UNSAID } from '../../src/checks/probe'
 import { products } from '../../src/products/products'
-import { makeFakeService } from '../../src/testing'
 import { type Answer as Canned, type Route, stubFetch } from '../stub'
 import {
   accessBitbucketCloud,
@@ -19,6 +18,7 @@ import {
   accessTrello,
   classicTokenPage,
   expiryOf,
+  makeFakeService,
   roleOf,
 } from '../held'
 
