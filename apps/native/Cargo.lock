@@ -322,6 +322,7 @@ dependencies = [
 name = "althar-contract"
 version = "0.0.0"
 dependencies = [
+ "althar-wire",
  "async-channel",
  "async-io",
  "async-net",
@@ -802,6 +803,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+]
+
+[[package]]
+name = "althar-wire"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-core",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
