@@ -747,6 +747,205 @@
     },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/briefVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/newsVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/briefCalls.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/briefEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "The words are held; a person's switch heard in a first turn comes with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/briefsCapacityGitEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/git/tests/git/repositories.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "Its cases of git beyond what the briefs read come with the reads that use them, and those of moving work to an agent with room with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/compact.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "Its line is held; the compaction itself comes with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/coordinatorBrief.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/coordinatorIssueNews.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/coordinatorNews.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"],
+      "owed": "What it is told is held; that a turn takes it once, and what the coordinator's tools file, come with turns (R3) and trackers (R4)."
+    },
+    "packages/runtime/tests/sessions/briefs/coordinatorRecordedNews.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/handover.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json", "apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "Its briefs and when a compaction is due are held; compacting a session, and the project's notes kept by its tools, come with sessions (R3) and the coordinator (R4)."
+    },
+    "packages/runtime/tests/sessions/briefs/handoverEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/leadHandover.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "When a compaction is due is held; the rest is sessions' and turns' (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/reviewBriefSince.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/takeoverEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "What it is told is held; images sent with a switch and a full window answered come with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/wordVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"]
+    },
+    "packages/runtime/tests/sessions/leadVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"]
+    },
+    "packages/runtime/tests/sessions/readingVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/reading.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/reading.json"]
+    },
+    "packages/runtime/tests/sessions/reading.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/reading.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/reading.json"]
+    },
+    "packages/runtime/tests/sessions/standInRead.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/standIn.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
+      "owed": "Who stands in, until when and what is said are held; standing in and leading again come with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/teamLead.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
+      "owed": "Who leads as the record says is held; choosing a lead and a session acknowledging it come with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/input/inputVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json"]
+    },
+    "packages/runtime/tests/sessions/input/inputBatches.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/batches.rs"]
+    },
+    "packages/runtime/tests/sessions/input/messageAdmission.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "When a message is taken now is held; what a sent message then does comes with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/input/files.test.ts": {
+      "rust": [
+        "apps/runtime/crates/sessions/tests/inputs.rs",
+        "apps/runtime/crates/kit/tests/files.rs",
+        "apps/runtime/crates/sessions/tests/briefs.rs"
+      ],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "What goes with a message is kept, copied and linked; sending it, and a task drafted or started from it, come with sessions (R3) and the coordinator (R4)."
+    },
+    "packages/runtime/tests/sessions/input/sentFiles.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json"]
+    },
+    "packages/runtime/tests/sessions/input/sentImages.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json"]
+    },
+    "packages/runtime/tests/sessions/input/images.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/inputs.rs", "apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json", "apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "Which images a message keeps and the words for those an agent doesn't get are held; sending them comes with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/input/sessionImages.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "The words are held; reading a turn's images for its agent comes with turns (R3)."
+    },
+    "packages/runtime/tests/sessions/input/heldForPerson.test.ts": {
+      "owed": "What a running session and its turns do comes with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/turns/steeringVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/steering.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/steering.json"]
+    },
+    "packages/runtime/tests/sessions/turns/steering.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/steering.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/steering.json"],
+      "owed": "Its session, and the turn stopped where the agent doesn't take the words, come with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/turns/turnTimes.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "What the tools of a turn took is held; keeping a turn's times and reading them come with turns (R3) and the reads."
+    },
+    "packages/runtime/tests/connections/errands/errandVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/errands.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]
+    },
+    "packages/runtime/tests/connections/errands/errandNotes.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/errands.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]
+    },
+    "packages/runtime/tests/connections/errands/errandNotesHoles.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/errands.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]
+    },
+    "packages/runtime/tests/connections/errands/errandWords.test.ts": {
+      "owed": "A card's line of its errands is the reads' (apps/runtime/crates/read/src/standing)."
+    },
+    "packages/runtime/tests/connections/errands/errandWaits.test.ts": {
+      "owed": "Which steps nothing watches comes with keeping errands (R4)."
+    },
+    "packages/runtime/tests/connections/errands/errandTaskWaits.test.ts": {
+      "owed": "An errand's waits come with keeping errands (R4)."
+    },
+    "packages/runtime/tests/connections/errands/errandHeld.test.ts": {
+      "owed": "Keeping, holding and closing errands come with them (R4)."
+    },
+    "packages/runtime/tests/connections/errands/errandsUsageThreadsEdges.test.ts": {
+      "owed": "Keeping and doing errands comes with them (R4), its reads of threads and usage with the reads."
+    },
+    "packages/runtime/tests/kit/files/fileVectors.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/files.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/files.json"]
+    },
+    "packages/runtime/tests/kit/files/separators.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/files.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/files.json"]
+    },
+    "packages/runtime/tests/workspace/projects/repositoryInstructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/repository_instructions.rs"]
+    },
+    "packages/runtime/tests/kit/files/attachments.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/files.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/files.json"]
+    },
+    "packages/runtime/tests/sessions/turns/turnTimesEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"]
     }
   }
 }

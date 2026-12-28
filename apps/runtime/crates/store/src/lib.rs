@@ -23,13 +23,16 @@ pub mod launch;
 pub mod live;
 pub mod missing_mcp;
 pub mod notes;
+pub mod plan_parameters;
 pub mod reads;
 pub mod redact;
 pub mod replied;
+pub mod reserve;
 pub mod search_rows;
-mod system;
+pub mod system;
 pub mod task_title;
 pub mod tools;
+pub mod worker_wait;
 
 pub use acts::ActError;
 pub use artifacts::Artifacts;
