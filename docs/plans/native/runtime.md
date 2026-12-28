@@ -28,6 +28,7 @@ it, but for the wire's types the native app stands on, and the merge queue doesn
 | Migrations as SQL, and a store that opens both ways (task 1) | Done: `apps/runtime/crates/record`, at migration 0130. |
 | Domain and kit (task 4) | Done: `apps/runtime/crates/{domain,kit}`. macOS's and Windows' process readers are tested in CI alone. |
 | Git (task 7, ahead of its wave) | `apps/runtime/crates/git` is done: `kit/git` and the push guard's hooks folder, each command held to the TypeScript's by a `git` that writes down how it was started. Worktrees and diffs (`workspace/worktrees`) are to come, and what writes a guard's environment and passes comes with the rules. |
+| Agents' tools (task 9, ahead of its wave) | `apps/runtime/crates/tools` has the catalog, generated as [`tools.json`](../../../packages/runtime/tools.json), what each session is offered, every input read or refused in the TypeScript's words, and the server, whose answers are the TypeScript's byte for byte. Five tools that only read are served (`apps/runtime/crates/read/src/tools`); the other 167 are listed by area, with what each needs, in [`owedTools.json`](../../../apps/runtime/owedTools.json), which only shrinks. `althar-runtime` doesn't start it yet: nothing starts agents there. |
 | The harness, A/A (task 3) | Done: [`packages/runtime-conformance`](../../../packages/runtime-conformance), and the test control it asks (`packages/contracts/src/testing/control.ts`). The contract's 15 cases pass against the TypeScript runtime as a process, and four scenarios give no difference in ten runs each. The Rust owes its side of the control; the recorded end-to-end transcripts are still to come. CI runs it (`runtime.yml`, `compared`). |
 
 **R1, the reads of a real profile, is under way** (task 5). `althar-runtime` starts as the app starts it and serves 26 of the contract's 361
@@ -127,7 +128,7 @@ Put the runtime's crates in the **root** Cargo workspace (`Cargo.toml`, beside `
 | `althar-git` | `kit/git` | The git command-line runner (hooks off, `untouched` index copies), forks, ssh hosts, push-guard hooks, `merge-tree`, ref stamps. |
 | `althar-rules` | `policy/rules` | The pure rules: shell command splitting, reader rules, decisions, `lastingOf`, the tally kinds. Held by vectors. |
 | `althar-agents` | `provider-adapters` | ACP client, event normalization, registry (data), processes, sign-in, usage sources, servers and keepers, skills handover, native Copilot loop, failure classification. |
-| `althar-tools` | `agents/tools/toolServer.ts`, `store/tools/*` | The MCP tool server on `rmcp` (streamable HTTP on 127.0.0.1, a token per role), the `defineTool` equivalent, and the catalog generated from `tools.json` and held to `tools.md`. |
+| `althar-tools` | `agents/tools/toolServer.ts`, `store/tools/*` | The MCP tool server (streamable HTTP on 127.0.0.1, a token for each session and role), the `defineTool` equivalent, and the catalog generated from `tools.json` and held to `tools.md`. |
 | `althar-connectors` | `connectors` | The model's traits, every host and tracker, `http` (redirect-safe sign-in), and the fake. |
 | `althar-worker-proto` (shared with `apps/worker`) | `apps/worker/build.rs`'s prost and tonic output | One generated copy of `control.proto`. |
 | `althar-workers-home` | `api/workerWorkspace`, `worker-protocol`'s home side | The tonic server, the worker ledger (its own SQLite file, `ledgerStates.ts` lifecycles), relay routes. |
@@ -211,7 +212,7 @@ Several of `.github/measures.json`'s counts become structural. Each lifecycle's 
 ### 1.8 The MCP server and what agents read
 
 - **Generate `tools.json` from the TypeScript.** A snapshot test beside `tests/agents/tools/toolListing.test.ts` exports every `defineTool`: name, description, input schema as listed, and who may use it (`roles`, `inReview`, `inHelper`). `althar-tools` generates its catalog from that file, and Rust's listing per role must equal both `tools.md` and `tools.json`.
-- **Serve it with `rmcp`.** Streamable HTTP on 127.0.0.1, a token per role that stops working when the session ends, decoding before the call, and failures worded as the runtime's (`failed`) with credentials taken out.
+- **Serve it on hyper, and hold it with `rmcp`'s client.** Streamable HTTP on 127.0.0.1, a token for each session and role that stops working when the session ends, decoding before the call, and failures worded as the runtime's (`failed`) with credentials taken out. rmcp's own HTTP service answers otherwise than the TypeScript's (no GET stream where it keeps no session, errors as plain text, a later version of the protocol) and starts tasks of its own outside the kit's registry, so it isn't used; its client is, in tests, beside the TypeScript SDK's.
 - **The tool calls are ported area by area,** with their areas (coordinator tools in R4, run tools with runs, and so on).
 
 ### 1.9 The worker protocol and the relay

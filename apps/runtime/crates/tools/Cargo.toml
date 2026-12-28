@@ -38,3 +38,4 @@ url.workspace = true
 [dev-dependencies]
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 tokio = { workspace = true, features = ["io-std", "io-util", "rt-multi-thread", "test-util"] }
+tracing-subscriber = { workspace = true, features = ["registry", "std"] }
