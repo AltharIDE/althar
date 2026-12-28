@@ -1,6 +1,6 @@
 # The runtime's place layer (docs/plans/native/runtime.md, 1.2): agents, policy, connections and the workspace, one crate
-# since they import each other (packages/runtime/src/{agents,policy,connections,workspace}). So far what needs no git, no
-# process and no network: the person's settings and instructions, and a project's own facts.
+# since they import each other (packages/runtime/src/{agents,policy,connections,workspace}). So far the person's
+# settings and instructions, a project's own facts, and the agents' accounts and their sign-ins.
 [package]
 name = "althar-rt-place"
 version = "0.0.0"
@@ -13,8 +13,23 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
 althar-domain = { path = "../domain" }
 althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
 althar-rt-store = { path = "../store" }
+althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
+futures-util = { workspace = true, features = ["std"] }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

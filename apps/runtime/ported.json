@@ -603,6 +603,43 @@
       "rust": ["apps/runtime/crates/read/tests/presets.rs", "apps/runtime/crates/place/src/preset_parts.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/planPresets.json"]
     },
+    "packages/runtime/tests/agents/accounts/accountVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    },
+    "packages/runtime/tests/agents/accounts/accounts.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs", "apps/runtime/crates/place/src/agents/accounts/homes.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"],
+      "owed": "What needs a session under way comes with sessions (R3)."
+    },
+    "packages/runtime/tests/agents/accounts/signInEnding.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    },
+    "packages/runtime/tests/agents/accounts/accountSignIns.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    },
+    "packages/runtime/tests/agents/accounts/accountSignInsTwo.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    },
+    "packages/runtime/tests/agents/accounts/signInHere.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    },
+    "packages/runtime/tests/agents/accounts/copilotAuth.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/copilot.rs"]
+    },
+    "packages/runtime/tests/agents/accounts/copilotCliSignIn.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs", "apps/runtime/crates/place/src/agents/accounts/host.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    },
+    "packages/runtime/tests/agents/accounts/copilotSignIn.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/accounts.rs",
+        "apps/runtime/crates/place/tests/agents/copilot.rs",
+        "apps/runtime/crates/place/tests/agents/signing_in.rs"
+      ],
+      "owed": "Running a task on Althar's own Copilot comes with sessions (R3)."
+    },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     },

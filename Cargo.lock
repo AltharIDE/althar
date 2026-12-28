@@ -241,11 +241,23 @@ dependencies = [
 name = "althar-rt-place"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
+ "althar-connectors",
  "althar-domain",
  "althar-kit",
  "althar-record",
  "althar-rt-store",
+ "althar-web",
  "althar-wire",
+ "futures-util",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
