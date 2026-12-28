@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
@@ -32,15 +32,12 @@ export function CodeBlock({ text, copy, after }: { text: string; copy: Partial<C
   )
 }
 
-/** How much larger a diagram opens than the thread draws it. */
-const BIGGER = 1.6
-const PAD = 48
-/* the frame it opens in: its shape, but never so long or so tall that it is a sliver, the drawing scrolling inside it instead of shrinking to fit */
-const bigFrame = ({ width, height }: Drawn) => {
-  const w = width * BIGGER + PAD
-  const h = height * BIGGER + PAD
-  return { width: Math.round(Math.max(w, h / 1.5)), height: Math.round(Math.max(h, w / 3)) }
-}
+/**
+ * How much larger a diagram opens than the thread draws it: whole, as large as the screen has room for, from a little
+ * larger, so opening it always shows more, to where a small one's words would fill the screen. One the screen can't
+ * hold whole scrolls anyway, so it opens larger than that least.
+ */
+const BIGGER = { least: 1.25, most: 2.5, scrolling: 1.6 }
 
 type Shown = { source: string; drawn: Drawn; error?: undefined } | { source: string; drawn?: undefined; error: string }
 
@@ -50,8 +47,9 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  * A ```mermaid block, drawn: its source until the block is closed and drawn,
  * then the diagram at its own size, scrolling sideways where it is wider than
  * the thread, with a switch to its source, its copy, and a way to open it
- * bigger. Drawn again in the other theme's colours when the theme changes,
- * the last drawing staying until the new one is ready. Where mermaid can't
+ * bigger: over the window, as large as it has room for. Drawn again in the
+ * other theme's colours when the theme changes, the last drawing staying
+ * until the new one is ready. Where mermaid can't
  * draw it, its source with mermaid's error under it.
  */
 export function Diagram({
@@ -127,16 +125,10 @@ export function Diagram({
           images={[
             {
               name: t.name,
-              ...bigFrame(drawn),
-              view: (
-                <div
-                  className={s.bigDiagram}
-                  style={{ '--dw': `${drawn.width * BIGGER}px`, '--dh': `${drawn.height * BIGGER}px` } as CSSProperties}
-                  role="img"
-                  aria-label={t.name}
-                  dangerouslySetInnerHTML={svg}
-                />
-              ),
+              width: drawn.width,
+              height: drawn.height,
+              scale: BIGGER,
+              view: <div className={s.bigDiagram} role="img" aria-label={t.name} dangerouslySetInnerHTML={svg} />,
             },
           ]}
           onClose={() => setBig(false)}

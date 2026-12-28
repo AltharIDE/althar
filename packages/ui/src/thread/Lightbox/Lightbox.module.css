@@ -52,7 +52,7 @@
   --tall: max(120px, 100vh - var(--room));
   width: min(calc(var(--w, 1280) * 1px), calc(100vw - 80px), calc(var(--tall) * var(--w, 16) / var(--h, 9)));
   aspect-ratio: var(--w, 16) / var(--h, 9);
-  /* what a view draws in place of a picture (a diagram) can fill the frame */
+  /* what a view draws in place of a picture can fill the frame */
   position: relative;
   overflow: hidden;
   border-radius: 10px;
@@ -185,6 +185,44 @@
   width: calc(var(--w) * 1px);
   height: calc(var(--h) * 1px);
   max-width: none;
+}
+
+/*
+ * A drawing (a diagram) has no pixels of its own, so it is as large as the
+ * screen has room for, whole and at its own shape, from --least to --most
+ * times the size it was opened from (--w, --h). One that can't be whole at
+ * its least scrolls whatever its size, so it is --scrolling times that size,
+ * and the frame takes the room there is. Between the two it eases, from its
+ * least to its scrolling size as the room falls a tenth short of its least,
+ * so a window resized under it never jumps. The frame is the drawing and the
+ * sheet's edge around it.
+ */
+.image[data-drawing] {
+  --edge: 24px;
+  --wide: calc(100vw - 80px);
+  --least-w: calc(var(--w) * var(--least) * 1px);
+  /* the widest it can be and still be whole */
+  --whole: min(var(--wide) - 2 * var(--edge), (var(--tall) - 2 * var(--edge)) * var(--w) / var(--h));
+  /* what it is where it can't be whole: more the less of it fits, up to its scrolling size */
+  --eased: calc(var(--least-w) + (var(--least-w) - var(--whole)) * (var(--scrolling) - var(--least)) / (var(--least) * 0.1));
+  --dw: max(min(var(--whole), var(--w) * var(--most) * 1px), min(var(--eased), var(--w) * var(--scrolling) * 1px));
+  --dh: calc(var(--dw) * var(--h) / var(--w));
+  display: flex;
+  width: min(var(--dw) + 2 * var(--edge), var(--wide));
+  height: min(var(--dh) + 2 * var(--edge), var(--tall));
+  aspect-ratio: auto;
+  overflow: auto;
+  /* half its edge, the drawing's own margins the rest: a scrollbar along one side takes none of the room across it */
+  padding: calc(var(--edge) / 2);
+  background: var(--paper);
+}
+/* auto margins centre it while it fits, and leave its start in reach when it scrolls */
+.drawing {
+  flex: none;
+  display: block;
+  width: var(--dw);
+  height: var(--dh);
+  margin: auto;
 }
 
 /* sized only as it loaded: the frame stays, and the picture sits in it no larger than it is */

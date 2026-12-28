@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { expect, userEvent, within } from 'storybook/test'
+import { expect, userEvent, waitFor, within } from 'storybook/test'
 
 import { broken, diagramMessage, flowchart, sequence, wide } from '../../fixtures/thread/diagrams'
 import { refDoc } from '../../fixtures/world/kestrel'
@@ -122,6 +122,21 @@ export const Flowchart: Story = { args: { source: diagramMessage }, play: drawn 
 export const SequenceDiagram: Story = { args: { source: sequence }, play: drawn }
 /** Wider than the thread: it scrolls sideways, rather than shrinking until its words can't be read, and opens bigger. */
 export const WideDiagram: Story = { args: { source: wide }, play: drawn }
+/* Opened bigger, from its corner: over the window, in a Lightbox. */
+const bigger = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+  const c = within(canvasElement)
+  await c.findByRole('img', { name: 'Diagram' })
+  await userEvent.click(c.getByRole('button', { name: 'Open bigger' }))
+  await expect(await within(document.body).findByRole('dialog')).toBeInTheDocument()
+}
+/** Opened bigger: whole, as large as the window has room for. */
+export const DiagramBigger: Story = { args: { source: sequence }, play: bigger }
+/** In the dark. */
+export const DiagramBiggerDark: Story = { args: { source: sequence }, globals: { theme: 'dark' }, play: bigger }
+/** A tall one opened bigger: whole where the window is tall enough, else larger than it was, scrolling in its frame. */
+export const TallDiagramBigger: Story = { args: { source: diagramMessage }, play: bigger }
+/** One wider than any window, opened bigger: larger than it was, scrolling sideways in a frame the window's width. */
+export const WideDiagramBigger: Story = { args: { source: wide }, play: bigger }
 /** One mermaid can't read: its source, with mermaid's error under it. */
 export const BrokenDiagram: Story = {
   args: { source: broken },
@@ -143,7 +158,8 @@ export const DiagramDark: Story = {
   ),
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(await c.findAllByRole('img', { name: 'Diagram' })).toHaveLength(2)
+    /* one drawn already (another story's, kept) shows at once, the other when it is drawn */
+    await waitFor(() => expect(c.getAllByRole('img', { name: 'Diagram' })).toHaveLength(2))
   },
 }
 /** Its source, from the switch in its corner. */

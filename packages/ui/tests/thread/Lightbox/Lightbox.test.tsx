@@ -165,6 +165,42 @@ describe('ImageView', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
 
+  it('fits a drawing to the screen from its size and its scale, scrolls it from the keyboard, and never zooms it', async () => {
+    const user = userEvent.setup()
+    const drawing = { name: 'Diagram', width: 400, height: 200, scale: { least: 1.25, most: 2.5, scrolling: 1.6 }, view: <b>drawn</b> }
+    render(<Lightbox images={[drawing, SHOT_AFTER]} onClose={() => {}} />)
+    const frame = screen.getByText('drawn').closest<HTMLElement>('[data-drawing]')
+    // Its size where it was opened from, and how far the frame may scale it: the frame's CSS does the fitting.
+    expect(frame?.style.getPropertyValue('--w')).toBe('400')
+    expect(frame?.style.getPropertyValue('--h')).toBe('200')
+    expect(frame?.style.getPropertyValue('--least')).toBe('1.25')
+    expect(frame?.style.getPropertyValue('--most')).toBe('2.5')
+    expect(frame?.style.getPropertyValue('--scrolling')).toBe('1.6')
+    // One larger than the screen scrolls in its frame, which the keyboard reaches.
+    expect(frame).toHaveAttribute('tabindex', '0')
+    // It has no actual size to zoom to: no zoom cursor, and neither a click nor Z changes it.
+    expect(frame).not.toHaveAttribute('data-sized')
+    await user.click(frame!)
+    await user.keyboard('z')
+    expect(frame).not.toHaveAttribute('data-actual')
+    // A picture beside it still zooms, and its frame is no scroller of its own.
+    await user.keyboard('{ArrowRight}')
+    const picture = screen.getByRole('dialog').querySelector<HTMLElement>('figure > div')
+    expect(picture).not.toHaveAttribute('data-drawing')
+    expect(picture).not.toHaveAttribute('tabindex')
+    expect(picture).toHaveAttribute('data-sized')
+    await user.keyboard('z')
+    expect(picture).toHaveAttribute('data-actual')
+  })
+
+  it('leaves a view without a scale in the frame a picture of its size has', () => {
+    render(<Lightbox images={[{ name: 'Dash', width: 400, height: 200, view: <b>drawn</b> }]} onClose={() => {}} />)
+    const frame = screen.getByRole('dialog').querySelector<HTMLElement>('figure > div')
+    expect(frame).not.toHaveAttribute('data-drawing')
+    expect(frame?.style.getPropertyValue('--least')).toBe('')
+    expect(frame).toHaveAttribute('data-sized')
+  })
+
   it('stands in with its words, waits without a picture while loading, and draws a view', () => {
     const { rerender, container } = render(<ImageView image={{ name: 'plain.png' }} />)
     expect(screen.getByText('plain.png')).toBeInTheDocument()
