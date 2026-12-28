@@ -17,7 +17,7 @@ use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::adapters::{Made, text};
+use crate::adapters::{Made, capabilities, text};
 use crate::replay::{Play, Step, failure, ok, read};
 
 /// A fake being played.
@@ -150,7 +150,7 @@ fn died(thrown: &(dyn std::any::Any + Send)) -> Value {
 }
 
 impl Fake {
-    pub fn of(kept: &Value) -> Box<dyn Play> {
+    pub fn of(kept: &Value) -> Box<Self> {
         let fake = Arc::new(FakeService::new(options(kept)));
         let calls = Made(Adapter {
             host: Some(Arc::clone(&fake) as _),
@@ -159,19 +159,17 @@ impl Fake {
         Box::new(Self { fake, calls })
     }
 
+    /// It as an adapter, which it is.
+    pub fn adapter(&self) -> &Adapter {
+        &self.calls.0
+    }
+
     /// What a test reads of it.
     fn said(&self, name: &str) -> Option<Value> {
         let fake = &self.fake;
         match name {
             "words" => ok(self.calls.0.host.as_ref()?.words()),
-            "capabilities" => {
-                let mut all = json!(self.calls.0.tracker.as_ref()?.capabilities());
-                let host = json!(self.calls.0.host.as_ref()?.capabilities());
-                for (name, value) in host.as_object()? {
-                    all[name] = value.clone();
-                }
-                ok(all)
-            }
+            "capabilities" => ok(capabilities(&self.calls.0)),
             "releasing" => ok(self.calls.0.host.as_ref()?.releasing()),
             "repositoriesMade" => ok(fake.repositories_made()),
             "merged" => ok(fake.merged()),

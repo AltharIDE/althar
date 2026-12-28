@@ -51,6 +51,20 @@ pub struct Step {
     merges: Vec<Value>,
 }
 
+impl Step {
+    /// A call that asks nothing of anything behind the adapter, as a fake's do.
+    pub fn of(call: &str, input: Vec<Value>) -> Self {
+        Self {
+            call: call.to_owned(),
+            input,
+            now: 0,
+            credentials: Vec::new(),
+            asked: Vec::new(),
+            merges: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 struct Sent {
     #[serde(default)]
@@ -245,6 +259,25 @@ impl Stage {
             if wanted != made {
                 differs.push(format!("{what}: {wanted} in the TypeScript, {made} here"));
             }
+        }
+        (said, differs)
+    }
+
+    /// Plays one call of an adapter: what it gave, and all in which it isn't what the TypeScript did.
+    pub async fn compare(
+        &self,
+        made: &dyn Play,
+        step: &Step,
+        wanted: &Value,
+    ) -> (Value, Vec<String>) {
+        let (said, mut differs) = self.play(step, made.play(step)).await;
+        let said = said.unwrap_or_else(|| json!("no such call"));
+        if said != *wanted {
+            differs.push(format!(
+                "the answer\n      TypeScript: {}\n      Rust:       {}",
+                stringify(wanted),
+                stringify(&said)
+            ));
         }
         (said, differs)
     }
@@ -461,15 +494,7 @@ pub async fn held(cases: &[Case], make: impl Fn(&Stage, &Case) -> Box<dyn Play>)
         let made = make(&stage, case);
         for (step, wanted) in case.input.steps.iter().zip(&case.output) {
             steps += 1;
-            let (said, mut differs) = stage.play(step, made.play(step)).await;
-            let said = said.unwrap_or_else(|| json!("no such call"));
-            if said != *wanted {
-                differs.push(format!(
-                    "the answer\n      TypeScript: {}\n      Rust:       {}",
-                    stringify(wanted),
-                    stringify(&said)
-                ));
-            }
+            let (_, differs) = stage.compare(made.as_ref(), step, wanted).await;
             if !differs.is_empty() {
                 let input = stringify(&json!(step.input));
                 let input: String = input.chars().take(600).collect();

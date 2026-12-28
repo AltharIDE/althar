@@ -26,7 +26,11 @@ A token is a `Secret` from where it is read to where it is sent, and a `Secret` 
 
 ## Held to the TypeScript
 
-`packages/connectors/tests/held.ts` keeps what the TypeScript's own tests make an adapter do: a call and its input, every request it sent with what it was answered, and what it said. `tests/connectors/replay.rs` plays the same answers to the Rust, which must send the same requests, in the same order and at the same time, and say the same. No service is asked anything. The fake is held the same way, with what a test does on it as other people and reads of it (`tests/connectors/fakes.rs`). After a change to the TypeScript, in `packages/connectors`:
+`packages/connectors/tests/held.ts` keeps what the TypeScript's own tests make an adapter do: a call and its input, every request it sent with what it was answered, and what it said. `tests/connectors/replay.rs` plays the same answers to the Rust, which must send the same requests, in the same order and at the same time, and say the same. No service is asked anything. The fake is held the same way, with what a test does on it as other people and reads of it (`tests/connectors/fakes.rs`).
+
+The models' contracts, which every host and tracker keeps, are data both languages run (`packages/connectors/tests/contract.json`): here on the fake, and on every adapter, answered as a small service of its product answered the TypeScript's (`tests/connectors/contract.rs`).
+
+After a change to the TypeScript, in `packages/connectors`:
 
 ```sh
 ALTHAR_WRITE_VECTORS=1 bunx vitest run --maxWorkers=1

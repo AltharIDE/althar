@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::time::Duration;
 
 use althar_connectors::code_hosts::branch_copy::{BranchAt, CopyMerge, CopyMerged, MergeInCopy};

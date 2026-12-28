@@ -616,10 +616,13 @@
       "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
       "vectors": ["apps/runtime/crates/connectors/tests/vectors/releases.json"]
     },
+    "packages/connectors/tests/contract.adapters.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/contract.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/contract.adapters.json"]
+    },
     "packages/connectors/tests/contract.fake.test.ts": {
-      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
-      "vectors": ["apps/runtime/crates/connectors/tests/vectors/contract.fake.json"],
-      "owed": "The contract run by the Rust itself, on its fake and on every adapter"
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/contract.rs", "apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/contract.fake.json"]
     },
     "packages/connectors/tests/credentials/signIn.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs", "apps/runtime/crates/connectors/tests/connectors/limits.rs"],

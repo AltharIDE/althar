@@ -51,7 +51,7 @@ The code host and tracker connectors of [docs/architecture/06](../../docs/archit
 ## Checks
 
 - `bun run check`: format, type-aware lint and type checks.
-- `bun run test:coverage`: the contracts (`tests/contract.ts`) against the fake, and each adapter against recorded answers, gated at 90% of lines and branches. `src/testing` is test tooling and not counted.
+- `bun run test:coverage`: the contracts (`tests/contract.json`, data the Rust runs too, by `tests/contract.ts`) against the fake and every adapter, each over a small service of its product (`tests/services/`), and each adapter against recorded answers, gated at 90% of lines and branches. `src/testing` is test tooling and not counted.
 - `bun run test:real`: the same contracts against real accounts. It never runs in CI, since it needs tokens and writes to the services.
 
 ## Gaps

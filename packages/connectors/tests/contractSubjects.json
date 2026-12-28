@@ -1,0 +1,172 @@
+[
+  {
+    "name": "GitHub",
+    "make": "github",
+    "contract": "host",
+    "path": ["meridian", "api"],
+    "branch": ["althar/contract-1"]
+  },
+  {
+    "name": "GitHub, whose pull requests wait",
+    "make": "github",
+    "with": {
+      "autoMerge": true
+    },
+    "contract": "merging",
+    "path": ["meridian", "api"],
+    "ready": [1, 2, 3]
+  },
+  {
+    "name": "GitHub",
+    "make": "github",
+    "contract": "merging",
+    "path": ["meridian", "api"],
+    "ready": [1, 2, 3]
+  },
+  {
+    "name": "GitHub with a merge queue",
+    "make": "github",
+    "with": {
+      "queue": true
+    },
+    "contract": "merging",
+    "path": ["meridian", "api"],
+    "ready": [1, 2, 3]
+  },
+  {
+    "name": "GitHub",
+    "make": "github",
+    "contract": "releasing",
+    "path": ["meridian", "api"],
+    "otherCommit": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+    "tagName": ["v0.7.1", "v0.7.2", "v0.7.3", "v0.7.4"]
+  },
+  {
+    "name": "GitHub",
+    "make": "github",
+    "contract": "tracker",
+    "ref": "meridian/api#31"
+  },
+  {
+    "name": "GitLab",
+    "make": "gitlab",
+    "contract": "host",
+    "path": ["meridian", "api"],
+    "branch": ["althar/contract-1"]
+  },
+  {
+    "name": "GitLab",
+    "make": "gitlab",
+    "contract": "merging",
+    "path": ["meridian", "api"],
+    "ready": [1, 2, 3]
+  },
+  {
+    "name": "GitLab with merge trains",
+    "make": "gitlab",
+    "with": {
+      "trains": true
+    },
+    "contract": "merging",
+    "path": ["meridian", "api"],
+    "ready": [1, 2, 3]
+  },
+  {
+    "name": "GitLab",
+    "make": "gitlab",
+    "contract": "releasing",
+    "path": ["meridian", "api"],
+    "otherCommit": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+    "tagName": ["v0.7.1", "v0.7.2", "v0.7.3", "v0.7.4"]
+  },
+  {
+    "name": "GitLab",
+    "make": "gitlab",
+    "contract": "tracker",
+    "ref": "meridian/api#31"
+  },
+  {
+    "name": "Bitbucket Cloud",
+    "make": "bitbucket_cloud",
+    "contract": "host",
+    "path": ["meridian", "api"],
+    "branch": ["althar/contract-1"]
+  },
+  {
+    "name": "Bitbucket Cloud",
+    "make": "bitbucket_cloud",
+    "contract": "merging",
+    "path": ["meridian", "api"],
+    "ready": [1, 2, 3]
+  },
+  {
+    "name": "Bitbucket Cloud with a merge queue",
+    "make": "bitbucket_cloud",
+    "with": {
+      "queue": true
+    },
+    "contract": "merging",
+    "path": ["meridian", "api"],
+    "ready": [1, 2, 3]
+  },
+  {
+    "name": "Bitbucket Cloud",
+    "make": "bitbucket_cloud",
+    "contract": "releasing",
+    "path": ["meridian", "api"],
+    "otherCommit": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+    "tagName": ["v0.7.1", "v0.7.2", "v0.7.3", "v0.7.4"]
+  },
+  {
+    "name": "Bitbucket Data Center",
+    "make": "bitbucket_dc",
+    "contract": "host",
+    "path": ["MER", "api"],
+    "branch": ["althar/contract-1"]
+  },
+  {
+    "name": "Bitbucket Data Center",
+    "make": "bitbucket_dc",
+    "contract": "merging",
+    "path": ["MER", "api"],
+    "ready": [1, 2, 3]
+  },
+  {
+    "name": "Bitbucket Data Center",
+    "make": "bitbucket_dc",
+    "contract": "releasing",
+    "path": ["MER", "api"],
+    "otherCommit": "5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e",
+    "tagName": ["v0.7.1", "v0.7.2", "v0.7.3", "v0.7.4"]
+  },
+  {
+    "name": "Linear",
+    "make": "linear",
+    "contract": "tracker",
+    "ref": "MER-231"
+  },
+  {
+    "name": "Jira Cloud",
+    "make": "jira_cloud",
+    "contract": "tracker",
+    "ref": "MER-231"
+  },
+  {
+    "name": "Jira Data Center",
+    "make": "jira_dc",
+    "contract": "tracker",
+    "ref": "MER-231"
+  },
+  {
+    "name": "Trello",
+    "make": "trello",
+    "contract": "tracker",
+    "ref": "a1B2c3D4"
+  },
+  {
+    "name": "ClickUp",
+    "make": "clickup",
+    "contract": "tracker",
+    "ref": "86a1b2c3"
+  }
+]

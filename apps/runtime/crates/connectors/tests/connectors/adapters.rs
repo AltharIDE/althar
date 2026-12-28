@@ -23,6 +23,18 @@ impl Made {
     }
 }
 
+/// What an adapter says it can do, as a tracker, a code host, or both at once.
+pub fn capabilities(made: &Adapter) -> Value {
+    let tracker = made.tracker.as_ref();
+    let host = made.host.as_ref();
+    let mut all = tracker.map_or_else(|| json!({}), |tracker| json!(tracker.capabilities()));
+    let host = host.map_or(Value::Null, |host| json!(host.capabilities()));
+    for (name, value) in host.as_object().into_iter().flatten() {
+        all[name] = value.clone();
+    }
+    all
+}
+
 /// Bytes, as the vectors hold them.
 pub fn bytes(kept: &Value) -> Vec<u8> {
     let kept = kept["$bytes"].as_str().expect("bytes");

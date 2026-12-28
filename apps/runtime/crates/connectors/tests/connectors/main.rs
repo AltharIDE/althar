@@ -3,6 +3,7 @@
 
 mod adapters;
 mod calls;
+mod contract;
 mod copies;
 mod facts;
 mod fakes;
@@ -109,6 +110,7 @@ adapters! {
     checks_a_connection_as_the_typescript_does: "access",
     does_a_hosts_own_ways_as_the_typescript_does: "hosting",
     attaches_a_file_as_the_typescript_does: "issueAttachments",
+    every_adapter_passes_what_the_typescripts_do: "contract.adapters",
     the_fake_passes_what_the_typescripts_does: "contract.fake",
     the_fake_has_pull_requests_as_the_typescripts_does: "fakeChanges",
     the_fake_has_checks_as_the_typescripts_does: "fakeChecks",
