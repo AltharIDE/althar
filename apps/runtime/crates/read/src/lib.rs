@@ -5,6 +5,8 @@
 //! in one read transaction, so everything an answer says is of one moment. (The TypeScript's statements each read what
 //! was committed by then, and its answers say the feed's place from before the first, which holds here too.) The SQL is
 //! the TypeScript's own, but for its parameters; where it isn't, the module says so.
+//!
+//! [`tools`] is what agents read through Althar's tools, over the same reads.
 
 pub mod attention;
 pub mod automations;
@@ -25,6 +27,7 @@ pub mod project;
 pub mod projects;
 pub mod search;
 pub mod tasks;
+pub mod tools;
 
 use std::sync::Arc;
 

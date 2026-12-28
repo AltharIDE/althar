@@ -1,0 +1,114 @@
+//! Althar's tools over a record, for a test in TypeScript (apps/runtime/compare/tools.test.ts) to hold what agents read
+//! of it to what the TypeScript's server says of the same: each tool that only reads, and which of all of them a session
+//! is offered. Run with a profile's folder, it is given a session a line, as JSON, and answers each with where to call and
+//! by what token; it ends with its input.
+
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use althar_kit::background::{Background, Scope};
+use althar_kit::clock::SystemClock;
+use althar_record::{Options, Store};
+use althar_rt_read::tools::{handlers, session};
+use althar_rt_read::{Queries, Reading};
+use althar_rt_store::{Artifacts, Config, Instance, Lane, ReadError, Reads};
+use althar_tools::access::{Access, Turn};
+use althar_tools::catalog::{Catalog, Role};
+use althar_tools::failure::{Failure, Fault};
+use althar_tools::guards::Situation;
+use althar_tools::registry::{Registry, owed};
+use althar_tools::server::{Called, Host, ToolServer};
+use futures_util::future::{BoxFuture, FutureExt};
+use serde_json::{Value, json};
+
+struct Recorded(Queries);
+
+fn failed(error: ReadError) -> Failure {
+    Failure::Failed(Fault::of("SqlError", &error.to_string()))
+}
+
+impl Host for Recorded {
+    type Action = ();
+
+    fn turn<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Turn, Failure>> {
+        let access = access.clone();
+        let read = (self.0).read(Lane::Background, move |connection, _| {
+            session::turn(connection, &access)
+        });
+        async { read.await.map_err(failed) }.boxed()
+    }
+
+    fn situation<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Situation, Failure>> {
+        let access = access.clone();
+        let read = (self.0).read(Lane::Background, move |connection, reading| {
+            session::situation(connection, reading, &access)
+        });
+        async { read.await.map_err(failed) }.boxed()
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a Access,
+        (): (),
+    ) -> BoxFuture<'a, Result<String, Failure>> {
+        async { Err(Failure::Refused("Nothing is done here.".to_owned())) }.boxed()
+    }
+
+    fn called<'a>(&'a self, _: &'a Called) -> BoxFuture<'a, ()> {
+        async {}.boxed()
+    }
+}
+
+/// A session, as the TypeScript's `ToolAccess` has it.
+fn access(line: &str) -> Result<Access, Box<dyn Error>> {
+    let asked: Value = serde_json::from_str(line)?;
+    let text = |key: &str| asked[key].as_str().unwrap_or_default().to_owned();
+    Ok(Access {
+        role: match asked["role"].as_str() {
+            Some("coordinator") => Role::Coordinator,
+            Some("lead") => Role::Lead,
+            _ => Role::Reviewer,
+        },
+        project_id: text("projectId"),
+        thread_id: text("threadId"),
+        session_id: text("sessionId"),
+        task_id: asked["taskId"].as_str().map(str::to_owned),
+        turn: None,
+    })
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let profile = PathBuf::from(std::env::args_os().nth(1).ok_or("give a profile")?);
+    let reads = Reads::new(Store::open(Options::file(profile.join("althar.sqlite")))?);
+    let instance = reads.run(Lane::Interactive, Instance::read).await?;
+    let reading = Reading {
+        instance: Arc::new(instance),
+        config: Arc::new(Config {
+            worktree_root: profile.join("worktrees"),
+            artifacts: Artifacts::new(profile.join("artifacts")),
+            app_version: "0.0.0-test".to_owned(),
+        }),
+        clock: SystemClock::shared(),
+    };
+    let queries = Queries::new(reading, reads);
+    let owed: BTreeSet<String> = owed()?.into_iter().flat_map(|area| area.tools).collect();
+    let registry = Registry::new(Catalog::althar()?, handlers(&queries), &owed)
+        .map_err(|wrong| format!("{wrong:?}"))?;
+    let (background, scope) = (Background::new(SystemClock::shared()), Scope::new());
+    let server = ToolServer::start(&background, &scope, registry, Recorded(queries)).await?;
+    let mut granted = Vec::new();
+    for line in std::io::stdin().lock().lines() {
+        let one = server.grant(access(&line?)?, None)?;
+        let said = json!({ "url": one.url(), "authorization": one.authorization() });
+        println!("{said}");
+        std::io::stdout().flush()?;
+        granted.push(one);
+    }
+    scope.close().await;
+    Ok(())
+}

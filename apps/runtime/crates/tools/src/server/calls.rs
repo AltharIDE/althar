@@ -140,7 +140,7 @@ fn begun(version: &str) -> String {
 /// A session in its turn now, and what it is at.
 async fn now<H: Host>(shared: &Shared<H>, grant: &Grant) -> Result<(Access, Situation), Failure> {
     let access = in_turn(shared, grant).await?;
-    let at = shared.host.situation(&access).await;
+    let at = shared.host.situation(&access).await?;
     Ok((access, at))
 }
 
@@ -156,7 +156,8 @@ async fn in_turn<H: Host>(shared: &Shared<H>, grant: &Grant) -> Result<Access, F
 async fn listed<H: Host>(shared: &Shared<H>, grant: &Grant) -> Result<String, String> {
     let (access, at) = now(shared, grant).await.map_err(|why| why.message())?;
     let has_task = access.task_id.is_some();
-    let tools = offered(shared.registry.catalog, access.role, has_task, &at);
+    let tools = offered(shared.registry.catalog, access.role, has_task, &at)
+        .filter(|tool| shared.registry.has(tool));
     serde_json::to_string(&Listing::of(tools)).map_err(|error| error.to_string())
 }
 
@@ -177,7 +178,8 @@ async fn called<H: Host>(
     left: &CancellationToken,
 ) -> Result<String, String> {
     let mut tools = shared.registry.catalog.of(grant.access.role);
-    let Some(tool) = tools.find(|tool| tool.name == name) else {
+    let asked = |tool: &&Tool| tool.name == name && shared.registry.has(tool);
+    let Some(tool) = tools.find(asked) else {
         let why = format!("Althar has no tool called {name}.");
         return Ok(refused(&redact_credentials(&why)));
     };

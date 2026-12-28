@@ -313,6 +313,21 @@ async fn a_call_that_waits_leaves_the_runtime_settled() {
     here.scope.close().await;
 }
 
+/// A tool this host has nothing for is neither listed nor called, as if there were none of its name.
+#[tokio::test]
+async fn a_tool_its_host_has_nothing_for_is_no_tool() {
+    let mut here = running().await;
+    here.made = made::without(&here.background, &here.scope, Some("draw")).await;
+    let one = here.grant("one");
+    let list = json!({ "body": { "jsonrpc": "2.0", "id": 1, "method": "tools/list" } });
+    let listed = here.ask(&one, list).await;
+    assert!(listed.body.contains(r#""name":"say_back""#));
+    assert!(!listed.body.contains(r#""name":"draw""#));
+    let called = here.ask(&one, call("draw", json!({}))).await;
+    assert!(called.body.contains("Althar has no tool called draw."));
+    here.scope.close().await;
+}
+
 /// A long call says it lives every 15 seconds, so nothing between takes its connection for a dead one.
 #[tokio::test(start_paused = true)]
 async fn a_long_call_says_it_lives() {

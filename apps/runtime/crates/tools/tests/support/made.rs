@@ -204,12 +204,12 @@ impl Host for Knows {
         async { turn }.boxed()
     }
 
-    fn situation<'a>(&'a self, _: &'a Access) -> BoxFuture<'a, Situation> {
+    fn situation<'a>(&'a self, _: &'a Access) -> BoxFuture<'a, Result<Situation, Failure>> {
         let at = Situation {
             helpers_at_work: vec!["Sketcher".to_owned()],
             ..Situation::default()
         };
-        async { at }.boxed()
+        async { Ok(at) }.boxed()
     }
 
     fn execute<'a>(
@@ -254,8 +254,16 @@ pub struct Made {
 }
 
 pub async fn server(background: &Background, scope: &Scope) -> Made {
+    without(background, scope, None).await
+}
+
+/// The same, on a host that has nothing for one of the tools.
+pub async fn without(background: &Background, scope: &Scope, absent: Option<&str>) -> Made {
     let (waits, knows) = (Waits::default(), Knows::default());
-    let registry = Registry::new(catalog(), handlers(&waits), &errands()).unwrap();
+    let mut registry = Registry::new(catalog(), handlers(&waits), &errands()).unwrap();
+    if let Some(absent) = absent {
+        registry = registry.without(absent);
+    }
     let server = ToolServer::start(background, scope, registry, knows.clone());
     Made {
         server: server.await.unwrap(),

@@ -112,6 +112,8 @@ pub struct Mismatch {
 pub struct Registry<A> {
     pub(crate) catalog: &'static Catalog,
     handlers: BTreeMap<String, Handler<A>>,
+    /// Tools this host has nothing for, by name.
+    absent: BTreeSet<String>,
 }
 
 impl<A> Registry<A> {
@@ -138,10 +140,26 @@ impl<A> Registry<A> {
         let named = handlers.keys().chain(owed);
         wrong.unknown = (named.filter(|key| catalog.tool(key).is_none()).cloned()).collect();
         if wrong == Mismatch::default() {
-            Ok(Self { catalog, handlers })
+            Ok(Self {
+                catalog,
+                handlers,
+                absent: BTreeSet::new(),
+            })
         } else {
             Err(wrong)
         }
+    }
+
+    /// The same, but for a tool this host has nothing for, which no session is offered: `computer`, where nothing drives
+    /// this computer's apps.
+    pub fn without(mut self, name: &str) -> Self {
+        self.absent.insert(name.to_owned());
+        self
+    }
+
+    /// Whether a tool is served by this host.
+    pub(crate) fn has(&self, tool: &Tool) -> bool {
+        !self.absent.contains(&tool.name)
     }
 
     pub(crate) fn handler(&self, tool: &Tool) -> Option<&Handler<A>> {

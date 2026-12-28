@@ -48,7 +48,7 @@ pub trait Host: Send + Sync + 'static {
     fn turn<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Turn, Failure>>;
 
     /// What a session is at now, as far as it says which tools it may call.
-    fn situation<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Situation>;
+    fn situation<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Situation, Failure>>;
 
     /// Does what the person asked for, once it is authorized, and keeps a receipt of it (`Errands.execute`).
     fn execute<'a>(
