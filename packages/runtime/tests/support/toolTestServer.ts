@@ -87,7 +87,7 @@ const madeTools = (log: Array<string>, letGo: (name: string) => Deferred.Deferre
           case 'host':
             return Effect.fail(new ConnectorFailed({ product: 'github', reason: 'not_found', message: 'No such issue.', status: 404 }))
           case 'died':
-            return Effect.die(new Error('The store is gone.'))
+            return Effect.die(new Error('The store is gone; password=made-up-for-a-test'))
           case 'nothing':
             return Effect.fail({})
           default:
@@ -167,7 +167,7 @@ export const testServer = Effect.gen(function* () {
     // Its turn, but for a thread the store has nothing of.
     turn: (access: ToolAccess) =>
       access.threadId === 'lost'
-        ? Effect.die(new Error('The store is gone.'))
+        ? Effect.die(new Error('The store is gone; password=made-up-for-a-test'))
         : Effect.succeed({ turnId: 'turn', origin: 'person', byPerson: true, messages: ['said'], socketMessages: [] }),
     execute: (tool: string, access: ToolAccess, action: { readonly target: string }) =>
       action.target === 'nothing'

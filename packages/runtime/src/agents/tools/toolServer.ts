@@ -13,7 +13,7 @@ import { errandTools } from '../../connections/errands/errandTools'
 import type { Tool, ToolNeeds } from '../../store/tools/toolDefinition'
 import type { ToolRefused } from '../../kit/errors/toolErrors'
 import { refusalWords } from '../../store/tools/toolRefusal'
-import { redactCredentials } from '../../store/artifacts/diagnostics'
+import { redact, redactCredentials } from '../../store/artifacts/diagnostics'
 import { singleTypes } from './toolSchemas'
 import { workerMcpMounts, WORKER_MCP_PATH } from './workerMcp'
 
@@ -135,7 +135,10 @@ export class ToolServer extends Context.Service<
               }
               return null
             }),
-          )
+          ).catch((error: unknown) => {
+            // The protocol's own error is made of it, which the agent reads: no credential in it either.
+            throw new Error(redact(error instanceof Error ? error.message : String(error)))
+          })
         server.setRequestHandler(ListToolsRequestSchema, async () => {
           const allowed: Array<Tool> = []
           for (const tool of tools) if ((await refusal(tool)) === null) allowed.push(tool)

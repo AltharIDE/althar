@@ -95,7 +95,7 @@ fn go_wrong(call: &Call) -> Failure {
             ..Fault::default()
         }),
         "nothing" => Failure::Failed(Fault::default()),
-        "died" => panic!("The store is gone."),
+        "died" => panic!("The store is gone; password=made-up-for-a-test"),
         how => Failure::Failed(Fault::of("Error", how)),
     }
 }
@@ -191,7 +191,9 @@ impl Host for Knows {
 
     fn turn<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Turn, Failure>> {
         let turn = if access.thread_id == "lost" {
-            Err(Failure::Died("The store is gone.".to_owned()))
+            Err(Failure::Died(
+                "The store is gone; password=made-up-for-a-test".to_owned(),
+            ))
         } else {
             Ok(Turn {
                 id: Some("turn".to_owned()),
