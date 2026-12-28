@@ -14,8 +14,10 @@ use super::{
     walk_folders,
 };
 use crate::context::{Kept, RuleContext, RuleId};
+use crate::effort::Effort;
 use crate::js::{self, pattern::patterns, starts_with_any_case};
 use crate::paths::Paths;
+use crate::programs::subcommands_of;
 use crate::request::PermissionRequest;
 use crate::shell::{line_readings, name_of, readings};
 use crate::system::{Asked, Machine, Platform, System};
@@ -87,14 +89,15 @@ fn security_looks(args: &[String]) -> bool {
 }
 
 /// Why an agent may not run a command that reads credentials: the keychain's `security`, or git's credential helpers.
-pub(crate) fn credential_reason(words: &[String]) -> Option<&'static str> {
+pub(crate) fn credential_reason(words: &[String], effort: &Effort) -> Option<&'static str> {
     let program = name_of(js::word(words, 0));
     let refused = match program {
         "security" => !security_looks(js::rest(words, 1)),
         "gh" | "glab" => {
-            js::word(words, 1) == "auth"
-                && (js::word(words, 2) == "token"
-                    || words.iter().any(|word| word == "--show-token"))
+            let shows = words.iter().any(|word| word == "--show-token");
+            subcommands_of(words, effort)
+                .iter()
+                .any(|(command, action)| *command == "auth" && (shows || *action == "token"))
         }
         "git" => {
             // Git's own options before its command, and their values: `git -C dir -c k=v credential fill`.

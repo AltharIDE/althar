@@ -1,3 +1,5 @@
+import { deeper, spend, bounded } from './effort'
+import { entryOf } from './programTables'
 import type { System } from './ruleContext'
 
 // ---- Reading commands ------------------------------------------------------
@@ -33,6 +35,13 @@ interface Scope {
 
 const NO_SCOPE: Scope = { opens: 0, closes: 0 }
 
+/** A word without the parentheses that close at its end: `x))`. A regular expression would look again at each `)`. */
+const withoutCloses = (word: string): string => {
+  let end = word.length
+  while (word[end - 1] === ')') end -= 1
+  return word.slice(0, end)
+}
+
 /** The subshells a command as written starts and ends with its parentheses: `( cd x`, `then (rm`, `ls )`, `(ls)`. */
 const scopeOf = (words: ReadonlyArray<string>): Scope => {
   let opens = 0
@@ -44,7 +53,7 @@ const scopeOf = (words: ReadonlyArray<string>): Scope => {
   }
   let closes = 0
   for (const word of [...words].reverse()) {
-    const trailing = word.length - word.replace(/\)+$/, '').length
+    const trailing = word.length - withoutCloses(word).length
     // `"$(pwd))"`: a parenthesis the word opens itself takes one of its own.
     const own =
       word
@@ -91,6 +100,17 @@ interface Block {
 /** Each command's place among the `if`s, loops, `case`s, groups and functions of its line, by the words that open and close them. */
 const blocksOf = (commands: ReadonlyArray<ReadonlyArray<string>>, ends: ReadonlyArray<string>): Array<Block> => {
   const open: Array<string> = []
+  /** How many are open that may run never, that may run many times, and that are a function's. */
+  const within = { maybe: 0, repeats: 0, called: 0 }
+  const count = (opener: string, by: 1 | -1) => {
+    if (opener !== '{') within.maybe += by
+    if (LOOPS.includes(opener)) within.repeats += by
+    if (opener === 'function') within.called += by
+  }
+  const enter = (opener: string) => {
+    open.push(opener)
+    count(opener, 1)
+  }
   // A `case`'s pattern comes after its `in`, after `;;`, and after a `|` in a pattern.
   let patternNext = false
   return commands.map((words, at) => {
@@ -103,7 +123,7 @@ const blocksOf = (commands: ReadonlyArray<ReadonlyArray<string>>, ends: Readonly
     let named = false
     while (index < words.length) {
       const word = words[index]!.replace(/^\(+/, '')
-      if (atPattern && open.at(-1) === 'case' && word.replace(/\)+$/, '') !== 'esac') {
+      if (atPattern && open.at(-1) === 'case' && withoutCloses(word) !== 'esac') {
         atPattern = false
         const taken = word.endsWith(')') ? 1 : words[index + 1] === ')' ? 2 : 0
         if (taken > 0) {
@@ -117,13 +137,14 @@ const blocksOf = (commands: ReadonlyArray<ReadonlyArray<string>>, ends: Readonly
           break
         }
       }
-      if (CLOSES.includes(word.replace(/\)+$/, ''))) {
-        open.pop()
+      if (CLOSES.includes(withoutCloses(word))) {
+        const closed = open.pop()
+        if (closed !== undefined) count(closed, -1)
         index += 1
         continue
       }
       if (OPENS.includes(word)) {
-        open.push(word)
+        enter(word)
         index += 1
         if (word === 'case') {
           // `case x in`, then a pattern.
@@ -138,14 +159,14 @@ const blocksOf = (commands: ReadonlyArray<ReadonlyArray<string>>, ends: Readonly
       const head =
         word === 'function' ? 2 + (words[index + 2] === '()' ? 1 : 0) : /^[\w.:-]+\(\)$/.test(word) ? 1 : words[index + 1] === '()' ? 2 : 0
       if (head > 0) {
-        open.push('function')
+        enter('function')
         index += head
         start = index
         named = true
         continue
       }
       if (word === '{') {
-        if (!named) open.push('{')
+        if (!named) enter('{')
         named = false
         index += 1
         continue
@@ -160,9 +181,9 @@ const blocksOf = (commands: ReadonlyArray<ReadonlyArray<string>>, ends: Readonly
     if (atPattern) patternNext = true
     return {
       start,
-      maybe: open.some((each) => each !== '{'),
-      repeats: open.some((each) => LOOPS.includes(each)),
-      called: open.includes('function'),
+      maybe: within.maybe > 0,
+      repeats: within.repeats > 0,
+      called: within.called > 0,
       pattern,
     }
   })
@@ -176,7 +197,9 @@ export const REDIRECTS = ['>>', '&>', '2>', '>', '<']
  * Splits a command line into commands and words, as a POSIX shell would for plain words, quotes and escapes. Each
  * command's redirects come after its other words (`redirectsLast`), so its first word is what it runs.
  */
-export const parseCommandLine = (text: string): Parsed => {
+export const parseCommandLine = (text: string): Parsed => deeper(() => parsed(text))
+
+const parsed = (text: string): Parsed => {
   const { commands: written, operators: operating, opaque, ends } = splitCommandLine(text)
   const blocks = blocksOf(written, ends)
   // Without a function's name or a `case`'s pattern, keeping the parentheses before them: `(case x in a) rm …`.
@@ -307,7 +330,7 @@ const takesText = (words: ReadonlyArray<string>): boolean => {
   const at = words.findIndex((word) => !assignment.test(word))
   if (at === -1) return true
   const name = words[at]!
-  const subcommands = textSubcommands[name]
+  const subcommands = entryOf(textSubcommands, name)
   return subcommands === undefined ? readsTextOnly.has(name) : subcommands.has(words[at + 1] ?? '')
 }
 
@@ -326,6 +349,7 @@ const takesText = (words: ReadonlyArray<string>): boolean => {
  */
 export const withoutQuotedHeredocs = (text: string, reads: (words: ReadonlyArray<string>) => boolean = takesText): string => {
   if (!text.includes('<<')) return text
+  spend(text.length)
   /** The commands of a pipeline, and of what is grouped with it in parentheses: the readers a heredoc's body can reach. */
   interface Group {
     readonly commands: Array<Array<string>>
@@ -554,6 +578,7 @@ const hasBraceExpansion = (word: string): boolean => {
 /** A command line's commands as written, with the separator that ends each ('' for the last). */
 export const splitCommandLine = (source: string) => {
   const text = withoutQuotedHeredocs(source)
+  spend(text.length)
   const commands: Array<Array<string>> = []
   const ends: Array<string> = []
   /** For each command, which of its words are redirect operators, not arguments that look like them (`echo '>'`). */
@@ -708,7 +733,7 @@ const expandShells = (commands: ReadonlyArray<ReadonlyArray<string>>, opaqueBefo
     const own = scopesOf[at]!
     const inner = unwrap(command)
     const [program, ...args] = inner
-    const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg))
+    const flag = args.findIndex((arg) => /^-(?=[a-z]+$)[a-z]*c/.test(arg))
     const windows = windowsScript(inner)
     if (windows === null) opaque = true
     const posixScript =
@@ -752,16 +777,20 @@ export const SHELL_KEYWORDS = ['if', 'then', 'else', 'elif', 'do', 'while', 'unt
  */
 export const unwrapped = (written: ReadonlyArray<string>): { readonly words: ReadonlyArray<string>; readonly from: number } => {
   // A subshell's or a group's command, and one a shell keyword starts: `(rm …)`, `{ rm …; }`, `do rm …`, `then rm …`, `! rm …`.
-  let command = written
+  let before = 0
+  let first = written[0] ?? ''
   // A parenthesis may stand as a word of its own: `( rm … )`, `( ( rm … ) )`.
-  while (SHELL_KEYWORDS.includes(command[0] ?? '') || /^\(+$/.test(command[0] ?? '') || /^\(+[^(]/.test(command[0] ?? '')) {
-    const [first = '', ...rest] = command
-    command = SHELL_KEYWORDS.includes(first) || /^\(+$/.test(first) ? rest : [first.replace(/^\(+/, ''), ...rest]
+  while (SHELL_KEYWORDS.includes(first) || first.startsWith('(')) {
+    const inside = SHELL_KEYWORDS.includes(first) ? '' : first.replace(/^\(+/, '')
+    if (inside === '') before += 1
+    first = inside === '' ? (written[before] ?? '') : inside
   }
-  const before = written.length - command.length
-  while (command.length > 1 && /^\)+$/.test(command.at(-1)!)) command = command.slice(0, -1)
-  if (/[^)]\)+$/.test(command.at(-1) ?? '') && written[0]?.startsWith('(') === true)
-    command = [...command.slice(0, -1), command.at(-1)!.replace(/\)+$/, '')]
+  let end = written.length
+  while (end - before > 1 && /^\)+$/.test(end - 1 === before ? first : written[end - 1]!)) end -= 1
+  const command = before < end ? [first, ...written.slice(before + 1, end)] : []
+  const last = command.at(-1) ?? ''
+  const closed = withoutCloses(last)
+  if (closed !== '' && closed !== last && written[0]?.startsWith('(') === true) command[command.length - 1] = closed
   let index = 0
   while (index < command.length) {
     const word = command[index]!
@@ -805,7 +834,13 @@ export const unwrap = (written: ReadonlyArray<string>): ReadonlyArray<string> =>
  * word reads as one, its subcommand (`vercel deploy`). Never its arguments,
  * which may hold a secret, so it can be said where the command can't.
  */
-export const programOf = (text: string): string | undefined => {
+export const programOf = (text: string): string | undefined =>
+  bounded(
+    () => undefined,
+    () => programIn(text),
+  )
+
+const programIn = (text: string): string | undefined => {
   for (const words of parseCommandLine(text).commands) {
     const [program, next] = unwrap(words)
     if (program === undefined || program === 'cd' || REDIRECTS.includes(program)) continue
@@ -887,7 +922,13 @@ const plainer = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
  * changes folder, or that has parts the shell works out when it runs, is
  * shown as written.
  */
-export const shortCommand = (text: string): string => {
+export const shortCommand = (text: string): string =>
+  bounded(
+    () => text.trim(),
+    () => shortened(text),
+  )
+
+const shortened = (text: string): string => {
   const whole = text.trim()
   const { commands, ends, operators, opaque } = splitCommandLine(whole)
   if (opaque || whole.includes('<<')) return whole
@@ -1202,10 +1243,12 @@ const evalRuns = (words: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<str
   words[0] === 'eval' ? parseCommandLine(words.slice(1).join(' ')).commands : []
 
 /** A command as itself, and as what a package runner, an interpreter, `xargs` or `eval` runs for it. */
-export const commandsIn = (words: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> =>
-  [words, runnerRuns(words), scriptRuns(words), xargsRuns(words), ...evalRuns(words)].filter(
+export const commandsIn = (words: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> => {
+  spend(words.length)
+  return [words, runnerRuns(words), scriptRuns(words), xargsRuns(words), ...evalRuns(words)].filter(
     (each): each is ReadonlyArray<string> => each !== undefined && each.length > 0,
   )
+}
 
 /** Programs whose arguments are places they write: all of them, or the last. */
 const WRITES_ALL = ['touch', 'mkdir', 'rm', 'rmdir', 'tee', 'truncate', 'chmod', 'chown', 'chgrp', 'unlink', 'shred']
@@ -1232,7 +1275,7 @@ const TARGET_FOLDER: Readonly<Record<string, string>> = { cp: 'S', mv: 'S', ln: 
  */
 export const copied = (words: ReadonlyArray<string>): { readonly sources: ReadonlyArray<string>; readonly target: string | undefined } => {
   const program = words[0] ?? ''
-  const values = TARGET_FOLDER[program.slice(program.lastIndexOf('/') + 1)]
+  const values = entryOf(TARGET_FOLDER, program.slice(program.lastIndexOf('/') + 1))
   const operands: Array<string> = []
   let folder: string | undefined
   for (let index = 1; index < words.length; index += 1) {
@@ -1290,7 +1333,13 @@ export const operandsOf = (words: ReadonlyArray<string>) =>
  * domain allowlists cannot distinguish these from POSTs. More elaborate calls
  * still meet the existing rules.
  */
-export const readsWeb = (command: string): boolean => {
+export const readsWeb = (command: string): boolean =>
+  bounded(
+    () => false,
+    () => onlyReadsWeb(command),
+  )
+
+const onlyReadsWeb = (command: string): boolean => {
   const parsed = parseCommandLine(command)
   if (parsed.opaque || parsed.commands.length !== 1) return false
   const words = parsed.commands[0]!

@@ -33,7 +33,8 @@ const alwaysOn = async (platform: NodeJS.Platform) => {
   }
 }
 
-describe('what a lead’s sandbox lets through, kept for the Rust to say the same', () => {
+// As in ruleVectors.test.ts: its repositories are on a made-up disk of Linux's paths, which Node reads otherwise on Windows.
+describe.skipIf(process.platform === 'win32')('what a lead’s sandbox lets through, kept for the Rust to say the same', () => {
   it(
     'lists, scripts, repositories and remotes',
     async () => {

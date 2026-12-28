@@ -310,15 +310,23 @@ impl TallyKind {
 }
 
 /// What an ask or a refusal of a task's request is counted as: what decided it, in the order [`decide`] meets them, the
-/// firmest of the kinds it is.
+/// firmest of the kinds it is; [`TallyKind::Other`] for one that would take too much to read.
 pub fn tally_kind_of(
     request: &PermissionRequest,
     context: &RuleContext,
     machine: &Machine,
 ) -> TallyKind {
     let asked = Asked::of(machine);
+    let kind = tallied(request, context, &asked);
+    if asked.effort.is_over() {
+        return TallyKind::Other;
+    }
+    kind
+}
+
+fn tallied(request: &PermissionRequest, context: &RuleContext, asked: &Asked<'_>) -> TallyKind {
     let effort = &asked.effort;
-    let line = Line::of(context, &asked);
+    let line = Line::of(context, asked);
     let system = &line.places().system;
     let network = request.network_host();
     let text = network
@@ -328,7 +336,7 @@ pub fn tally_kind_of(
         && text
             .as_deref()
             .is_some_and(|text| credentials_reason(text, system, effort).is_some());
-    if credentials || secret_of(request, context, system, &asked).is_some() {
+    if credentials || secret_of(request, context, system, asked).is_some() {
         return TallyKind::Credentials;
     }
     let commands = context

@@ -1,6 +1,6 @@
 //! The programs a role that only reads may run, and the flags each may take.
 
-use crate::js::{self, inherited};
+use crate::js;
 
 /// The flags a program may take in a reader's command, when some of its flags write or run another program (`rg --pre`,
 /// `fd -x`, `sort -o`). A flag not listed refuses the command: a list of what may run stays right as programs grow flags,
@@ -283,9 +283,6 @@ pub(super) fn reads_of(program: &str, trusted: bool) -> Option<Reads> {
         "find" => Reads::Find,
         "sed" => Reads::Sed,
         "env" => Reads::Env,
-        // The TypeScript looks a program up in an object, which has these names without anyone listing them, and reads each
-        // as a program with no flags of its own.
-        program if inherited(program).is_some() => Reads::Flags(NONE),
         "uptime" | "uname" | "whoami" | "id" | "groups" | "nproc" | "sw_vers" | "vm_stat"
         | "df" | "free"
             if trusted =>

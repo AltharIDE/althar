@@ -5,13 +5,17 @@ use crate::effort::Effort;
 use crate::git::has_flag;
 use crate::js::{self, pattern::patterns};
 use crate::places::Places;
+use crate::programs::{subcommands_of, takes_value};
 use crate::shell::{WRITES_LAST, Words, commands_in, copied, name_of, operands_of, parse, unwrap};
 
 patterns! {
     /// What a dry-run flag may say and still only try: kubectl's `client` and `server`, a boolean's yes.
     DRY_RUN_VALUES = any_case(r"^(client|server|true|1|yes)$");
-    DRY_RUN = new(r"^--?dry-?run(?:=(.*))?$");
+    DRY_RUN = new(r"^--?(no-)?dry-?run(?:=(.*))?$");
     NOT_DRY = any_case(r"^(none|false|0|no)$");
+    /// `terraform apply -destroy`, or `-destroy=true`, and what sets it to false.
+    DESTROY = new(r"^--?destroy(?:=(.*))?$");
+    NO = any_case(r"^(0|f|false)$");
     DEPLOY_WORD = new(r"^(deploy|publish|release)([:._-]|$)");
     SCRIPT_FILE = new(r"\.(sh|py|js|ts|rb)$");
     /// A folder's contents: `src/.`, `src/*`.
@@ -166,58 +170,59 @@ const JS_INSTALLS: [&str; 14] = [
 /// Task runners whose targets name what they do: `make deploy`, `just publish-docs`.
 const RUNNERS: [&str; 5] = ["make", "just", "task", "rake", "mage"];
 
-/// A command as its program, and its words that aren't flags in their places.
-struct Called<'a> {
-    program: &'a str,
-    args: &'a [String],
-    sub: &'a str,
-    next: &'a str,
-}
-
-impl<'a> Called<'a> {
-    fn of(words: &'a [String]) -> Self {
-        let args = js::rest(words, 1);
-        let mut named = args
-            .iter()
-            .map(String::as_str)
-            .filter(|word| !word.starts_with('-'));
-        Self {
-            program: name_of(js::word(words, 0)),
-            args,
-            sub: named.next().unwrap_or_default(),
-            next: named.next().unwrap_or_default(),
-        }
-    }
-
-    fn given(&self, flags: &[&str]) -> bool {
-        self.args.iter().any(|arg| flags.contains(&arg.as_str()))
-    }
-}
-
-/// Whether the words ask for a dry run: the bare flag, or one set to a value that only tries (`--dry-run=client`,
-/// `--dry-run server`), not `none` or `false`.
-fn is_dry_run(words: &[String]) -> bool {
-    words
+/// Whether a command is given one of these flags.
+fn given(words: &[String], flags: &[&str]) -> bool {
+    js::rest(words, 1)
         .iter()
-        .enumerate()
-        .any(|(index, word)| match DRY_RUN.exec::<2>(word) {
-            None => false,
-            Some([_, Some(value)]) => DRY_RUN_VALUES.test(value),
-            Some([_, None]) => !NOT_DRY.test(js::word(words, index + 1)),
-        })
+        .any(|word| flags.contains(&word.as_str()))
+}
+
+/// Whether a command asks for a dry run, and nothing in it takes that back: the bare flag, or one set to a value that only
+/// tries (`--dry-run=client`, `--dry-run server`), not `none` or `false`, nor one that is another option's value.
+fn is_dry_run(words: &[String]) -> bool {
+    let program = name_of(js::word(words, 0));
+    let mut before = "";
+    let mut said = false;
+    for (index, word) in words.iter().enumerate() {
+        if let Some([_, undone, value]) = DRY_RUN.exec::<3>(word) {
+            let tries = undone.is_none()
+                && !takes_value(program, before)
+                && match value {
+                    Some(value) => DRY_RUN_VALUES.test(value),
+                    None => !NOT_DRY.test(js::word(words, index + 1)),
+                };
+            if !tries {
+                return false;
+            }
+            said = true;
+        }
+        before = word;
+    }
+    said
+}
+
+/// `terraform apply -destroy`, or `-destroy=true`: not one set to false.
+fn applies_destroy(word: &str) -> bool {
+    DESTROY
+        .exec::<2>(word)
+        .is_some_and(|[_, value]| !NO.test(value.unwrap_or_default()))
 }
 
 /// Whether a command tears down, deletes or publishes, as its program and subcommand say: not a dry run, which does neither.
-pub(crate) fn destroys(words: &[String]) -> bool {
-    let called = Called::of(words);
-    let Called { program, sub, .. } = called;
-    if is_dry_run(called.args) {
+pub(crate) fn destroys(words: &[String], effort: &Effort) -> bool {
+    let program = name_of(js::word(words, 0));
+    let destroying = destroying(program);
+    if destroying.is_empty() || is_dry_run(words) {
         return false;
     }
-    destroying(program).contains(&sub)
-        // `terraform apply -destroy`, `fly apps destroy`.
-        || (["terraform", "tofu"].contains(&program) && sub == "apply" && called.given(&["-destroy"]))
-        || (["fly", "flyctl"].contains(&program) && sub == "apps" && called.next == "destroy")
+    subcommands_of(words, effort).iter().any(|(sub, next)| {
+        destroying.contains(sub)
+            // `terraform apply -destroy`, `fly apps destroy`.
+            || (["terraform", "tofu"].contains(&program)
+                && *sub == "apply"
+                && words.iter().any(|word| applies_destroy(word)))
+            || (["fly", "flyctl"].contains(&program) && *sub == "apps" && *next == "destroy")
+    })
 }
 
 /// Whether a line tears down, deletes or publishes what reaches past this computer, as the irreversible list says: never a
@@ -227,62 +232,62 @@ pub fn tears_down(line: &str) -> bool {
     parse(line, &effort).commands.iter().any(|words| {
         commands_in(&unwrap(words), &effort)
             .iter()
-            .any(|each| destroys(each))
+            .any(|each| destroys(each, &effort))
     }) || effort.is_over()
 }
 
 /// Whether a command deploys or publishes, as its program and subcommand say.
-pub(crate) fn deploys(words: &[String]) -> bool {
+pub(crate) fn deploys(words: &[String], effort: &Effort) -> bool {
     let first = js::word(words, 0);
-    let called = Called::of(words);
-    let Called {
-        program,
-        sub,
-        next,
-        args,
-    } = called;
+    let program = name_of(first);
     // A script named for it: `./deploy.sh`, `scripts/release`.
-    (DEPLOY_WORD.test(program) && program != "release")
-        || deploying(program).contains(&sub)
-        || (program == "vercel" && called.given(&["--prod"]))
-        || (program == "gh" && sub == "release" && next == "create")
-        || (["npm", "pnpm", "yarn", "bun"].contains(&program)
-            && sub == "run"
-            && DEPLOY_WORD.test(next))
+    if (DEPLOY_WORD.test(program) && program != "release")
+        || (program == "vercel" && given(words, &["--prod"]))
         || (RUNNERS.contains(&program)
-            && args
+            && js::rest(words, 1)
                 .iter()
                 .any(|word| !word.starts_with('-') && DEPLOY_WORD.test(word)))
-        // A script given its own subcommand: `./ops.sh deploy prod`.
-        || ((first.contains('/') || SCRIPT_FILE.test(program)) && DEPLOY_WORD.test(sub))
+    {
+        return true;
+    }
+    let deploying = deploying(program);
+    // A script given its own subcommand: `./ops.sh deploy prod`.
+    let script = first.contains('/') || SCRIPT_FILE.test(program);
+    subcommands_of(words, effort).iter().any(|(sub, next)| {
+        deploying.contains(sub)
+            || (program == "gh" && *sub == "release" && *next == "create")
+            || (["npm", "pnpm", "yarn", "bun"].contains(&program)
+                && *sub == "run"
+                && DEPLOY_WORD.test(next))
+            || (script && DEPLOY_WORD.test(sub))
+    })
 }
 
 /// Whether a command installs or removes software for the whole computer, as its words say, outside any task.
-pub(crate) fn installs_globally(words: &[String]) -> bool {
-    let called = Called::of(words);
-    let Called {
-        program,
-        sub,
-        next,
-        args,
-    } = called;
-    if installing(program).contains(&sub) {
+pub(crate) fn installs_globally(words: &[String], effort: &Effort) -> bool {
+    let program = name_of(js::word(words, 0));
+    let runs = subcommands_of(words, effort);
+    let runs_one = |subcommands: &[&str]| runs.iter().any(|(sub, _)| subcommands.contains(sub));
+    if runs_one(installing(program)) {
         return true;
     }
     match program {
-        "pacman" => args.iter().any(|word| PACMAN_CHANGES.test(word)),
+        "pacman" => js::rest(words, 1)
+            .iter()
+            .any(|word| PACMAN_CHANGES.test(word)),
         "npm" | "pnpm" | "bun" => {
-            JS_INSTALLS.contains(&sub) && called.given(&["-g", "--global", "--location=global"])
+            runs_one(&JS_INSTALLS) && given(words, &["-g", "--global", "--location=global"])
         }
-        "yarn" => sub == "global",
+        "yarn" => runs_one(&["global"]),
         "uv" => {
-            (sub == "tool" && ["install", "uninstall", "upgrade"].contains(&next))
-                || (sub == "pip" && called.given(&["--system"]))
+            runs.iter().any(|(sub, next)| {
+                *sub == "tool" && ["install", "uninstall", "upgrade"].contains(next)
+            }) || (runs_one(&["pip"]) && given(words, &["--system"]))
         }
         program if POWERSHELL_INSTALLS.test(program) => true,
         program if PIP.test(program) => {
-            ["install", "uninstall"].contains(&sub)
-                && called.given(&["--user", "--break-system-packages"])
+            runs_one(&["install", "uninstall"])
+                && given(words, &["--user", "--break-system-packages"])
         }
         _ => false,
     }

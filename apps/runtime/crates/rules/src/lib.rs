@@ -16,8 +16,8 @@
 //! the only files written are the guard's own, in the folder a caller gives it.
 //!
 //! A wrong "allow" here is a hole, so what can't be read is never let through further than the TypeScript lets it. A line
-//! that would take the TypeScript hours, or its whole stack, runs out of [`effort::Effort`] and is refused, and nothing a
-//! person or an agent writes makes the rules panic.
+//! that would take hours to read, or the whole stack, runs out of [`effort::Effort`] and is refused, as the TypeScript
+//! refuses it, and nothing a person or an agent writes makes the rules panic.
 //!
 //! JavaScript's own meanings are kept on purpose, in `js`: what is a space or a letter, how case folds, how a text is
 //! measured. The TypeScript's regular expressions are written there as it writes them (`js::pattern`), each held to be
@@ -45,6 +45,7 @@ pub mod mcp;
 mod named;
 pub mod paths;
 mod places;
+mod programs;
 pub mod push_guard;
 pub mod questions;
 pub mod reach;

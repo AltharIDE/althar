@@ -58,7 +58,7 @@ export const pushKinds = (args: ReadonlyArray<string>, context: RuleContext): Re
       positional.push(arg)
       continue
     }
-    if (/^(-f|--force|--force-with-lease(=.*)?|--force-if-includes)$/.test(arg) || /^-[a-z]*f[a-z]*$/.test(arg))
+    if (/^(-f|--force|--force-with-lease(=.*)?|--force-if-includes)$/.test(arg) || /^-(?=[a-z]+$)[a-z]*f/.test(arg))
       found.push(kept('A force push always asks: it can throw away commits on the remote.', 'force-push', 'irreversible'))
     else if (arg === '--mirror')
       // A mirror makes the remote's branches the same as here: it forces them, and deletes those not here.

@@ -130,11 +130,7 @@ pub(crate) fn git_kinds(git: &GitCall, context: &RuleContext, asked: &Asked<'_>)
                 "clear" => "Clearing git's stash",
                 "drop" => "Dropping a stash entry",
                 "pop" => "Popping a stash entry",
-                // The TypeScript finds these in the object it looks the others up in.
-                other => match js::inherited(other) {
-                    Some(found) => found,
-                    None => return Vec::new(),
-                },
+                _ => return Vec::new(),
             };
             if own_stash(git, context, asked) {
                 return Vec::new();

@@ -262,7 +262,7 @@ fn plain_line_reason(command: &str, options: &ReaderOptions, asked: &Asked<'_>) 
     parse(command, &asked.effort)
         .commands
         .iter()
-        .find_map(|words| credential_reason(&unwrap(words)))
+        .find_map(|words| credential_reason(&unwrap(words), &asked.effort))
         .or_else(|| command_reason(command, cwd, &system, asked))
         .map(str::to_owned)
         .or_else(|| commands_reason(command, options, asked))

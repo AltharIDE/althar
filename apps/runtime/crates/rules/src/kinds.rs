@@ -1,5 +1,7 @@
 //! What a request does that the rules keep for the person, whatever the project says of it: every kind it is, and why.
 
+use std::collections::HashSet;
+
 use crate::code_host::host_kept;
 use crate::commands::{deploys, destroys, installs_globally, overwrites, removes};
 use crate::context::{Kept, RuleContext, RuleId, any_lasting};
@@ -219,14 +221,15 @@ impl<'a> Line<'a> {
             .into_iter()
             .collect();
         let mut kinds = redirected.clone();
-        let runs = commands_in(words, &self.places.asked.effort);
-        kinds.extend(runs.iter().filter_map(|each| host_kept(each)));
-        if runs.iter().any(|each| destroys(each)) {
+        let effort = &self.places.asked.effort;
+        let runs = commands_in(words, effort);
+        kinds.extend(runs.iter().filter_map(|each| host_kept(each, effort)));
+        if runs.iter().any(|each| destroys(each, effort)) {
             kinds.push(
                 Kept::new("Tearing down, deleting or publishing always asks: once it is gone or published, it can’t be taken back.", RuleId::Deploy)
                     .lasting(),
             );
-        } else if runs.iter().any(|each| deploys(each)) {
+        } else if runs.iter().any(|each| deploys(each, effort)) {
             kinds.push(Kept::new(
                 "Deploying or publishing always asks.",
                 RuleId::Deploy,
@@ -397,7 +400,10 @@ impl<'a> Line<'a> {
     ) {
         let places = &self.places;
         let outside = |path: &String| places.leads_outside(cwd, path);
-        if runs.iter().any(|each| installs_globally(each)) {
+        if runs
+            .iter()
+            .any(|each| installs_globally(each, &places.asked.effort))
+        {
             kinds.push(Kept::new(
                 "Installing on this computer, outside the task, always asks.",
                 RuleId::Outside,
@@ -423,7 +429,7 @@ impl<'a> Line<'a> {
         } else if let Some(replaced) = self.replaced(runs, cwd) {
             kinds.push(changes_checkout(&replaced));
         } else {
-            let output = redirects(words);
+            let output: HashSet<String> = redirects(words).into_iter().collect();
             let target = writes(words)
                 .into_iter()
                 .filter(|path| !output.contains(path))
