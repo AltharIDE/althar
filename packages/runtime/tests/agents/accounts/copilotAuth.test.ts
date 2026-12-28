@@ -1,3 +1,4 @@
+import { isoAfter } from '@althar/testing'
 import { describe, expect, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Exit, Fiber, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -95,6 +96,33 @@ const login = (copilot: typeof Copilot.Service, host?: string, advance = 1) =>
   })
 
 describe('Althar’s Copilot account', () => {
+  it.effect('reads its month with its own sign-in, which stays inside, and another account’s never', () => {
+    const reset = isoAfter(40 * 86_400_000)
+    const { layer, calls } = fixture({
+      user: {
+        chat_enabled: true,
+        copilot_plan: 'individual_pro',
+        quota_reset_date_utc: reset,
+        quota_snapshots: { premium_interactions: { entitlement: 300, percent_remaining: 25, unlimited: false } },
+      },
+    })
+    return Effect.gen(function* () {
+      const copilot = yield* Copilot
+      yield* login(copilot)
+      calls.length = 0
+      const read = yield* copilot.usage('account-a')
+      expect(read).toMatchObject({
+        kind: 'usage',
+        usage: { windows: [{ kind: 'monthly', usedPercent: 75, resetsAt: reset }] },
+      })
+      expect(JSON.stringify(read)).not.toContain('test-access-token')
+      expect(calls).toEqual([{ url: 'https://api.github.com/copilot_internal/user', body: '', authorization: 'Bearer test-access-token' }])
+      // Never signed in: nothing is asked.
+      expect((yield* copilot.usage('account-b')).kind).toBe('failed')
+      expect(calls).toHaveLength(1)
+    }).pipe(Effect.provide(layer), onTestClock)
+  })
+
   it.effect('uses Althar’s own identity, validates access, and keeps credentials separate by account', () => {
     const { layer, calls, kept } = fixture()
     return Effect.gen(function* () {

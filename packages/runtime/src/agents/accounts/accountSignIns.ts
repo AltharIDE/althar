@@ -85,6 +85,11 @@ export class AccountSignIns extends Context.Service<
           }),
         )
 
+        const readUsage = (accountId: string) =>
+          planUsage
+            .refresh([accountId])
+            .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read plan usage after a sign-in', cause)))
+
         const stop = (flowId: string) => {
           const flow = flows.get(flowId)
           if (flow === undefined) return
@@ -132,12 +137,14 @@ export class AccountSignIns extends Context.Service<
                       // Signed in again, it may be someone else's sign-in, offered other models: its models are asked afresh.
                       Effect.andThen(models.forgetAccount(accountId)),
                       Effect.andThen(signIns.account(account, true)),
-                      Effect.andThen(planUsage.retell),
+                      // The usage read of the sign-in before goes with it, and this one's is read once it is said to be signed in.
+                      Effect.andThen(planUsage.forget(accountId)),
                       Effect.andThen(
                         Effect.sync(() => {
                           if (flows.has(flowId)) flow.state = { state: 'done', who: null, plan: 'Copilot subscription' }
                         }),
                       ),
+                      Effect.andThen(readUsage(accountId)),
                       Effect.catch((error) =>
                         Effect.sync(() => {
                           if (flows.has(flowId))
@@ -201,12 +208,13 @@ export class AccountSignIns extends Context.Service<
                     case 'done':
                       // Signed in: checked again, so every screen shows it, before the window hears it; plan usage told again
                       // with it, so a warning that the old sign-in was ending goes from the bar at once (DEV-196).
-                      // Signed in again, it may be someone else's sign-in, offered other models: its models are asked afresh.
+                      // Signed in again, it may be someone else's sign-in, offered other models: its models are asked afresh, and
+                      // the usage read of the one before goes at once, this one's read after.
                       Effect.runFork(
                         models.forgetAccount(accountId).pipe(
                           Effect.andThen(signIns.account(account, true)),
                           Effect.flatMap(() =>
-                            planUsage.retell.pipe(
+                            planUsage.forget(accountId).pipe(
                               Effect.ensuring(
                                 Effect.sync(() => {
                                   flow.state = { state: 'done', who: event.who, plan: event.plan }
@@ -214,6 +222,7 @@ export class AccountSignIns extends Context.Service<
                               ),
                             ),
                           ),
+                          Effect.andThen(readUsage(accountId)),
                         ),
                       )
                       return

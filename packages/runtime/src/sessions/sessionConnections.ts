@@ -948,6 +948,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               ),
             permissions: definition.permissions,
             ...(definition.failsInText === undefined ? {} : { failsInText: definition.failsInText }),
+            ...(definition.sessionUsage === undefined ? {} : { sessionUsage: definition.sessionUsage }),
             // The lead and the coordinator may ask the person; a reviewer is given no way to, and decides for itself.
             ...(thread.role === 'reviewer'
               ? {}

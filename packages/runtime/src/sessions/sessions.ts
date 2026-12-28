@@ -1616,6 +1616,8 @@ export class Sessions extends Context.Service<
               })
             }),
           )
+          // Plan usage says it is out at once, and until when, whether or not its usage can be read.
+          yield* planUsage.retell
         })
 
       const { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning, underWay, unlessCalledOff } =

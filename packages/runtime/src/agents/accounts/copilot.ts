@@ -1,6 +1,6 @@
 import { signInHost } from '@althar/contracts'
 import { awaitDeviceFlow, refreshToken, startDeviceFlow, type Fetch, type TokenSet } from '@althar/connectors'
-import { copilotProvider, type NativeProvider, type SignInCheck } from '@althar/provider-adapters'
+import { copilotProvider, copilotUserUsage, type NativeProvider, type SignInCheck, type UsageRead } from '@althar/provider-adapters'
 import { Clock, Context, Duration, Effect, Layer, Schema, Semaphore } from 'effect'
 
 import { Secrets, type SecretsUnavailable } from '../../connections/secrets'
@@ -58,6 +58,8 @@ export class Copilot extends Context.Service<
       show: (challenge: { readonly code: string; readonly page: string; readonly expiresAt: string }) => void,
     ): Effect.Effect<void, CopilotFailed | SecretsUnavailable>
     status(accountId: string): Effect.Effect<SignInCheck>
+    /** The account's month, as GitHub says it: one GET, spending nothing, with the sign-in Althar keeps, which stays here. */
+    usage(accountId: string): Effect.Effect<UsageRead>
     forget(accountId: string): Effect.Effect<void, SecretsUnavailable>
     provider(accountId: string): NativeProvider
   }
@@ -180,6 +182,31 @@ export class Copilot extends Context.Service<
             read(accountId).pipe(
               Effect.map((value): SignInCheck => ({ status: value === null ? 'signed_out' : 'signed_in', paidBy: 'plan' })),
               Effect.orElseSucceed((): SignInCheck => ({ status: 'unknown', paidBy: 'unknown' })),
+            ),
+          usage: (accountId) =>
+            Effect.gen(function* () {
+              const credential = yield* current(accountId)
+              const response = yield* request(`${userApi(credential.host)}/copilot_internal/user`, {
+                // Never to another host with it.
+                redirect: 'manual',
+                headers: { ...headers, authorization: `Bearer ${credential.token.accessToken}`, 'X-GitHub-Api-Version': '2025-04-01' },
+              })
+              if (response.status === 401) return yield* failed('GitHub Copilot authentication required. Sign in again.')
+              // Refused for another reason than its sign-in, as an organization's policy is: no usage to read, not signed out.
+              if (response.status === 403 || response.status === 404) return { kind: 'none' } as const
+              if (!response.ok) return yield* failed(`GitHub answered ${response.status}.`)
+              const answer = yield* Effect.tryPromise({
+                try: () => response.json() as Promise<unknown>,
+                catch: () => failed('GitHub returned an unreadable Copilot account.'),
+              })
+              return copilotUserUsage(answer, new Date(yield* Clock.currentTimeMillis))
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.succeed<UsageRead>({
+                  kind: 'failed',
+                  message: error._tag === 'CopilotFailed' ? error.message : 'Althar could not open this sign-in.',
+                }),
+              ),
             ),
           signIn: (accountId, inputHost, show) =>
             Effect.gen(function* () {

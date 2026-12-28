@@ -45,7 +45,7 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
             // Signed out, it offers its agent's models no more, and every screen says so: checked again, its plan with it.
             yield* models.forgetAccount(accountId)
             yield* signIns.account(yield* accounts.get(accountId), true)
-            yield* planUsage.retell
+            yield* planUsage.forget(accountId)
           }),
         ),
       OrderAccounts: ({ agentId, accountIds }) => api(accounts.order(agentId, accountIds)),
@@ -72,6 +72,7 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
             // Signed in again in Terminal, it may be someone else's sign-in, offered other models: asked afresh, and again as
             // its sign-in is checked for a while, as Althar can't see the sign-in end there.
             else yield* models.signingIn(accountId)
+            yield* planUsage.forget(accountId, 'signing_in')
             // Opened where the app can, in Terminal; elsewhere the person runs it.
             return { line, opened: config.openTerminal === undefined ? false : yield* config.openTerminal(line) }
           }),

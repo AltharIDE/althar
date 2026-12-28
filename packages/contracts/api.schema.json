@@ -621,6 +621,43 @@
             }
           ]
         },
+        "lapsed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "checksAt": {
+                  "type": "string"
+                },
+                "resetsAt": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["resetsAt", "checksAt"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "noReading": {
           "anyOf": [
             {

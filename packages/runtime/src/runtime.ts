@@ -227,11 +227,12 @@ export const layer = (options: RuntimeLayerOptions) => {
   const catalog = Layer.mergeAll(AgentCatalog.layer, SetupHealth.layer(setupTalk)).pipe(Layer.provideMerge(present))
   const connected = startupLayer('connectivity', Connectivity.layer).pipe(Layer.provideMerge(catalog))
   const able = Layer.mergeAll(
-    startupLayer('limits', Limits.layer),
+    // Plan usage says which accounts are out, as Limits has it.
     startupLayer('planusage', PlanUsage.layer),
     // Auto moves a lead to a lighter model on the plan's usage: it reads the same limits (agents/models/modelMoves.ts).
-    AutoModels.layer.pipe(Layer.provideMerge(startupLayer('limits', Limits.layer))),
+    AutoModels.layer,
   ).pipe(
+    Layer.provideMerge(startupLayer('limits', Limits.layer)),
     Layer.provideMerge(startupLayer('models', Models.layer)),
     Layer.provideMerge(
       startupLayer('signins', SignIns.layer).pipe(

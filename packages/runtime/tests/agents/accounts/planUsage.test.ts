@@ -68,7 +68,7 @@ const withUsage = (
   } = {},
 ) =>
   runtime(
-    ':memory:',
+    more.database ?? ':memory:',
     {},
     {
       ...(more.perUse === undefined ? {} : { perUse: more.perUse }),
@@ -248,7 +248,7 @@ describe('Codex’s plan, asked of its app-server', () => {
     }),
   )
 
-  it.effect('says sign in again when Codex says it is not signed in, and keeps the windows it last had', () =>
+  it.effect('says sign in again when Codex says it is not signed in, and shows none of the numbers it last had', () =>
     Effect.gen(function* () {
       let answer: UsageRead = read(used(30))
       const layer = withUsage({ readAgent: async () => answer })
@@ -258,7 +258,7 @@ describe('Codex’s plan, asked of its app-server', () => {
         answer = { kind: 'failed', message: 'Not signed in with ChatGPT.' }
         const view = accountOf(yield* usage.now(true), 'codex')
         assert.deepStrictEqual(view.fault, { kind: 'sign_in_again', message: 'Signed out. Sign in again to read usage.' })
-        assert.strictEqual(view.windows.length, 1)
+        assert.deepStrictEqual([view.windows, view.source, view.plan, view.observedAt, view.lapsed], [[], null, null, null, true])
         // Its sign-in expired, as ChatGPT says it: one short line, never the address, the status or the body it answered.
         answer = {
           kind: 'failed',
@@ -271,6 +271,10 @@ describe('Codex’s plan, asked of its app-server', () => {
         })
         answer = { kind: 'failed', message: 'Codex stopped before it answered.' }
         assert.deepStrictEqual(accountOf(yield* usage.now(true), 'codex').fault?.kind, 'unreachable')
+        // Signed in again, it reads as any other, with nothing left of its having lapsed.
+        answer = read(used(5))
+        const back = accountOf(yield* usage.now(true), 'codex')
+        assert.deepStrictEqual([back.windows.map((window) => window.usedPercent), back.fault, back.lapsed], [[5], null, undefined])
       }).pipe(Effect.provide(layer))
     }),
   )
@@ -1346,6 +1350,134 @@ describe('OpenCode Go, a plan with limits on an OpenCode account', () => {
   })
 })
 
+describe('an account whose sign-in ends or changes', () => {
+  const kept = (accountId: string) =>
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ windows: string }>`SELECT windows FROM plan_usage_readings WHERE account_id = ${accountId}`,
+    )
+
+  it.effect('drops its numbers here and in the store, and leaves the agent’s other account as it was', () =>
+    Effect.gen(function* () {
+      const accounts = yield* Accounts
+      const work = yield* accounts.add({ agentId: 'codex', name: 'Work' })
+      const usage = yield* PlanUsage
+      yield* usage.now(true)
+      const [first] = yield* accounts.of('codex')
+      yield* usage.forget(work.id)
+      assert.deepStrictEqual([(yield* kept(work.id)).length, (yield* kept(first!.id)).length], [0, 1])
+      // Shown without reading again: the other's are still there.
+      const events = yield* (yield* Live).subscribe
+      yield* usage.retell
+      const [told] = (yield* events.pipe(
+        Stream.filter((event) => event._tag === 'PlanUsage'),
+        Stream.take(1),
+        Stream.runCollect,
+      )) as ReadonlyArray<{ _tag: 'PlanUsage'; usage: PlanUsageView }>
+      const windows = (id: string) => told!.usage.accounts.find((account) => account.accountId === id)?.windows.length
+      assert.deepStrictEqual([windows(work.id), windows(first!.id)], [0, 1])
+    }).pipe(Effect.provide(withUsage({ readAgent: async () => read(used(40)) }))),
+  )
+
+  it.effect('never shows what a read asked before the change answers after it', () => {
+    let release!: () => void
+    const answered = new Promise<void>((resolve) => (release = resolve))
+    let began!: () => void
+    const begun = new Promise<void>((resolve) => (began = resolve))
+    return Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const [account] = yield* (yield* Accounts).of('codex')
+      const reading = yield* Effect.forkChild(usage.now(true))
+      yield* Effect.promise(() => begun)
+      yield* usage.forget(account!.id)
+      release()
+      const view = accountOf(yield* Fiber.join(reading), 'codex')
+      assert.deepStrictEqual([view.windows, view.fault?.kind], [[], 'no_data_yet'])
+      assert.lengthOf(yield* kept(account!.id), 0)
+    }).pipe(Effect.provide(withUsage({ readAgent: async () => (began(), await answered, read(used(40))) })))
+  })
+
+  it.effect('signed out by itself, keeps after a restart that its plan was read here, and none of its numbers', () =>
+    Effect.gen(function* () {
+      const database = join(mkdtempSync(join(tmpdir(), 'althar-usage-')), 'althar.sqlite')
+      let answer: UsageRead = read(used(30))
+      const layer = () => Layer.fresh(withUsage({ readAgent: async () => answer }, { database }))
+      yield* Effect.gen(function* () {
+        const usage = yield* PlanUsage
+        yield* usage.now(true)
+        answer = { kind: 'failed', message: 'Not signed in with ChatGPT.' }
+        yield* usage.now(true)
+        const [account] = yield* (yield* Accounts).of('codex')
+        assert.deepStrictEqual(yield* kept(account!.id), [{ windows: '[]' }])
+      }).pipe(Effect.provide(layer()))
+      const view = yield* Effect.gen(function* () {
+        return accountOf(yield* (yield* PlanUsage).now(true), 'codex')
+      }).pipe(Effect.provide(layer()))
+      assert.deepStrictEqual([view.windows, view.fault?.kind, view.lapsed], [[], 'sign_in_again', true])
+    }),
+  )
+
+  it.effect('is not said to have lapsed where nothing was ever read of it', () =>
+    Effect.gen(function* () {
+      const view = accountOf(yield* (yield* PlanUsage).now(true), 'codex')
+      assert.deepStrictEqual([view.fault?.kind, view.lapsed, view.limit], ['sign_in_again', undefined, undefined])
+    }).pipe(Effect.provide(withUsage({}, { signedOut: ['codex'] }))),
+  )
+})
+
+describe('an account a turn found out of usage', () => {
+  /** What a turn that reached its account's limit leaves in the record, with the reset it named, or none. */
+  const ranOut = (agentId: string, resetsAt?: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [account] = yield* (yield* Accounts).of(agentId)
+      const principalId = yield* newId(Ids.principal)
+      const observedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+      yield* sql`INSERT INTO principals ${sql.insert({ id: principalId, agentId, accountId: account!.id, deviceId: (yield* Instance).deviceId, subjectHint: 'test', authMode: 'vendor_cli', observedAt })}`
+      yield* sql`INSERT INTO account_statuses ${sql.insert({
+        id: yield* newId(Ids.accountStatus),
+        principalId,
+        state: 'limited',
+        windows: JSON.stringify([{ kind: 'usage', ...(resetsAt === undefined ? {} : { resetsAt }) }]),
+        source: 'error',
+        observedAt,
+      })}`
+      return account!
+    })
+  const at = (hours: number) => new Date(hours * 3_600_000).toISOString()
+
+  it.effect('says so until its reset, though nothing reads its usage, and no longer once it has passed', () =>
+    Effect.gen(function* () {
+      yield* ranOut('opencode', at(72))
+      const usage = yield* PlanUsage
+      const { run: then, advance: pass } = yield* readClock
+      const view = accountOf(yield* then(usage.now(true)), 'opencode')
+      assert.deepStrictEqual([view.limit, view.windows], [{ resetsAt: at(72), checksAt: at(72) }, []])
+      // The agent's others are as they were.
+      assert.isUndefined(accountOf(yield* then(usage.now()), 'codex').limit)
+      yield* pass(Duration.hours(73))
+      assert.isUndefined(accountOf(yield* then(usage.now(true)), 'opencode').limit)
+    }).pipe(Effect.provide(Layer.fresh(withUsage({ readCredentials: async () => credentials(['openai', 'key']) })))),
+  )
+
+  it.effect('says that its reset isn’t known, and when it is tried again, rather than a reset of Althar’s own making', () =>
+    Effect.gen(function* () {
+      yield* ranOut('opencode')
+      const view = accountOf(yield* (yield* PlanUsage).now(true), 'opencode')
+      assert.isNull(view.limit?.resetsAt)
+      assert.isAbove(Date.parse(view.limit!.checksAt), 0)
+    }).pipe(Effect.provide(Layer.fresh(withUsage({ readCredentials: async () => credentials(['openai', 'key']) })))),
+  )
+
+  it.effect('says nothing of it for an account that is signed out: that is what to put right', () =>
+    Effect.gen(function* () {
+      yield* ranOut('codex', at(72))
+      const view = accountOf(yield* (yield* PlanUsage).now(true), 'codex')
+      assert.deepStrictEqual([view.fault?.kind, view.limit], ['sign_in_again', undefined])
+    }).pipe(Effect.provide(Layer.fresh(withUsage({}, { signedOut: ['codex'] })))),
+  )
+})
+
 describe('the agents run over ACP', () => {
   /* One such agent alone, a fake under its id, paid as the test says. */
   const only = (
@@ -1452,6 +1584,36 @@ describe('the agents run over ACP', () => {
       assert.isNull(view.fault)
       assert.include(view.noReading ?? '', 'JetBrains AI credits')
     }).pipe(Effect.provide(only('junie', [], async () => assert.fail('Junie has no endpoint to read')))),
+  )
+
+  it.effect('say calmly that a Qwen Code key’s usage can’t be read, and read a Qwen subscription’s', () =>
+    Effect.gen(function* () {
+      const of = (answer: EndpointRead) =>
+        Effect.gen(function* () {
+          return accountOf(yield* (yield* PlanUsage).now(true), 'qwen-code')
+        }).pipe(Effect.provide(only('qwen-code', [], async () => answer)))
+      const key = yield* of({ kind: 'none' })
+      assert.deepStrictEqual([key.paidBy, key.fault, key.windows], ['plan', null, []])
+      assert.isNotEmpty(key.noReading ?? '')
+      const subscribed = yield* of(reading)
+      assert.deepStrictEqual([subscribed.noReading, subscribed.windows.map((window) => window.usedPercent)], [null, [72]])
+    }),
+  )
+
+  it.effect('say why Mistral Vibe has no reading until a session of it said one, then what it said', () =>
+    Effect.gen(function* () {
+      const usage = yield* PlanUsage
+      const [account] = yield* (yield* Accounts).of('mistral-vibe')
+      const before = accountOf(yield* usage.now(true), 'mistral-vibe')
+      assert.deepStrictEqual([before.fault, before.windows], [null, []])
+      assert.isNotEmpty(before.noReading ?? '')
+      yield* usage.heard(account!.id, 'mistral-vibe', [{ kind: 'monthly', usedPercent: 35 }])
+      const heard = accountOf(yield* usage.now(true), 'mistral-vibe')
+      assert.deepStrictEqual(
+        [heard.noReading, heard.source, heard.windows.map((window) => window.usedPercent)],
+        [null, 'acp_extension', [35]],
+      )
+    }).pipe(Effect.provide(only('mistral-vibe', [], async () => assert.fail('Vibe has no endpoint to read')))),
   )
 
   it.effect('show a key with no fault', () =>
