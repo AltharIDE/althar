@@ -10,7 +10,8 @@ How the runtime talks to coding agents in Rust: what `packages/provider-adapters
 | `connection` | The client: `Connector` connects, `Connection` starts sessions, `Session` runs turns, and `qualify` checks an agent of the person's own | `connection/*` |
 | `failures` | What a failure is classed as, when a limit resets, and whether the reason is on this computer | `failures/*` |
 | `servers` | The person's servers and skills: as an agent says them as it works, and as each keeps them on this computer, read, written (`keepers`, `edit_in_place`) and found | `servers/*`, and `editInPlace` of the runtime's `mcpSync.ts` |
-| `usage` | What Claude Code says of its plan as it works | `usage/usage.ts` |
+| `usage` | What an account has left of its plan: as Claude Code says it while it works, as an agent's own channel answers (`channel`, `opencode`), and from a provider's address with the account's token (`reader`), which only `credentials` ever takes out of a file or the keychain | `usage/*` |
+| `web`, `secret` | What Althar asks of the network itself, by the person's proxy and the certificates this computer trusts, and a token that prints as "a secret" | Node's `fetch` as the app starts it |
 | `json`, `dates`, `paths`, `system` | JSON, dates and paths as JavaScript reads and writes them, and the computer that is asked of | |
 
 The runtime asks an entry, never an agent's id.
@@ -23,6 +24,10 @@ The runtime asks an entry, never an agent's id.
 - **A batch of messages is answered as an invalid request.** ACP has none; the TypeScript's SDK closes the connection on one.
 - **An agent's file is written whole or not at all,** beside itself and then in its place, through a link and with its mode; one that isn't JSON, or isn't text, is refused. The TypeScript writes over the file itself, whatever is in it, and its sync alone looks first.
 - **Why a `config.toml` can't be read is said in the `toml` crate's words,** after the same opening.
+- **A usage read outlasts whoever asked for it,** since others may be waiting on the same one; an agent's channel doesn't: let go of, its process is stopped.
+- **A request asks for no packed answer.** Node's `fetch` says `accept-encoding`; every other header is the same, by name and value.
+- **A proxy Althar can't use sends nothing.** One that isn't `http:` or `https:`, such as `socks5:`, is no reply, never a request past it.
+- **`NODE_EXTRA_CA_CERTS` isn't read,** as it is Node's own: the computer's certificates are, and `SSL_CERT_FILE` and `SSL_CERT_DIR` on Linux.
 - **Windows has no keeper.** A Job Object of the kit's holds each tree.
 
 ## Still the TypeScript's
@@ -30,7 +35,6 @@ The runtime asks an entry, never an agent's id.
 | What | Where it goes |
 | --- | --- |
 | Running a sign-in, its proxy and an account's home (`signIn/*`) | `sign_in`, beside `registry/sign_in.rs`, which reads what the commands print |
-| Asking for usage (`usage/usageSources.ts`, Codex's app-server) | `usage`, a module for each source |
 | Native Copilot's loop (`native/*`) | `native`, at the other end of `Transport::InProcess` |
 
 ## Checks
@@ -43,18 +47,18 @@ cargo clippy -p althar-agents --all-targets -- -D warnings
 cargo fmt -p althar-agents -- --check
 ```
 
-`tests/vectors`, and `registry.json` and `claudeWindows.json` in `src`, are what the TypeScript does, kept by `packages/provider-adapters/tests/vectors`; `heard.json` is whole conversations with the fake agent, each line that crossed and what was made of it. After a change to the TypeScript, in `packages/provider-adapters`:
+`tests/vectors`, and `registry.json`, `claudeWindows.json` and `usagePairs.json` in `src`, are what the TypeScript does, kept by `packages/provider-adapters/tests/vectors`; `heard.json` is whole conversations with the fake agent, each line that crossed and what was made of it. After a change to the TypeScript, in `packages/provider-adapters`:
 
 ```sh
 ALTHAR_WRITE_VECTORS=1 bunx vitest run tests/vectors --maxWorkers=1
 ```
 
-The two clients with the same agents, each a process, are compared there too:
+The two clients with the same agents, each a process, and with one server that plays a provider's answers, are compared there too:
 
 ```sh
 cargo build -p althar-agents --example heard
 cd packages/provider-adapters
-ALTHAR_RUST_AGENT_CLIENT=$(git rev-parse --show-toplevel)/target/debug/examples/heard bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts --maxWorkers=1
+ALTHAR_RUST_AGENT_CLIENT=$(git rev-parse --show-toplevel)/target/debug/examples/heard bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts tests/vectors/usageLive.test.ts --maxWorkers=1
 ```
 
 `.github/workflows/runtime.yml` runs all of it.

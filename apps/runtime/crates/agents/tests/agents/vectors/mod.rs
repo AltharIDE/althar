@@ -14,6 +14,7 @@ mod programs;
 mod registry;
 #[cfg(unix)]
 mod servers;
+mod usage;
 
 use serde_json::Value;
 

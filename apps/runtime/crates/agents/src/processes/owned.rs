@@ -149,6 +149,11 @@ impl Processes {
         &self.background
     }
 
+    /// The environment Althar runs in, which theirs come of.
+    pub(crate) fn parent(&self) -> &Variables {
+        &self.parent
+    }
+
     /// Starts a command in a folder. Cut short, it leaves nothing running.
     pub async fn spawn(
         &self,

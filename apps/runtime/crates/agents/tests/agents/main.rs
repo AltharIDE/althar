@@ -12,4 +12,6 @@ mod registry;
 mod support;
 #[cfg(unix)]
 mod tree;
+#[cfg(unix)]
+mod usage;
 mod vectors;

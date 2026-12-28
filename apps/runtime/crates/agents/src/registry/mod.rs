@@ -36,6 +36,7 @@ pub use session::{
 };
 pub use shell_folder::ShellFolder;
 pub use sign_in::Provider;
+pub(crate) use sign_in::open_code_pays;
 
 use crate::failures::session_log::codex_log_said;
 use crate::paths::join;

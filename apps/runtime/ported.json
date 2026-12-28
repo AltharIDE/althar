@@ -103,7 +103,7 @@
       "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"]
     },
     "packages/provider-adapters/tests/connection/qualification.test.ts": {
-      "rust": ["apps/runtime/crates/agents/src/connection/qualification.rs", "apps/runtime/crates/agents/examples/heard.rs"]
+      "rust": ["apps/runtime/crates/agents/src/connection/qualification.rs", "apps/runtime/crates/agents/examples/heard/main.rs"]
     },
     "packages/provider-adapters/tests/connection/questionWords.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
@@ -240,9 +240,12 @@
       "rust": ["apps/runtime/crates/agents/src/registry/shell_folder.rs", "apps/runtime/crates/agents/tests/agents/registry.rs"]
     },
     "packages/provider-adapters/tests/registry/strategy.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/registry.rs", "apps/runtime/crates/agents/tests/agents/vectors/registry.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json"],
-      "owed": "What each usage channel reads comes with usage, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/registry.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/registry.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/usage.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/registry.json", "apps/runtime/crates/agents/tests/vectors/usage.json"]
     },
     "packages/provider-adapters/tests/servers/agentServers.test.ts": {
       "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs", "apps/runtime/crates/agents/tests/agents/vectors/servers.rs"],
@@ -308,12 +311,26 @@
       "none": "It holds the fake agent, which stays the TypeScript's for both runtimes."
     },
     "packages/provider-adapters/tests/usage/usage.test.ts": {
-      "rust": ["apps/runtime/crates/agents/tests/agents/vectors/events.rs"],
-      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json"],
-      "owed": "Codex's app-server and its limits come with usage, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/vectors/events.rs",
+        "apps/runtime/crates/agents/tests/agents/vectors/usage.rs",
+        "apps/runtime/crates/agents/tests/agents/usage.rs",
+        "apps/runtime/crates/agents/examples/heard/usage.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/events.json", "apps/runtime/crates/agents/tests/vectors/usage.json"]
     },
     "packages/provider-adapters/tests/usage/usageSources.test.ts": {
-      "owed": "It comes with usage, a later piece of the agents (R3)."
+      "rust": [
+        "apps/runtime/crates/agents/tests/agents/vectors/usage.rs",
+        "apps/runtime/crates/agents/tests/agents/usage.rs",
+        "apps/runtime/crates/agents/src/usage/pairs.rs",
+        "apps/runtime/crates/agents/src/usage/reader/tests.rs",
+        "apps/runtime/crates/agents/src/usage/credentials.rs",
+        "apps/runtime/crates/agents/src/usage/string_finder.rs",
+        "apps/runtime/crates/agents/examples/heard/usage.rs"
+      ],
+      "vectors": ["apps/runtime/crates/agents/tests/vectors/usage.json", "apps/runtime/crates/agents/tests/vectors/credentials.json"],
+      "none": "That the registry is frozen and the package exports no reader of a test's is the TypeScript's own: the Rust's data is static, and a policy is the crate's alone."
     },
     "packages/runtime/tests/kit/git/commitIdentity.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/identity.rs"],
