@@ -21,6 +21,7 @@ use crate::code_hosts::gitlab::{GITLAB_HOSTING, GitLab, access_gitlab};
 use crate::credentials::AdapterOptions;
 use crate::http::{Fetch, without_trailing_slashes};
 use crate::model::{CodeHost, Hosting, Product, Service, Tracker};
+use crate::trackers::clickup::{ClickUp, access_clickup};
 use crate::trackers::linear::{Linear, access_linear};
 use crate::trackers::trello::{Trello, access_trello};
 
@@ -534,6 +535,8 @@ static CLICKUP_INFO: ProductInfo = ProductInfo {
         prefixes: &["pk_"],
         ..plain(Product::ClickUp, Service::ClickUp, "ClickUp").token
     },
+    make: Some(|options| tracker_alone(ClickUp::new(&options))),
+    access: Some(access_clickup),
     // ClickUp allows a hundred calls a minute on most of its plans.
     paced: Some(600),
     ..plain(Product::ClickUp, Service::ClickUp, "ClickUp")

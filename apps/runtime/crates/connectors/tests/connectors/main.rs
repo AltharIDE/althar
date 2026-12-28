@@ -98,6 +98,7 @@ adapters! {
     linear_does_as_the_typescript_does: "linear",
     asks_for_linears_resources_as_the_typescript_does: "linearResources",
     trello_does_as_the_typescript_does: "trello",
+    clickup_does_as_the_typescript_does: "clickup",
     the_bitbuckets_do_as_the_typescript_does: "bitbucket",
     bitbucket_cloud_answers_as_the_typescript_does: "bitbucketCloudAnswers",
     the_bitbuckets_say_what_a_merge_needs_as_the_typescript_does: "bitbucketRules",
@@ -114,6 +115,7 @@ fn product_of(call: &str) -> Option<&str> {
     match call {
         "accessBitbucketCloud" => return Some("bitbucket_cloud"),
         "accessBitbucketDataCenter" => return Some("bitbucket_dc"),
+        "accessClickUp" => return Some("clickup"),
         "accessGitHub" => return Some("github"),
         "accessGitLab" => return Some("gitlab"),
         "accessJira" => return Some("jira_cloud"),

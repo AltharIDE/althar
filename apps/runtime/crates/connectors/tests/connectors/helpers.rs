@@ -15,7 +15,7 @@ use althar_connectors::trackers::jira::text::{
 use althar_connectors::trackers::linear::resources::{
     LinearResource, linear_relation_change, linear_relations_request,
 };
-use althar_connectors::trackers::{linear, trello};
+use althar_connectors::trackers::{clickup, linear, trello};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use url::form_urlencoded::Serializer;
@@ -263,6 +263,7 @@ impl Play for Helpers {
                 "accessGitLab" => self.access(gitlab::access_gitlab, &step.input[0]).await,
                 "accessLinear" => self.access(linear::access_linear, &step.input[0]).await,
                 "accessTrello" => self.access(trello::access_trello, &step.input[0]).await,
+                "accessClickUp" => self.access(clickup::access_clickup, &step.input[0]).await,
                 "accessBitbucketCloud" => {
                     let access = cloud::access_bitbucket_cloud;
                     self.access(access, &step.input[0]).await
