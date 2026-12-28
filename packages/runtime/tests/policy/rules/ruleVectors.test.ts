@@ -92,7 +92,9 @@ const keep = (file: string | URL, commands: ReadonlyArray<string>, tools: Readon
   kept.kept()
 }
 
-describe('the rules, kept for the Rust to answer the same', () => {
+// The disk they are asked on is made up of Linux's paths, which Node reads otherwise on Windows; the Rust answers for them on
+// every system.
+describe.skipIf(process.platform === 'win32')('the rules, kept for the Rust to answer the same', () => {
   it(
     'answer every command of the corpus',
     () => {
