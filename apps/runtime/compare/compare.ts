@@ -49,7 +49,7 @@ const opened = (database: string, worktreeRoot: string) =>
         accountsRoot: folder('accounts'),
         artifactsRoot: artifactsOf(database),
         agentsRoot: folder('agents'),
-        busy: { machine: ROOMY },
+        busy: { machine: ROOMY, pressure: false },
         checksAppear: Duration.zero,
       }),
     )

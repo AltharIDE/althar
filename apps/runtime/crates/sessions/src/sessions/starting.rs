@@ -265,7 +265,7 @@ impl Core {
                 ..Brief::default()
             },
             blocked,
-            next_lead: None,
+            ..Taking::default()
         };
         let running = self.activate(connected, taking, call).await?;
         *made = None;

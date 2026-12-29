@@ -1,23 +1,63 @@
-//! The `threads` area's reads of one item (packages/runtime/src/api/threads.ts), and the `collections` area's one call
+//! The `threads` area's reads of a thread and of its items (packages/runtime/src/api/threads.ts), and the `collections` area's one call
 //! (packages/runtime/src/api/collections.ts): how a window opens on what it shows, and keeps it.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
+use althar_record::Writing;
 use althar_rt_place::worktrees::file_bytes::PieceAsked;
 use althar_rt_read::cards::Cards;
 use althar_rt_read::collections;
 use althar_rt_read::files::{self, Asking};
 use althar_rt_read::items::item_shown;
 use althar_rt_read::output;
+use althar_rt_read::thread::spending::Paying;
+use althar_rt_read::thread::{Beside, gallery, page, thread};
 use althar_rt_store::ReadError;
 use althar_wire::generated::{
     CollectionsRead, FilePiece, GetCollectionsPayload, GetThreadItemPayload, GetThreadItemsPayload,
-    OutputText, ReadCanvasPiecePayload, ReadFilePiecePayload, ReadOutputPayload, ThreadItem,
+    GetThreadPayload, OutputText, ReadCanvasPiecePayload, ReadFilePiecePayload, ReadOutputPayload,
+    ThreadItem, ThreadSnapshot,
 };
 use althar_wire::server::Answered;
 
-use crate::errors::read_failed;
+use crate::errors::{act_failed, read_failed};
+use crate::held::HeldHere;
 use crate::{Asked, lane};
+
+/// `GetThread`. A page of what came earlier says no places: a client watches from the latest.
+///
+/// Asked to read past what is kept (`fresh`), it does no more: nothing git said is kept here, each is asked as it is read.
+/// Where its task's branches stand on their remotes is still what git and Althar's own pushes noted, as no remote is asked.
+pub async fn get_thread(
+    (services, caller, payload): Asked<GetThreadPayload>,
+) -> Answered<ThreadSnapshot> {
+    let agents = &services.agents;
+    let beside = Beside {
+        paying: Paying {
+            agents: agents.base.agents.clone(),
+            plan_usage: agents.plan_usage.clone(),
+            facts: agents.facts.clone(),
+        },
+        limits: agents.limits.clone(),
+        held: Arc::new(HeldHere(services.sessions.clone())),
+    };
+    let asking = page::Asking {
+        before: payload.before,
+        limit: payload.limit,
+    };
+    let (thread_id, lane) = (payload.thread_id, lane(&caller));
+    let opened = thread(&services.queries, lane, &beside, thread_id.clone(), asking).await;
+    let opened = opened.map_err(act_failed("GetThread"))?;
+    if opened.gallery_behind {
+        let write = move |writing: &Writing<'_>| gallery::keep(writing, &thread_id);
+        // Read again from its reports as the thread is next opened, where it couldn't be kept.
+        if let Err(error) = services.ledger.write(None, write).await {
+            tracing::warn!(error = %error, "Could not keep the screenshots a lead handed");
+        }
+    }
+    Ok(opened.snapshot)
+}
 
 /// `GetThreadItem`.
 pub async fn get_thread_item(

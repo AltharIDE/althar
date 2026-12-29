@@ -17,7 +17,7 @@ use althar_rt_place::agents::accounts::Account;
 use althar_rt_place::policy::permissions::RequestContext;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::items::recorder::{BetweenTurns, ContextTrail, Recorder};
-use althar_rt_store::live::TurnStopper;
+use althar_rt_store::live::{LeftShown, TurnStopper};
 use althar_tools::server::Granted;
 use tokio::sync::{OnceCell, watch};
 
@@ -26,6 +26,7 @@ use super::laid_skills::LaidSkills;
 use super::left_running::{InHand, LeftRunning, still_busy};
 use super::ports::{Place, Times};
 use super::readings::Reading;
+use crate::briefs::compact::ContextUsed;
 use crate::lead_choice::LeadChoice;
 use crate::state::context::{ContextKept, LastUse, Occupied};
 use crate::state::limits::LEFT_STOPS_WITHIN;
@@ -258,7 +259,47 @@ pub(super) struct Holds {
     pub skills: LaidSkills,
 }
 
+/// A session as it stands, for what reads its thread (`RunningSummary`, packages/runtime/src/sessions/state.ts).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    pub session_id: String,
+    /// When the turn running started, and when its last ended, in milliseconds.
+    pub turn_started_at: Option<i64>,
+    pub turn_ended_at: Option<i64>,
+    /// How full its context is; none until its agent says.
+    pub context: Option<ContextUsed>,
+    /// What it left running in the background.
+    pub background: Vec<LeftShown>,
+    /// On its way out, not one to carry on with.
+    pub stopping: bool,
+    /// Who leads from its next turn, where that was changed.
+    pub next_lead: Option<LeadChoice>,
+    /// Another is taking its thread over.
+    pub handing_over: bool,
+    /// Its folder moved under it, or is moving.
+    pub moved: bool,
+    /// Its turn is tried again only once the person says so.
+    pub held_for_recovery: bool,
+}
+
 impl Running {
+    /// How it stands now.
+    pub fn summary(&self) -> Summary {
+        let now = self.now();
+        Summary {
+            session_id: self.session_id.clone(),
+            turn_started_at: now.turn.as_ref().map(|turn| turn.started_at),
+            turn_ended_at: now.last.turn_ended_at,
+            context: now.context.used,
+            background: now.background.iter().map(LeftRunning::shown).collect(),
+            stopping: now.stopping,
+            next_lead: now.next_lead.clone(),
+            handing_over: now.handing_over,
+            moved: now.moved || now.moving,
+            held_for_recovery: now.held == Some(Held::Recovery),
+        }
+    }
+
     pub fn now(&self) -> MutexGuard<'_, Now> {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }

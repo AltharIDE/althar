@@ -228,7 +228,7 @@ impl Deltas {
     }
 }
 
-fn left(command: &LeftShown) -> BackgroundCommand {
+pub(crate) fn left(command: &LeftShown) -> BackgroundCommand {
     BackgroundCommand {
         command: command.command.clone(),
         ended: (command.ended.as_ref()).map(|(at, code)| BackgroundCommandEnded {

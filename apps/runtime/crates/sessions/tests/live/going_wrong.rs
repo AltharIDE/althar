@@ -88,6 +88,7 @@ async fn a_lost_session_is_started_afresh_and_given_what_waits() {
     runtime.say("Fix it").await;
     let turns = runtime.turns(3).await;
     assert_eq!(turns, ["completed", "failed:session_lost", "completed"]);
+    assert_eq!(runtime.sessions().handing_over(THREAD), None);
     assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);
     assert_eq!(
         runtime.rows(SESSIONS),
@@ -168,6 +169,10 @@ async fn a_stop_as_a_lost_session_is_handed_over_stops_the_thread() {
         runtime.rows(SESSIONS).contains("starting")
     });
     runtime.as_time_goes(starting).await;
+    // Its thread says who takes it, as the lost one is on its way out.
+    let taking = runtime.sessions().handing_over(THREAD).unwrap();
+    assert_eq!(taking.agent_id, "codex");
+    assert!(runtime.sessions().summary(THREAD).unwrap().handing_over);
     runtime.sessions().stop(THREAD).await.unwrap();
     held.open();
     let stopped = until("the lost session stops", || {
@@ -175,6 +180,7 @@ async fn a_stop_as_a_lost_session_is_handed_over_stops_the_thread() {
     });
     runtime.as_time_goes(stopped).await;
     runtime.settled().await;
+    assert_eq!(runtime.sessions().handing_over(THREAD), None);
     assert_eq!(
         runtime.rows(SESSIONS),
         r#"[["codex","completed"],["codex","failed"]]"#

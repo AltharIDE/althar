@@ -78,34 +78,6 @@ pub(super) struct Fitted {
     pub request: RequestContext,
 }
 
-/// The variables that sign the person in to a code host: a token, or a way to one.
-const SIGN_INS: [&str; 11] = [
-    "GH_TOKEN",
-    "GH_ENTERPRISE_TOKEN",
-    "GITHUB_TOKEN",
-    "GITHUB_ENTERPRISE_TOKEN",
-    "GLAB_TOKEN",
-    "GITLAB_TOKEN",
-    "GITLAB_ACCESS_TOKEN",
-    "SSH_AUTH_SOCK",
-    "SSH_ASKPASS",
-    "GIT_ASKPASS",
-    "GIT_SSH",
-];
-
-/// How git reaches a host over SSH for an agent signed out: by none of the person's keys, agents or settings, in place of a
-/// command of theirs that may name a key.
-const SSH_SIGNED_OUT: &str =
-    "ssh -F none -o BatchMode=yes -o IdentityAgent=none -o IdentityFile=none";
-
-/// What the environment of an agent that reads what a stranger wrote adds to `reaching`'s, which takes the hosts' tools'
-/// folders and git's helpers away: every agent is given these of Althar's own environment (`child_environment`), and one
-/// that reviews a stranger's change is signed out of them all. Empty, each reads as not set to git, ssh and the hosts' tools.
-fn without_tokens() -> Variables {
-    let none = SIGN_INS.into_iter().map(|name| (name, ""));
-    none.chain([("GIT_SSH_COMMAND", SSH_SIGNED_OUT)]).collect()
-}
-
 /// A repository's branches a push to which always asks: its default, and what its work goes into.
 fn kept_branches(thread: &TaskThread) -> Vec<String> {
     let mut branches = Vec::new();
@@ -224,9 +196,6 @@ impl Core {
         let session_id = connecting.session_id.as_str();
         let holding = Holding::of(thread);
         let mut env = self.agents.env(&connecting.account);
-        if holding.untrusted {
-            env = without_tokens().with(&env);
-        }
         // Whose work it is, in its environment, so all it starts is counted as that work's however it runs.
         let work = match thread {
             ThreadContext::Coordinator(coordinator) => Work::Coordinator(&coordinator.project_id),

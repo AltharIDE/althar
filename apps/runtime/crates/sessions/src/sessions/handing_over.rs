@@ -24,6 +24,7 @@ use super::loading::{Loaded, Loading};
 use super::ports::{Picking, Route, Routing};
 use super::running::{Running, StopReason, StopRequest};
 use super::starting::{Asked, Starts};
+use crate::lead_choice::LeadChoice;
 use crate::never_started::Unstarted;
 use crate::state::thread::{Brief, Starting, ThreadContext, Why};
 use crate::state::words::{lost_words, started_afresh_words};
@@ -146,6 +147,13 @@ impl Core {
             ..Starts::default()
         };
         call.still_wanted(agent_id)?;
+        let to = LeadChoice {
+            agent_id: fresh.agent.id.clone(),
+            model: fresh.model.clone(),
+            effort: fresh.effort.clone(),
+        };
+        let picked = previous.now().next_lead.clone();
+        let handing = self.handings.begin(thread_id, to, picked);
         let session_id = self
             .begin(&starts, &loaded, &fresh.agent.id, &fresh.account)
             .await?;
@@ -193,6 +201,7 @@ impl Core {
             },
             blocked,
             next_lead,
+            handing: Some(handing),
         };
         self.activate(connected, taking, call).await?;
         *made = None;

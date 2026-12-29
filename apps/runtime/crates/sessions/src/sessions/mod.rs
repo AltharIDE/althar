@@ -13,6 +13,7 @@ mod delivering;
 pub mod errors;
 mod flushing;
 pub mod fresh_copies;
+mod handing;
 mod handing_over;
 mod hearing;
 pub mod here;
@@ -62,6 +63,7 @@ use althar_tools::server::ToolServer;
 
 use self::calls::Calls;
 use self::fresh_copies::FreshCopies;
+use self::handing::Handings;
 use self::keeping::Keeper;
 use self::ports::{AgentsHere, AroundTurns, FoldersReady, MayRun, Outfit, Times};
 use self::recovering::Recovery;
@@ -131,6 +133,8 @@ pub(crate) struct Core {
     /// Held while a thread's session is started, stopped or handed over.
     locks: KeyedLock,
     calls: Calls,
+    /// The fresh sessions taking a thread now.
+    handings: Handings,
     /// Where what a session holds is let go of: open until every session is.
     closing: Arc<Scope>,
     never_started: NeverStarted,

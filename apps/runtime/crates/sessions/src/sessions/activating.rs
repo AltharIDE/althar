@@ -29,6 +29,7 @@ use super::Core;
 use super::calls::StartCall;
 use super::connecting::{Connected, Connecting};
 use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
+use super::handing::UnderWay;
 use super::keeping::{Keeper, process_gone};
 use super::running::{Aside, Now, Running, Spent, StopRequest};
 use crate::briefs::{AsideState, aside_state};
@@ -45,6 +46,8 @@ pub(super) struct Taking {
     pub blocked: Option<HashSet<String>>,
     /// Who leads it from its first turn, where that was picked while it took over.
     pub next_lead: Option<LeadChoice>,
+    /// What says it is under way: over in one step with the thread being its.
+    pub handing: Option<UnderWay>,
 }
 
 /// What a session's row says once it takes its thread.
@@ -115,7 +118,7 @@ impl Core {
     pub(super) async fn activate(
         self: &Arc<Self>,
         connected: Connected,
-        taking: Taking,
+        mut taking: Taking,
         call: StartCall,
     ) -> Result<Arc<Running>, SessionError> {
         let agent_id = connected.connecting.agent.id.clone();
@@ -143,10 +146,14 @@ impl Core {
             self.discard(connected, &error.to_string(), false).await;
             return Err(error.into());
         }
+        let handing = taking.handing.take();
         let (running, events) = self.running_of(connected, taking, before);
         let running = Arc::new(running);
-        self.running()
-            .insert(running.thread_id().to_owned(), running.clone());
+        {
+            let mut all = self.running();
+            all.insert(running.thread_id().to_owned(), running.clone());
+            drop(handing);
+        }
         // Supervised from the moment its thread is its: whatever ends it from here is recorded by that.
         self.supervise(&running);
         self.keep_readings(&running);

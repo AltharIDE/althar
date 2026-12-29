@@ -395,31 +395,34 @@ impl Limits {
         Ok(found)
     }
 
-    /// The agents' models as they are now, to say whether choices run the same one.
-    pub async fn models_now(&self) -> Result<ModelsNow, ActError> {
-        Ok(ModelsNow {
+    /// The agents' models as they are now, to tell whether two choices run the same one by, as the ranking reads it.
+    pub async fn same_models(&self) -> Result<SameModels, ActError> {
+        Ok(SameModels {
+            limits: self.clone(),
             catalog: self.0.parts.models.catalog().await?,
             facts: self.0.parts.facts.all(),
-            limits: self.clone(),
         })
+    }
+
+    /// Whether two choices run the same model, against the agents' models as they are now.
+    pub async fn same_model(&self, a: Choice<'_>, b: Choice<'_>) -> Result<bool, ActError> {
+        Ok(self.same_models().await?.is_same(a, b))
     }
 }
 
-/// The agents' models as they were read, for choices to be told apart by.
-pub struct ModelsNow {
+/// The agents' models at one moment, which two choices are held to.
+pub struct SameModels {
     limits: Limits,
     catalog: Vec<AgentModels>,
     facts: Arc<Facts>,
 }
 
-impl ModelsNow {
-    /// Whether two choices run the same model, whichever agents offer it, as the ranking reads it.
-    pub fn same(&self, a: Choice<'_>, b: Choice<'_>) -> bool {
-        let [a, b] = [a, b].map(|one| {
-            let limits = &self.limits;
-            limits.choice_keys(&self.catalog, &self.facts, Some(one))
-        });
-        b.iter().any(|key| a.contains(key))
+impl SameModels {
+    /// Whether two choices run the same model, whichever agents offer it.
+    pub fn is_same(&self, a: Choice<'_>, b: Choice<'_>) -> bool {
+        let keys = |one| (self.limits).choice_keys(&self.catalog, &self.facts, Some(one));
+        let a = keys(a);
+        keys(b).iter().any(|key| a.contains(key))
     }
 }
 

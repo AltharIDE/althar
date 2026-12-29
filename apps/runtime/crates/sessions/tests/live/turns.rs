@@ -241,6 +241,32 @@ async fn a_turn_its_agent_dies_in_is_never_sent_again_by_itself() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_says_how_it_stands_in_its_turn_and_after() {
+    let runtime = led().await;
+    let stands = || runtime.sessions().summary(THREAD).unwrap();
+    let rested = stands();
+    assert_eq!(rested.turn_started_at, None);
+    assert!(rested.turn_ended_at.is_some());
+    assert_eq!(rested.background, []);
+    let serves = json!([{ "serve": true }, { "steered": "takes" }]);
+    runtime.script.then("lead", serves);
+    runtime.say("Serve it").await;
+    at_work(&runtime, 2).await;
+    // Its agent says so as its turn goes on.
+    until("a command runs", || !stands().background.is_empty()).await;
+    let working = stands();
+    assert!(working.turn_started_at > rested.turn_ended_at);
+    let left = &working.background[..];
+    let [left] = left else {
+        panic!("one command left running, not {left:?}");
+    };
+    assert!(left.command.contains("bun dev"), "{left:?}");
+    assert!(!working.stopping && !working.handing_over && !working.held_for_recovery);
+    runtime.sessions().stop(THREAD).await.unwrap();
+    assert_eq!(runtime.sessions().summary(THREAD), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_stopped_in_its_turn_records_it_first() {
     let runtime = led().await;
     runtime.script.then("lead", json!([{ "steered": "takes" }]));

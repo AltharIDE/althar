@@ -449,9 +449,13 @@ impl Runtime {
     /// What `doing` gives, the store's clock moving on with the computer's while it waits.
     pub async fn as_time_goes<T>(&self, doing: impl Future<Output = T>) -> T {
         let moving = async {
+            let mut last = Instant::now();
             loop {
                 tokio::time::sleep(Duration::from_millis(1)).await;
-                self.home.clock.advance(Duration::from_millis(1)).await;
+                // As much as went by: a busy computer's turns take longer than what is slept.
+                let by = Duration::from_millis(last.elapsed().as_millis() as u64);
+                self.home.clock.advance(by).await;
+                last += by;
             }
         };
         tokio::select! {

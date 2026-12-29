@@ -5,7 +5,7 @@
 
 use althar_wire::generated::{
     BoardTask, BoardTaskPlan, CanvasDetail, CanvasSummary, ChangeSummary, HeldForLimit, HomeTask,
-    TaskCard,
+    SessionSummary, SmallChangeItemContent, TaskCard, TaskRepositoryHere, ThreadSnapshotTask,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -63,7 +63,7 @@ const CARD: [&str; 13] = [
 ];
 
 macro_rules! cards {
-    ($($card:ident)*) => {$(
+    ($($card:ident $([$($list:ident)*])?)*) => {$(
         impl SaysNulls for $card {
             fn say_nulls(&mut self, said: &Value) {
                 keep(&mut self.extra, said, &CARD);
@@ -71,11 +71,18 @@ macro_rules! cards {
                 part(&mut self.change, said, "change");
                 part(&mut self.earlier, said, "earlier");
                 part(&mut self.waits, said, "waits");
+                $($(self.$list.say_nulls(&said[stringify!($list)]);)*)?
             }
         }
     )*};
 }
-cards! { BoardTask HomeTask TaskCard }
+cards! { BoardTask [here] HomeTask [here] TaskCard }
+
+impl SaysNulls for TaskRepositoryHere {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["remote"]);
+    }
+}
 
 impl SaysNulls for BoardTaskPlan {
     fn say_nulls(&mut self, said: &Value) {
@@ -93,9 +100,46 @@ impl SaysNulls for ChangeSummary {
     }
 }
 
+impl SaysNulls for SmallChangeItemContent {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["reviewer"]);
+        keep(&mut self.lead.extra, &said["lead"], &["effort"]);
+        part(&mut self.change, said, "change");
+    }
+}
+
 impl SaysNulls for HeldForLimit {
     fn say_nulls(&mut self, said: &Value) {
         keep(&mut self.extra, said, &["accountId"]);
+    }
+}
+
+impl SaysNulls for SessionSummary {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["nextLead", "standsIn"]);
+    }
+}
+
+impl SaysNulls for ThreadSnapshotTask {
+    fn say_nulls(&mut self, said: &Value) {
+        const TASK: [&str; 12] = [
+            "checksBack",
+            "conflictUnchecked",
+            "conflictUnsent",
+            "end",
+            "goal",
+            "handedBack",
+            "madeChangeAt",
+            "notInWorkspace",
+            "placing",
+            "review",
+            "unshipped",
+            "workerId",
+        ];
+        keep(&mut self.extra, said, &TASK);
+        self.changes.say_nulls(&said["changes"]);
+        self.here.say_nulls(&said["here"]);
+        part(&mut self.waits, said, "waits");
     }
 }
 

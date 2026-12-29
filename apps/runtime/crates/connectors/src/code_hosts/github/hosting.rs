@@ -7,9 +7,11 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use serde_json::{Value, json};
+use url::Url;
 
 use super::{PRODUCT, repo_path};
 use crate::code_hosts::mentions::mentioned;
+use crate::http::{host_of, without_trailing_slashes};
 use crate::json::{Fields, Num};
 use crate::model::{
     Assignees, Called, ChangeRequest, FindBy, HostAllowance, HostCalls, HostCli, HostWords,
@@ -69,6 +71,19 @@ pub static GITHUB_TRACKING: LazyLock<TrackerCapabilities> = LazyLock::new(|| {
     }
 });
 
+/// Whether an API's address is an Enterprise Server's.
+pub(super) fn is_server(api_url: &str) -> bool {
+    without_trailing_slashes(api_url).ends_with("/api/v3")
+}
+
+/// Where a picture for a conversation is uploaded: GitHub's uploads host, beside its own (github.com's, or a ghe.com
+/// tenant's), as its own CLI attaches one (gh 2.99, --attach). Enterprise Server takes none.
+pub(super) fn uploads_of(api_url: &str, web_url: &str) -> Option<String> {
+    let host = Url::parse(web_url).ok().map(|url| host_of(&url));
+    let host = host.filter(|_| !is_server(api_url))?;
+    Some(format!("https://uploads.{host}/user-attachments/assets"))
+}
+
 /// What GitHub does its own way as a code host.
 pub static GITHUB_HOSTING: Hosting = Hosting {
     service: "GitHub",
@@ -88,6 +103,7 @@ pub static GITHUB_HOSTING: Hosting = Hosting {
     teams: true,
     branch_checks: true,
     own_verdicts: false,
+    pictures: |api_url, web_url| uploads_of(api_url, web_url).is_some(),
     themed_pictures: true,
     merges_at_head: true,
     // Its auto-merge checks the head only as it is turned on: a later push by a writer leaves it on, so it merges that head.

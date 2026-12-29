@@ -40,7 +40,7 @@ pub fn on_board(
     };
     let changed = on_git.as_ref().filter(|_| no_change);
     let changed =
-        changed.map(|said| json!({ "files": said.files, "add": said.add, "del": said.del }));
+        changed.map(|said| json!({ "files": said.files.len(), "add": said.add, "del": said.del }));
     // A change ready with nothing on its branch and no pull request open or merged: nothing to accept, as Done would settle.
     let nothing = facts.details
         && ready
@@ -49,7 +49,7 @@ pub fn on_board(
         && (no_change || closed)
         && on_git
             .as_ref()
-            .is_none_or(|said| said.commits == 0 && said.files == 0)
+            .is_none_or(|said| said.commits == 0 && said.files.is_empty())
         && nothing_built(facts, &row.id)?;
     put_true(&mut card, "nothingBuilt", nothing);
     put(&mut card, "state", row.state.as_str());

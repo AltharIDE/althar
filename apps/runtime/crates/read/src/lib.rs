@@ -41,6 +41,7 @@ pub mod search;
 pub mod sent;
 pub mod standing;
 pub mod tasks;
+pub mod thread;
 pub mod tools;
 pub mod worktrees;
 

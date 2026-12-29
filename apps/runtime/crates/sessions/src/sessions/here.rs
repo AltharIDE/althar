@@ -324,8 +324,8 @@ impl AgentsHere for Here {
 
     fn same_model(&self) -> BoxFuture<'_, Result<SameModel, ActError>> {
         Box::pin(async move {
-            let models = self.0.limits.models_now().await?;
-            let same = move |a: &LeadChoice, b: &LeadChoice| models.same(choice(a), choice(b));
+            let models = self.0.limits.same_models().await?;
+            let same = move |a: &LeadChoice, b: &LeadChoice| models.is_same(choice(a), choice(b));
             Ok(Box::new(same) as SameModel)
         })
     }

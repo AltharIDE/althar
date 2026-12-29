@@ -14,11 +14,12 @@ use super::calls::Calls;
 use super::errors::{STOPPED_STARTING, SessionError, SessionFailed, panicked_starting};
 use super::keeping::Keeper;
 use super::recovering::Recovery;
-use super::running::{Running, StopReason, StopRequest};
+use super::running::{Running, StopReason, StopRequest, Summary};
 use super::sending::{Accepted, Message};
 use super::starting::{Asked, Starts};
 use super::{Core, Parts};
 use crate::input::batches::InputBatches;
+use crate::lead_choice::LeadChoice;
 use crate::never_started::NeverStarted;
 use crate::turns::steering::Steering;
 
@@ -86,6 +87,7 @@ impl Sessions {
                 running: Default::default(),
                 locks: Default::default(),
                 calls: Calls::default(),
+                handings: Default::default(),
                 closing: Arc::new(Scope::new()),
                 never_started,
                 retired: Default::default(),
@@ -167,6 +169,16 @@ impl Sessions {
                 running.wake.offer(());
             }
         }
+    }
+
+    /// The session on a thread, as it stands now.
+    pub fn summary(&self, thread_id: &str) -> Option<Summary> {
+        Some(self.0.on(thread_id)?.summary())
+    }
+
+    /// Who takes a thread over, while a fresh session does.
+    pub fn handing_over(&self, thread_id: &str) -> Option<LeadChoice> {
+        self.0.handing_over(thread_id)
     }
 
     /// Every session running.

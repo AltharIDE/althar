@@ -204,6 +204,19 @@ export const turns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a command a coordinator leaves running past its turn, which goes with its session',
+    seed: 'opened',
+    turns: { coordinator: [[{ serve: true }, { say: 'It runs.' }], [{ say: 'It still does.' }]] },
+    steps: [
+      ...opened,
+      said('Serve it'),
+      goesBy,
+      said('Does it run?'),
+      goesBy,
+      { call: 'StopSession', with: { threadId: coordinator } },
+    ],
+  },
+  {
     // With no turns written, the fake plays the scenario its prompt names.
     name: 'what a coordinator asks the person, answered as it waits, and once it has gone',
     seed: 'opened',

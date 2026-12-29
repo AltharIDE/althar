@@ -1808,6 +1808,43 @@
     "packages/runtime/tests/sessions/turns/fullDisk.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/live/ways_out.rs", "apps/runtime/crates/sessions/tests/live/going_wrong.rs"],
       "owed": "A stop with no room, a turn whose end can’t be written and what waits given again are held; a full disk said at once in the room kept beside the store, and each write that met it, are owed (R3)."
+    },
+    "packages/runtime/tests/read/queries/checksWent.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/checksWent.json"]
+    },
+    "packages/runtime/tests/read/queries/graph.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/graphs.json"]
+    },
+    "packages/runtime/tests/read/queries/graphRead.test.ts": {
+      "owed": "Its rounds, a Ship's and follow-ups among them, are held on copies of a task varied by hand (apps/runtime/compare/threads.test.ts), not by its own case."
+    },
+    "packages/runtime/tests/read/queries/itemsRead.test.ts": {
+      "owed": "Items of every kind, whole or not, are held as a thread's pages show them (apps/runtime/compare/threads.test.ts, over apps/runtime/compare/odd.ts), not case by case."
+    },
+    "packages/runtime/tests/read/queries/threadPlans.test.ts": {
+      "owed": "Which indexes each read of a thread finds its rows by isn't held: the Rust's statements are the TypeScript's but where they are joined."
+    },
+    "packages/runtime/tests/read/usage/spending.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/thread/spending/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/spending.json"]
+    },
+    "packages/runtime/tests/workflow/pullRequests/screenshotsComment.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/screenshots.json"],
+      "owed": "What goes up, how many changed and where they stand are held; the comment itself comes with posting it (R4)."
+    },
+    "packages/runtime/tests/workflow/pullRequests/pullRequestScreenshots.test.ts": {
+      "owed": "Where a task's screenshots stand on its pull request is held on the cards and heads of threads (apps/runtime/compare/threads.test.ts); posting them, by hand or by the rules, comes with pull requests (R4)."
+    },
+    "packages/runtime/tests/workflow/runs/evidenceGallery.test.ts": {
+      "owed": "What a thread shows of it, brought up from what is kept, is held by apps/runtime/compare/threads.test.ts, and read with its reports in one transaction, so none comes between; its edits through report_step come with reporting (R3)."
+    },
+    "packages/runtime/tests/workflow/runs/shipRoute.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/shipRoutes.json"],
+      "owed": "The route a thread offers and the stop a Ship is at are held; shipping comes with it (R4)."
     }
   }
 }
