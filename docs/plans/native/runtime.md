@@ -282,9 +282,25 @@ Closing the last window already leaves work running wherever Althar stays in rea
 - **What outlives it is the whole runtime.** The store has one writer, and a session alone couldn't have a permission answered, a tool served or a follow-up run. The agents stay the runtime's children, so a crash of the runtime itself still ends their turns, as now.
 - **The app attaches.** It finds a running runtime by its profile's private endpoint, as the command line does, and proves it is the person's own window with a secret from the keychain. The pipe it starts the runtime with can't be taken up again by a second app. An agent's script running as the person must not be able to pass for the window: this is the part to get right first.
 - **Quit still means quit.** With work under way it asks, as now, and "Keep working" becomes a real answer on every edge. The runtime left behind ends by itself once nothing runs and no automation is due, and says so in a notification where it waits on the person. Nothing spends tokens where the person can't see it.
-- **Updates.** A new window attaches to an older runtime (clients of another version are already read), which gives way to its own new version once idle.
+- **Updates** need a path of their own, below.
 - **What the app lends the runtime** goes missing while it is away: sealing secrets, the page beside a conversation, the computer's apps, notifications. Each says it waits for the app, or is refused by name.
 - **By system.** macOS ties folder permissions to the app that started a process, so the runtime needs its own identity there. Windows' job object must let it go. A Flatpak ends what it started unless the portal keeps it in the background.
+
+**How an update goes in while work runs.** Read on 29 December 2026:
+
+| | What outlives the app | An update |
+|---|---|---|
+| Orca | A daemon that owns the terminals; Quit leaves them running, and [Quit and Stop All Sessions](https://github.com/stablyai/orca/pull/32153) was added since | The old daemon is kept beside the new one for the terminals it has. Several generations at once have a cost: [terminals froze](https://github.com/stablyai/orca/pull/59275) on a kept one |
+| Paradev (Superset before) | [A daemon that owns the terminals](https://paradev.com/blog/terminal-daemon-deep-dive), the app its client | A daemon of another protocol is shut down and started anew |
+| T3 Code | Its server only where it is installed as [a background service](https://github.com/pingdotgg/t3code/blob/main/docs/user/background-service.md) | [A restart can interrupt work](https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md), and active threads go on by themselves after it |
+
+Theirs hold terminals, whose process is the session. An agent's session here is its conversation, which the agent loads again, so it needn't keep one process to go on. And the store has one writer, so two runtimes can't work side by side as Orca's daemons do. So:
+
+1. **The window updates at once,** whatever runs. It attaches to the runtime there is, one release older at most; past that, the runtime goes first.
+2. **The runtime gives way between turns.** Told of its new version, it starts no turn, lets those running end, and keeps what is said meanwhile, which the new one gives. Each session then goes on where it was. Runs and terminals end with it, so the person is told which, and asked first.
+3. **"Update now"** is always there, where a turn is long: it interrupts the turns, and the new runtime carries them on as a launch after a crash does.
+4. **A failed start goes back.** The store is copied before a migration, as the workspace's updater does, and the old runtime starts again on the copy only where the new one took no work.
+5. **Each version has a folder of its own,** with its Node, adapters and tools, outside the app: a running program isn't replaced under itself, least of all in a signed Mac bundle. The last one is removed once nothing runs from it.
 
 **When.** After R6, on all three systems together, since the switch is judged by the runtime doing as today's does. Until then one rule keeps it cheap: only the runtime's `host.rs` and `parent.rs` may know that an app started it, and what it needs of the app it asks through the control messages, ready for no answer.
 
