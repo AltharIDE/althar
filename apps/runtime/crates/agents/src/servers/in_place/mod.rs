@@ -66,7 +66,7 @@ fn laid_out(text: &str, edit: &Edit) -> String {
 }
 
 /// The edit that takes a field out of an object: with the comma before it, or, for the first, the one after. The one after an
-/// only field goes too, which `jsonc-parser` leaves alone in the object: a file its agent can't read any more.
+/// only field goes too, which left alone in the object would be a file its agent can't read any more.
 fn taking_out(text: &str, parent: &Node, fields: &[tree::Field], at: usize) -> Option<Edit> {
     let field = fields.get(at)?;
     let before = at.checked_sub(1).and_then(|at| fields.get(at));
@@ -262,7 +262,7 @@ mod tests {
     use super::super::files::parse_jsonc;
     use super::edited;
 
-    /// The TypeScript leaves `{ , }` of these, which no agent reads.
+    /// Left behind, it would be `{ , }`, which no agent reads.
     #[test]
     fn an_only_entry_goes_with_the_comma_after_it() -> Result<(), super::NotWritten> {
         for text in [

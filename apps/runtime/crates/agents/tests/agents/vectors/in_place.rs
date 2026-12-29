@@ -42,23 +42,9 @@ fn left(input: &Value) -> Value {
     }
 }
 
-/// An only entry taken out with a comma after it: the TypeScript leaves `{ , }`, which its agent can't read.
-const ALONE: &str = r#"{"mcp":{"a":1,},}"#;
-
 #[test]
 fn a_file_is_left_byte_for_byte_as_the_typescript_leaves_it() {
-    let mut all = cases(include_str!("../../vectors/inPlace.json"));
-    let broken = |case: &Value| {
-        case["input"]["text"] == ALONE
-            && case["output"]["left"] == "{\n  \"mcp\": {\n    ,\n  },\n}"
-    };
-    let was = all.len();
-    all.retain(|case| !broken(case));
-    assert_eq!(was - all.len(), 1, "the one the TypeScript breaks");
-    assert_eq!(
-        left(&json!({ "text": ALONE, "name": "a", "value": null })),
-        json!({ "left": "{\n  \"mcp\": {},\n}" })
-    );
+    let all = cases(include_str!("../../vectors/inPlace.json"));
     held(&all, all.iter().map(|case| left(&case["input"])));
 }
 
