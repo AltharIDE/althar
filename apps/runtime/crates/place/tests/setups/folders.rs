@@ -138,11 +138,13 @@ async fn a_folder_is_torn_down_with_its_own_stack_and_one_that_fails_is_said() {
     assert_eq!(text(&yard.tree.join("went.txt")), "shop-pay\n");
     assert!(yard.notices().is_empty());
 
-    yard.recorded(&[], &[], &["echo in use; exit 3"]);
+    // What it prints is said, but for what looks like a credential.
+    fs::write(yard.tree.join("said"), "in use\nPASSWORD=made-up\n").unwrap();
+    yard.recorded(&[], &[], &["cat said; exit 3"]);
     assert_eq!(launch.setups.tear_down(FOLDER).await, Torn::Down);
     let notices = yard.notices();
     assert_eq!(notices[0]["severity"], "warning");
-    assert_eq!(notices[0]["details"], "echo in use; exit 3\n\nin use");
+    assert_eq!(notices[0]["details"], "cat said; exit 3\n\nin use\nPASSWORD=[REDACTED]");
     // Deleted by hand, there is nowhere to run it.
     fs::remove_dir_all(&yard.tree).unwrap();
     assert_eq!(launch.setups.tear_down(FOLDER).await, Torn::Down);

@@ -30,6 +30,7 @@ const PRINTED: ReadonlyArray<string> = [
   'half a line\r',
   Array.from({ length: 30 }, (_, at) => `line ${at}`).join('\n'),
   `${'é'.repeat(5_000)}\nthe end 😀`,
+  `DB_${ESC}[31mPASSWORD=made-up${ESC}[39m\nready`,
 ]
 
 /** Repositories by what is in them, and where in them a setup runs. */

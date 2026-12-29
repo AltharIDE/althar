@@ -5,6 +5,7 @@ use std::path::Path;
 
 use althar_agents::registry::LaunchSpec;
 use althar_kit::js;
+use althar_rt_store::redact::redact;
 use althar_rules::system::Platform;
 
 use crate::launches::printed::uncoloured;
@@ -65,9 +66,11 @@ pub fn shell_for(line: &str, platform: Platform, shell: Option<&str>) -> LaunchS
     LaunchSpec::new(own.unwrap_or(usual), ["-i", "-l", "-c", &line])
 }
 
-/// The last lines of what a command printed, without its colours or the lines a progress bar rewrote.
+/// The last lines of what a command printed, without its colours or the lines a progress bar rewrote, nor what looks like a
+/// credential.
 pub fn last_lines_of(printed: &str) -> String {
-    let printed = uncoloured(printed).replace("\r\n", "\n");
+    // Taken out before it is cut, so none is left half there at a cut.
+    let printed = redact(&uncoloured(printed)).replace("\r\n", "\n");
     let mut lines: Vec<&str> = printed
         .split('\n')
         .map(|line| js::trim_end(line.rsplit('\r').next().unwrap_or(line)))
