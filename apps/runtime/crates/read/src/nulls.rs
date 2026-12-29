@@ -5,7 +5,8 @@
 
 use althar_wire::generated::{
     BoardTask, BoardTaskPlan, CanvasDetail, CanvasSummary, ChangeSummary, HeldForLimit, HomeTask,
-    RunItemContent, SessionSummary, SmallChangeItemContent, TaskCard, TaskRepositoryHere, ThreadSnapshotTask,
+    RunItemContent, SessionSummary, SmallChangeItemContent, TaskCard, TaskRepositoryHere,
+    ThreadSnapshotTask,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};

@@ -48,7 +48,9 @@ impl Project {
              INSERT INTO repository_locations (id, project_id, binding_id, device_id, kind, path, state, created_at)
                VALUES ('{location}', '{project}', '{binding}', '{device}', 'existing', '{repo}', 'ready', '{AT}');
              INSERT INTO runnables (id, project_id, binding_id, name, command, position, kept_by_actor_id, created_at)
-               VALUES ('{runnable}', '{project}', '{binding}', NULL, NULL, 0, '{act}', '{AT}');",
+               VALUES ('{runnable}', '{project}', '{binding}', NULL, NULL, 0, '{act}', '{AT}');
+             INSERT INTO threads (id, project_id, kind, owner_actor_id, created_at) VALUES ('{thread}', '{project}', 'coordinator', '{act}', '{AT}');",
+            thread = ones("thr"),
             project = ones("proj"),
             act = ones("act"),
             binding = ones("repo"),
@@ -73,6 +75,19 @@ impl Project {
         until("said which process it is", || {
             std::fs::read_to_string(&path).ok()?.trim().parse().ok()
         })
+    }
+
+    /// How the card of the run it was asked for in its thread says it ended.
+    fn card(&self) -> Value {
+        let store = store(&self.root);
+        let kept: String = store
+            .query_row(
+                "SELECT content FROM thread_items WHERE kind = 'run'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str::<Value>(&kept).unwrap()["ended"].clone()
     }
 
     fn copy(&self) -> PathBuf {
@@ -121,7 +136,9 @@ while true; do sleep 1; done
 fn a_run_goes_with_a_runtime_that_is_killed_and_nothing_of_the_persons_does() {
     let project = Project::running(STUBBORN);
     let mut window = project.open();
-    window.call("RunProject", asked()).unwrap();
+    let mut in_thread = asked();
+    in_thread["threadId"] = ones("thr").into();
+    window.call("RunProject", in_thread).unwrap();
     let (own, child) = (project.pid("own"), project.pid("child"));
     // The same command, the person's own, in the same folder.
     let mut theirs = Command::new("sh")
@@ -131,6 +148,7 @@ fn a_run_goes_with_a_runtime_that_is_killed_and_nothing_of_the_persons_does() {
         .spawn()
         .unwrap();
     assert!(runs(own) && runs(child));
+    assert_eq!(project.card(), Value::Null);
     window.crash();
     gone(own);
     gone(child);
@@ -140,6 +158,11 @@ fn a_run_goes_with_a_runtime_that_is_killed_and_nothing_of_the_persons_does() {
     let listed = window.call("ListLaunches", json!({ "projectId": ones("proj") }));
     assert_eq!(listed, Ok(json!([])));
     assert_eq!(project.states(), ["unknown"]);
+    let ended = project.card();
+    assert_eq!(
+        (&ended["stopped"], &ended["code"]),
+        (&true.into(), &Value::Null)
+    );
     assert!(runs(theirs.id()));
     // It runs again, in the copy that one left.
     window.call("RunProject", asked()).unwrap();

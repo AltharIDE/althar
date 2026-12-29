@@ -11,7 +11,7 @@ use althar_rt_place::launches::printed::{
     Printed, ending_line, exit_code_in, readable, serving_at, uncoloured,
 };
 use althar_rt_place::launches::run_process::{
-    KeptFor, WORK, compose_of, ended_how, line_of, run_of, run_spec, work_of,
+    KeptFor, WORK, compose_of, ended_how, installed_as_locked, line_of, run_of, run_spec, work_of,
 };
 use althar_rules::system::{Machine, Platform};
 use serde_json::{Value, json};
@@ -160,4 +160,58 @@ fn tells_how_a_repository_runs_as_the_typescript_does() {
             }
         }
     }
+}
+
+/// The packages of the copy of the default branch go once its lockfile changes, and stay while it does.
+#[cfg(unix)]
+#[tokio::test]
+async fn installs_a_copys_packages_again_once_its_lockfile_changes() {
+    let held = tempfile::tempdir().unwrap();
+    let copy = held.path().join("meridian");
+    let place = |path: &str, says: &str| {
+        let path = copy.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, says).unwrap();
+    };
+    place(".gitignore", "node_modules/\nout/\n");
+    place("bun.lock", "{ \"electron\": \"44.5.0\" }\n");
+    place("apps/desktop/package.json", "{}\n");
+    let by_hand = |args: &[&str]| {
+        let named = ["-c", "user.name=Test", "-c", "user.email=test@althar.test"];
+        let mut git = std::process::Command::new("git");
+        let ended = git
+            .args(named.iter().chain(args))
+            .current_dir(&copy)
+            .status();
+        assert!(ended.unwrap().success(), "git {args:?}");
+    };
+    let commit = |says: &str| {
+        by_hand(&["add", "."]);
+        by_hand(&["commit", "-q", "-m", says]);
+    };
+    by_hand(&["init", "-q", "-b", "main"]);
+    commit("Start");
+    let made = [
+        "node_modules/electron/x",
+        "apps/desktop/node_modules/a/x",
+        "apps/desktop/out/x",
+    ];
+    let install = || made.iter().for_each(|path| place(path, "x"));
+    let left = || made.iter().filter(|path| copy.join(path).exists()).count();
+    let git = common::git();
+    let locked = || async { installed_as_locked(&git, &copy).await.unwrap() };
+
+    // Installed before Althar noted what from: they go.
+    install();
+    locked().await;
+    assert_eq!(left(), 0);
+    install();
+    locked().await;
+    locked().await;
+    assert_eq!(left(), 3);
+    place("bun.lock", "{ \"electron\": \"44.10.0\" }\n");
+    commit("Electron 44.10");
+    locked().await;
+    assert_eq!(left(), 0);
+    assert!(copy.join("bun.lock").exists());
 }
