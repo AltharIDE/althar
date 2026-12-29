@@ -34,9 +34,9 @@ import { Duration, Effect, Layer } from 'effect'
  * there, which the test writes once it has seen what it looks for meanwhile:
  * at once unless it does; one of a method ALTHAR_FAKE_REFUSED names, as JSON,
  * is refused while the file it names for it is there, in the words the file holds; and what other people do on it as the
- * test goes is what the file ALTHAR_FAKE_HOST_ACTS names says, an act a line (`actsFrom`). A pasted token connects it, and so
- * does gh's sign-in, which is signed in to it. Loaded only when
- * ALTHAR_FAKE_AGENTS is set, or, with real agents, ALTHAR_FAKE_CONNECTORS=github.
+ * test goes is what the file ALTHAR_FAKE_HOST_ACTS names says, an act a line (`actsFrom`); where ALTHAR_FAKE_NO_PICTURES is
+ * set, it takes none in its conversations. A pasted token connects it, and so does gh's sign-in, which is signed in to it.
+ * Loaded only when ALTHAR_FAKE_AGENTS is set, or, with real agents, ALTHAR_FAKE_CONNECTORS=github.
  */
 
 export const HOST = 'https://github.test'
@@ -75,6 +75,8 @@ const github: FakeService = makeFakeService({
           passes !== undefined && existsSync(passes) ? namedChecks.map((check) => ({ ...check, state: 'passed' as const })) : namedChecks,
       }),
   ...(rules === undefined ? {} : { rulesOf: () => rules }),
+  // An instance of its own takes no pictures from Althar, as GitHub Enterprise Server doesn't: said only to a test that asks.
+  ...(process.env.ALTHAR_FAKE_NO_PICTURES === undefined ? {} : { pictures: false }),
   waitsFor: (method) => {
     const gate = held[method]
     const refuses = refusedBy[method]
