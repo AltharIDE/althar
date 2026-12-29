@@ -1,0 +1,182 @@
+import { vectors } from '@althar/testing/vectors'
+import { afterAll, describe, it } from '@effect/vitest'
+
+import { bodyOf, titleWords } from '../../../src/connections/codeHosts/pullRequestWords'
+import { answersOf, followUpBody, followUpWords } from '../../../src/workflow/changes/followUpWords'
+import { detailsOf, sealOf, type ReviewRecord, SEAL_STYLES, unreviewedNote } from '../../../src/workflow/changes/pullRequestReview'
+
+/*
+ * What a pull request Althar opens is called and says, kept for the Rust to say the same (apps/runtime/crates/place/src/
+ * code_hosts/pull_request_words.rs; crates/workflow/src/changes/follow_up_words.rs and review_shown.rs).
+ */
+
+const AGENTS = ['Claude Code', 'Codex']
+const LONG = 'The rounding of a line’s total is wrong where a discount leaves half a cent, and every receipt after it is off. '.repeat(4)
+
+const TITLES = [
+  ['Round up', null],
+  ['  Round\n up\tthe  totals ', null],
+  ['Round up\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)', null],
+  ['Co-Authored-By: Codex <noreply@openai.com>', null],
+  ['MER-231: Round up', 'MER-231'],
+  ['[mer-231] Round up', 'MER-231'],
+  ['MER-231 – Round up', 'MER-231'],
+  ['MER-231Round up', 'MER-231'],
+  ['MER-2310: Round up', 'MER-231'],
+  ['MER-231', 'MER-231'],
+  ['[MER-231 Round up', 'MER-231'],
+  ['After #12: MER-231: after !7:  Round up', 'MER-231'],
+  ['After #12: Round up', null],
+  ['#12 Round up', '#12'],
+  ['A.B: up', 'A.B'],
+  ['AxB: up', 'A.B'],
+  ['É-1: up', 'é-1'],
+] as const
+
+const HERE = { key: '#12', url: 'https://github.com/meridian/api/issues/12', sameHost: true }
+const AWAY = { key: 'MER-231', url: 'https://linear.app/meridian/issue/MER-231', sameHost: false }
+const TEMPLATE = '## What changed\n\n<!-- Say it here. -->\n\n## Checklist\n\n- [x] Tested\n- [ ] Documented\n'
+const PLACELESS = '- [x] I read the guide\n'
+const FOLLOW = { text: 'Follows #2, which merged, with more work on the same task.', answers: false }
+const ANSWER = { text: 'The review after #2 merged found a problem in it.', answers: true }
+const REVIEW = { seal: '<picture></picture>', details: '<details></details>', note: '> **Once**' }
+
+const bodies = [
+  {},
+  { lead: 'Rounded up.' },
+  { lead: 'Rounded up.', built: ' Totals round up. ' },
+  { lead: '  ', built: '', followUp: FOLLOW },
+  { lead: 'Rounded up.', followUp: FOLLOW },
+  { lead: 'Rounded up.', followUp: ANSWER },
+  { built: ANSWER.text, followUp: ANSWER },
+  { followUp: ANSWER },
+  { written: 'Written.', built: 'Built.', followUp: ANSWER },
+  ...[TEMPLATE, PLACELESS].flatMap((template) => [
+    { template },
+    { template, lead: 'Rounded up.' },
+    { template, lead: 'Rounded up.', followUp: ANSWER },
+    { template, written: 'Written.', lead: 'Rounded up.' },
+    { template, written: '## What changed\n\nWritten.\n\n## Checklist\n\n- [x] Tested\n- [x] Documented\n' },
+  ]),
+  { issues: [{ ...HERE, partOf: false }] },
+  {
+    lead: 'Rounded up.',
+    issues: [
+      { ...HERE, partOf: false },
+      { ...AWAY, partOf: false },
+    ],
+  },
+  {
+    issues: [
+      { ...AWAY, partOf: true },
+      { ...HERE, partOf: false },
+    ],
+  },
+  { issues: [{ ...AWAY, partOf: true }], credit: false },
+  { lead: 'Rounded up.', credit: false },
+  { lead: 'Rounded up.', credit: false, automation: 'Weekly *tidy*' },
+  { lead: 'Rounded up.', automation: 'Tidy', review: REVIEW, issues: [{ ...HERE, partOf: false }] },
+  { lead: 'Rounded up.', review: { seal: null, details: null, note: REVIEW.note } },
+] as const
+
+interface Asked {
+  readonly lead?: string
+  readonly built?: string
+  readonly written?: string
+  readonly template?: string
+  readonly followUp?: { readonly text: string; readonly answers: boolean }
+  readonly issues?: ReadonlyArray<{ readonly key: string; readonly url: string; readonly sameHost: boolean; readonly partOf: boolean }>
+  readonly credit?: boolean
+  readonly automation?: string
+  readonly review?: { readonly seal: string | null; readonly details: string | null; readonly note: string | null }
+}
+
+const finding = (claim: string, more: object = {}) => ({ severity: 'major', file: null, line: null, claim, ...more })
+const FIX = { subject: 'Round a discount’s half cent up', body: 'It was\ncut.' }
+const follows = [
+  { written: 'After #2: MER-231: Round discounts too', commits: [FIX], findings: [] },
+  { written: '  ', commits: [FIX, { subject: 'Test it', body: '' }], findings: [] },
+  { written: null, commits: [], findings: [finding('It cuts. Then it goes on.', { title: ' ' })] },
+  { written: null, commits: [], findings: [finding('It cuts v1.2 off\nat the end', { file: 'src/a.ts', line: 7, title: 'Cut short' })] },
+  { written: null, commits: [], findings: [finding(LONG, { file: 'src/a.ts' }), finding('Second!', { title: null, line: 3 })] },
+  { written: 'x'.repeat(80), commits: [], findings: [] },
+  { written: null, commits: [], findings: [] },
+]
+
+const RECORD: ReviewRecord = {
+  reviewer: 'GPT-6.1 Sol',
+  lead: 'Claude Opus 5.5',
+  passes: 1,
+  sha: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0',
+  date: '2026-11-02',
+  changed: [],
+  kept: [],
+}
+const reviews: ReadonlyArray<ReviewRecord> = [
+  RECORD,
+  {
+    ...RECORD,
+    passes: 3,
+    changed: [
+      { what: 'Rounds a <half> cent & up\nnow', commits: ['1234567890', 'abcdef0123'] },
+      { what: LONG, commits: [] },
+    ],
+    kept: [
+      { point: 'The name is long', why: 'It is what the host calls it' },
+      { point: 'x'.repeat(300), why: null },
+    ],
+  },
+  { ...RECORD, sha: null },
+  { ...RECORD, reviewer: 'Modèle' },
+  { ...RECORD, reviewer: 'A model with a name too long to set here' },
+  { ...RECORD, reviewer: 'R&D "Sol" 1+1' },
+  { ...RECORD, passes: 100 },
+  { ...RECORD, passes: 2, unreviewed: true },
+  { ...RECORD, tiny: { files: ['src/a.ts', 'src/<b>.ts'], lines: 1 } },
+  { ...RECORD, tiny: { files: ['src/a.ts'], lines: 4 } },
+]
+
+describe('what a pull request Althar opens says, held for the Rust', () => {
+  const kept = vectors(new URL('../../../../../apps/runtime/crates/workflow/tests/vectors/describing.json', import.meta.url))
+  afterAll(() => kept.kept())
+
+  it('says its title', () => {
+    for (const [text, key] of TITLES) kept.vector(`title ${JSON.stringify(text)}`, { text, key }, titleWords(text, AGENTS, key))
+  })
+
+  it('says its description', () => {
+    for (const [at, given] of (bodies as ReadonlyArray<Asked>).entries()) {
+      const { followUp } = given
+      const body = bodyOf({
+        lead: given.lead ?? null,
+        built: given.built ?? null,
+        written: given.written ?? null,
+        template: given.template ?? null,
+        ...(followUp === undefined ? {} : followUp.answers ? { ahead: followUp.text } : { fallback: followUp.text }),
+        issue: given.issues ?? [],
+        credit: given.credit ?? true,
+        automation: given.automation ?? null,
+        review: given.review ?? null,
+      })
+      kept.vector(`body ${at + 1}`, given, body)
+    }
+  })
+
+  it('says what one that follows another does', () => {
+    for (const [at, given] of follows.entries()) {
+      const findings = answersOf(JSON.stringify(given.findings))
+      const said = {
+        words: followUpWords({ ...given, findings }, AGENTS, 'MER-231', 48),
+        merged: followUpBody({ follows: '#2', state: 'merged', findings, commits: given.commits }),
+        closed: followUpBody({ follows: '!2', state: 'closed', findings, commits: given.commits }),
+      }
+      kept.vector(`follow-up ${at + 1}`, given, said)
+    }
+  })
+
+  it('says the review it had', () => {
+    for (const [at, record] of reviews.entries())
+      kept.vector(`review ${at + 1}`, record, { seals: SEAL_STYLES.map((style) => sealOf(style, record)), details: detailsOf(record) })
+    for (const passes of [null, 0, 1, 2, 3]) kept.vector(`note after ${passes}`, passes, unreviewedNote(passes))
+  })
+})

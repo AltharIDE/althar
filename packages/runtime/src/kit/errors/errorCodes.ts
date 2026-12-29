@@ -164,6 +164,8 @@ const made = (error: unknown): unknown => {
         why: fieldOf(error, 'why'),
         ...(text(error, 'detail') === '' ? {} : { files: text(error, 'detail') }),
         ...(Array.isArray(paths) && paths.length > 0 ? { paths: strings(error, 'files') } : {}),
+        ...(text(error, 'branch') === '' ? {} : { branch: text(error, 'branch') }),
+        ...(text(error, 'on') === '' ? {} : { on: text(error, 'on') }),
       }
     }
     case 'ChangedSinceSeen': {

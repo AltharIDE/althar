@@ -268,19 +268,22 @@ impl Crediting {
         self.git.outcome(&self.path, args).await.code == 0
     }
 
-    /// Whether the worktree is still, on its branch, so moving the branch takes nothing from under it: no rebase, merge,
-    /// cherry-pick or revert under way, and HEAD the branch by name.
     async fn is_still(&self) -> bool {
-        let head = ["symbolic-ref", "-q", "HEAD"];
-        let on = self.git.outcome(&self.path, head).await;
-        if on.stdout != format!("refs/heads/{}", self.branch) {
-            return false;
-        }
-        let folder = ["rev-parse", "--absolute-git-dir"];
-        let folder = self.git.outcome(&self.path, folder).await;
-        // Several commits' cherry-pick between two of them is under way too, whose abort would find HEAD moved.
-        folder.code == 0 && midway_in(Path::new(&folder.stdout)).is_none()
+        is_still(&self.git, &self.path, &self.branch).await
     }
+}
+
+/// Whether a worktree is still, on its branch, so moving the branch takes nothing from under it: no rebase, merge,
+/// cherry-pick or revert under way, and HEAD the branch by name.
+pub async fn is_still(git: &Git, path: &Path, branch: &str) -> bool {
+    let on = git.outcome(path, ["symbolic-ref", "-q", "HEAD"]).await;
+    if on.stdout != format!("refs/heads/{branch}") {
+        return false;
+    }
+    let folder = ["rev-parse", "--absolute-git-dir"];
+    let folder = git.outcome(path, folder).await;
+    // Several commits' cherry-pick between two of them is under way too, whose abort would find HEAD moved.
+    folder.code == 0 && midway_in(Path::new(&folder.stdout)).is_none()
 }
 
 impl Credited {

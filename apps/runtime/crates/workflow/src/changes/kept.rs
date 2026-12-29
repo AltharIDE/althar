@@ -251,30 +251,41 @@ impl Keeping<'_, '_> {
     }
 }
 
-/// The pushes the lead asked for on a pull request that still wait for the person, oldest first: each by its id and its
-/// project's.
-fn open_asked(
-    writing: &Writing<'_>,
+/// A push the lead asked for.
+pub(super) struct Asked {
+    pub id: String,
+    pub project_id: String,
+    pub content: Content,
+}
+
+/// The pushes the lead asked for on a pull request that still wait for the person, oldest first.
+pub(super) fn asked_of(
+    connection: &Connection,
     task_id: &str,
     url: &str,
-) -> Result<Vec<(String, String, Content)>, ActError> {
-    let asked: Vec<(String, String, String)> = writing.read(|connection| {
-        let open = rows(
-            connection,
-            "SELECT i.id, i.project_id, i.content FROM thread_items i JOIN threads t ON t.id = i.thread_id
-                WHERE t.task_id = ?1 AND t.kind = 'task' AND i.kind = 'push_request'
-                  AND json_extract(i.content, '$.url') = ?2 AND json_extract(i.content, '$.state') = 'open'
-                ORDER BY i.sequence",
-            [task_id, url],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        );
-        open.map_err(ActError::from)
-    })?;
+) -> Result<Vec<Asked>, ReadError> {
+    let asked: Vec<(String, String, String)> = rows(
+        connection,
+        "SELECT i.id, i.project_id, i.content FROM thread_items i JOIN threads t ON t.id = i.thread_id
+            WHERE t.task_id = ?1 AND t.kind = 'task' AND i.kind = 'push_request'
+              AND json_extract(i.content, '$.url') = ?2 AND json_extract(i.content, '$.state') = 'open'
+            ORDER BY i.sequence",
+        [task_id, url],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
     let read = asked.into_iter().filter_map(|(id, project_id, kept)| {
         let content = Content::read(ThreadItemKind::PushRequest, &kept)?;
-        Some((id, project_id, content))
+        Some(Asked {
+            id,
+            project_id,
+            content,
+        })
     });
     Ok(read.collect())
+}
+
+fn open_asked(writing: &Writing<'_>, task_id: &str, url: &str) -> Result<Vec<Asked>, ActError> {
+    writing.read(|connection| Ok(asked_of(connection, task_id, url)?))
 }
 
 /// They go with their pull request, whose page moved.
@@ -283,9 +294,9 @@ fn asked_moved(
     task_id: &str,
     (was, is): (&str, &str),
 ) -> Result<(), ActError> {
-    for (id, project_id, mut content) in open_asked(writing, task_id, was)? {
-        content.set("url", is);
-        update_item(writing, &project_id, &id, &content)?;
+    for mut asked in open_asked(writing, task_id, was)? {
+        asked.content.set("url", is);
+        update_item(writing, &asked.project_id, &asked.id, &asked.content)?;
     }
     Ok(())
 }
@@ -297,17 +308,30 @@ pub fn settle_asked(
     url: &str,
     state: &'static str,
 ) -> Result<(), ActError> {
-    for (id, project_id, mut content) in open_asked(writing, task_id, url)? {
-        content.set("state", state);
-        content.set("settledAt", writing.timestamp()?);
-        update_item(writing, &project_id, &id, &content)?;
+    for asked in open_asked(writing, task_id, url)? {
+        settle_one(writing, asked, state)?;
     }
+    Ok(())
+}
+
+pub(super) fn settle_one(
+    writing: &Writing<'_>,
+    mut asked: Asked,
+    state: &'static str,
+) -> Result<(), ActError> {
+    asked.content.set("state", state);
+    asked.content.set("settledAt", writing.timestamp()?);
+    update_item(writing, &asked.project_id, &asked.id, &asked.content)?;
     Ok(())
 }
 
 /// A merged change of several, a stamped row of the thread's: "Merged · Lane heights into main." With one change, the
 /// thread's line on the pull request says it.
-fn stamp_merged(writing: &Writing<'_>, link: &Link, merged: &Snapshot) -> Result<(), ActError> {
+pub(super) fn stamp_merged(
+    writing: &Writing<'_>,
+    link: &Link,
+    merged: &Snapshot,
+) -> Result<(), ActError> {
     type Row = (String, Option<String>, Option<String>, String, i64);
     let one: Option<Row> = writing.read(|connection: &Connection| {
         let found: Result<_, ReadError> = first(

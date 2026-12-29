@@ -104,8 +104,9 @@ pub async fn take_snapshot(
 ) -> Result<TurnSnapshot, GitFailed> {
     let (head, branch) = stands(git, cwd).await?;
     let tree = git.tree_with(cwd, paths).await?;
-    let commit = git.commit_tree(cwd, &tree, &head, "Althar chat checkpoint");
-    let commit = commit.await?;
+    let commit = git
+        .commit_tree(cwd, &tree, &[&head], "Althar chat checkpoint")
+        .await?;
     git.git(cwd, ["update-ref", at, &commit]).await?;
     Ok(TurnSnapshot {
         at: at.to_owned(),

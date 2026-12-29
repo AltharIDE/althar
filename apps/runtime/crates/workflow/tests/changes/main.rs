@@ -5,10 +5,18 @@
 #[path = "../../../store/tests/support/mod.rs"]
 mod support;
 
+mod base_only;
+mod closing;
+mod describing;
 mod listening;
 mod merged;
+mod merging;
 mod moved;
+mod moving;
+mod next_branch;
+mod opening;
 mod outward;
+mod pushing;
 mod settling;
 mod stage;
 mod turns;

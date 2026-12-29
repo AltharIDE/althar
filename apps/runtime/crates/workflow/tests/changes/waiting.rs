@@ -156,15 +156,19 @@ async fn a_folder_on_another_branch_than_its_own_is_left_as_it_is() {
     }
 }
 
-#[tokio::test]
-async fn it_waits_while_its_lead_works_in_it_and_has_it_once_that_is_over() {
-    let turn = format!(
+/// A turn of the lead's, under way.
+fn lead_turn() -> String {
+    format!(
         "INSERT INTO turn_deliveries (id, project_id, thread_id, provider_session_id, controller_generation, state, requested_at)
            VALUES ('{}', '{PROJECT}', '{}', '{}', 1, 'delivered', '2026-11-02T08:00:00.000Z')",
         id("turn", 1),
         id("thr", 1),
         id("sess", 1),
-    );
+    )
+}
+
+#[tokio::test]
+async fn it_waits_while_its_lead_works_in_it_and_has_it_once_that_is_over() {
     type On = fn(&Waiter);
     let cases: [(&str, On, On); 4] = [
         (
@@ -223,13 +227,67 @@ async fn it_waits_while_its_lead_works_in_it_and_has_it_once_that_is_over() {
     }
 
     let waiter = beside().await;
-    waiter.stage.run(&turn);
+    waiter.stage.run(&lead_turn());
     waiter.merges().await;
     waiter.waits("a turn of its lead’s");
     let ends = "UPDATE turn_deliveries SET ended_at = '2026-11-02T09:00:00.000Z'";
     waiter.stage.run(ends);
     waiter.stage.turn().await;
     waiter.over(HAS_IT);
+}
+
+/// A wait that isn't let go says why, once, after a few turns: never for a turn of its lead's, which its card shows.
+#[tokio::test]
+async fn a_wait_that_goes_on_says_why_once() {
+    type On = fn(&Waiter);
+    let cases: [(&str, On); 3] = [
+        ("a.txt isn’t committed", |waiter| {
+            std::fs::write(waiter.work.join("a.txt"), "being written").unwrap();
+        }),
+        ("a merge is under way in its folder", |waiter| {
+            std::fs::write(waiter.work.join("b.txt"), "two").unwrap();
+            git(&waiter.work, &["fetch", "-q", "origin", "main"]);
+            git(&waiter.work, &["merge", "-q", "--no-commit", "origin/main"]);
+        }),
+        ("c.txt is in the way, not in git", |waiter| {
+            std::fs::write(waiter.work.join("c.txt"), "the person’s").unwrap();
+        }),
+    ];
+    for (why, begins) in cases {
+        let waiter = beside().await;
+        begins(&waiter);
+        let said = || {
+            let lines = waiter.stage.lines();
+            let said = lines.into_iter().filter(|line| line.contains("in yet"));
+            said.collect::<Vec<_>>()
+        };
+        waiter.merges().await;
+        waiter.stage.turn().await;
+        waiter.stage.turn().await;
+        assert_eq!(said(), Vec::<String>::new(), "{why}");
+        for _ in 0..4 {
+            waiter.stage.turn().await;
+        }
+        let says = format!(
+            "PR #1 merged, but althar/receipts can’t take main in yet: {why}. It comes in by itself once that is over."
+        );
+        assert_eq!(said(), [says]);
+        waiter.waits(why);
+    }
+
+    let waiter = beside().await;
+    waiter.stage.run(&lead_turn());
+    waiter.merges().await;
+    for _ in 0..6 {
+        waiter.stage.turn().await;
+    }
+    assert!(
+        !waiter
+            .stage
+            .lines()
+            .iter()
+            .any(|line| line.contains("in yet"))
+    );
 }
 
 #[tokio::test]

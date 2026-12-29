@@ -264,10 +264,13 @@ export class OutwardUncertain extends Schema.TaggedError<OutwardUncertain>()('Ou
  */
 export class NoChangeToOpen extends Schema.TaggedError<NoChangeToOpen>()('NoChangeToOpen', {
   taskId: Schema.String,
-  why: Schema.Literals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts']),
+  why: Schema.Literals(['working', 'settled', 'opened', 'nothing', 'uncommitted', 'conflicts', 'elsewhere']),
   detail: Schema.optional(Schema.String),
   /** The files `detail` names, by their paths. */
   files: Schema.optional(Schema.Array(Schema.String)),
+  /** For a folder that is `elsewhere`: the change's own branch, and the one its folder is on, left out where it is on none. */
+  branch: Schema.optional(Schema.String),
+  on: Schema.optional(Schema.String),
 }) {}
 
 /**

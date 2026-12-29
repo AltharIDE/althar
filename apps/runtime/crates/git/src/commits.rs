@@ -109,15 +109,18 @@ pub fn read_commit(raw: &str) -> Option<CommitRecord> {
 }
 
 impl Git {
-    /// Commits a tree on top of a parent without touching any branch, as Althar: a snapshot a worktree can check out.
+    /// Commits a tree on top of its parents without touching any branch, as Althar: a snapshot a worktree can check out.
     pub async fn commit_tree(
         &self,
         cwd: &Path,
         tree: &str,
-        parent: &str,
+        parents: &[&str],
         message: &str,
     ) -> Result<String, GitFailed> {
-        let run = Run::new(["commit-tree", tree, "-p", parent, "-m", message]);
+        let mut args = vec!["commit-tree", tree];
+        args.extend(parents.iter().flat_map(|parent| ["-p", parent]));
+        args.extend(["-m", message]);
+        let run = Run::new(args);
         self.run(cwd, run.with(althar_identity())).await
     }
 

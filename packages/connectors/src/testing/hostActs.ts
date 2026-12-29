@@ -32,7 +32,7 @@ export type HostAct =
   | { readonly act: 'checksAt'; readonly sha: string; readonly state: 'passed' | 'failed' | 'running' }
   | ({ readonly act: 'conflict'; readonly yes: boolean } & On)
   | ({ readonly act: 'push'; readonly head?: string } & On)
-  | ({ readonly act: 'merge' | 'close' | 'reopen' | 'ready' | 'enqueue' } & On)
+  | ({ readonly act: 'merge' | 'close' | 'reopen' | 'ready' | 'draft' | 'enqueue' } & On)
   | ({ readonly act: 'dequeue'; readonly why: NonNullable<ChangeRequest['leftQueue']> } & On)
   /** Its target branches merge through a queue from now on. */
   | { readonly act: 'queues' }
@@ -72,6 +72,8 @@ const done = (host: FakeControls, one: HostAct): void => {
       return host.reopen(one.number)
     case 'ready':
       return host.readyByHand(one.number)
+    case 'draft':
+      return host.draftByHand(one.number)
     case 'enqueue':
       return host.enqueueByHand(one.number)
     case 'dequeue':

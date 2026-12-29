@@ -843,8 +843,14 @@ export class Runs extends Context.Service<
             // A plain task that hasn't changed the repository has no branch: there is nothing to open one for.
             if (yield* unbranched(taskId)) return yield* new NoChangeToOpen({ taskId, why: 'nothing' })
             const opened = yield* changes.ofTask(taskId)
+            // A move onto its next branch that a stop kept from the record is taken up first: what is counted is on the branch the
+            // record has.
+            yield* changes.takeUp(taskId)
             // By repository: one whose pull request is open takes pushes, one whose last merged or closed with commits after it a new one.
             const after = opened.length > 0 ? yield* changes.unshipped(taskId) : []
+            // With nothing more to open, a folder on another branch is why: its change's commits weren't what was counted.
+            if (opened.length > 0 && after.length === 0 && !opened.some((change) => change.state === 'open'))
+              yield* changes.onItsBranches(taskId)
             if (task.state === 'done' && after.length === 0) return yield* new NoChangeToOpen({ taskId, why: 'settled' })
             const [last] = yield* sql<{ runId: string; projectId: ProjectId; threadId: string; state: string }>`
             SELECT r.id AS run_id, r.project_id, t.id AS thread_id, r.state FROM runs r

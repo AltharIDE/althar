@@ -18,6 +18,10 @@ use crate::sign_in::{Target, signed_in};
 /// don't have.
 pub const PUSHED: &str = "refs/althar/pushed/";
 
+/// Said with every push: what is named goes, and nothing the person's own config adds to theirs, their tags or their
+/// submodules' commits.
+pub const PUSH_ALONE: [&str; 2] = ["--no-follow-tags", "--recurse-submodules=no"];
+
 /// Where Althar keeps, by branch, the head publishing found wholly in the branch it goes into, here or as its destination
 /// had it: that head has nothing of its own to merge, and a commit after it does.
 pub const IN_TARGET: &str = "refs/althar/in-target/";
@@ -480,6 +484,7 @@ impl Git {
         let spec = format!("{commit}:refs/heads/{onto}");
         let args = ["push", "--quiet", "--no-verify"]
             .into_iter()
+            .chain(PUSH_ALONE)
             .chain(lease.as_deref())
             .chain([target.url.as_str(), &spec]);
         let run = Run::new(args).with(signed_in(target)).within(TWO_MINUTES);

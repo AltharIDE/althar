@@ -158,6 +158,11 @@ impl FakeService {
         self.lock().update(number, |change| change.draft = false);
     }
 
+    /// Someone puts a change back in draft on the host itself.
+    pub fn draft_by_hand(&self, number: u64) {
+        self.lock().update(number, |change| change.draft = true);
+    }
+
     /// Reading a change answers it as it stands now, until `catch_up`, whatever happens to it meanwhile: as a host's replicas
     /// can, for a moment after it merged one.
     pub fn lag_reads(&self) {

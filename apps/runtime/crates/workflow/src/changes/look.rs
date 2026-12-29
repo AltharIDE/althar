@@ -145,6 +145,20 @@ impl Listening {
 }
 
 impl Listening {
+    /// What follows a merge. What its host can't be asked now fails this, to be taken up by the next look; one still waiting for it
+    /// has it meanwhile.
+    pub(super) async fn merge_follows(&self, link: &Link, merged: &Snapshot) -> Result<(), Failed> {
+        let pointed = self.retarget_above(link, merged).await;
+        self.bring_in_waiting(link, merged).await?;
+        pointed?;
+        let (task, url) = (link.task_id.clone(), merged.url().to_owned());
+        let system = self.instance.system_id.clone();
+        let deciding =
+            move |writing: &Writing<'_>| after_merge::merged(writing, &system, &task, &url);
+        self.ledger.write(None, deciding).await?;
+        self.settle_if_done(&link.task_id).await
+    }
+
     /// Its head, once its host has read Althar's last push to it. `url` is where Althar has it, which its host may have moved.
     async fn head_of(
         &self,
@@ -322,17 +336,8 @@ impl Look<'_> {
         let Looked { now, after, .. } = looked;
         let task = &self.link.task_id;
         if after.state() == ChangeState::Merged {
-            // Listened to still, one that had merged already is one whose look never ended. What its host can't be asked now
-            // fails this one too, which the next takes up; one still waiting for it has it meanwhile.
-            let pointed = self.of.retarget_above(self.link, after).await;
-            self.of.bring_in_waiting(self.link, after).await?;
-            pointed?;
-            let (of, url) = (task.clone(), after.url().to_owned());
-            let system = self.of.instance.system_id.clone();
-            let deciding =
-                move |writing: &Writing<'_>| after_merge::merged(writing, &system, &of, &url);
-            self.of.ledger.write(None, deciding).await?;
-            self.of.settle_if_done(task).await?;
+            // Listened to still, one that had merged already is one whose look never ended.
+            self.of.merge_follows(self.link, after).await?;
         }
         // While a round is under way on this pull request, the checks that count are those on the merge it pushes: the round sees
         // them through. Another pull request's round leaves this one's checks to the lead.

@@ -237,5 +237,8 @@ export const general = {
       `The lead left changes it didn’t commit${files === '' ? '' : `, in ${files}`}. Ask it to commit them, then open the pull request again.`,
     conflicts: (files: string) =>
       `It conflicts with the default branch${files === '' ? '' : `, in ${files}`}. Ask the lead to merge the default branch in, then open the pull request again.`,
+    /** Its folder is on another branch, or on none (empty): what is there isn't the change's own. */
+    elsewhere: (branch: string, on: string) =>
+      `The folder of ${branch} is on ${on === '' ? 'no branch' : on}, so nothing was pushed. Put it back on ${branch}, then try again.`,
   },
 }

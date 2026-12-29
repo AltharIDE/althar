@@ -9,14 +9,14 @@ use althar_connectors::model::{ChangeRequest, ChangeState, CodeHost, PushTarget,
 use althar_git::address::parse_remote;
 use althar_git::remotes::Which;
 use althar_git::{Git, Target};
-use althar_kit::errors::{ErrorCode, PushRefusal};
+use althar_kit::errors::PushRefusal;
 use althar_record::rusqlite::Connection;
 use althar_rt_place::code_hosts::said_words::name_of;
+use althar_rt_store::ReadError;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, ReadError};
 
 use super::records::same_path;
-use crate::failed::Failed;
+use crate::failed::{Failed, PushRefused};
 
 /// The commit Althar last pushed to a pull request, as the record of its push keeps it.
 pub fn sent_to(
@@ -76,15 +76,7 @@ pub async fn branch_repository_of(
 ) -> Result<Repository, Failed> {
     let words = host.words();
     let remote = name_of(words.short, words.prefix, pull.number);
-    let refused = |why: PushRefusal| {
-        Failed::from(ActError::from(ErrorCode::PushRefused {
-            why,
-            remote: remote.clone(),
-            said: None,
-            host: None,
-            needs: None,
-        }))
-    };
+    let refused = |why: PushRefusal| Failed::from(PushRefused::unsent(why, &remote));
     let unplaced = || refused(PushRefusal::Unplaced);
     let read = match pull.head {
         Some(_) => None,

@@ -241,10 +241,12 @@ pub fn code_words(code: &ErrorCode) -> Option<String> {
                 Some(paths) => general.five_of(&refs(paths)),
                 None => code.files.clone().unwrap_or_default(),
             };
+            let branch = code.branch.as_deref().unwrap_or_default();
+            let on = code.on.as_deref().unwrap_or_default();
             pick!(general.no_change_to_open, &code.why, ErrorCodeNoChangeToOpenWhy {
                 Working => working(), Settled => settled(), Opened => opened(),
                 Nothing => nothing(), Uncommitted => uncommitted(&files),
-                Conflicts => conflicts(&files),
+                Conflicts => conflicts(&files), Elsewhere => elsewhere(branch, on),
             })
         }
         ErrorCode::FolderRefused(code) => {
