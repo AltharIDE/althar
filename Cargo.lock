@@ -283,6 +283,7 @@ dependencies = [
 name = "althar-rt-read"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-domain",
  "althar-git",
  "althar-kit",
