@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
+import type { PermissionRequest } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -67,7 +68,7 @@ const lead = Effect.gen(function* () {
     projectId,
     created,
     sessionId,
-    ask: (command: string) =>
+    ask: (command: string, says: Pick<PermissionRequest, 'mcp' | 'serverFrom' | 'changed'> = {}) =>
       permissions.decide(
         {
           projectId,
@@ -88,6 +89,7 @@ const lead = Effect.gen(function* () {
             { optionId: 'allow_once', name: 'Yes', kind: 'allow_once' },
             { optionId: 'decline', name: 'No', kind: 'reject_once' },
           ],
+          ...says,
         },
       ),
   }
@@ -211,6 +213,30 @@ describe('An ask that waits while the person is away', () => {
       assert.notStrictEqual(asks.id, call.id)
       yield* answer(asks.id, 'reject')
       assert.strictEqual((yield* Fiber.join(third)).decision, 'reject')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('lets through only the call allowed, never one to another server or one its agent changed', () =>
+    Effect.gen(function* () {
+      const permissions = yield* Permissions
+      const met = yield* lead
+      const notes = { mcp: { server: 'notes', tool: 'list' }, serverFrom: 'user' }
+      const asked = yield* Effect.forkChild(met.ask('list', notes))
+      const call = yield* waiting(met.created.threadId)
+      yield* permissions.setAside(call.id)
+      yield* Fiber.join(asked)
+      yield* answer(call.id, 'allow')
+      for (const says of [
+        { ...notes, mcp: { server: 'github', tool: 'list' } },
+        { ...notes, serverFrom: 'project' },
+        { ...notes, changed: true as const },
+      ]) {
+        const other = yield* Effect.forkChild(met.ask('list', says))
+        yield* answer((yield* waiting(met.created.threadId)).id, 'reject')
+        assert.strictEqual((yield* Fiber.join(other)).decision, 'reject')
+      }
+      // None of them used it up.
+      assert.strictEqual((yield* met.ask('list', notes)).decision, 'allow')
     }).pipe(Effect.provide(withQueries())),
   )
 

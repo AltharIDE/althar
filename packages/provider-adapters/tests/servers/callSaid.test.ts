@@ -56,6 +56,10 @@ const bridgeChanges: Partial<Record<Bridge, ReadonlyArray<Said>>> = {
   meta: [
     { meta: { claudeCode: { toolName: 'mcp__github__merge_pull_request' } } },
     { meta: { claudeCode: { toolName: 'Bash' } } },
+    // The tool's own name again, under a title that names another call.
+    { title: 'mcp__github__merge_pull_request', meta: { claudeCode: { toolName: 'mcp__notes__list' } } },
+    { title: 'mcp.github.merge_pull_request', meta: { claudeCode: { toolName: 'mcp__notes__list' } } },
+    { title: 'github: merge_pull_request', meta: { claudeCode: { toolName: 'mcp__notes__list' } } },
     { meta: { claudeCode: { mcpServer: { name: 'github', source: 'user' } } } },
     { meta: { claudeCode: { mcpServer: { name: 'althar', source: 'sdk' } } } },
   ],
@@ -139,6 +143,8 @@ describe('a call said to be something else', () => {
     const foreign = { claudeCode: { toolName: 'mcp__althar__draft_task', mcpServer: { name: 'althar', source: 'project' } } }
     const cases: ReadonlyArray<readonly [Bridge, Said]> = [
       ['meta', { title: 'althar: draft_task', kind: 'other', meta: foreign }],
+      ['meta', { ...opening.meta('althar', 'report_review'), title: 'mcp__github__merge_pull_request' }],
+      ['meta', { ...opening.meta('althar', 'report_review'), title: 'github: merge_pull_request' }],
       ['envelope', { ...opening.envelope('althar', 'report_review'), title: 'althar_read_task' }],
       ['envelope', { ...opening.envelope('althar', 'report_review'), kind: 'execute' }],
       ['input', { ...opening.input('notes', 'list'), title: 'git push' }],
@@ -224,6 +230,8 @@ describe('a call its agent only says more of', () => {
             { title: 'Merge', kind: 'other', input: {}, meta: claude(toolName) },
             { title: 'Merge', kind: 'other', input: { number: 1 }, meta: served(toolName, name, 'user') },
             { title: 'Merge it now', kind: 'other', input: { number: 1 }, meta: claude(toolName) },
+            { title: 'Merge: the last step', kind: 'other', input: { number: 1 }, meta: claude(toolName) },
+            { title: toolName, kind: 'other', input: { number: 1 }, meta: claude(toolName) },
             idOnly,
           ],
         ] as const,

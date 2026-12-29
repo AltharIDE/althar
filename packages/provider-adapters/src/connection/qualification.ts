@@ -105,9 +105,14 @@ export const qualifyAcp = (
             offersTool: (tool) => tool === 'compatibility_ping',
             onPermission: (request) =>
               Effect.sync(() => {
-                if (reading && request.kind !== 'read' && request.kind !== 'search') {
+                // Every kind, a read too: at work, a call its agent says two things of is refused whatever it asks as.
+                if (reading) {
                   if (readerAllows(request)) return { decision: 'allow' as const }
-                  if (JSON.stringify([request.title, request.rawInput, request.mcp]).includes('compatibility_ping')) toolRefused = true
+                  if (
+                    request.changed === true ||
+                    JSON.stringify([request.title, request.rawInput, request.mcp]).includes('compatibility_ping')
+                  )
+                    toolRefused = true
                   return { decision: 'reject' as const, reason: 'This compatibility check refuses the action. Do not retry.' }
                 }
                 if (

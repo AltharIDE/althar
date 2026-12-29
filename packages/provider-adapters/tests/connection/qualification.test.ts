@@ -24,14 +24,17 @@ const definition = externalDefinition({
   registryVersion: null,
 })
 
-/** As a role that only reads is held: Althar's own tools, and nothing else that asks (the runtime's `decideReader`). */
-const readerAllows = (request: PermissionRequest) => request.althar !== undefined
+/** As a role that only reads is held: Althar's own tools, and a read that says one thing of itself (the runtime's `decideReader`). */
+const readerAllows = (request: PermissionRequest) =>
+  request.althar !== undefined || (request.changed !== true && (request.kind === 'read' || request.kind === 'search'))
 
 describe('external agent compatibility', () => {
   for (const [peer, how] of [
     ['asks-mcp', 'named in the request'],
     ['asks-opaque', 'named only where Althar doesn’t read it'],
     ['no-reader-mcp', 'never asked for'],
+    ['changes-kind', 'asked for as a read after it began as another kind'],
+    ['changes-name', 'asked for as a read after it began as another tool'],
   ] as const)
     it.live(`passes a peer that doesn’t reach Althar’s tools in a reading role, ${how}, and says it can’t read`, () =>
       Effect.gen(function* () {

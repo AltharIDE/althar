@@ -1190,6 +1190,19 @@ describe('what a permission answer says', () => {
     assert.strictEqual(actionDigest(request('npm test')), actionDigest(request('npm test')))
     assert.notStrictEqual(actionDigest(request('npm test')), actionDigest(request('npm run lint')))
     assert.match(actionDigest(request('x')), /^[0-9a-f]{64}$/)
+    // Whose tool it is, where its server came from and whether its agent changed what it says are part of the action.
+    const asked = request('x')
+    const notes = { ...asked, mcp: { server: 'notes', tool: 'list' }, serverFrom: 'user' }
+    const each = [
+      asked,
+      { ...asked, althar: 'list' },
+      notes,
+      { ...notes, mcp: { server: 'github', tool: 'list' } },
+      { ...notes, mcp: { server: 'notes', tool: 'remove' } },
+      { ...notes, serverFrom: 'project' },
+      { ...notes, changed: true as const },
+    ].map(actionDigest)
+    assert.strictEqual(new Set(each).size, each.length)
   })
 })
 

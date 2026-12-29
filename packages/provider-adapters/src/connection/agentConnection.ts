@@ -24,7 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { type CallSaid, heardOf, personsCallOf } from '../servers/callSaid'
+import { type CallSaid, heardOf, overtakes, personsCallOf, type Said } from '../servers/callSaid'
 import { altharToolOf, type McpCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
@@ -87,6 +87,8 @@ export interface PermissionRequest {
   readonly options: ReadonlyArray<PermissionOption>
   /** The person's MCP server and tool it calls, where it is a call to one (`servers/mcpCalls.ts`). */
   readonly mcp?: McpCall
+  /** Where that server's definition came from, as Claude Code's bridge says it (`user`, `project`): two may share a name. */
+  readonly serverFrom?: string
   /**
    * Whether the agent said two things of this call, one of them an MCP tool (`servers/callSaid.ts`). It is read by what was said last, but no
    * telling which is true: no rule lets it through, whatever it says, and it waits for the person.
@@ -425,6 +427,7 @@ const permissionRequest = (
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
     ...(mcp === undefined ? {} : { mcp }),
+    ...(mcp === undefined || typeof heard.server?.source !== 'string' ? {} : { serverFrom: heard.server.source }),
     ...(heard.changed === true ? { changed: true as const } : {}),
     ...(althar === undefined ? {} : { althar }),
   }
@@ -543,11 +546,26 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       return found
     }
 
+    /** The requests about each call still being decided, by session and call: each entry refuses its request. */
+    const undecided = new Map<string, Set<() => void>>()
+    /**
+     * What is known of a call once a message has said its part. Where that makes it something else than was asked about, what
+     * is still being decided is refused at once, so no answer to what it was lets through what it became.
+     */
+    const heardNow = (key: string, own: Said): CallSaid => {
+      const before = calls.get(key) ?? {}
+      const heard = heardOf(before, own, names)
+      calls.set(key, heard)
+      if (overtakes(before, heard)) for (const refuse of [...(undecided.get(key) ?? [])]) refuse()
+      return heard
+    }
+
     /**
      * Decides a permission request through the caller. The request is dropped,
      * answered `cancelled` and recorded as withdrawn, when the agent withdraws
      * it or when Althar cancels the turn (ACP: a client that cancels a turn
-     * answers its pending requests itself).
+     * answers its pending requests itself). It is refused, and the caller's
+     * deciding dropped, when the agent says its call is something else.
      */
     const answerPermission = (
       params: acp.RequestPermissionRequest,
@@ -595,13 +613,28 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               ...(inBand ? { _meta: { [REFUSAL_META]: refusalSaid(request.title, decided) } } : {}),
             }
       }
+      let overtaken: acp.RequestPermissionResponse | undefined
+      const refuse = () => {
+        if (settled) return
+        overtaken = answer({
+          decision: 'reject',
+          reason: 'The agent changed what it says this call does while it was being decided',
+          decidedBy: 'rules',
+        })
+        dropped.abort()
+      }
+      const deciding = undecided.get(callKey) ?? new Set<() => void>()
+      undecided.set(callKey, deciding.add(refuse))
       // A decision that fails is a rejection: nothing runs that Althar did not allow.
       return Effect.runPromiseWith(context)(options.onPermission(request), { signal: dropped.signal })
         .then(answer, () =>
           dropped.signal.aborted ? (withdraw(), CANCELLED) : answer({ decision: 'reject', reason: 'Althar could not decide' }),
         )
+        .then((response) => overtaken ?? response)
         .finally(() => {
           pending.delete(drop)
+          deciding.delete(refuse)
+          if (deciding.size === 0 && undecided.get(callKey) === deciding) undecided.delete(callKey)
           fromAgent.removeEventListener('abort', drop)
         })
     }
@@ -723,11 +756,12 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const key = `${sessionId}\u0000${update.toolCallId}`
       // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
       const own = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput, locations: update.locations }
-      const heard = heardOf(calls.get(key) ?? {}, own, names)
+      const heard = heardNow(key, own)
       // Said before the update itself, so a call that ends with it isn't taken to have gone through as Althar's.
       if (heard.changed === true) takeBack(sessionId, update.toolCallId, personsCallOf(heard))
       if (update.status === 'completed' || update.status === 'failed') {
-        calls.delete(key)
+        // Kept while a request about it is still being decided, so its id begun again as something else is heard as that.
+        if (!undecided.has(key)) calls.delete(key)
         shownAs.delete(key)
         return heard.changed === true
       }
@@ -736,7 +770,6 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
           ? altharToolOf({ ...own, title: update.title }, names, offered)
           : undefined
       if (shown !== undefined) shownAs.set(key, shown)
-      calls.set(key, heard)
       return heard.changed === true
     }
     const described = (params: acp.RequestPermissionRequest): acp.RequestPermissionRequest => {
@@ -759,8 +792,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const { toolCallId, title, kind, _meta: meta, rawInput: input, locations } = params.toolCall
       const key = `${params.sessionId}\u0000${toolCallId}`
       // Remembered as an update is: asked about again by its id alone, the call is what this request said of it.
-      const heard = heardOf(calls.get(key) ?? {}, { title, kind, meta, input, locations }, names)
-      calls.set(key, heard)
+      const heard = heardNow(key, { title, kind, meta, input, locations })
       return answerPermission(described(params), signal, heard)
     }
 

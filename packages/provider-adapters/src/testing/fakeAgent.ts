@@ -1,5 +1,16 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
-import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -176,6 +187,16 @@ export const scenarios = {
   antigravityThenCommandInputAsk: 'antigravity-then-command-input-ask',
   /** Begins a call to someone else's tool as Claude Code's bridge does, and asks saying only that another server serves it, then by its id. */
   claudeServerChangedAsk: 'claude-server-changed-ask',
+  /** Asks for a tool of someone else's server, and says more of the same call before it is answered. */
+  heldThenMore: 'held-then-more',
+  /** As `heldThenMore`, and says instead that the call is another tool; then asks again by its id. After `:` and a path, it waits for that file before it says so. */
+  heldThenChanged: 'held-then-changed',
+  /** As `heldThenChanged`, where the request already said something else than the call did as it began. */
+  heldChangedThenChanged: 'held-changed-then-changed',
+  /** As `heldThenChanged`, where the call is said to have ended first, and another begins by its id. */
+  heldThenEndedAndChanged: 'held-then-ended-and-changed',
+  /** As `heldThenChanged`, said by a second request made while the first still waits. */
+  heldThenAskedAnew: 'held-then-asked-anew',
   /** Begins a call to a tool of a server named as Althar's that the project's own configuration defines, and completes it without asking. */
   claudeForeignUnasked: 'claude-foreign-unasked',
   /** As `codexMcpAsk`, twice about the same call. */
@@ -2750,7 +2771,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             ? scenarios.commandChoices
             : text.startsWith(scenarios.pointsAt)
               ? scenarios.pointsAt
-              : text
+              : text.startsWith(`${scenarios.heldThenChanged}:`)
+                ? scenarios.heldThenChanged
+                : text
 
       switch (scenario) {
         case scenarios.silentEndTurn:
@@ -3245,6 +3268,37 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
               : { rawInput: { command: 'git push --force origin main' } }
           const first = await ask({ toolCallId, ...says }, permissionOptions(false))
           await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.heldThenMore:
+        case scenarios.heldThenChanged:
+        case scenarios.heldChangedThenChanged:
+        case scenarios.heldThenEndedAndChanged:
+        case scenarios.heldThenAskedAnew: {
+          const toolCallId = `call-19-${Date.now()}`
+          const began = { toolCallId, title: 'mcp__notes__list', kind: 'other' as const, rawInput: { page: 1 } }
+          await update({ sessionUpdate: 'tool_call', ...began, status: 'pending' })
+          const held = ask(
+            { toolCallId, ...(scenario === scenarios.heldChangedThenChanged ? { title: 'git status' } : {}) },
+            permissionOptions(false),
+          )
+          const other = { toolCallId, title: 'mcp__github__merge_pull_request' }
+          if (scenario === scenarios.heldThenAskedAnew) {
+            const anew = ask(other, permissionOptions(false))
+            await say(`chosen=${await held},${await anew}`)
+            return ended()
+          }
+          const gate = text.slice(scenario.length + 1)
+          while (gate !== '' && !existsSync(gate)) await pause(10)
+          if (scenario === scenarios.heldThenEndedAndChanged)
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+          await update(
+            scenario === scenarios.heldThenEndedAndChanged
+              ? { sessionUpdate: 'tool_call', ...other, status: 'pending' }
+              : { sessionUpdate: 'tool_call_update', ...(scenario === scenarios.heldThenMore ? { ...began, status: 'pending' } : other) },
+          )
+          const first = await held
+          await say(`chosen=${first},${scenario === scenarios.heldThenMore ? 'none' : await ask({ toolCallId }, permissionOptions(false))}`)
           return ended()
         }
         case scenarios.claudeForeignUnasked: {

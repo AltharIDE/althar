@@ -748,6 +748,60 @@ describe('AgentConnection', () => {
       }),
     )
 
+    it.live('refuses a request still being decided once its call is said to be something else, and never one only said more of', () =>
+      Effect.gen(function* () {
+        const held = (prompt: string) =>
+          Effect.gen(function* () {
+            const answered = yield* Deferred.make<void>()
+            const dropped = yield* Ref.make(0)
+            let asks = 0
+            // The first is held until what follows it has been read, then allowed, as a person slow to answer would.
+            const decide: Decide = () =>
+              Effect.suspend(() =>
+                (asks += 1) === 1
+                  ? Deferred.await(answered).pipe(
+                      Effect.as({ decision: 'allow' as const }),
+                      Effect.onInterrupt(() => Ref.update(dropped, (count) => count + 1)),
+                    )
+                  : Effect.succeed({ decision: 'allow' as const }),
+              )
+            return yield* withConnection(
+              fake,
+              (connection, permissions) =>
+                Effect.gen(function* () {
+                  const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+                  const events = yield* session.prompt(prompt).pipe(
+                    Stream.tap((event) =>
+                      event._tag === 'ToolCallUpdate' && event.status !== 'completed' ? Deferred.succeed(answered, undefined) : Effect.void,
+                    ),
+                    Stream.runCollect,
+                  )
+                  return {
+                    decisions: find(events, 'PermissionAnswered').map((event) => event.decision),
+                    said: text(events),
+                    dropped: yield* Ref.get(dropped),
+                    changed: (yield* Ref.get(permissions)).map((one) => one.changed),
+                  }
+                }),
+              decide,
+            )
+          })
+        const more = yield* held(scenarios.heldThenMore)
+        assert.deepStrictEqual([more.decisions, more.dropped, more.changed], [['allow'], 0, [undefined]])
+        assert.include(more.said, 'chosen=allow-once,none')
+        for (const [prompt, changed] of [
+          [scenarios.heldThenChanged, [undefined, true]],
+          [scenarios.heldChangedThenChanged, [true, true]],
+          [scenarios.heldThenEndedAndChanged, [undefined, true]],
+          [scenarios.heldThenAskedAnew, [undefined, true]],
+        ] as const) {
+          const met = yield* held(prompt)
+          assert.deepStrictEqual([met.decisions.toSorted(), met.dropped, met.changed], [['allow', 'reject'], 1, [...changed]], prompt)
+          assert.match(met.said, /chosen=(?!allow|withdrawn)[\w-]+,allow-once/, prompt)
+        }
+      }),
+    )
+
     it.live("never labels a call Althar's whose opening says its server came from somewhere else, though nothing asks permission", () =>
       Effect.gen(function* () {
         const { opened, takenBack, event } = yield* asked(scenarios.claudeForeignUnasked, 'meta')

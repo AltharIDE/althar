@@ -83,6 +83,11 @@ const titles = (title: string, call: McpCall) => {
   return title === `${call.server}: ${call.tool}` || title === `${call.server}_${call.tool}` || (read !== undefined && like(read, call))
 }
 
+/** Whether a title, in a form agents title an MCP call by, names another than this one. Any other words only describe it. */
+const titlesAnother = (title: string, call: McpCall) =>
+  !titles(title, call) &&
+  (fromTitle(title) !== undefined || (/^[\w.-]+: [\w.-]+$/.test(title) && loosely(title) !== loosely(`${call.server}_${call.tool}`)))
+
 /** Whether the server Claude Code says serves a call is another than the one it had, or than the one its tool's name says. */
 const servedElsewhere = (known: Served | undefined, served: Served, call: McpCall): boolean => {
   if (call.server === ALTHAR && served.name === ALTHAR && served.source !== undefined && !fromAlthar(served.source)) return true
@@ -128,7 +133,10 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
     if (known.kind !== undefined && own.kind !== known.kind) return 'call'
     if (names === 'envelope' && own.kind !== 'other') return 'call'
   }
-  if (title !== '' && title !== said && !(names === 'meta' && restated) && !titles(title, call)) {
+  // Beside the tool's own name, a title may be any words but another call's name.
+  if (names === 'meta' && restated) {
+    if (titlesAnother(title, call)) return 'call'
+  } else if (title !== '' && title !== said && !titles(title, call)) {
     // As it opens, a title may be only words beside a call named elsewhere, but not on a bridge that titles each by its tool.
     const strict = names === 'input' || names === 'envelope'
     if (known.call !== undefined || strict || fromTitle(title) !== undefined) return 'call'
@@ -174,6 +182,17 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     ...(server === undefined ? {} : { server }),
     ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
   }
+}
+
+/**
+ * Whether a message left a call something else than a request made before it asked about: it changed there, or, changed
+ * already, is said to be another thing again. What was asked then no longer stands, whoever is deciding it.
+ */
+export const overtakes = (before: CallSaid, heard: CallSaid): boolean => {
+  if (heard.changed !== true) return false
+  const does = ({ title, kind, rawInput, locations, call, server }: CallSaid) =>
+    JSON.stringify([title, kind, rawInput, locations, call, server])
+  return before.changed !== true || does(before) !== does(heard)
 }
 
 /** The call to one of the person's servers a call is, for the rules and the thread: none where it only reads as one of Althar's. */

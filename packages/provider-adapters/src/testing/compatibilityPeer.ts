@@ -20,6 +20,8 @@ export const compatibilityPeer = (
     | 'no-version'
     | 'asks-mcp'
     | 'asks-opaque'
+    | 'changes-kind'
+    | 'changes-name'
     | null,
 ) => {
   const sessions = new Map<string, { cwd: string; url: string; server: string; cancel: (() => void) | null; cancelled: boolean }>()
@@ -65,7 +67,22 @@ export const compatibilityPeer = (
       if (text.includes('compatibility_ping') && bad !== 'no-mcp' && !(bad === 'no-reader-mcp' && text.includes('althar-reader-check'))) {
         // As an agent asks that names an MCP tool by its title alone; or, once it reads, by a `_meta` of its own on the call
         // it begins, under a title that says nothing, asking by the call's id.
-        const opaque = bad === 'asks-opaque' && text.includes('althar-reader-check')
+        const reads = text.includes('althar-reader-check')
+        const opaque = bad === 'asks-opaque' && reads
+        // Or, once it reads, as one that says two things of the call, and asks about it as a read.
+        const changes = reads && (bad === 'changes-kind' || bad === 'changes-name')
+        const named = `mcp__${session.server}__compatibility_ping`
+        if (changes)
+          await client.notify(acp.methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'ping',
+              title: bad === 'changes-kind' ? named : 'mcp__notes__list',
+              kind: bad === 'changes-kind' ? 'other' : 'read',
+              status: 'pending',
+            },
+          })
         if (opaque)
           await client.notify(acp.methods.client.session.update, {
             sessionId: params.sessionId,
@@ -79,13 +96,13 @@ export const compatibilityPeer = (
             },
           })
         const allowed =
-          (bad !== 'asks-mcp' && !opaque) ||
+          (bad !== 'asks-mcp' && !opaque && !changes) ||
           (await client
             .request(acp.methods.client.session.requestPermission, {
               sessionId: params.sessionId,
               toolCall: opaque
                 ? { toolCallId: 'ping' }
-                : { toolCallId: 'ping', title: `mcp__${session.server}__compatibility_ping`, kind: 'other', rawInput: {} },
+                : { toolCallId: 'ping', title: named, kind: changes ? 'read' : 'other', rawInput: {} },
               options: [
                 { optionId: 'once', name: 'Allow', kind: 'allow_once' },
                 { optionId: 'reject', name: 'Reject', kind: 'reject_once' },

@@ -1,3 +1,7 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { scenarios } from '@althar/provider-adapters/testing'
@@ -256,6 +260,26 @@ describe('allow everything on a task (ADR-043)', () => {
         yield* (yield* Sessions).interrupt(created.threadId)
         yield* until(calls(created.threadId), (open) => open.length === 0)
       }
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('closes a call the person hasn’t answered once its agent says it is another, and asks again', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* working('ask')
+      const gate = join(mkdtempSync(join(tmpdir(), 'althar-held-')), 'open')
+      yield* say(created.threadId, `${scenarios.heldThenChanged}:${gate}`)
+      yield* waitingCall(created.threadId)
+      writeFileSync(gate, '')
+      const asks = () =>
+        sql<{ state: string; payload: string }>`
+          SELECT state, payload FROM attention_requests WHERE task_id = ${created.taskId} AND kind = 'permission' ORDER BY created_at, id`
+      const [first, second] = yield* until(asks(), (rows) => rows.length === 2 && rows[0]?.state !== 'open')
+      assert.deepStrictEqual([first?.state, second?.state], ['withdrawn', 'open'])
+      assert.include(first?.payload ?? '', 'mcp__notes__list')
+      assert.include(second?.payload ?? '', 'mcp__github__merge_pull_request')
+      yield* (yield* Sessions).interrupt(created.threadId)
+      yield* until(calls(created.threadId), (open) => open.length === 0)
     }).pipe(Effect.provide(withQueries())),
   )
 
