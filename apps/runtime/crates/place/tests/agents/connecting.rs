@@ -6,12 +6,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use althar_connectors::http::{Fetch, NoReply, Request, Response};
 use althar_connectors::model::Product;
+use althar_kit::background::Scope;
 use althar_rt_place::connections::{
-    CliTokens as _, CliTool, ClisHere, ConnectionError, Pasted, SignInAt, SignInStart, SignInState,
-    State, TakenFrom,
+    CliTokens as _, CliTool, ClisHere, ConnectionError, Connections, Connectors, Parts, Pasted,
+    SignInAt, SignInStart, SignInState, State, TakenFrom,
 };
 use althar_web::Secret;
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -239,6 +242,244 @@ async fn one_let_go_of_as_it_is_kept_is_kept_whole() {
             .unwrap()
             .contains_key(&made[0].id)
     );
+}
+
+/// Linear, where the first token runs out within the hour, and the sign-in it hands out next is another.
+fn runs_out() -> Value {
+    let linear = json!({ "json": { "data": {
+        "viewer": { "id": "u1", "name": "mate", "displayName": "mate" },
+        "organization": { "urlKey": "fnt", "name": "Fnt" },
+    } } });
+    let hands = |token: &str, next: &str| json!({ "json": { "access_token": token, "refresh_token": next, "expires_in": 3600 } });
+    let says = [
+        hands(TOKEN, "made-up-to-renew"),
+        hands("made-up-new", "made-up-next"),
+    ];
+    json!({
+        "clientIds": { "linear": "the-app" },
+        "routes": [
+            { "on": "POST https://api.linear.app/oauth/token", "says": says },
+            { "on": "POST https://api.linear.app/graphql", "says": [linear] },
+        ],
+    })
+}
+
+/// A sign-in to Linear, approved in the browser; its flow.
+async fn approved(all: &Connections) -> String {
+    let at = SignInAt {
+        product: Product::Linear,
+        web_url: None,
+        connection_id: None,
+    };
+    let begun = all.start_sign_in(at, PERSON.to_owned()).await.unwrap();
+    let SignInStart::Browser { url } = &begun.start else {
+        panic!("a page to approve");
+    };
+    let url = url::Url::parse(url).unwrap();
+    let given = |name: &str| {
+        let mut pairs = url.query_pairs();
+        pairs.find(|(key, _)| key == name).unwrap().1.into_owned()
+    };
+    let back = url::Url::parse(&given("redirect_uri")).unwrap();
+    let target = format!("/callback?code=one&state={}", given("state"));
+    asks(back.port().unwrap(), &target).await;
+    begun.flow_id
+}
+
+async fn signed_in(all: &Connections) -> String {
+    let flow = approved(all).await;
+    let over = || all.sign_in(&flow).unwrap() != SignInState::Waiting;
+    until("its end", over).await;
+    match all.sign_in(&flow).unwrap() {
+        SignInState::Done { connection_id } => connection_id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn quitting_in_the_middle_of_a_renewal_keeps_the_next_sign_in_and_starts_none_after() {
+    let case = case(runs_out()).await;
+    let id = signed_in(&case.connections).await;
+    let host = case.connections.adapters(&id).await.unwrap().1;
+    let tracker = host.tracker.unwrap();
+    case.ground.clock.advance(Duration::from_secs(3600)).await;
+    let renewing = case.world.hold("kept made-up-next");
+    let quitting = async {
+        renewing.came.notified().await;
+        let scope = &case.ground.base.scope;
+        let mut closing = Box::pin(scope.close());
+        assert!(futures_util::poll!(&mut closing).is_pending());
+        renewing.on.notify_one();
+        closing.await;
+    };
+    let (_, ()) = tokio::join!(tracker.account(), quitting);
+    let keychain = || case.world.keychain.lock().unwrap()[&id].clone();
+    assert!(keychain().contains("made-up-next"));
+
+    // Started again, it is signed in still.
+    let again = Connections::begin(Parts {
+        scope: Arc::new(Scope::new()),
+        ..case.parts.clone()
+    });
+    let again = again.await;
+    let tracker = again.adapters(&id).await.unwrap().1.tracker.unwrap();
+    assert_eq!(tracker.account().await.unwrap().login, "mate");
+    assert_eq!(again.list().await.unwrap()[0].state, State::Ready);
+
+    // What asks once Althar has stopped spends nothing, and neither saves nor removes.
+    case.ground.clock.advance(Duration::from_secs(3600)).await;
+    let (kept, sent) = (keychain(), case.world.sent.lock().unwrap().len());
+    let late = case.connections.adapters(&id).await.unwrap().1;
+    assert!(late.tracker.unwrap().account().await.is_err());
+    assert_eq!(case.world.sent.lock().unwrap().len(), sent);
+    assert!(case.connections.remove(&id, by()).await.is_err());
+    assert_eq!(keychain(), kept);
+    assert_eq!(again.list().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_sign_in_cancelled_before_it_is_saved_changes_nothing() {
+    let case = case(runs_out()).await;
+    let all = &case.connections;
+    // Approved, and held as Linear is asked who it is.
+    let asking = case.world.hold("sent made-up-for-a-test");
+    let flow = approved(all).await;
+    asking.came.notified().await;
+    assert_eq!(all.cancel_sign_in(&flow).await, None);
+    asking.on.notify_one();
+    case.ground.base.background.settled().await;
+    assert!(all.list().await.unwrap().is_empty());
+    assert!(case.world.keychain.lock().unwrap().is_empty());
+    assert!(all.sign_in(&flow).is_err());
+}
+
+#[tokio::test]
+async fn a_sign_in_cancelled_while_it_waits_its_turn_to_be_saved_changes_nothing() {
+    let case = case(runs_out()).await;
+    let all = &case.connections;
+    let id = signed_in(all).await;
+    let was = case.world.keychain.lock().unwrap().clone();
+    // The renewal has the connection's turn, held on its way to the keychain.
+    case.ground.clock.advance(Duration::from_secs(3600)).await;
+    let tracker = all.adapters(&id).await.unwrap().1.tracker.unwrap();
+    let first = case.world.hold("kept made-up-next");
+    let sent = case.world.sent.lock().unwrap().len();
+    let person = async {
+        first.came.notified().await;
+        let flow = approved(all).await;
+        // Its code exchanged and its account asked, it waits.
+        let asked = || case.world.sent.lock().unwrap().len() >= sent + 3;
+        until("its account", asked).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(all.sign_in(&flow).unwrap(), SignInState::Waiting);
+        assert_eq!(all.cancel_sign_in(&flow).await, None);
+        first.on.notify_one();
+    };
+    let (_, ()) = tokio::join!(tracker.account(), person);
+    case.ground.base.background.settled().await;
+    let facts = case.ground.rows("SELECT type FROM record_events").await;
+    assert_eq!(facts, json!([["connection.added"]]));
+    let now = case.world.keychain.lock().unwrap().clone();
+    assert_eq!((now.len(), now == was), (1, false));
+}
+
+#[tokio::test]
+async fn a_sign_in_cancelled_as_it_is_saved_is_saved_and_the_cancel_says_so() {
+    let case = case(runs_out()).await;
+    let all = &case.connections;
+    let saving = case.world.hold("kept made-up-to-renew");
+    let flow = approved(all).await;
+    saving.came.notified().await;
+    let mut cancelling = Box::pin(all.cancel_sign_in(&flow));
+    assert!(futures_util::poll!(&mut cancelling).is_pending());
+    saving.on.notify_one();
+    let ended = cancelling.await.expect("how it ended");
+    let connection_id = all.list().await.unwrap().remove(0).id;
+    assert_eq!(ended, SignInState::Done { connection_id });
+    assert_eq!(all.sign_in(&flow).unwrap(), ended);
+}
+
+/// A network whose first answer never comes, as its asking panics.
+struct Panics;
+
+impl Fetch for Panics {
+    fn fetch(&self, _: Request) -> BoxFuture<'_, Result<Response, NoReply>> {
+        panic!("a test's own")
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_whose_work_panics_says_it_didnt_finish() {
+    let mut given = runs_out();
+    given["seed"] = json!([SYSTEM]);
+    let theirs = |of: &mut Connectors| of.fetch = Arc::new(Panics);
+    let case = Case::with(&given, theirs).await;
+    let all = &case.connections;
+    let flow = approved(all).await;
+    let over = || all.sign_in(&flow).unwrap() != SignInState::Waiting;
+    until("its end", over).await;
+    let SignInState::Ended { message, .. } = all.sign_in(&flow).unwrap() else {
+        panic!("it made one")
+    };
+    assert_eq!(message, "Sign-in didn’t finish.");
+}
+
+#[tokio::test]
+async fn gh_is_stopped_as_its_asker_goes() {
+    let ground = Ground::of(&json!({ "files": {
+        "bin/gh": "#!/bin/sh\necho $$ > \"$HOME/part\"\nmv \"$HOME/part\" \"$HOME/pid\"\nexec sleep 60\n",
+    } }))
+    .await;
+    let base = &ground.base;
+    let env = base.computer.env.clone();
+    let here = ClisHere::new(base.spawner.clone(), env, ground.clock.shared());
+    let pid = format!("{}/home/pid", ground.at());
+    let there = || std::path::Path::new(&pid).exists();
+    tokio::select! {
+        _ = here.token(CliTool::Gh, "github.com") => panic!("it answered"),
+        () = until("gh", there) => {}
+    }
+    let pid = std::fs::read_to_string(&pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    until("its end", || !althar_kit::machine::reader::runs(pid)).await;
+}
+
+#[tokio::test]
+async fn a_connections_adapters_are_made_again_once_its_address_changes() {
+    let case = case(json!({ "routes": anyone() })).await;
+    let all = &case.connections;
+    let made = all.connect_token(pasted(TOKEN), by()).await.unwrap();
+    all.adapters(&made.id).await.unwrap();
+    let moves = "UPDATE connections SET api_url = 'https://moved.test'";
+    let beside = rusqlite::Connection::open(case.ground.store()).unwrap();
+    beside.execute(moves, ()).unwrap();
+    case.world.sent.lock().unwrap().clear();
+    let host = all.adapters(&made.id).await.unwrap().1.host.unwrap();
+    let _ = host.account().await;
+    let sent = case.world.sent.lock().unwrap().join(" ");
+    assert!(sent.contains("https://moved.test/"), "{sent}");
+}
+
+#[tokio::test]
+async fn one_reading_inside_another_never_waits_for_the_removal_between_them() {
+    let case = case(json!({ "routes": anyone() })).await;
+    let all = case.connections.clone();
+    let made = all.connect_token(pasted(TOKEN), by()).await.unwrap();
+    let mut removing = Box::pin(all.remove(&made.id, by()));
+    let read = all.while_there(&made.id, async {
+        let inside = all.while_there(&made.id, async { 1 }).await.unwrap();
+        assert!(futures_util::poll!(&mut removing).is_pending());
+        (
+            inside,
+            all.while_there(&made.id, async { 2 }).await.unwrap(),
+        )
+    });
+    let read = tokio::time::timeout(Duration::from_secs(20), read).await;
+    assert_eq!(read.unwrap().unwrap(), Some((Some(1), None)));
+    removing.await.unwrap();
 }
 
 #[tokio::test]

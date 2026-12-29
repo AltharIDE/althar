@@ -2,6 +2,7 @@
 //! background to its end, by an id its window asks after; one that ended is kept a while for that window to read, then let
 //! go. A window closed meanwhile never cancels it.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use althar_connectors::checks::access::SignedInBy;
@@ -10,7 +11,7 @@ use althar_connectors::errors::{Ended, SignInEnded};
 use althar_connectors::model::Product;
 use althar_connectors::products::{Browser, address_of};
 use althar_domain::kinds;
-use althar_kit::background::{Loop, Work};
+use althar_kit::background::{Latch, Loop, Work};
 use althar_rt_store::ReadError;
 
 use super::kept::Kept;
@@ -101,6 +102,51 @@ pub(super) struct Flow {
     state: SignInState,
     work: Option<Work<()>>,
     ended_at: Option<i64>,
+    wanted: Arc<Wanted>,
+    /// Open once it has ended.
+    over: Arc<Latch>,
+}
+
+/// Which came first to a sign-in, its cancel or its save: only one of them is heeded.
+#[derive(Default)]
+pub(super) struct Wanted(OnceLock<bool>);
+
+impl Wanted {
+    /// Whether its save may begin: it wasn't cancelled before.
+    pub fn saves(&self) -> bool {
+        *self.0.get_or_init(|| true)
+    }
+
+    /// Whether it is cancelled: its save hadn't begun before.
+    fn cancels(&self) -> bool {
+        !*self.0.get_or_init(|| false)
+    }
+}
+
+/// A sign-in while it is followed: over, however its work ends, it says how it ended.
+struct Following {
+    of: Connections,
+    flow_id: String,
+    /// How it ended; none until it has, and where its work was cut short.
+    state: Option<SignInState>,
+}
+
+impl Following {
+    fn ends(mut self, state: SignInState) {
+        self.state = Some(state);
+    }
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        let now = self.of.now();
+        if let Some(flow) = held(&self.of.0.flows).get_mut(&self.flow_id) {
+            let state = self.state.take();
+            flow.state = state.unwrap_or_else(|| ended(&ConnectionError::Stopping));
+            flow.ended_at = Some(now);
+            flow.over.open();
+        }
+    }
 }
 
 /// How a sign-in that failed ended.
@@ -133,6 +179,7 @@ struct Signing {
     web_url: String,
     again: Option<Row>,
     actor_id: String,
+    wanted: Arc<Wanted>,
 }
 
 impl Signing {
@@ -150,6 +197,7 @@ impl Signing {
             secret: Kept::OAuth(token),
             same_as: self.again.as_ref().map(Row::same_as),
             still: None,
+            wanted: Some(self.wanted),
         };
         let by = By {
             actor_id: self.actor_id,
@@ -164,6 +212,7 @@ impl Connections {
     fn follow(
         &self,
         flow_id: &str,
+        wanted: Arc<Wanted>,
         signing: impl Future<Output = Result<String, ConnectionError>> + Send + 'static,
     ) {
         self.sweep_flows();
@@ -171,24 +220,24 @@ impl Connections {
             state: SignInState::Waiting,
             work: None,
             ended_at: None,
+            wanted,
+            over: Arc::default(),
         };
         held(&self.0.flows).insert(flow_id.to_owned(), flow);
-        let (this, id) = (self.clone(), flow_id.to_owned());
+        let following = Following {
+            of: self.clone(),
+            flow_id: flow_id.to_owned(),
+            state: None,
+        };
         // It waits for the person rather than working, so nothing that waits for the runtime to settle waits for it.
-        let following = move |_: Loop| async move {
-            let state = match signing.await {
+        let follow = move |_: Loop| async move {
+            following.ends(match signing.await {
                 Ok(connection_id) => SignInState::Done { connection_id },
-                Err(ConnectionError::Stopping) => return,
                 Err(error) => ended(&error),
-            };
-            let now = this.now();
-            if let Some(flow) = held(&this.0.flows).get_mut(&id) {
-                flow.state = state;
-                flow.ended_at = Some(now);
-            }
+            });
         };
         let parts = &self.0.parts;
-        let work = (parts.background).run("Connections.signIn", &parts.scope, following);
+        let work = (parts.background).run("Connections.signIn", &parts.scope, follow);
         if let Some(flow) = held(&self.0.flows).get_mut(flow_id) {
             flow.work = Some(work);
         }
@@ -244,7 +293,9 @@ impl Connections {
             web_url,
             again,
             actor_id,
+            wanted: Arc::default(),
         };
+        let wanted = signing.wanted.clone();
         let this = self.clone();
         let start = match browser {
             Browser::Device {
@@ -260,7 +311,7 @@ impl Connections {
                         .unwrap_or_else(|| authorization.verification_uri.clone()),
                     expires_at: authorization.expires_at.clone(),
                 };
-                self.follow(&flow_id, async move {
+                self.follow(&flow_id, wanted, async move {
                     let token_url = token_url(&signing.web_url);
                     let token = signing
                         .sign_in
@@ -283,7 +334,7 @@ impl Connections {
                 let extra = [("prompt", "consent")];
                 let url = authorize_url(page, client_id, &redirect_uri, scope, &pkce, &extra);
                 let url = url.unwrap_or_default();
-                self.follow(&flow_id, async move {
+                self.follow(&flow_id, wanted, async move {
                     let code = tokio::select! {
                         biased;
                         code = listening.code() => code,
@@ -310,8 +361,18 @@ impl Connections {
         flow.ok_or_else(|| ReadError::not_found("sign-in", flow_id))
     }
 
-    /// Lets go of a sign-in under way.
-    pub async fn cancel_sign_in(&self, flow_id: &str) {
+    /// Lets go of a sign-in under way. One whose save has begun can't be: that is waited for, and how it ended is given back,
+    /// and kept a while for its window to read as any sign-in that ended is.
+    pub async fn cancel_sign_in(&self, flow_id: &str) -> Option<SignInState> {
+        let saving = {
+            let flows = held(&self.0.flows);
+            let flow = flows.get(flow_id)?;
+            (!flow.over.is_open() && !flow.wanted.cancels()).then(|| flow.over.clone())
+        };
+        if let Some(over) = saving {
+            over.wait().await;
+            return self.sign_in(flow_id).ok();
+        }
         let work = held(&self.0.flows)
             .get_mut(flow_id)
             .and_then(|flow| flow.work.take());
@@ -320,5 +381,6 @@ impl Connections {
             work.join().await;
         }
         held(&self.0.flows).remove(flow_id);
+        None
     }
 }

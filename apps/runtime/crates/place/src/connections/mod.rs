@@ -39,7 +39,7 @@ use althar_kit::clock::SharedClock;
 use althar_record::{Cause, Ledger, fields};
 use althar_rt_store::{Instance, Lane, ReadError, Reads};
 use rusqlite::Connection;
-use tokio::sync::RwLock;
+use tokio::sync::{OwnedRwLockReadGuard, RwLock};
 
 pub use checking::{Check, PushCause};
 pub use errors::{ConnectionError, OtherAccount, WouldLoseReach};
@@ -123,6 +123,21 @@ struct Using {
     removing: usize,
 }
 
+/// What a connection's adapters are made from: where it is, and of what product.
+#[derive(Clone, PartialEq, Eq)]
+struct MadeFrom {
+    product: String,
+    api_url: String,
+    web_url: String,
+}
+
+/// A share of a connection, asked for.
+enum Share {
+    Taken(OwnedRwLockReadGuard<()>),
+    Waits(Arc<RwLock<()>>),
+    Removing,
+}
+
 struct Shared {
     parts: Parts,
     /// What writes a connection's credential, one at a time a connection: a renewal, so a rotated refresh token is never
@@ -132,7 +147,8 @@ struct Shared {
     /// What makes or renews a connection, one at a time an account, so two sign-ins to it at once make one connection.
     accounts: KeyedLock,
     using: Mutex<HashMap<String, Using>>,
-    adapters: Mutex<HashMap<String, Adapters>>,
+    /// Each with what it was made from.
+    adapters: Mutex<HashMap<String, (MadeFrom, Adapters)>>,
     looks: Mutex<HashMap<String, looks::Looked>>,
     flows: Mutex<HashMap<String, sign_ins::Flow>>,
     /// What answered on the servers the remotes name, by service and host: asked once a launch.
@@ -229,8 +245,8 @@ impl Connections {
         self.0.parts.reads.run(Lane::Interactive, read).await
     }
 
-    /// Does what must be finished once it is begun, whatever becomes of the call that asked: work of its own, which the call
-    /// waits for.
+    /// Does what must be finished once it is begun, whatever becomes of the call that asked, Althar quitting among it: work
+    /// of its own, which the call waits for. What it can't leave half done it begins only while `stands` allows.
     async fn finishing<T: Send + 'static>(
         &self,
         name: &'static str,
@@ -239,8 +255,17 @@ impl Connections {
         let Parts {
             background, scope, ..
         } = &self.0.parts;
-        let done = background.fork(name, scope, work).join().await.done();
+        let done = background.finish(name, scope, work).join().await.done();
         done.unwrap_or(Err(ConnectionError::Stopping))
+    }
+
+    /// Refuses the step of such work that can't be left half done, once Althar is stopping: what waited its turn until then
+    /// leaves everything as it was.
+    fn stands(&self) -> Result<(), ConnectionError> {
+        match self.0.parts.scope.is_closed() {
+            true => Err(ConnectionError::Stopping),
+            false => Ok(()),
+        }
     }
 
     /// The connections on this device, oldest first.
@@ -291,7 +316,16 @@ impl Connections {
     }
 
     fn adapters_of(&self, row: &Row) -> Adapters {
-        if let Some(known) = held(&self.0.adapters).get(&row.id) {
+        // Those kept were made from the row as another call read it, which may have changed since, or may have been read
+        // before this one was.
+        let from = MadeFrom {
+            product: row.product.clone(),
+            api_url: row.api_url.clone(),
+            web_url: row.web_url.clone(),
+        };
+        if let Some((made_from, known)) = held(&self.0.adapters).get(&row.id)
+            && *made_from == from
+        {
             return known.clone();
         }
         let Some(product) = row.known() else {
@@ -316,7 +350,7 @@ impl Connections {
             tracker: made.tracker.map(|tracker| watch.tracker(tracker)),
             api: Some(watch.api(Arc::new(Client::new(product, options)))),
         };
-        held(&self.0.adapters).insert(row.id.clone(), adapters.clone());
+        held(&self.0.adapters).insert(row.id.clone(), (from, adapters.clone()));
         adapters
     }
 
@@ -356,6 +390,21 @@ impl Connections {
         using.shares.clone()
     }
 
+    /// A share of a connection, taken in the step that sees nothing is removing it, so one taken inside another never waits
+    /// behind a removal that waits for that other. What a share waits for is a removal whose asker has gone, which holds the
+    /// whole already.
+    fn share_of(&self, connection_id: &str) -> Share {
+        let mut using = held(&self.0.using);
+        let using = using.entry(connection_id.to_owned()).or_default();
+        if using.removing > 0 {
+            return Share::Removing;
+        }
+        match using.shares.clone().try_read_owned() {
+            Ok(share) => Share::Taken(share),
+            Err(_) => Share::Waits(using.shares.clone()),
+        }
+    }
+
     fn is_removing(&self, connection_id: &str) -> bool {
         let using = held(&self.0.using);
         using
@@ -381,6 +430,7 @@ impl Connections {
 
     async fn removed(&self, connection_id: &str, by: By) -> Result<(), ConnectionError> {
         let row = self.row(connection_id).await?;
+        self.stands()?;
         let (gone, By { actor_id, cause }) = (row.clone(), by);
         let written = self.0.parts.ledger.write(cause, move |writing| {
             let kind = "connection.removed";
@@ -393,16 +443,17 @@ impl Connections {
 
     /// Does `work`, which reads through the connection and acts on what it read, unless the connection is removed or being
     /// removed: then nothing, and none. A removal waits for one under way to end, so what it read is acted on whole, before
-    /// it, or not at all.
+    /// it, or not at all. One may be inside another for the same connection.
     pub async fn while_there<F: Future>(
         &self,
         connection_id: &str,
         work: F,
     ) -> Result<Option<F::Output>, ReadError> {
-        if self.is_removing(connection_id) {
-            return Ok(None);
-        }
-        let _share = self.shares_of(connection_id).read_owned().await;
+        let _share = match self.share_of(connection_id) {
+            Share::Removing => return Ok(None),
+            Share::Taken(share) => share,
+            Share::Waits(shares) => shares.read_owned().await,
+        };
         // Taken after its removal began, or after it ended, the share reads nothing: checked once held, so none slips past.
         if self.is_removing(connection_id) {
             return Ok(None);

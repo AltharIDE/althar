@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use althar_kit::clock::SharedClock;
 use althar_kit::js::trim;
-use althar_kit::machine::spawner::{Command, Spawner, Stopper, reaches_remote};
+use althar_kit::machine::spawner::{Command, Spawner, reaches_remote};
 use futures_util::future::BoxFuture;
 use tempfile::TempDir;
 
@@ -100,20 +100,6 @@ impl Ran {
     }
 }
 
-/// Stops a git command still under way as whoever waits on it leaves.
-struct StopsUnlessEnded {
-    stopper: Stopper,
-    ended: bool,
-}
-
-impl Drop for StopsUnlessEnded {
-    fn drop(&mut self) {
-        if !self.ended {
-            self.stopper.stop();
-        }
-    }
-}
-
 /// The folder a copy is in, gone with it: on a thread that may wait on the disk.
 struct Folder(Option<TempDir>);
 
@@ -157,20 +143,13 @@ impl GitCopies {
         command.max = MOST;
         command.network = reaches_remote(args);
         let started = self.spawner.start(command);
-        let mut stops = StopsUnlessEnded {
-            stopper: started.stopper(),
-            ended: false,
-        };
         tokio::select! {
             biased;
-            ended = started.ended() => {
-                stops.ended = true;
-                Ran {
-                    code: ended.code.filter(|_| ended.error.is_none() && !ended.over),
-                    stdout: ended.stdout,
-                    stderr: ended.stderr,
-                }
-            }
+            ended = started.ended() => Ran {
+                code: ended.code.filter(|_| ended.error.is_none() && !ended.over),
+                stdout: ended.stdout,
+                stderr: ended.stderr,
+            },
             () = self.clock.sleep(TIMEOUT) => Ran {
                 code: None,
                 stdout: String::new(),

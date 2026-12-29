@@ -260,6 +260,7 @@ impl Connections {
             client_id: client_id.clone(),
         };
         let token_url = token_url_of(browser, &row.web_url);
+        self.stands()?;
         let renewed = sign_in.refresh_token(&token_url, refresh_token).await?;
         let next = Kept::OAuth(TokenSet {
             // A renewal that doesn't say its scopes keeps those the sign-in was given.

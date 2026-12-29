@@ -210,6 +210,8 @@ pub struct Case {
     pub ground: Ground,
     pub world: Arc<World>,
     pub connections: Connections,
+    /// What its connections stand on.
+    pub parts: Parts,
     flows: Mutex<Vec<String>>,
 }
 
@@ -344,7 +346,7 @@ impl Case {
             opened: base.after_open.clone(),
             environment: Environment::of(variables),
         });
-        let connections = Connections::begin(Parts {
+        let parts = Parts {
             ledger: base.ledger.clone(),
             reads: base.reads.clone(),
             instance: base.instance.clone(),
@@ -354,14 +356,15 @@ impl Case {
             background: base.background.clone(),
             scope: base.scope.clone(),
             after_open: base.after_open.clone(),
-        });
-        let connections = connections.await;
+        };
+        let connections = Connections::begin(parts.clone()).await;
         base.background.settled().await;
         world.sent.lock().unwrap().clear();
         Self {
             ground,
             world,
             connections,
+            parts,
             flows: Mutex::default(),
         }
     }

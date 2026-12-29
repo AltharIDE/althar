@@ -9,6 +9,7 @@ use althar_kit::background::{AfterOpen, Background, Opener, Scope};
 use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 use crate::agents::AppSealer;
 use crate::environment::{Environment, last_opened_by};
@@ -116,7 +117,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     };
     tracing::info!("Runtime stopping");
     // Every connection ends before the store is let go of, as its last handle goes with the runtime.
-    scope.close().await;
+    closed(&scope, &mut said, &host.sealing).await;
     if let Some(runtime) = host.runtime.take() {
         #[cfg(feature = "testing")]
         if let Some(testing) = &host.testing {
@@ -125,6 +126,28 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         runtime.stop().await;
     }
     ending
+}
+
+/// Closes the runtime's scope, hearing what the app goes on answering meanwhile: what finishes before the runtime goes, as a
+/// sign-in renewed and not kept yet, has its secret sealed by the app.
+async fn closed(scope: &Scope, said: &mut mpsc::UnboundedReceiver<Value>, sealing: &Sealing) {
+    let closing = scope.close();
+    tokio::pin!(closing);
+    let mut there = true;
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut closing => return,
+            message = said.recv(), if there => match message {
+                Some(message) if message["type"] == "sealed" => sealing.answer(&message),
+                Some(_) => {}
+                None => {
+                    there = false;
+                    sealing.gone();
+                }
+            },
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -287,7 +310,10 @@ fn not_started(error: &StartError, environment: &Environment) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    use althar_protocol::pipe::pipe;
+
     use super::*;
+    use crate::sealing::Seal;
 
     fn told(error: OpenError) -> Option<Value> {
         let profile = tempfile::tempdir().unwrap();
@@ -362,5 +388,51 @@ mod tests {
             }),
             None
         );
+    }
+
+    /// What seals a secret as the scope closes, what it said once it had its answer, and the app's ear.
+    async fn finishing() -> (Scope, Arc<Sealing>, tokio::sync::oneshot::Receiver<bool>) {
+        let (scope, sealing) = (Scope::new(), Arc::<Sealing>::default());
+        let (reader, writer) = tokio::io::split(tokio::io::duplex(4096).0);
+        let (pipe, _) = pipe(reader, writer);
+        let (tell, told) = tokio::sync::oneshot::channel();
+        let ask = sealing.clone();
+        let background = Background::new(althar_kit::clock::SystemClock::shared());
+        background.finish("seals", &scope, async move {
+            let sealed = ask.ask(&pipe.control, Seal::Seal, "secret").await;
+            let _ = tell.send(sealed.is_ok());
+        });
+        // Asked before anything closes.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (scope, sealing, told)
+    }
+
+    #[tokio::test]
+    async fn hears_what_the_app_sealed_while_it_closes() {
+        let (scope, sealing, told) = finishing().await;
+        let (say, mut said) = mpsc::unbounded_channel();
+        let answers = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            say.send(json!({ "type": "online", "online": false }))
+                .unwrap();
+            say.send(json!({ "type": "sealed", "requestId": "seal-0", "value": "sealed!" }))
+                .unwrap();
+        };
+        tokio::join!(closed(&scope, &mut said, &sealing), answers);
+        assert_eq!(told.await, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn waits_for_no_answer_once_the_app_is_gone() {
+        let (scope, sealing, told) = finishing().await;
+        let (say, mut said) = mpsc::unbounded_channel::<Value>();
+        drop(say);
+        let closing = closed(&scope, &mut said, &sealing);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), closing)
+                .await
+                .is_ok()
+        );
+        assert_eq!(told.await, Ok(false));
     }
 }

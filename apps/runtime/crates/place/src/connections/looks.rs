@@ -248,6 +248,7 @@ impl Connections {
         let taking = New {
             same_as: Some(row.same_as()),
             still: Some(row.clone()),
+            wanted: None,
             ..New::of_cli(product, web_url, tool, token)
         };
         let by = By {

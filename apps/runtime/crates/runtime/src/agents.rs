@@ -270,12 +270,10 @@ fn here(registry: &Registry, installs: &Installs) -> Vec<Agent> {
     registry.agents().iter().map(located).collect()
 }
 
-/// Whether a program of the person's took what it was given.
+/// Whether a program of the person's took what it was given. It is theirs: Althar stopping leaves it running.
 async fn took(spawner: &dyn Spawner, command: Command) -> bool {
-    let ended = spawner
-        .start(command.with_env_of_this_process())
-        .ended()
-        .await;
+    let started = spawner.start(command.with_env_of_this_process()).left();
+    let ended = started.ended().await;
     ended.error.is_none() && ended.code == Some(0)
 }
 

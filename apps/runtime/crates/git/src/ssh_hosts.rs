@@ -85,9 +85,8 @@ async fn ask_ssh(spawner: Arc<dyn Spawner>, environment: Environment, host: Stri
         network: false,
         base64: false,
     });
-    let stopper = started.stopper();
-    let Ok(ended) = tokio::time::timeout(SSH_CONFIG_TIMEOUT, started.ended()).await else {
-        stopper.stop();
+    let time = || tokio::time::sleep(SSH_CONFIG_TIMEOUT);
+    let Some(ended) = started.ended_within(time).await else {
         return host;
     };
     let worked = ended.error.is_none()

@@ -63,14 +63,8 @@ impl Sandbox {
             let mut command = Command::new("bwrap").args(tried).with_env_of_this_process();
             command.detached = true;
             let started = spawner.start(command);
-            let stopper = started.stopper();
-            match tokio::time::timeout(TRIED_FOR, started.ended()).await {
-                Ok(ended) => ended.error.is_none() && ended.code == Some(0),
-                Err(_) => {
-                    stopper.stop();
-                    false
-                }
-            }
+            let ended = started.ended_within(|| tokio::time::sleep(TRIED_FOR));
+            (ended.await).is_some_and(|ended| ended.error.is_none() && ended.code == Some(0))
         };
         *self.starts.get_or_init(|| work).await
     }

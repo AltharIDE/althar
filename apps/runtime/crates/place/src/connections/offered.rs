@@ -221,15 +221,10 @@ impl ClisHere {
 
     async fn asked(&self, tool: CliTool, host: &str) -> Result<Option<Secret>, CliUnanswered> {
         let started = self.spawner.start(self.command(tool, host));
-        let stopper = started.stopper();
         let unanswered = |why: String| CliUnanswered { tool, why };
-        let ended = tokio::select! {
-            biased;
-            ended = started.ended() => ended,
-            () = self.clock.sleep(self.within) => {
-                stopper.stop();
-                return Err(unanswered("SIGTERM".to_owned()));
-            }
+        let time = || self.clock.sleep(self.within);
+        let Some(ended) = started.ended_within(time).await else {
+            return Err(unanswered("SIGTERM".to_owned()));
         };
         if let Some(error) = ended.error {
             // Not installed, it has no sign-in to give.

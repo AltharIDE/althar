@@ -34,11 +34,9 @@ pub async fn version_said(
         .collect();
     command.detached = true;
     let started = spawner.start(command);
-    let stopper = started.stopper();
-    let Ok(ended) = tokio::time::timeout(SAYS_WITHIN, started.ended()).await else {
-        stopper.stop();
-        return None;
-    };
+    let ended = started
+        .ended_within(|| tokio::time::sleep(SAYS_WITHIN))
+        .await?;
     let answered = ended.error.is_none() && ended.code == Some(0) && !ended.over;
     answered
         .then(|| version_in(&ended.stdout).map(str::to_owned))

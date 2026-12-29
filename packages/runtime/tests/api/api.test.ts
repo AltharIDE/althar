@@ -3586,7 +3586,7 @@ describe('code hosts and trackers, through the API', () => {
         const linear = makeFakeService({ product: 'linear' })
         linear.addIssue({ ref: 'MER-231', title: 'Rate-limit refunds like charges' })
         const jira = makeFakeService({ product: 'jira_dc' })
-        const { client, grant } = yield* connected({
+        const { client, grant, store } = yield* connected({
           countdown: Duration.millis(100),
           connectors: Layer.succeed(
             Connectors,
@@ -3648,7 +3648,19 @@ describe('code hosts and trackers, through the API', () => {
             .reason,
           'SignInUnavailable',
         )
+        // One a later Althar made with a product this one doesn't know is left out, and the others are listed.
+        yield* store(
+          Effect.flatMap(SqlClient.SqlClient, (sql) =>
+            Effect.andThen(
+              sql`INSERT INTO vocab_connection_product (word) VALUES ('later')`,
+              sql`INSERT INTO connections SELECT ${`conn_${'e'.repeat(32)}`}, device_id, 'later', web_url, api_url, account_id, account_login,
+                account_name, auth, credential_ref, expires_at, state, created_at, updated_at, revision, cli, workspace_key, workspace_name
+                FROM connections WHERE id = ${own.id}`,
+            ),
+          ),
+        )
         assert.lengthOf((yield* client.ListConnections()).connections, 3)
+        yield* store(Effect.flatMap(SqlClient.SqlClient, (sql) => sql`DELETE FROM connections WHERE product = 'later'`))
 
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(working) })
         // Where its code is, as the list and connecting say it: on the GitHub its remote names.

@@ -19,6 +19,7 @@ use super::errors::{ConnectionError, OtherAccount, WouldLoseReach};
 use super::kept::Kept;
 use super::offered::CliTool;
 use super::rows::{self, ConnectionInfo, Row, SameAs, State, record};
+use super::sign_ins::Wanted;
 use super::{By, Connections, hostname_of};
 
 /// A token pasted, for a product at an instance of it; with a connection, to sign it in again.
@@ -62,6 +63,8 @@ pub(super) struct New {
     /// The connection it was read as, taking a tool's sign-in over for it: once that has moved on, nothing is kept
     /// (`MovedOn`).
     pub still: Option<Row>,
+    /// Whether its person still wants it, where they can say they don't: a sign-in on its service's own page.
+    pub wanted: Option<Arc<Wanted>>,
 }
 
 impl New {
@@ -79,6 +82,7 @@ impl New {
             },
             same_as: None,
             still: None,
+            wanted: None,
         }
     }
 }
@@ -324,6 +328,11 @@ impl Connections {
             (false, _) => return Ok(false),
             _ => {}
         }
+        self.stands()?;
+        // Cancelled until here, it changes nothing; from here on it is saved, and a cancel waits for how it ends.
+        if !(vouched.new.wanted.as_ref()).is_none_or(|wanted| wanted.saves()) {
+            return Err(ConnectionError::Stopping);
+        }
         let name = there.map_or_else(|| id.to_owned(), |row| row.credential_ref);
         self.keep(&name, &vouched.new.secret).await?;
         let (its, device_id, system_id) = (
@@ -486,6 +495,7 @@ impl Connections {
                 secret: Kept::Token { token, user, key },
                 same_as: None,
                 still: None,
+                wanted: None,
             };
             return self.save(new, by).await;
         };
@@ -509,6 +519,7 @@ impl Connections {
             },
             same_as: Some(row.same_as()),
             still: None,
+            wanted: None,
         };
         self.save(new, by).await
     }

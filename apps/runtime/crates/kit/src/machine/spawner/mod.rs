@@ -220,10 +220,27 @@ pub fn exit_of(status: std::process::ExitStatus) -> (Option<i64>, Option<String>
     platform::exit_of(status)
 }
 
-/// A command started: its end, and a way to stop it.
+/// A command started: its end, and a way to stop it. It is stopped as whoever waits for its end goes, but where it is left to
+/// run (`left`).
 pub struct Started {
     ended: oneshot::Receiver<Ended>,
+    /// Told as it leaves its lane to run, where it waits in one.
+    begun: Option<oneshot::Receiver<()>>,
+    held: Held,
+}
+
+/// Stops a command nobody waits for any more.
+struct Held {
     stopper: Stopper,
+    over: bool,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if !self.over {
+            self.stopper.stop();
+        }
+    }
 }
 
 impl Started {
@@ -231,25 +248,55 @@ impl Started {
     pub fn new(ended: oneshot::Receiver<Ended>, stop: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             ended,
-            stopper: Stopper(Arc::new(stop)),
+            begun: None,
+            held: Held {
+                stopper: Stopper(Arc::new(stop)),
+                over: false,
+            },
         }
+    }
+
+    /// The same command, left to run though nobody waits for it: a program of the person's own that it opens.
+    pub fn left(mut self) -> Self {
+        self.held.over = true;
+        self
     }
 
     /// Stops it, with its group where it has one of its own; one still waiting to start never starts.
     pub fn stop(&self) {
-        self.stopper.stop();
+        self.held.stopper.stop();
     }
 
     /// What stops it, to hold apart from its end.
     pub fn stopper(&self) -> Stopper {
-        self.stopper.clone()
+        self.held.stopper.clone()
     }
 
     /// Its end: its exit code or signal, or the error it couldn't start with, and what it printed.
-    pub async fn ended(self) -> Ended {
-        self.ended
-            .await
-            .unwrap_or_else(|_| Ended::runner_stopped("Althar’s command runner stopped."))
+    pub async fn ended(mut self) -> Ended {
+        let ended = (&mut self.ended).await;
+        self.held.over = true;
+        ended.unwrap_or_else(|_| Ended::runner_stopped("Althar’s command runner stopped."))
+    }
+
+    /// Over once it runs, or ended without: what waits its turn in a lane hasn't begun.
+    pub async fn begun(&mut self) {
+        if let Some(begun) = self.begun.take() {
+            let _ = begun.await;
+        }
+    }
+
+    /// Its end, unless `time` is up first, a wait made as it begins: it is stopped then, and there is none.
+    pub async fn ended_within<T: Future<Output = ()>>(
+        mut self,
+        time: impl FnOnce() -> T,
+    ) -> Option<Ended> {
+        self.begun().await;
+        tokio::select! {
+            biased;
+            ended = self.ended() => Some(ended),
+            () = time() => None,
+        }
     }
 }
 
@@ -302,6 +349,7 @@ impl Lanes {
 impl Spawner for Lanes {
     fn start(&self, command: Command) -> Started {
         let (tell, ended) = oneshot::channel();
+        let (begins, begun) = oneshot::channel();
         let control = Arc::new(Control::default());
         let lane = Lane::of(&command);
         let (id, start_thread) = {
@@ -314,6 +362,7 @@ impl Spawner for Lanes {
                 id,
                 command,
                 answer: tell,
+                begins,
                 control: control.clone(),
             });
             let start_thread = one.running < room;
@@ -342,7 +391,10 @@ impl Spawner for Lanes {
             }
         }
         let lanes = Arc::downgrade(&self.inner);
-        Started::new(ended, move || stop(&lanes, lane, id, &control))
+        Started {
+            begun: Some(begun),
+            ..Started::new(ended, move || stop(&lanes, lane, id, &control))
+        }
     }
 }
 
@@ -380,6 +432,7 @@ fn run_lane(inner: &Inner, lane: Lane) {
             // Stopped between leaving its queue and starting: it never starts.
             Ended::never_started()
         } else {
+            let _ = job.begins.send(());
             catch_unwind(AssertUnwindSafe(|| {
                 platform::run(&job.command, &job.control)
             }))
@@ -453,6 +506,8 @@ struct Job {
     id: u64,
     command: Command,
     answer: oneshot::Sender<Ended>,
+    /// Told as it leaves its lane to run.
+    begins: oneshot::Sender<()>,
     control: Arc<Control>,
 }
 

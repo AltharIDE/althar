@@ -69,6 +69,17 @@ fn summary(info: ConnectionInfo) -> Done<ConnectionSummary> {
     })
 }
 
+/// The connections as a client is told them. One of a product this build doesn't know, made by a later Althar, is left out:
+/// no client could be told of it.
+fn summaries(all: Vec<ConnectionInfo>) -> Done<Vec<HeardConnectionSummary>> {
+    let known = |info: &ConnectionInfo| Product::from_text(&info.product).is_some();
+    let listed = all.into_iter().filter(known).map(|info| {
+        let summary = summary(info)?;
+        Ok(HeardConnectionSummary::ConnectionSummary(summary))
+    });
+    listed.collect()
+}
+
 fn option(offered: &Offered) -> Done<ProductOption> {
     let info = &offered.info;
     let checks = info.token.key_checks.iter();
@@ -129,10 +140,7 @@ pub async fn list_connections((services, caller, ()): Asked<()>) -> Answered<Con
             .read(lane(&caller), |connection, _| feed::cursor(connection))
             .await?;
         let all = &services.connections;
-        let connections = all.list().await?.into_iter().map(|info| {
-            let summary = summary(info)?;
-            Ok(HeardConnectionSummary::ConnectionSummary(summary))
-        });
+        let connections = summaries(all.list().await?)?;
         let connectors = all.connectors();
         let made = connectors.products.iter().filter(|one| one.make.is_some());
         let products = made.map(|offered| {
@@ -142,7 +150,6 @@ pub async fn list_connections((services, caller, ()): Asked<()>) -> Answered<Con
             };
             Ok(HeardProductOption::ProductOption(option))
         });
-        let connections = connections.collect::<Done<_>>()?;
         let products = products.collect::<Done<_>>()?;
         let places = all.places().await?.into_iter();
         let places = places.map(|one| Ok(HeardConnectPlace::ConnectPlace(place(one)?)));
@@ -241,7 +248,7 @@ pub async fn get_sign_in(
     })
 }
 
-/// `CancelSignIn`.
+/// `CancelSignIn`. One already being saved is saved: it is over once that is, and `GetSignIn` says how it ended.
 pub async fn cancel_sign_in(asked: Commanded<CancelSignInPayload>) -> Answered<()> {
     let flow_id = &asked.payload.flow_id;
     its_own(&asked.caller, flow_id)?;
@@ -482,7 +489,9 @@ pub async fn list_issues(
 
 #[cfg(test)]
 mod tests {
+    use althar_connectors::checks::access::SignedInBy;
     use althar_protocol::Headers;
+    use althar_rt_place::connections::State;
     use althar_wire::generated::{ClientIdentity, calls};
     use althar_wire::rpc::Call;
 
@@ -502,6 +511,27 @@ mod tests {
             background: false,
             began: Arc::default(),
         }
+    }
+
+    #[test]
+    fn one_of_a_product_this_build_doesnt_know_is_left_out_of_the_list() {
+        let info = |id: &str, product: &str| ConnectionInfo {
+            id: id.to_owned(),
+            product: product.to_owned(),
+            name: "GitHub".to_owned(),
+            web_url: "https://github.com".to_owned(),
+            account_id: "5".to_owned(),
+            login: "you".to_owned(),
+            account_name: None,
+            auth: SignedInBy::Token,
+            state: State::Ready,
+            workspace: None,
+        };
+        let all = summaries(vec![info("one", "github"), info("two", "later")]).unwrap();
+        let [HeardConnectionSummary::ConnectionSummary(one)] = all.as_slice() else {
+            panic!("the known one alone")
+        };
+        assert_eq!(one.id, "one");
     }
 
     #[test]
