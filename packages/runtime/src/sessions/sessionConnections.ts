@@ -1546,6 +1546,13 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         }),
       )
       const openedAt = yield* Clock.currentTimeMillis
+      // A lead is told what its sandbox lets through from the start, and how a command runs outside it, and of the
+      // skills it was given.
+      // An aside is told what its sandbox lets through once it becomes work, with a lead's whole brief: a quick word needs none.
+      const given = [
+        ...(upFront === undefined || asideNow.aside ? [] : [upFrontSaid(upFront)]),
+        ...(skills === undefined || skills.given.length === 0 ? [] : [skillsSaid(skills.given)]),
+      ]
       const running: Running = {
         sessionId,
         entry,
@@ -1559,17 +1566,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         stopRequest: yield* Deferred.make<StopRequest>(),
         stopRecorded: yield* Deferred.make<void>(),
         ended: yield* Deferred.make<void>(),
-        // A lead is told what its sandbox lets through from the start, and how a command runs outside it, and of the
-        // skills it was given.
-        // An aside is told what its sandbox lets through once it becomes work, with a lead's whole brief: a quick word needs none.
-        brief: {
-          ...brief,
-          text: [
-            brief.text,
-            ...(upFront === undefined || asideNow.aside ? [] : [upFrontSaid(upFront)]),
-            ...(skills === undefined || skills.given.length === 0 ? [] : [skillsSaid(skills.given)]),
-          ].join('\n\n'),
-        },
+        brief: { ...brief, given, text: [brief.text, ...given].join('\n\n') },
         revokeTools,
         requestContext,
         turnRunning: false,

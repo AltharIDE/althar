@@ -8,6 +8,7 @@ import { Api, clientProtocol, emitterPort } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { until } from '@althar/testing/effect'
+import { install } from '../../../../skills/tests/support'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Duration, Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -15,6 +16,7 @@ import { SqlClient } from 'effect/sql'
 
 import { connection, services } from '../../../src/api/api'
 import { Secrets } from '../../../src/connections/secrets'
+import type { RuntimeOptions } from '../../../src/store/instance/config'
 import { Sessions } from '../../../src/sessions/sessions'
 import { PROMPT_BUDGET } from '../../../src/sessions/state'
 import { addItem } from '../../../src/store/threads/threads'
@@ -30,7 +32,7 @@ import { fakeAgents, fakeConnectors, repository, ROOMY, settle } from '../../sup
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
 /** A window's connection to a runtime on `database`, on the person's own computer, its agent playing `agent`. */
-const connected = (database: string, agent: Script) =>
+const connected = (database: string, agent: Script, more: Partial<RuntimeOptions> = {}) =>
   Effect.gen(function* () {
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
@@ -48,6 +50,7 @@ const connected = (database: string, agent: Script) =>
         busy: { machine: ROOMY },
         checksAppear: Duration.zero,
         ownComputer: { name: 'Studio' },
+        ...more,
       }),
     )
     yield* Effect.forkScoped(
@@ -134,22 +137,31 @@ const CHATS = [
 type Chat = (typeof CHATS)[number]
 
 /** A chat of this kind on `runtime`, empty as + opens one, with the person's first words said and answered. */
-const talked = (runtime: Connected, { place, more }: Chat) =>
+const talked = (runtime: Connected, { place, more }: Chat, agentId = 'codex') =>
   Effect.gen(function* () {
     const projectId = yield* place(runtime)
     const chat = yield* runtime.client.StartTask({
       commandId: commandId(),
       projectId,
       title: '',
-      steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+      steps: [{ key: 'implement', agentId, model: null, skipped: false }],
       chat: true,
       ...more,
     })
     yield* until(runtime.client.GetThread({ threadId: chat.threadId }), (thread) => thread.session?.state === 'active')
     yield* runtime.say(chat.threadId, 'Which herb goes on the sill?')
     yield* runtime.answered(chat.threadId, 1)
-    return { projectId: projectId as ProjectId, threadId: chat.threadId }
+    return { projectId: projectId as ProjectId, taskId: chat.id, threadId: chat.threadId }
   })
+
+const SKILLS = 'Althar has given you skills for this task: gardening.'
+
+/** A store of the person's own skills, with one turned on. */
+const gardening = Effect.promise(async () => {
+  const root = mkdtempSync(join(tmpdir(), 'althar-skills-store-'))
+  await install(root, 'gardening', { 'SKILL.md': '---\nname: gardening\ndescription: Use when planting.\n---\nWater it.\n' })
+  return { root }
+})
 
 /** A new chat's brief: light, with no history to speak of. */
 const isNew = (prompt: string | undefined, { of }: Chat) => {
@@ -269,6 +281,74 @@ describe('a fresh session on a chat', () => {
         assert.lengthOf(agent.given, 2)
         carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
         assert.notInclude(agent.given[1]?.prompt, 'Start on the task.')
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('names the skills it was given to the agent that carries on $chat', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent, { skills: yield* gardening })
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        played(agent)
+        for (const { prompt } of agent.given) assert.lengthOf(prompt.split(SKILLS), 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    )
+  })
+
+  it.live('tells the agent that carries on an artifact’s own chat, on the board, what its sandbox lets through', () => {
+    const [, , kind] = CHATS
+    const agent = script({ lead: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent, { skills: yield* gardening })
+        const { taskId, threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.ShelveTask({ commandId: commandId(), taskId, shelf: null })
+        yield* runtime.sayAfresh(threadId, 'And the mint?', 'claude-code')
+        yield* runtime.answered(threadId, 2)
+        played(agent)
+        const prompt = agent.given[1]?.prompt ?? ''
+        assert.lengthOf(prompt.split('Your sandbox reaches any host without asking'), 2)
+        assert.lengthOf(prompt.split(SKILLS), 2)
+        carriesOn(prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    )
+  })
+
+  it.live('waits for no place among the agents at work with an artifact’s own chat, on the board, started again with nothing said', () => {
+    const [, , kind] = CHATS
+    const agent = script({ lead: [[{ say: 'Basil likes the sun.' }], [{ steered: 'takes' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { projectId, taskId, threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        // Off Scratch, its turns wait for a place as a task's do, and another task's lead at work has the only one.
+        yield* runtime.client.ShelveTask({ commandId: commandId(), taskId, shelf: null })
+        yield* runtime.client.SetAgentsAtOnce({ commandId: commandId(), count: 1 })
+        yield* runtime.client.StartTask({
+          commandId: commandId(),
+          projectId,
+          title: 'Sow the thyme',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        })
+        yield* until(
+          Effect.sync(() => agent.given.length),
+          (turns) => turns === 2,
+        )
+        yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        assert.deepStrictEqual(
+          yield* runtime.sql((sql) => sql<{ waits: string | null }>`SELECT waits_for_place AS waits FROM threads WHERE id = ${threadId}`),
+          [{ waits: null }],
+          'it has nothing to do yet',
+        )
       }),
     )
   })

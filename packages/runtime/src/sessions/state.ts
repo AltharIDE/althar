@@ -652,6 +652,8 @@ export interface Brief {
    * in the queue by then (Try again), be undone or be followed by more.
    */
   readonly carriesOn?: true
+  /** What its session was given, said last in `text`: what its sandbox lets through, and its skills (`activate`). */
+  readonly given?: ReadonlyArray<string>
   /** The person started or switched to the agent: its first turn is theirs, and goes on at once (ADR-037). */
   readonly byPerson?: boolean
   /** A fresh session taking over from one whose context was full, rather than one started for the work: its first turn's line says which. */

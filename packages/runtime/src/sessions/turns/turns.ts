@@ -411,15 +411,19 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
 
   /**
    * A brief as its turn is made: a chat's carried on is written again, once, from the thread as it stands after the queue was
-   * read, so what the turn says itself is never in the thread so far too. Any other stays as it was written.
+   * read, so what the turn says itself is never in the thread so far too, with what its session was given after it as before.
+   * Any other stays as it was written.
    */
   const asItStands = (thread: ThreadContext, { carriesOn, ...brief }: Brief): Effect.Effect<Brief, never, Store> =>
     carriesOn !== true || thread.role !== 'task'
       ? Effect.succeed(brief)
       : dependencies.taskBrief(thread, { kind: 'start' }).pipe(
-          Effect.map((text) => ({ ...brief, text })),
+          Effect.map((text) => ({ ...brief, text: [text, ...(brief.given ?? [])].join('\n\n') })),
           Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not write a chat’s brief again', cause), brief)),
         )
+
+  /** Whether its brief starts no turn by itself: an aside's opened with + and a chat's started again wait for a message or a goal. */
+  const waitsToBeAsked = (running: Running) => running.waitsForWords === true || running.brief?.waitsForWords === true
 
   /** Whether a move holds the thread now (`holdForMove`), read afresh after a wait. */
   const movingNow = (running: Running) => running.moving === true
@@ -454,7 +458,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const readying = yield* Clock.currentTimeMillis
       // A lead changed meanwhile takes up what is said to it now, between turns: another agent takes over with it. A session's
       // first turn, its brief, takes up the lead picked while it started (`adopt`), though nothing else waits.
-      const waitsForWords = running.waitsForWords === true || running.brief?.waitsForWords === true
+      const waitsForWords = waitsToBeAsked(running)
       const briefing = running.adoptedLead === true && running.brief !== undefined && !waitsForWords
       const availableGoal = thread.role === 'task' && thread.helper === undefined ? yield* runnableGoal(thread.threadId) : null
       if (availableGoal !== null && availableGoal.rounds >= availableGoal.roundLimit)
@@ -1559,11 +1563,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             ),
           )
         // A lead's or a reviewer's turns, one at a time, each waiting for a place among the agents at work here: what
-        // is still queued after one wakes it again, and asks again.
+        // is still queued after one wakes it again, and asks again. A brief that waits for the person's words asks for none.
         if (
           running.stopping ||
           !(
-            running.brief !== undefined ||
+            (running.brief !== undefined && !waitsToBeAsked(running)) ||
             (yield* hasQueued(thread.threadId)) ||
             (thread.role === 'task' && thread.helper === undefined && (yield* runnableGoal(thread.threadId)) !== null)
           )
