@@ -11,7 +11,7 @@ use althar_rt_place::launches::printed::{
     Printed, ending_line, exit_code_in, readable, serving_at, uncoloured,
 };
 use althar_rt_place::launches::run_process::{
-    KeptFor, WORK, compose_of, ended_how, installed_as_locked, line_of, run_of, run_spec, work_of,
+    KeptFor, WORK, compose_of, ended_how, line_of, run_of, run_spec, work_of,
 };
 use althar_rules::system::{Machine, Platform};
 use serde_json::{Value, json};
@@ -166,6 +166,8 @@ fn tells_how_a_repository_runs_as_the_typescript_does() {
 #[cfg(unix)]
 #[tokio::test]
 async fn installs_a_copys_packages_again_once_its_lockfile_changes() {
+    use althar_rt_place::launches::run_process::installed_as_locked;
+
     let held = tempfile::tempdir().unwrap();
     let copy = held.path().join("meridian");
     let place = |path: &str, says: &str| {
