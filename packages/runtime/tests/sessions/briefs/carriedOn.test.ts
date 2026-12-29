@@ -9,8 +9,8 @@ import type { ProjectId } from '@althar/domain'
 import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { until } from '@althar/testing/effect'
 import { install } from '../../../../skills/tests/support'
-import { assert, describe, it } from '@effect/vitest'
-import { Context, Duration, Effect, Fiber, Layer, Tracer } from 'effect'
+import { assert, describe, it, vi } from '@effect/vitest'
+import { Context, Deferred, Duration, Effect, Fiber, Layer, Tracer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
@@ -24,6 +24,7 @@ import { PROMPT_BUDGET } from '../../../src/sessions/state'
 import { addItem } from '../../../src/store/threads/threads'
 import { lostLeadKey } from '../../../src/workflow/runs/lostLead'
 import { Runs } from '../../../src/workflow/runs/runs'
+import { Setups } from '../../../src/workspace/launches/setups'
 import { Folders } from '../../../src/workspace/projects/folders'
 import { fakeAgents, fakeConnectors, repository, ROOMY, settle } from '../../support/support'
 
@@ -276,6 +277,34 @@ const turnsOver = ({ sql }: Connected, threadId: string, count: number) =>
     sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`),
     (rows) => rows.length === count && rows.every((row) => row.state !== 'pending' && row.state !== 'delivered'),
   )
+
+/** Holds the next turn once its brief is written, before it is claimed: `Setups.told` is what its preparation asks in between. */
+const heldOnce = ({ store }: Connected) =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>()
+    const released = yield* Deferred.make<void>()
+    const setups = yield* store(Setups)
+    const told = setups.told.bind(setups)
+    const spy = vi
+      .spyOn(setups, 'told')
+      .mockImplementationOnce((taskId) =>
+        Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(released)), told(taskId)),
+      )
+    yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()))
+    return { reached: Deferred.await(reached), release: Deferred.succeed(released, undefined) }
+  })
+
+/** The first of an aside's prompts briefs it whole, once, as the task it is now (`Plant the mint`); the second only says its words. */
+const briefedAsWorkOnce = ([first = '', second = '']: ReadonlyArray<string>, said: readonly [string, string]) => {
+  assert.lengthOf(first.split('gather evidence'), 2)
+  assert.include(first, 'Task: Plant the mint', 'as the task stands now')
+  assert.lengthOf(first.split('Your sandbox reaches any host without asking'), 2)
+  assert.lengthOf(first.split(SKILLS), 2)
+  assert.isTrue(first.endsWith(said[0]))
+  assert.notInclude(second, 'gather evidence')
+  assert.notInclude(second, 'This aside is a task now')
+  assert.isTrue(second.endsWith(said[1]))
+}
 
 /** A new chat's brief: light, with no history to speak of. */
 const isNew = (prompt: string | undefined, { of }: Chat) => {
@@ -1361,16 +1390,64 @@ describe('a fresh session on a chat', () => {
         yield* turnsOver(runtime, threadId, before + 1)
         yield* runtime.say(threadId, 'And the thyme?')
         yield* given(agent, before + 2)
-        const [first = '', second = ''] = agent.given.slice(before).map(({ prompt }) => prompt)
-        assert.lengthOf(first.split('gather evidence'), 2)
-        assert.include(first, 'Task: Plant the mint', 'as the task stands now')
-        assert.lengthOf(first.split('Your sandbox reaches any host without asking'), 2)
-        assert.lengthOf(first.split(SKILLS), 2)
-        if (talkedBefore) assert.lengthOf(first.split('Basil likes the sun.'), 2)
-        assert.isTrue(first.endsWith('And the mint?'))
-        assert.notInclude(second, 'gather evidence')
-        assert.notInclude(second, 'This aside is a task now')
-        assert.isTrue(second.endsWith('And the thyme?'))
+        const prompts = agent.given.slice(before).map(({ prompt }) => prompt)
+        briefedAsWorkOnce(prompts, ['And the mint?', 'And the thyme?'])
+        if (talkedBefore) assert.lengthOf((prompts[0] ?? '').split('Basil likes the sun.'), 2)
+      }),
+    )
+  })
+
+  it.live('briefs an aside once as a task where it is made one while its first turn is being prepared', () => {
+    const [, kind] = CHATS
+    const agent = script({ lead: [[{ say: 'Mint prefers shade.' }], [{ say: 'Thyme too.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent, { skills: yield* gardening })
+        const { id: taskId, threadId } = (yield* opening(runtime, kind, 'claude-code')).chat
+        const preparing = yield* heldOnce(runtime)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* preparing.reached
+        yield* runtime.client.ShelveTask({ commandId: commandId(), taskId, shelf: null })
+        yield* runtime.client.RenameTask({ commandId: commandId(), taskId, title: 'Plant the mint' })
+        yield* preparing.release
+        yield* given(agent, 1)
+        yield* turnsOver(runtime, threadId, 1)
+        yield* runtime.say(threadId, 'And the thyme?')
+        yield* given(agent, 2)
+        briefedAsWorkOnce(
+          agent.given.map(({ prompt }) => prompt),
+          ['And the mint?', 'And the thyme?'],
+        )
+      }),
+    )
+  })
+
+  it.live('briefs an aside made a task once, where what its first turn was prepared for is taken back', () => {
+    const [, kind] = CHATS
+    const agent = script({ lead: [[{ say: 'Thyme likes the sun.' }], [{ say: 'Sage too.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent, { skills: yield* gardening })
+        const { id: taskId, threadId } = (yield* opening(runtime, kind, 'claude-code')).chat
+        yield* runtime.client.ShelveTask({ commandId: commandId(), taskId, shelf: null })
+        yield* runtime.client.RenameTask({ commandId: commandId(), taskId, title: 'Plant the mint' })
+        const preparing = yield* heldOnce(runtime)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* preparing.reached
+        yield* takenBack(runtime, threadId, 'And the mint?')
+        yield* preparing.release
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 0, 'nothing is left to ask')
+        yield* runtime.say(threadId, 'And the thyme?')
+        yield* given(agent, 1)
+        yield* turnsOver(runtime, threadId, 1)
+        yield* runtime.say(threadId, 'And the sage?')
+        yield* given(agent, 2)
+        assert.notInclude(agent.given[0]?.prompt, 'And the mint?')
+        briefedAsWorkOnce(
+          agent.given.map(({ prompt }) => prompt),
+          ['And the thyme?', 'And the sage?'],
+        )
       }),
     )
   })

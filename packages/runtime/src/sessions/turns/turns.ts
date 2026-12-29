@@ -412,20 +412,24 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       ].join('\n\n')
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not brief an aside that became work', cause), null)))
 
+  /** Whether its session was briefed as an aside, or is to be, and the aside is work now, which it hasn't been told. */
+  const isWorkNow = (running: Running, taskId: string) =>
+    running.aside === undefined ? Effect.succeed(false) : Effect.map(dependencies.asideState(taskId), (now) => !now.aside)
+
   /**
    * A brief as its turn is made: a chat's carried on is written here, from the thread as it stands after the queue was read,
    * so what the turn says itself is never in the thread so far too, and what its session was given goes after it. Any other
    * is written already. An aside made a task while its session waited is briefed as the task it is now, with what its sandbox
-   * lets through (`asWork`): `workBrief` has nothing left to tell it.
+   * lets through (`asWork`): `workBrief` has nothing left to tell it. Made one after this looked, the claim finds it isn't so
+   * any more, and the brief is written again; `asWork` is undefined for one written already, which has nothing to look at.
    */
   const asItStands = (running: Running, thread: ThreadContext, { carriesOn, ...brief }: Brief) =>
     Effect.gen(function* () {
-      if (carriesOn === undefined || thread.role !== 'task') return { brief, asWork: false }
-      const told = running.aside
-      const asWork = told !== undefined && !(yield* dependencies.asideState(thread.taskId)).aside
+      if (carriesOn === undefined || thread.role !== 'task') return { brief, asWork: undefined }
+      const asWork = yield* isWorkNow(running, thread.taskId)
       const reread = asWork ? yield* loadThread(thread.threadId).pipe(Effect.orElseSucceed(() => thread)) : thread
       const text = yield* dependencies.taskBrief(reread.role === 'task' ? reread : thread, carriesOn)
-      const sandbox = asWork && told.sandbox !== null ? [told.sandbox] : []
+      const sandbox = asWork && running.aside?.sandbox != null ? [running.aside.sandbox] : []
       return { brief: { ...brief, text: [text, ...sandbox, ...(brief.given ?? [])].join('\n\n') }, asWork }
     })
 
@@ -757,6 +761,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                 still.length !== queued.length ||
                 still.some((input, index) => input.id !== queued[index]?.id)
               )
+                return yield* new TakenBack()
+              // Nor may an aside have been made a task since its brief was written, or a task an aside again: it is written as it is now.
+              const asWork = written.value?.asWork
+              if (thread.role === 'task' && asWork !== undefined && asWork !== (yield* isWorkNow(running, thread.taskId)))
                 return yield* new TakenBack()
               // What became of its plans since it last spoke, which only the cards show the person: read with the turn's record, so none falls between two turns.
               if (thread.role === 'coordinator' && named !== null && !compacting) {
