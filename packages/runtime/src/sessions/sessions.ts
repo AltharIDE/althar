@@ -631,7 +631,8 @@ export class Sessions extends Context.Service<
               AND f.type IN ('provider_session.lost', 'provider_session.failed') AND json_extract(f.payload, '$.reason') = 'runtime_restarted'))))
             OR (i.author_actor_id IN (SELECT a.id FROM actors a WHERE a.kind = 'person') AND i.sender_kind IN ('window', 'paired_device')
               AND (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'user_input' AND f.aggregate_id = i.id)
-                > (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+                > (SELECT coalesce(max(CASE WHEN f.type = 'provider_session.stop_requested' THEN f.sequence END), min(f.sequence))
+                  FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
                   AND f.type IN ('provider_session.stop_requested', 'provider_session.completed', 'provider_session.lost', 'provider_session.failed'))))`
       const recovery = yield* recoverable.pipe(Effect.orDie)
       const recoveryInputs = new Set(recovery.map((one) => one.inputId))
@@ -1626,61 +1627,71 @@ export class Sessions extends Context.Service<
           )
         })
 
-      const { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning, underWay, unlessCalledOff } =
-        makeSessionConnections({
-          accounts,
-          get asideState(): SessionConnectionsDependencies['asideState'] {
-            return asideState
-          },
-          betweenAgents,
-          deliveries,
-          failures,
-          followUps,
-          heardBackground,
-          heardPlan,
-          heardWork,
-          instance,
-          limits,
-          live,
-          permissions,
-          policies,
-          questions,
-          refreshAgent: (agentId) => Option.match(models, { onNone: () => Effect.void, onSome: (known) => known.refresh(agentId) }),
-          install: (definition) =>
-            Option.match(installs, {
-              onNone: () => Effect.succeed(false),
-              onSome: (service) => service.install(definition).pipe(Effect.as(true)),
-            }),
-          modelGone: (accountId, model) =>
-            Option.match(models, { onNone: () => Effect.void, onSome: (known) => known.gone(accountId, model) }),
-          listedLately: (agentId, model) =>
-            Option.match(models, {
-              onNone: () => Effect.succeed(false),
-              onSome: (known) =>
-                known.catalog.pipe(
-                  Effect.map(
-                    (catalog) => catalog.find((one) => one.agentId === agentId)?.models.some((one) => isModel(model, one.id)) ?? false,
-                  ),
-                  Effect.orElseSucceed(() => false),
+      const {
+        activate,
+        beforeTakingOver,
+        busyNow,
+        callOffWaits,
+        connectSession,
+        keepStop,
+        startCall,
+        stopRunning,
+        underWay,
+        unlessCalledOff,
+      } = makeSessionConnections({
+        accounts,
+        get asideState(): SessionConnectionsDependencies['asideState'] {
+          return asideState
+        },
+        betweenAgents,
+        deliveries,
+        failures,
+        followUps,
+        heardBackground,
+        heardPlan,
+        heardWork,
+        instance,
+        limits,
+        live,
+        permissions,
+        policies,
+        questions,
+        refreshAgent: (agentId) => Option.match(models, { onNone: () => Effect.void, onSome: (known) => known.refresh(agentId) }),
+        install: (definition) =>
+          Option.match(installs, {
+            onNone: () => Effect.succeed(false),
+            onSome: (service) => service.install(definition).pipe(Effect.as(true)),
+          }),
+        modelGone: (accountId, model) =>
+          Option.match(models, { onNone: () => Effect.void, onSome: (known) => known.gone(accountId, model) }),
+        listedLately: (agentId, model) =>
+          Option.match(models, {
+            onNone: () => Effect.succeed(false),
+            onSome: (known) =>
+              known.catalog.pipe(
+                Effect.map(
+                  (catalog) => catalog.find((one) => one.agentId === agentId)?.models.some((one) => isModel(model, one.id)) ?? false,
                 ),
-            }),
-          quietFor,
-          signInFault: planUsage.signInFault,
-          run,
-          runtimeConfig,
-          sessionFact,
-          sessionsScope,
-          sessionsSql,
-          setups,
-          startOnWhatWasSaid: (threadId, since) => startOnWhatWasSaid(threadId, since),
-          skillsConfig,
-          stopGrace,
-          stopTrees,
-          threads,
-          toolServer,
-          treeOfLeft,
-          wakeFor,
-        })
+                Effect.orElseSucceed(() => false),
+              ),
+          }),
+        quietFor,
+        signInFault: planUsage.signInFault,
+        run,
+        runtimeConfig,
+        sessionFact,
+        sessionsScope,
+        sessionsSql,
+        setups,
+        startOnWhatWasSaid: (threadId, since) => startOnWhatWasSaid(threadId, since),
+        skillsConfig,
+        stopGrace,
+        stopTrees,
+        threads,
+        toolServer,
+        treeOfLeft,
+        wakeFor,
+      })
 
       /** Start, switch and stop on one thread happen one at a time. */
       const locks = makeKeyedLock()
@@ -3906,6 +3917,10 @@ export class Sessions extends Context.Service<
             for (const one of waits) yield* Deferred.succeed(one, undefined)
             // A stop also cancels startup recovery that has not yet acquired this thread's lock.
             for (const one of recovery) if (one.threadId === threadId) recoveryInputs.delete(one.inputId)
+            // Stopped again after what was said as it stops: kept too, so no launch carries that on.
+            const leaving = threads.get(threadId)
+            if (leaving?.stopping === true && leaving.saidAt !== undefined)
+              yield* keepStop(leaving, { state: 'completed', reason: 'stopped' })
             // A start holding the lock now, called off above, stops what it started itself: the stop doesn't wait for it.
             if (underWay(threadId)) return
             return yield* exclusive(

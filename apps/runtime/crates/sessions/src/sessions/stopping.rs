@@ -27,6 +27,18 @@ impl Core {
         running.ended.wait().await;
     }
 
+    /// Records that it was asked to stop, so a launch after a crash doesn't carry on what was said by then.
+    pub(super) async fn keep_stop(&self, running: &Arc<Running>, request: StopRequest) {
+        let (keeper, of) = (self.keeper.clone(), running.clone());
+        let kept = self.ledger.write(None, move |writing| {
+            stop_requested(writing, &keeper, &of, &request)
+        });
+        let kept: Result<(), ActError> = kept.await;
+        if let Err(error) = kept {
+            tracing::error!(%error, "Could not persist session stop intent");
+        }
+    }
+
     async fn stops(self: &Arc<Self>, running: &Arc<Running>, request: StopRequest) {
         let first = {
             let mut now = running.now();
@@ -36,14 +48,7 @@ impl Core {
             first
         };
         if first {
-            let (keeper, of) = (self.keeper.clone(), running.clone());
-            let kept = self.ledger.write(None, move |writing| {
-                stop_requested(writing, &keeper, &of, &request)
-            });
-            let kept: Result<(), ActError> = kept.await;
-            if let Err(error) = kept {
-                tracing::error!(%error, "Could not persist session stop intent");
-            }
+            self.keep_stop(running, request).await;
             running.stop_recorded.open();
         }
         running.stop_recorded.wait().await;

@@ -24,7 +24,7 @@ pub(super) struct Recoverable {
 
 /// Only input never dispatched is replayable; an uncertain delivery belongs to the person or its workflow. The first intent
 /// to stop is recorded before anything of it is done, so a Stop holds even where a crash cut it short; what the person said
-/// after it, or after the session's end, is for an agent all the same.
+/// after the last of them, or after the session's end, is for an agent all the same.
 fn recoverable(connection: &Connection) -> Result<Vec<Recoverable>, ReadError> {
     rows(
         connection,
@@ -50,7 +50,8 @@ fn recoverable(connection: &Connection) -> Result<Vec<Recoverable>, ReadError> {
               AND f.type IN ('provider_session.lost', 'provider_session.failed') AND json_extract(f.payload, '$.reason') = 'runtime_restarted'))))
             OR (i.author_actor_id IN (SELECT a.id FROM actors a WHERE a.kind = 'person') AND i.sender_kind IN ('window', 'paired_device')
               AND (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'user_input' AND f.aggregate_id = i.id)
-                > (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+                > (SELECT coalesce(max(CASE WHEN f.type = 'provider_session.stop_requested' THEN f.sequence END), min(f.sequence))
+                  FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
                   AND f.type IN ('provider_session.stop_requested', 'provider_session.completed', 'provider_session.lost', 'provider_session.failed'))))",
         [],
         |row| {

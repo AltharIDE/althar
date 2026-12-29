@@ -87,6 +87,11 @@ async fn a_stop_after_what_is_said_as_an_agent_stops_starts_none() {
         r#"[["Fix it","delivered",0],["Go on","queued",0]]"#
     );
     assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
+    // Nor does the next launch.
+    let runtime = runtime.crash().await;
+    runtime.sessions().recover_queued();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

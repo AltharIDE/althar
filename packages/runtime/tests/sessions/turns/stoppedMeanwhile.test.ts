@@ -115,15 +115,22 @@ describe('what the person says as an agent stops', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { stopGrace: Duration.seconds(30) }))),
   )
 
-  it.live('starts none where they stop it again after', () =>
+  it.live('starts none where they stop it again after, nor does the next launch', () =>
     Effect.gen(function* () {
-      const sessions = yield* Sessions
-      const threadId = yield* stopping((id) =>
-        Effect.andThen(say(id, 'Go on'), Effect.forkChild(Effect.ignore(sessions.stop(id)), { startImmediately: true })),
-      )
-      yield* stays(threadId, 2)
-      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
-    }).pipe(Effect.provide(runtime(':memory:', {}, { stopGrace: Duration.seconds(30) }))),
+      const snapshot = database()
+      const threadId = yield* Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const threadId = yield* stopping((id) =>
+          Effect.andThen(say(id, 'Go on'), Effect.forkChild(Effect.ignore(sessions.stop(id)), { startImmediately: true })),
+        )
+        yield* stays(threadId, 2)
+        assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`VACUUM INTO ${snapshot}`
+        return threadId
+      }).pipe(Effect.provide(runtime(':memory:', {}, { stopGrace: Duration.seconds(30) })))
+      yield* stays(threadId, 2).pipe(Effect.provide(runtime(snapshot)))
+    }),
   )
 
   it.live('starts none for quiet news', () =>
