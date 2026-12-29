@@ -158,6 +158,8 @@ pub struct Window {
     asked: u64,
     /// What was answered, by the request, before anyone waited for it.
     answered: HashMap<String, Value>,
+    /// What its streams gave, taken in as it waits for an answer.
+    pub heard: Vec<Value>,
 }
 
 impl Window {
@@ -169,6 +171,7 @@ impl Window {
             app,
             asked: 0,
             answered: HashMap::new(),
+            heard: Vec::new(),
         }
     }
 
@@ -197,6 +200,12 @@ impl Window {
                 };
             }
             let (on, said) = self.app.next();
+            if on == 1 && said[1]["_tag"] == "Chunk" {
+                let values = said[1]["values"].as_array().unwrap();
+                self.heard.extend(values.iter().cloned());
+                let took = json!([0, { "_tag": "Ack", "requestId": said[1]["requestId"] }]);
+                self.app.post(1, took);
+            }
             if on == 1 && said[1]["_tag"] == "Exit" {
                 let of = &said[1]["requestId"];
                 let of = of.as_str().map_or_else(|| of.to_string(), str::to_owned);
