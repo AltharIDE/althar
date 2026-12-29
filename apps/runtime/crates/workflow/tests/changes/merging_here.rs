@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use althar_kit::errors::{ErrorCode, MergeRefusal, OpenRefusal};
+use althar_kit::errors::{ChangedSinceSeenWhat, ErrorCode, MergeRefusal, OpenRefusal};
 use althar_rt_store::{ActError, ReadError};
 use althar_rt_workflow::failed::Failed;
 use serde_json::json;
@@ -83,7 +83,14 @@ impl Here {
 
     async fn push(&self) -> Result<(), Failed> {
         let changes = &self.stage().changes;
-        changes.push_here(person(), TASK.to_owned()).await
+        changes.push_here(person(), TASK.to_owned(), None).await
+    }
+
+    /// The person pushes what they saw main at.
+    async fn push_at(&self, tip: &str) -> Result<(), Failed> {
+        let heads = Some(vec![("api".to_owned(), tip.to_owned())]);
+        let changes = &self.stage().changes;
+        changes.push_here(person(), TASK.to_owned(), heads).await
     }
 
     fn marks(&self, root: &Path) -> String {
@@ -544,9 +551,19 @@ async fn what_merged_here_goes_to_the_remote_its_branch_follows_and_nothing_else
         work,
         &["branch", "-q", "--set-upstream-to=team/api/main", "main"],
     );
-    here.push().await.unwrap();
+    // The person's own commits go with it: only the ones they saw do.
+    let saw = here.main();
+    commit(work, "own.txt", "mine");
+    let refused = here.push_at(&saw).await.unwrap_err();
+    let what = Some(ChangedSinceSeenWhat::Branch);
+    let Failed::Act(ActError::Refused(code)) = refused else {
+        panic!("another refusal: {refused:?}");
+    };
+    assert_eq!(*code, ErrorCode::ChangedSinceSeen { what });
+    assert_eq!(here.on.there("main"), was);
+    here.push_at(&here.main()).await.unwrap();
     assert_eq!(here.on.there("main"), here.main());
-    let said = ["Merged into main here.", "Pushed main."];
+    let said = ["Merged into main here.", "Pushed main, 2 commits."];
     assert_eq!(here.stage().lines(), said);
 
     // The remote moved on: nothing is forced.

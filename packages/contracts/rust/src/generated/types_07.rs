@@ -1,5 +1,5 @@
 // Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, SayPresencePayload to SmallChangeStepKey.
+//! The wire's types, SavePresetSuccess to SmallChangeStep.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -17,6 +17,15 @@ use super::patterns;
 use crate::validate::{Invalid, Validate, check};
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// What `SavePreset` answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct SavePresetSuccess {
+    pub name: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
 
 /// What `SayPresence` takes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -3653,15 +3662,4 @@ pub struct SmallChangeStep {
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
-}
-
-literals! {
-    /// Part of `SmallChangeStep`, as the wire has it.
-    pub enum SmallChangeStepKey {
-        Started = "started",
-        Changed = "changed",
-        Checks = "checks",
-        Merged = "merged",
-        Review = "review",
-    }
 }

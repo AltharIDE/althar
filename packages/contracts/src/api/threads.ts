@@ -156,8 +156,10 @@ export const TaskRepositoryMerged = Schema.Struct({
   branch: Schema.String,
   /** The branch it follows there: origin/main. */
   remote: Schema.NullOr(Schema.String),
-  /** Commits on the branch here the remote doesn't have. */
+  /** Commits on the branch here the remote doesn't have: all of them, the person's own too. */
   ahead: Schema.Number,
+  /** The commit the branch is at, which `ahead` counts to and a push sends. */
+  tip: Schema.optional(Schema.String),
 })
 export type TaskRepositoryMerged = typeof TaskRepositoryMerged.Type
 

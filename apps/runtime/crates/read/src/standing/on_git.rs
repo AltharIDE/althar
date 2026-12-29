@@ -253,28 +253,37 @@ async fn on_tree(
     (files, commits, stands)
 }
 
-/// A repository merged here: the branch its default branch follows on its remote (origin/main), and how many commits the
-/// remote doesn't have; none without one.
+/// A repository merged here: the branch its default branch follows on its remote (origin/main), how many commits the remote
+/// doesn't have, none without one, and the commit they are counted to.
 async fn merged_here(git: &Git, root: &Path, tree: &Tree) -> Value {
     let branch = format!("refs/heads/{}", tree.default_branch);
     let args = ["for-each-ref", "--format=%(upstream:short)", &branch];
     let followed = git.outcome(root, args).await;
     let remote = Some(followed.stdout.as_str()).filter(|one| followed.is_ok() && !one.is_empty());
+    let tip = match remote {
+        Some(_) => git.commits_of(root, &[&branch]).await.into_iter().next(),
+        None => None,
+    };
+    let tip = tip.flatten();
     let mut ahead = 0;
-    if let Some(remote) = remote {
-        let range = format!("{remote}..{branch}");
+    if let (Some(remote), Some(tip)) = (remote, &tip) {
+        let range = format!("{remote}..{tip}");
         let counted = git.outcome(root, ["rev-list", "--count", &range]).await;
         if counted.is_ok() {
             ahead = counted.stdout.parse::<i64>().unwrap_or(0);
         }
     }
-    json!({
+    let mut merged = json!({
         "repository": &tree.slug,
         "name": &tree.name,
         "branch": &tree.default_branch,
         "remote": remote,
         "ahead": ahead,
-    })
+    });
+    if let Some(tip) = tip {
+        merged["tip"] = tip.into();
+    }
+    merged
 }
 
 fn merges_here(tree: &Tree, head: Option<&str>, remote: Option<Value>) -> Value {

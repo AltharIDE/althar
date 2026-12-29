@@ -232,6 +232,8 @@ export const pushes: ReadonlyArray<Scenario> = [
       { byHand: [{ git: ['clean', '-q', '-f'], at: '$made.api' }] },
       { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] } },
       { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      // Where the person saw main isn't where it is.
+      { call: 'PushHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '0'.repeat(40) }] }, refused: true },
       { call: 'PushHere', with: task },
     ],
   },

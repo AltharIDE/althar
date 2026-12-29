@@ -101,9 +101,14 @@ pub async fn merge_here(asked: Commanded<MergeHerePayload>) -> Answered<()> {
 
 /// `PushHere`.
 pub async fn push_here(asked: Commanded<PushHerePayload>) -> Answered<()> {
-    let (cause, task_id) = (asked.cause(), asked.payload.task_id);
-    let pushed = asked.services.changes.push_here(cause, task_id).await;
-    pushed.map_err(change_failed(asked.caller.rules.tag))
+    let cause = asked.cause();
+    let PushHerePayload { task_id, heads, .. } = asked.payload;
+    let heads = heads.map(|heads| {
+        let seen = heads.into_iter().map(|one| (one.repository, one.head));
+        seen.collect()
+    });
+    let pushed = (asked.services.changes).push_here(cause, task_id, heads);
+    pushed.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `Merge`. With how what waits goes too, it is a Ship's, which comes with sessions.

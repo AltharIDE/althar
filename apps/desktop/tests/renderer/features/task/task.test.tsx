@@ -1180,7 +1180,7 @@ describe('a task', () => {
       })
       withServices(<Task />, client)
       const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
-      await userEvent.click(outputs.getByRole('button', { name: 'Push main to origin' }))
+      await userEvent.click(outputs.getByRole('button', { name: /^Push main to origin, / }))
       const alert = await outputs.findByRole('alert')
       await waitFor(() => expect(alert.textContent).toContain(message))
       expect(within(alert).queryByRole('button', { name: 'Connect GitLab' })).toBeNull()
@@ -1359,20 +1359,22 @@ describe('a task', () => {
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
     expect(outputs.getByText('Into main on this Mac. origin doesn’t have it yet.')).toBeTruthy()
     expect(outputs.getByText('Merged')).toBeTruthy()
-    await userEvent.click(outputs.getByRole('button', { name: 'Push main to origin' }))
+    await userEvent.click(outputs.getByRole('button', { name: /^Push main to origin, / }))
     await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith({ taskId: 't1' }))
     expect(outputs.queryByRole('button', { name: /^Merge into/ })).toBeNull()
   })
 
   it('offers the push of what merged here beside a pull request for the rest', async () => {
-    const merged = [{ repository: 'web', name: 'web', branch: 'main', remote: 'origin/main', ahead: 2 }]
+    const merged = [{ repository: 'web', name: 'web', branch: 'main', remote: 'origin/main', ahead: 2, tip: 'f'.repeat(40) }]
     const base = thread({ session: null })
     const { client } = fakeClient({
       getThread: vi.fn(async () => ({ ...base, task: { ...base.task, phase: 'settled' as const, changes: [change()], merged } })),
     })
     withServices(<Task />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Push main to origin' }))
-    await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith({ taskId: 't1' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Push main to origin, 2 commits' }))
+    await waitFor(() =>
+      expect(client.pushHere).toHaveBeenCalledWith({ taskId: 't1', heads: [{ repository: 'web', head: 'f'.repeat(40) }] }),
+    )
   })
 
   it('says a merge here was pushed, or that there is nowhere to push it', async () => {
@@ -1446,7 +1448,7 @@ describe('a task', () => {
     })
     const view = withServices(<Task />, client)
     expect(await screen.findByText('Into main and develop on this Mac. origin and upstream don’t have it yet.')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Push main to origin' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Push main to origin, / }))
     await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith({ taskId: 't1' }))
     view.unmount()
     // Ahead on both: one press pushes each.
@@ -1457,7 +1459,7 @@ describe('a task', () => {
       })),
     })
     const again = withServices(<Task />, both.client)
-    expect(await screen.findByRole('button', { name: 'Push to each remote' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: /^Push to each remote, / })).toBeTruthy()
     again.unmount()
     // A conflict in one of several says whose branch it is with.
     const here = [

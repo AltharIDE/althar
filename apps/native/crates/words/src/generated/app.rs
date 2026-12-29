@@ -938,7 +938,7 @@ pub struct AppTaskOutputs {
     pub(crate) merge_here: fn(&str, &str) -> String,
     pub(crate) merged_all: fn(&[Merged<'_>], &str) -> String,
     pub(crate) merged: fn(&[Merged<'_>], &str) -> String,
-    pub(crate) push_here: fn(&[Merged<'_>]) -> String,
+    pub(crate) push_here: fn(&[Merged<'_>], f64) -> String,
     pub resolve: &'static str,
     /// A repository only on this computer, put on a host from its card: the menu of where.
     pub put_on: &'static str,
@@ -1061,8 +1061,9 @@ impl AppTaskOutputs {
         crate::js::Whole::whole((self.merged)(merged, r#where))
     }
 
-    pub fn push_here(&self, merged: &[Merged<'_>]) -> String {
-        crate::js::Whole::whole((self.push_here)(merged))
+    /// All the branch holds goes, the person's own commits too, so how many is said before it does: `n`, in all.
+    pub fn push_here(&self, merged: &[Merged<'_>], n: f64) -> String {
+        crate::js::Whole::whole((self.push_here)(merged, n))
     }
 
     pub fn new_on(&self, thing: &str, host: &str) -> String {
