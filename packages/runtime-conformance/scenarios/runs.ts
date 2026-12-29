@@ -1,6 +1,6 @@
 import type { Scenario } from '../src/index'
 
-/** The books' project, of three repositories: a server that goes on, one that fails, and one nothing says how to run. */
+/** The books' project, of three repositories: a server that goes on, one that fails, and one whose default branch can’t run. */
 const BOOKS = '$books.id'
 const three = {
   books: {},
@@ -12,7 +12,8 @@ const three = {
     git: 'committed',
     files: { Procfile: 'web: sh fail.sh\n', 'fail.sh': 'echo "Reading"\necho "Error: no amounts"\necho "Bye"\nexit 3\n' },
   },
-  'books/words': { git: 'committed', files: { 'one.txt': 'one\n' } },
+  // Only the person's own checkout says how it runs, not its default branch.
+  'books/words': { git: 'committed', files: { 'one.txt': 'one\n' }, after: { Procfile: 'web: echo one\n' } },
 } as const
 /** The same, each saying nothing until the person writes `go` beside it: what a run says is then heard in the step it is let go in. */
 const GO = 'until [ -e go ]; do sleep 0.05; done\n'
@@ -114,6 +115,16 @@ export const runs: ReadonlyArray<Scenario> = [
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, repository: 'ledger' } },
       { call: 'ListLaunches', with: { projectId: BOOKS }, until: 'localhost:4123' },
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, runnableId: '$words.id' }, as: 'device' },
+      {
+        call: 'RunProject',
+        with: { projectId: BOOKS, taskId: null, threadId: null, runnableId: '$words.id', repository: 'ledger', branch: 'next' },
+        refused: true,
+      },
+      {
+        call: 'RunProject',
+        with: { projectId: BOOKS, taskId: null, threadId: null, runnableId: 'rnbl_missing', branch: 'next' },
+        refused: true,
+      },
       { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round it', repositories: ['ledger'] }, keep: 'task' },
       { call: 'RunProject', with: { projectId: BOOKS, taskId: '$task.id', threadId: null, runnableId: '$words.id' }, refused: true },
       // Its worktree deleted by hand comes back, and it runs there.
