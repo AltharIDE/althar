@@ -38,6 +38,7 @@ import {
   OTHER_TASKS,
   PROMPT_BUDGET,
   type ReviewThread,
+  type Brief,
   type Running,
   STANDING_DICTATED,
   type Store,
@@ -153,6 +154,15 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       if (thread.role !== 'task' || thread.helper !== undefined || thread.review !== null) return false
       return (yield* lightChat(thread.taskId)) !== null && (yield* carriedOn(thread, { kind: 'start' })).kind === 'resume'
     })
+
+  /**
+   * The brief of a session starting on the thread: a chat's carried on is left for its first turn to write (`Brief.carriesOn`),
+   * so a long thread is read once, and not at all while the session waits.
+   */
+  const startBrief = (thread: ThreadContext): Effect.Effect<Pick<Brief, 'text' | 'carriesOn'>, SqlError.SqlError, Store> =>
+    Effect.flatMap(carriesChatOn(thread), (carriesOn) =>
+      carriesOn ? Effect.succeed({ text: '', carriesOn }) : Effect.map(briefFor(thread, { kind: 'start' }), (text) => ({ text })),
+    )
 
   /** Why a chat's session was started afresh, in the words its brief carries it on with. */
   const afreshAs = (why: ChatWhy, otherwise: string) =>
@@ -845,5 +855,5 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return `Current Althar records after compaction. Earlier conversation is available through read_thread.\n\n${brief}`
     })
 
-  return { afterCompaction, asideState, briefFor, carriesChatOn, handoverBrief, reviewingOf, taskBrief }
+  return { afterCompaction, asideState, briefFor, carriesChatOn, handoverBrief, reviewingOf, startBrief, taskBrief }
 }

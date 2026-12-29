@@ -10,7 +10,7 @@ import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { until } from '@althar/testing/effect'
 import { install } from '../../../../skills/tests/support'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Duration, Effect, Layer } from 'effect'
+import { Context, Duration, Effect, Layer, Tracer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
@@ -162,6 +162,23 @@ const gardening = Effect.promise(async () => {
   await install(root, 'gardening', { 'SKILL.md': '---\nname: gardening\ndescription: Use when planting.\n---\nWater it.\n' })
   return { root }
 })
+
+/** Counts the reads of a whole thread for a brief's replay, by their statement (`transcriptLines`). */
+const replays = () => {
+  let count = 0
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options)
+      const attribute = span.attribute.bind(span)
+      span.attribute = (key, value) => {
+        if (key === 'db.query.text' && String(value).includes('a.payload AS asked')) count += 1
+        attribute(key, value)
+      }
+      return span
+    },
+  })
+  return { tracer, count: () => count }
+}
 
 /** A new chat's brief: light, with no history to speak of. */
 const isNew = (prompt: string | undefined, { of }: Chat) => {
@@ -361,6 +378,51 @@ describe('a fresh session on a chat', () => {
         carriesOn(agent.given[2]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
       }),
     )
+  })
+
+  it.live.each(CHATS)('waits for the person’s words on $chat where the agent that waited has gone as another is switched to', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }], [{ say: 'Unasked.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        // The window still shows the agent that waits as it sends the switch, but its session is over by then.
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'codex' })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 1, 'nothing asked, nothing done')
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('reads the thread of $chat once, as its first turn is made, and not while its agent waits', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }]] })
+    const reads = replays()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'codex' })
+        yield* runtime.settled
+        assert.strictEqual(reads.count(), 0, 'nothing is read for an agent that waits')
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        played(agent)
+        carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+        assert.strictEqual(reads.count(), 1)
+      }),
+    ).pipe(Effect.provideService(Tracer.Tracer, reads.tracer))
   })
 
   it.live.each(CHATS)('names the skills it was given to the agent that carries on $chat', (kind) => {

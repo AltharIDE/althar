@@ -410,17 +410,16 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not brief an aside that became work', cause), null)))
 
   /**
-   * A brief as its turn is made: a chat's carried on is written again, once, from the thread as it stands after the queue was
-   * read, so what the turn says itself is never in the thread so far too, with what its session was given after it as before.
-   * Any other stays as it was written.
+   * A brief as its turn is made: a chat's carried on is written here, from the thread as it stands after the queue was read,
+   * so what the turn says itself is never in the thread so far too, and what its session was given goes after it. One that
+   * can't be written fails the turn before it is recorded, and stays for the next. Any other is written already.
    */
-  const asItStands = (thread: ThreadContext, { carriesOn, ...brief }: Brief): Effect.Effect<Brief, never, Store> =>
+  const asItStands = (thread: ThreadContext, { carriesOn, ...brief }: Brief): Effect.Effect<Brief, SqlError.SqlError, Store> =>
     carriesOn !== true || thread.role !== 'task'
       ? Effect.succeed(brief)
-      : dependencies.taskBrief(thread, { kind: 'start' }).pipe(
-          Effect.map((text) => ({ ...brief, text: [text, ...(brief.given ?? [])].join('\n\n') })),
-          Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not write a chat’s brief again', cause), brief)),
-        )
+      : dependencies
+          .taskBrief(thread, { kind: 'start' })
+          .pipe(Effect.map((text) => ({ ...brief, text: [text, ...(brief.given ?? [])].join('\n\n') })))
 
   /** Whether its brief starts no turn by itself: an aside's opened with + and a chat's started again wait for a message or a goal. */
   const waitsToBeAsked = (running: Running) => running.waitsForWords === true || running.brief?.waitsForWords === true

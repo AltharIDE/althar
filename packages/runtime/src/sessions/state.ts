@@ -648,8 +648,8 @@ export interface Brief {
   /** A chat's with a conversation already: it waits for what is asked next, a message or a goal, and starts nothing on its own. */
   readonly waitsForWords?: true
   /**
-   * A chat's with a conversation already: written again as its first turn is made, since what was read as it started may wait
-   * in the queue by then (Try again), be undone or be followed by more.
+   * A chat's with a conversation already: `text` is empty until its first turn is made, which writes it from the thread as it
+   * stands then, since that may be long after it started, and what was said may wait in the queue by then (Try again).
    */
   readonly carriesOn?: true
   /** What its session was given, said last in `text`: what its sandbox lets through, and its skills (`activate`). */
