@@ -328,10 +328,11 @@ export const still = (page: Page, besides?: string) =>
   )
 
 /**
- * A card's countdown to its plan's start, its ring and the bar along its foot, which ease down each second until the plan
- * starts by itself: drawn for the eye alone, as every card's own decoration is.
+ * A plan card's countdown to its start: the ring in its foot and the bar along it, which ease down each second until the
+ * plan starts by itself. Those two alone: the card's other decorations, such as the lines between its roster's rows, come
+ * to rest, and are waited for.
  */
-export const COUNTDOWN = '[data-rhythm="card"] [aria-hidden="true"]'
+export const COUNTDOWN = '[class*="foot"] > svg[class*="ring"], [class*="foot"] > i[class*="bar"]'
 
 /** Reveal the current node without waiting on one that a streamed update can replace while it settles. */
 export const reveal = async (page: Page, what: Locator) => {
