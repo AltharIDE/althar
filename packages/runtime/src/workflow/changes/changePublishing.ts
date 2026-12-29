@@ -582,7 +582,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       yield* recordMoved(moving, fresh, move, remapped)
       yield* unmarkMove(moving, fresh)
       return { ...task, branch: fresh, baseCommit: base, ...(accepted === undefined ? {} : { acceptedHead: accepted }) }
-    }).pipe(Effect.onError(() => (task.acceptedHead === undefined ? Effect.ignore(takeUp(task.folderId)) : Effect.void)))
+    }).pipe(Effect.onError(() => (task.acceptedHead === undefined ? Effect.ignore(takeUp(task.folderId, true)) : Effect.void)))
 
   /**
    * What a next pull request says of itself, after the one it follows (ADR-034): the words of its title (the lead's, given with its

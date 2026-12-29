@@ -128,15 +128,29 @@ export const makeBranchMoves = (dependencies: {
       )
     })
 
+  /** Commits by who wrote them, when and their words, which a pick keeps however its change came out: each with its id. */
+  const named = (path: string, range: ReadonlyArray<string>) =>
+    Effect.map(git(path, 'log', '--no-merges', '--format=%H%x1f%an%x1f%ae%x1f%at%x1f%B%x1e', ...range), (listed) =>
+      listed
+        .split('\x1e')
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== '')
+        .map((entry): readonly [string, string] => [entry.slice(0, entry.indexOf('\x1f')), entry.slice(entry.indexOf('\x1f') + 1).trim()]),
+    )
+
   /**
    * Whether all a new branch has beside where it started is what the move picked: each commit on the old branch too, by its
-   * change, and none a merge. Then going back to the old one loses nothing.
+   * change, and none a merge. Then going back to the old one loses nothing. Just after it was picked (`now`), one whose change
+   * came out otherwise beside what is there is known by its name; later, it may be one its lead amended.
    */
-  const isPickedAlone = (path: string, branch: string, tip: string, started: string) =>
+  const isPickedAlone = (path: string, branch: string, tip: string, move: Move, now: boolean) =>
     Effect.gen(function* () {
-      if ((yield* git(path, 'rev-list', '--merges', '-n', '1', `${started}..${tip}`)) !== '') return false
+      if ((yield* git(path, 'rev-list', '--merges', '-n', '1', `${move.started}..${tip}`)) !== '') return false
       const both = `refs/heads/${branch}...${tip}`
-      return (yield* git(path, 'rev-list', '--right-only', '--cherry-pick', both, `^${started}`)) === ''
+      const others = lines(yield* git(path, 'rev-list', '--right-only', '--cherry-pick', both, `^${move.started}`))
+      if (others.length === 0 || !now) return others.length === 0
+      const taken = new Set((yield* named(path, [`${move.after}..refs/heads/${branch}`])).map(([, name]) => name))
+      return (yield* named(path, ['--no-walk', ...others])).every(([, name]) => taken.has(name))
     })
 
   /** What of the old branch a new one is still to have, oldest first: neither there by its change, nor picked and changed there since. */
@@ -144,21 +158,9 @@ export const makeBranchMoves = (dependencies: {
     Effect.gen(function* () {
       const both = `refs/heads/${branch}...${tip}`
       const left = lines(yield* git(path, 'rev-list', '--reverse', '--no-merges', '--left-only', '--cherry-pick', both, `^${move.after}`))
-      // A pick keeps who wrote it, when and its words, however its change came out.
-      const named = (range: ReadonlyArray<string>) =>
-        Effect.map(git(path, 'log', '--no-merges', '--format=%H%x1f%an%x1f%ae%x1f%at%x1f%B%x1e', ...range), (listed) =>
-          listed
-            .split('\x1e')
-            .map((entry) => entry.trim())
-            .filter((entry) => entry !== '')
-            .map((entry): readonly [string, string] => [
-              entry.slice(0, entry.indexOf('\x1f')),
-              entry.slice(entry.indexOf('\x1f') + 1).trim(),
-            ]),
-        )
       if (left.length === 0) return left
-      const picked = new Set((yield* named([`${move.started}..${tip}`])).map(([, name]) => name))
-      const names = new Map(yield* named(['--no-walk', ...left]))
+      const picked = new Set((yield* named(path, [`${move.started}..${tip}`])).map(([, name]) => name))
+      const names = new Map(yield* named(path, ['--no-walk', ...left]))
       return left.filter((commit) => !picked.has(names.get(commit) ?? ''))
     })
 
@@ -168,9 +170,9 @@ export const makeBranchMoves = (dependencies: {
    * again. Where anything was committed there since, or merged into it, the move is finished: what it hadn't picked yet
    * follows, and the record says the new branch. Where that conflicts it stays marked, on the new branch, and so does one on
    * neither branch, or with a step of git's under way that isn't the move's. Null once none is left, else the files it
-   * conflicts in, none where it is for its lead to finish something first.
+   * conflicts in, none where it is for its lead to finish something first. `now` is one that didn't go through just then.
    */
-  const takeUp = (folderId: string): Effect.Effect<ReadonlyArray<string> | null, unknown, Store> =>
+  const takeUp = (folderId: string, now = false): Effect.Effect<ReadonlyArray<string> | null, unknown, Store> =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [folder] = yield* sql<Moving & { readonly state: string }>`
@@ -193,7 +195,7 @@ export const makeBranchMoves = (dependencies: {
           yield* git(path, 'cherry-pick', '--abort')
         }
         const tip = yield* commitOf(path, `refs/heads/${fresh}`)
-        if (yield* isPickedAlone(path, branch, tip, move.started)) {
+        if (yield* isPickedAlone(path, branch, tip, move, now)) {
           if (on === fresh) yield* git(path, 'checkout', '-q', branch)
           // Only as it was read: a commit made on it meanwhile keeps it, and the move is finished the next time.
           yield* git(path, 'update-ref', '-d', `refs/heads/${fresh}`, tip)
