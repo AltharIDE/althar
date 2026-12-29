@@ -637,14 +637,36 @@ export const agentGit: Readonly<Record<string, string>> = {
   GIT_TERMINAL_PROMPT: '0',
 }
 
+/** What signs the person in to a code host in Althar's own environment, which every other agent is given: a token, or a way to one. */
+const SIGN_INS = [
+  'GH_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GITHUB_TOKEN',
+  'GITHUB_ENTERPRISE_TOKEN',
+  'GLAB_TOKEN',
+  'GITLAB_TOKEN',
+  'GITLAB_ACCESS_TOKEN',
+  'SSH_AUTH_SOCK',
+  'SSH_AGENT_PID',
+  'SSH_ASKPASS',
+  'GIT_ASKPASS',
+  'GIT_SSH',
+]
+
+/** How git reaches a host over SSH signed out: by none of the person's keys, agents or settings, in place of a command of theirs that may name a key. */
+const SSH_SIGNED_OUT = 'ssh -F none -o BatchMode=yes -o IdentityAgent=none -o IdentityFile=none'
+
 /**
  * What an agent's environment adds so it carries none of the person's
- * sign-ins to code hosts. And a branch it makes from a remote's follows
+ * sign-ins to code hosts: the variables that hold one are empty, which git,
+ * ssh and the hosts' tools read as not set. And a branch it makes from a remote's follows
  * nothing: git would write that to the repository's `.git/config`, which an
  * agent's sandbox refuses, so `git switch -c x origin/x` failed halfway,
  * leaving the worktree where it was (ADR-066).
  */
 export const withoutSignIns = (signedOut: string): Readonly<Record<string, string>> => ({
+  ...Object.fromEntries(SIGN_INS.map((name) => [name, ''])),
+  GIT_SSH_COMMAND: SSH_SIGNED_OUT,
   GH_CONFIG_DIR: signedOut,
   GLAB_CONFIG_DIR: signedOut,
   // An empty helper resets git's list of them: the person's keychain and stored credentials aren't asked.
