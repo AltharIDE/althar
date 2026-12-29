@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -18,7 +19,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import type { ProjectId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -37,6 +38,7 @@ import { reviewCopyOf } from '../../../src/workspace/worktrees/reviewCopy'
 import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
 import { Setups } from '../../../src/workspace/launches/setups'
+import { snapshotColumns } from '../../../src/store/records/linkSnapshots'
 import { addItem } from '../../../src/store/threads/threads'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
@@ -107,6 +109,66 @@ const finished = (state: 'done' | 'abandoned', days: number, title = 'Add a retr
       branch: folder?.branch ?? '',
       head,
     }
+  })
+
+/** Its pull request, merged on its host with what its branch has now. */
+const mergedOnItsHost = (task: {
+  readonly projectId: string
+  readonly taskId: string
+  readonly folderId: string
+  readonly branch: string
+  readonly head: string
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const url = 'https://github.com/meridian/api/pull/1'
+    const at = new Date().toISOString()
+    const [folder] = yield* sql<{ bindingId: string }>`SELECT binding_id FROM folders WHERE id = ${task.folderId}`
+    const changeSetId = yield* newId(Ids.changeSet)
+    yield* sql`INSERT INTO change_sets ${sql.insert({ id: changeSetId, projectId: task.projectId, taskId: task.taskId, runId: null, state: 'published', createdAt: at })}`
+    yield* sql`INSERT INTO repository_changes ${sql.insert({
+      id: yield* newId(Ids.repositoryChange),
+      projectId: task.projectId,
+      changeSetId,
+      bindingId: folder?.bindingId ?? '',
+      folderId: task.folderId,
+      branch: task.branch,
+      headCommit: task.head,
+      pullRequestUrl: url,
+      pullRequestState: 'ready',
+      createdAt: at,
+      updatedAt: at,
+    })}`
+    yield* sql`INSERT INTO external_links ${sql.insert({
+      id: yield* newId(Ids.externalLink),
+      projectId: task.projectId,
+      taskId: task.taskId,
+      connectionId: null,
+      product: 'github',
+      kind: 'change',
+      externalId: '1',
+      ref: '1',
+      key: '1',
+      url,
+      ...snapshotColumns({
+        number: 1,
+        title: 'Add a retry',
+        url,
+        state: 'merged',
+        draft: false,
+        headSha: task.head,
+        additions: null,
+        deletions: null,
+        changedFiles: null,
+        repository: ['meridian', 'api'],
+        words: { noun: 'pull request', short: 'PR', prefix: '#' },
+        checks: null,
+        target: 'main',
+      }),
+      listening: 0,
+      createdAt: at,
+      updatedAt: at,
+    })}`
   })
 
 const stateOf = (folderId: string) =>
@@ -271,6 +333,32 @@ describe('finished tasks’ folders', () => {
       yield* cleanup.remove(task.taskId, { why: 'uncommitted', count: 1 }, yield* person)
       assert.isFalse(existsSync(task.worktree))
       assert.strictEqual((yield* folderLines(task.threadId))[0]?.title.startsWith('You removed its folder'), true)
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('holds back a merged task’s folder while git can’t say whether it has commits in no pull request, which goes by hand', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 10)
+      yield* mergedOnItsHost(task)
+      // Two commits after it, the first of which git has lost: what is on the branch can't be read whole.
+      const lost = commit(task.worktree, 'backoff.ts', 'backoff\n')
+      commit(task.worktree, 'jitter.ts', 'jitter\n')
+      const object = join(task.root, '.git', 'objects', lost.slice(0, 2), lost.slice(2))
+      const bytes = readFileSync(object)
+      rmSync(object, { force: true })
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(task.worktree))
+      yield* cleanup.cleanUp(yield* person)
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unreadable', count: null })
+      // Read again, it isn't finished after all.
+      writeFileSync(object, bytes)
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(task.worktree))
+      rmSync(object, { force: true })
+      yield* cleanup.remove(task.taskId, { why: 'unreadable', count: null }, yield* person)
+      assert.isFalse(existsSync(task.worktree))
     }).pipe(Effect.provide(withCleanup())),
   )
 

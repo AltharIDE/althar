@@ -401,6 +401,32 @@ describe('the process transport', () => {
     }),
   )
 
+  it.live('reads a character its stderr came cut in two whole, and says one never finished as such', () =>
+    Effect.gen(function* () {
+      const heard: Array<string> = []
+      const half = yield* Deferred.make<void>()
+      const ended = yield* Deferred.make<void>()
+      // The second half goes only once the first was read, so they never come as one chunk.
+      const owned = yield* spawnOwned(
+        onNode(
+          `const e = Buffer.from('é'); process.stderr.write(Buffer.concat([Buffer.from('caf'), e.subarray(0, 1)])); process.stdin.once('data', () => process.stderr.write(Buffer.concat([e.subarray(1), Buffer.from('!'), e.subarray(0, 1)]), () => process.exit(0)))`,
+        ),
+        here,
+        {
+          stderr: (chunk, _, over) => {
+            heard.push(chunk)
+            Deferred.doneUnsafe(over === true ? ended : half, Effect.void)
+          },
+        },
+      )
+      yield* Deferred.await(half)
+      yield* Effect.promise(() => owned.stdin.getWriter().write(new TextEncoder().encode('go\n')))
+      yield* Deferred.await(ended)
+      assert.deepStrictEqual(heard, ['caf', 'é!', '\ufffd', ''])
+      assert.strictEqual(owned.stderrTail(), 'café!\ufffd')
+    }).pipe(Effect.scoped),
+  )
+
   it.live('hands on what the process writes to stderr as it comes, with its pid, for the app’s log, and says when it ends', () =>
     Effect.gen(function* () {
       const heard: Array<readonly [string, number, boolean]> = []

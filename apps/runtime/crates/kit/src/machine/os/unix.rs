@@ -118,6 +118,17 @@ pub(crate) fn process_alive(pid: u32) -> bool {
     zombies::runs(pid).unwrap_or(true)
 }
 
+/// Whether nothing is process `pid` any more. One Althar may not signal is something, another user's that took the number:
+/// not the same as not running ([`process_alive`]), so what stops a group by its leader's number asks this.
+pub(crate) fn process_gone(pid: u32) -> bool {
+    let Some(process) = signallable(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 checks only that the process exists and may be signalled; nothing is sent.
+    let answer = unsafe { libc::kill(process, 0) };
+    answer != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
 /// Zombies told from running processes, from /proc.
 #[cfg(target_os = "linux")]
 mod zombies {
@@ -342,5 +353,47 @@ mod tests {
         assert!(!zombies::dead(b'S'));
         assert_eq!(zombies::state_and_group(b"not a stat"), None);
         assert!(process_alive(std::process::id()));
+        assert!(!process_gone(std::process::id()));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_process_of_another_user_isn_t_gone() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        // On a thread of its own, which the system lets be another user than the rest where this is root.
+        let asked = std::thread::spawn(move || {
+            // SAFETY: both only read or change this thread's own user.
+            let root = unsafe { libc::geteuid() } == 0;
+            if root {
+                // SAFETY: as above.
+                unsafe { libc::syscall(libc::SYS_setresuid, 65_534, 65_534, 65_534) };
+            }
+            // Else one of root's, where there is any to see.
+            let pids = std::fs::read_dir("/proc").unwrap().flatten();
+            let pids = pids.filter_map(|one| one.file_name().to_str()?.parse::<u32>().ok());
+            let theirs = |pid: &u32| {
+                // SAFETY: signal 0 sends nothing.
+                signallable(*pid).is_some_and(|pid| unsafe { libc::kill(pid, 0) } != 0)
+                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+            };
+            let one = if root {
+                Some(pid)
+            } else {
+                pids.into_iter().find(theirs)
+            };
+            one.map(|pid| (process_alive(pid), process_gone(pid)))
+        });
+        let asked = asked.join().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(
+            asked.is_none_or(|(alive, gone)| !alive && !gone),
+            "{asked:?}"
+        );
+        assert!(process_gone(pid));
     }
 }

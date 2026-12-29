@@ -99,29 +99,28 @@ impl Launches {
             from: &binding.repository,
             remote: "origin",
         };
-        let ready = async {
+        let started = async {
             parts.copies.at(of, &fetched.commit).await?;
-            self.to_run_of(asked, &fetched, binding, kept, id, copy.clone())
-                .await
+            // One at a time as what it was fetched as too: `12`, `#12` and its link are one pull request.
+            let key = format!(
+                "{}:{}:fetched:{}",
+                asked.project_id, binding.id, fetched.label
+            );
+            let started = async {
+                let ready = self.to_run_of(asked, &fetched, binding, kept, id, copy.clone());
+                Ok::<_, ActError>(match ready.await? {
+                    Ready::Going(shown) => (*shown, false),
+                    Ready::ToRun(run) => (self.launch_in(*run).await?, true),
+                })
+            };
+            self.0.starting.with_lock(&key, started).await
         };
-        match ready.await {
-            // From here its copy is the run's, which removes it as it ends, or as it doesn't start.
-            Ok(Ready::ToRun(run)) => match self.launch_in(*run).await {
-                Ok(shown) => Ok(shown),
-                Err(error) => {
-                    remove_copy(copy).await;
-                    Err(error)
-                }
-            },
-            Ok(Ready::Going(shown)) => {
-                remove_copy(copy).await;
-                Ok(*shown)
-            }
-            Err(error) => {
-                remove_copy(copy).await;
-                Err(error)
-            }
+        let started = started.await;
+        // Its copy is the run's where it started, which removes it as it ends.
+        if !matches!(started, Ok((_, true))) {
+            remove_copy(copy.clone()).await;
         }
+        started.map(|(shown, _)| shown)
     }
 
     async fn to_run_of(
@@ -148,7 +147,7 @@ impl Launches {
                 && launch.binding_id == binding.id
                 && launch.runnable_id == kept.id
         };
-        if let Some(going) = self.gone_on_or_forgotten(its) {
+        if let Some(going) = self.gone_on_or_forgotten(its).await {
             return Ok(Ready::Going(Box::new(going)));
         }
         // Run again, it fetches afresh what was asked for: the branch, or the pull request, whatever its branch is by then.

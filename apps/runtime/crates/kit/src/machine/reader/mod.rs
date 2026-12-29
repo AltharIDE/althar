@@ -77,6 +77,19 @@ pub fn runs(pid: u32) -> bool {
     runs
 }
 
+/// Whether nothing is process `pid` any more, not even one of another user, which Althar may not signal. Never said on
+/// Windows, where one that can't be opened says nothing of why.
+pub fn is_gone(pid: u32) -> bool {
+    #[cfg(unix)]
+    let gone = super::os::unix::process_gone(pid);
+    #[cfg(windows)]
+    let gone = {
+        let _ = pid;
+        false
+    };
+    gone
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod platform {
     pub(super) fn list() -> Option<super::Listing> {

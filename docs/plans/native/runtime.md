@@ -199,6 +199,7 @@ Several of `.github/measures.json`'s counts become structural. Each lifecycle's 
   - Numbers formatted as JavaScript formats them (`ryu-js`, as `althar-access` already does).
   - Ids as prefix plus 32 hex digits; timestamps in UTC with milliseconds.
   - The same `work_items` kinds and reaction names, so FollowUps one runtime owes are done by the other after a switch.
+  - Copies of branches run from are set aside as `.runs-<launch>` and cleared as either runtime starts. The TypeScript clears those only since `rt-fixes-0.13.1`, so a switch back finds them cleared only in a release that has it, out before the switch.
   - Process records (pid, OS start time, environment digest) in the same form, so reconcile recognises the other runtime's processes.
   - The same sealed-secrets files (sealed through the shell's `seal`/`open`), artifact layout, `api/endpoint.json`, `workers/authority.json`, the worker ledger, and log lines.
 

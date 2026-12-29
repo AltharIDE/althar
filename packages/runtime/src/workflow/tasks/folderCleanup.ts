@@ -741,12 +741,14 @@ export class FolderCleanup extends Context.Service<
         return null
       }
 
-      /** A merged change with commits after its pull request: not finished after all. */
-      const unshippedOf = (candidate: Candidate) =>
+      /** A merged change with commits after its pull request: not finished after all. Null where git can't say, which is no word that it is. */
+      const unshippedOf = (candidate: Candidate): Effect.Effect<boolean | null> =>
         candidate.kind === 'merged'
-          ? changes.unshipped(candidate.taskId).pipe(
-              Effect.map((after) => after.length > 0),
-              Effect.orElseSucceed(() => false),
+          ? changes.unshipped(candidate.taskId, { whole: true }).pipe(
+              Effect.map((after): boolean | null => after.length > 0),
+              Effect.catchCause((cause) =>
+                Effect.as(Effect.logWarning('Could not tell whether a finished task has commits in no pull request', cause), null),
+              ),
             )
           : Effect.succeed(false)
 
@@ -754,8 +756,10 @@ export class FolderCleanup extends Context.Service<
       const measure = (candidate: Candidate) =>
         Effect.gen(function* () {
           const bytes = yield* sizeOfAll(candidate)
-          const lost = yield* lostWith(candidate)
-          const measured: Facts = { bytes, lost, unshipped: yield* unshippedOf(candidate), at: yield* Clock.currentTimeMillis }
+          const unshipped = yield* unshippedOf(candidate)
+          // Where git can't say what its branch has more of, it is one git can't read.
+          const lost = (yield* lostWith(candidate)) ?? (unshipped === null ? { why: 'unreadable' as const, count: null } : null)
+          const measured: Facts = { bytes, lost, unshipped: unshipped === true, at: yield* Clock.currentTimeMillis }
           facts.set(candidate.taskId, measured)
           return measured
         })
@@ -811,7 +815,7 @@ export class FolderCleanup extends Context.Service<
         Effect.gen(function* () {
           if ((yield* runningFrom(candidate)) || notInWorkspaceIn(candidate) !== null) return true
           if (holdOf(false, yield* lostWith(candidate), yield* openedLately(candidate)) !== null) return true
-          return yield* unshippedOf(candidate)
+          return (yield* unshippedOf(candidate)) !== false
         })
 
       /** Those of `all` nothing holds as things stand, chosen to go so; each is asked again as it goes. */
@@ -913,7 +917,11 @@ export class FolderCleanup extends Context.Service<
                 if (yield* runningFrom(now)) return new TaskRefused({ taskId: now.taskId, why: 'folder_in_use' })
                 if (lost !== null && (lost.why !== seen?.why || lost.count !== seen.count))
                   return new ChangedSinceSeen({ taskId: now.taskId, what: 'folder' })
-              } else if ((yield* runningFrom(now)) || holdOf(false, lost, yield* openedLately(now)) !== null || (yield* unshippedOf(now)))
+              } else if (
+                (yield* runningFrom(now)) ||
+                holdOf(false, lost, yield* openedLately(now)) !== null ||
+                (yield* unshippedOf(now)) !== false
+              )
                 return null
               // What still runs from them, from before it settled, stops first, and the person's terminals in them close.
               yield* launches.stopAll(now.projectId, now.taskId)

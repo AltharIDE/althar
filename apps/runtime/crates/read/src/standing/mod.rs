@@ -52,16 +52,16 @@ pub fn built_nothing(
     branches::nothing_built(&facts, task_id)
 }
 
-/// Whether a task's branches have commits after its last pull request merged or closed, in none yet: asked of git, as
-/// [`built_nothing`] is.
-pub fn has_unshipped(
+/// A task's worktrees that write, each with its last pull request, one that has had none among them: how many commits they
+/// have in none yet is [`commits_in`]'s to say, where something is done by it.
+pub fn shipping(
     connection: &Connection,
     reading: &Reading,
     task_id: &str,
-) -> Result<bool, ReadError> {
+) -> Result<Vec<Shipping>, ReadError> {
     let now = reading.clock.now_millis();
     let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
-    Ok(branches::unshipped(&facts, task_id)?.commits > 0)
+    branches::shipping(&facts, task_id)
 }
 
 /// How long after a turn of a task's ended the next is taken to be starting.
@@ -105,17 +105,6 @@ pub fn shipped(
     let now = reading.clock.now_millis();
     let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
     branches::shipped(&facts, task_id)
-}
-
-/// Every worktree of the task's that writes, one that has had no pull request among them: its commits are all in none.
-pub fn shipping(
-    connection: &Connection,
-    reading: &Reading,
-    task_id: &str,
-) -> Result<Vec<Shipping>, ReadError> {
-    let now = reading.clock.now_millis();
-    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
-    branches::shipping(&facts, task_id)
 }
 
 /// Whether a task's checks are in Althar's hands, and where those that failed stand on each open pull request it listens to,

@@ -138,6 +138,23 @@ pub struct Trees {
     pub against: Keeper<Against>,
     /// Its commits in no pull request yet.
     pub unshipped: Keeper<Option<Unshipped>>,
+    /// By a worktree whose branch was last read as written again after it went up, what more its unshipped follows from.
+    again: Mutex<HashMap<PathBuf, Vec<String>>>,
+}
+
+impl Trees {
+    pub(super) fn written_again(&self, path: &Path) -> Vec<String> {
+        lock(&self.again).get(path).cloned().unwrap_or_default()
+    }
+
+    pub(super) fn now_written_again(&self, path: &Path, follows: Vec<String>) {
+        let mut again = lock(&self.again);
+        if follows.is_empty() {
+            again.remove(path);
+        } else {
+            again.insert(path.to_owned(), follows);
+        }
+    }
 }
 
 impl Default for Trees {
@@ -148,6 +165,7 @@ impl Default for Trees {
             landed: Keeper::new("landed"),
             against: Keeper::new("against"),
             unshipped: Keeper::new("unshipped"),
+            again: Mutex::default(),
         }
     }
 }

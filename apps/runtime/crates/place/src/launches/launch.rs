@@ -123,6 +123,11 @@ impl Launch {
         self.now().ended.is_none()
     }
 
+    /// Whether it was stopped and nothing of it runs any more, though the list may have it a moment longer.
+    pub fn is_over_as_stopped(&self) -> bool {
+        self.now().stopped && self.closed.is_open()
+    }
+
     /// The end of what it printed.
     pub fn printed(&self) -> String {
         locked(&self.printed).text()

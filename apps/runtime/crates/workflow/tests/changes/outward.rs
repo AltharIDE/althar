@@ -156,13 +156,17 @@ async fn what_its_service_took_and_does_later_is_uncertain_until_it_is_read_back
 async fn one_cut_short_as_it_was_asked_is_uncertain_to_this_launch_and_the_next() {
     let (stage, calls) = (Stage::new().await, AtomicU32::new(0));
     let first = outside(&stage, 1);
+    let under_way = tokio::sync::Notify::new();
     let never = async {
         calls.fetch_add(1, Ordering::Relaxed);
+        under_way.notify_one();
         std::future::pending::<Result<i64, ConnectorFailed>>().await
     };
     let act = first.act(action("merge", false), None, |_: &i64| true, never);
-    let cut = tokio::time::timeout(std::time::Duration::from_millis(500), act).await;
-    assert!(cut.is_err());
+    tokio::select! {
+        _ = act => panic!("it is never answered"),
+        () = under_way.notified() => {}
+    }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(stands(&stage, "merge"), said("intended", "claimed", None));
 

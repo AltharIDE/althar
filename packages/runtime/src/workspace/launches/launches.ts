@@ -19,6 +19,7 @@ import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option,
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
+import { redact } from '../../store/artifacts/diagnostics'
 import { RuntimeConfig } from '../../store/instance/config'
 import { copyAt, freshCopy } from '../worktrees/coordinatorFolder'
 import { startOf } from '../projects/startsFrom'
@@ -441,8 +442,17 @@ export class Launches extends Context.Service<
       const projects = yield* Effect.try(() => (existsSync(config.worktreeRoot) ? readdirSync(config.worktreeRoot) : [])).pipe(
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       )
-      for (const project of projects)
-        yield* cleanUp(join(config.worktreeRoot, project, BRANCH_COPIES), 'copies of branches earlier runs ran from')
+      for (const project of projects) {
+        const folder = join(config.worktreeRoot, project)
+        const inside = yield* Effect.orElseSucceed(
+          Effect.try(() => readdirSync(folder)),
+          (): ReadonlyArray<string> => [],
+        )
+        // And any set aside to go, as a runtime that removes them behind its window leaves them where it is stopped first.
+        for (const name of inside)
+          if (name === BRANCH_COPIES || name.startsWith(`${BRANCH_COPIES}-`))
+            yield* cleanUp(join(folder, name), 'copies of branches earlier runs ran from')
+      }
 
       const shown = (launch: Launch): ShownLaunch => ({
         id: launch.id,
@@ -664,6 +674,29 @@ export class Launches extends Context.Service<
       const startLocks = makeKeyedLock()
       const placeKey = (projectId: string, taskId: string | null) => `${projectId}:${taskId ?? ''}`
 
+      /**
+       * The run of it already going, which is the one there is: two would want the same port. One being stopped isn't, but
+       * holds its port and its folder until it is over, so the next waits for that.
+       */
+      const goingOn = (same: (launch: Launch) => boolean) =>
+        Effect.gen(function* () {
+          const over = new Set<Launch>()
+          for (;;) {
+            const found = [...launches.values()].find((launch) => launch.ended === null && !over.has(launch) && same(launch))
+            if (found === undefined || !found.stopped) return found
+            yield* found.close
+            over.add(found)
+          }
+        })
+
+      /** One that ended there by itself goes as the next of it starts, which says how it runs now: said at once, as the next may not start. */
+      const forgetEnded = (projectId: string, same: (launch: Launch) => boolean) =>
+        Effect.suspend(() => {
+          const ended = [...launches.values()].filter((launch) => launch.ended !== null && same(launch))
+          ended.forEach(forget)
+          return ended.length === 0 ? Effect.void : told(projectId)
+        })
+
       /** Tasks something is starting to run from, by how many: their folders stay while it does (ADR-056). */
       const startingFrom = new Map<string, number>()
       /**
@@ -704,10 +737,12 @@ export class Launches extends Context.Service<
             ? Effect.fail(launchRefused({ why: 'branch_in_worktree' }))
             : startRef({ ...input, ref: input.ref })
           : provide(
-              startLocks.withLock(
-                placeKey(input.projectId, input.taskId),
-                fromFolder(
-                  input.taskId,
+              // The folder first: its removal holds it as it waits for this place's starts (`stopAll`), so a start with its place
+              // held never waits for the folder.
+              fromFolder(
+                input.taskId,
+                startLocks.withLock(
+                  placeKey(input.projectId, input.taskId),
                   Effect.gen(function* () {
                     const sql = yield* SqlClient.SqlClient
                     // An aside's copy is never set up, so nothing of the project runs from it: running it makes it a task (store/threads/cards.ts).
@@ -739,24 +774,11 @@ export class Launches extends Context.Service<
                     }
                     if (chosen === undefined)
                       return yield* launchRefused({ why: 'no_way_to_run', repositories: places.map(({ binding }) => binding.name) })
-                    // A run of it already going in the same place is the one there is: two would want the same port.
-                    const running = [...launches.values()].find(
-                      (launch) =>
-                        launch.taskId === input.taskId &&
-                        launch.branch === null &&
-                        launch.runnableId === chosen.kept.id &&
-                        launch.ended === null,
-                    )
+                    const same = (launch: Launch) =>
+                      launch.taskId === input.taskId && launch.branch === null && launch.runnableId === chosen.kept.id
+                    const running = yield* goingOn(same)
                     if (running !== undefined) return shown(running)
-                    // One that ended there by itself goes as this one starts: this one says how it runs now.
-                    for (const ended of launches.values())
-                      if (
-                        ended.taskId === input.taskId &&
-                        ended.branch === null &&
-                        ended.runnableId === chosen.kept.id &&
-                        ended.ended !== null
-                      )
-                        forget(ended)
+                    yield* forgetEnded(input.projectId, same)
                     const { binding } = chosen
                     const copy = input.taskId === null ? yield* runCopy(input.projectId, binding) : null
                     const at = copy?.path ?? places.find((place) => place.binding.id === binding.id)?.root ?? ''
@@ -910,7 +932,7 @@ export class Launches extends Context.Service<
                 runtimeInstanceId: instance.id,
                 purpose: 'run',
                 executable: spec.command,
-                argsRedacted: JSON.stringify(spec.args),
+                argsRedacted: JSON.stringify(spec.args.map(redact)),
                 controllerGeneration: 1,
                 state: 'launching',
                 launchedAt: yield* timestamp,
@@ -1153,48 +1175,41 @@ export class Launches extends Context.Service<
                   const run = chosen === undefined ? null : runOfKept(chosen, binding, copy)
                   if (chosen === undefined || run === null)
                     return yield* launchRefused({ why: 'no_way_to_run', repositories: [binding.name], on: fetched.label })
-                  // A run of it already going is the one there is: two would want the same port.
-                  const running = [...launches.values()].find(
-                    (launch) =>
-                      launch.branch === fetched.label &&
-                      launch.bindingId === binding.id &&
-                      launch.runnableId === chosen.id &&
-                      launch.ended === null,
+                  // One at a time as what it was fetched as too: `12`, `#12` and its link are one pull request.
+                  return yield* startLocks.withLock(
+                    `${input.projectId}:${binding.id}:fetched:${fetched.label}`,
+                    Effect.gen(function* () {
+                      const same = (launch: Launch) =>
+                        launch.branch === fetched.label && launch.bindingId === binding.id && launch.runnableId === chosen.id
+                      const running = yield* goingOn(same)
+                      if (running !== undefined) {
+                        yield* removeCopy(copy)
+                        return shown(running)
+                      }
+                      yield* forgetEnded(input.projectId, same)
+                      return yield* launchIn({
+                        id,
+                        projectId: input.projectId,
+                        taskId: null,
+                        threadId: input.threadId,
+                        kept: chosen,
+                        binding,
+                        run,
+                        folder: within(binding, copy),
+                        where: fetched.label,
+                        branch: {
+                          label: fetched.label,
+                          commit: fetched.commit,
+                          // Run again, it fetches afresh what was asked for: the branch, or the pull request, whatever its branch is by then.
+                          ref:
+                            fetched.pullRequest === null
+                              ? { kind: 'branch', which: fetched.branch ?? fetched.label }
+                              : { kind: 'pull_request', which: String(fetched.pullRequest.number) },
+                        },
+                        copy,
+                      })
+                    }),
                   )
-                  if (running !== undefined) {
-                    yield* removeCopy(copy)
-                    return shown(running)
-                  }
-                  // One of it that ended by itself goes as this one starts, as on the default branch.
-                  for (const ended of launches.values())
-                    if (
-                      ended.branch === fetched.label &&
-                      ended.bindingId === binding.id &&
-                      ended.runnableId === chosen.id &&
-                      ended.ended !== null
-                    )
-                      forget(ended)
-                  return yield* launchIn({
-                    id,
-                    projectId: input.projectId,
-                    taskId: null,
-                    threadId: input.threadId,
-                    kept: chosen,
-                    binding,
-                    run,
-                    folder: within(binding, copy),
-                    where: fetched.label,
-                    branch: {
-                      label: fetched.label,
-                      commit: fetched.commit,
-                      // Run again, it fetches afresh what was asked for: the branch, or the pull request, whatever its branch is by then.
-                      ref:
-                        fetched.pullRequest === null
-                          ? { kind: 'branch', which: fetched.branch ?? fetched.label }
-                          : { kind: 'pull_request', which: String(fetched.pullRequest.number) },
-                    },
-                    copy,
-                  })
                 }).pipe(Effect.onError(() => removeCopy(copy)))
               }),
             )

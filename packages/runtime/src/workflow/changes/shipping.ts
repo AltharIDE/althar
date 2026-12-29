@@ -156,6 +156,16 @@ export interface ChangeShippingDependencies {
   >
 }
 
+/**
+ * How a worktree was read: `sure` false where git couldn't tell all of it; `again`, where its branch was written again
+ * after it went up, what more its answer follows from than one that wasn't.
+ */
+type Answered = { sure: boolean; again?: ReadonlyArray<string> }
+
+/** The branch a worktree's work goes into, by its own name. */
+const targetOf = (repository: { readonly baseRef: string | null; readonly defaultBase: string | null }) =>
+  (repository.baseRef ?? '').replace(/^origin\//, '') || repository.defaultBase
+
 export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => {
   const {
     acceptedHead,
@@ -189,7 +199,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
 
   /** The default branch's refs a worktree is read against (`notOnDefault`): as Althar fetched it, as the worktree started, and its own. */
   const defaultsOf = (repository: { readonly baseRef: string | null; readonly defaultBase: string | null }) => {
-    const target = (repository.baseRef ?? '').replace(/^origin\//, '') || repository.defaultBase
+    const target = targetOf(repository)
     return [
       target === null || target === '' ? null : `refs/althar/base/${target}`,
       repository.baseRef,
@@ -209,11 +219,32 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id WHERE w.id = ${folderId}`
       if (row === undefined) return []
       const refs = defaultsOf(row)
-      const target = (row.baseRef ?? '').replace(/^origin\//, '') || row.defaultBase
+      const target = targetOf(row)
       if (target === null || target === '') return refs
       const remotes = yield* gitOutcome(row.path, 'for-each-ref', '--format=%(refname)', 'refs/remotes/')
       const named = remotes.stdout.split('\n').filter((ref) => ref.split('/').slice(3).join('/') === target && !refs.includes(ref))
       return [...refs, ...named]
+    })
+
+  /** The default branch as its remotes had it when this device last fetched them, which a lead rebases onto. */
+  const remoteDefaultsOf = (repository: { readonly baseRef: string | null; readonly defaultBase: string | null }) => {
+    const target = targetOf(repository)
+    return target === null || target === '' ? [] : ['origin', 'upstream'].map((remote) => `refs/remotes/${remote}/${target}`)
+  }
+
+  /** The commits these refs of a worktree's name, each once; `sure` false where git can't say. */
+  const tipsOf = (path: string, refs: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      let sure = true
+      const tips: Array<string> = []
+      for (const ref of refs) {
+        // One git doesn't have says so by 1; more is git failing.
+        const found = yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${ref}^{commit}`)
+        if (found.code > 1) sure = false
+        const tip = found.stdout
+        if (tip !== '' && !tips.includes(tip)) tips.push(tip)
+      }
+      return { tips, sure }
     })
 
   /**
@@ -224,34 +255,29 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * another hash (by patch, as `git cherry` tells). The default branch as
    * this Mac has it: as Althar last fetched it for a next pull request, as
    * the worktree started from it, and its own branch, each read on its
-   * own, since any may be behind the rest. All of them, where git can't
-   * say, and `sure` false.
+   * own, since any may be behind the rest; nor those any of `also` has,
+   * the same way. All of them, where git can't say, and `sure` false.
    */
   const notOnDefault = (
     repository: { readonly path: string; readonly baseRef: string | null; readonly defaultBase: string | null },
     head: string,
     commits: ReadonlyArray<string>,
+    also: ReadonlyArray<string>,
+    at: string,
   ) =>
     Effect.gen(function* () {
-      let sure = true
-      const tips: Array<string> = []
-      for (const ref of defaultsOf(repository)) {
-        // One git doesn't have says so by 1; more is git failing.
-        const found = yield* gitOutcome(repository.path, 'rev-parse', '--verify', '-q', `${ref}^{commit}`)
-        if (found.code > 1) sure = false
-        const tip = found.stdout
-        if (tip !== '' && !tips.includes(tip)) tips.push(tip)
-      }
+      const defaults = yield* tipsOf(repository.path, defaultsOf(repository))
+      let sure = defaults.sure
       // Each on its own, as each may be fresher than the rest: a commit counts only where none has it, by hash or by patch.
       let kept = new Set(commits)
-      for (const tip of tips) {
+      for (const tip of [...defaults.tips, ...also]) {
         const listed = yield* gitOutcome(
           repository.path,
           'rev-list',
           '--no-merges',
           '--right-only',
           '--cherry-pick',
-          `${tip}...HEAD`,
+          `${tip}...${at}`,
           `^${head}`,
         )
         if (listed.code !== 0) {
@@ -288,12 +314,41 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     Option.getOrElse(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))(repository.remotes), () => [])
 
   /**
+   * Whether all a branch written again has is in what `went` up from it, or in the default branch at one of `defaults`: its
+   * files as one of the heads that went up has them, as where commits were made one, or a merge of it changing nothing
+   * there, as after its pull request was squashed. Told by the files alone, since no commit is the same one.
+   */
+  const takenIn = (
+    path: string,
+    at: string,
+    went: ReadonlyArray<string>,
+    defaults: ReadonlyArray<string>,
+    outcome: (...args: ReadonlyArray<string>) => Effect.Effect<{ readonly code: number; readonly stdout: string }>,
+  ) =>
+    Effect.gen(function* () {
+      for (const head of went) if ((yield* outcome('diff', '--quiet', head, at)).code === 0) return true
+      for (const tip of defaults) {
+        // One that conflicts isn't in as it is; nor can a git too old to merge without a working tree say so.
+        const merged = yield* gitOutcome(path, 'merge-tree', '--write-tree', '--no-messages', tip, at)
+        if (merged.code === 0 && merged.stdout === (yield* outcome('rev-parse', '--verify', '-q', `${tip}^{tree}`)).stdout) return true
+      }
+      return false
+    })
+
+  /** Whether a worktree's folder is on the branch it is recorded on, rather than detached or on another. */
+  const isOn = (
+    repository: ShippingRow,
+    outcome: (...args: ReadonlyArray<string>) => Effect.Effect<{ readonly code: number; readonly stdout: string }>,
+  ) => Effect.map(outcome('symbolic-ref', '-q', 'HEAD'), (on) => on.stdout === `refs/heads/${repository.branch}`)
+
+  /**
    * One repository's commits after its last pull request (`unshippedOf`);
    * none where it has none. `answered.sure` turns false where git failed
    * a read it needed, as it does timed out or out of processes: what it
    * gives then may say less than there is, so it isn't kept (`keptIn`).
+   * Read from what its folder is on, or `at` a branch of its repository.
    */
-  const unshippedIn = (repository: ShippingRow, answered: { sure: boolean } = { sure: true }) =>
+  const unshippedIn = (repository: ShippingRow, answered: Answered = { sure: true }, at = 'HEAD') =>
     Effect.gen(function* () {
       // A command whose exit says no by 1 (a ref or commit git doesn't have, a commit not behind another, a diff), and fails by more.
       const outcome = (...args: ReadonlyArray<string>) =>
@@ -308,11 +363,20 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             return ''
           }),
         )
-      // Whether a commit is here and on the worktree's head; one git doesn't have isn't, `merge-base` failing on it.
+      const isAncestor = (commit: string, of: string) =>
+        Effect.match(git(repository.path, 'merge-base', '--is-ancestor', commit, of), {
+          onFailure: (failed) => {
+            // A history it can't walk whole is no answer either, which it says while it answers no.
+            if (failed.code !== 1 || failed.stderr.trim() !== '') answered.sure = false
+            return false
+          },
+          onSuccess: () => true,
+        })
+      // Whether a commit is here and on what is read; one git doesn't have isn't.
       const onHeadHere = (commit: string) =>
         Effect.gen(function* () {
           const found = yield* outcome('rev-parse', '--verify', '-q', `${commit}^{commit}`)
-          return found.code === 0 && (yield* outcome('merge-base', '--is-ancestor', found.stdout, 'HEAD')).code === 0
+          return found.code === 0 && (yield* isAncestor(found.stdout, at))
         })
       const seen =
         repository.snapshot === null ? undefined : Option.getOrUndefined(yield* Effect.option(decodeSnapshot(repository.snapshot)))
@@ -334,29 +398,44 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         for (const candidate of moved ? [] : [seen.headSha, repository.sent])
           if (candidate !== null && head === undefined && (yield* onHeadHere(candidate))) head = candidate
       }
+      // The branch's commits were written again after they went up, amended or rebased, so it has neither head any more: what
+      // it has that they didn't counts, from where it left the default branch.
+      let before: ReadonlyArray<string> = []
+      if (head === undefined && seen !== undefined && !moved) {
+        if (at === 'HEAD' && !(yield* isOn(repository, outcome))) return undefined
+        for (const candidate of [seen.headSha, repository.sent])
+          if (candidate !== null) {
+            const found = yield* outcome('rev-parse', '--verify', '-q', `${candidate}^{commit}`)
+            if (found.stdout !== '' && !before.includes(found.stdout)) before = [...before, found.stdout]
+          }
+        answered.again = [...remoteDefaultsOf(repository), seen.headSha, repository.sent].filter((one) => one !== null)
+        // Neither is here, as where others push to it: what the branch has can't be told from what they have.
+        if (before.length === 0) return undefined
+        const { tips, sure } = yield* tipsOf(repository.path, [...defaultsOf(repository), ...remoteDefaultsOf(repository)])
+        if (!sure) answered.sure = false
+        if (yield* takenIn(repository.path, at, before, tips, outcome)) return undefined
+        const from = tips.length === 0 ? '' : (yield* outcome('merge-base', at, ...tips)).stdout
+        if (from === '') answered.sure = false
+        else head = from
+        before = [...before, ...tips]
+      }
       if (head === undefined) return undefined
       const shipped = head
       // What the person left out after it stays out: the count starts where they did, while the branch still has it.
       const left = (yield* outcome('rev-parse', '--verify', '-q', `${LEFT_OUT}${repository.folderId}^{commit}`)).stdout
-      if (
-        left !== '' &&
-        left !== head &&
-        (yield* onHeadHere(left)) &&
-        (yield* outcome('merge-base', '--is-ancestor', head, left)).code === 0
-      )
-        head = left
-      const listed = yield* read('rev-list', '--reverse', '--no-merges', `${head}..HEAD`)
+      if (left !== '' && left !== head && (yield* onHeadHere(left)) && (yield* isAncestor(head, left))) head = left
+      const listed = yield* read('rev-list', '--reverse', '--no-merges', `${head}..${at}`)
       const all = listed.split('\n').filter((line) => line !== '')
       if (all.length === 0) return undefined
-      const against = yield* notOnDefault(repository, head, all)
+      const against = yield* notOnDefault(repository, head, all, before, at)
       if (!against.sure) answered.sure = false
       const commits = against.commits
       // Some of them in the default branch already, the diff from that head has its changes too: theirs are counted alone.
       const whole = commits.length === all.length
       // Commits that change nothing, all together, have nothing to ship.
-      if (commits.length === 0 || (whole && (yield* outcome('diff', '--quiet', head, 'HEAD')).code === 0)) return undefined
+      if (commits.length === 0 || (whole && (yield* outcome('diff', '--quiet', head, at)).code === 0)) return undefined
       // How big they are together, as a diff from that head says: a binary file counts no lines.
-      const counted = yield* whole ? read('diff', '--numstat', head, 'HEAD') : read('show', '--numstat', '--format=', ...commits)
+      const counted = yield* whole ? read('diff', '--numstat', head, at) : read('show', '--numstat', '--format=', ...commits)
       const lines = counted
         .split('\n')
         .map((line) => line.split('\t'))
@@ -386,15 +465,21 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   /**
    * Each repository's `unshippedIn` as screens read it, by its worktree,
    * kept with all it follows from: the store's row, whether Althar knows
-   * a code host for it, and the commits its head, what the person left
-   * out and its default branch's refs name, which one git process reads.
-   * While those are the same, it is not worked out again: a coordinator's
-   * thread, a board and the home read every task's card, each time any
-   * task changes. What git couldn't answer in full is worked out again
-   * the next time, as is any read where `commitsOf` failed: a worktree
-   * always has a HEAD.
+   * a code host for it, and the commits its head, its branch, what the
+   * person left out and its default branch's refs name, which one git
+   * process reads; one whose branch was written again after it went up
+   * follows from its remotes' default branch and what went up too
+   * (`writtenAgain`). The first moves with every fetch, so no other is
+   * kept by it. While those are
+   * the same, it is not worked out again: a coordinator's thread, a board
+   * and the home read every task's card, each time any task changes. What
+   * git couldn't answer in full is worked out again the next time, as is
+   * any read where `commitsOf` failed: a worktree always has a HEAD.
    */
   const unshippedKept = new Map<string, { readonly key: string; readonly value: Unshipped | undefined }>()
+
+  /** By a worktree whose branch was last read as written again, what more it follows from. */
+  const writtenAgain = new Map<string, ReadonlyArray<string>>()
 
   /** Those being answered now, by their worktree: the board and a window asking at once start git once. */
   const unshippedGoing = new Map<string, { readonly key: string; readonly answer: Deferred.Deferred<Unshipped | undefined, unknown> }>()
@@ -402,7 +487,14 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const keptIn = (repository: ShippingRow) =>
     Effect.gen(function* () {
       const host = repository.snapshot === null ? (yield* hostOfRemotes(remotesOf(repository))) !== null : null
-      const commits = yield* commitsOf(repository.path, ['HEAD', `${LEFT_OUT}${repository.folderId}`, ...defaultsOf(repository)])
+      const known = writtenAgain.get(repository.folderId) ?? []
+      const commits = yield* commitsOf(repository.path, [
+        'HEAD',
+        `${LEFT_OUT}${repository.folderId}`,
+        `refs/heads/${repository.branch}`,
+        ...defaultsOf(repository),
+        ...known,
+      ])
       const key = JSON.stringify([repository, host, commits])
       const found = unshippedKept.get(repository.folderId)
       if (found?.key === key) return found.value
@@ -416,14 +508,19 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         )
       const answer = Deferred.makeUnsafe<Unshipped | undefined, unknown>()
       unshippedGoing.set(repository.folderId, { key, answer })
-      const answered = { sure: true }
+      const answered: Answered = { sure: true }
       // Its answer stands on its key, which is noted as it is read (kit/git/standsOn.ts): what git says as it works it out isn't,
       // but where git couldn't answer in full, a card made of it isn't kept either.
       return yield* unnoted(unshippedIn(repository, answered)).pipe(
         Effect.tapCause(() => noteUnsure('what is unshipped')),
         Effect.tap((value) =>
           Effect.gen(function* () {
-            if (answered.sure && commits[0] !== null) unshippedKept.set(repository.folderId, { key, value })
+            const { again = [] } = answered
+            if (again.length > 0) writtenAgain.set(repository.folderId, again)
+            else writtenAgain.delete(repository.folderId)
+            // Found to be written again just now, its key said nothing of what more it follows from: the next read keeps it.
+            if (answered.sure && commits[0] !== null && again.every((one) => known.includes(one)))
+              unshippedKept.set(repository.folderId, { key, value })
             else {
               unshippedKept.delete(repository.folderId)
               yield* noteUnsure('what is unshipped')
@@ -441,6 +538,24 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       )
     })
 
+  /** As `unshippedIn`, by the branch a worktree is recorded on where its folder isn't on it, or isn't there; none where the branch isn't either. */
+  const onItsBranch = (repository: ShippingRow & { readonly root: string | null }, here: boolean, answered: Answered) =>
+    Effect.gen(function* () {
+      // No pull request, and nowhere to open one: nothing of it is unshipped, as `unshippedIn` says, and nothing need be read.
+      if (repository.snapshot === null && (yield* hostOfRemotes(remotesOf(repository))) === null) return undefined
+      const at = here ? repository.path : repository.root
+      if (at === null || !(yield* there(at))) {
+        answered.sure = false
+        return undefined
+      }
+      const outcome = (...args: ReadonlyArray<string>) => gitOutcome(at, ...args)
+      if (here && (yield* isOn(repository, outcome))) return undefined
+      const branch = `refs/heads/${repository.branch}`
+      const found = yield* outcome('rev-parse', '--verify', '-q', `${branch}^{commit}`)
+      if (found.code > 1) answered.sure = false
+      return found.code === 0 ? yield* unshippedIn({ ...repository, path: at }, answered, branch) : undefined
+    })
+
   /**
    * Each of the task's repositories here whose last pull request merged
    * or closed, with commits on its branch after that pull request's head:
@@ -449,17 +564,19 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * are commits the default branch has already, by their change too;
    * commits that change nothing together have nothing to ship, and those
    * the person left out are history. One whose worktree doesn't have its
-   * pull request's head can't tell, and has none. Screens read it `kept`
+   * pull request's head, its commits written again since, has what neither
+   * that head nor the default branch has; one whose repository never had it
+   * can't tell, and has none. Screens read it `kept`
    * (`keptIn`); what acts on it reads it afresh, and `answered` says whether git
    * could tell all of it.
    */
-  const unshippedOf = (taskId: string, kept = false, answered: { sure: boolean } = { sure: true }) =>
+  const unshippedOf = (taskId: string, kept = false, answered: Answered = { sure: true }, byBranch = false) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const repositories = yield* sql<ShippingRow>`
+      const repositories = yield* sql<ShippingRow & { readonly root: string | null }>`
             SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.display_name AS name, b.slug,
               b.remote_fingerprints AS remotes, coalesce(w.toward, b.default_base_ref) AS default_base, c.head_commit AS sent, c.branch AS change_branch, l.id AS link_id, l.product,
-              l.snapshot, l.listening,
+              l.snapshot, l.listening, (SELECT r.path FROM repository_locations r WHERE r.binding_id = b.id AND r.device_id = ${instance.deviceId}) AS root,
               coalesce((SELECT max(o.observed_at) FROM observations o WHERE o.subject_type = 'external_link' AND o.subject_id = l.id
                 AND o.kind = 'pushed'), l.created_at) AS opened_at
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
@@ -470,11 +587,24 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             ORDER BY b.created_at, b.rowid`
       const found: Array<Unshipped> = []
       for (const repository of repositories) {
-        if (!(yield* there(repository.path))) continue
-        const one = yield* kept ? keptIn(repository) : unshippedIn(repository, answered)
+        const here = yield* there(repository.path)
+        let one = !here ? undefined : yield* kept ? keptIn(repository) : unshippedIn(repository, answered)
+        if (one === undefined && byBranch) one = yield* onItsBranch(repository, here, answered)
         if (one !== undefined) found.push(one)
       }
       return found
+    })
+
+  /**
+   * `unshippedOf`, read afresh for what is done by it: failing where git couldn't tell all of it, rather than giving less
+   * than there is. A worktree that isn't there, or is on something else, is read by its branch, which its repository has.
+   */
+  const unshippedWhole = (taskId: string) =>
+    Effect.gen(function* () {
+      const answered = { sure: true }
+      const after = yield* unshippedOf(taskId, false, answered, true)
+      if (!answered.sure) return yield* new GitFailed({ args: ['rev-list'], cwd: '', stderr: 'What is unshipped could not be read.' })
+      return after
     })
 
   const nothingBuiltOf = (taskId: string) =>
@@ -595,12 +725,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (yield* working) return yield* touchCard(taskId)
       const { open, unmerged, someMerged } = yield* mergeOf(taskId)
       // Commits after a merged pull request are in none yet: a new one takes them.
-      const answered = { sure: true }
       const after =
         open.length > 0
           ? []
-          : (yield* unshippedOf(taskId, false, answered)).flatMap((one) => (one.change === null ? [] : [{ ...one, change: one.change }]))
-      if (!answered.sure) return yield* new GitFailed({ args: ['rev-list'], cwd: '', stderr: 'What is unshipped could not be read.' })
+          : (yield* unshippedWhole(taskId)).flatMap((one) => (one.change === null ? [] : [{ ...one, change: one.change }]))
       if (open.length > 0 || unmerged.length > 0 || after.length > 0) {
         // Abandoned, it is nobody's to finish: nothing is said. Nor where nothing of it merged yet, as when Ship opened another
         // of its changes' pull requests: what is open is said where one merged and the rest are still to go.
@@ -1673,6 +1801,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     settleIfDone,
     shipToOpen,
     unshippedOf,
+    unshippedWhole,
     waitingChanges,
     waitsForShip,
   }
