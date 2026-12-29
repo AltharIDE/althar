@@ -828,8 +828,7 @@ mod tests {
         fs::write(
             release_of_worker.path().join("dist/althar-worker.js"),
             r#"folder=$(/bin/cat "${0%/*}/folder")
-printf '#!/bin/sh\necho installed-bun\n' > "$folder/bun"
-/bin/chmod +x "$folder/bun"
+/bin/ln -s /bin/sh "$folder/bun"
 printf 'path\t%s\n' "$folder"
 echo "${0##*/} $*"
 "#,
@@ -843,6 +842,9 @@ echo "${0##*/} $*"
 
         // The project's setup then finds that Bun, ahead of any the person has.
         let project = tempfile::tempdir()?;
+        // The fixture's Bun is a shell, which reads this as `bun install`: nothing on the temp disk is executed, which it
+        // may not allow.
+        fs::write(project.path().join("install"), "echo installed-bun\n")?;
         fs::write(
             project.path().join("folder"),
             installed.path().as_os_str().as_encoded_bytes(),
