@@ -27,7 +27,7 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Instance, Lane, ReadError, Reads};
 use althar_wire::generated::WorksIn;
 use futures_util::future::BoxFuture;
-use futures_util::{StreamExt, stream};
+use futures_util::{FutureExt, StreamExt, stream};
 
 use self::coordinator::coordinator_role;
 use self::helper::helper_brief;
@@ -297,20 +297,26 @@ impl SessionBriefs {
 
     /// What the project's repositories tell the agents that work in them, from the coordinator's copies.
     async fn instructions(&self, copies: &[RepositoryCopy]) -> Option<String> {
-        let read = stream::iter(copies).map(|copy| async move {
-            let root = Path::new(&copy.root);
-            let copied = Copied {
-                name: copy.name.clone(),
-                root: root.to_owned(),
-                within: copy.within.clone(),
-            };
+        let read = copies.iter().map(|copy| {
             let reading = async move {
-                let read = tokio::task::spawn_blocking(move || read(&copied));
-                read.await.unwrap_or_default()
+                let root = Path::new(&copy.root);
+                let copied = Copied {
+                    name: copy.name.clone(),
+                    root: root.to_owned(),
+                    within: copy.within.clone(),
+                };
+                let reading = async move {
+                    let read = tokio::task::spawn_blocking(move || read(&copied));
+                    read.await.unwrap_or_default()
+                };
+                self.needs.while_held(root, Box::pin(reading)).await
             };
-            self.needs.while_held(root, Box::pin(reading)).await
+            reading.boxed()
         });
-        let files: Vec<Vec<Instructions>> = read.buffered(COPIES_AT_ONCE).collect().await;
+        // Each boxed, as the stream's futures borrow what it goes over.
+        let read: Vec<BoxFuture<'_, Vec<Instructions>>> = read.collect();
+        let files: Vec<Vec<Instructions>> =
+            stream::iter(read).buffered(COPIES_AT_ONCE).collect().await;
         section(&told(&files.concat()))
     }
 

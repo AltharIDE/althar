@@ -906,15 +906,17 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]
     },
     "packages/runtime/tests/connections/errands/errandNotes.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/errands.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"],
+      "owed": "What a card says of a step, its waits and why it is held is held; the notes in a thread come with errands (R4)."
     },
     "packages/runtime/tests/connections/errands/errandNotesHoles.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/errands.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]
     },
     "packages/runtime/tests/connections/errands/errandWords.test.ts": {
-      "owed": "A card's line of its errands is the reads' (apps/runtime/crates/read/src/standing)."
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"]
     },
     "packages/runtime/tests/connections/errands/errandWaits.test.ts": {
       "owed": "Which steps nothing watches comes with keeping errands (R4)."
@@ -976,6 +978,15 @@
     "packages/runtime/tests/sessions/stateVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/state.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/state.json"]
+    },
+    "packages/runtime/tests/sessions/startVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/starts.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/starts.json"]
+    },
+    "packages/runtime/tests/workspace/launches/leftRunning.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/starts.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/starts.json"],
+      "owed": "What is read of one is held; the port found for one that doesn't say where it answers, and a project's own launch, come with the launches (R4)."
     },
     "packages/runtime/tests/sessions/stalls/stallVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/stall_watch.rs"],
@@ -1226,15 +1237,6 @@
     "packages/runtime/tests/read/queries/boardKeepsUp.test.ts": {
       "rust": ["apps/runtime/crates/read/src/looked.rs"],
       "owed": "Cards come to what the TypeScript says, however far behind they are written, held by apps/runtime/compare/cards.test.ts; a card that fails and is tried again in a while isn't held by a test of its own, nor one an agent at work moves (R3)."
-    },
-    "packages/runtime/tests/connections/errands/errandWords.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
-      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"]
-    },
-    "packages/runtime/tests/connections/errands/errandNotes.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
-      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"],
-      "owed": "What a card says of a step, its waits and why it is held is held; the notes in a thread come with errands (R4)."
     },
     "packages/runtime/tests/workspace/worktrees/worktreeRepair.test.ts": {
       "rust": [

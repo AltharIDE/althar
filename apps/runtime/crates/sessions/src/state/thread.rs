@@ -245,6 +245,15 @@ impl ThreadContext {
         }
     }
 
+    /// Its task; none for the coordinator's.
+    pub fn task_id(&self) -> Option<&str> {
+        match self {
+            Self::Task(thread) => Some(&thread.task_id),
+            Self::Coordinator(_) => None,
+            Self::Reviewer(thread) => Some(&thread.task_id),
+        }
+    }
+
     /// Where its agent works.
     pub fn cwd(&self) -> &str {
         match self {

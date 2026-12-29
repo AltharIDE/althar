@@ -334,11 +334,11 @@ impl Connector {
             };
             gone.send_replace(Some(exit));
         };
-        background.fork("an agent's exit", work, going_away);
+        background.run("an agent's exit", work, |_| going_away);
         let tap = Tap::new(capture);
         let hears = Arc::new(Listening(client.clone()));
         let reads = wire::read(output, tap.clone(), rpc.clone(), out.clone(), hears);
-        background.fork("reading an agent", work, reads);
+        background.run("reading an agent", work, |_| reads);
         background.run("writing to an agent", work, |looping| async move {
             // Over with the connection, its queue shut down.
             let _ = wire::write(looping, input, tap, rpc, out).await;
@@ -359,7 +359,7 @@ impl Connector {
             held: Some(Held {
                 client: client.clone(),
                 owned,
-                stop,
+                stop: stop.map(Mutex::new),
                 stopping,
                 closes: false,
             }),
@@ -480,7 +480,8 @@ impl Reached {
 struct Held {
     client: Arc<Client>,
     owned: Option<Owned>,
-    stop: Option<BoxFuture<'static, ()>>,
+    /// Behind a lock nobody waits for, so what holds a connection may go from thread to thread.
+    stop: Option<Mutex<BoxFuture<'static, ()>>>,
     stopping: watch::Sender<Option<StopReport>>,
     /// The agent is told when a session closes.
     closes: bool,
@@ -496,7 +497,9 @@ impl Held {
             None => None,
         };
         if let Some(stop) = self.stop {
-            stop.await;
+            stop.into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+                .await;
         }
         self.stopping.send_replace(report);
         self.client.work.close().await;

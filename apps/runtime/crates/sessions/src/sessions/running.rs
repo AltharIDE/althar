@@ -1,0 +1,343 @@
+//! A session as this runtime has it while it lasts (`Running`, packages/runtime/src/sessions/state.ts): its agent, what it
+//! is decided and spoken to by, how its turn stands, and what it has in hand between them.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use althar_agents::connection::{AgentInfo, Closed, Connection, ProcessInfo, Session};
+use althar_agents::registry::Agent;
+use althar_kit::background::{Latch, Queue, Scope};
+use althar_kit::machine::groups::StopReport;
+use althar_kit::machine::reader::list_processes;
+use althar_kit::machine::stopping::{GRACE, stop_processes};
+use althar_kit::machine::tree::{parents_of, tree_of};
+use althar_record::fields;
+use althar_record::json::Json;
+use althar_rt_place::policy::permissions::RequestContext;
+use althar_rt_place::worktrees::on_disk;
+use althar_rt_store::items::recorder::{BetweenTurns, Recorder};
+use althar_rt_store::live::TurnStopper;
+use althar_tools::server::Granted;
+use tokio::sync::OnceCell;
+
+use super::Core;
+use super::left_running::{InHand, LeftRunning, still_busy};
+use super::ports::{Account, GivenSkills, Times};
+use crate::lead_choice::LeadChoice;
+use crate::state::context::{ContextKept, LastUse, Occupied};
+use crate::state::limits::LEFT_STOPS_WITHIN;
+use crate::state::thread::{Brief, Starting, ThreadContext};
+
+/// Why a session is stopped by whoever asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// The person stopped it.
+    Stopped,
+    /// The runtime closes: the next launch carries on what waits.
+    Shutdown,
+    /// Its task settled.
+    Settled,
+    /// It rested long enough: it starts again when it is spoken to.
+    Idle,
+}
+
+impl StopReason {
+    /// Its name, as the record keeps it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Shutdown => "shutdown",
+            Self::Settled => "settled",
+            Self::Idle => "idle",
+        }
+    }
+}
+
+/// How a session is to end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StopRequest {
+    Completed(StopReason),
+    /// Its agent went, or lost its connection.
+    Lost,
+    /// Another took its thread: by its id.
+    Superseded(String),
+}
+
+impl StopRequest {
+    /// The state it leaves its session in.
+    pub fn state(&self) -> &'static str {
+        match self {
+            Self::Completed(_) => "completed",
+            Self::Lost => "lost",
+            Self::Superseded(_) => "superseded",
+        }
+    }
+
+    /// As its record says it.
+    pub fn said(&self) -> Json {
+        match self {
+            Self::Completed(reason) => {
+                fields! { "state" => "completed", "reason" => reason.as_str() }
+            }
+            Self::Lost => fields! { "state" => "lost" },
+            Self::Superseded(by) => fields! { "state" => "superseded", "by" => by.clone() },
+        }
+    }
+}
+
+/// Why a failed delivery waits, rather than being tried again by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Its service was out of reach: an explicit retry, or new words.
+    Transient,
+    /// Its account is out until its reset.
+    UsageLimit,
+    /// An interrupted undo is to be recovered first.
+    Recovery,
+}
+
+/// Who leads a session from its next turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextLead {
+    pub agent_id: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl From<NextLead> for LeadChoice {
+    fn from(next: NextLead) -> Self {
+        Self {
+            agent_id: next.agent_id,
+            model: next.model,
+            effort: next.effort,
+        }
+    }
+}
+
+/// The turn running.
+pub struct TurnNow {
+    pub id: String,
+    /// Open once its prompt has reached the agent: before, there is nothing for an interrupt to stop.
+    pub prompt_sent: Arc<Latch>,
+    /// Who stopped it, where they said: its end says so, and the person's in the thread.
+    pub stopped_by: Option<TurnStopper>,
+    /// What records its events, once it does.
+    pub recording: Option<Recorder>,
+    pub started_at: i64,
+    /// What it was given: its own input, and what was said in it since. Given back, it waits again.
+    pub inputs: Vec<String>,
+    /// Words may be said in it (`turns::steering`): not in a compaction.
+    pub steerable: bool,
+    /// It carries words of the person's.
+    pub by_person: bool,
+}
+
+/// How a session stands now.
+#[derive(Default)]
+pub struct Now {
+    pub turn: Option<TurnNow>,
+    /// A turn is being delivered, or prepared to be: `turn` is set for the part of it the agent has.
+    pub turn_running: bool,
+    pub stopping: bool,
+    /// The first intent to stop it, which survives a crash while it is carried out and can't be replaced.
+    pub stop_intent: Option<StopRequest>,
+    pub held: Option<Held>,
+    /// The failed turn whose input waits, so a later word of the person's resumes it.
+    pub held_turn: Option<String>,
+    /// Input an earlier session already dispatched, or that was held for the person: left aside until their own word.
+    pub blocked: Option<HashSet<String>>,
+    /// The brief the first turn starts with.
+    pub brief: Option<Brief>,
+    /// A failed first turn with no input still has its brief to try again.
+    pub retry_brief: Option<Brief>,
+    pub context: ContextKept,
+    pub background: Vec<LeftRunning>,
+    /// Tool calls it began outside a turn Althar sent, and hasn't finished.
+    pub calls_open: HashSet<String>,
+    pub last: LastUse,
+    /// When something it left running ended between turns, if it hasn't spoken since.
+    pub wake_at: Option<i64>,
+    pub next_lead: Option<NextLead>,
+    /// Its agent is being set to a model or effort now.
+    pub setting_lead: bool,
+    /// Another session is taking its place: it takes no turns until that is ready, or failed.
+    pub handing_over: bool,
+    /// Its folder moved under it: what is said next goes to a fresh session there.
+    pub moved: bool,
+    /// Its task is moving now: no turn starts until the move is over.
+    pub moving: bool,
+    /// An aside opened with + with nothing said in it yet: its brief waits for the person's first words.
+    pub waits_for_words: bool,
+    /// Briefed as an aside: told a lead's whole brief once it becomes work, with what its sandbox lets through.
+    pub aside: Option<Aside>,
+    /// What the agent last said its session cost.
+    pub cost: Option<f64>,
+    /// How long its session took to start or be handed over, which only its first turn counts.
+    pub before: Option<(Duration, Starting)>,
+}
+
+/// What an aside's lead wasn't told.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Aside {
+    pub sandbox: Option<String>,
+}
+
+/// A session on its thread.
+pub struct Running {
+    pub session_id: String,
+    pub agent: Arc<Agent>,
+    /// The account it runs on (ADR-012).
+    pub account: Account,
+    pub thread: ThreadContext,
+    /// What its permission requests are decided by.
+    pub request: RequestContext,
+    pub session: Session,
+    pub info: AgentInfo,
+    pub process: Option<ProcessInfo>,
+    pub(super) closed: Closed,
+    /// Its own work: its deliveries, what it hears, what watches what it left running.
+    pub(super) scope: Arc<Scope>,
+    /// Its connection and what else it holds, let go of once.
+    pub(super) holds: Mutex<Option<Holds>>,
+    /// Althar's tools: dropped, its token opens nothing more.
+    pub(super) tools: Mutex<Option<Granted>>,
+    pub(super) let_go: OnceCell<Option<StopReport>>,
+    pub(super) wake: Queue<()>,
+    /// Held while a turn is delivered, so stopping waits for the turn to be recorded.
+    pub(super) delivering: tokio::sync::Mutex<()>,
+    pub(super) stop: Queue<StopRequest>,
+    /// Open once the first stop intent's durable write has finished: a shutdown waits for it before it interrupts anything.
+    pub(super) stop_recorded: Latch,
+    pub(super) ended: Latch,
+    /// What records what it says between turns.
+    pub(super) between: BetweenTurns,
+    pub(super) between_items: Recorder,
+    pub(super) now: Mutex<Now>,
+}
+
+/// What a session holds of the computer until it is let go of.
+pub(super) struct Holds {
+    pub connection: Connection,
+    pub skills: Option<GivenSkills>,
+}
+
+impl Running {
+    pub fn now(&self) -> MutexGuard<'_, Now> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn thread_id(&self) -> &str {
+        self.thread.thread_id()
+    }
+
+    pub fn project_id(&self) -> &str {
+        self.thread.project_id()
+    }
+
+    /// Whether its turn runs now.
+    pub fn in_turn(&self) -> bool {
+        self.now().turn_running
+    }
+
+    /// Whether its agent is still at work, though its turn may have ended.
+    pub fn is_busy(&self, now: i64, times: &Times) -> bool {
+        let state = self.now();
+        let hand = InHand {
+            turn_running: state.turn_running,
+            background: &state.background,
+            calls_open: state.calls_open.len(),
+            worked_at: state.last.worked_at,
+            wake_at: state.wake_at,
+        };
+        still_busy(hand, now, times.quiet, times.wake)
+    }
+
+    /// Asks it to end so; the first asked counts.
+    pub(super) fn ask_to_stop(&self, request: StopRequest) {
+        self.stop.offer(request);
+    }
+
+    /// Takes back Althar's tools from it.
+    pub(super) fn revoke_tools(&self) {
+        let _ = self
+            .tools
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+    }
+}
+
+impl Now {
+    /// What it has to do or waits on that its agent isn't asked to compact beside.
+    pub fn occupied(&self) -> Occupied {
+        Occupied {
+            stopping: self.stopping,
+            briefed_next: self.brief.is_some(),
+            changing_lead: self.next_lead.is_some() || self.setting_lead,
+            moved: self.moved || self.moving,
+            handing_over: self.handing_over,
+            held: self.held.is_some(),
+            calls_open: !self.calls_open.is_empty(),
+        }
+    }
+}
+
+/// Stops what an agent's process started, before it exits and they are given to another parent: detached commands too, which
+/// never reported an output file.
+async fn stop_descendants(pid: u32) {
+    let below = on_disk(move || {
+        let parents = parents_of(&list_processes()?);
+        let mut tree = tree_of(&parents, &[pid]);
+        tree.remove(&pid);
+        Some(tree.into_iter().collect::<Vec<u32>>())
+    });
+    let below = below.await.flatten().unwrap_or_default();
+    let outlived = stop_processes(&below, GRACE).await;
+    if !outlived.is_empty() {
+        tracing::warn!(pids = ?outlived, "What an agent left running would not stop");
+    }
+}
+
+impl Core {
+    /// Lets go of all a session holds, once: its own work stops, then what it left running, then its agent with all it
+    /// started, and its skills are thrown away. How stopping its process went. Whoever asks after the first waits for it.
+    pub(super) async fn let_go(&self, running: &Arc<Running>) -> Option<StopReport> {
+        let (outfit, clock) = (self.outfit.clone(), self.background.clock().clone());
+        let going = running.clone();
+        let work = async move {
+            let all = going.let_go.get_or_init(|| async {
+                going.scope.close().await;
+                going.between.close().await;
+                // Windows keeps them in the agent's own job, which goes with it.
+                if let Some(pid) = going
+                    .process
+                    .as_ref()
+                    .map(|process| process.pid)
+                    .filter(|_| cfg!(unix))
+                {
+                    tokio::select! {
+                        () = stop_descendants(pid) => {}
+                        () = clock.sleep(LEFT_STOPS_WITHIN) => {}
+                    }
+                }
+                let held = going
+                    .holds
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                let Holds { connection, skills } = held?;
+                going.revoke_tools();
+                let report = connection.close().await;
+                if let Some(skills) = &skills {
+                    outfit.skills_over(skills).await;
+                }
+                report
+            });
+            *all.await
+        };
+        // Behind whoever asks, so one that gives up waiting never leaves it half closed.
+        let work = self.background.fork("Sessions.letGo", &self.closing, work);
+        work.join().await.done().flatten()
+    }
+}

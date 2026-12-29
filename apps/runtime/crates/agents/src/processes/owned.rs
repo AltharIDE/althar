@@ -194,7 +194,8 @@ impl Processes {
         let tail = StderrTail::default();
         let scope = Scope::new();
         let reading = read_stderr(stderr, pid, tail.clone(), told);
-        self.background.fork("an agent's stderr", &scope, reading);
+        // A loop with no rounds: nothing of Althar's is under way while the process says nothing.
+        (self.background).run("an agent's stderr", &scope, |_| reading);
         Ok(Owned {
             pid,
             os_started_at,

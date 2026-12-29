@@ -1,0 +1,373 @@
+//! A runtime's sessions over a store and a repository of the test's own, with the fake agent the TypeScript's tests use as
+//! the process they start (`althar_rt_sessions::testing`). The store's clock is the test's to move; what the agents do takes
+//! the computer's time, and is waited for by what comes of it.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use althar_agents::connection::Connector;
+use althar_agents::processes::Processes;
+use althar_agents::system::Variables;
+use althar_git::push_guard::Guards;
+use althar_kit::background::Listening;
+use althar_kit::machine::spawner::Lanes;
+use althar_record::json::Json;
+use althar_rt_place::policy::permissions::judge::NobodyJudges;
+use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::repository_instructions::Instructions;
+use althar_rt_place::worktrees::copies::Copies;
+use althar_rt_sessions::briefs::news::ModelNames;
+use althar_rt_sessions::briefs::{BriefNeeds, SessionBriefs};
+use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
+use althar_rt_sessions::sessions::ports::{Bare, FoldersReady, Times, Waits};
+use althar_rt_sessions::sessions::{Asked, Parts, Sessions};
+use althar_rt_sessions::testing::{FakeAgents, Program};
+use althar_rt_sessions::turns::checkpoints::Checkpoints;
+use althar_rt_sessions::turns::undo::TurnUndo;
+use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::live::LiveEvent;
+use althar_rt_store::reserve::Reserve;
+use althar_rt_store::{ActError, Launch, Live, Reads};
+use althar_rules::system::Machine;
+use althar_tools::access::{Access, Turn};
+use althar_tools::catalog::Catalog;
+use althar_tools::failure::Failure;
+use althar_tools::guards::Situation;
+use althar_tools::registry::{Handlers, Registry};
+use althar_tools::server::{Called, Host, ToolServer};
+use futures_util::future::{BoxFuture, FutureExt, ready};
+
+use crate::common::place::{asking, git};
+use crate::common::repositories::run_git;
+use crate::common::support::home::{Home, THREAD};
+use crate::script::Script;
+
+/// The coordinator's thread.
+pub const COORDINATOR: &str = "thr_00000000000000000000000000000001";
+
+/// The rows every test stands on (`BASE`, packages/runtime/tests/support/storeVectors.ts), and the task's repository.
+const ROWS: &str = "
+INSERT INTO devices (id, name, created_at) VALUES ('dev_00000000000000000000000000000001', 'Mac', '2026-11-02T08:59:00.000Z');
+INSERT INTO actors (id, kind, display_name, agent_id, created_at) VALUES
+  ('act_00000000000000000000000000000001', 'person', 'You', NULL, '2026-11-02T08:59:00.000Z'),
+  ('act_00000000000000000000000000000002', 'system', 'Althar', NULL, '2026-11-02T08:59:00.000Z'),
+  ('act_00000000000000000000000000000003', 'agent', 'Coordinator', 'coordinator', '2026-11-02T08:59:00.000Z');
+INSERT INTO runtime_workspaces (singleton, id, device_id, person_id, created_at) VALUES
+  (1, 'home_00000000000000000000000000000001', 'dev_00000000000000000000000000000001', 'act_00000000000000000000000000000001',
+   '2026-11-02T08:59:00.000Z');
+INSERT INTO projects (id, name, slug, created_by_actor_id, created_at) VALUES
+  ('proj_00000000000000000000000000000001', 'Checkout', 'checkout', 'act_00000000000000000000000000000001', '2026-11-02T08:59:00.000Z');
+INSERT INTO tasks (id, project_id, title, slug, state, created_by_actor_id, created_at) VALUES
+  ('task_00000000000000000000000000000001', 'proj_00000000000000000000000000000001', 'Fix the total', 'fix-the-total', 'open',
+   'act_00000000000000000000000000000001', '2026-11-02T08:59:10.000Z');
+INSERT INTO threads (id, project_id, kind, task_id, owner_actor_id, created_at) VALUES
+  ('thr_00000000000000000000000000000001', 'proj_00000000000000000000000000000001', 'coordinator', NULL,
+   'act_00000000000000000000000000000001', '2026-11-02T08:59:00.000Z'),
+  ('thr_00000000000000000000000000000002', 'proj_00000000000000000000000000000001', 'task',
+   'task_00000000000000000000000000000001', NULL, '2026-11-02T08:59:10.000Z');
+INSERT INTO repository_bindings (id, project_id, slug, role, display_name, created_at) VALUES
+  ('repo_00000000000000000000000000000001', 'proj_00000000000000000000000000000001', 'app', 'primary', 'app', '2026-11-02T08:59:00.000Z');
+INSERT INTO repository_locations (id, project_id, binding_id, device_id, kind, path, state, created_at) VALUES
+  ('loc_00000000000000000000000000000001', 'proj_00000000000000000000000000000001', 'repo_00000000000000000000000000000001',
+   'dev_00000000000000000000000000000001', 'existing', '$FOLDER/checkout', 'ready', '2026-11-02T08:59:00.000Z');
+INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at) VALUES
+  ('ws_00000000000000000000000000000002', 'proj_00000000000000000000000000000001', 'task_00000000000000000000000000000001',
+   'repo_00000000000000000000000000000001', 'dev_00000000000000000000000000000001', 'write', '$FOLDER/app', 'main',
+   'althar/fix-the-total', 'ready', '2026-11-02T08:59:20.000Z');
+";
+
+struct Nothing;
+
+impl BriefNeeds for Nothing {
+    fn working(&self, _: &str) -> bool {
+        false
+    }
+
+    fn models(&self) -> BoxFuture<'_, Result<ModelNames, String>> {
+        ready(Ok(ModelNames(Vec::new()))).boxed()
+    }
+
+    fn evidence<'a>(&'a self, _: &'a str, _: &'a str, _: bool) -> BoxFuture<'a, String> {
+        ready(String::new()).boxed()
+    }
+
+    fn while_held<'a>(
+        &'a self,
+        _: &'a Path,
+        reading: BoxFuture<'a, Vec<Instructions>>,
+    ) -> BoxFuture<'a, Vec<Instructions>> {
+        reading
+    }
+}
+
+impl FoldersReady for Nothing {
+    fn bring_back<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), ActError>> {
+        ready(Ok(())).boxed()
+    }
+
+    fn set_up<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ()> {
+        ready(()).boxed()
+    }
+}
+
+impl Host for Nothing {
+    type Action = ();
+
+    fn turn<'a>(&'a self, _: &'a Access) -> BoxFuture<'a, Result<Turn, Failure>> {
+        ready(Ok(Turn::default())).boxed()
+    }
+
+    fn situation<'a>(&'a self, _: &'a Access) -> BoxFuture<'a, Result<Situation, Failure>> {
+        ready(Ok(Situation::default())).boxed()
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a Access,
+        (): (),
+    ) -> BoxFuture<'a, Result<String, Failure>> {
+        ready(Err(Failure::Refused("Nothing is done here.".to_owned()))).boxed()
+    }
+
+    fn called<'a>(&'a self, _: &'a Called) -> BoxFuture<'a, ()> {
+        ready(()).boxed()
+    }
+}
+
+/// One launch of the runtime, as far as its sessions go.
+pub struct Launched {
+    pub sessions: Sessions,
+    pub agents: Arc<FakeAgents>,
+    pub said: Listening<LiveEvent>,
+    pub launch: Launch,
+}
+
+pub struct Runtime {
+    pub home: Home,
+    pub script: Script,
+    pub now: Launched,
+}
+
+/// How the fake agent is started: from its sources, by Bun.
+fn program(script: &Script) -> Program {
+    let main = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../packages/provider-adapters/src/testing/fakeAgentMain.ts");
+    let main = main.canonicalize().unwrap();
+    Program {
+        command: "bun".to_owned(),
+        args: vec![main.to_string_lossy().into_owned()],
+        env: [("ALTHAR_FAKE_SCRIPT", script.path.to_string_lossy().as_ref())]
+            .into_iter()
+            .collect(),
+        inherit: Vec::new(),
+    }
+}
+
+async fn launched(home: &Home, script: &Script) -> Launched {
+    let (background, scope, ledger) = (&home.background, &home.scope, &home.ledger);
+    let launch = Launch::begin(ledger, "0.0.0-test").await.unwrap();
+    let instance = launch.instance.clone();
+    let device_id = instance.device_id.clone();
+    let reads = Reads::new(ledger.store().clone());
+    let live = Live::new();
+    let guards: Arc<Guards> = Arc::default();
+    let (permissions, questions) =
+        asking(home, live.clone(), Arc::new(NobodyJudges), guards.clone());
+    let follow_ups = FollowUps::followed(
+        ledger.clone(),
+        background.clone(),
+        scope.child(),
+        launch.id.clone(),
+        |_| &[],
+    );
+    let agents = FakeAgents::new(
+        &program(script),
+        home.root().join("homes"),
+        ledger.clone(),
+        device_id.clone(),
+    );
+    let agents = Arc::new(agents.unwrap());
+    let policies = Policies::new(ledger.clone(), reads.clone(), instance.clone());
+    let worktree_root = home.root().join("worktrees");
+    let catalog = Catalog::althar().unwrap();
+    let owed: BTreeSet<String> = (catalog.tools.iter().map(|tool| tool.key.clone())).collect();
+    let registry = Registry::new(catalog, Handlers::default(), &owed).unwrap();
+    let tools = ToolServer::start(background, scope, registry, Nothing).await;
+    let checkpoints = Checkpoints {
+        reads: reads.clone(),
+        ledger: ledger.clone(),
+        git: git(),
+        device_id: device_id.clone(),
+    };
+    let environment = Variables::of_this_process();
+    let parts = Parts {
+        ledger: ledger.clone(),
+        reads: reads.clone(),
+        launch: launch.clone(),
+        artifacts: home.artifacts.clone(),
+        worktree_root: worktree_root.clone(),
+        environment: environment.clone(),
+        programs: None,
+        live: live.clone(),
+        follow_ups,
+        permissions,
+        questions,
+        guards,
+        git: git(),
+        copies: FreshCopies::new(fresh_copies::Parts {
+            copies: Copies::new(git(), home.clock.shared()),
+            reads: reads.clone(),
+            device_id,
+            worktree_root,
+            signed_in: None,
+            background: background.clone(),
+            scope: scope.child(),
+        }),
+        policies: policies.clone(),
+        briefs: SessionBriefs::new(instance, reads, policies, git(), Arc::new(Nothing)),
+        reserve: Reserve::new(
+            background.clone(),
+            scope,
+            None,
+            |_| None,
+            Duration::from_secs(1),
+        ),
+        machine: Machine::local(),
+        spawner: Arc::new(Lanes::new()),
+        connector: Connector::new(&Processes::new(background, environment)),
+        tools: Arc::new(tools.unwrap()),
+        agents: agents.clone(),
+        outfit: Arc::new(Bare),
+        folders: Arc::new(Nothing),
+        undo: TurnUndo::over(checkpoints, background.clone(), scope.clone()),
+        // A model gone from its agent's list is asked for once more, at once.
+        times: Times {
+            model_wait: Waits {
+                every: Duration::from_millis(1),
+                within: Duration::from_millis(1),
+            },
+            ..Times::default()
+        },
+        background: background.clone(),
+        scope: scope.child(),
+    };
+    let said = live.listen();
+    Launched {
+        sessions: Sessions::open(parts).await.unwrap(),
+        agents,
+        said,
+        launch,
+    }
+}
+
+impl Runtime {
+    /// A runtime just started over a project with one task, its worktree made.
+    pub async fn start() -> Self {
+        let home = Home::of(&Json::Fields(Vec::new()));
+        let checkout = home.folder.join("checkout");
+        std::fs::create_dir(&checkout).unwrap();
+        std::fs::write(checkout.join("total.ts"), "export const total = 1\n").unwrap();
+        run_git(&checkout, &["init", "-q", "-b", "main"]);
+        run_git(&checkout, &["add", "."]);
+        run_git(&checkout, &["commit", "-qm", "The total"]);
+        let app = home.folder.join("app").to_string_lossy().into_owned();
+        let tree = ["worktree", "add", "-q", "-b", "althar/fix-the-total", &app];
+        run_git(&checkout, &tree);
+        let rows = ROWS.replace("$FOLDER", &home.folder.to_string_lossy());
+        home.beside.execute_batch(&rows).unwrap();
+        let script = Script::serve(home.root());
+        let now = launched(&home, &script).await;
+        Self { home, script, now }
+    }
+
+    /// The runtime started again over the same store, once this launch has quit.
+    pub async fn restart(mut self) -> Self {
+        self.now.sessions.stop_all().await;
+        self.now.launch.ended(&self.home.ledger).await.unwrap();
+        self.now = launched(&self.home, &self.script).await;
+        self
+    }
+
+    /// Over once nothing of the runtime's is under way.
+    pub async fn settled(&self) {
+        let background = &self.home.background;
+        let within = tokio::time::timeout(Duration::from_secs(20), background.settled());
+        assert!(within.await.is_ok(), "{:?}", background.running());
+    }
+
+    pub fn sessions(&self) -> &Sessions {
+        &self.now.sessions
+    }
+
+    /// The rows a query gives, as JSON.
+    pub fn rows(&self, query: &str) -> String {
+        self.home.said(&self.home.read(query)).text()
+    }
+
+    /// Starts the task's lead, as the person does.
+    pub async fn lead(&self) -> String {
+        self.sessions().start(asked("codex")).await.unwrap()
+    }
+}
+
+impl Runtime {
+    /// What `doing` gives, the store's clock moving on with the computer's while it waits.
+    pub async fn as_time_goes<T>(&self, doing: impl Future<Output = T>) -> T {
+        let moving = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                self.home.clock.advance(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::select! {
+            done = doing => done,
+            () = moving => unreachable!("time never ends"),
+        }
+    }
+}
+
+/// The lead of the task's asked for on an agent.
+pub fn asked(agent_id: &str) -> Asked {
+    Asked {
+        thread_id: THREAD.to_owned(),
+        agent_id: agent_id.to_owned(),
+        ..Asked::default()
+    }
+}
+
+/// Waits until `done` says so, for up to 20 seconds of the computer's: what an agent's process does takes its time.
+pub async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < end, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Whether a process runs.
+pub fn runs(pid: u32) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+    stat.is_ok_and(|stat| {
+        !stat
+            .rsplit(')')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .starts_with('Z')
+    })
+}
+
+/// Whether a process was started with this argument, and still runs.
+pub fn is_there(argument: &str) -> bool {
+    let processes = std::fs::read_dir("/proc").unwrap().filter_map(Result::ok);
+    let mut pids = processes.filter_map(|one| one.file_name().to_string_lossy().parse().ok());
+    pids.any(|pid: u32| {
+        let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        line.split(|byte| *byte == 0)
+            .any(|word| word == argument.as_bytes())
+            && runs(pid)
+    })
+}

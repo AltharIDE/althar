@@ -13,7 +13,8 @@ use althar_kit::js;
 use althar_record::rusqlite::Connection;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
-use futures_util::{StreamExt, TryStreamExt, stream};
+use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use serde::Serialize;
 
 /// Where a repository writes them, in the order a reviewer is given them.
@@ -26,6 +27,9 @@ const HELD_SAID: &str = "8,000";
 
 /// Less of a file than this, cut to what is left, says nothing: it is named as not given instead.
 pub const LEAST: usize = 500;
+
+/// What one repository's say, each by its name.
+type Read = Result<Vec<(Named, String)>, GitFailed>;
 
 /// A file of them, as a review names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -189,11 +193,12 @@ pub async fn instructions_of(
     git: &Git,
     repositories: &[Instructed],
 ) -> Result<Option<Given>, GitFailed> {
-    let read: Vec<Vec<(Named, String)>> = stream::iter(repositories)
-        .map(|repository| read_on_base(git, repository))
-        .buffered(4)
-        .try_collect()
-        .await?;
+    // Each boxed, as the stream's futures borrow what it goes over.
+    let each: Vec<BoxFuture<'_, Read>> = repositories
+        .iter()
+        .map(|repository| read_on_base(git, repository).boxed())
+        .collect();
+    let read: Vec<Vec<(Named, String)>> = stream::iter(each).buffered(4).try_collect().await?;
     Ok(held(read.into_iter().flatten().collect()))
 }
 

@@ -2,6 +2,7 @@
 //! name branches and titles, what their reviewers are told, and the calls an agent asks for.
 
 pub mod conventions;
+pub mod git_says;
 pub mod names;
 pub mod permissions;
 pub mod questions;

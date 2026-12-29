@@ -345,7 +345,7 @@ impl Natives {
         let shared = &self.0;
         let work = shared
             .background
-            .fork("Althar's own agent", &shared.scope, serving);
+            .run("Althar's own agent", &shared.scope, |_| serving);
         let mut works = shared.works.lock().unwrap_or_else(PoisonError::into_inner);
         works.retain(|work| !work.is_finished());
         works.push(work);
