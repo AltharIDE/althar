@@ -23,6 +23,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-device"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "althar-relay"
 version = "0.0.0"
 dependencies = [

@@ -69,6 +69,7 @@ the packages too, after merge.
 | [`apps/host`](apps/host) | `@althar/host`: a persistent Linux workspace with encrypted secrets and a systemd user service |
 | [`apps/cli`](apps/cli) | `@althar/cli`: a command-line client for the runtime, which runs a task with a real agent in a terminal |
 | [`apps/relay`](apps/relay) | `althar-relay`, in Rust: the relay that lets a client reach a workspace behind a firewall, carrying TLS it can't read ([PROTOCOL.md](apps/relay/PROTOCOL.md)) |
+| [`apps/device`](apps/device) | `althar-device`, in Rust: gives each task an iPhone simulator of its own and drives it, on a Mac; nothing runs it yet |
 | [`brand`](brand) | `@althar/brand`: the mark, lockups, avatars, banners and screenshots, ready to use, and the code that draws them |
 | [`docs/architecture`](docs/architecture) | The working architecture: a local-first desktop app, with seams for a later cloud |
 | [`docs/decisions`](docs/decisions) | Architecture decisions, one per file |

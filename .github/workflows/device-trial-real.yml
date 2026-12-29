@@ -1,0 +1,45 @@
+name: device trial, real
+
+# althar-device against a real simulator (DEV-164, apps/device/trial/device.ts), and its own checks, which otherwise wait
+# for a pull request. As device-trial.yml: on this branch alone, with no secret, and gone before it is merged.
+on:
+  push:
+    branches: [claude/inspiring-ramanujan-kthmoj]
+    paths: ['apps/device/src/**', 'apps/device/tests/**', 'apps/device/Cargo.toml', 'apps/device/trial/device.ts', 'Cargo.lock', '.github/workflows/device.yml', '.github/workflows/device-trial-real.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-trial-real-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    uses: ./.github/workflows/device.yml
+  real:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - run: brew install baguette
+      - run: cargo build --locked -p althar-device
+      - name: The trial's app
+        run: |
+          mkdir Trial.app
+          xcrun swiftc -parse-as-library -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios18.0-simulator apps/device/trial/app/Trial.swift -o Trial.app/Trial
+          cp apps/device/trial/app/Info.plist Trial.app/
+          codesign --force --sign - Trial.app
+      - run: node apps/device/trial/device.ts target/debug/althar-device Trial.app device-results
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: device
+          path: |
+            device-results/*.json
+            device-results/*.png
