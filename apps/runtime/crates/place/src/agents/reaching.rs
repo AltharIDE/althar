@@ -60,11 +60,34 @@ pub fn agent_git() -> Variables {
     ])
 }
 
+/// What signs the person in to a code host in Althar's own environment, which every other agent is given
+/// (`child_environment`): a token, or a way to one.
+const SIGN_INS: [&str; 12] = [
+    "GH_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GLAB_TOKEN",
+    "GITLAB_TOKEN",
+    "GITLAB_ACCESS_TOKEN",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "SSH_ASKPASS",
+    "GIT_ASKPASS",
+    "GIT_SSH",
+];
+
+/// How git reaches a host over SSH signed out: by none of the person's keys, agents or settings, in place of a command of
+/// theirs that may name a key.
+const SSH_SIGNED_OUT: &str =
+    "ssh -F none -o BatchMode=yes -o IdentityAgent=none -o IdentityFile=none";
+
 /// What an agent's environment adds so it carries none of the person's sign-ins to code hosts, `signed_out` being a folder
-/// with none in it. And a branch it makes from a remote's follows nothing: git would write that to the repository's
+/// with none in it: the variables that hold one are empty, which git, ssh and the hosts' tools read as not set. And a branch it makes from a remote's follows nothing: git would write that to the repository's
 /// `.git/config`, which an agent's sandbox refuses, so `git switch -c x origin/x` failed halfway (ADR-066).
 pub fn without_sign_ins(signed_out: &str) -> Variables {
-    Variables::from_iter([
+    let set = [
+        ("GIT_SSH_COMMAND", SSH_SIGNED_OUT),
         ("GH_CONFIG_DIR", signed_out),
         ("GLAB_CONFIG_DIR", signed_out),
         // An empty helper resets git's list of them: the person's keychain and stored credentials aren't asked.
@@ -74,7 +97,9 @@ pub fn without_sign_ins(signed_out: &str) -> Variables {
         ("GIT_CONFIG_KEY_1", "branch.autoSetupMerge"),
         ("GIT_CONFIG_VALUE_1", "false"),
         ("GIT_TERMINAL_PROMPT", "0"),
-    ])
+    ];
+    let none = SIGN_INS.map(|name| (name, ""));
+    none.into_iter().chain(set).collect()
 }
 
 /// What the environment of a review's lead adds to `without_sign_ins`' (whose git settings it keeps), beside its agent's
@@ -218,5 +243,27 @@ impl Reaches for Reaching {
                 stderr,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_agents::processes::child_environment;
+
+    use super::*;
+
+    #[test]
+    fn an_agent_signed_out_is_given_no_way_into_a_code_host_althar_has() {
+        let ways = SIGN_INS.into_iter().chain(["GIT_SSH_COMMAND"]);
+        let parent = Variables::from_iter(ways.map(|name| (name, "made-up-for-a-test")));
+        let mut spec = LaunchSpec::new("x", [""; 0]);
+        // As every other agent is started: each of them reaches it.
+        let given = child_environment(&spec, &parent);
+        assert!(SIGN_INS.iter().all(|name| given.get(name).is_some()));
+        spec.env = without_sign_ins("/none");
+        let given = child_environment(&spec, &parent);
+        assert!(SIGN_INS.iter().all(|name| given.get(name) == Some("")));
+        assert_eq!(given.get("GIT_SSH_COMMAND"), Some(SSH_SIGNED_OUT));
+        assert_eq!(given.get("GH_CONFIG_DIR"), Some("/none"));
     }
 }

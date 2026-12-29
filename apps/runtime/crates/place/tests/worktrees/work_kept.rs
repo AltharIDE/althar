@@ -79,8 +79,8 @@ async fn a_failure_that_is_no_overwrite_names_no_files() {
     assert_eq!(overwritten_by(&failed), Vec::<String>::new());
 }
 
-/// The TypeScript has git prune first, and the person's worktree on a disk that isn't plugged in is forgotten: its commits on
-/// no branch, and what is staged in it.
+/// What only the record of the person's worktree on a disk that isn't plugged in holds: its commits on no branch, and what is
+/// staged in it.
 #[tokio::test]
 async fn a_worktree_put_back_never_has_git_forget_another_whose_folder_is_away() {
     let (stage, repo) = with_a_log();
@@ -124,6 +124,11 @@ async fn a_worktree_put_back_never_has_git_forget_another_whose_folder_is_away()
     let back = restore_worktree(&althar, &repo, &named, "althar/x");
     back.await.unwrap();
     assert_eq!(git(&named, &["branch", "--show-current"]), "althar/x");
+    // And with every folder it was in gone.
+    fs::remove_dir_all(stage.root.join("moved")).unwrap();
+    fs::create_dir(stage.root.join("moved")).unwrap();
+    let back = restore_detached_worktree(&althar, &repo, &named, &start);
+    back.await.unwrap();
     fs::rename(stage.root.join("unplugged"), stage.root.join("disk")).unwrap();
     assert_eq!(git(&theirs, &["rev-parse", "HEAD"]), commit);
     assert_eq!(git(&theirs, &["status", "--porcelain"]), "A  staged.md");

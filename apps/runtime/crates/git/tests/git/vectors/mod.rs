@@ -36,15 +36,15 @@ fn held(cases: &[Value], made: impl Iterator<Item = Value>) {
     );
 }
 
-/// What the TypeScript does with a prune, which forgets worktrees of the person's too: done another way, and held where it is
-/// (place/tests/worktrees/work_kept.rs).
-const ANOTHER_WAY: [&str; 2] = ["restoreWorktree", "restoreDetachedWorktree"];
+/// What the TypeScript keeps with its git commands and this crate doesn't have: place's, and held there
+/// (place/tests/worktrees/main.rs, work_kept.rs).
+const ELSEWHERE: [&str; 2] = ["restoreWorktree", "restoreDetachedWorktree"];
 
 fn cases(file: &str) -> Vec<Value> {
     let mut cases: Vec<Value> = serde_json::from_str(file).expect("the vectors are JSON");
     cases.retain(|case| {
         let of = case["input"]["fn"].as_str();
-        of.is_none_or(|of| !ANOTHER_WAY.contains(&of))
+        of.is_none_or(|of| !ELSEWHERE.contains(&of))
     });
     cases
 }

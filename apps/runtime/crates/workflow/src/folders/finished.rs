@@ -7,9 +7,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use althar_kit::files::there;
 use althar_kit::js::date_parse;
 use althar_record::rusqlite::Connection;
 use althar_rt_store::ReadError;
@@ -197,13 +197,6 @@ fn beneath(path: &Path, folder: &Path) -> bool {
 fn off_with_its_disk(folder: &Path) -> bool {
     let place = folder.ancestors().nth(3);
     place.is_some_and(|place| !there(place)) && !there(folder)
-}
-
-/// Whether anything is at a path, a link whose end isn't there too. One that can't be looked at, as under a folder that can't
-/// be read, is taken to be there.
-pub(super) fn there(path: &Path) -> bool {
-    let gone = [ErrorKind::NotFound, ErrorKind::NotADirectory];
-    std::fs::symlink_metadata(path).map_or_else(|error| !gone.contains(&error.kind()), |_| true)
 }
 
 fn kind_of(task: &Task) -> FolderKind {

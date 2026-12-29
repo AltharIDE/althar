@@ -239,6 +239,8 @@ jobs:
         working-directory: packages/runtime
         run: bunx vp test run --config ../../apps/runtime/compare/vite.config.ts
 
+  # The harness, and the TypeScript runtime held to itself on every scenario: what it gives twice alike is what the Rust one
+  # is held to.
   compared:
     name: Runtimes compared
     runs-on: ubuntu-24.04
@@ -258,10 +260,45 @@ jobs:
         working-directory: packages/runtime-conformance
       - run: bun run test:coverage
         working-directory: packages/runtime-conformance
+
+  # Every scenario twice more, for what differs only now and then.
+  again:
+    name: Runtimes compared again
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - run: bun run scenarios
+        working-directory: packages/runtime-conformance
         env:
-          ALTHAR_SCENARIO_TIMES: '3'
-      # The Rust runtime on the protocol's cases, and against the TypeScript one on every scenario: those whose calls it
-      # serves (apps/runtime/owed.json).
+          ALTHAR_SCENARIO_TIMES: '2'
+
+  # The Rust runtime on the protocol's cases, and against the TypeScript one on every scenario: those whose calls it serves
+  # (apps/runtime/owed.json).
+  rust:
+    name: Runtime in Rust, compared
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
       - run: rustup show
       - run: cargo build --locked -p althar-runtime --features althar-runtime/testing
       - run: bun run test tests/conformance.test.ts tests/scenarios.test.ts --maxWorkers=1

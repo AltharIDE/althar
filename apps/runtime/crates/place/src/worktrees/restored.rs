@@ -1,25 +1,32 @@
 //! A worktree whose folder is gone, put back at its path (`restoreWorktree`, `restoreDetachedWorktree`,
 //! packages/runtime/src/kit/git/git.ts).
 //!
-//! The TypeScript has git prune first, which forgets every worktree of the repository whose folder isn't there now: one of
-//! the person's on a disk that isn't plugged in, or a task's moved for a while. What only its record holds goes with it, as
-//! the commits of a detached head and what was staged, and the folder can't be opened as it comes back. Here git forgets
-//! the one record in the way, and no other; one that is locked it keeps, and says so as it refuses to add the worktree.
+//! Git forgets the one record in the way first, and no other (`forgetGone`). `git worktree prune` would forget every
+//! worktree of the repository whose folder isn't there now: one of the person's on a disk that isn't plugged in, or a
+//! task's moved for a while. What only its record holds would go with it, as the commits of a detached head and what was
+//! staged, and the folder couldn't be opened as it came back. One that is locked git keeps, and says so as it refuses to
+//! add the worktree.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use althar_git::{Git, GitFailed};
-use althar_kit::files::real_path;
+use althar_kit::files::{real_path, there};
 
 use super::on_disk;
 
-/// Whether two paths name one place, whose last folder may be gone.
-fn same_place(one: &Path, other: &Path) -> bool {
-    let real = |path: &Path| {
-        let folder = real_path(path.parent()?).ok()?;
-        Some(folder.join(path.file_name()?))
+/// Where a path is on the disk, whether or not its own folder, or those it is in, are there still.
+fn place_of(path: &Path) -> PathBuf {
+    let (Some(around), Some(name)) = (path.parent(), path.file_name()) else {
+        return path.to_owned();
     };
-    one == other || real(one).is_some_and(|one| Some(one) == real(other))
+    real_path(around)
+        .unwrap_or_else(|_| place_of(around))
+        .join(name)
+}
+
+/// Whether two paths name one place.
+fn same_place(one: &Path, other: &Path) -> bool {
+    one == other || place_of(one) == place_of(other)
 }
 
 /// The worktrees git lists, but the repository's own, each with the branch it is on.
@@ -72,7 +79,7 @@ pub async fn forget_gone(
         let of_this = |(place, on): &(String, Option<String>)| {
             same_place(Path::new(place), &at) || (branch.is_some() && *on == branch)
         };
-        let gone = |one: &(String, _)| std::fs::symlink_metadata(&one.0).is_err();
+        let gone = |one: &(String, _)| !there(Path::new(&one.0));
         let all = listed(&said).into_iter();
         all.filter(|one| of_this(one) && gone(one))
             .collect::<Vec<_>>()
