@@ -512,6 +512,31 @@ async fn is_settled_while_a_round_waits_outside_the_runtime_and_under_way_again_
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn is_under_way_all_through_a_wait_for_what_is_there_already() {
+    let (background, _clock, scope) = registry();
+    let wake = Queue::<()>::sliding(1);
+    let at_rest = counter();
+    {
+        let (wake, at_rest, registry) = (wake.clone(), at_rest.clone(), background.clone());
+        background.run("Asking", &scope, move |looping| async move {
+            while looping.take(&wake).await.is_ok() {
+                // On another thread, whoever waits for the runtime to settle could look just then.
+                let looks = async {
+                    let running = registry.running();
+                    if running.iter().any(|work| !work.busy) {
+                        at_rest.fetch_add(1, Ordering::SeqCst);
+                    }
+                };
+                looping.round(looping.outside(looks)).await;
+            }
+        });
+    }
+    wake.offer(());
+    background.settled().await;
+    assert_eq!(read(&at_rest), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn handles_each_event_it_hears_in_a_round_of_its_own_in_order_from_the_moment_it_is_offered()
 {
     let (background, _clock, scope) = registry();

@@ -18,9 +18,11 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt::Display;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::panic::AssertUnwindSafe;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::task::Poll;
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -790,6 +792,12 @@ impl Loop {
     /// place among others. Meanwhile the loop is settled though a wake waits in one of its queues, and it is busy again in
     /// the step the wait is over in, so the round it is in ends as one.
     pub async fn outside<F: Future>(&self, waited_for: F) -> F::Output {
+        let mut waited_for = pin!(waited_for);
+        // What is there already is no wait: the loop is at rest at no moment of it.
+        let at_once = poll_fn(|context| Poll::Ready(waited_for.as_mut().poll(context)));
+        if let Poll::Ready(given) = at_once.await {
+            return given;
+        }
         let _outside = Outside::of(&self.shared, self.id);
         waited_for.await
     }
