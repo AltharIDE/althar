@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { agentServers, type AgentServers, parseJsonc, type ServerSpec } from '@althar/provider-adapters'
@@ -13,6 +13,8 @@ import {
   reconcile,
   signIn,
   type SyncIo,
+  syncState,
+  turnOff,
   turnOn,
   undoSince,
 } from '../../../src/agents/tools/mcpSync'
@@ -134,7 +136,7 @@ describe('the steps around sync', () => {
     await turnOn(io)
     expect(names(home, 'codex')).toEqual(['a'])
     // The person takes a out of Codex by hand.
-    writeFileSync(join(home, '.codex', 'config.toml'), '')
+    writeFileSync(join(home, '.codex', 'config.toml'), 'model = "o3"\n')
     const { record } = await reconcile(io)
     const tookOut = record.since.find((each) => each.kind === 'tookOut')
     expect(tookOut).toMatchObject({ server: 'a', from: 'codex' })
@@ -144,7 +146,7 @@ describe('the steps around sync', () => {
     expect(readRecord(io).keptOut.codex).toEqual([])
     expect(readRecord(io).since.find((each) => each.id === tookOut!.id)?.undone).toBe(true)
     // A second Undo of the same line does nothing more.
-    writeFileSync(join(home, '.codex', 'config.toml'), '')
+    writeFileSync(join(home, '.codex', 'config.toml'), 'model = "o3"\n')
     await undoSince(io, tookOut!.id)
     expect(names(home, 'codex')).toEqual([])
   })
@@ -239,5 +241,90 @@ describe('the steps around sync', () => {
     await pickWay(io, 'gh', 'apart')
     expect(readRecord(io).picks).toEqual({ gh: 'apart' })
     expect(names(home, 'opencode')).toEqual([])
+  })
+
+  it('takes nothing out where an agent’s file has gone, or is another one, until one that reads says so', async () => {
+    const home = homeWith({ claude: { mcpServers: { a: { command: 'a' }, b: { command: 'b' } } } })
+    const { io } = fakeAgents(home)
+    await turnOn(io)
+    const claude = join(home, '.claude.json')
+    unlinkSync(claude)
+    const { record, errors } = await reconcile(io)
+    expect(errors).toEqual([])
+    expect(record.keptOut.claude).toEqual([])
+    expect(syncState(io).plan.settle).toContainEqual(expect.objectContaining({ kind: 'unreadable', agent: 'claude' }))
+    writeFileSync(claude, JSON.stringify({ mcpServers: { a: { command: 'a' } } }))
+    expect((await reconcile(io)).record.keptOut.claude).toEqual(['b'])
+    // Another of Codex's homes has none of them: the person took nothing out of it.
+    const other = { ...io, home: { homeDir: home, env: { CODEX_HOME: join(home, 'other') } } }
+    expect((await reconcile(other)).record.keptOut.codex).toEqual([])
+    expect((await reconcile(io)).record.added.map((each) => each.agent)).toContain('codex')
+  })
+
+  it('gives back what it had taken out as Althar stopped, rather than keep it out', async () => {
+    const mine = { type: 'stdio', command: 'one', timeout: 7 }
+    const home = homeWith({
+      claude: { mcpServers: { twice: mine } },
+      opencode: JSON.stringify({ mcp: { twice: { type: 'local', command: ['two'] } } }),
+    })
+    const { io } = fakeAgents(home)
+    await turnOn(io)
+    const claude = () =>
+      (JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')) as { mcpServers: Record<string, unknown> }).mcpServers
+    // Althar goes with the old one out and the new one not in: its command never comes back.
+    let stopped = () => {}
+    const stops = new Promise<void>((resolve) => (stopped = resolve))
+    const stopping: SyncIo = {
+      ...io,
+      run: (command, args) => {
+        if (args[1] !== 'add-json') return io.run(command, args)
+        stopped()
+        return new Promise(() => {})
+      },
+    }
+    void pickWay(stopping, 'twice', 'opencode')
+    await stops
+    expect(claude()).toEqual({})
+    // Started again, over the same folder.
+    const refusing = { ...io, folder: `${io.folder}/.`, run: refusingTo(io, '"two"') }
+    const { record } = await reconcile(refusing)
+    expect(claude()).toEqual({ twice: mine })
+    expect(record.keptOut.claude).toEqual([])
+  })
+
+  it('gives back, as the switch goes off, the person’s own that a pick was written over', async () => {
+    const mine = { type: 'stdio', command: 'one', timeout: 7 }
+    const own = '{ "mcp": { "twice": { "type": "local", "command": ["two"] } } }'
+    const home = homeWith({ claude: { mcpServers: { twice: mine } }, opencode: own })
+    const { io } = fakeAgents(home)
+    await turnOn(io)
+    await pickWay(io, 'twice', 'opencode')
+    expect(readFileSync(join(home, '.claude.json'), 'utf8')).toContain('two')
+    expect(await turnOff(io, true)).toEqual({ errors: [] })
+    const claude = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')) as { mcpServers: Record<string, unknown> }
+    expect(claude.mcpServers).toEqual({ twice: mine })
+    expect(readFileSync(join(home, '.config', 'opencode', 'opencode.json'), 'utf8')).toBe(own)
+  })
+
+  it('writes over no record it can’t read, and says so', async () => {
+    const home = homeWith({ claude: { mcpServers: { a: { command: 'a' } } } })
+    const { io, calls } = fakeAgents(home)
+    mkdirSync(io.folder, { recursive: true })
+    const kept = join(io.folder, 'mcp-sync.json')
+    writeFileSync(kept, '{"on": tr')
+    await expect(turnOn(io)).rejects.toThrow('Althar can’t read what it keeps in')
+    expect(readFileSync(kept, 'utf8')).toBe('{"on": tr')
+    expect(calls).toEqual([])
+    expect(syncState(io).record.errors).toHaveLength(1)
+  })
+
+  it.skipIf(process.platform === 'win32')('makes a file of an agent’s, and each copy, the person’s alone to read', async () => {
+    const home = homeWith({ claude: { mcpServers: { a: { command: 'a' } } } })
+    const { io } = fakeAgents(home)
+    const { record } = await turnOn(io)
+    const mode = (path: string) => statSync(path).mode & 0o777
+    expect(mode(join(home, '.config', 'opencode', 'opencode.json'))).toBe(0o600)
+    await pickWay(io, 'a', 'apart')
+    expect(Object.values(record.backups).map(mode)).toEqual(Object.values(record.backups).map(() => 0o600))
   })
 })

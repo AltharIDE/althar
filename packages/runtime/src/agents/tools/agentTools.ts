@@ -562,8 +562,7 @@ const everyAgent = (here: ToolHere): ToolRow['here'] => eachSynced(() => here)
  */
 export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, projectId: string | null, store: string | undefined) =>
   Effect.gen(function* () {
-    const record = skills.readSkillRecord(io)
-    const plan = skills.planSkills(io, record)
+    const { record, plan } = skills.skillState(io)
     const folders = skills.skillFolders(io)
     const person = (name: string, here: ToolRow['here'], sources: Array<ToolSource>, home: string, folder: string | undefined) => {
       const front = folder === undefined ? { about: '', called: undefined } : frontOf(folder)
@@ -771,8 +770,10 @@ export const forgetSkillRoles = (name: string) =>
  */
 export const refresh = (io: mcp.SyncIo & skills.SkillIo) =>
   Effect.promise(async () => {
-    if (mcp.readRecord(io).on) await mcp.reconcile(io)
-    if (skills.readSkillRecord(io).on) await mcp.serialized(io, () => skills.reconcileSkills(io))
+    // A write that Althar stopped part-way through is finished whether the switch is on or not.
+    const { record } = mcp.syncState(io)
+    if (record.on || (record.began ?? []).length > 0) await mcp.reconcile(io)
+    if (skills.skillState(io).record.on) await mcp.serialized(io, () => skills.reconcileSkills(io))
   })
 
 /** What Settings shows: the person's servers and skills, with the roles each gets here, and how sync stands. */
@@ -868,8 +869,7 @@ export const agentTools = (projectId: string | null) =>
       })),
       errors: [...(record.errors ?? [])],
     }
-    const skillRecord = skills.readSkillRecord(io)
-    const skillPlan = skills.planSkills(io, skillRecord)
+    const { record: skillRecord, plan: skillPlan } = skills.skillState(io)
     // What the last setup check found, as it kept it: nothing is walked or parsed here (`setupHealth.ts`).
     const parts = readSetup(io).parts ?? []
     const { rows: skillRows, unmatched } = withSkillFailures(

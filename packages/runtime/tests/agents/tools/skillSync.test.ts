@@ -1,4 +1,16 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -151,5 +163,50 @@ describe('keeping the agents’ skills the same', () => {
     rmSync(join(codex, 'notes'))
     expect(reconcileSkills(io).record.on).toBe(false)
     expect(existsSync(join(codex, 'notes'))).toBe(false)
+  })
+
+  it('leaves a link of its own that the person pointed elsewhere, and asks their pick again', () => {
+    const { io, claude, codex } = setUp()
+    skill(claude, 'notes', 'new')
+    const old = join(io.homeDir, 'my-skills')
+    const mine = join(io.homeDir, 'mine')
+    skill(old, 'notes', 'old')
+    skill(mine, 'notes', 'mine')
+    mkdirSync(codex, { recursive: true })
+    const link = join(codex, 'notes')
+    symlinkSync(join(old, 'notes'), link, 'dir')
+    turnSkillsOn(io)
+    pickSkill(io, 'notes', 'claude')
+    unlinkSync(link)
+    symlinkSync(join(mine, 'notes'), link, 'dir')
+    reconcileSkills(io)
+    expect(readlinkSync(link)).toBe(join(mine, 'notes'))
+    expect(readSkillRecord(io).picks).toEqual({})
+    turnSkillsOff(io, true)
+    expect(readlinkSync(link)).toBe(join(mine, 'notes'))
+  })
+
+  it('points a link of the person’s own back where it was as it is taken out', () => {
+    const { io, claude, codex } = setUp()
+    skill(claude, 'notes', 'new')
+    const old = join(io.homeDir, 'my-skills')
+    skill(old, 'notes', 'old')
+    mkdirSync(codex, { recursive: true })
+    symlinkSync(join(old, 'notes'), join(codex, 'notes'), 'dir')
+    turnSkillsOn(io)
+    pickSkill(io, 'notes', 'claude')
+    turnSkillsOff(io, true)
+    expect(readlinkSync(join(codex, 'notes'))).toBe(join(old, 'notes'))
+  })
+
+  it('writes over no record it can’t read', () => {
+    const { io, claude, codex } = setUp()
+    skill(claude, 'notes')
+    mkdirSync(io.folder, { recursive: true })
+    const kept = join(io.folder, 'skill-sync.json')
+    writeFileSync(kept, '{"on": tr')
+    expect(() => turnSkillsOn(io)).toThrow('Althar can’t read what it keeps in')
+    expect(readFileSync(kept, 'utf8')).toBe('{"on": tr')
+    expect(existsSync(codex)).toBe(false)
   })
 })

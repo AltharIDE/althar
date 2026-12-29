@@ -24,7 +24,7 @@ use super::lines::mask;
 use super::records::Each;
 use super::repositories::{self, Kept};
 use super::setup::{self, Part};
-use super::skill_sync::{self, SkillRecord};
+use super::skill_sync;
 use super::sync::{self, Cant, Here, Settle, SinceKind};
 use crate::agents::off_thread;
 use crate::tool_roles::{self, EVERY};
@@ -266,8 +266,7 @@ fn repositories_servers(kept: &Kept, project_id: Option<&str>) -> Vec<ToolRow> {
 
 /// How the skills' sync stands.
 fn skill_view(theirs: &Computer, folder: &Path) -> SyncView {
-    let record = SkillRecord::read(folder);
-    let plan = skill_sync::plan(theirs, &record);
+    let (record, plan) = skill_sync::state(theirs, folder);
     let settle = plan.settle.into_iter().map(|each| {
         let versions = each.versions.into_iter();
         let ways = versions.map(|one| (one.agent, one.real.replacen(&theirs.home, "~", 1)));

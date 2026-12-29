@@ -41,6 +41,8 @@ type Step =
   | { readonly do: 'remove'; readonly name: string }
   /** The person writes a file, links it (`-> path`), or takes it out (null). */
   | { readonly do: 'write'; readonly files: Files }
+  /** Althar is started with these variables. */
+  | { readonly do: 'env'; readonly env: Readonly<Record<string, string>> }
   /** This much time goes by. */
   | { readonly do: 'later'; readonly hours: number }
 
@@ -68,13 +70,11 @@ const IN = { claude: '.claude/skills', codex: '.agents/skills', opencode: '.conf
 const put = (home: string, files: Files) => {
   for (const [path, holds] of Object.entries(files)) {
     const at = join(home, path)
-    if (holds === null) {
-      rmSync(at, { force: true })
-      continue
-    }
+    if (holds === null || holds.startsWith('-> ')) rmSync(at, { force: true })
+    if (holds === null) continue
     mkdirSync(dirname(at), { recursive: true })
     if (holds.startsWith('-> ')) symlinkSync(join(home, holds.slice(3)), at, 'dir')
-    else writeFileSync(at, holds)
+    else writeFileSync(at, holds.replaceAll('$HOME', home))
   }
 }
 
@@ -104,6 +104,7 @@ const play = async ({ files = {}, steps, fails = {}, answers = {} }: Given) => {
     const played: Array<{ step: Step; ran: ReadonlyArray<unknown>; at: string }> = []
     const came: Array<unknown> = []
     let before = treeOf(home)
+    let env: Readonly<Record<string, string>> = {}
     for (const [index, step] of steps.entries()) {
       millis += 1000
       const fake = fakeAgents(home, fails[index])
@@ -113,7 +114,8 @@ const play = async ({ files = {}, steps, fails = {}, answers = {} }: Given) => {
         ...fake.io,
         folder: join(home, PROFILE),
         homeDir: home,
-        env: {},
+        env,
+        home: { homeDir: home, env },
         now: () => new Date(millis).toISOString(),
         run: async (command: string, args: ReadonlyArray<string>) => {
           const line = [command, ...args].join(' ')
@@ -163,6 +165,9 @@ const play = async ({ files = {}, steps, fails = {}, answers = {} }: Given) => {
             return void skills.pickSkill(io, step.name, step.way)
           case 'write':
             return put(home, step.files)
+          case 'env':
+            env = Object.fromEntries(Object.entries(step.env).map(([key, value]) => [key, value.replaceAll('$HOME', home)]))
+            return undefined
           case 'later':
             millis += step.hours * 60 * 60 * 1000
             return undefined
@@ -170,6 +175,7 @@ const play = async ({ files = {}, steps, fails = {}, answers = {} }: Given) => {
       }
       const gives = await doing().catch((error: unknown) => {
         const { code, message } = error as ServerRefused
+        if (code === undefined) return { failed: message }
         return { refused: code, ...(code.why === 'unchanged' ? { message } : {}) }
       })
       const after = treeOf(home)
@@ -195,7 +201,7 @@ const play = async ({ files = {}, steps, fails = {}, answers = {} }: Given) => {
         changed,
         records,
         servers: sync.syncState(io).plan,
-        skills: skills.planSkills(io, skills.readSkillRecord(io)),
+        skills: skills.skillState(io).plan,
       })
     }
     const named = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(home, '$HOME')) as unknown
@@ -206,6 +212,45 @@ const play = async ({ files = {}, steps, fails = {}, answers = {} }: Given) => {
 }
 
 const LINEAR = http('https://mcp.linear.app/mcp')
+
+/** What Althar keeps as it stops part-way: a write of `a` into Claude Code begun, over the person's own. */
+const BEGAN = {
+  agent: 'claude',
+  spec: { name: 'a', transport: 'stdio', command: 'two' },
+  at: '2026-11-07T09:00:00.000Z',
+  before: {
+    spec: { name: 'a', transport: 'stdio', command: 'one' },
+    entry: '{"command":"one","timeout":7}',
+    copy: '$HOME/profile/backups/claude-2026-11-07T09-00-00-000Z.json',
+  },
+}
+const stopped = (record: object) => ({
+  [`${PROFILE}/mcp-sync.json`]: JSON.stringify({
+    on: true,
+    picks: { a: 'opencode' },
+    looked: true,
+    keptOut: { claude: [], codex: ['a'], opencode: [] },
+    seen: { claude: ['a'], codex: [], opencode: ['a'] },
+    ...record,
+  }),
+})
+const linking = (link: object) => ({
+  [`${PROFILE}/skill-sync.json`]: JSON.stringify({
+    on: true,
+    picks: { notes: 'claude' },
+    linked: [
+      {
+        agent: 'codex',
+        name: 'notes',
+        link: `$HOME/${IN.codex}/notes`,
+        target: `$HOME/${IN.claude}/notes`,
+        at: '2026-11-07T09:00:00.000Z',
+        before: '$HOME/my-skills/notes',
+        ...link,
+      },
+    ],
+  }),
+})
 const CASES: Readonly<Record<string, Given>> = {
   'on, what each has is written in the others, their own settings and comments kept, and taken back out': {
     files: {
@@ -283,6 +328,128 @@ const CASES: Readonly<Record<string, Given>> = {
       { do: 'pick', name: 'github', way: 'apart' },
       { do: 'reconcile' },
     ],
+  },
+  'one of the person’s written over is given back as it was, in its place in OpenCode’s file': {
+    files: {
+      ...claude({ a: { command: 'one' }, b: { command: 'b-one', timeout: 7 } }),
+      [OPENCODE]:
+        '{\n  "mcp": { // mine\n    "a": { "type": "local", /* two */ "command": ["two"] }, // here\n    "b": {"type":"local","command":["b-two"]},\n  },\n}\n',
+    },
+    steps: [
+      { do: 'on' },
+      { do: 'pick', name: 'a', way: 'claude' },
+      { do: 'pick', name: 'b', way: 'opencode' },
+      // Picked again, what is given back is still the person's.
+      { do: 'write', files: { [CODEX]: '[mcp_servers.b]\ncommand = "b-three"\n' } },
+      { do: 'pick', name: 'b', way: 'codex' },
+      { do: 'off', takeBack: true },
+    ],
+  },
+  'one of the person’s that Codex’s command can’t write whole stays written over, and is said': {
+    files: { ...claude({ a: { command: 'one' } }), ...codex({ a: { command: 'two', startup_timeout_sec: 30 } }) },
+    steps: [
+      { do: 'on' },
+      { do: 'pick', name: 'a', way: 'claude' },
+      { do: 'keepOut', agent: 'codex', name: 'a' },
+      { do: 'off', takeBack: true },
+    ],
+  },
+  'one of the person’s that couldn’t be given back leaves what was written over it': {
+    files: { ...claude({ a: { command: 'one' } }), ...opencode({ a: { type: 'local', command: ['two'] } }) },
+    answers: { 'claude mcp add-json --scope user a {"command":"one"}': { code: 1, output: 'claude can’t write' } },
+    steps: [{ do: 'on' }, { do: 'pick', name: 'a', way: 'opencode' }, { do: 'off', takeBack: true }, { do: 'on' }],
+  },
+  'what the person takes out that was written over their own is kept out, and where their own is, is said': {
+    files: { ...claude({ a: { command: 'one' }, z: { command: 'z' } }), ...opencode({ a: { type: 'local', command: ['two'] } }) },
+    steps: [
+      { do: 'on' },
+      { do: 'pick', name: 'a', way: 'opencode' },
+      { do: 'write', files: claude({ z: { command: 'z' } }) },
+      { do: 'reconcile' },
+      { do: 'reconcile' },
+      { do: 'putBack', agent: 'claude', name: 'a' },
+      { do: 'write', files: claude({ z: { command: 'z' } }) },
+      { do: 'off', takeBack: true },
+      { do: 'off', takeBack: true },
+    ],
+  },
+  'a file that has gone, or has nothing in it, takes nothing out until one that reads does': {
+    files: { ...claude({ a: { command: 'a' }, b: { command: 'b' } }), ...opencode({ c: { type: 'local', command: ['c'] } }) },
+    steps: [
+      { do: 'on' },
+      { do: 'write', files: { [CLAUDE]: null, [CODEX]: '' } },
+      { do: 'reconcile' },
+      { do: 'off', takeBack: true },
+      { do: 'on' },
+      { do: 'write', files: { ...claude({ a: { command: 'a' }, c: { command: 'c' } }), [CODEX]: 'model = "o3"\n' } },
+      { do: 'reconcile' },
+    ],
+  },
+  'what was seen in one of Codex’s homes says nothing of another': {
+    files: {
+      ...claude({ a: { command: 'a' } }),
+      'other/config.toml': '[mcp_servers.a]\ncommand = "a"\n[mcp_servers.x]\ncommand = "x"\n',
+      ...opencode({}),
+    },
+    steps: [
+      { do: 'on' },
+      { do: 'env', env: { CODEX_HOME: '$HOME/other' } },
+      { do: 'reconcile' },
+      { do: 'env', env: {} },
+      { do: 'reconcile' },
+      { do: 'off', takeBack: true },
+    ],
+  },
+  'what was written in OpenCode’s file is still Althar’s once the person renames it': {
+    files: { ...claude({ a: { command: 'a' }, b: { command: 'b' } }), [OPENCODE]: '{}' },
+    steps: [
+      { do: 'on' },
+      {
+        do: 'write',
+        files: {
+          [OPENCODE]: null,
+          [`${OPENCODE}c`]: '{"mcp":{"a":{"type":"local","command":["a"]},"b":{"type":"local","command":["b"],"enabled":false}}}',
+        },
+      },
+      { do: 'reconcile' },
+      { do: 'off', takeBack: true },
+    ],
+  },
+  'a write Althar stopped in the middle of is given back, never taken for one the person took out': {
+    files: { ...claude({ z: { command: 'z' } }), ...opencode({ a: { type: 'local', command: ['two'] } }), ...stopped({ began: [BEGAN] }) },
+    steps: [{ do: 'reconcile' }, { do: 'off', takeBack: true }],
+  },
+  'a write Althar stopped in the middle of is given back where the switch is off, and tried again where it can’t be': {
+    files: {
+      ...claude({ z: { command: 'z' } }),
+      ...opencode({ a: { type: 'local', command: ['two'] } }),
+      ...stopped({ began: [BEGAN], on: false }),
+    },
+    fails: { 0: ['claude'], 1: ['claude'] },
+    steps: [{ do: 'reconcile' }, { do: 'on' }, { do: 'reconcile' }],
+  },
+  'one Althar wrote as it stopped is its own to take back': {
+    files: {
+      ...claude({ a: { command: 'two' } }),
+      ...opencode({ a: { type: 'local', command: ['two'] } }),
+      ...stopped({ began: [BEGAN] }),
+    },
+    steps: [{ do: 'reconcile' }, { do: 'off', takeBack: true }],
+  },
+  'one Althar was taking back as it stopped is given back, or still its own': {
+    files: {
+      ...claude({ z: { command: 'z' } }),
+      ...opencode({ a: { type: 'local', command: ['two'] } }),
+      ...stopped({
+        began: [
+          {
+            ...BEGAN,
+            was: { agent: 'claude', spec: { name: 'a', transport: 'stdio', command: 'zero' }, at: BEGAN.at, before: BEGAN.before },
+          },
+        ],
+      }),
+    },
+    steps: [{ do: 'reconcile' }, { do: 'keepOut', agent: 'claude', name: 'a' }],
   },
   'one of the person’s is put back where the one they picked couldn’t be written over it': {
     files: {
@@ -429,14 +596,21 @@ const CASES: Readonly<Record<string, Given>> = {
       { do: 'check' },
     ],
   },
-  'records that don’t read are begun again': {
+  'records that don’t read are left as they are, and nothing is changed': {
     files: {
       ...claude({ a: { command: 'a' } }),
       [`${PROFILE}/mcp-health.json`]: '{"checkedAt": "2026-11-0',
       [`${PROFILE}/mcp-sync.json`]: '{"on": tr',
       [`${PROFILE}/skill-sync.json`]: '[]',
     },
-    steps: [{ do: 'reconcile' }, { do: 'note', agent: 'claude', name: 'a', status: 'connected' }, { do: 'skillsReconcile' }],
+    steps: [
+      { do: 'reconcile' },
+      { do: 'on' },
+      { do: 'remove', name: 'a' },
+      { do: 'note', agent: 'claude', name: 'a', status: 'connected' },
+      { do: 'skillsReconcile' },
+      { do: 'skillsOn' },
+    ],
   },
   'a server added as the person’s own, and taken out of every agent': {
     files: claude({ a: { command: 'a' }, b: { command: 'b' } }),
@@ -534,6 +708,44 @@ const CASES: Readonly<Record<string, Given>> = {
   'a link of the person’s own is pointed at the version they picked': {
     files: { ...skill(IN.claude, 'notes', 'new'), ...skill('my-skills', 'notes', 'old'), [`${IN.codex}/notes`]: '-> my-skills/notes' },
     steps: [{ do: 'skillsOn' }, { do: 'pickSkill', name: 'notes', way: 'claude' }],
+  },
+  'a link of the person’s own is pointed back as the switch goes off, or the skill is kept out': {
+    files: { ...skill(IN.claude, 'notes', 'new'), ...skill('my-skills', 'notes', 'old'), [`${IN.codex}/notes`]: '-> my-skills/notes' },
+    steps: [
+      { do: 'skillsOn' },
+      { do: 'pickSkill', name: 'notes', way: 'claude' },
+      { do: 'keepSkillOut', agent: 'codex', name: 'notes' },
+      { do: 'putSkillBack', agent: 'codex', name: 'notes' },
+      { do: 'skillsOff', takeBack: true },
+    ],
+  },
+  'a link of Althar’s the person points elsewhere is theirs, and the pick asked again': {
+    files: {
+      ...skill(IN.claude, 'notes', 'new'),
+      ...skill('my-skills', 'notes', 'old'),
+      ...skill('mine', 'notes', 'mine'),
+      [`${IN.codex}/notes`]: '-> my-skills/notes',
+    },
+    steps: [
+      { do: 'skillsOn' },
+      { do: 'pickSkill', name: 'notes', way: 'claude' },
+      { do: 'write', files: { [`${IN.codex}/notes`]: '-> mine/notes' } },
+      { do: 'skillsReconcile' },
+      { do: 'skillsOff', takeBack: true },
+    ],
+  },
+  'a link Althar stopped in the middle of is pointed back, then made again': {
+    files: { ...skill(IN.claude, 'notes', 'new'), ...skill('my-skills', 'notes', 'old'), ...linking({ began: true }) },
+    steps: [{ do: 'skillsReconcile' }, { do: 'skillsOff', takeBack: true }],
+  },
+  'a link Althar had made as it stopped is its own': {
+    files: {
+      ...skill(IN.claude, 'notes', 'new'),
+      ...skill('my-skills', 'notes', 'old'),
+      [`${IN.codex}/notes`]: `-> ${IN.claude}/notes`,
+      ...linking({ began: true }),
+    },
+    steps: [{ do: 'skillsReconcile' }, { do: 'skillsOff', takeBack: true }],
   },
   'a folder there that isn’t a skill is never linked over': {
     files: { ...skill(IN.claude, 'notes'), [`${IN.codex}/notes/README.md`]: 'the person’s own' },

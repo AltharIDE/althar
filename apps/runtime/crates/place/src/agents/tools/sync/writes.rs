@@ -5,8 +5,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use althar_agents::servers::keepers::{Keeps, keeper_of};
-use althar_agents::servers::{ServerSpec, SyncedAgent, edit_in_place, put_back_in_place};
+use althar_agents::servers::{
+    ServerSpec, SyncedAgent, edit_in_place, is_reference, put_back_in_place,
+};
 use althar_kit::js;
+use serde_json::Value;
 
 use super::SyncRecord;
 use crate::agents::off_thread;
@@ -63,6 +66,36 @@ impl WriteFailed {
     }
 }
 
+/// What may be a secret in a command's arguments: each value written out in a server's environment or headers, as Claude
+/// Code's entry or Codex's `--env` has it.
+fn secrets_in(args: &[String]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (at, arg) in args.iter().enumerate() {
+        let flag = at.checked_sub(1).and_then(|at| args.get(at));
+        if flag.is_some_and(|flag| flag == "--env") {
+            found.extend(arg.split_once('=').map(|(_, value)| value.to_owned()));
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(arg) else {
+            continue;
+        };
+        for under in ["env", "headers"] {
+            let values = entry.get(under).and_then(Value::as_object);
+            let values = values
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, it)| it.as_str());
+            found.extend(values.flat_map(|value| {
+                let word = value.rsplit(' ').next().unwrap_or(value);
+                [value.to_owned(), word.to_owned()]
+            }));
+        }
+    }
+    // A word as short as these says nothing, and stands in many others.
+    found.retain(|value| value.len() > 3 && !is_reference(value));
+    found.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    found
+}
+
 /// Writes one server into one agent, or takes it out, through its own command, or in its file where it has none for it.
 pub async fn write(
     io: &Io,
@@ -75,15 +108,34 @@ pub async fn write(
         Keeps::Command {
             add, remove, again, ..
         } => {
+            let name = match &what {
+                Write::Server(spec) => spec.name.as_str(),
+                Write::Entry(name, _) | Write::Out(name) => name,
+            };
+            // The command would take it for an option of its own.
+            if name.starts_with('-') {
+                let (agent, program) = (keeper.name, keeper.program);
+                let why = format!(
+                    "{agent}: its `{program}` command takes no server whose name begins with a hyphen, as {name} does."
+                );
+                return Err(WriteFailed::File(why));
+            }
             let args = match what {
                 Write::Server(spec) => add(spec),
                 Write::Entry(name, entry) => again(name, entry),
                 Write::Out(name) => remove(name),
             };
+            let secrets = secrets_in(&args);
             let said = io.run.run(keeper.program, args).await;
             return match said.code {
                 0 => Ok(()),
-                code => Err(WriteFailed::Command(code, said.output)),
+                // Its words are kept, and shown: without what it was given.
+                code => {
+                    let output = said.output;
+                    let without = |said: String, secret: &String| said.replace(secret, "••••");
+                    let output = secrets.iter().fold(output, without);
+                    Err(WriteFailed::Command(code, output))
+                }
             };
         }
         Keeps::File {
@@ -128,15 +180,17 @@ pub fn copied(
         .unwrap_or_default();
     let name = format!("{}-{}{ends}", agent.word(), now.replace([':', '.'], "-"));
     let copies = records::backups(folder);
-    let copy = copies.join(name);
-    // Made in this step already, before anything was written.
+    let mut copy = copies.join(name);
+    // One made in this step already was made before anything was written.
     if !copy.exists() {
         std::fs::create_dir_all(&copies)?;
-        if let Some(same) = same_as(&copies, agent, &std::fs::read(path)?)? {
-            return Ok(Some(same.to_string_lossy().into_owned()));
+        let now = std::fs::read(path)?;
+        match same_as(&copies, agent, &now)? {
+            Some(same) => copy = same,
+            None => records::put(&copy, &now)?,
         }
-        std::fs::copy(path, &copy)?;
     }
+    records::private(&copy)?;
     Ok(Some(copy.to_string_lossy().into_owned()))
 }
 

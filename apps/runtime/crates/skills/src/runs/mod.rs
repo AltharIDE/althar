@@ -1,7 +1,7 @@
 //! One run's own copy of the skills it is given.
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use althar_kit::files::real_path;
 use althar_kit::js::Pattern;
@@ -56,12 +56,21 @@ pub struct Omitted {
     pub missing: Vec<String>,
 }
 
+/// A skill left out of a run, and why it couldn't be read. It costs the others nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Damaged {
+    pub id: String,
+    pub why: String,
+}
+
 /// A run's copy, laid out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Projected {
     pub folder: PathBuf,
     pub projected: Vec<String>,
     pub omitted: Vec<Omitted>,
+    /// Skills left out because their stored files don't read, or aren't the ones that were kept.
+    pub damaged: Vec<Damaged>,
 }
 
 /// A path with links followed in its deepest existing part, so an alias cannot hide an overlap.
@@ -137,6 +146,7 @@ impl SkillStore {
                 return Err(failed(format!("the skill {id} has no valid tree hash")));
             }
         }
+        lock(&self.laid).insert(run.id.to_owned());
         // A copy laid out before is read-only, folders too: opened up first, so it can be replaced.
         remove_tree(&base)?;
         std::fs::create_dir_all(&skills).map_err(doing("making the run folder"))?;
@@ -150,7 +160,7 @@ impl SkillStore {
             )
             .map_err(doing("writing the plugin manifest"))?;
         }
-        let (mut projected, mut omitted) = (Vec::new(), Vec::new());
+        let (mut projected, mut omitted, mut damaged) = (Vec::new(), Vec::new(), Vec::new());
         for skill in run.selected {
             let id = &skill.id;
             if !is_name(id) {
@@ -165,7 +175,14 @@ impl SkillStore {
                 });
                 continue;
             }
-            let files = self.read(&skill.tree_hash)?;
+            let files = match self.read(&skill.tree_hash) {
+                Ok(files) => files,
+                Err(StoreFailed(why)) => {
+                    let id = id.clone();
+                    damaged.push(Damaged { id, why });
+                    continue;
+                }
+            };
             let at = skills.join(id);
             files
                 .iter()
@@ -178,6 +195,7 @@ impl SkillStore {
             folder,
             projected,
             omitted,
+            damaged,
         })
     }
 
@@ -186,8 +204,33 @@ impl SkillStore {
         if !is_safe_name(run) {
             return Err(failed("unsafe run name"));
         }
-        remove_tree(&self.root().join("runs").join(run))
+        remove_tree(&self.root().join("runs").join(run))?;
+        lock(&self.laid).remove(run);
+        Ok(())
     }
+
+    /// Removes the copies of runs that are over: those an Althar before this one laid out, which stopped before it could.
+    /// One that can't be removed is said, once the others are.
+    pub fn sweep(&self) -> Result<(), StoreFailed> {
+        let runs = self.root().join("runs");
+        let entries = match std::fs::read_dir(&runs) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            entries => entries.map_err(doing("reading the runs' folder"))?,
+        };
+        let mut left = Ok(());
+        for entry in entries.flatten() {
+            // Held as it goes, so no run is laid out as its old copy is taken away.
+            let laid = lock(&self.laid);
+            if !laid.contains(&*entry.file_name().to_string_lossy()) {
+                left = left.and(remove_tree(&entry.path()));
+            }
+        }
+        left
+    }
+}
+
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Refuses a run's folder inside a repository, or one with a repository inside it.

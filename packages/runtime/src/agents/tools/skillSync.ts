@@ -1,18 +1,9 @@
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { eachSynced, keeperOf, SYNCED_AGENTS, type SyncedAgent } from '@althar/provider-adapters'
+
+import { readKept, writeKept } from './records'
 
 /*
  * One switch that keeps the person's skills the same in each of their
@@ -51,6 +42,12 @@ export interface SkillLink {
   readonly link: string
   readonly target: string
   readonly at: string
+  /** Where the person's own link pointed that this one is in the place of: it is pointed back as this one is taken out. */
+  readonly before?: string | null
+  /** Kept before it is made, and not known to be yet: Althar stopped part-way through it. */
+  readonly began?: true
+  /** Where Althar's own link went before, while this one is begun. */
+  readonly was?: string
 }
 
 export interface SkillRecord {
@@ -66,23 +63,15 @@ export interface SkillRecord {
 const NONE: Readonly<Record<SyncedAgent, ReadonlyArray<string>>> = eachSynced(() => [])
 export const emptySkillRecord: SkillRecord = { on: false, linked: [], keptOut: NONE, picks: {} }
 
-const recordPath = (io: SkillIo) => join(io.folder, 'skill-sync.json')
+const FILE = 'skill-sync.json'
 
-export const readSkillRecord = (io: SkillIo): SkillRecord => {
-  try {
-    const path = recordPath(io)
-    return existsSync(path)
-      ? { ...emptySkillRecord, ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<SkillRecord>) }
-      : emptySkillRecord
-  } catch {
-    return emptySkillRecord
-  }
-}
+/** The record: an empty one where there is none yet. One that can't be read is an error, and nothing is written over it. */
+export const readSkillRecord = (io: SkillIo): SkillRecord => ({
+  ...emptySkillRecord,
+  ...(readKept(io.folder, FILE) as Partial<SkillRecord> | undefined),
+})
 
-const writeSkillRecord = (io: SkillIo, record: SkillRecord) => {
-  mkdirSync(io.folder, { recursive: true })
-  writeFileSync(recordPath(io), `${JSON.stringify(record, null, 2)}\n`)
-}
+const writeSkillRecord = (io: SkillIo, record: SkillRecord) => writeKept(io.folder, FILE, record)
 
 /** A skill in one folder: its name, where it really is, and what its `SKILL.md` says, to tell two versions apart. */
 interface Found {
@@ -175,7 +164,11 @@ export const planSkills = (io: SkillIo, record: SkillRecord): SkillPlan => {
       source = picked
       // Only a link of the person's own can point elsewhere: a folder of theirs is never moved.
       for (const other of copies)
-        if (other.real !== picked.real && isLink(join(other.folder, name)))
+        if (
+          other.real !== picked.real &&
+          isLink(join(other.folder, name)) &&
+          !record.keptOut[ownerOf(folders, other.folder)].includes(name)
+        )
           relinks.push({ agent: ownerOf(folders, other.folder), name, target: picked.real })
     }
     if (source === undefined) continue
@@ -184,40 +177,105 @@ export const planSkills = (io: SkillIo, record: SkillRecord): SkillPlan => {
   return { links, relinks, settle, here }
 }
 
+const said = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** Where a link points, as it says; undefined where there is none. */
+const pointsAt = (link: string): string | undefined => (isLink(link) ? readlinkSync(link) : undefined)
+
+/** Whether a link is still the one Althar made, however the system writes where it goes. */
+const isMine = ({ link, target }: SkillLink): boolean => {
+  if (pointsAt(link) === target) return true
+  try {
+    return isLink(link) && realpathSync(link) === realpathSync(target)
+  } catch {
+    return false
+  }
+}
+
+/** Points a link elsewhere, or makes it: where that fails, it is as it was. */
+const point = (link: string, target: string) => {
+  const was = pointsAt(link)
+  if (was !== undefined) unlinkSync(link)
+  try {
+    symlinkSync(target, link, 'dir')
+  } catch (error) {
+    if (was !== undefined) symlinkSync(was, link, 'dir')
+    throw error
+  }
+}
+
+const withoutLink = (record: SkillRecord, { agent, name }: Pick<SkillLink, 'agent' | 'name'>): SkillRecord => ({
+  ...record,
+  linked: record.linked.filter((each) => !(each.agent === agent && each.name === name)),
+})
+
+/** A link begun as Althar stopped: made, it is Althar's; taken out with nothing in its place, the person's is pointed back. */
+const finished = (each: SkillLink): SkillLink | undefined => {
+  const { began: _, was, ...link } = each
+  if (isMine(each)) return link
+  const back = was ?? each.before
+  if (typeof back === 'string' && !isLink(each.link) && !existsSync(each.link)) {
+    mkdirSync(dirname(each.link), { recursive: true })
+    symlinkSync(back, each.link, 'dir')
+  }
+  return was !== undefined && pointsAt(each.link) === was ? { ...link, target: was } : undefined
+}
+
+/** What the person did to Althar's links since: one they took out is kept out there; one they pointed elsewhere is theirs, and their pick of it asked again. */
+const tookIn = (found: SkillRecord): SkillRecord => {
+  let record = found
+  for (const each of found.linked) {
+    if (each.began === true) {
+      const link = finished(each)
+      record =
+        link === undefined ? withoutLink(record, each) : { ...record, linked: record.linked.map((one) => (one === each ? link : one)) }
+      continue
+    }
+    if (isMine(each)) continue
+    record = withoutLink(record, each)
+    if (!isLink(each.link))
+      record = { ...record, keptOut: { ...record.keptOut, [each.agent]: [...new Set([...record.keptOut[each.agent], each.name])] } }
+    else if (record.picks[each.name] !== 'apart') {
+      const { [each.name]: _, ...picks } = record.picks
+      record = { ...record, picks }
+    }
+  }
+  return record
+}
+
 /** Makes what the plan says, while the switch is on: each link in the agent's own folder; nothing else is touched. */
 export const reconcileSkills = (io: SkillIo): { readonly record: SkillRecord; readonly errors: ReadonlyArray<string> } => {
-  let record = readSkillRecord(io)
+  let record = tookIn(readSkillRecord(io))
+  writeSkillRecord(io, record)
+  if (!record.on) return { record, errors: [] }
   const folders = skillFolders(io)
-  // A link Althar made that the person took out: kept out there.
-  for (const each of record.linked)
-    if (!isLink(each.link))
-      record = {
-        ...record,
-        linked: record.linked.filter((one) => one !== each),
-        keptOut: { ...record.keptOut, [each.agent]: [...new Set([...record.keptOut[each.agent], each.name])] },
-      }
-  if (!record.on) {
-    writeSkillRecord(io, record)
-    return { record, errors: [] }
-  }
   const plan = planSkills(io, record)
   const errors: Array<string> = []
+  // One kept out that couldn't be taken back yet: tried again now, or said again.
+  for (const each of record.linked)
+    if (record.keptOut[each.agent].includes(each.name)) {
+      const why = unlink(each)
+      if (why === undefined) record = withoutLink(record, each)
+      else errors.push(why)
+    }
   for (const { agent, name, target } of [...plan.relinks, ...plan.links]) {
     const link = join(folders[agent], name)
     try {
       mkdirSync(folders[agent], { recursive: true })
-      if (isLink(link)) unlinkSync(link)
-      else if (existsSync(link)) continue
-      symlinkSync(target, link, 'dir')
-      record = {
-        ...record,
-        linked: [
-          ...record.linked.filter((each) => !(each.agent === agent && each.name === name)),
-          { agent, name, link, target, at: io.now() },
-        ],
-      }
+      if (!isLink(link) && existsSync(link)) continue
+      const mine = record.linked.find((each) => each.agent === agent && each.name === name)
+      const before = mine === undefined ? pointsAt(link) : mine.before
+      const made: SkillLink = { agent, name, link, target, at: io.now(), ...(typeof before === 'string' ? { before } : {}) }
+      const others = withoutLink(record, made)
+      // Kept before it is made: stopped part-way, what stood there is still known.
+      writeSkillRecord(io, {
+        ...others,
+        linked: [...others.linked, { ...made, began: true, ...(mine === undefined ? {} : { was: mine.target }) }],
+      })
+      point(link, target)
+      record = { ...others, linked: [...others.linked, made] }
     } catch (error) {
-      errors.push(error instanceof Error ? error.message : String(error))
+      errors.push(said(error))
     }
   }
   record = { ...record, errors }
@@ -225,13 +283,27 @@ export const reconcileSkills = (io: SkillIo): { readonly record: SkillRecord; re
   return { record, errors }
 }
 
-/** Takes one link out, where it is still the one Althar made. */
-const unlink = (each: SkillLink) => {
+/** Takes one link out, where it is still the one Althar made, and points one of the person's own back; why it couldn't, where it couldn't. */
+const unlink = (each: SkillLink): string | undefined => {
+  if (!isMine(each)) return undefined
   try {
-    if (isLink(each.link) && readlinkSync(each.link) === each.target) unlinkSync(each.link)
-  } catch {
-    // Gone already: nothing to take out.
+    if (typeof each.before === 'string') point(each.link, each.before)
+    else unlinkSync(each.link)
+    return undefined
+  } catch (error) {
+    return said(error)
   }
+}
+
+/** How the switch stands, and what it would link: for Settings, which says a record that can't be read. */
+export const skillState = (io: SkillIo): { readonly record: SkillRecord; readonly plan: SkillPlan } => {
+  let record: SkillRecord
+  try {
+    record = readSkillRecord(io)
+  } catch (error) {
+    record = { ...emptySkillRecord, errors: [said(error)] }
+  }
+  return { record, plan: planSkills(io, record) }
 }
 
 export const turnSkillsOn = (io: SkillIo) => {
@@ -239,21 +311,22 @@ export const turnSkillsOn = (io: SkillIo) => {
   return reconcileSkills(io)
 }
 
-/** Off: the links stay, the person's now, or come out; the skills themselves never move. */
+/** Off: the links stay, the person's now, or come out; the skills themselves never move. One that couldn't come out stays Althar's, and is said. */
 export const turnSkillsOff = (io: SkillIo, takeBack: boolean) => {
-  const record = readSkillRecord(io)
-  if (takeBack) record.linked.forEach(unlink)
-  writeSkillRecord(io, { ...record, on: false, linked: [] })
+  const record = tookIn(readSkillRecord(io))
+  const tried = takeBack ? record.linked.map((each) => ({ each, why: unlink(each) })) : []
+  const kept = tried.flatMap(({ each, why }) => (why === undefined ? [] : [{ each, why }]))
+  writeSkillRecord(io, { ...record, on: false, linked: kept.map(({ each }) => each), errors: kept.map(({ why }) => why) })
 }
 
 export const keepSkillOut = (io: SkillIo, agent: SyncedAgent, name: string) => {
-  const record = readSkillRecord(io)
+  const record = tookIn(readSkillRecord(io))
   const mine = record.linked.find((each) => each.agent === agent && each.name === name)
-  if (mine !== undefined) unlink(mine)
+  const why = mine === undefined ? undefined : unlink(mine)
   writeSkillRecord(io, {
-    ...record,
-    linked: record.linked.filter((each) => each !== mine),
+    ...(mine === undefined || why !== undefined ? record : withoutLink(record, mine)),
     keptOut: { ...record.keptOut, [agent]: [...new Set([...record.keptOut[agent], name])] },
+    errors: why === undefined ? [] : [why],
   })
 }
 

@@ -75,7 +75,7 @@ async fn sync_writes_through_them_where_it_read() {
     let written = &home["elsewhere/config.toml"];
     assert_eq!(written, "[mcp_servers.a]\ncommand = \"a\"\n");
     assert!(!home.contains_key(".codex/config.toml"));
-    let record = SyncRecord::read(&Path::new(&ground.at()).join("profile"));
+    let record = SyncRecord::read(&Path::new(&ground.at()).join("profile")).unwrap();
     assert_eq!(record.errors, ["Codex: Error: couldn't write"]);
 }
 

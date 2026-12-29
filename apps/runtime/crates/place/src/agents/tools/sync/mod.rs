@@ -14,6 +14,8 @@
 //! - A secret written out in a file isn't copied: a token goes across as the name of its variable, never its value, or not
 //!   at all.
 
+pub(super) mod guarded;
+pub(super) mod looking;
 pub(super) mod steps;
 pub(super) mod writes;
 
@@ -91,6 +93,43 @@ impl Added {
     }
 }
 
+/// A write begun, kept before it is: found there still, Althar stopped part-way through it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Began {
+    pub agent: SyncedAgent,
+    /// What Althar was writing there, or taking back.
+    pub spec: ServerSpec,
+    pub at: String,
+    /// What of the person's stood there first.
+    #[serde(default)]
+    pub before: Option<Before>,
+    /// What of Althar's own stood there.
+    #[serde(default)]
+    pub was: Option<Added>,
+}
+
+impl Began {
+    fn is(&self, agent: SyncedAgent, server: &str) -> bool {
+        self.agent == agent && self.spec.name == server
+    }
+}
+
+/// What was kept of one file of an agent's, while the agent keeps its servers in another.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Elsewhere {
+    pub seen: Vec<String>,
+    pub added: Vec<Added>,
+    pub began: Vec<Began>,
+}
+
+/// One of the person's own that was written over by what they have taken out since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replaced {
+    pub agent: SyncedAgent,
+    pub before: Before,
+}
+
 /// Whose way a server set up two ways, or a skill in two versions, runs everywhere; or each left as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -125,6 +164,15 @@ pub struct SyncRecord {
     pub picks: BTreeMap<String, Way>,
     /// Each agent's servers by name, as last seen: what tells the person's own changes since.
     pub seen: Each<Vec<String>>,
+    /// The file each agent's servers were seen in: another one, as `CODEX_HOME` names, says nothing of what was in this
+    /// one.
+    pub files: Each<Option<String>>,
+    /// What was kept of the files the agents don't read now, by their path.
+    pub others: BTreeMap<String, Elsewhere>,
+    /// The writes begun and not known to be over.
+    pub began: Vec<Began>,
+    /// The person's own that were written over by what they have taken out since: said until one is back.
+    pub replaced: Vec<Replaced>,
     pub since: Vec<SinceEntry>,
     /// The copy of each file kept before Althar first wrote to it.
     pub backups: Each<Option<String>>,
@@ -140,7 +188,8 @@ pub struct SyncRecord {
 }
 
 impl SyncRecord {
-    pub fn read(folder: &Path) -> Self {
+    /// An empty one where there is none yet; one that can't be read is an error, and nothing is written over it.
+    pub fn read(folder: &Path) -> io::Result<Self> {
         records::read(folder, FILE)
     }
 
@@ -456,9 +505,20 @@ pub fn seen_now(agents: &[AgentServers], before: &Each<Vec<String>>) -> Each<Vec
     })
 }
 
-/// How the switch stands, and what turning it on would do: for Settings.
+/// How the switch stands, and what turning it on would do: for Settings, which says a record that can't be read.
 pub fn state(theirs: &Computer, folder: &Path) -> (SyncRecord, SyncPlan) {
-    let record = SyncRecord::read(folder);
-    let plan = plan(&record, read(theirs));
+    let found = read(theirs);
+    let (record, agents) = match SyncRecord::read(folder) {
+        Ok(record) => looking::looked_at(record, found),
+        Err(error) => {
+            let errors = vec![error.to_string()];
+            let record = SyncRecord {
+                errors,
+                ..SyncRecord::default()
+            };
+            (record, found)
+        }
+    };
+    let plan = plan(&record, agents);
     (record, plan)
 }

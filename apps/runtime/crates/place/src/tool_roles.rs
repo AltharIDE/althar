@@ -45,19 +45,26 @@ fn choice(value: &Json) -> Option<Json> {
     Some(Json::Fields(read))
 }
 
-/// The choices of each kind; none at all where the setting doesn't read.
-fn read(text: Option<&str>) -> [Named; 2] {
-    let kept = text.and_then(|text| Json::parse(text).ok());
+/// The choices of each kind, each as it is kept; none where the setting isn't one Althar writes. A choice that doesn't read
+/// stays among the others as it is, and gives no role: who was kept from it isn't known.
+fn read(text: Option<&str>) -> Option<[Named; 2]> {
+    let Some(text) = text else {
+        return Some(Default::default());
+    };
+    let kept = Json::parse(text).ok()?;
+    kept.fields()?;
     let of = |kind: &str| -> Option<Named> {
-        (kept.as_ref()?.get(kind)?.fields()?.iter())
-            .map(|(name, value)| Some((name.clone(), choice(value)?)))
-            .collect()
+        let Some(named) = kept.get(kind) else {
+            return Some(Named::new());
+        };
+        let each = |(name, value): &(String, Json)| {
+            let read = choice(value).unwrap_or_else(|| value.clone());
+            (name.clone(), read)
+        };
+        Some(named.fields()?.iter().map(each).collect())
     };
     let [server, skill] = KINDS.map(of);
-    match (server, skill) {
-        (Some(server), Some(skill)) => [server, skill],
-        _ => Default::default(),
-    }
+    Some([server?, skill?])
 }
 
 /// Puts a named value where it stands, or last.
@@ -82,24 +89,31 @@ pub fn key(name: &str, repository: Option<&str>) -> String {
     }
 }
 
-/// The person's choices, as they are kept.
-#[derive(Clone, Debug, Default)]
-pub struct ToolRoles([Named; 2]);
+/// The person's choices, as they are kept; none where they can't be read, and then no role gets anything, as who was kept
+/// from what isn't known.
+#[derive(Clone, Debug)]
+pub struct ToolRoles(Option<[Named; 2]>);
 
 impl ToolRoles {
     pub fn read(connection: &Connection) -> Result<Self, ReadError> {
-        Ok(Self(read(kept(connection)?.as_deref())))
+        let read = read(kept(connection)?.as_deref());
+        if read.is_none() {
+            tracing::error!(
+                "Which roles get what doesn't read, so no role gets any server or skill"
+            );
+        }
+        Ok(Self(read))
     }
 
     fn choice(&self, kind: &str, name: &str) -> Option<&Json> {
-        let mut kinds = KINDS.iter().zip(&self.0);
+        let mut kinds = KINDS.iter().zip(self.0.as_ref()?);
         let (_, named) = kinds.find(|(of, _)| **of == kind)?;
         let (_, choice) = named.iter().find(|(there, _)| there == name)?;
         Some(choice)
     }
 
     /// Which roles get a server or a skill here: a project's own choice, else the one for every project, else `fallback`
-    /// (every role for the person's own; none for a repository's own server).
+    /// (every role for the person's own; none for a repository's own server). None where the choice doesn't read.
     pub fn of(
         &self,
         kind: &str,
@@ -107,7 +121,11 @@ impl ToolRoles {
         project_id: Option<&str>,
         fallback: &[ToolRole],
     ) -> Vec<ToolRole> {
-        let choice = self.choice(kind, key);
+        let kept = self.choice(kind, key);
+        if self.0.is_none() || kept.is_some_and(|kept| choice(kept).is_none()) {
+            return Vec::new();
+        }
+        let choice = kept;
         let its = project_id.and_then(|id| choice?.get("projects")?.get(id));
         match its.or_else(|| choice?.get("all")) {
             Some(Json::List(chosen)) => {
@@ -153,7 +171,8 @@ fn keep(
     change: impl FnOnce(&mut Named),
 ) -> Result<(), ActError> {
     let kept = writing.read(|connection| kept(connection).map_err(ActError::from))?;
-    let mut roles = read(kept.as_deref());
+    let unread = || ReadError::unreadable("which roles get what", "the setting doesn't read");
+    let mut roles = read(kept.as_deref()).ok_or_else(unread)?;
     if let Some((_, named)) = KINDS.iter().zip(&mut roles).find(|(of, _)| **of == kind) {
         change(named);
     }
@@ -162,11 +181,19 @@ fn keep(
     Ok(settings::keep(writing, settings::AGENT_TOOLS, Some(text))?)
 }
 
-/// One of a kind's choices, its fields.
+/// The fields of one of the values under a name; none where it isn't there, or has none.
 fn its(named: &Named, name: &str) -> Named {
-    let choice = named.iter().find(|(there, _)| there == name);
-    let fields = choice.and_then(|(_, choice)| choice.fields());
+    let value = named.iter().find(|(there, _)| there == name);
+    let fields = value.and_then(|(_, value)| value.fields());
     fields.unwrap_or_default().to_vec()
+}
+
+/// One of a kind's choices, its fields; none of one that doesn't read, which is chosen afresh.
+fn chosen(named: &Named, name: &str) -> Named {
+    let kept = named.iter().find(|(there, _)| there == name);
+    let read = kept.and_then(|(_, kept)| choice(kept));
+    read.and_then(|read| read.fields().map(<[_]>::to_vec))
+        .unwrap_or_default()
 }
 
 /// Which roles get a server or a skill: in every project, or in one of their own choosing.
@@ -181,7 +208,7 @@ pub fn set_roles(
         .map(|role| Json::Text(role.as_str().to_owned()));
     let roles = Json::List(roles.collect());
     change(writing, kind, |named| {
-        let mut choice = its(named, key);
+        let mut choice = self::chosen(named, key);
         match project_id {
             None => put(&mut choice, "all", roles),
             Some(project_id) => {
@@ -198,7 +225,7 @@ pub fn set_roles(
 /// stand.
 pub fn every_role(writing: &Writing<'_>, skill: &str) -> Result<(), ActError> {
     change(writing, "skill", |named| {
-        let mut choice = its(named, skill);
+        let mut choice = chosen(named, skill);
         choice.retain(|(field, _)| field != "all");
         put(named, skill, Json::Fields(choice));
     })
@@ -223,6 +250,10 @@ pub fn set_in_project(
 ) -> Result<(), ActError> {
     change(writing, kind, |named| {
         let its = named.iter().find(|(there, _)| there == name);
+        // One that doesn't read stays closed to every project.
+        if its.is_some_and(|(_, kept)| choice(kept).is_none()) {
+            return;
+        }
         let next = pressed(its.map(|(_, choice)| choice), project_id, on);
         put(named, name, next);
     })
@@ -247,26 +278,43 @@ fn pressed(its: Option<&Json>, project_id: &str, on: bool) -> Json {
 mod tests {
     use super::*;
 
+    const LEAD: &[ToolRole] = &[ToolRole::Lead];
+
+    fn of(text: &str, name: &str) -> Vec<ToolRole> {
+        ToolRoles(read(Some(text))).of("server", name, None, EVERY)
+    }
+
     #[test]
-    fn a_setting_that_does_not_read_is_none_of_it() {
-        let read = |text| read(Some(text)).map(|named| Json::Fields(named).text());
-        assert_eq!(
-            read(
-                r#"{"skill":{},"server":{"books":{"projects":{"p":[]},"all":["lead"],"more":1}}}"#
-            ),
-            [
-                r#"{"books":{"all":["lead"],"projects":{"p":[]}}}"#.to_owned(),
-                "{}".to_owned()
-            ]
-        );
-        for text in [
-            "",
-            "[]",
-            r#"{"server":{}}"#,
-            r#"{"server":{"books":{"all":null}},"skill":{}}"#,
-            r#"{"server":{"books":{"all":[1]}},"skill":{"notes":{}}}"#,
+    fn a_choice_that_does_not_read_gives_no_role_and_costs_the_others_nothing() {
+        for bad in [
+            r#"{"all":null}"#,
+            r#"{"all":[1]}"#,
+            "null",
+            r#"{"projects":[]}"#,
         ] {
-            assert_eq!(read(text), ["{}", "{}"], "{text}");
+            let text = format!(r#"{{"server":{{"books":{bad},"mail":{{"all":["lead"]}}}}}}"#);
+            assert_eq!(of(&text, "books"), [], "{bad}");
+            assert_eq!(of(&text, "mail"), LEAD, "{bad}");
+            assert_eq!(of(&text, "other"), EVERY, "{bad}");
+            // Kept as it is while another is changed.
+            let [server, _] = read(Some(&text)).expect("read");
+            assert!(Json::Fields(server).text().contains(bad), "{bad}");
         }
+        let text =
+            r#"{"skill":{},"server":{"books":{"projects":{"p":[]},"all":["lead"],"more":1}}}"#;
+        let [server, _] = read(Some(text)).expect("read");
+        let kept = r#"{"books":{"all":["lead"],"projects":{"p":[]}}}"#;
+        assert_eq!(Json::Fields(server).text(), kept);
+    }
+
+    #[test]
+    fn a_setting_that_does_not_read_gives_no_role_anything() {
+        for text in ["", "[]", r#"{"server":[]}"#] {
+            assert_eq!(of(text, "books"), [], "{text}");
+        }
+        assert_eq!(
+            ToolRoles(read(None)).of("server", "books", None, EVERY),
+            EVERY
+        );
     }
 }

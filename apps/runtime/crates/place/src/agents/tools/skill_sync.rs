@@ -35,6 +35,23 @@ pub struct SkillLink {
     /// Where the person's own link pointed that this one is in the place of.
     #[serde(default)]
     pub before: Option<String>,
+    /// Kept before it is made, and not known to be yet: Althar stopped part-way through it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub began: bool,
+    /// Where Althar's own link went before, while this one is begun.
+    #[serde(default)]
+    pub was: Option<String>,
+}
+
+impl SkillLink {
+    /// Whether it is still the one Althar made, however the system writes where it goes.
+    fn is_mine(&self) -> bool {
+        let link = Path::new(&self.link);
+        let same = || {
+            is_link(link) && real(link).is_some_and(|to| real(Path::new(&self.target)) == Some(to))
+        };
+        points_at(link).as_ref() == Some(&self.target) || same()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +70,8 @@ pub struct SkillRecord {
 }
 
 impl SkillRecord {
-    pub fn read(folder: &Path) -> Self {
+    /// An empty one where there is none yet; one that can't be read is an error, and nothing is written over it.
+    pub fn read(folder: &Path) -> io::Result<Self> {
         records::read(folder, FILE)
     }
 
@@ -65,6 +83,11 @@ impl SkillRecord {
         self.linked
             .iter()
             .find(|each| each.agent == agent && each.name == name)
+    }
+
+    fn without(&mut self, agent: SyncedAgent, name: &str) {
+        self.linked
+            .retain(|each| !(each.agent == agent && each.name == name));
     }
 }
 
@@ -107,6 +130,14 @@ fn skills_in(agent: SyncedAgent, folder: &Path) -> Vec<Found> {
         })
     });
     found.collect()
+}
+
+/// The person's links in one agent's folder that lead to no skill now, as where its disk is away: each is left as it is.
+fn away_in(agent: SyncedAgent, folder: &Path) -> Vec<(SyncedAgent, String)> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let away = entries.filter(|entry| is_link(&entry.path()));
+    let named = away.filter_map(|entry| entry.file_name().into_string().ok());
+    named.map(|name| (agent, name)).collect()
 }
 
 /// How a skill stands in one agent.
@@ -158,13 +189,19 @@ pub struct SkillPlan {
 pub fn plan(theirs: &Computer, record: &SkillRecord) -> SkillPlan {
     let folders = folders(theirs);
     let mut found: Vec<Found> = Vec::new();
+    let mut away = Vec::new();
     for agent in SyncedAgent::ALL {
         found.extend(skills_in(agent, &folders[agent]));
+        away.extend(away_in(agent, &folders[agent]));
     }
+    away.retain(|(agent, name)| {
+        let is = |each: &Found| each.agent == *agent && each.name == *name;
+        record.link(*agent, name).is_none() && !found.iter().any(is)
+    });
     let mut plan = SkillPlan::default();
     for name in named(found.iter().map(|each| each.name.as_str())) {
         let copies: Vec<&Found> = found.iter().filter(|each| each.name == name).collect();
-        let row = plan.skill(record, name, &copies);
+        let row = plan.skill(record, name, &copies, &away);
         plan.here.push((name.to_owned(), row));
     }
     plan
@@ -172,7 +209,13 @@ pub fn plan(theirs: &Computer, record: &SkillRecord) -> SkillPlan {
 
 impl SkillPlan {
     /// Plans one skill, and gives how it stands in each agent.
-    fn skill(&mut self, record: &SkillRecord, name: &str, copies: &[&Found]) -> Each<SkillHere> {
+    fn skill(
+        &mut self,
+        record: &SkillRecord,
+        name: &str,
+        copies: &[&Found],
+        away: &[(SyncedAgent, String)],
+    ) -> Each<SkillHere> {
         let mut versions: Vec<&Found> = Vec::new();
         for one in copies {
             let same = |other: &&Found| other.real == one.real || other.text == one.text;
@@ -190,6 +233,8 @@ impl SkillPlan {
                     Some(_) => SkillHere::Linked,
                     None => SkillHere::In,
                 }
+            } else if away.iter().any(|(of, there)| *of == agent && there == name) {
+                SkillHere::In
             } else if out(agent) {
                 SkillHere::Out
             } else {
@@ -271,139 +316,198 @@ fn points_at(link: &Path) -> Option<String> {
     to.into_os_string().into_string().ok()
 }
 
-/// Points a link elsewhere: where that fails, it is as it was.
-fn point(link: &Path, was: Option<&str>, target: &str) -> io::Result<()> {
-    if was.is_some() || is_link(link) {
+/// Points a link elsewhere, or makes it: where that fails, it is as it was.
+fn point(link: &Path, target: &str) -> io::Result<()> {
+    let was = points_at(link);
+    if is_link(link) {
         take_out(link)?;
     }
     make_link(target, link).inspect_err(|_| {
         if let Some(was) = was {
             // Said by the failure itself: nothing more can be done here.
-            let _ = make_link(was, link);
+            let _ = make_link(&was, link);
         }
     })
 }
 
-/// Makes one link, and what is kept of it; none where something of the person's is in its place.
-fn linked(
-    record: &SkillRecord,
-    folder: &Path,
-    one: Linking,
-    now: &str,
-) -> io::Result<Option<SkillLink>> {
+/// A link begun as Althar stopped: made, it is Althar's; taken out with nothing in its place, the one that was there is
+/// pointed back.
+fn finished(each: &SkillLink) -> io::Result<Option<SkillLink>> {
+    let link = Path::new(&each.link);
+    let over = SkillLink {
+        began: false,
+        was: None,
+        ..each.clone()
+    };
+    if each.is_mine() {
+        return Ok(Some(over));
+    }
+    let back = each.was.as_ref().or(each.before.as_ref());
+    if let Some(back) = back.filter(|_| !is_link(link) && !link.exists()) {
+        std::fs::create_dir_all(link.parent().unwrap_or(Path::new("")))?;
+        make_link(back, link)?;
+    }
+    let was = each
+        .was
+        .clone()
+        .filter(|was| points_at(link).as_ref() == Some(was));
+    Ok(was.map(|target| SkillLink { target, ..over }))
+}
+
+/// What the person did to Althar's links since, taken into the record: one they took out is kept out there; one they
+/// pointed elsewhere is theirs, and their pick of it asked again.
+fn took_in(record: &mut SkillRecord) {
+    for each in std::mem::take(&mut record.linked) {
+        if each.began {
+            // One that can't be yet stays begun, and is made or pointed back at another look.
+            let over = finished(&each).unwrap_or(Some(each));
+            record.linked.extend(over);
+        } else if each.is_mine() {
+            record.linked.push(each);
+        } else if !is_link(Path::new(&each.link)) {
+            with(&mut record.kept_out[each.agent], &each.name);
+        } else if record.picks.get(&each.name) != Some(&Way::Apart) {
+            record.picks.remove(&each.name);
+        }
+    }
+}
+
+/// Makes one link, kept before it is made: stopped part-way, what stood there is still known. Nothing is made where
+/// something of the person's is in its place.
+fn linked(io: &Io, record: &mut SkillRecord, folder: &Path, one: Linking) -> io::Result<()> {
     let link = folder.join(&one.name);
     std::fs::create_dir_all(folder)?;
-    let was = points_at(&link);
     if !is_link(&link) && link.exists() {
-        return Ok(None);
+        return Ok(());
     }
-    let mine = record.link(one.agent, &one.name);
-    let before = match mine {
-        Some(mine) => mine.before.clone(),
-        None => was.clone(),
-    };
-    point(&link, was.as_deref(), &one.target)?;
-    Ok(Some(SkillLink {
+    let mine = record.link(one.agent, &one.name).cloned();
+    let made = SkillLink {
         agent: one.agent,
-        name: one.name,
         link: link.to_string_lossy().into_owned(),
         target: one.target,
-        at: now.to_owned(),
-        before,
-    }))
+        at: io.now.to_string(),
+        before: match &mine {
+            Some(mine) => mine.before.clone(),
+            None => points_at(&link),
+        },
+        began: true,
+        was: mine.as_ref().map(|mine| mine.target.clone()),
+        name: one.name,
+    };
+    record.without(made.agent, &made.name);
+    record.linked.push(made.clone());
+    let done = record.write(&io.folder);
+    let done = done.and_then(|()| point(&link, &made.target));
+    record.linked.pop();
+    match &done {
+        Ok(()) => record.linked.push(SkillLink {
+            began: false,
+            was: None,
+            ..made
+        }),
+        Err(_) => record.linked.extend(mine),
+    }
+    record.write(&io.folder)?;
+    done
 }
 
 /// Makes what the plan says, while the switch is on: each link in the agent's own folder; nothing else is touched. Each of
 /// these is done off the threads that answer.
 pub fn reconcile(io: &Io) -> io::Result<()> {
-    let mut record = SkillRecord::read(&io.folder);
-    // A link Althar made that the person took out: kept out there.
-    let (there, gone) =
-        (record.linked.into_iter()).partition(|each| is_link(Path::new(&each.link)));
-    record.linked = there;
-    for SkillLink { agent, name, .. } in &gone as &Vec<SkillLink> {
-        with(&mut record.kept_out[*agent], name);
-    }
+    let mut record = SkillRecord::read(&io.folder)?;
+    took_in(&mut record);
+    // Nothing is linked where what is linked couldn't be kept.
+    record.write(&io.folder)?;
     if !record.on {
-        return record.write(&io.folder);
+        return Ok(());
     }
     let plan = plan(&io.theirs, &record);
     let folders = folders(&io.theirs);
-    record.errors = Vec::new();
-    // Nothing is linked where what is linked couldn't be kept.
-    record.write(&io.folder)?;
-    for one in plan.relinks.into_iter().chain(plan.links) {
-        let folder = &folders[one.agent];
-        match linked(&record, folder, one, &io.now) {
-            Ok(Some(link)) => {
-                record
-                    .linked
-                    .retain(|each| !(each.agent == link.agent && each.name == link.name));
-                record.linked.push(link);
-                record.write(&io.folder)?;
+    let mut errors = Vec::new();
+    // One kept out that couldn't be taken back yet: tried again now, or said again.
+    for each in record.linked.clone() {
+        if record.kept_out[each.agent].contains(&each.name) {
+            match unlink(&each) {
+                Ok(()) => record.without(each.agent, &each.name),
+                Err(error) => errors.push(error.to_string()),
             }
-            Ok(None) => {}
-            Err(error) => record.errors.push(error.to_string()),
         }
     }
+    for one in plan.relinks.into_iter().chain(plan.links) {
+        if let Err(error) = linked(io, &mut record, &folders[one.agent], one) {
+            errors.push(error.to_string());
+        }
+    }
+    record.errors = errors;
     record.write(&io.folder)
 }
 
 /// Takes one link out, where it is still the one Althar made, and points one of the person's own back.
-fn unlink(each: &SkillLink) {
+fn unlink(each: &SkillLink) -> io::Result<()> {
     let link = Path::new(&each.link);
-    let was = points_at(link).filter(|to| *to == each.target);
-    let Some(was) = was.filter(|_| is_link(link)) else {
-        return;
-    };
-    let done = match &each.before {
-        Some(before) => point(link, Some(&was), before),
+    if !each.is_mine() {
+        return Ok(());
+    }
+    match &each.before {
+        Some(before) => point(link, before),
         None => take_out(link),
-    };
-    if let Err(error) = done {
-        tracing::warn!(%error, "A link Althar made to a skill couldn't be taken out");
     }
 }
 
+/// How the switch stands, and what it would link: for Settings, which says a record that can't be read.
+pub fn state(theirs: &Computer, folder: &Path) -> (SkillRecord, SkillPlan) {
+    let record = SkillRecord::read(folder).unwrap_or_else(|error| SkillRecord {
+        errors: vec![error.to_string()],
+        ..SkillRecord::default()
+    });
+    let plan = plan(theirs, &record);
+    (record, plan)
+}
+
 pub fn turn_on(io: &Io) -> io::Result<()> {
-    let mut record = SkillRecord::read(&io.folder);
+    let mut record = SkillRecord::read(&io.folder)?;
     record.on = true;
     record.write(&io.folder)?;
     reconcile(io)
 }
 
-/// Off: the links stay, the person's now, or come out; the skills themselves never move.
+/// Off: the links stay, the person's now, or come out; the skills themselves never move. One that couldn't come out stays
+/// Althar's, and is said.
 pub fn turn_off(io: &Io, takes_back: bool) -> io::Result<()> {
-    let mut record = SkillRecord::read(&io.folder);
-    let linked = std::mem::take(&mut record.linked);
-    if takes_back {
-        linked.iter().for_each(unlink);
-    }
+    let mut record = SkillRecord::read(&io.folder)?;
+    took_in(&mut record);
     record.on = false;
+    record.errors = Vec::new();
+    for each in std::mem::take(&mut record.linked) {
+        if let Err(error) = if takes_back { unlink(&each) } else { Ok(()) } {
+            record.errors.push(error.to_string());
+            record.linked.push(each);
+        }
+    }
     record.write(&io.folder)
 }
 
 pub fn keep_out(io: &Io, agent: SyncedAgent, name: &str) -> io::Result<()> {
-    let mut record = SkillRecord::read(&io.folder);
-    if let Some(mine) = record.link(agent, name) {
-        unlink(mine);
+    let mut record = SkillRecord::read(&io.folder)?;
+    took_in(&mut record);
+    record.errors = Vec::new();
+    match record.link(agent, name).map(unlink) {
+        Some(Err(error)) => record.errors.push(error.to_string()),
+        _ => record.without(agent, name),
     }
-    record
-        .linked
-        .retain(|each| !(each.agent == agent && each.name == name));
     with(&mut record.kept_out[agent], name);
     record.write(&io.folder)
 }
 
 pub fn put_back(io: &Io, agent: SyncedAgent, name: &str) -> io::Result<()> {
-    let mut record = SkillRecord::read(&io.folder);
+    let mut record = SkillRecord::read(&io.folder)?;
     record.kept_out[agent].retain(|each| each != name);
     record.write(&io.folder)?;
     reconcile(io)
 }
 
 pub fn pick(io: &Io, name: &str, way: Way) -> io::Result<()> {
-    let mut record = SkillRecord::read(&io.folder);
+    let mut record = SkillRecord::read(&io.folder)?;
     record.picks.insert(name.to_owned(), way);
     record.write(&io.folder)?;
     reconcile(io)

@@ -66,17 +66,35 @@ pub(super) fn json_in(folder: &Path, name: &str) -> Option<Value> {
     parse(&String::from_utf8_lossy(&text)).ok()
 }
 
-/// One of its files as it is read; what it is without one, where there is none or it is damaged. A part that can't be read
-/// is left out alone, never the rest with it: what Althar wrote in the person's files is known only from here.
-pub(super) fn read<T: DeserializeOwned + Default>(folder: &Path, name: &str) -> T {
-    let Some(kept) = json_in(folder, name) else {
-        return T::default();
+/// Why one of its files isn't read, in words, as an `InvalidData` error: what it keeps there is known only from there, so
+/// it is never taken for an empty one, which would be written over it.
+fn unread(path: &Path) -> io::Error {
+    let path = path.display();
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "Althar can’t read what it keeps in {path}, so it changes nothing in your agents until it can."
+        ),
+    )
+}
+
+/// One of its files as it is read; what it is without one, only where there is none. One there that isn't JSON, or can't be
+/// opened, is an error that says so. A part that can't be read is left out alone, never the rest with it.
+pub(super) fn read<T: DeserializeOwned + Default>(folder: &Path, name: &str) -> io::Result<T> {
+    let path = folder.join(name);
+    let text = match std::fs::read(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+        read => read.map_err(|_| unread(&path))?,
     };
+    let kept = parse(&String::from_utf8_lossy(&text)).map_err(|_| unread(&path))?;
+    if !kept.is_object() {
+        return Err(unread(&path));
+    }
     if let Ok(read) = T::deserialize(&kept) {
-        return read;
+        return Ok(read);
     }
     let Value::Object(fields) = kept else {
-        return T::default();
+        return Ok(T::default());
     };
     let fields = fields.into_iter().filter_map(|(name, value)| {
         let reads = |value: Value| {
@@ -100,7 +118,7 @@ pub(super) fn read<T: DeserializeOwned + Default>(folder: &Path, name: &str) -> 
         };
         Some((name, value))
     });
-    T::deserialize(Value::Object(fields.collect())).unwrap_or_default()
+    Ok(T::deserialize(Value::Object(fields.collect())).unwrap_or_default())
 }
 
 /// A value without its fields that are null: a field that isn't there is left out, as the TypeScript's records have it.
@@ -124,18 +142,36 @@ pub(super) fn write<T: Serialize>(folder: &Path, name: &str, kept: &T) -> io::Re
     write_value(folder, name, &without_nulls(serde_json::to_value(kept)?))
 }
 
-/// Writes one of its files whole or not at all: to a file beside it, then moved over it. Only the person reads it, as
-/// what it keeps of a server may hold what they wrote out there.
+/// Writes one of its files whole or not at all. Only the person reads it, as what it keeps of a server may hold what they
+/// wrote out there.
 pub(super) fn write_value(folder: &Path, name: &str, kept: &Value) -> io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let text = stringify_spaced(kept) + "\n";
+    put(&folder.join(name), text.as_bytes())
+}
+
+/// Puts a file whole or not at all: beside it first, then moved over it. Only the person reads it.
+pub(super) fn put(path: &Path, holds: &[u8]) -> io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
     let mut beside = tempfile::Builder::new()
         .prefix(&format!("{name}."))
         .suffix(".tmp")
-        .tempfile_in(folder)?;
-    beside.write_all(text.as_bytes())?;
+        .tempfile_in(path.parent().unwrap_or(Path::new("")))?;
+    beside.write_all(holds)?;
     beside.as_file().sync_all()?;
-    beside.persist(folder.join(name))?;
+    beside.persist(path)?;
+    Ok(())
+}
+
+/// Leaves a file for the person alone to read, however it was made.
+pub(super) fn private(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mode = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600);
+        std::fs::set_permissions(path, mode)?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 
@@ -162,7 +198,7 @@ mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         let kept = r#"{"on":true,"added":["claude","another"],"seen":{"claude":3,"codex":["a"]},"errors":7}"#;
         std::fs::write(folder.path().join("kept.json"), kept).expect("written");
-        let read: Kept = read(folder.path(), "kept.json");
+        let read: Kept = read(folder.path(), "kept.json").expect("read");
         let mut seen: Each<Vec<String>> = Each::default();
         seen.codex.push("a".to_owned());
         let errors = Vec::new();
@@ -175,5 +211,20 @@ mod tests {
                 errors
             }
         );
+    }
+
+    #[test]
+    fn one_that_cant_be_read_is_never_an_empty_one() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let read = || read::<Kept>(folder.path(), "kept.json");
+        assert_eq!(read().expect("none yet"), Kept::default());
+        for kept in ["", "{\"on\": tr", "[]"] {
+            std::fs::write(folder.path().join("kept.json"), kept).expect("written");
+            let error = read().expect_err(kept);
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+        std::fs::remove_file(folder.path().join("kept.json")).expect("gone");
+        std::fs::create_dir(folder.path().join("kept.json")).expect("a folder in its place");
+        read().expect_err("a folder");
     }
 }
