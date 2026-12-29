@@ -1,6 +1,7 @@
 //! What is done outside Althar is done once: by its key, over an answer lost and a launch that ended as it was asked.
 
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_connectors::model::Product;
@@ -8,7 +9,7 @@ use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
 use althar_rt_store::ActError;
 use althar_rt_workflow::failed::Failed;
-use althar_rt_workflow::outward::{Action, Outside, Stands};
+use althar_rt_workflow::outward::{Action, Again, Outside, Stands};
 
 use crate::stage::Stage;
 use crate::support::home::PROJECT;
@@ -32,6 +33,7 @@ fn action(key: &str, retryable: bool) -> Action {
         key: key.to_owned(),
         request: Json::Fields(vec![("body".to_owned(), Json::from("hi"))]),
         retryable,
+        again: None,
     }
 }
 
@@ -210,4 +212,67 @@ async fn what_it_was_wanted_for_no_longer_standing_leaves_it_undone_and_unrecord
     let receipts: i64 = stage.one("SELECT count(*) FROM mutation_receipts");
     let work: i64 = stage.one("SELECT count(*) FROM work_items");
     assert_eq!((receipts, work), (0, 0));
+}
+
+#[tokio::test]
+async fn one_that_never_got_there_is_asked_again_at_once_and_one_whose_answer_is_not_known_a_while_after()
+ {
+    let (stage, calls) = (Stage::new().await, AtomicU32::new(0));
+    let outside = outside(&stage, 1);
+    let undone = async {
+        calls.fetch_add(1, Ordering::Relaxed);
+        let failed = ConnectorFailed::new(Product::GitHub, Reason::Unreachable, "Timed out");
+        Err(failed.nothing_done())
+    };
+    let done = outside
+        .act(action("read", false), None, |_: &i64| true, undone)
+        .await;
+    assert!(matches!(done, Err(Failed::Host(_))));
+    let kept = said("failed", "failed", Some("Timed out"));
+    assert_eq!(stands(&stage, "read"), kept);
+    let done = outside
+        .act(action("read", false), None, |_| true, asked(&calls, Ok(1)))
+        .await;
+    assert_eq!(done.unwrap(), 1);
+
+    // One whose answer was lost, and one its service only said it would do: 5 is it done.
+    let hour = Duration::from_secs(3_600);
+    let done_again = |key: &str| Action {
+        again: Some(Again {
+            after: hour,
+            done: |kept| *kept == Json::from(5),
+        }),
+        ..action(key, false)
+    };
+    let lost = asked(&calls, Err((Reason::Unreachable, "Timed out")));
+    let first = outside
+        .act(done_again("lost"), None, |_: &i64| true, lost)
+        .await;
+    assert!(matches!(first, Err(Failed::Host(_))));
+    let taken = asked(&calls, Ok(4));
+    let first = outside
+        .act(done_again("taken"), None, |_| true, taken)
+        .await;
+    assert_eq!(first.unwrap(), 4);
+    stage
+        .home
+        .clock
+        .advance(hour - Duration::from_secs(1))
+        .await;
+    let soon = asked(&calls, Ok(5));
+    let soon = outside.act(done_again("lost"), None, |_| true, soon).await;
+    assert!(is_uncertain(&soon));
+    let soon = asked(&calls, Ok(5));
+    let soon = outside.act(done_again("taken"), None, |_| true, soon).await;
+    assert_eq!(soon.unwrap(), 4);
+    assert_eq!(calls.load(Ordering::Relaxed), 4);
+    stage.home.clock.advance(Duration::from_secs(2)).await;
+    for key in ["lost", "taken", "lost", "taken"] {
+        let later = asked(&calls, Ok(5));
+        let later = outside.act(done_again(key), None, |_| true, later).await;
+        assert_eq!(later.unwrap(), 5);
+        // Done, it is asked no more, however long after.
+        stage.home.clock.advance(hour * 2).await;
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 6);
 }

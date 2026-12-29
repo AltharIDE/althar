@@ -221,12 +221,14 @@ pub fn code_words(code: &ErrorCode) -> Option<String> {
                 into: code.into.as_deref(),
                 files: &files,
                 detail: &code.detail,
+                change: code.change.as_deref(),
             };
             pick!(general.cant_merge, &code.why, ErrorCodeCantMergeWhy {
                 PullRequest => pull_request(), Settled => settled(), Changed => changed(),
                 Conflicts => conflicts(of), Resolving => resolving(of), Busy => busy(of),
                 Submodule => submodule(of), Unreadable => unreadable(), Untracked => untracked(of),
                 Moved => moved(of), Missing => missing(), Nothing => nothing(of),
+                Astray => astray(of),
             })
         }
         ErrorCode::NotInWorkspace(code) => {

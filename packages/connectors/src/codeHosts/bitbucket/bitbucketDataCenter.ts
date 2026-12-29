@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 import { type Access, type AccessReason, line } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { updateInCopy } from '../branchUpdate'
-import { ConnectorFailed } from '../../http/errors'
+import { ConnectorFailed, nothingDone } from '../../http/errors'
 import { DataCenterMerge, dataCenterRulesOf } from './bitbucketRules'
 import { type Http, makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeBitbucketDataCenterReleases } from './bitbucketDataCenterReleases'
@@ -774,7 +774,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
     merge: (repository, change, how) =>
       Effect.gen(function* () {
         const url = pull(repository, change.number)
-        const now = yield* http.json(PullAnswer, 'GET', url)
+        const now = yield* nothingDone(http.json(PullAnswer, 'GET', url))
         const head = now.fromRef.latestCommit ?? null
         // The head Althar last saw, or a 409 as GitHub's; the version read guards the moment between.
         if (change.headSha !== null && head !== null && head !== change.headSha)
@@ -784,7 +784,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
             status: 409,
             message: `The pull request moved on to ${head.slice(0, 12)} since ${change.headSha.slice(0, 12)} was seen`,
           })
-        const { enabled, chosen } = strategiesOf(yield* http.cached(Settings, `${base(repository)}/settings/pull-requests`))
+        const { enabled, chosen } = strategiesOf(yield* nothingDone(http.cached(Settings, `${base(repository)}/settings/pull-requests`)))
         // The way asked for, where the repository allows one of its strategies; else the one it chose.
         const strategy =
           (how?.method === undefined
@@ -804,7 +804,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
               (error) =>
                 Effect.gen(function* () {
                   // 409 is Data Center's word for a version out of date and for a merge it won't make: asking whether it can says which.
-                  const can = yield* http.json(Mergeability, 'GET', `${url}/merge`)
+                  const can = yield* nothingDone(http.json(Mergeability, 'GET', `${url}/merge`))
                   if (can.canMerge) return yield* Effect.fail(error)
                   const why = (can.vetoes ?? []).flatMap((veto) => {
                     const words = veto.detailedMessage ?? veto.summaryMessage ?? ''

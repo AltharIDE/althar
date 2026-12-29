@@ -45,7 +45,8 @@ pub fn id(kind: &str, number: u32) -> String {
     format!("{kind}_{number:032}")
 }
 
-/// A stage with #2 open from the second folder, stacked on #1.
+/// A stage with #2 open from the second folder, stacked on #1. Neither folder is on this computer, so git is asked nothing of
+/// what was committed there.
 pub async fn stacked() -> Stage {
     let stage = stage("toward) VALUES ('althar/round-up'", "/nowhere").await;
     let above = stage.host.add_pull_request(FakePullRequest {
@@ -58,7 +59,10 @@ pub async fn stacked() -> Stage {
         ..FakePullRequest::default()
     });
     stage.run(&format!(
-        "INSERT INTO external_links (id, project_id, task_id, connection_id, product, kind, external_id, ref, key, url, snapshot,
+        "INSERT INTO repository_bindings (id, project_id, slug, role, display_name, default_base_ref, created_at)
+           VALUES ('{repository}', '{PROJECT}', 'api', 'primary', 'api', 'origin/main', '{AT}');
+         UPDATE folders SET access = 'read';
+         INSERT INTO external_links (id, project_id, task_id, connection_id, product, kind, external_id, ref, key, url, snapshot,
              listening, cursor, created_at, updated_at, state)
            SELECT '{second}', project_id, task_id, connection_id, product, kind, '{external}', 'meridian/api#2', '#2', '{url}',
              json_set(snapshot, '$.number', 2, '$.url', '{url}', '$.target', 'althar/round-up', '$.headSha', '{head}'),
@@ -72,6 +76,7 @@ pub async fn stacked() -> Stage {
         head = "b".repeat(40),
         change = id("rchg", 2),
         set = id("cset", 1),
+        repository = id("repo", 1),
         binding = id("repo", 2),
         folder = id("ws", 2),
     ));

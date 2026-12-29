@@ -1,0 +1,405 @@
+//! A task's work merged here, where it has no pull request: what the person saw, in every repository or in none, with their own
+//! work in its checkouts as it was, and said once whatever stopped Althar on the way.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use althar_kit::errors::{ErrorCode, MergeRefusal, OpenRefusal};
+use althar_rt_store::{ActError, ReadError};
+use althar_rt_workflow::failed::Failed;
+use serde_json::json;
+
+use crate::merged::id;
+use crate::opening::{BRANCH, Ready};
+use crate::pushing::head;
+use crate::stage::{Stage, TASK, person};
+use crate::waiting::{commit, git};
+
+const STATE: &str = "SELECT state FROM tasks";
+const DONE: &str = "SELECT payload FROM record_events WHERE type = 'task.done'";
+
+/// A task whose folder is a worktree of the person's checkout, which is on main.
+struct Here {
+    on: Ready,
+    tree: PathBuf,
+}
+
+/// The repository at `root` has its branch in a worktree, and is on main itself.
+fn apart(root: &Path, tree: &Path) {
+    git(root, &["switch", "-q", "main"]);
+    let tree = tree.to_str().unwrap();
+    git(root, &["worktree", "add", "-q", tree, BRANCH]);
+}
+
+impl Here {
+    async fn new() -> Self {
+        let on = Ready::new().await;
+        let tree = on.root.path().join("tree");
+        apart(&on.work, &tree);
+        on.stage.run(&format!(
+            "UPDATE folders SET path = '{}'",
+            tree.to_str().unwrap()
+        ));
+        Self { on, tree }
+    }
+
+    /// With a second repository the task works in, called web, whose checkout is on main.
+    async fn of_two() -> (Self, PathBuf, PathBuf) {
+        let here = Self::new().await;
+        here.on.changes_web();
+        let [web, tree] = ["web", "web-tree"].map(|name| here.on.root.path().join(name));
+        apart(&web, &tree);
+        here.stage().run(&format!(
+            "UPDATE folders SET path = '{}' WHERE id <> '{}'",
+            tree.to_str().unwrap(),
+            id("ws", 1)
+        ));
+        (here, web, tree)
+    }
+
+    fn stage(&self) -> &Stage {
+        &self.on.stage
+    }
+
+    fn main(&self) -> String {
+        head(&self.on.work, "main")
+    }
+
+    async fn merge_at(&self, heads: &[(&str, &str)]) -> Result<(), Failed> {
+        let heads = heads
+            .iter()
+            .map(|(slug, head)| (slug.to_string(), head.to_string()));
+        let changes = &self.stage().changes;
+        let merging = changes.merge_here(person(), TASK.to_owned(), heads.collect());
+        let merged = merging.await;
+        self.stage().home.background.settled().await;
+        merged
+    }
+
+    /// The person merges what its branch is on.
+    async fn merge(&self) -> Result<(), Failed> {
+        self.merge_at(&[("api", &head(&self.tree, "HEAD"))]).await
+    }
+
+    async fn push(&self) -> Result<(), Failed> {
+        let changes = &self.stage().changes;
+        changes.push_here(person(), TASK.to_owned()).await
+    }
+
+    fn marks(&self, root: &Path) -> String {
+        git(root, &["for-each-ref", "refs/althar/merging"])
+    }
+
+    /// Althar stopped with this marked in `roots`, and the branches as they are.
+    fn marked(&self, roots: &[&Path], merges: &[(u32, &str, &str, &str)]) {
+        let merges = merges.iter().map(|(folder, from, to, seen)| {
+            json!({ "folder": id("ws", *folder), "base": "main", "from": from, "to": to, "seen": seen })
+        });
+        let merges: Vec<_> = merges.collect();
+        let words = json!({ "at": "2026-11-02T08:00:00.000Z", "merges": merges, "warnings": [] });
+        for root in roots {
+            let mark = ["commit-tree", "-m", &words.to_string(), "HEAD^{tree}"];
+            let mark = git(root, &mark);
+            git(
+                root,
+                &["update-ref", &format!("refs/althar/merging/{TASK}"), &mark],
+            );
+        }
+    }
+}
+
+/// Why it wasn't merged, into what, the files, and the detail.
+fn cant(merged: Result<(), Failed>) -> (MergeRefusal, String, Vec<String>, String) {
+    let code = match merged.unwrap_err() {
+        Failed::Act(ActError::Refused(code) | ActError::Said { code, .. }) => *code,
+        other => panic!("another refusal: {other:?}"),
+    };
+    match code {
+        ErrorCode::CantMerge {
+            why,
+            into,
+            files,
+            detail,
+            ..
+        } => (why, into.unwrap_or_default(), files, detail),
+        other => panic!("another refusal: {other:?}"),
+    }
+}
+
+fn why(merged: Result<(), Failed>) -> MergeRefusal {
+    cant(merged).0
+}
+
+#[tokio::test]
+async fn it_goes_into_the_persons_checkout_credited_and_the_task_is_done_as_theirs() {
+    let here = Here::new().await;
+    fs::write(here.on.work.join("a.txt"), "the person's\n").unwrap();
+    here.merge().await.unwrap();
+    // The commit was made again as it is sent, and its own branch is on it.
+    assert_eq!(here.main(), head(&here.tree, "HEAD"));
+    assert!(here.on.work.join("b.txt").exists());
+    assert_eq!(git(&here.on.work, &["status", "--porcelain"]), "M a.txt");
+    assert_eq!(here.stage().one::<String>(STATE), "done");
+    assert_eq!(here.stage().lines(), ["Merged into main here."]);
+    let done: String = here.stage().one(DONE);
+    let merged = r#"{"merged":true,"here":[{"repository":"API","branch":"main","already":false}]}"#;
+    assert_eq!(done, merged);
+    assert_eq!(here.marks(&here.on.work), "");
+    assert_eq!(why(here.merge().await), MergeRefusal::Settled);
+}
+
+#[tokio::test]
+async fn a_merge_commit_is_made_where_main_moved_on_and_main_moves_alone_where_nothing_has_it() {
+    let here = Here::new().await;
+    commit(&here.on.work, "c.txt", "three");
+    let was = here.main();
+    git(&here.on.work, &["switch", "-q", "--detach"]);
+    here.merge().await.unwrap();
+    let parents = git(&here.on.work, &["rev-list", "--parents", "-n", "1", "main"]);
+    let its = head(&here.tree, "HEAD");
+    assert_eq!(parents, format!("{} {was} {its}", here.main()));
+    let words = git(&here.on.work, &["log", "-1", "--format=%B", "main"]);
+    assert_eq!(words.trim(), format!("Merge {BRANCH}\n\nRound up"));
+    assert_eq!(head(&here.on.work, "HEAD"), was);
+}
+
+#[tokio::test]
+async fn nothing_merges_that_the_person_didnt_see() {
+    let here = Here::new().await;
+    let was = here.main();
+    let saw = head(&here.tree, "HEAD");
+    // Of another repository; rewritten since; and nothing there.
+    let elsewhere = here.merge_at(&[("web", &saw)]).await;
+    assert_eq!(why(elsewhere), MergeRefusal::Changed);
+    git(&here.tree, &["commit", "-q", "--amend", "-m", "Another"]);
+    let rewritten = here.merge_at(&[("api", &saw)]).await;
+    assert_eq!(why(rewritten), MergeRefusal::Changed);
+    // A colleague's branch looked at in its folder, though what they saw is on it too.
+    let saw = head(&here.tree, "HEAD");
+    git(&here.tree, &["switch", "-q", "-c", "theirs"]);
+    commit(&here.tree, "t.txt", "theirs");
+    let other = here.merge_at(&[("api", &saw)]).await.unwrap_err();
+    assert!(matches!(other, Failed::Act(ActError::Refused(code))
+        if matches!(*code, ErrorCode::NoChangeToOpen { why: OpenRefusal::Elsewhere, .. })));
+    git(&here.tree, &["switch", "-q", BRANCH]);
+    // A commit since they looked stays out.
+    commit(&here.tree, "d.txt", "later");
+    assert_eq!(here.main(), was);
+    here.merge_at(&[("api", &saw)]).await.unwrap();
+    assert!(here.on.work.join("b.txt").exists());
+    assert!(!here.on.work.join("d.txt").exists() && !here.on.work.join("t.txt").exists());
+}
+
+#[tokio::test]
+async fn nothing_moves_over_the_persons_own_work_or_what_git_is_in_the_middle_of() {
+    let here = Here::new().await;
+    let (work, was) = (&here.on.work, here.main());
+    let at = work.to_str().unwrap().to_owned();
+    fs::write(work.join("b.txt"), "mine").unwrap();
+    let files = vec!["b.txt".to_owned()];
+    let untracked = (
+        MergeRefusal::Untracked,
+        "main".to_owned(),
+        files.clone(),
+        at.clone(),
+    );
+    assert_eq!(cant(here.merge().await), untracked);
+    git(work, &["add", "b.txt"]);
+    let busy = (MergeRefusal::Busy, "main".to_owned(), files, at.clone());
+    assert_eq!(cant(here.merge().await), busy);
+    git(work, &["rm", "-q", "-f", "b.txt"]);
+
+    // Main being rebased is on no checkout until the rebase ends, which would lose what moved it.
+    commit(work, "c.txt", "three");
+    git(work, &["switch", "-q", "-c", "other", "HEAD~1"]);
+    commit(work, "c.txt", "otherwise");
+    git(work, &["switch", "-q", "main"]);
+    let was_on = here.main();
+    let args = [
+        "-c",
+        "user.name=A",
+        "-c",
+        "user.email=a@b.test",
+        "rebase",
+        "-q",
+        "other",
+    ];
+    std::process::Command::new("git")
+        .current_dir(work)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(work.join(".git/rebase-merge").exists());
+    let busy = (MergeRefusal::Busy, "main".to_owned(), Vec::new(), at);
+    assert_eq!(cant(here.merge().await), busy);
+    assert_eq!(here.main(), was_on);
+    git(work, &["rebase", "--abort"]);
+    git(work, &["reset", "-q", "--hard", &was]);
+    assert_eq!(here.stage().lines(), Vec::<String>::new());
+    here.merge().await.unwrap();
+}
+
+#[tokio::test]
+async fn what_conflicts_or_has_nothing_to_merge_or_nowhere_to_go_is_said() {
+    let here = Here::new().await;
+    let work = &here.on.work;
+    commit(work, "b.txt", "main's own");
+    here.stage().run("UPDATE tasks SET resolve_conflicts = 0");
+    let conflicts = (
+        MergeRefusal::Conflicts,
+        "main".to_owned(),
+        vec!["b.txt".to_owned()],
+        "b.txt".to_owned(),
+    );
+    assert_eq!(cant(here.merge().await), conflicts);
+    // Its lead's to resolve, which this runtime can't have it do yet: it says so before anything starts.
+    here.stage().run("UPDATE tasks SET resolve_conflicts = 1");
+    let owed = here.merge().await.unwrap_err();
+    assert!(
+        matches!(owed, Failed::Act(ActError::Read(ReadError::Owed(_)))),
+        "{owed:?}"
+    );
+    git(work, &["branch", "-m", "main", "trunk"]);
+    let gone = here.merge().await;
+    let missing = Failed::to_string(gone.as_ref().unwrap_err());
+    assert!(
+        missing.ends_with("has no main branch to merge into."),
+        "{missing}"
+    );
+    assert_eq!(cant(gone).0, MergeRefusal::Missing);
+    git(work, &["branch", "main", &head(&here.tree, "HEAD")]);
+    assert_eq!(why(here.merge().await), MergeRefusal::Nothing);
+    assert_eq!(here.stage().one::<String>(STATE), "open");
+    assert_eq!(here.stage().lines(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn every_repository_merges_or_none_does() {
+    let (here, web, tree) = Here::of_two().await;
+    let was = here.main();
+    let heads = [head(&here.tree, "HEAD"), head(&tree, "HEAD")];
+    let heads = [("api", heads[0].as_str()), ("web", heads[1].as_str())];
+    assert_eq!(why(here.merge_at(&heads[..1]).await), MergeRefusal::Changed);
+    fs::write(web.join("w.txt"), "mine").unwrap();
+    let (why, into, ..) = cant(here.merge_at(&heads).await);
+    assert_eq!(
+        (why, into.as_str()),
+        (MergeRefusal::Untracked, "Web’s main")
+    );
+    assert_eq!(here.main(), was);
+
+    // One whose checkout refuses only as it moves puts back the one that did.
+    fs::remove_file(web.join("w.txt")).unwrap();
+    git(&here.on.work, &["switch", "-q", "--detach"]);
+    fs::write(web.join(".git/index.lock"), "").unwrap();
+    here.merge_at(&heads).await.unwrap_err();
+    assert_eq!(here.main(), was);
+    fs::remove_file(web.join(".git/index.lock")).unwrap();
+    assert_eq!(here.marks(&here.on.work) + &here.marks(&web), "");
+
+    here.merge_at(&heads).await.unwrap();
+    assert_eq!(here.stage().lines(), ["Merged 2 repositories here."]);
+    assert_eq!(here.stage().one::<String>(STATE), "done");
+}
+
+#[tokio::test]
+async fn one_made_before_the_record_had_it_is_kept_as_althar_starts_and_said_once() {
+    // The same press again finds it made.
+    let again = Here::new().await;
+    again.on.stops_at("INSERT ON thread_items");
+    again.merge().await.unwrap();
+    again.on.goes_on();
+    again.merge().await.unwrap();
+    assert_eq!(again.stage().one::<String>(STATE), "done");
+    assert_eq!(again.stage().lines(), ["Merged into main here."]);
+
+    let mut here = Here::new().await;
+    here.on.stops_at("INSERT ON thread_items");
+    here.merge().await.unwrap();
+    assert_eq!(here.stage().one::<String>(STATE), "open");
+    assert_ne!(here.marks(&here.on.work), "");
+    here.on.goes_on();
+    here.on.stage.starts_again().await;
+    assert_eq!(here.stage().one::<String>(STATE), "done");
+    assert_eq!(here.stage().lines(), ["Merged into main here."]);
+    assert_eq!(here.marks(&here.on.work), "");
+}
+
+#[tokio::test]
+async fn one_stopped_between_two_repositories_goes_back_but_for_what_the_person_did_since() {
+    let (mut here, web, tree) = Here::of_two().await;
+    let [api_was, web_was] = [here.main(), head(&web, "main")];
+    let [api_to, web_to] = [head(&here.tree, "HEAD"), head(&tree, "HEAD")];
+    let (work, web) = (here.on.work.clone(), web.as_path());
+    let merges = [
+        (1, api_was.as_str(), api_to.as_str(), api_to.as_str()),
+        (2, web_was.as_str(), web_to.as_str(), web_to.as_str()),
+    ];
+    fs::write(work.join("a.txt"), "the person's\n").unwrap();
+    git(&work, &["merge", "-q", "--ff-only", &api_to]);
+    here.marked(&[&work, web], &merges);
+    here.on.stage.starts_again().await;
+    assert_eq!(
+        [here.main(), head(web, "main")],
+        [api_was.clone(), web_was.clone()]
+    );
+    assert_eq!(git(&work, &["status", "--porcelain"]), "M a.txt");
+    assert_eq!(here.marks(&work) + &here.marks(web), "");
+    assert_eq!(here.stage().lines(), Vec::<String>::new());
+
+    // The person went on from it: it stays.
+    git(&work, &["checkout", "-q", "a.txt"]);
+    git(&work, &["merge", "-q", "--ff-only", &api_to]);
+    commit(&work, "m.txt", "more");
+    let more = here.main();
+    here.marked(&[&work, web], &merges);
+    here.on.stage.starts_again().await;
+    assert_eq!(here.main(), more);
+    // Merged again, the rest goes in, and the task is done.
+    here.merge_at(&[("api", &api_to), ("web", &web_to)])
+        .await
+        .unwrap();
+    assert_eq!(here.main(), more);
+    assert_eq!(here.stage().one::<String>(STATE), "done");
+}
+
+#[tokio::test]
+async fn what_merged_here_goes_to_the_remote_its_branch_follows_and_nothing_else_does() {
+    let here = Here::new().await;
+    let (work, remote) = (&here.on.work, &here.on.remote);
+    let was = here.on.there("main");
+    // Not merged yet, and following nothing.
+    here.push().await.unwrap();
+    here.merge().await.unwrap();
+    here.push().await.unwrap();
+    git(work, &["branch", "-q", "other"]);
+    git(work, &["branch", "-q", "--set-upstream-to=other", "main"]);
+    here.push().await.unwrap();
+    assert_eq!(here.on.there("main"), was);
+
+    git(
+        work,
+        &["remote", "add", "team/api", remote.to_str().unwrap()],
+    );
+    git(work, &["fetch", "-q", "team/api"]);
+    git(
+        work,
+        &["branch", "-q", "--set-upstream-to=team/api/main", "main"],
+    );
+    here.push().await.unwrap();
+    assert_eq!(here.on.there("main"), here.main());
+    let said = ["Merged into main here.", "Pushed main."];
+    assert_eq!(here.stage().lines(), said);
+
+    // The remote moved on: nothing is forced.
+    git(
+        here.on.root.path(),
+        &["clone", "-q", "remote.git", "theirs"],
+    );
+    let theirs = here.on.root.path().join("theirs");
+    commit(&theirs, "t.txt", "theirs");
+    git(&theirs, &["push", "-q", "origin", "main"]);
+    commit(work, "m.txt", "more");
+    assert!(matches!(here.push().await, Err(Failed::Push(_))));
+    assert_eq!(here.on.there("main"), head(&theirs, "HEAD"));
+}

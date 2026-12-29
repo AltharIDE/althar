@@ -331,6 +331,7 @@ impl Fake {
                     status: may(given(3)),
                     message: may(&said["message"]),
                     after: may(&said["after"]).unwrap_or_default(),
+                    undone: may(&said["undone"]).unwrap_or_default(),
                 };
                 fake.fail_next(text(given(0)), read(given(1)), failure);
             }

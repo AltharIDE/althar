@@ -16,6 +16,7 @@ import { reads } from './reads'
 import { rules } from './rules'
 import { runs } from './runs'
 import { settings } from './settings'
+import { stacks } from './stacks'
 import { tasks } from './tasks'
 import { tools } from './tools'
 import { turns } from './turns'
@@ -32,6 +33,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...projects,
   ...pullRequests,
   ...pushes,
+  ...stacks,
   ...marks,
   ...keeps,
   ...presets,

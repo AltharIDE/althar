@@ -21,12 +21,12 @@ const STOOD: &str = "SELECT (snapshot ->> '$.state') || ' ' || listening FROM ex
 const QUEUED: &str = "SELECT snapshot ->> '$.queued' FROM external_links";
 const MERGED: &str = "SELECT count(*) FROM thread_items WHERE content ->> '$.kind' = 'merged'";
 
-fn seen(of: &str) -> String {
+pub fn seen(of: &str) -> String {
     of.repeat(40)
 }
 
 impl Stage {
-    async fn merge_at(&self, head: &str, number: u64, without: bool) -> Result<(), Failed> {
+    pub async fn merge_at(&self, head: &str, number: u64, without: bool) -> Result<(), Failed> {
         let url = self.host.change_of(number).unwrap().url;
         let changes = &self.changes;
         let merging = changes.merge(
@@ -41,12 +41,12 @@ impl Stage {
     }
 
     /// The person merges #1 at the head they saw.
-    async fn merge(&self) -> Result<(), Failed> {
+    pub async fn merge(&self) -> Result<(), Failed> {
         self.merge_at(&seen("a"), 1, false).await
     }
 
     /// Its host's merges, in order: which, and how.
-    fn merges(&self) -> Vec<(u64, MergedHow)> {
+    pub fn merges(&self) -> Vec<(u64, MergedHow)> {
         let merged = self.host.merged().into_iter();
         merged.map(|one| (one.number, one.how)).collect()
     }
@@ -57,18 +57,18 @@ impl Stage {
     }
 }
 
-fn code(failed: Failed) -> ErrorCode {
+pub fn code(failed: Failed) -> ErrorCode {
     match failed {
         Failed::Act(ActError::Refused(code)) => *code,
         other => panic!("another refusal: {other:?}"),
     }
 }
 
-fn is_moved(failed: Failed) -> bool {
+pub fn is_moved(failed: Failed) -> bool {
     matches!(code(failed), ErrorCode::ChangedSinceSeen { what: None })
 }
 
-async fn on_github() -> Stage {
+pub async fn on_github() -> Stage {
     Stage::on(FakeServiceOptions::of(Product::GitHub)).await
 }
 
@@ -251,7 +251,7 @@ async fn a_stack_merges_from_the_bottom_each_at_the_head_althar_showed() {
     let merges = [(1, MergedHow::Merge), (2, MergedHow::Merge)];
     assert_eq!(stage.merges(), merges);
     assert_eq!(stage.host.change_of(2).unwrap().target, "main");
-    assert_eq!(stage.one::<String>(STATE), "done");
+    assert_eq!(stage.one::<String>(STATE), "done", "{:?}", stage.lines());
 }
 
 #[tokio::test]

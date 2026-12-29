@@ -186,6 +186,7 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           detail: code.detail,
           files: code.files,
           ...(code.into === undefined ? {} : { into: code.into }),
+          ...(code.change === undefined ? {} : { change: code.change }),
         }),
       ]
     case 'NotInWorkspace':

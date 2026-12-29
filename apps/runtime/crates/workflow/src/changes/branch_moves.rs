@@ -3,7 +3,7 @@
 //! it is there: one that conflicts, that git can't sign or that a stop cuts short leaves the folder and its branch as they
 //! were. What is kept of it in git is only that the branch is Althar's, until the record has it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use althar_domain::AggregateType;
@@ -284,21 +284,35 @@ impl Listening {
             .await
     }
 
-    /// The worktrees a move was under way in as Althar stopped, each with its task and its clone: a clone's worktrees share its
-    /// marks. What is left of one whose folder the record has no more, or as gone, goes at once: its mark, and what was being
-    /// made off to the side. The others' goes with their task's lock held, as a press may be making its next one there by now.
-    async fn still_moving(&self) -> Result<HashMap<String, (String, PathBuf)>, Failed> {
+    /// What is marked under `prefix` in the repositories here, by the rest of each mark's name.
+    pub(super) async fn marked_under(&self, prefix: &str) -> Result<HashSet<String>, Failed> {
+        let mut marked = HashSet::new();
+        for clone in self.clones().await? {
+            let marks = ["for-each-ref", "--format=%(refname)", prefix];
+            let marks = lines(&self.git.outcome(&clone, marks).await.stdout);
+            let marks = marks.iter().filter_map(|mark| mark.strip_prefix(prefix));
+            marked.extend(marks.map(str::to_owned));
+        }
+        Ok(marked)
+    }
+
+    /// The repositories on this computer, those that are there.
+    async fn clones(&self) -> Result<Vec<PathBuf>, ReadError> {
         let device = self.instance.device_id.clone();
         let clones = self.read(move |connection| {
             let sql = "SELECT DISTINCT path FROM repository_locations WHERE device_id = ?1 AND state = 'ready'";
             rows(connection, sql, [device], |row| row.get::<_, String>(0))
         });
-        let mut moving = HashMap::new();
-        for path in clones.await? {
-            let (git, clone) = (&self.git, PathBuf::from(path));
-            if !clone.exists() {
-                continue;
-            }
+        let clones = clones.await?.into_iter().map(PathBuf::from);
+        Ok(clones.filter(|clone| clone.exists()).collect())
+    }
+
+    /// The worktrees a move was under way in as Althar stopped, each with its task and its clone: a clone's worktrees share its
+    /// marks. What is left of one whose folder the record has no more, or as gone, goes at once: its mark, and what was being
+    /// made off to the side. The others' goes with their task's lock held, as a press may be making its next one there by now.
+    async fn still_moving(&self) -> Result<HashMap<String, (String, PathBuf)>, Failed> {
+        let (git, mut moving) = (&self.git, HashMap::new());
+        for clone in self.clones().await? {
             let marks = ["for-each-ref", "--format=%(refname)", SWITCHING];
             for mark in lines(&git.outcome(&clone, marks).await.stdout) {
                 let named = mark.strip_prefix(SWITCHING).unwrap_or_default();

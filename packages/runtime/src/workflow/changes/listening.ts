@@ -11,7 +11,7 @@ import type {
   Repository,
   Review,
 } from '@althar/connectors'
-import { type ActorId, Ids, type ProjectId, newId } from '@althar/domain'
+import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Clock, Duration, Effect, Option, type Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -39,7 +39,7 @@ import type { PushRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
 import type { FastLane } from '../reviews/fastLane'
 import { commitOf, onHead, remoteTip } from '../../kit/git/git'
-import type { Instance, InstanceInfo } from '../../store/instance/instance'
+import type { InstanceInfo } from '../../store/instance/instance'
 import { Policies, trustedBotsOf } from '../../policy/policies'
 import {
   answerHint,
@@ -130,10 +130,6 @@ export interface ChangeListeningDependencies {
   ) => Effect.Effect<{ id: string; projectId: ProjectId; content: Asked }[], SqlError.SqlError, SqlClient.SqlClient>
   readonly baseMoved: (projectId: string) => Effect.Effect<void>
   readonly behindAny: (path: string, commits: ReadonlyArray<string>, tips: ReadonlyArray<string>) => Effect.Effect<boolean>
-  readonly bringInWaiting: (
-    link: LinkRow,
-    merged: Snapshot,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, Store>
   readonly checked: (
     link: LinkRow,
     url: string,
@@ -179,6 +175,8 @@ export interface ChangeListeningDependencies {
     how: { readonly force: boolean; readonly fresh: boolean; readonly sweep?: boolean },
     failed?: FailedChecks | null,
   ) => Effect.Effect<boolean, unknown, Store>
+  /** What follows a merge, done once and never failing: what it couldn't do is left to the next look. */
+  readonly mergeFollows: (link: LinkRow, merged: Snapshot) => Effect.Effect<void, never, Store>
   readonly mergeNote: (taskId: string, url?: string) => Effect.Effect<{ note: string; head: string }, unknown, Store>
   readonly pushTargetOf: (
     taskId: string,
@@ -187,14 +185,6 @@ export interface ChangeListeningDependencies {
     path: string,
     pull: { readonly number: number; readonly source: string; readonly head?: ReadonlyArray<string> | null | undefined },
   ) => Effect.Effect<PushTarget, ConnectorFailed | PushRefused, never>
-  readonly retargetAbove: (
-    link: LinkRow,
-    merged: Snapshot,
-  ) => Effect.Effect<
-    void,
-    SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
-  >
   /** As `saveSnapshot`, for one heard closed: what follows is owed with it, as where it was on the task's fork (ADR-052). */
   readonly saveClosed: (
     link: LinkRow,
@@ -215,13 +205,6 @@ export interface ChangeListeningDependencies {
     asked: { readonly id: string; readonly projectId: ProjectId; readonly content: Asked },
     state: 'pushed' | 'replaced' | 'closed',
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
-  readonly settleIfDone: (
-    taskId: string,
-    by?: {
-      readonly actorId: ActorId
-      readonly here?: ReadonlyArray<{ readonly repository: string; readonly branch: string; readonly already: boolean }>
-    },
-  ) => Effect.Effect<void, unknown, Store>
   readonly stampMerged: (
     link: LinkRow,
     merged: Snapshot,
@@ -257,7 +240,6 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       askedOf,
       baseMoved,
       behindAny,
-      bringInWaiting,
       checksAppear,
       connections,
       current,
@@ -268,7 +250,6 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
       linksOf,
       mergeNote,
       pushTargetOf,
-      retargetAbove,
       saveSnapshot,
       scope,
       sentTo,
@@ -1605,31 +1586,24 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
           yield* arrive(link, { kind: 'ready', from: null, where: name, url: now.url })
         }
         const settled = after.state !== 'open'
+        const merged = after.state === 'merged'
         const save = before.state === 'open' && after.state === 'closed' ? dependencies.saveClosed : saveSnapshot
         yield* save(link, after, 'changeListening.poll', {
           cursor: activity.cursor === '' ? link.cursor : activity.cursor,
           polledAt: yield* timestamp,
-          ...(settled ? { listening: 0 } : {}),
+          // One merged is listened to until what follows it is done (`mergeFollows`).
+          ...(settled ? { listening: merged ? 1 : 0 } : {}),
         })
         // Merged or closed, it takes no more pushes: what the lead asked to push to it is closed.
         if (settled) for (const asked of yield* askedOf(link.taskId, before.url)) yield* settleAsked(asked, 'closed')
-        if (after.state === 'merged' && before.state !== 'merged') {
+        if (merged && before.state !== 'merged') {
           yield* Effect.andThen(
-            Effect.andThen(
-              Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved(link.projectId)),
-              Effect.andThen(retargetAbove(link, before), bringInWaiting(link, before)).pipe(
-                Effect.catchCause((cause) => Effect.logWarning('Could not point what was stacked on a merged change elsewhere', cause)),
-              ),
-            ),
+            Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved(link.projectId)),
             // Its review after the merge, where it is owed, reads the change now that it merged, in the task itself.
             Effect.forkIn(fastLane.reviewMerged(link.taskId, before.url), scope).pipe(Effect.asVoid),
           )
         }
-        // Where git or the store couldn't say whether all of it merged, it is listened to still, and the next look asks again.
-        if (after.state === 'merged')
-          yield* dependencies
-            .settleIfDone(link.taskId)
-            .pipe(Effect.tapCause(() => change('external_links', link.id, { listening: 1 }).pipe(Effect.ignore)))
+        if (merged) yield* dependencies.mergeFollows(link, after)
         // Checks on what Althar pushed to resolve a conflict are the round's; what fails there isn't told the lead twice.
         const theRounds = yield* dependencies
           .checked(link, before.url, now, host, repository, ran)

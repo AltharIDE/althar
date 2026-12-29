@@ -50,7 +50,7 @@ use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
-use althar_rt_workflow::runs::follow_person;
+use althar_rt_workflow::runs::{follow_person, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
@@ -414,6 +414,8 @@ impl Runtime {
         changes.reconcile().await;
         changes.begin();
         changes.sweep();
+        // No runtime here carries a Ship's steps on yet: one that would go on is left for one that does.
+        mend_stranded_ships(&ledger, &launch.instance, false).await;
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;

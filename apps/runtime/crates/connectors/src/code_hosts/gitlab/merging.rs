@@ -180,7 +180,8 @@ impl GitLab {
         match merged {
             // 405 says only that it can't merge; the merge request says why.
             Err(refused) if refused.status == Some(405) => {
-                let now = self.read(repository, change.number).await?;
+                let now = self.read(repository, change.number).await;
+                let now = now.map_err(ConnectorFailed::nothing_done)?;
                 let why = now.detailed_merge_status.as_deref().and_then(not_mergeable);
                 let message = why.map_or(refused.message, str::to_owned);
                 Err(failed(Reason::Rejected, message).with_status(405))

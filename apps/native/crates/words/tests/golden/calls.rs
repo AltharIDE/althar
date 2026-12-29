@@ -51,6 +51,7 @@ pub fn call(w: &'static Words, path: &str, a: &'static [Value], at: &'static [Va
         "errors.general.cantMerge.moved" => each(w.errors.general.cant_merge.moved(kept(args_merge(&a[0])))),
         "errors.general.cantMerge.missing" => each(w.errors.general.cant_merge.missing()),
         "errors.general.cantMerge.nothing" => each(w.errors.general.cant_merge.nothing(kept(args_merge(&a[0])))),
+        "errors.general.cantMerge.astray" => each(w.errors.general.cant_merge.astray(kept(args_merge(&a[0])))),
         "errors.general.cantMerge.unknown" => each(w.errors.general.cant_merge.unknown()),
         "errors.general.notInWorkspace.unsent" => each(w.errors.general.not_in_workspace.unsent(s(&a[0]))),
         "errors.general.notInWorkspace.kept" => each(w.errors.general.not_in_workspace.kept(s(&a[0]))),
@@ -2391,7 +2392,7 @@ pub fn call(w: &'static Words, path: &str, a: &'static [Value], at: &'static [Va
 }
 
 fn args_merge(v: &'static Value) -> Merge<'static> {
-    Merge { into: opt(&v["into"], |v| s(v)), files: leak(list(&v["files"], |v| s(v))), detail: s(&v["detail"]) }
+    Merge { into: opt(&v["into"], |v| s(v)), files: leak(list(&v["files"], |v| s(v))), detail: s(&v["detail"]), change: opt(&v["change"], |v| s(v)) }
 }
 
 fn args_failed(v: &'static Value) -> Failed<'static> {
@@ -5513,8 +5514,8 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         ("kit.board.board.empty.next.how", "text", Value::from(w.kit.board.board.empty.next.how)),
         ("kit.board.board.empty.settled.title", "text", Value::from(w.kit.board.board.empty.settled.title)),
         ("kit.board.board.empty.settled.how", "text", Value::from(w.kit.board.board.empty.settled.how)),
-        ("kit.board.boardCard.kind.review", "text", Value::from(w.kit.board.board_card.kind.review)),
         ("kit.board.boardCard.kind.change", "text", Value::from(w.kit.board.board_card.kind.change)),
+        ("kit.board.boardCard.kind.review", "text", Value::from(w.kit.board.board_card.kind.review)),
         ("kit.board.boardCard.kind.plain", "text", Value::from(w.kit.board.board_card.kind.plain)),
         ("kit.board.boardCard.startedByLead", "text", Value::from(w.kit.board.board_card.started_by_lead)),
         ("kit.board.boardCard.offline", "text", Value::from(w.kit.board.board_card.offline)),
@@ -9406,6 +9407,7 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         "errors.general.cantMerge.moved",
         "errors.general.cantMerge.missing",
         "errors.general.cantMerge.nothing",
+        "errors.general.cantMerge.astray",
         "errors.general.cantMerge.unknown",
         "errors.general.notInWorkspace.unsent",
         "errors.general.notInWorkspace.kept",

@@ -1,9 +1,10 @@
 //! Tasks' changes on their code hosts, of the `changes` area (packages/runtime/src/api/changes.ts).
 
 use althar_wire::generated::{
-    ClosePullRequestPayload, ClosePullRequestSuccess, MarkReadyPayload, MergeNotePayload,
-    MergeNoteSuccess, MergePayload, OpenChangePayload, PushBranchPayload, PushPayload,
-    RefreshTaskPayload, ReplacePullRequestPayload, StopListeningPayload,
+    ClosePullRequestPayload, ClosePullRequestSuccess, MarkReadyPayload, MergeHerePayload,
+    MergeNotePayload, MergeNoteSuccess, MergePayload, OpenChangePayload, PushBranchPayload,
+    PushHerePayload, PushPayload, RefreshTaskPayload, ReplacePullRequestPayload,
+    StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
@@ -87,6 +88,22 @@ pub async fn push_branch(asked: Commanded<PushBranchPayload>) -> Answered<()> {
     let heads = heads.into_iter().map(|one| (one.repository, one.head));
     let pushed = (asked.services.changes).push_branch(cause, task_id, heads.collect());
     pushed.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `MergeHere`.
+pub async fn merge_here(asked: Commanded<MergeHerePayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let MergeHerePayload { task_id, heads, .. } = asked.payload;
+    let heads = heads.into_iter().map(|one| (one.repository, one.head));
+    let merged = (asked.services.changes).merge_here(cause, task_id, heads.collect());
+    merged.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `PushHere`.
+pub async fn push_here(asked: Commanded<PushHerePayload>) -> Answered<()> {
+    let (cause, task_id) = (asked.cause(), asked.payload.task_id);
+    let pushed = asked.services.changes.push_here(cause, task_id).await;
+    pushed.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `Merge`. With how what waits goes too, it is a Ship's, which comes with sessions.

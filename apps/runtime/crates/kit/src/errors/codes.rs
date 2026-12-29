@@ -59,7 +59,8 @@ pub enum ErrorCode {
     ShipRefused { why: ShipRefusal },
     /// A task's branch that can't merge here: why; the branch it would merge into, left out for the default branch; the
     /// files in the way, by their path in the repository; and where none are named, what the runtime said it was about
-    /// (a file, a submodule, a branch).
+    /// (a file, a submodule, a branch). One of its pull requests that goes into another branch on its host (`astray`, that
+    /// branch its `detail`) is named (`change`: PR #12).
     CantMerge {
         why: MergeRefusal,
         #[serde(default, deserialize_with = "present")]
@@ -67,6 +68,9 @@ pub enum ErrorCode {
         into: Option<String>,
         files: Vec<String>,
         detail: String,
+        #[serde(default, deserialize_with = "present")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        change: Option<String>,
     },
     /// A task's work on its worker that didn't reach its code host, so nothing of it ships, merges or is pushed, nor its
     /// folder removed, on the workspace's copy behind it: why, the worker by its name, and what git said there (`said`), the
@@ -939,6 +943,7 @@ pub enum MergeRefusal {
     Moved,
     Missing,
     Nothing,
+    Astray,
     /// One a newer workspace says that this release doesn't know: read as `unknown`, and never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -960,6 +965,7 @@ impl MergeRefusal {
             Self::Moved => "moved",
             Self::Missing => "missing",
             Self::Nothing => "nothing",
+            Self::Astray => "astray",
             Self::Unknown => "unknown",
         }
     }
