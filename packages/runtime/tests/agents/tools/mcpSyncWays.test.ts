@@ -94,6 +94,13 @@ describe('what sync can’t carry, and what it leaves', () => {
 })
 
 describe('the steps around sync', () => {
+  it.skipIf(process.platform === 'win32')('never runs what a server is called as its sign-in is started in a terminal', () => {
+    const { io } = fakeAgents(homeWith({}))
+    expect(signIn(io, 'claude', 'linear')).toBe('claude mcp login linear')
+    expect(signIn(io, 'claude', 'a; touch b')).toBe("claude mcp login 'a; touch b'")
+    expect(signIn(io, 'codex', "it's $(touch b)")).toBe("codex mcp login 'it'\\''s $(touch b)'")
+  })
+
   it('only looks while it is off: what each agent has is kept as seen, and nothing is written', async () => {
     const home = homeWith({ claude: { mcpServers: { a: { command: 'a' } } } })
     const { io, calls } = fakeAgents(home)

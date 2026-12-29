@@ -263,6 +263,13 @@ const CASES: Readonly<Record<string, Given>> = {
       { do: 'undo', line: 0 },
     ],
   },
+  'a sign-in is one word to the shell, whatever its server is called': {
+    steps: [
+      { do: 'signIn', agent: 'claude', name: 'linear' },
+      { do: 'signIn', agent: 'codex', name: 'a; touch b' },
+      { do: 'signIn', agent: 'claude', name: "it's $(touch b)" },
+    ],
+  },
   'one set up two ways waits for the person’s pick, and one they change after it asks again': {
     files: {
       ...claude({ github: GITHUB_NPX }),

@@ -23,6 +23,7 @@ import {
   keeperOf,
   asWritten,
   parseJsonc,
+  quoted,
   sameServer,
   type ServerCant,
   type ServerHome,
@@ -597,13 +598,13 @@ export const undoSince = (io: SyncIo, id: string) =>
 /**
  * A server's sign-in in one agent, as the line the person runs in a terminal:
  * each agent keeps its own, so each signs in on its own. It goes off To settle
- * once started. OpenCode's is started from OpenCode itself.
+ * once started. OpenCode's is started from OpenCode itself. Each word is one to the shell, whatever the server is called.
  */
 export const signIn = (io: SyncIo, agent: SyncedAgent, server: string): string | undefined => {
   const record = readRecord(io)
   writeRecord(io, { ...record, signedIn: [...new Set([...record.signedIn, `${server}:${agent}`])] })
   const { program, keeps } = keeperOf(agent)
-  return keeps.kind === 'command' ? [program, ...keeps.login(server)].join(' ') : undefined
+  return keeps.kind === 'command' ? [program, ...keeps.login(server).map((word) => quoted(word))].join(' ') : undefined
 }
 
 /** How the switch stands, and what turning it on would do: for Settings. */
