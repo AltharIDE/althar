@@ -345,6 +345,20 @@ const commitsLost = (folder: Pick<Folder, 'path' | 'access' | 'repository' | 'ba
     return lost
   })
 
+/**
+ * Undoes what a folder's setup started outside it, in it, as its repository's teardown says, before it goes: it goes all the
+ * same where that fails. A teardown has minutes, and what is in the folder was looked at before it: a file nobody was told
+ * of, written there meanwhile, keeps the folder, and is counted the next time it is looked at.
+ */
+const tornDown = ({ id, path }: Pick<Folder, 'id' | 'path'>, unreadable: boolean) =>
+  Effect.gen(function* () {
+    const before = yield* Effect.exit(uncommittedWhole(path))
+    if (!(yield* tearDown(id)) || unreadable) return
+    const known = new Set(yield* before)
+    const more = (yield* uncommittedWhole(path)).filter((file) => !known.has(file)).length
+    if (more > 0) yield* new FolderStayed({ path, reason: `${more} files changed in it as it was torn down` })
+  })
+
 /** Keeps a checkout's last commit under `ref`, in the repository it shares its refs with. Fails where it can't. */
 const keep = (checkout: string, ref: string) =>
   Effect.gen(function* () {
@@ -864,8 +878,7 @@ export class FolderCleanup extends Context.Service<
               const copy = reviewCopyOf(folder.path)
               yield* erase(asideOf(copy))
               if (there(folder.path)) {
-                // What its setup started outside it is undone first, in it, as its repository's teardown says; it goes all the same.
-                yield* tearDown(folder.id)
+                yield* tornDown(folder, unreadable)
                 // Its last commit is kept, so its changes still read and it comes back from there; its branch stays.
                 yield* kept(folder.path, `${KEPT}${folder.id}`)
                 if (there(copy)) {

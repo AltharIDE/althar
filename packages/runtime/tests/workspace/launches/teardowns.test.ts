@@ -197,6 +197,20 @@ describe('a task’s folder going', () => {
       )
     }).pipe(Effect.provide(withCleanup({ setups: { teardownWithin: Duration.millis(500) } }))),
   )
+
+  it.live('stays where the teardown wrote a file there nobody was told of, and goes once the person removes it knowing', () =>
+    Effect.gen(function* () {
+      const { task } = yield* taskWith({ copy: [], commands: [], teardown: [`node -e "require('fs').writeFileSync('dump.sql', 'kept')"`] })
+      yield* finish(task.taskId)
+      assert.strictEqual(readFileSync(join(task.worktree, 'dump.sql'), 'utf8'), 'kept')
+      const cleanup = yield* FolderCleanup
+      const personId = (yield* Instance).personId
+      const refused = yield* Effect.flip(cleanup.remove(task.taskId, null, personId))
+      assert.deepInclude(refused, { _tag: 'ChangedSinceSeen', what: 'folder' })
+      yield* cleanup.remove(task.taskId, { why: 'uncommitted', count: 1 }, personId)
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
 })
 
 describe('a teardown that didn’t go through', () => {

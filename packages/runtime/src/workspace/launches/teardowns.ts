@@ -61,7 +61,7 @@ export const tornWords = (
 
 /**
  * Runs the teardown recorded for a worktree's repository in it, before it goes; nothing where there is none, or it
- * isn't one to tear down. Never fails.
+ * isn't one to tear down. Whether it ran. Never fails.
  */
 export const tearDown = (folderId: string) =>
   Effect.gen(function* () {
@@ -85,19 +85,19 @@ export const tearDown = (folderId: string) =>
       WHERE w.id = ${folderId} AND w.device_id = ${instance.deviceId} AND w.kind IS NULL AND w.made_by IS NULL
         AND (w.access = 'write' OR w.trust = 'full') AND w.setup IS NOT NULL`
     const teardown = recordedOf(one?.recorded ?? null)?.teardown ?? []
-    if (one === undefined || teardown.length === 0) return
+    if (one === undefined || teardown.length === 0) return false
     // On a worker, its setup ran there, and nothing of it is in the workspace's copy to undo.
-    if ((yield* taskWorker(one.taskId)) !== null) return
+    if ((yield* taskWorker(one.taskId)) !== null) return false
     // The task's other changes in this repository, beside it in the task's folder, share its stack: it is undone only as
     // the last of them goes, which would tear it down itself.
     const sharing = yield* sql<{ path: string }>`
       SELECT path FROM folders
       WHERE task_id = ${one.taskId} AND binding_id = ${one.bindingId} AND device_id = ${instance.deviceId} AND id != ${folderId}
         AND state = 'ready' AND kind IS NULL AND made_by IS NULL AND (access = 'write' OR trust = 'full') AND setup IS NOT NULL`
-    if (sharing.some(({ path }) => dirname(path) === dirname(one.worktree))) return
+    if (sharing.some(({ path }) => dirname(path) === dirname(one.worktree))) return false
     const folder = one.within === null ? one.worktree : join(one.worktree, one.within)
     // Gone already, as one deleted by hand: there is nowhere to run it.
-    if (!existsSync(folder)) return
+    if (!existsSync(folder)) return false
     const shown = teardown.join('\n')
     const ran = yield* runLine({
       projectId: one.projectId,
@@ -107,7 +107,10 @@ export const tearDown = (folderId: string) =>
       shell: options.shell ?? process.env.SHELL,
       env: composeEnvOf(dirname(one.worktree)),
     })
-    if (ran.code === 0) return yield* Effect.logInfo(`Tore down ${one.name}'s folder before it went`, { folderId })
+    if (ran.code === 0) {
+      yield* Effect.logInfo(`Tore down ${one.name}'s folder before it went`, { folderId })
+      return true
+    }
     const words = tornWords(one.name, ran)
     yield* Effect.logWarning(words, { folderId, code: ran.code, timedOut: ran.timedOut })
     if (one.threadId !== null)
@@ -118,7 +121,10 @@ export const tearDown = (folderId: string) =>
         description: null,
         details: ran.printed === '' ? shown : `${shown}\n\n${ran.printed}`,
       })
-  }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tear down a task’s folder before it went', cause)))
+    return true
+  }).pipe(
+    Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not tear down a task’s folder before it went', cause), true)),
+  )
 
 /**
  * Says in each task's thread a teardown its worker ran as it let the task's folder go (ADR-103) that didn't go through, as one
