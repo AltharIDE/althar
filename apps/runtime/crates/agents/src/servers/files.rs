@@ -220,7 +220,9 @@ pub fn opencode_servers_in(config: &Value) -> Vec<ServerSpec> {
     servers.into_iter().filter_map(one).collect()
 }
 
-fn read(path: &str) -> Option<String> {
+/// A file's text: none where there is none, or where a device or a pipe in its place would hold the read up.
+pub(super) fn read(path: &str) -> Option<String> {
+    std::fs::metadata(path).ok().filter(|at| at.is_file())?;
     let read = std::fs::read(path).ok()?;
     Some(String::from_utf8_lossy(&read).into_owned())
 }

@@ -22,8 +22,11 @@ pub mod router;
 mod rules;
 mod search;
 mod settings;
+mod skills;
 mod tasks;
 mod threads;
+mod tool_words;
+mod tools;
 mod workspace;
 
 use std::sync::Arc;

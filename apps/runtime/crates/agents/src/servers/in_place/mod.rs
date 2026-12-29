@@ -84,7 +84,7 @@ fn taking_out(parent: &Node, fields: &[tree::Field], at: usize) -> Option<Edit> 
 }
 
 /// The edit that sets a field of an object, or takes it out: none where there is nothing to take out.
-fn setting(parent: &Node, name: &str, value: Option<&Value>) -> Result<Option<Edit>, NotWritten> {
+fn setting(parent: &Node, name: &str, value: Option<&str>) -> Result<Option<Edit>, NotWritten> {
     let fields = match &parent.what {
         What::Object(fields) => fields,
         What::Other(what) => return Err(NotWritten::InTheWay(what)),
@@ -97,10 +97,10 @@ fn setting(parent: &Node, name: &str, value: Option<&Value>) -> Result<Option<Ed
         return Ok(Some(Edit {
             from: field.value.from,
             to: field.value.to,
-            content: stringify(value),
+            content: value.to_owned(),
         }));
     }
-    let new = format!("{}: {}", stringify(&name.into()), stringify(value));
+    let new = format!("{}: {value}", stringify(&name.into()));
     let (at, content) = match fields.last() {
         Some(last) => (last.to, format!(",{new}")),
         None => (parent.from + 1, new),
@@ -112,13 +112,13 @@ fn setting(parent: &Node, name: &str, value: Option<&Value>) -> Result<Option<Ed
     }))
 }
 
-/// A file's text with `name` under its key `under` set to a value, or taken out: `None` where the text isn't JSON with
+/// A file's text with `name` under its key `under` set to a value, as written, or taken out: `None` where the text isn't JSON with
 /// comments.
 fn edited(
     text: &str,
     under: &str,
     name: &str,
-    value: Option<&Value>,
+    value: Option<&str>,
 ) -> Result<Option<String>, NotWritten> {
     let Some(root) = tree::read(text).filter(|_| parse_jsonc(text).is_some()) else {
         return Ok(None);
@@ -126,7 +126,7 @@ fn edited(
     let edit = match (root.field(under), value) {
         (Some(parent), value) => setting(parent, name, value)?,
         (None, Some(value)) => {
-            let whole = Value::Object([(name.to_owned(), value.clone())].into_iter().collect());
+            let whole = format!("{{{}:{value}}}", stringify(&name.into()));
             setting(&root, under, Some(&whole))?
         }
         (None, None) => return Err(NotWritten::Nothing),
@@ -198,6 +198,35 @@ pub fn edit_in_place(
     fresh: &str,
     name: &str,
     value: Option<&Value>,
+) -> Result<(), NotWritten> {
+    let value = value.map(stringify);
+    edit(path, under, fresh, name, value.as_deref())
+}
+
+/// Puts an entry back as it stood in the file (`entry_in`), its comments with it.
+pub fn put_back_in_place(
+    path: &Path,
+    under: &str,
+    fresh: &str,
+    name: &str,
+    entry: &str,
+) -> Result<(), NotWritten> {
+    edit(path, under, fresh, name, Some(entry))
+}
+
+/// The text of `name`'s value under a key of a file's text, as it is written there.
+pub fn entry_in<'a>(text: &'a str, under: &str, name: &str) -> Option<&'a str> {
+    let root = tree::read(text)?;
+    let entry = root.field(under)?.field(name)?;
+    text.get(entry.from..entry.to)
+}
+
+fn edit(
+    path: &Path,
+    under: &str,
+    fresh: &str,
+    name: &str,
+    value: Option<&str>,
 ) -> Result<(), NotWritten> {
     let was = match fs::metadata(path) {
         Ok(there) if !there.is_file() => return Err(not_a_file(path).into()),

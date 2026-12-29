@@ -1,10 +1,13 @@
 //! Which roles get each server or skill, where the person changed it: for every project, and for a project of their
-//! choosing (packages/runtime/src/agents/tools/agentTools.ts, `setToolInProject`). Kept as one setting.
+//! choosing (packages/runtime/src/agents/tools/agentTools.ts, `rolesOf`, `setToolRoles`, `setToolInProject`). Kept as one
+//! setting.
 
 use althar_record::json::Json;
 use althar_record::{Writing, fields};
-use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, ReadError};
+use althar_wire::generated::ToolRole;
+use rusqlite::Connection;
 
 use crate::settings;
 
@@ -13,6 +16,9 @@ type Named = Vec<(String, Json)>;
 
 /// The kinds of thing chosen for, in the order they are kept.
 const KINDS: [&str; 2] = ["server", "skill"];
+
+/// Every role, in the order they are shown: who gets what is the person's own, unless they changed it.
+pub const EVERY: &[ToolRole] = &[ToolRole::Lead, ToolRole::Reviewer, ToolRole::Coordinator];
 
 /// Whether it is a list of roles.
 fn is_roles(value: &Json) -> bool {
@@ -62,6 +68,150 @@ fn put(named: &mut Named, name: &str, value: Json) {
     }
 }
 
+/// The setting's text, as it is kept.
+fn kept(connection: &Connection) -> Result<Option<String>, ReadError> {
+    let sql = "SELECT value FROM settings WHERE key = ?1";
+    first(connection, sql, [settings::AGENT_TOOLS.0], |row| row.get(0))
+}
+
+/// What the roles of a repository's own server or skill are kept by: never the same as the person's of the same name.
+pub fn key(name: &str, repository: Option<&str>) -> String {
+    match repository {
+        Some(project_id) => format!("@{project_id}/{name}"),
+        None => name.to_owned(),
+    }
+}
+
+/// The person's choices, as they are kept.
+#[derive(Clone, Debug, Default)]
+pub struct ToolRoles([Named; 2]);
+
+impl ToolRoles {
+    pub fn read(connection: &Connection) -> Result<Self, ReadError> {
+        Ok(Self(read(kept(connection)?.as_deref())))
+    }
+
+    fn choice(&self, kind: &str, name: &str) -> Option<&Json> {
+        let mut kinds = KINDS.iter().zip(&self.0);
+        let (_, named) = kinds.find(|(of, _)| **of == kind)?;
+        let (_, choice) = named.iter().find(|(there, _)| there == name)?;
+        Some(choice)
+    }
+
+    /// Which roles get a server or a skill here: a project's own choice, else the one for every project, else `fallback`
+    /// (every role for the person's own; none for a repository's own server).
+    pub fn of(
+        &self,
+        kind: &str,
+        key: &str,
+        project_id: Option<&str>,
+        fallback: &[ToolRole],
+    ) -> Vec<ToolRole> {
+        let choice = self.choice(kind, key);
+        let its = project_id.and_then(|id| choice?.get("projects")?.get(id));
+        match its.or_else(|| choice?.get("all")) {
+            Some(Json::List(chosen)) => {
+                let is = |role: &ToolRole| {
+                    let named = |one: &Json| matches!(one, Json::Text(one) if one == role.as_str());
+                    chosen.iter().any(named)
+                };
+                EVERY.iter().copied().filter(is).collect()
+            }
+            _ => fallback.to_vec(),
+        }
+    }
+
+    /// The projects a server or a skill is pressed out in: whose own choice is no role at all.
+    pub fn off_in(&self, kind: &str, name: &str) -> Vec<String> {
+        let projects = self.choice(kind, name);
+        let projects = projects.and_then(|choice| choice.get("projects")?.fields());
+        let out = projects
+            .into_iter()
+            .flatten()
+            .filter(|(_, chosen)| match chosen {
+                Json::List(roles) => roles.is_empty(),
+                _ => false,
+            });
+        out.map(|(project_id, _)| project_id.clone()).collect()
+    }
+}
+
+/// Changes the choices of one kind, and says the setting changed.
+fn change(
+    writing: &Writing<'_>,
+    kind: &str,
+    change: impl FnOnce(&mut Named),
+) -> Result<(), ActError> {
+    keep(writing, kind, change)?;
+    Ok(settings::say(writing, "agentTools")?)
+}
+
+/// Changes the choices of one kind.
+fn keep(
+    writing: &Writing<'_>,
+    kind: &str,
+    change: impl FnOnce(&mut Named),
+) -> Result<(), ActError> {
+    let kept = writing.read(|connection| kept(connection).map_err(ActError::from))?;
+    let mut roles = read(kept.as_deref());
+    if let Some((_, named)) = KINDS.iter().zip(&mut roles).find(|(of, _)| **of == kind) {
+        change(named);
+    }
+    let [server, skill] = roles;
+    let text = fields! { "server" => Json::Fields(server), "skill" => Json::Fields(skill) }.text();
+    Ok(settings::keep(writing, settings::AGENT_TOOLS, Some(text))?)
+}
+
+/// One of a kind's choices, its fields.
+fn its(named: &Named, name: &str) -> Named {
+    let choice = named.iter().find(|(there, _)| there == name);
+    let fields = choice.and_then(|(_, choice)| choice.fields());
+    fields.unwrap_or_default().to_vec()
+}
+
+/// Which roles get a server or a skill: in every project, or in one of their own choosing.
+pub fn set_roles(
+    writing: &Writing<'_>,
+    (kind, key): (&str, &str),
+    chosen: &[ToolRole],
+    project_id: Option<&str>,
+) -> Result<(), ActError> {
+    let roles = chosen
+        .iter()
+        .map(|role| Json::Text(role.as_str().to_owned()));
+    let roles = Json::List(roles.collect());
+    change(writing, kind, |named| {
+        let mut choice = its(named, key);
+        match project_id {
+            None => put(&mut choice, "all", roles),
+            Some(project_id) => {
+                let mut projects = its(&choice, "projects");
+                put(&mut projects, project_id, roles);
+                put(&mut choice, "projects", Json::Fields(projects));
+            }
+        }
+        put(named, key, Json::Fields(choice));
+    })
+}
+
+/// A skill turned off in Althar's store goes back to every role, for when it is turned on again; its projects' choices
+/// stand.
+pub fn every_role(writing: &Writing<'_>, skill: &str) -> Result<(), ActError> {
+    change(writing, "skill", |named| {
+        let mut choice = its(named, skill);
+        choice.retain(|(field, _)| field != "all");
+        put(named, skill, Json::Fields(choice));
+    })
+}
+
+/// Takes what was kept of a skill's roles out, for one taken out of Althar's store, so no other takes them up by its name.
+/// That it was taken out says enough: the setting isn't said.
+pub fn forget_skill(writing: &Writing<'_>, skill: &str) -> Result<(), ActError> {
+    keep(writing, "skill", |named| {
+        named.retain(|(name, _)| name != skill)
+    })
+}
+
 /// One project's mark on a server or a skill pressed out, so no role gets it there, or back in, its project's choice
 /// gone and the roles for every project applying again.
 pub fn set_in_project(
@@ -71,27 +221,11 @@ pub fn set_in_project(
     project_id: &str,
     on: bool,
 ) -> Result<(), ActError> {
-    let kept: Option<String> = writing.read(|connection| {
-        first(
-            connection,
-            "SELECT value FROM settings WHERE key = ?1",
-            [settings::AGENT_TOOLS.0],
-            |row| row.get(0),
-        )
-        .map_err(ActError::from)
-    })?;
-    let mut roles = read(kept.as_deref());
-    for (of, named) in KINDS.iter().zip(&mut roles) {
-        if *of == kind {
-            let its = named.iter().find(|(there, _)| there == name);
-            let next = pressed(its.map(|(_, choice)| choice), project_id, on);
-            put(named, name, next);
-        }
-    }
-    let [server, skill] = roles;
-    let text = fields! { "server" => Json::Fields(server), "skill" => Json::Fields(skill) }.text();
-    settings::keep(writing, settings::AGENT_TOOLS, Some(text))?;
-    Ok(settings::say(writing, "agentTools")?)
+    change(writing, kind, |named| {
+        let its = named.iter().find(|(there, _)| there == name);
+        let next = pressed(its.map(|(_, choice)| choice), project_id, on);
+        put(named, name, next);
+    })
 }
 
 /// A choice with a project pressed out of it, or back in.
