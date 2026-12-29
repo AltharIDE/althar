@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use althar_protocol::Caller;
 use althar_record::json::Json;
-use althar_record::{Envelope, Writing};
+use althar_record::{Cause, Envelope, Writing};
 use althar_rt_store::{ActError, Instance};
-use althar_wire::server::Answered;
+use althar_wire::server::{Answered, Failure};
 
 use crate::Services;
 use crate::commands::cause;
@@ -25,6 +25,16 @@ impl<P> Commanded<P> {
     /// Which workspace it is made in.
     pub fn instance(&self) -> &Instance {
         &self.services.queries.reading.instance
+    }
+
+    /// What its own writes are caused by, where its handler is more than the one write [`act`] makes.
+    pub fn cause(&self) -> Cause {
+        cause(&self.caller.identity, &self.command_id)
+    }
+
+    /// How it says it wasn't done.
+    pub fn failed(&self) -> impl Fn(ActError) -> Failure + use<P> {
+        act_failed(self.caller.rules.tag)
     }
 
     /// The person's command it is in the record, by the window's own id, so a retry gets the first one's receipt
@@ -48,11 +58,10 @@ pub async fn act<P: Send + 'static, T: Send + 'static>(
     asked: Commanded<P>,
     write: impl FnOnce(&Writing<'_>, &Commanded<P>) -> Result<T, ActError> + Send + 'static,
 ) -> Answered<T> {
-    let tag = asked.caller.rules.tag;
     let ledger = asked.services.ledger.clone();
-    let cause = cause(&asked.caller.identity, &asked.command_id);
+    let (cause, failed) = (asked.cause(), asked.failed());
     ledger
         .write(Some(cause), move |writing| write(writing, &asked))
         .await
-        .map_err(act_failed(tag))
+        .map_err(failed)
 }

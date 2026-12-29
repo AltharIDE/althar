@@ -1,7 +1,7 @@
 # The runtime's place layer (docs/plans/native/runtime.md, 1.2): agents, policy, connections and the workspace, one crate
 # since they import each other (packages/runtime/src/{agents,policy,connections,workspace}). So far the person's settings
-# and instructions, a project's own facts, what an agent is told and allowed, and the workspace's folders: checkouts,
-# worktrees and diffs.
+# and instructions, a project's own facts, what an agent is told and allowed, the workspace's folders (checkouts, worktrees
+# and diffs), and the agents' accounts, models and programs.
 [package]
 name = "althar-rt-place"
 version = "0.0.0"
@@ -15,27 +15,38 @@ workspace = true
 
 [dependencies]
 althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
 althar-domain = { path = "../domain" }
 althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
 althar-rt-store = { path = "../store" }
 althar-rules = { path = "../rules" }
+althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64.workspace = true
 futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+jiff.workspace = true
+reqwest.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 tracing.workspace = true
+url.workspace = true
+zip.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
 
+[target.'cfg(windows)'.dependencies]
+junction.workspace = true
+
 [dev-dependencies]
-sha2.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

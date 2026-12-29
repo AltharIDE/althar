@@ -10,7 +10,7 @@ import { RpcClient } from 'effect/rpc'
 
 import { channelsOver } from '../../../../apps/desktop/src/runtime/parent/channels'
 import type { Home } from './home'
-import { FAKE_AGENT, type Program } from './programs'
+import { FAKE_AGENT, PACKAGES, type Program } from './programs'
 import { turnsUnderWay } from './turnsUnderWay'
 
 /*
@@ -83,6 +83,7 @@ export const processRuntime = ({ program, home, start, script }: Starting): Effe
             ALTHAR_PARENT: 'pipe',
             ALTHAR_GIVE_BACK: '{}',
             ALTHAR_NODE: process.execPath,
+            ALTHAR_PACKAGES: PACKAGES,
             ALTHAR_APP_VERSION: '0.0.0-test',
             ALTHAR_LOCALE_IN_USE: 'en',
             ALTHAR_ACCOUNTS: '0',

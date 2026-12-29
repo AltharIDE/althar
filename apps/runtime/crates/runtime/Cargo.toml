@@ -22,6 +22,7 @@ path = "src/main.rs"
 testing = ["althar-protocol/testing", "dep:base64", "dep:jiff", "dep:ring", "dep:serde"]
 
 [dependencies]
+althar-agents = { path = "../agents" }
 althar-domain = { path = "../domain" }
 althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
@@ -33,8 +34,10 @@ althar-rt-read = { path = "../read" }
 althar-rt-store = { path = "../store" }
 althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }
+althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64 = { workspace = true, optional = true }
+futures-util.workspace = true
 jiff = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -46,6 +49,9 @@ tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tempfile.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true

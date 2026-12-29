@@ -15,7 +15,7 @@ mod plans;
 mod pulls;
 
 use althar_record::rusqlite::{Connection, params};
-use althar_rt_place::model_names::known_model_name;
+use althar_rt_place::agents::models::names::{Named, known_model_name};
 use althar_rt_store::plan_parameters::{PlanParameters, PlanStep, StepKey, TaskEnd};
 use althar_rt_store::reads::first;
 use althar_rt_store::{Instance, ReadError};
@@ -47,7 +47,9 @@ impl ModelNames {
         let offered = agent.and_then(|agent| agent.models.iter().find(|(id, _)| id == model));
         offered.map_or_else(
             || model.to_owned(),
-            |(id, called)| known_model_name((agent_id, name), (id, called)),
+            |(id, called)| {
+                known_model_name(Named { id: agent_id, name }, Named { id, name: called })
+            },
         )
     }
 

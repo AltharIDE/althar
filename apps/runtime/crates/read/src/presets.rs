@@ -4,66 +4,15 @@
 use althar_kit::js;
 use althar_record::fields;
 use althar_record::json::Json;
-use althar_rt_place::preset_parts::{of_plan, parts_json};
+use althar_rt_place::preset_parts::{
+    CHANGE, SMALL_CHANGE, alike, built_in, of_plan, parts_json, shaped,
+};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
-use althar_wire::generated::{
-    PresetParts, PresetPartsChecked, PresetPartsFolder, PresetPartsShelf, TaskEnd,
-};
+use althar_wire::generated::PresetParts;
 use rusqlite::Connection;
 
 use crate::json::{decoded, parse};
-
-const SMALL_CHANGE: &str = "Small change";
-const CHANGE: &str = "Change";
-
-/// The built-in presets in their order, by what tells their plans apart: none names who leads it, tuned or not.
-fn built_in() -> [(&'static str, PresetParts); 5] {
-    use PresetPartsChecked::{Before, None as Unchecked};
-    use PresetPartsFolder::{Copy, Worktree};
-    use PresetPartsShelf::{Board, Scratch};
-    let of = |folder, checked, shelf, end: Option<TaskEnd>, reviews: Option<bool>| PresetParts {
-        folder,
-        checked,
-        end,
-        shelf,
-        lead: None,
-        reviewer: None,
-        effort: None,
-        reviewer_effort: None,
-        brief: String::new(),
-        reviews,
-        extra: Default::default(),
-    };
-    let none = Some(TaskEnd::None);
-    [
-        ("Chat", of(Copy, Unchecked, Scratch, none, None)),
-        (CHANGE, of(Worktree, Before, Board, None, None)),
-        (SMALL_CHANGE, of(Worktree, Before, Board, None, None)),
-        ("Review a PR", of(Copy, Unchecked, Board, none, Some(true))),
-        ("Prototype", of(Worktree, Unchecked, Board, none, None)),
-    ]
-}
-
-/// Whether what either leaves open or both say is the same.
-fn agrees<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
-    a.is_none() || b.is_none() || a == b
-}
-
-/// Whether two sets of parts have one shape: where they work, how they're checked and end, where they sit, and their
-/// kind; whoever leads them.
-fn shaped(a: &PresetParts, b: &PresetParts) -> bool {
-    a.folder == b.folder
-        && a.checked == b.checked
-        && agrees(&a.end, &b.end)
-        && a.shelf == b.shelf
-        && a.reviews.unwrap_or(false) == b.reviews.unwrap_or(false)
-}
-
-/// Whether a preset's parts and a plan's are alike, their lead and reviewer too where both name one.
-fn alike(a: &PresetParts, b: &PresetParts) -> bool {
-    shaped(a, b) && agrees(&a.lead, &b.lead) && agrees(&a.reviewer, &b.reviewer)
-}
 
 /// The person's own presets in a project, by name, the first saved first.
 fn own(connection: &Connection, project_id: &str) -> Result<Vec<(String, PresetParts)>, ReadError> {
@@ -109,13 +58,13 @@ pub fn named(own: &[(String, PresetParts)], parameters: &str, shelf: Option<&str
     let parts = of_plan(&plan, shelf, "");
     let built = built_in();
     let recorded = js::trim(plan.text_of("preset").unwrap_or_default()).to_lowercase();
-    let from = (built.iter().map(|(name, parts)| (*name, parts)))
+    let from = (built.iter().map(|one| (one.name, &one.parts)))
         .chain(own.iter().map(|(name, parts)| (name.as_str(), parts)))
         .find(|(name, _)| !recorded.is_empty() && name.to_lowercase() == recorded)
         .filter(|(name, its)| *name != SMALL_CHANGE && shaped(its, &parts));
     let is = || {
         (own.iter().map(|(name, parts)| (name.as_str(), parts)))
-            .chain(built.iter().map(|(name, parts)| (*name, parts)))
+            .chain(built.iter().map(|one| (one.name, &one.parts)))
             .find(|(_, its)| alike(its, &parts))
     };
     from.or_else(is).map_or(CHANGE, |(name, _)| name).to_owned()

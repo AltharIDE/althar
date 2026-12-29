@@ -64,6 +64,9 @@ pub enum NoLaunch {
     /// Its adapter isn't where Althar's packages are.
     #[error("Cannot find package '{0}'")]
     NoPackage(String),
+    /// A folder it is held to couldn't be made.
+    #[error("Althar couldn't make a folder it starts with: {0}")]
+    Folder(String),
 }
 
 impl Said {
