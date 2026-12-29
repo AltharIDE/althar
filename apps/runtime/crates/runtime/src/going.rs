@@ -1,5 +1,5 @@
 //! What goes on for the person's work in this runtime, as the layers below ask it to stop (`Going`): its agents' sessions,
-//! and what a project or a task launches. The terminals are a later wave's, and so are the rest of a settled task's leavings
+//! and what a project or a task launches, the person's terminals too. The rest of a settled task's leavings is a later wave's
 //! (packages/runtime/src/workflow/tasks/leftBehind.ts): what its agent left running, asked through it, and what is found by
 //! its mark alone.
 

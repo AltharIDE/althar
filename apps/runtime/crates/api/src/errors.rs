@@ -162,6 +162,10 @@ fn code_words(code: &Code) -> Option<String> {
         Code::CommandIdReused => general.command_id_reused,
         Code::NothingToClear => general.nothing_to_clear,
         Code::NoRoom { free, needed } => return Some(general.no_room(*free, *needed)),
+        Code::NotFound {
+            what: Some(Gone::Terminal),
+            name: Some(id),
+        } => return Some(errors.general.gone_own_way.terminal(id)),
         Code::DocumentRefused { why } => {
             let table = &errors.project.document_refused;
             match why {
