@@ -66,6 +66,7 @@ import {
   decodeHold,
 } from './runRecords'
 import { moveRun } from '../../store/records/runStates'
+import { mendStrandedShips } from './strandedShips'
 import type { Sessions } from '../../sessions/sessions'
 import { standInOf, whenBack } from '../../sessions/standIn'
 import { addItem } from '../../store/threads/threads'
@@ -1190,6 +1191,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
     const interrupted = yield* provide(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
+        yield* mendStrandedShips(instance)
         const left = yield* sql<{
           taskId: string
           nodeKey: string

@@ -29,6 +29,13 @@ export const webSocketPort = (socket: WebSocket) => {
   return streamPort({ readable: duplex, writable: duplex })
 }
 
+/** How a saved connection trusts its workspace: the roots and pin it was paired with, its authority among them where it had one. */
+const trustOf = (target: HttpsWorkspaceTarget, tlsCertificate: string) => ({
+  tlsKeyPin: target.tlsKeyPin,
+  tlsCertificate,
+  ...(target.tlsAuthority === undefined ? {} : { tlsAuthority: target.tlsAuthority }),
+})
+
 const deviceProof = (
   target: HttpsWorkspaceTarget,
   sign: (message: string) => Effect.Effect<string, ApiError | TransportError>,
@@ -41,7 +48,7 @@ const deviceProof = (
         'InvalidConnection',
         'This saved connection needs the workspace’s certificate. Pair it again with a new code.',
       )
-    const agent = yield* workspaceHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate }, dial)
+    const agent = yield* workspaceHttpsAgent(origin, trustOf(target, target.tlsCertificate), dial)
     const challenge = yield* Schema.decodeUnknownEffect(ClientChallenge)(
       // Asked before the two agree on a version, as a workspace of another release reads it: its id under `homeId`.
       yield* httpsJson(origin, '/v1/connections/challenge', agent, { homeId: target.workspaceId, deviceId: target.deviceId }),
@@ -87,7 +94,7 @@ export const preparePermissionApproval = (
       const wait = Effect.scoped(
         Effect.gen(function* () {
           if (target.tlsCertificate === undefined) return yield* transportError('ApprovalUnavailable', 'Pair this workspace again.')
-          const secure = yield* workspaceHttpsAgent(origin, { tlsKeyPin: target.tlsKeyPin, tlsCertificate: target.tlsCertificate })
+          const secure = yield* workspaceHttpsAgent(origin, trustOf(target, target.tlsCertificate))
           const code = url.hash.slice(1)
           for (;;) {
             const result = yield* Schema.decodeUnknownEffect(Schema.Struct({ state: Schema.Literals(['pending', 'refused', 'accepted']) }))(
@@ -108,10 +115,26 @@ export const preparePermissionApproval = (
     }).pipe(Effect.mapError(() => transportError('ApprovalUnavailable', 'This workspace could not open a security-key confirmation.'))),
   )
 
-/** A connection to a workspace's API, at its origin, or through its relay with `dial` and the workspace's relay name as the origin. */
-export const openHttpsConnection = (target: HttpsWorkspaceTarget, sign: Parameters<typeof deviceProof>[1], dial?: WorkspaceDial) =>
+/** A workspace reached through Althar's relay: by one of its relay names, dialled at that name's nodes. */
+export interface RelayRoute {
+  readonly name: string
+  readonly dial: WorkspaceDial
+}
+
+/**
+ * A connection to a workspace's API, at its origin, or through its relay: the relay's name its origin, dialled at its nodes,
+ * and the certificate checked for the workspace's own name, the one it was paired at.
+ */
+export const openHttpsConnection = (target: HttpsWorkspaceTarget, sign: Parameters<typeof deviceProof>[1], relay?: RelayRoute) =>
   Effect.gen(function* () {
-    const { origin, agent, authorization } = yield* deviceProof(target, sign, dial)
+    const routed =
+      relay === undefined
+        ? { target, dial: undefined }
+        : {
+            target: { ...target, origin: `https://${relay.name}` },
+            dial: { ...relay.dial, workspaceName: new URL(httpsOrigin(target.origin)).hostname },
+          }
+    const { origin, agent, authorization } = yield* deviceProof(routed.target, sign, routed.dial)
     const opened = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: (signal) =>
@@ -215,7 +238,7 @@ export const openWorkspaceConnection = (
   const relays = target.relays ?? []
   const direct = openHttpsConnection(target, sign)
   if (relays.length === 0) return direct
-  const through = (name: string) => openHttpsConnection({ ...target, origin: `https://${name}` }, sign, nodes(name))
+  const through = (name: string) => openHttpsConnection(target, sign, { name, dial: nodes(name) })
   return relays.reduce(
     (tried, name) => Effect.catch(tried, () => through(name)),
     direct.pipe(
