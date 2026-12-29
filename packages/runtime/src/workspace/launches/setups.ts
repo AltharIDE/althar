@@ -13,11 +13,12 @@ import { SqlClient } from 'effect/sql'
 import { redact } from '../../store/artifacts/diagnostics'
 import { RuntimeConfig } from '../../store/instance/config'
 import { coordinatorFolderAt } from '../worktrees/coordinatorFolder'
-import { makeKeyedLock } from '../../kit/background/keyedLock'
+import { Background } from '../../kit/background/background'
 import { Instance } from '../../store/instance/instance'
 import { clonePackages, copyInto } from './fromCheckout'
 import { printedMore, uncoloured } from './leftRunning'
 import { type Recorded, recordedOf } from './recordedSetup'
+import { isStoppingSetup, settingUp } from './settingUp'
 import { change, fact, timestamp } from '../../store/records/records'
 import { composeEnvOf } from '../../kit/machine/machine'
 import { installIn } from '../../kit/machine/runCommand'
@@ -84,6 +85,18 @@ export interface SetUp {
   readonly last: string | null
   /** The files a recorded setup copies that it couldn't; absent for none. */
   readonly missing?: ReadonlyArray<string>
+  /**
+   * It is under way, or was cut short, as Althar or it was stopped; or what it did is being undone (teardowns.ts). So the
+   * folder is set up again when next wanted, and torn down as it goes, for what was started. Absent once it ended.
+   */
+  readonly unfinished?: true
+}
+
+/** How a folder was set up, as it keeps it; null where it isn't yet, or not whole. */
+export const setUpOf = (kept: string | null): SetUp | null => {
+  if (kept === null) return null
+  const setUp = JSON.parse(kept) as SetUp
+  return setUp.unfinished === true ? null : setUp
 }
 
 /** How a recorded setup's commands run as one line: each on its own, in order, stopping at the first that fails. */
@@ -191,9 +204,10 @@ export const shellFor = (line: string, platform: NodeJS.Platform, shell: string 
   return { command: own ?? (platform === 'darwin' ? '/bin/zsh' : '/bin/sh'), args: ['-i', '-l', '-c', `exec 2>&1\n(\n${line}\n)`] }
 }
 
-/** The last lines of what a command printed, without its colours or the lines a progress bar rewrote. */
+/** The last lines of what a command printed, without its colours or the lines a progress bar rewrote, nor what looks like a credential. */
 export const lastLinesOf = (printed: string) => {
-  const lines = uncoloured(printed)
+  // Taken out before it is cut, so none is left half there at a cut.
+  const lines = redact(uncoloured(printed))
     .split(/\r?\n/)
     .map((line) => line.split('\r').at(-1) ?? '')
     .map((line) => line.trimEnd())
@@ -206,7 +220,8 @@ export const lastLinesOf = (printed: string) => {
  * Runs a line in a folder, in the person's login shell (`shellFor`), told `env` beside what it inherits, recorded as
  * Althar's own process (purpose `setup`, as a teardown's is too) in a process group of its own, until it ends or
  * `within` is up: then it is stopped. How it ended, and the end of what it printed, both streams; that only where it
- * failed as `last`.
+ * failed as `last`. Interrupted, it is stopped too: said on record then where `stopped` says it alone was, not Althar, whose
+ * next launch says it.
  */
 export const runLine = (input: {
   readonly projectId: ProjectId
@@ -215,14 +230,25 @@ export const runLine = (input: {
   readonly within: Duration.Duration
   readonly shell: string | undefined
   readonly env?: Readonly<Record<string, string>>
-}) =>
+  readonly stopped?: () => boolean
+}) => Effect.flatMap(newId(Ids.process), (id) => Effect.onInterrupt(running(input, id), () => killed(id, input.stopped)))
+
+/** Says on record a line's process was killed, where it alone was stopped, before its end was known. */
+const killed = (id: string, stopped: (() => boolean) | undefined) =>
+  Effect.gen(function* () {
+    if (stopped?.() !== true) return
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ id: string }>`SELECT id FROM processes WHERE id = ${id} AND ended_at IS NULL`
+    if (row !== undefined) yield* change('processes', id, { state: 'killed', endedAt: yield* timestamp })
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say a setup was stopped', cause)))
+
+const running = (input: Parameters<typeof runLine>[0], id: string) =>
   Effect.scoped(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const instance = yield* Instance
       const { projectId, folder, within } = input
       const spec = { ...shellFor(input.line, process.platform, input.shell), ...(input.env === undefined ? {} : { env: input.env }) }
-      const id = yield* newId(Ids.process)
       // Recorded before it is spawned, so a crash in between leaves a trace to reconcile.
       yield* sql`INSERT INTO processes ${sql.insert({
         id,
@@ -372,6 +398,7 @@ export class Setups extends Context.Service<
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const questions = yield* Questions
+      const background = yield* Background
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const instance = yield* Instance
       const options = (yield* RuntimeConfig).setups ?? {}
@@ -415,39 +442,51 @@ export class Setups extends Context.Service<
         })
 
       /** Runs a setup in a folder, recorded as Althar's own process, until it ends or its time is up. */
-      const run = (projectId: ProjectId, folder: string, command: string, env: Readonly<Record<string, string>> = {}) =>
-        runLine({ projectId, folder, line: command, within, shell: options.shell ?? process.env.SHELL, env })
+      const run = (unset: Unset, folder: string, command: string, env: Readonly<Record<string, string>> = {}) =>
+        runLine({
+          projectId: unset.projectId,
+          folder,
+          line: command,
+          within,
+          shell: options.shell ?? process.env.SHELL,
+          env,
+          stopped: () => isStoppingSetup(unset.id),
+        })
 
-      /**
-       * Sets up a worktree that isn't yet: its item in the thread first, then the setup, kept, then the item saying how it
-       * ended. A copy of the coordinator's has no worktree's record to keep it in (`record` false): its copies are made again
-       * for each of its turns.
-       */
-      const setUp = (unset: Unset, record = true) =>
+      /** Says on a worktree's folder that its setup began: cut short, it is set up again, and torn down for what it started. */
+      const begun = (unset: Unset, at: string, command: string) =>
         Effect.gen(function* () {
-          const folder = unset.within === null ? unset.worktree : join(unset.worktree, unset.within)
-          const recorded = recordedOf(unset.recorded)
-          // The install itself, not one that skips a `node_modules` there already: one an install cut short left isn't set up.
-          // A recorded setup with nothing in it says the repository needs nothing.
-          const command =
-            recorded !== null
-              ? recorded.commands.length === 0 && recorded.copy.length === 0
-                ? null
-                : shownOf(recorded)
-              : (unset.kept ?? installIn(folder, unset.worktree))
-          if (command === null) {
-            if (record) yield* kept(unset, { at: yield* timestamp, command: null, code: null, timedOut: false, last: null })
-            return undefined
-          }
-          // A recorded setup installs what the repository needs, as the lockfile's would: the card says so, as for that.
-          const shown: Shown = {
-            repository: unset.name,
-            command,
-            kept: recorded === null && unset.kept !== null,
-            startedAt: yield* timestamp,
-            ended: null,
-          }
-          const item = yield* addItem({ projectId: unset.projectId, threadId: unset.threadId }, 'setup', shown)
+          const sql = yield* SqlClient.SqlClient
+          const setup: SetUp = { at, command, code: null, timedOut: false, last: null, unfinished: true }
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const revision = yield* change('folders', unset.id, { setup: JSON.stringify(setup) })
+              yield* fact({
+                projectId: unset.projectId,
+                aggregateType: 'folder',
+                aggregateId: unset.id,
+                revision,
+                type: 'folder.setting_up',
+                payload: { command },
+                actorId: instance.systemId,
+              })
+            }),
+          )
+        })
+
+      /** What `setUp` does once its item is in the thread. */
+      const settingItUp = (doing: {
+        readonly unset: Unset
+        readonly record: boolean
+        readonly folder: string
+        readonly recorded: Recorded | null
+        readonly command: string
+        readonly item: string
+        /** What its item shows, as it goes. */
+        showing: Shown
+      }) =>
+        Effect.gen(function* () {
+          const { unset, record, folder, recorded, command, item } = doing
           const files =
             recorded === null
               ? { said: [], cloned: [], copied: [], missing: [] }
@@ -463,16 +502,17 @@ export class Setups extends Context.Service<
           // The thread says what it cloned and copied as soon as it has, before the install, so a slow one says why.
           const cloned = [...files.cloned, ...packages.cloned]
           const taken: Shown = {
-            ...shown,
+            ...doing.showing,
             ...(cloned.length === 0 ? {} : { cloned }),
             ...(files.copied.length === 0 ? {} : { copied: files.copied }),
           }
+          doing.showing = taken
           if (cloned.length > 0 || files.copied.length > 0) yield* updateItem(unset.projectId, item, 'setup', taken)
           const { printed: output, ...ran } =
             recorded !== null && recorded.commands.length === 0
               ? { code: 0, timedOut: false, last: null, printed: '' }
               : yield* run(
-                  unset.projectId,
+                  unset,
                   folder,
                   recorded === null ? command : lineOf(recorded.commands, process.platform),
                   // A task's own folder names its stack, as its runs and agents have it; the coordinator's copies and the
@@ -498,21 +538,62 @@ export class Setups extends Context.Service<
           return { setUp: done, printed }
         })
 
-      /*
-       * One worktree is set up at a time: a second asking waits for the first,
-       * then finds it set up. What isn't set up is read under the lock.
+      /**
+       * Sets up a worktree that isn't yet: its item in the thread first, then the setup, kept, then the item saying how it
+       * ended. A copy of the coordinator's has no worktree's record to keep it in (`record` false): its copies are made again
+       * for each of its turns. Stopped as the folder goes, its item says so.
        */
-      const locks = makeKeyedLock()
-      const locked = locks.withLock
+      const setUp = (unset: Unset, record = true) =>
+        Effect.gen(function* () {
+          const folder = unset.within === null ? unset.worktree : join(unset.worktree, unset.within)
+          const recorded = recordedOf(unset.recorded)
+          // The install itself, not one that skips a `node_modules` there already: one an install cut short left isn't set up.
+          // A recorded setup with nothing in it says the repository needs nothing.
+          const command =
+            recorded !== null
+              ? recorded.commands.length === 0 && recorded.copy.length === 0
+                ? null
+                : shownOf(recorded)
+              : (unset.kept ?? installIn(folder, unset.worktree))
+          if (command === null) {
+            if (record) yield* kept(unset, { at: yield* timestamp, command: null, code: null, timedOut: false, last: null })
+            return undefined
+          }
+          // A recorded setup installs what the repository needs, as the lockfile's would: the card says so, as for that.
+          const shown: Shown = {
+            repository: unset.name,
+            command,
+            kept: recorded === null && unset.kept !== null,
+            startedAt: yield* timestamp,
+            ended: null,
+          }
+          if (record) yield* begun(unset, shown.startedAt, command)
+          const item = yield* addItem({ projectId: unset.projectId, threadId: unset.threadId }, 'setup', shown)
+          const doing = { unset, record, folder, recorded, command, item, showing: shown }
+          return yield* settingItUp(doing).pipe(
+            // Althar stopping, the next launch says so.
+            Effect.onInterrupt(() =>
+              isStoppingSetup(unset.id)
+                ? Effect.gen(function* () {
+                    const ended = { at: yield* timestamp, code: null, timedOut: false, stopped: true, last: null }
+                    yield* updateItem(unset.projectId, item, 'setup', { ...doing.showing, ended } satisfies Shown)
+                  }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say a setup was stopped', cause)))
+                : Effect.void,
+            ),
+          )
+        })
+
+      // One setup of a worktree at a time: a second asking waits for the first, then finds it set up. What isn't set up is read
+      // once it is its turn.
       const settle = (folderId: string) =>
-        locked(
+        settingUp(
           folderId,
           provide(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               // Not for an abandoned task, but one whose folder came back once it was removed (ADR-056); nor one whose project was removed.
-              const [unset] = yield* sql<Unset>`
-                  SELECT w.id, w.project_id, t.id AS thread_id, w.path AS worktree, b.folder AS within, b.display_name AS name,
+              const [unset] = yield* sql<Unset & { readonly setup: string | null }>`
+                  SELECT w.id, w.project_id, w.setup, t.id AS thread_id, w.path AS worktree, b.folder AS within, b.display_name AS name,
                     b.run_setup AS kept, b.recorded_setup AS recorded,
                     (SELECT l.path FROM repository_locations l WHERE l.binding_id = b.id AND l.device_id = ${instance.deviceId}) AS checkout
                   FROM folders w
@@ -520,8 +601,8 @@ export class Setups extends Context.Service<
                   JOIN tasks k ON k.id = w.task_id AND (k.state <> 'abandoned' OR w.cleaned_at IS NOT NULL)
                   JOIN projects p ON p.id = w.project_id AND p.archived_at IS NULL
                   JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
-                  WHERE w.id = ${folderId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND w.setup IS NULL`
-              if (unset !== undefined) yield* setUp(unset)
+                  WHERE w.id = ${folderId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL`
+              if (unset !== undefined && setUpOf(unset.setup) === null) yield* setUp(unset)
             }),
           ),
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not set up a task’s worktree', cause)))
@@ -533,13 +614,14 @@ export class Setups extends Context.Service<
             if ((yield* taskWorker(taskId)) !== null) return
             // An aside's copy, on Scratch, is never set up (docs/decisions/tasks.md, "Asides"): it never installs, builds or runs
             // the setup before it answers, nor after. Made a task, by the person or its lead's work, it is set up as any task's.
-            const unset = yield* sql<{ id: string }>`
-              SELECT w.id FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
-              WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND w.setup IS NULL
+            const folders = yield* sql<{ id: string; setup: string | null }>`
+              SELECT w.id, w.setup FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+              WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL
                 AND coalesce((SELECT k.shelf FROM tasks k WHERE k.id = w.task_id), '') <> 'scratch'
               ORDER BY b.created_at, b.rowid`
+            const unset = folders.filter((folder) => setUpOf(folder.setup) === null)
             // Each in a fiber of Althar's own, side by side: a lead that stops waiting doesn't stop its worktree's setup.
-            const fibers = yield* Effect.forEach(unset, (folder) => Effect.forkIn(settle(folder.id), setupsScope))
+            const fibers = yield* Effect.forEach(unset, (folder) => background.fork('Setups.settle', settle(folder.id), setupsScope))
             yield* Effect.forEach(fibers, Fiber.await, { discard: true })
           }),
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not set up a task’s worktrees', cause)))
@@ -548,7 +630,7 @@ export class Setups extends Context.Service<
         provide(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
-            const rows = yield* sql<{
+            const rows = (yield* sql<{
               name: string
               projectId: string
               setup: string
@@ -561,7 +643,10 @@ export class Setups extends Context.Service<
               FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
               WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL
                 AND w.setup IS NOT NULL
-              ORDER BY b.created_at, b.rowid`
+              ORDER BY b.created_at, b.rowid`).flatMap((row) => {
+              const setUp = setUpOf(row.setup)
+              return setUp === null ? [] : [{ ...row, setUp }]
+            })
             if (rows.length === 0) return null
             // On a worker, its setup ran there: what its lead fixes, it fixes there and records for every worker.
             const workerId = yield* taskWorker(taskId)
@@ -572,7 +657,7 @@ export class Setups extends Context.Service<
             return toldOf(
               rows.map((row) => ({
                 name: row.name,
-                setUp: JSON.parse(row.setup) as SetUp,
+                setUp: row.setUp,
                 recorded: worker === undefined ? recordedOf(row.recorded) !== null : recordedOf(row.worker ?? row.recorded) !== null,
                 byPerson: worker === undefined && recordedOf(row.recorded)?.taskId === null,
                 checkout: row.checkout,
@@ -748,8 +833,10 @@ export class Setups extends Context.Service<
                 return yield* new ToolRefused({
                   message: `Your copy of ${missing.map((one) => one.name).join(' and ')} isn't on this computer: your copies are made as each of your turns starts.`,
                 })
-              const ran = yield* Effect.forEach(copies, (one) => locked(`copy:${one.worktree}`, provide(setUp(one, false))))
-              return copies.map((one, at) => saidOf(one.name, copies.length > 1, ran[at], 'copy')).join('\n\n')
+              const ran = yield* Effect.forEach(copies, (one) => settingUp(`copy:${one.worktree}`, provide(setUp(one, false))))
+              return copies
+                .map((one, at) => saidOf(one.name, copies.length > 1, Option.getOrUndefined(ran[at] ?? Option.none()), 'copy'))
+                .join('\n\n')
             }
             if (taskId === null) return yield* new ToolRefused({ message: 'This tool is for a task’s lead or the coordinator.' })
             if ((yield* provide(buildsAs(taskId))) === 'never') return yield* new ToolRefused({ message: ASIDE_BUILDS })
@@ -763,7 +850,13 @@ export class Setups extends Context.Service<
             yield* provide(becomeTask(taskId))
             // One at a time in a worktree: one being set up as it was made is waited for, then this runs after it. A Local
             // task's folder is the person's checkout, which Althar sets up only now, as asked, and keeps no record of.
-            const ran = yield* Effect.forEach(again, (one) => locked(one.id, provide(setUp(one, one.local !== 1))))
+            const ran: Array<Effect.Success<ReturnType<typeof setUp>>> = []
+            for (const one of again) {
+              const set = yield* settingUp(one.id, provide(setUp(one, one.local !== 1)))
+              if (Option.isNone(set))
+                return yield* new ToolRefused({ message: `${one.name}'s folder is going, so Althar stopped its setup. Tell the person.` })
+              ran.push(set.value)
+            }
             return again
               .map((one, at) => saidOf(one.name, again.length > 1, ran[at], one.local === 1 ? 'checkout' : 'worktree'))
               .join('\n\n')
@@ -873,7 +966,7 @@ export class Setups extends Context.Service<
       yield* (yield* ToolServer).serve([installTool, recordTool])
 
       return Setups.of({
-        begin: (taskId) => Effect.asVoid(Effect.forkIn(ready(taskId), setupsScope)),
+        begin: (taskId) => Effect.asVoid(background.fork('Setups.begin', ready(taskId), setupsScope)),
         ready,
         told,
         workerPlan: (taskId, folderId) =>

@@ -9,11 +9,11 @@ export type FolderKind = typeof FolderKind.Type
 
 /**
  * Why a finished task's folder stays though Clean up runs or its wait is
- * up: changes in it not committed, something running from it, opened in an
- * editor from Althar within the day, or git couldn't say what is in it. The
- * person can still remove it by hand, but while something runs from it.
- * `unpushed`, a change's commits pushed nowhere, is a workspace's from before
- * those stopped holding a folder (they stay on its branch): read, never sent.
+ * up: changes in it not committed, commits pushed nowhere that would go with
+ * it (`unpushed`: a submodule's; the change's own stay on its branch),
+ * something running from it, opened in an editor from Althar within the day,
+ * or git couldn't say what is in it. The person can still remove it by hand,
+ * but while something runs from it.
  */
 export const FolderHold = Schema.Literals(['uncommitted', 'unpushed', 'running', 'opened', 'unreadable'])
 export type FolderHold = typeof FolderHold.Type

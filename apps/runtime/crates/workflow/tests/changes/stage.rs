@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use althar_agents::processes::Processes;
+use althar_agents::system::Variables;
 use althar_connectors::code_hosts::branch_copy::{CopyMerge, CopyMerged, MergeInCopy};
 use althar_connectors::http::{Fetch, NoReply, Request, Response};
 use althar_connectors::model::{ChangeRequest, CheckState, Product};
@@ -27,6 +29,7 @@ use althar_rt_place::connections::{
 use althar_rt_place::going::NothingGoes;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::secrets::{InMemory, Secrets as _};
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::room::Room;
@@ -322,6 +325,17 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         worktree_root: home.root().join("trees"),
         room: Room::default(),
     }));
+    let setups = Setups::new(setups::Parts {
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        launch: id("rt", 1).as_str().into(),
+        processes: Processes::new(&home.background, Variables::of_this_process()),
+        shell: None,
+        within: None,
+        teardown_within: None,
+        background: home.background.clone(),
+        scope: home.scope.child(),
+    });
     let local = Local::new(local::Parts {
         git: git.clone(),
         ledger: home.ledger.clone(),
@@ -329,6 +343,7 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         worktree_root: home.root().join("trees"),
         room: Room::default(),
         folders,
+        setups,
     });
     let config = Config {
         worktree_root: home.root().join("trees"),

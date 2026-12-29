@@ -105,7 +105,7 @@ fn kept(writing: &Writing<'_>, project_id: &str) -> Result<Vec<Kept>, ActError> 
 }
 
 /// Records a fact of the project's, at its next revision, so every screen of it reads again.
-fn record(
+pub(crate) fn record(
     writing: &Writing<'_>,
     project_id: &str,
     actor_id: &str,

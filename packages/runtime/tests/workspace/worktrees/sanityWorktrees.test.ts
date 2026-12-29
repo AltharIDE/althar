@@ -21,7 +21,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { Secrets } from '../../../src/connections/secrets'
 import { Sessions } from '../../../src/sessions/sessions'
-import { Setups } from '../../../src/workspace/launches/setups'
+import { setUpOf, Setups } from '../../../src/workspace/launches/setups'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import { callTool, fakeAgents, fakeConnectors, notices, repository, runtime, until } from '../../support/support'
 
@@ -66,7 +66,7 @@ const setUpsOf = (taskId: string) =>
     const sql = yield* SqlClient.SqlClient
     return yield* until(
       sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
-      (rows) => rows.length > 0 && rows.every((row) => row.setup !== null),
+      (rows) => rows.length > 0 && rows.every((row) => setUpOf(row.setup) !== null),
     )
   })
 
@@ -225,7 +225,7 @@ describe('a file sent to a finished task whose folder was removed', () => {
         const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Add a retry' })
         const [folder] = yield* until(
           sql<{ path: string; setup: string | null }>`SELECT path, setup FROM folders WHERE task_id = ${task.id}`,
-          (rows) => rows.length > 0 && rows.every((row) => row.setup !== null),
+          (rows) => rows.length > 0 && rows.every((row) => setUpOf(row.setup) !== null),
         )
         const worktree = folder?.path ?? ''
         writeFileSync(join(worktree, 'retry.ts'), 'retry\n')
@@ -290,7 +290,7 @@ describe('a file sent to a finished task whose folder was removed', () => {
         const [folder] = yield* until(
           sql<{ path: string; branch: string; setup: string | null }>`
             SELECT path, branch, setup FROM folders WHERE task_id = ${task.id}`,
-          (rows) => rows.length > 0 && rows.every((row) => row.setup !== null),
+          (rows) => rows.length > 0 && rows.every((row) => setUpOf(row.setup) !== null),
         )
         // On a branch of its own, deleted by hand with its folder.
         yield* sql`UPDATE folders SET branched_at = ${new Date().toISOString()} WHERE task_id = ${task.id}`

@@ -1,5 +1,5 @@
-//! What the runs are told as what they run for goes ([`Going`]): they stop with their project and their task, and before the
-//! folders they run from do. Agents and terminals are others' to stop.
+//! What the runs, and the setups they wait for, are told as what they run for goes ([`Going`]): they stop with their project
+//! and their task, and before the folders they run from do. Agents and terminals are others' to stop.
 
 use std::collections::HashSet;
 
@@ -14,12 +14,12 @@ pub struct LaunchesGo(pub Launches);
 impl Going for LaunchesGo {
     fn project_removed(&self, project_id: String, _: Vec<String>) -> BoxFuture<'static, ()> {
         let launches = self.0.clone();
-        Box::pin(async move { launches.stop_all(&project_id, None).await })
+        Box::pin(async move { launches.over(&project_id, None).await })
     }
 
     fn task_settled(&self, project_id: String, task_id: String, _: bool) -> BoxFuture<'static, ()> {
         let launches = self.0.clone();
-        Box::pin(async move { launches.stop_all(&project_id, Some(&task_id)).await })
+        Box::pin(async move { launches.over(&project_id, Some(&task_id)).await })
     }
 
     fn at_work(&self) -> HashSet<String> {
@@ -50,6 +50,7 @@ impl Going for LaunchesGo {
     }
 
     fn folders_gone(&self, task_id: String) -> BoxFuture<'static, ()> {
-        NothingGoes.folders_gone(task_id)
+        let launches = self.0.clone();
+        Box::pin(async move { launches.folders_gone(Some(task_id)).await })
     }
 }

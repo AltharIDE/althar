@@ -4,19 +4,16 @@
 //! git is asked what the folder holds as it is to go, and one that holds anything stays where it is, on the disk and in git's
 //! list, said in the task's thread.
 
-use std::path::Path;
-
 use althar_git::Git;
-use althar_record::json::Json;
-use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{ActError, ReadError};
-use rusqlite::Connection;
+use althar_record::{StoreError, WriteError};
+use althar_rt_store::ActError;
 
 use super::super::checkouts::listed;
 use super::super::making::is_there;
 use super::super::removal::remove_worktree;
 use super::super::split;
 use super::{Kind, Local, Said, Spot};
+use crate::setups::Torn;
 
 /// Why a worktree stays.
 enum Stays {
@@ -24,6 +21,8 @@ enum Stays {
     Files(Vec<String>),
     /// Commits there that no branch, tag or remote has.
     Commits,
+    /// Commits in a submodule of it that no remote has.
+    Submodules,
     /// Git couldn't say what it holds, or couldn't remove it.
     Unknown,
 }
@@ -37,6 +36,7 @@ impl Stays {
                 format!("{} {have} uncommitted changes there", listed(files))
             }
             Self::Commits => "It has commits on no branch".to_owned(),
+            Self::Submodules => "A submodule in it has commits pushed nowhere".to_owned(),
             Self::Unknown => "Git couldn’t remove it".to_owned(),
         };
         Said::new(
@@ -47,7 +47,8 @@ impl Stays {
 }
 
 /// What a worktree holds that would go with its folder; none where nothing would.
-async fn held_in(git: &Git, path: &Path) -> Option<Stays> {
+async fn held_in(git: &Git, spot: &Spot) -> Option<Stays> {
+    let path = &spot.path;
     // Said outright, as a repository's config can have `status` leave new files and a submodule's changes out.
     let args = [
         "status",
@@ -60,10 +61,17 @@ async fn held_in(git: &Git, path: &Path) -> Option<Stays> {
     let Ok(changed) = git.exactly(path, args).await else {
         return Some(Stays::Unknown);
     };
-    let files: Vec<String> = split(&changed)
+    let mut files: Vec<String> = split(&changed)
         .filter_map(|line| line.get(3..))
         .map(str::to_owned)
         .collect();
+    if files.is_empty() {
+        // And what a submodule's own config, or its not being checked out, keeps git from saying.
+        match git.uncommitted_whole(path).await {
+            Ok(whole) => files = whole,
+            Err(_) => return Some(Stays::Unknown),
+        }
+    }
     if !files.is_empty() {
         return Some(Stays::Files(files));
     }
@@ -76,20 +84,39 @@ async fn held_in(git: &Git, path: &Path) -> Option<Stays> {
         "--glob=refs/*",
     ];
     match git.git(path, args).await {
-        Ok(none) if none.is_empty() => None,
-        Ok(_) => Some(Stays::Commits),
+        Ok(none) if none.is_empty() => {}
+        Ok(_) => return Some(Stays::Commits),
+        Err(_) => return Some(Stays::Unknown),
+    }
+    // A worktree keeps its submodules' repositories for itself.
+    let from = spot.base_commit.as_deref();
+    match git.commits_in_submodules(path, from).await {
+        Ok(0) => None,
+        Ok(_) => Some(Stays::Submodules),
         Err(_) => Some(Stays::Unknown),
     }
 }
 
 impl Local {
+    /// Undoes what a worktree's setup started outside it, in it, before it goes: whether there was anything to. Fails where
+    /// Althar stops meanwhile, so nothing goes, and the next launch carries on from there.
+    pub(super) async fn tear_down(&self, spot: &Spot) -> Result<bool, ActError> {
+        let Some(teardown) = self.setups.teardown_of(&spot.id).await else {
+            return Ok(false);
+        };
+        match self.setups.run_teardown(&teardown).await {
+            Torn::Down => Ok(true),
+            Torn::Cut => Err(WriteError::from(StoreError::Closed).into()),
+        }
+    }
+
     /// Removes a task's worktree where nothing in it would go with it; else, and where git won't, leaves it, and says so.
     /// What its thread is told, where it stays.
     pub(super) async fn let_go(&self, spot: &Spot) -> Option<Said> {
         if spot.kind != Kind::Worktree || !is_there(&spot.path).await {
             return None;
         }
-        let stays = match held_in(&self.git, &spot.path).await {
+        let stays = match held_in(&self.git, spot).await {
             Some(stays) => stays,
             None => match remove_worktree(&self.git, &spot.repository, &spot.path).await {
                 Ok(()) => return None,
@@ -101,63 +128,4 @@ impl Local {
         };
         Some(stays.said(spot))
     }
-
-    /// Refuses, before anything is done, where a worktree that is to go has a teardown to run first: running one comes with
-    /// launches.
-    pub(super) async fn no_teardown(&self, spots: &[&Spot]) -> Result<(), ActError> {
-        for spot in spots {
-            let (id, device) = (spot.id.clone(), self.instance.device_id.clone());
-            let read = move |connection: &Connection| tears_down(connection, &device, &id);
-            if self.read(read).await? && is_there(&spot.path).await {
-                return Err(ActError::owed("a folder’s teardown"));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Whether a worktree has a teardown to run as it goes (`tearDown`, packages/runtime/src/workspace/launches/teardowns.ts):
-/// one recorded for its repository, where it was set up here, and no other of the task's changes there shares its stack.
-pub fn tears_down(
-    connection: &Connection,
-    device_id: &str,
-    folder_id: &str,
-) -> Result<bool, ReadError> {
-    let one: Option<(String, String, String, Option<String>)> = first(
-        connection,
-        "SELECT w.task_id, w.binding_id, w.path, b.recorded_setup FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
-        WHERE w.id = ?1 AND w.device_id = ?2 AND w.kind IS NULL AND w.made_by IS NULL
-          AND (w.access = 'write' OR w.trust = 'full') AND w.setup IS NOT NULL",
-        [folder_id, device_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-    )?;
-    let Some((task_id, binding_id, path, Some(recorded))) = one else {
-        return Ok(false);
-    };
-    let recorded = Json::parse(&recorded).ok();
-    let teardown = recorded
-        .as_ref()
-        .and_then(|recorded| recorded.get("teardown"));
-    if !matches!(teardown, Some(Json::List(lines)) if !lines.is_empty()) {
-        return Ok(false);
-    }
-    let worker: Option<Option<String>> = first(
-        connection,
-        "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE state = 'accepted' AND task_id = ?1
-        ORDER BY decided_at DESC, rowid DESC LIMIT 1",
-        [&task_id],
-        |row| row.get(0),
-    )?;
-    if worker.flatten().is_some() {
-        return Ok(false);
-    }
-    let beside: Vec<String> = rows(
-        connection,
-        "SELECT path FROM folders WHERE task_id = ?1 AND binding_id = ?2 AND device_id = ?3 AND id != ?4
-          AND state = 'ready' AND kind IS NULL AND made_by IS NULL AND (access = 'write' OR trust = 'full') AND setup IS NOT NULL",
-        [&task_id, &binding_id, device_id, folder_id],
-        |row| row.get(0),
-    )?;
-    let own = Path::new(&path).parent();
-    Ok(!beside.iter().any(|path| Path::new(path).parent() == own))
 }

@@ -104,7 +104,15 @@ fn git_failed(failure: &GitFailed) -> Box<ApiError> {
 
 /// Something the call named isn't there any more (`NotFound`), by the runtime's kind for it.
 fn not_found(kind: &str) -> Failure {
-    let what = gone(kind);
+    said_gone(gone(kind))
+}
+
+/// What the call named isn't there any more, of the kinds a refusal can name.
+pub(crate) fn is_gone(what: Gone) -> Failure {
+    said_gone(Some(what))
+}
+
+fn said_gone(what: Option<Gone>) -> Failure {
     let (what, words) = match what {
         None => (None, "That thing isn't there any more.".to_owned()),
         Some(what) => {
@@ -140,6 +148,7 @@ fn own_way(what: Gone) -> Option<&'static str> {
         Gone::OfferedModel => Some(
             "No account this project uses offers that model. Allow the account that does in the project’s settings, or pick another model.",
         ),
+        Gone::Preview => Some("This worker preview connection is unavailable."),
         _ => None,
     }
 }
@@ -242,6 +251,7 @@ fn code_words(code: &Code) -> Option<String> {
             task,
             runnable,
             on,
+            port,
             ..
         } => {
             let has: Vec<&str> = (repositories.iter().flatten().map(String::as_str)).collect();
@@ -265,6 +275,12 @@ fn code_words(code: &Code) -> Option<String> {
                 LaunchRefusedWhy::ProjectRemoved => Some(table.project_removed()),
                 LaunchRefusedWhy::OtherRepository => Some(table.other_repository(&of)),
                 LaunchRefusedWhy::WhichRepositoryIn => Some(table.which_repository_in(&of)),
+                LaunchRefusedWhy::PreviewStopped => Some(table.preview_stopped()),
+                LaunchRefusedWhy::PreviewUnreached => {
+                    Some(table.preview_unreached(port.unwrap_or_default() as f64))
+                }
+                LaunchRefusedWhy::ProjectOffComputer => Some(table.project_off_computer()),
+                LaunchRefusedWhy::TaskOffComputer => Some(table.task_off_computer()),
                 _ => None,
             };
         }

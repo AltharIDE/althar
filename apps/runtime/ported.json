@@ -415,6 +415,9 @@
       "rust": ["apps/runtime/crates/place/tests/worktrees/work_kept.rs", "apps/runtime/crates/kit/src/files/mod.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"]
     },
+    "packages/runtime/tests/kit/git/submodules.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/submodules.rs"]
+    },
     "packages/runtime/tests/kit/git/worktreeLinks.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/links.rs"],
       "vectors": ["apps/runtime/crates/git/tests/vectors/parsers.json"]
@@ -629,9 +632,16 @@
       "owed": "A task with no agent abandoned, done and opened again, its plan held, is held; one with a run, a review or a lead at work comes with sessions (R3)."
     },
     "packages/runtime/tests/workspace/launches/setups.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/reach.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
-      "owed": "What installs a repository, and one with nothing to run, are held; a setup run, its order and what it clones come with launches (R2)."
+      "rust": [
+        "apps/runtime/crates/rules/tests/reach.rs",
+        "apps/runtime/crates/place/tests/setups/main.rs",
+        "apps/runtime/crates/place/tests/setups/folders.rs",
+        "apps/runtime/crates/place/tests/setups/words.rs",
+        "apps/runtime/crates/runtime/tests/setups.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts", "packages/runtime-conformance/scenarios/setups.ts"],
+      "owed": "What sets a worktree up, once, how it ends and what its lead is told are held; a setup on a worker, with its words, comes with workers, and a lead stopped as it waits for one isn’t held by a case of its own."
     },
     "packages/runtime/tests/workspace/tasks/automationWords.test.ts": {
       "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
@@ -1071,9 +1081,9 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/starts.json"]
     },
     "packages/runtime/tests/workspace/launches/leftRunning.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/starts.rs"],
-      "vectors": ["apps/runtime/crates/sessions/tests/vectors/starts.json"],
-      "owed": "What is read of one is held; the port found for one that doesn't say where it answers, and a project's own launch, come with the launches (R4)."
+      "rust": ["apps/runtime/crates/place/tests/launches.rs", "apps/runtime/crates/sessions/tests/starts.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json", "apps/runtime/crates/sessions/tests/vectors/starts.json"],
+      "owed": "What is read of what a run printed is held; what an agent leaves running, how it is shown and whether it is still at work come with sessions (R3)."
     },
     "packages/runtime/tests/sessions/stalls/stallVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/stall_watch.rs"],
@@ -1353,9 +1363,15 @@
       "owed": "How a repository runs and is made ready, `runOf` and its installs, comes with launches and setups (R2)."
     },
     "packages/runtime/tests/workspace/launches/recordedSetups.test.ts": {
-      "rust": ["apps/runtime/crates/place/src/projects/setup.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"],
-      "owed": "What a setup copies and keeps, and the person's edits of it, are held; running one, and what a lead records, come with setups (R2)."
+      "rust": [
+        "apps/runtime/crates/place/src/projects/setup.rs",
+        "apps/runtime/crates/place/tests/setups/main.rs",
+        "apps/runtime/crates/place/tests/setups/copies.rs",
+        "apps/runtime/crates/place/tests/setups/folders.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts", "packages/runtime-conformance/scenarios/setups.ts"],
+      "owed": "What a setup copies and keeps, the person’s edits of it, and one replayed are held; what a lead records comes with its tools (R3)."
     },
     "packages/runtime/tests/workspace/projects/folderSetup.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/projects.rs", "apps/runtime/crates/place/src/projects/folder_setup.rs"],
@@ -1418,11 +1434,12 @@
         "apps/runtime/crates/kit/src/files/owned.rs",
         "apps/runtime/crates/place/tests/worktrees/main.rs",
         "apps/runtime/crates/place/tests/worktrees/mending.rs",
-        "apps/runtime/crates/place/tests/worktrees/work_kept.rs"
+        "apps/runtime/crates/place/tests/worktrees/work_kept.rs",
+        "apps/runtime/crates/runtime/tests/setups.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
-      "owed": "What holds a folder, its removal, its wait and it brought back are held; a teardown run first, a setup run again and what runs from one come with launches and sessions (R2, R3); so does letting go of what its lead kept to run, told once the folder is gone (Going::folders_gone)."
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts", "packages/runtime-conformance/scenarios/setups.ts"],
+      "owed": "What holds a folder, its removal with its teardown first, its wait, it brought back and set up again, and what its lead kept to run are held; one of a task on a worker comes with workers."
     },
     "packages/runtime/tests/workspace/worktrees/coordinatorCopies.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/coordinator.rs"],
@@ -1633,14 +1650,18 @@
       "owed": "Whether a comment kept still stands against the code is held on the seeded stores (apps/runtime/compare/code.test.ts); no case of its own, and what the lead reads of comments comes with sending (R3)."
     },
     "packages/runtime/tests/workspace/launches/launches.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/reach.rs", "apps/runtime/crates/runtime/tests/runs.rs"],
+      "rust": [
+        "apps/runtime/crates/rules/tests/reach.rs",
+        "apps/runtime/crates/runtime/tests/runs.rs",
+        "apps/runtime/crates/runtime/tests/setups.rs"
+      ],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/reach.json"],
       "scenarios": [
         "packages/runtime-conformance/scenarios/openings.ts",
         "packages/runtime-conformance/scenarios/keeps.ts",
         "packages/runtime-conformance/scenarios/runs.ts"
       ],
-      "owed": "What the person runs, stops and clears is held; what an agent keeps and runs with its tools comes with sessions (R3), what a cleaned-up task kept with clean-up’s own half (R2), and a setup run in a worktree with setups (R2)."
+      "owed": "What the person runs, stops and clears, a setup run in a worktree first, and what a cleaned-up task kept are held; what an agent keeps and runs with its tools comes with sessions (R3)."
     },
     "packages/runtime/tests/workspace/launches/launchVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/launches.rs"],
@@ -1649,11 +1670,6 @@
     "packages/runtime/tests/workspace/launches/runProcess.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/launches.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json"]
-    },
-    "packages/runtime/tests/workspace/launches/leftRunning.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/launches.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json"],
-      "owed": "What is read of what a run printed is held; what an agent leaves running, how it is shown and whether it is still at work come with sessions (R3)."
     },
     "packages/runtime/tests/workspace/launches/launchPlaces.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
@@ -1949,6 +1965,37 @@
     "packages/runtime/tests/connections/codeHosts/creditVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"]
+    },
+    "packages/runtime/tests/workspace/launches/setupVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/setups/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"]
+    },
+    "packages/runtime/tests/workspace/launches/teardowns.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/setups/main.rs",
+        "apps/runtime/crates/place/tests/setups/folders.rs",
+        "apps/runtime/crates/place/tests/worktrees/stays.rs",
+        "apps/runtime/crates/workflow/tests/folders.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/setups.ts"],
+      "owed": "One run as a folder goes, or is moved to Local, with its setup still under way or Althar stopping meanwhile, and what is said of it are held; a change dropped or put together, a terminal’s and a lead’s stack, one a worker ran and one a lead records come with those."
+    },
+    "packages/runtime/tests/workspace/launches/keptRuns.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/setups/main.rs", "apps/runtime/crates/place/tests/setups/words.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"]
+    },
+    "packages/runtime/tests/workspace/launches/fromCheckout.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/setups/main.rs", "apps/runtime/crates/place/tests/setups/copies.rs"],
+      "owed": "A clone where the disk can make one is held only on such a disk."
+    },
+    "packages/runtime/tests/workspace/workers/workerPreviewHttp.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/previews.rs"],
+      "owed": "Held whole; the way to a worker's own loopback comes with workers."
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerPreviewSockets.test.ts": {
+      "rust": ["apps/runtime/crates/api/tests/previews.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/runs.ts"]
     },
     "packages/runtime/tests/workflow/conflicts/baseOnly.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/base_only.rs"]

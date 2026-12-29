@@ -15,7 +15,7 @@ use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
-use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
+use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::{Going, NothingGoes};
@@ -27,7 +27,7 @@ use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
-use althar_rt_place::setups::Setups;
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
@@ -265,12 +265,18 @@ impl Runtime {
             scope: scope.child(),
         });
         let projects = Projects::new(ledger.clone(), queries.git.clone(), launch.instance.clone());
-        let setups = Setups::new(
-            ledger.clone(),
-            launch.instance.clone(),
-            background.clone(),
-            scope.child(),
-        );
+        let setups = Setups::open(setups::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            launch: launch.id.as_str().into(),
+            processes: agents.processes.clone(),
+            shell: std::env::var("SHELL").ok(),
+            within: None,
+            teardown_within: None,
+            background: background.clone(),
+            scope: scope.child(),
+        })
+        .await;
         let tasks = Tasks::new(tasks::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
@@ -354,6 +360,7 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             room: Room::default(),
             folders: task_folders.clone(),
+            setups: setups.clone(),
         }));
         let course = Arc::new(Course::new(course::Parts {
             ledger: ledger.clone(),
@@ -381,6 +388,7 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             folders: task_folders.clone(),
             going: going.clone(),
+            setups: setups.clone(),
             disks: Disks::default(),
             background: background.clone(),
             scope: scope.child(),
@@ -433,6 +441,7 @@ impl Runtime {
             folders,
             going,
             launches,
+            previews: PreviewSockets::new(background.clone(), scope.child()),
             fetches,
             after_open,
             ledger: ledger.clone(),

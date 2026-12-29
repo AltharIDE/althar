@@ -24,6 +24,26 @@ export type Made = 'cloned' | 'copied'
 /** A file or folder copied whole, never over or into what is there. */
 const WHOLE = { recursive: true, force: false, errorOnExist: true } as const
 
+/** Node's own copy of a file or folder: whether it went through. Interrupted, it stops between two files, and is over first. */
+const copying = (from: string, to: string, options: { readonly mode: number; readonly verbatimSymlinks?: boolean }) =>
+  Effect.suspend(() => {
+    let stopped = false
+    const filter = () => {
+      if (stopped) throw new Error('Stopped')
+      return true
+    }
+    const made = cp(from, to, { ...WHOLE, ...options, filter }).then(
+      () => true,
+      () => false,
+    )
+    return Effect.promise(() => made).pipe(
+      Effect.onInterrupt(() => {
+        stopped = true
+        return Effect.promise(() => made)
+      }),
+    )
+  })
+
 /**
  * Copies a file or folder to where nothing is yet, as a clone where the disk
  * can make one. It is cloned first, which fails at its first file where the
@@ -32,25 +52,17 @@ const WHOLE = { recursive: true, force: false, errorOnExist: true } as const
  */
 export const cloneOrCopy = (from: string, to: string): Effect.Effect<Made | null> =>
   Effect.gen(function* () {
-    const cloned = yield* Effect.promise(() =>
-      cp(from, to, { ...WHOLE, mode: constants.COPYFILE_FICLONE_FORCE }).then(
-        () => true,
-        () => false,
-      ),
-    )
-    if (cloned) return 'cloned'
+    if (yield* copying(from, to, { mode: constants.COPYFILE_FICLONE_FORCE })) return 'cloned'
     const cleared = yield* removeFully(to).pipe(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     )
     if (!cleared) return null
-    return yield* Effect.promise(() =>
-      cp(from, to, { ...WHOLE, mode: constants.COPYFILE_FICLONE }).then(
-        (): Made => 'copied',
-        () => null,
-      ),
-    )
-  })
+    return (yield* copying(from, to, { mode: constants.COPYFILE_FICLONE })) ? ('copied' as const) : null
+  }).pipe(
+    // Stopped part way, it leaves no half a folder for the next setup to take as there already.
+    Effect.onInterrupt(() => cleanUp(to, 'a copy Althar stopped')),
+  )
 
 /** How long a folder's clone may take before it is stopped, and nothing is cloned. */
 const CLONING = Duration.minutes(2)
@@ -72,14 +84,17 @@ const clonerOn = (platform: NodeJS.Platform, from: string, to: string) =>
 const bySystem = (cloner: { readonly command: string; readonly args: ReadonlyArray<string> }) =>
   Effect.gen(function* () {
     const started = startApart({ ...cloner, env: process.env, detached: false, max: 64 * 1024 })
+    // Stopped, it is waited for a moment, so it makes nothing more once what it made is taken away.
+    const stop = Effect.suspend(() => {
+      started.stop()
+      return Effect.promise(() => started.result).pipe(Effect.timeoutOption(STOPPING), Effect.asVoid)
+    })
     const ended = yield* Effect.promise(() => started.result).pipe(
       Effect.timeoutOption(CLONING),
-      Effect.onInterrupt(() => Effect.sync(started.stop)),
+      Effect.onInterrupt(() => stop),
     )
     if (Option.isSome(ended)) return ended.value.code === 0 && ended.value.error === null ? 'cloned' : 'failed'
-    // Stopped, it is waited for a moment, so it makes nothing more once what it made is taken away.
-    started.stop()
-    yield* Effect.promise(() => started.result).pipe(Effect.timeoutOption(STOPPING))
+    yield* stop
     return 'slow'
   })
 
@@ -118,12 +133,7 @@ export const cloneTree = (from: string, to: string, probe: string, platform = pr
       const system = cloner === undefined ? 'failed' : yield* bySystem(cloner)
       if (system !== 'failed') return system === 'cloned'
       yield* removeFully(to)
-      return yield* Effect.promise(() =>
-        cp(from, to, { ...WHOLE, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE_FORCE }).then(
-          () => true,
-          () => false,
-        ),
-      )
+      return yield* copying(from, to, { verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE_FORCE })
     }).pipe(
       Effect.orElseSucceed(() => false),
       // Stopped part way, as Althar quits, it leaves no half a folder of packages for an install to take as installed.

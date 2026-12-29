@@ -6,9 +6,12 @@
 //! system lets go of what ties the run to it, a pipe its group's shell waits on, or its job on Windows, and the group goes
 //! with it (`agents::processes`). None is ever looked for by its pid: only what holds it as Althar's stops it.
 
+pub mod files_named;
 mod going;
+mod kept_runs;
 mod launch;
 mod places;
+pub mod preview;
 pub mod printed;
 mod recording;
 mod refs;
@@ -141,6 +144,12 @@ impl Launches {
             tracing::warn!(%error, "Could not close the cards of earlier runs");
         }
         this.clear_copies().await;
+        // What tasks' leads kept for tasks whose worktrees went while Althar was away goes now, away from the start, as it
+        // reads each repository's default branch.
+        let (parts, dropping) = (&this.0.parts, this.clone());
+        let work = async move { dropping.folders_gone(None).await };
+        let (gate, name) = (parts.after_open.clone(), "Launches.drop_cleaned_up");
+        parts.background.after_open(name, &parts.scope, gate, work);
         this
     }
 
@@ -282,6 +291,13 @@ impl Launches {
     /// Whether something runs from a task's folder that started since `since`, or is starting to.
     pub fn using(&self, task_id: &str, since: &str) -> bool {
         self.0.runs.using(task_id, since)
+    }
+
+    /// A project is removed, or one of its tasks settled: its folders' setups stop, which a run that starts waits for, then
+    /// its runs.
+    pub(crate) async fn over(&self, project_id: &str, task_id: Option<&str>) {
+        self.0.parts.setups.stop_all(project_id, task_id).await;
+        self.stop_all(project_id, task_id).await;
     }
 
     /// Stops all of a project's, or of one of its tasks', and takes those that ended off the list. A task's starting

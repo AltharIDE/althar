@@ -14,6 +14,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use althar_agents::processes::Processes;
+use althar_agents::system::Variables;
 use althar_git::environment::Environment;
 use althar_git::{Git, Parts};
 use althar_kit::background::AfterOpen;
@@ -23,6 +25,7 @@ use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::json::Json;
 use althar_rt_place::going::{Going, NothingGoes, Quiet};
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders, KEPT};
 use althar_rt_place::worktrees::review_copy::review_copy_of;
 use althar_rt_place::worktrees::room::Room;
@@ -93,6 +96,7 @@ struct Yard {
     repo: PathBuf,
     trees: PathBuf,
     cleanup: Cleanup,
+    setups: Setups,
 }
 
 fn repository(at: &Path) {
@@ -169,6 +173,17 @@ impl Yard {
             worktree_root: trees.clone(),
             room: Room::default(),
         });
+        let setups = Setups::new(setups::Parts {
+            ledger: home.ledger.clone(),
+            instance: instance.clone(),
+            launch: id("rt", 1).as_str().into(),
+            processes: Processes::new(&home.background, Variables::of_this_process()),
+            shell: None,
+            within: None,
+            teardown_within: None,
+            background: home.background.clone(),
+            scope: home.scope.child(),
+        });
         let cleanup = Cleanup::new(folders::Parts {
             git,
             ledger: home.ledger.clone(),
@@ -177,6 +192,7 @@ impl Yard {
             worktree_root: trees.clone(),
             folders: Arc::new(task_folders),
             going: going(&trees),
+            setups: setups.clone(),
             disks,
             background: home.background.clone(),
             scope: home.scope.child(),
@@ -186,6 +202,7 @@ impl Yard {
             repo,
             trees,
             cleanup,
+            setups,
         }
     }
 
@@ -414,6 +431,102 @@ async fn what_is_not_committed_holds_a_folder() {
     stays_until_told(&yard, 1, &at, held(FolderHold::Uncommitted, Some(2))).await;
 }
 
+/// What its setup started outside it is undone in it first, and one that fails doesn't keep it. What comes into it
+/// meanwhile, which nobody was told of, does.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_is_torn_down_before_it_goes_and_stays_with_what_came_into_it_meanwhile() {
+    let yard = Yard::new();
+    let (pay, late) = (yard.task(1, "pay"), yard.task(2, "late"));
+    let teardown = "test -e .git && echo $COMPOSE_PROJECT_NAME >> ../../went; case $PWD in */late/*) echo > late.md;; esac; exit 3";
+    let launch = id("rt", 1);
+    yard.sql(&format!(
+        r#"INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) VALUES ('{launch}', '{DEVICE}', 1, 'test', '{LONG_AGO}');
+        UPDATE folders SET setup = '{{"command":"make","code":0}}';
+        UPDATE repository_bindings SET recorded_setup = '{{"copy":[],"commands":[],"teardown":["{teardown}"],"at":"{LONG_AGO}","taskId":null}}';"#
+    ));
+    assert_eq!(yard.cleans().await, 1);
+    assert!(yard.cleaned(1) && !pay.exists());
+    assert!(!yard.cleaned(2) && late.join("late.md").exists());
+    let mut went = fs::read_to_string(yard.trees.join("meridian/went")).unwrap();
+    let mut each: Vec<&str> = went.lines().collect();
+    each.sort_unstable();
+    assert_eq!(each, ["meridian-late", "meridian-pay"]);
+    let said = "SELECT count(*) FROM thread_items WHERE kind = 'notice' AND content LIKE '%teardown failed with exit code 3%'";
+    assert_eq!(yard.home.read(said).text(), "[[2]]");
+    // It is what holds it from here, and nothing more is torn down until the person says it goes.
+    yard.home.background.settled().await;
+    let seen = held(FolderHold::Uncommitted, Some(1));
+    stays_until_told(&yard, 2, &late, seen).await;
+    went = fs::read_to_string(yard.trees.join("meridian/went")).unwrap();
+    assert_eq!(went.lines().count(), 3);
+}
+
+/// A sweep's teardowns have minutes each.
+#[tokio::test]
+async fn a_folder_goes_by_hand_while_a_sweep_tears_another_down() {
+    let yard = Yard::new();
+    let (slow, other) = (yard.task(1, "pay"), yard.task(2, "tidy"));
+    let notes = yard.home.root().to_owned();
+    let (begun, go) = (notes.join("begun"), notes.join("go"));
+    let waits = format!(
+        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
+        named(&begun),
+        named(&go)
+    );
+    yard.sql(&format!(
+        r#"UPDATE folders SET setup = '{{"command":"make"}}' WHERE id = '{}';
+        INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) VALUES ('{}', '{DEVICE}', 1, 'test', '{LONG_AGO}');
+        UPDATE repository_bindings SET recorded_setup = '{{"copy":[],"commands":[],"teardown":["{}"],"at":"{LONG_AGO}","taskId":null}}';"#,
+        id("ws", 1),
+        id("rt", 1),
+        waits.replace('\'', "''")
+    ));
+    let (_, ()) = tokio::join!(yard.cleans(), async {
+        while !begun.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let gone = tokio::time::timeout(Duration::from_secs(20), yard.removes(2, None));
+        gone.await.unwrap().unwrap();
+        assert!(!other.exists() && slow.exists());
+        fs::write(&go, "").unwrap();
+    });
+    assert!(yard.cleaned(1) && !slow.exists());
+}
+
+/// What a setup started before it was stopped is undone, and what it would have started never comes up.
+#[tokio::test]
+async fn a_folder_being_set_up_goes_once_its_setup_is_stopped_and_torn_down() {
+    let yard = Yard::new();
+    let pay = yard.task(1, "pay");
+    let notes = yard.home.root().to_owned();
+    let (begun, went) = (notes.join("begun"), notes.join("went"));
+    let commands = format!(
+        "echo $$ > {0}.part; mv {0}.part {0}; while true; do sleep 1; done",
+        named(&begun)
+    );
+    let teardown = format!(
+        "ps -o stat= -p $(cat {}) > {} || true",
+        named(&begun),
+        named(&went)
+    );
+    yard.sql(&format!(
+        r#"INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) VALUES ('{}', '{DEVICE}', 1, 'test', '{LONG_AGO}');
+        UPDATE repository_bindings SET recorded_setup = '{{"copy":[],"commands":["{commands}"],"teardown":["{teardown}"],"at":"{LONG_AGO}","taskId":null}}';
+        UPDATE tasks SET state = 'open';"#,
+        id("rt", 1),
+    ));
+    yard.setups.begin(&id("task", 1));
+    while !begun.exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    yard.sql("UPDATE tasks SET state = 'abandoned'");
+    assert_eq!(yard.cleans().await, 0);
+    assert!(yard.cleaned(1) && !pay.exists());
+    let left = fs::read_to_string(&went).unwrap();
+    assert!(left.is_empty() || left.starts_with('Z'), "{left}");
+}
+
 #[tokio::test]
 async fn a_merged_tasks_folder_stays_while_git_cannot_say_what_no_pull_request_has() {
     let yard = Yard::new();
@@ -494,7 +607,7 @@ async fn another_checkout_in_a_worktrees_place_goes_only_by_hand() {
 }
 
 #[tokio::test]
-async fn a_submodules_commits_never_pushed_hold_a_folder() {
+async fn what_a_submodule_holds_that_is_nowhere_else_holds_a_folder() {
     let yard = Yard::new();
     let library = yard.home.root().join("library");
     repository(&library);
@@ -503,15 +616,25 @@ async fn a_submodules_commits_never_pushed_hold_a_folder() {
         &yard.repo,
         &["submodule", "add", "-q", named(&library), "lib"],
     );
-    git(&yard.repo, &["commit", "-q", "-m", "A library"]);
+    // Git is told to say nothing of what is in it.
+    let ignored = ["config", "-f", ".gitmodules", "submodule.lib.ignore", "all"];
+    git(&yard.repo, &ignored);
+    git(&yard.repo, &["commit", "-q", "-a", "-m", "A library"]);
     let at = yard.task(1, "pay");
     git(&at, &["submodule", "update", "-q", "--init"]);
     assert_eq!(yard.holds(1).await, None);
+    write(&at.join("lib/draft.md"), "draft\n");
+    yard.home.clock.advance(Duration::from_secs(3600)).await;
+    assert_eq!(yard.cleans().await, 0);
+    assert!(!yard.cleaned(1));
+    assert_eq!(yard.holds(1).await, held(FolderHold::Uncommitted, Some(1)));
+    fs::remove_file(at.join("lib/draft.md")).unwrap();
     git(
         &at.join("lib"),
         &["commit", "-q", "--allow-empty", "-m", "Not pushed"],
     );
-    git(&at, &["commit", "-q", "-a", "-m", "The library’s"]);
+    git(&at, &["add", "--force", "lib"]);
+    git(&at, &["commit", "-q", "-m", "The library’s"]);
     // What was measured is measured again once it is old.
     yard.home.clock.advance(Duration::from_secs(3600)).await;
     stays_until_told(&yard, 1, &at, held(FolderHold::Unpushed, Some(1))).await;

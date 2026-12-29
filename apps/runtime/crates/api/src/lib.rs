@@ -23,6 +23,7 @@ mod marks;
 mod models;
 mod plans;
 mod presets;
+mod previews;
 mod projects;
 mod receipts;
 mod repositories;
@@ -75,6 +76,7 @@ use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
 pub use commands::ApiCommands;
+pub use previews::PreviewSockets;
 pub use router::Api;
 
 /// The folders of this computer a call may name, each by the grant the person's choice of it made.
@@ -142,6 +144,8 @@ pub struct Services {
     pub going: Arc<dyn Going>,
     /// What the person runs of their projects, as it goes on.
     pub launches: Launches,
+    /// The connections windows keep open to what runs on workers serve.
+    pub previews: PreviewSockets,
     /// What is fetched from the repositories' hosts, and what there is there to run.
     pub fetches: Fetches,
     /// The agents: their programs, the person's accounts of each, and the models they offer.
