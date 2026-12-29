@@ -3,6 +3,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod credit;
 mod scripted;
 
 use althar_connectors::errors::ConnectorFailed;

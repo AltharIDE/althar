@@ -2,11 +2,10 @@
 //! a sentence of what git said, or of how it ended where it said nothing, and all it said for a quiet Details under it
 //! (`pushDetailOf`, `pushFailure.ts`). Nothing that signs Althar in reaches either.
 
-use std::time::Duration;
-
 use althar_git::GitFailure;
 use althar_git::said::{git_line, redacted, subcommand_of};
 use althar_kit::js::trim;
+use althar_rt_place::code_hosts::push_failure::{ended_of, seconds_of};
 
 /// Words as a sentence: with a full stop, unless they end in one.
 fn sentence(words: String) -> String {
@@ -56,37 +55,16 @@ pub fn detail(failure: &GitFailure) -> Option<String> {
     if stderr.is_empty() {
         return None;
     }
-    let ended = match (
-        failure.timed_out,
-        some(failure.signal.as_deref()),
-        failure.code,
-    ) {
-        (Some(time), ..) => {
-            let time = seconds_of(time);
-            Some(format!("Stopped waiting after {time} with no answer."))
-        }
-        (None, Some(signal), _) => Some(format!("Stopped by {signal}.")),
-        (None, None, Some(code)) => Some(format!("Exit code {code}.")),
-        (None, None, None) => None,
-    };
-    let lines = [Some(redacted(stderr)), ended].into_iter().flatten();
+    let lines = [Some(redacted(stderr)), ended_of(failure)];
+    let lines = lines.into_iter().flatten();
     let lines: Vec<String> = lines.filter(|line| !line.is_empty()).collect();
     Some(lines.join("\n")).filter(|lines| !lines.is_empty())
 }
 
-/// A time limit in words: a second, 15 seconds, a minute, 2 minutes.
-fn seconds_of(time: Duration) -> String {
-    let seconds = (time.as_millis() + 500) / 1000;
-    match seconds {
-        0 | 1 => "a second".to_owned(),
-        60 => "a minute".to_owned(),
-        _ if seconds.is_multiple_of(60) => format!("{} minutes", seconds / 60),
-        _ => format!("{seconds} seconds"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use serde_json::{Value, json};
 
     use super::*;

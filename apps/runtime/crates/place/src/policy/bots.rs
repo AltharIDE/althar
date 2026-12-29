@@ -53,7 +53,7 @@ pub fn reviewer_bot(login: &str) -> Option<String> {
     }
     let bare = said.strip_suffix("[bot]")?;
     let reviews = !NOT_REVIEWERS.contains(&said.as_str()) && !REPORTERS.test(bare);
-    (reviews && agent_bot(&said)).then(|| bot_name(&said))
+    (reviews && agent_bot(&said, &[])).then(|| bot_name(&said))
 }
 
 /// Whether a project's trusted bots, as its rules keep them, have this one.
