@@ -9,7 +9,6 @@ import type { ProjectId } from '@althar/domain'
 import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { until } from '@althar/testing/effect'
 import { install } from '../../../../skills/tests/support'
-import { migrations } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Duration, Effect, Fiber, Layer, Tracer } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -140,8 +139,8 @@ const CHATS = [
 ] as const
 type Chat = (typeof CHATS)[number]
 
-/** A chat of this kind on `runtime`, empty as + opens one, with the person's first words said and answered. */
-const talked = (runtime: Connected, { place, more }: Chat, agentId = 'codex') =>
+/** A chat of this kind on `runtime`, empty as + opens one, its agent waiting for the person's first words. */
+const opening = (runtime: Connected, { place, more }: Chat, agentId = 'codex') =>
   Effect.gen(function* () {
     const projectId = yield* place(runtime)
     const chat = yield* runtime.client.StartTask({
@@ -153,6 +152,14 @@ const talked = (runtime: Connected, { place, more }: Chat, agentId = 'codex') =>
       ...more,
     })
     yield* until(runtime.client.GetThread({ threadId: chat.threadId }), (thread) => thread.session?.state === 'active')
+    return { projectId, chat }
+  })
+const openedEmpty = (runtime: Connected, kind: Chat) => Effect.map(opening(runtime, kind), ({ chat }) => chat.threadId)
+
+/** One opened so, with the person's first words said and answered. */
+const talked = (runtime: Connected, kind: Chat, agentId = 'codex') =>
+  Effect.gen(function* () {
+    const { projectId, chat } = yield* opening(runtime, kind, agentId)
     yield* runtime.say(chat.threadId, 'Which herb goes on the sill?')
     yield* runtime.answered(chat.threadId, 1)
     return { projectId: projectId as ProjectId, taskId: chat.id, threadId: chat.threadId }
@@ -812,6 +819,36 @@ describe('a fresh session on a chat', () => {
     })
   })
 
+  describe.each([
+    { how: 'tried again', next: 'try' },
+    { how: 'started again', next: 'start' },
+    { how: 'switched for another agent and tried again', next: 'switch' },
+  ])('whose first request failed and was taken back, $how', ({ next }) => {
+    it.live.each(CHATS)('waits for the person’s words on $chat, a new chat still', (kind) => {
+      const agent = script({ [kind.role]: [[{ fail: 'service' }], [{ say: 'Thyme, then.' }]] })
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(database(), agent)
+          const threadId = yield* openedEmpty(runtime, kind)
+          yield* runtime.say(threadId, 'And the mint?')
+          yield* turnIs(runtime, threadId, 'failed')
+          yield* takenBack(runtime, threadId, 'And the mint?')
+          if (next === 'switch') yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+          else yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+          if (next === 'start') yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
+          else yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+          yield* runtime.settled
+          assert.lengthOf(agent.given, 1, 'nothing asked is left to try')
+          yield* runtime.say(threadId, 'And the thyme?')
+          yield* given(agent, 2)
+          isNew(agent.given[1]?.prompt, kind)
+          assert.isTrue(agent.given[1]?.prompt.endsWith('And the thyme?'))
+          assert.notInclude(agent.given[1]?.prompt, 'And the mint?')
+        }),
+      )
+    })
+  })
+
   it.live.each(CHATS)('waits on $chat where Althar’s own switch finds its agent stopped and its request taken back', (kind) => {
     const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'service' }], [{ say: 'Thyme, then.' }]] })
     return Effect.scoped(
@@ -1084,23 +1121,21 @@ describe('a fresh session on a chat', () => {
           if (queued) {
             // The release before kept neither that an answer is on its way nor which message tells it.
             yield* runtime.sql(
-              (sql) => sql`UPDATE attention_requests SET payload = json_remove(payload, '$.telling') WHERE id = ${attentionId}`,
+              (sql) => sql`UPDATE attention_requests SET payload = json_remove(payload, '$.telling', '$.toldAs') WHERE id = ${attentionId}`,
             )
             yield* runtime.store(
               Effect.gen(function* () {
                 const sessions = yield* Sessions
                 yield* sessions.send({
-                  envelope: yield* Runtime.envelope('thread.send', {}),
+                  envelope: yield* Runtime.envelope('thread.send', { threadId: on.threadId, answered: attentionId }),
                   threadId: on.threadId,
                   body: told.body,
                   quiet: true,
                 })
               }),
             )
-            // Upgraded since.
-            const upgrade = migrations.find((migration) => migration.key === '0131_queued_answers')
-            for (const statement of upgrade?.statements ?? assert.fail('No such migration'))
-              yield* runtime.sql((sql) => sql.unsafe(statement))
+            // Nor has this one, which starts next, opened this store before.
+            yield* runtime.sql((sql) => sql`DELETE FROM settings WHERE key = 'questions.queued_answers_linked'`)
           }
           return on.threadId
         }),
@@ -1249,6 +1284,39 @@ describe('a fresh session on a chat', () => {
       }),
     )
   })
+
+  it.live(
+    'goes on at once with what an aside was started for, where its turn failed before it said anything and it is started again',
+    () => {
+      const [, kind] = CHATS
+      const agent = script({ lead: [[{ fail: 'service' }], [{ say: 'Basil likes the sun.' }]] })
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(database(), agent)
+          const { threadId } = yield* runtime.client.StartTask({
+            commandId: commandId(),
+            projectId: yield* opened(runtime),
+            title: 'Herbs',
+            description: 'Which herb goes on the sill?',
+            steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+            chat: true,
+          })
+          yield* turnIs(runtime, threadId, 'failed')
+          yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+          yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
+          yield* given(agent, 2)
+          isNew(agent.given[1]?.prompt, kind)
+          assert.include(agent.given[1]?.prompt, 'Which herb goes on the sill?')
+          // Done, it isn't asked again.
+          yield* turnIs(runtime, threadId, 'completed')
+          yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+          yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'codex' })
+          yield* runtime.settled
+          assert.lengthOf(agent.given, 2)
+        }),
+      )
+    },
+  )
 
   it.live('goes on at once with what an aside was started for, where another agent waits as its failed turn is tried again', () => {
     const [, kind] = CHATS

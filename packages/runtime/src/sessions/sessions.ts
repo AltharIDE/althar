@@ -1713,7 +1713,7 @@ export class Sessions extends Context.Service<
           readonly accountId?: string
           readonly recovering?: string
           readonly goalRevision?: number
-          /** Asked to go on with a turn that was cut short: a chat's start then goes on at once (`carriesChatOn`). */
+          /** Asked to go on with a turn that was cut short: a chat's start then goes on at once (`openingBrief`). */
           readonly goesOn?: boolean
           /** Who it stands in for, as the session it starts again after did. */
           readonly standsIn?: StandIn

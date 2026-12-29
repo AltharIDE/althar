@@ -1,5 +1,5 @@
 import { type CommandEnvelope, Ids, newId, type ProjectId } from '@althar/domain'
-import { Commands, type Ledger } from '@althar/persistence-sqlite'
+import { canonicalJson, Commands, type Ledger, sha256Hex } from '@althar/persistence-sqlite'
 import {
   type FieldAnswer,
   type Question,
@@ -194,6 +194,41 @@ export const answerQueued = (attentionId: string, inputId: string) =>
     yield* change('attention_requests', attentionId, { payload: JSON.stringify({ ...payload, toldAs: inputId } satisfies QuestionPayload) })
   })
 
+/** Where a store keeps that its answers queued before `toldAs` have been given their questions. */
+const LINKED = 'questions.queued_answers_linked'
+
+/**
+ * Gives each answer an earlier release left in a thread's queue its question (`toldAs`), which that release didn't keep: once
+ * for a store, before any session starts. The command that queued it named the question, and its receipt keeps the digest of
+ * what it carried, so each question answered on the thread is tried against that, and only its own matches, whatever words
+ * others were answered in, and when.
+ */
+export const linkQueuedAnswers = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const done = yield* sql`SELECT 1 FROM settings WHERE key = ${LINKED}`
+  if (done.length > 0) return
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const waiting = yield* sql<{ id: string; threadId: string; payloadDigest: string }>`
+        SELECT u.id, u.thread_id, r.payload_digest FROM user_inputs u CROSS JOIN actors a
+        JOIN command_receipts r ON r.actor_id = a.id AND r.command_id = u.command_id
+        WHERE u.state IN ('queued', 'noted') AND u.sender_kind = 'internal' AND r.command_type = 'thread.send'`
+      for (const threadId of new Set(waiting.map((input) => input.threadId))) {
+        const told = new Map(waiting.flatMap((input) => (input.threadId === threadId ? [[input.payloadDigest, input.id] as const] : [])))
+        const asked = yield* sql<{ id: string }>`
+          SELECT id FROM attention_requests WHERE thread_id = ${threadId} AND kind = 'question' AND state = 'answered'`
+        for (const { id } of asked) {
+          // As `Commands.execute` makes a receipt's digest.
+          const carried = { commandType: 'thread.send', onBehalfOf: null, payload: { threadId, answered: id } }
+          const input = told.get(sha256Hex(canonicalJson(carried)))
+          if (input !== undefined) yield* answerQueued(id, input)
+        }
+      }
+      yield* sql`INSERT INTO settings ${sql.insert({ key: LINKED, value: 'true', updatedAt: yield* timestamp })}`
+    }),
+  )
+}).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not give the answers queued before their questions', cause)))
+
 /**
  * An answer is no longer on its way (`telling`): the agent that asked has it, or its telling ended, whether or not it reached
  * the queue. Whoever tells one ends with this, so an answer that couldn't be queued is the thread's to say again.
@@ -245,6 +280,7 @@ export class Questions extends Context.Service<
       const live = yield* Live
       const waiting = new Map<string, Waiting>()
       const run = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
+      yield* run(linkQueuedAnswers)
 
       /** Withdraws a question still open: the agent took it back, or its turn was stopped. Only the first call does anything. */
       const withdraw = (attentionId: string, waiter: Waiting) =>
