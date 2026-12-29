@@ -20,6 +20,7 @@ use std::time::Duration;
 use althar_agents::processes::remove_fully;
 use althar_domain::AggregateType;
 use althar_git::{Git, GitFailed};
+use althar_kit::files::there;
 use althar_record::json::Json;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::worktrees::bring_back::KEPT;
@@ -28,7 +29,7 @@ use althar_rt_place::worktrees::restored::{detached_gone, forget_gone};
 use althar_rt_place::worktrees::review_copy::review_copy_of;
 use althar_rt_store::ActError;
 
-use super::finished::{Folder, there};
+use super::finished::Folder;
 use super::held::is_worktree_of;
 use super::words::Why;
 

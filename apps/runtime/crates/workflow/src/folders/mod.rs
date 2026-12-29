@@ -25,7 +25,7 @@ use std::time::Duration;
 use althar_git::Git;
 use althar_kit::background::{Background, First, Scope};
 use althar_kit::errors::{ChangedSinceSeenWhat, ErrorCode, TaskRefusal};
-use althar_kit::files::{Disk, disk_of};
+use althar_kit::files::{Disk, disk_of, there};
 use althar_record::rusqlite::Connection;
 use althar_record::{Ledger, Writing, sql};
 use althar_rt_place::going::Going;
@@ -44,7 +44,7 @@ use althar_wire::generated::{
     TaskFoldersDisk,
 };
 
-use finished::{Candidate, candidates, recorded, there};
+use finished::{Candidate, candidates, recorded};
 use held::{hold_of, lost_with, size_of_all};
 use removal::Stayed;
 use words::{Why, gone_words, wait_days};

@@ -411,6 +411,10 @@
     "packages/runtime/tests/kit/git/standsOn.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/stands_on.rs"]
     },
+    "packages/runtime/tests/kit/git/forgetGone.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/work_kept.rs", "apps/runtime/crates/kit/src/files/mod.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"]
+    },
     "packages/runtime/tests/kit/git/worktreeLinks.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/links.rs"],
       "vectors": ["apps/runtime/crates/git/tests/vectors/parsers.json"]
@@ -929,6 +933,7 @@
       "rust": [
         "apps/runtime/crates/place/tests/agents/connections.rs",
         "apps/runtime/crates/place/tests/agents/connecting.rs",
+        "apps/runtime/crates/place/src/agents/reaching.rs",
         "apps/runtime/crates/runtime/src/connections.rs",
         "apps/runtime/crates/runtime/tests/testing.rs"
       ],
