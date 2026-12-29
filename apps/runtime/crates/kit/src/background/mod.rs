@@ -20,6 +20,7 @@ pub use listeners::{Listeners, Listening};
 pub use queue::{Closed, Queue};
 pub use registry::{
     Background, Exit, FINISHES_WITHIN, First, Late, Loop, Outcome, TickError, Work, WorkInfo,
+    contained,
 };
 pub use scope::Scope;
 pub use startup::{AfterOpen, Opener, after_open, startup};

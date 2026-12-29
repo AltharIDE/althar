@@ -169,6 +169,18 @@ fn said_of(panic: &(dyn Any + Send)) -> String {
     }
 }
 
+/// One part of a round, kept apart (`contained`, packages/runtime/src/store/instance/failures.ts): what it gave back, or
+/// none where it panicked, which is logged and ends neither the round nor its loop.
+pub async fn contained<T>(part: impl Future<Output = T>) -> Option<T> {
+    match AssertUnwindSafe(part).catch_unwind().await {
+        Ok(done) => Some(done),
+        Err(panic) => {
+            tracing::error!(said = said_of(&*panic), "A part of a round panicked");
+            None
+        }
+    }
+}
+
 struct Entry {
     name: String,
     /// A loop, with rounds a tick asks for; else work forked once (`fork`), one round from fork to end.
