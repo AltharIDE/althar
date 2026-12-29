@@ -15,6 +15,7 @@ pub mod checkouts;
 pub mod code;
 pub mod coordinator_folder;
 pub mod copies;
+pub mod cut_short;
 pub mod diff_lines;
 pub mod diffs;
 pub mod file_bytes;

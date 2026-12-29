@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { freshProfile, openedProfile, startupOpened } from './openedProfile'
+import { interruptedProfile } from './interruptedProfile'
 import { waitingProfile } from './waitingProfile'
 
 /*
@@ -21,6 +22,8 @@ const makers = {
   opened: openedProfile,
   /** The same, with what agents would have left waiting on the person: plans, drafts, changes to an issue, a model moved. */
   waiting: waitingProfile,
+  /** That one, as Althar left it where it stopped in the middle of making a folder and of sending those drafts. */
+  interrupted: interruptedProfile,
 } satisfies Readonly<Record<string, ((folder: string) => Promise<string>) | undefined>>
 
 export type Seed = keyof typeof makers

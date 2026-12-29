@@ -19,7 +19,7 @@ const id = (prefix: string, name: string) => `${prefix}_${createHash('sha256').u
 
 /** What waits, by the name a scenario has for it: no call that is asked here gives the ids of all of it. */
 export const WAITING = {
-  plan: { counting: id('plan', 'counting'), drafted: id('plan', 'drafted'), held: id('plan', 'held') },
+  plan: { counting: id('plan', 'counting'), drafted: id('plan', 'drafted'), held: id('plan', 'held'), begun: id('plan', 'begun') },
   review: { pending: id('rdr', 'pending'), failed: id('rdr', 'failed'), posted: id('rdr', 'posted') },
   issue: { pending: id('idr', 'pending'), failed: id('idr', 'failed'), filed: id('idr', 'filed') },
   changes: { pending: id('ich', 'pending'), failed: id('ich', 'failed'), applied: id('ich', 'applied'), over: id('ich', 'over') },
@@ -74,7 +74,13 @@ const filled = (profile: string) => {
     created_at: DAY_BEFORE,
   })
   const step = (key: string, agentId: string, skipped = false) => ({ key, agentId, model: null, skipped })
-  const plan = (its: Task, called: string, startsAt: string | null, steps: ReadonlyArray<unknown>) => {
+  const plan = (
+    its: Task,
+    called: string,
+    startsAt: string | null,
+    steps: ReadonlyArray<unknown>,
+    state: 'proposed' | 'accepted' = 'proposed',
+  ) => {
     put('task_plans', {
       id: called,
       project_id: its.project,
@@ -82,9 +88,10 @@ const filled = (profile: string) => {
       workflow_version_id: id('wver', 'waits'),
       parameters: JSON.stringify({ steps, reason: null, end: null, here: true }),
       proposed_by_actor_id: person,
-      state: 'proposed',
+      state,
       proposed_at: DAY_BEFORE,
       starts_at: startsAt,
+      decided_at: state === 'accepted' ? DAY_BEFORE : null,
     })
     if (
       db.prepare(`SELECT 1 FROM thread_items WHERE thread_id = ? AND kind = 'task' AND subject_id = ?`).get(its.coordinator, its.id) ===
@@ -96,6 +103,8 @@ const filled = (profile: string) => {
   plan(cents, WAITING.plan.counting, NEXT_YEAR, [lead, step('review', 'codex')])
   plan(page, WAITING.plan.drafted, NEXT_YEAR, [lead, step('review', 'codex', true)])
   plan(dark, WAITING.plan.held, null, [lead])
+  // Of a run that is over, so nothing of it can be held any more.
+  plan(left, WAITING.plan.begun, null, [lead], 'accepted')
 
   const connection = id('conn', 'host')
   put('connections', {

@@ -14,6 +14,7 @@ use althar_record::json::Json;
 use althar_record::{Cause, Envelope, fields};
 use althar_rt_place::projects::tasks::{CreatedTask, NewTask, Parts, Shelf, Tasks};
 use althar_rt_place::setups::Setups;
+use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_store::ActError;
 
@@ -236,6 +237,55 @@ async fn an_aside_is_on_no_board_from_the_start() {
     // Never set up: it is a copy to read.
     let setup = yard.home.read("SELECT setup IS NULL FROM folders").text();
     assert_eq!(setup, "[[1]]");
+}
+
+/// What a launch that ended left being made is settled as the next starts: ready where git had finished with it, failed
+/// where it hadn't, and a Local task's checkout waiting to be taken left to wait.
+#[tokio::test]
+async fn a_folder_left_being_made_is_ready_only_where_git_had_finished_it() {
+    let yard = Yard::new();
+    let (whole, plain) = (
+        yard.make(1, |_| {}).await.unwrap(),
+        yard.make(2, |task| task.plain = true).await.unwrap(),
+    );
+    let (gone, elsewhere) = (
+        yard.make(3, |_| {}).await.unwrap(),
+        yard.make(4, |_| {}).await.unwrap(),
+    );
+    let local = yard.make(5, |task| task.local = true).await.unwrap();
+    let back = "UPDATE folders SET state = 'preparing', base_commit = NULL";
+    yard.home.beside.execute_batch(back).unwrap();
+    fs::remove_dir_all(&gone.worktree).unwrap();
+    let at = Path::new(&elsewhere.worktree);
+    asked(at, &["switch", "-q", "-c", "mine"]);
+    write_new(&Path::new(&whole.worktree).join("work.md"));
+    settle_cut_short(&althar(), &yard.home.ledger, &instance())
+        .await
+        .unwrap();
+    let head = asked(&yard.repo, &["rev-parse", "main"]);
+    let of = |task: &CreatedTask| {
+        let read = "SELECT state, base_commit FROM folders WHERE task_id";
+        yard.home
+            .read(&format!("{read} = '{}'", task.task_id))
+            .text()
+    };
+    assert_eq!(of(&whole), format!(r#"[["ready","{head}"]]"#));
+    assert_eq!(of(&plain), format!(r#"[["ready","{head}"]]"#));
+    assert_eq!(of(&gone), r#"[["failed",null]]"#);
+    assert_eq!(of(&elsewhere), r#"[["failed",null]]"#);
+    assert_eq!(of(&local), r#"[["preparing",null]]"#);
+    // Nothing on the disk is touched.
+    assert!(Path::new(&whole.worktree).join("work.md").exists());
+    assert_eq!(asked(at, &["branch", "--show-current"]), "mine");
+    let said = "SELECT type, payload, count(*) FROM record_events WHERE payload LIKE '%restarted%' GROUP BY type";
+    assert_eq!(
+        yard.home.read(said).text(),
+        r#"[["folder.failed","{\"reason\":\"runtime_restarted\"}",2],["folder.ready","{\"reason\":\"runtime_restarted\"}",2]]"#
+    );
+}
+
+fn write_new(at: &Path) {
+    fs::write(at, "work\n").unwrap();
 }
 
 /// The task is there all the same, its folder said failed, and the same command asked again makes it.

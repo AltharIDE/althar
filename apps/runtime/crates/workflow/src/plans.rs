@@ -1,10 +1,12 @@
 //! A plan the person holds before it begins (packages/runtime/src/workflow/plans/plans.ts, `hold`; coordinator/
-//! coordinator.ts, `holdDraft`): one counting down stops counting, and waits for them. One started already goes back to a
-//! plan as its run is taken back, which is the runs' own: refused for now.
+//! coordinator.ts, `holdDraft`): one counting down stops counting, and waits for them. One started whose
+//! run has begun nothing goes back to a plan as that run is taken back, which is the runs' own: refused for now. One that
+//! has begun isn't held any more, and says so.
 
 use althar_domain::{AggregateType, PlanState};
 use althar_record::json::Json;
 use althar_record::{Fact, Writing, set};
+use althar_rt_read::standing::before_start;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
@@ -42,7 +44,14 @@ fn load(writing: &Writing<'_>, plan_id: &str) -> Result<Plan, ActError> {
 pub fn hold(writing: &Writing<'_>, actor_id: &str, plan_id: &str) -> Result<bool, ActError> {
     let plan = load(writing, plan_id)?;
     if plan.state == PlanState::Accepted {
-        return Err(ActError::owed("a run taken back as its plan is held"));
+        let begun = writing.read(|connection| {
+            let stands = before_start(connection, &plan.task_id).map_err(ActError::from)?;
+            Ok::<_, ActError>(!stands.holdable)
+        })?;
+        return match begun {
+            true => Ok(false),
+            false => Err(ActError::owed("a run taken back as its plan is held")),
+        };
     }
     if plan.state != PlanState::Proposed || !plan.counting {
         return Ok(false);

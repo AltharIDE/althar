@@ -1310,8 +1310,23 @@
       "scenarios": ["packages/runtime-conformance/scenarios/openings.ts", "packages/runtime-conformance/scenarios/made.ts"],
       "owed": "The project's setting, a task made where it is set, which branch a task goes to, what it starts from and one pointed elsewhere before it starts are held; pull requests and release branches come with changes (R4)."
     },
+    "packages/runtime/tests/store/instance/instance.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/tasks.rs", "apps/runtime/crates/store/src/launch.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
+      "owed": "What a launch settles of its folders, sessions and turns is held; what comes with agents and workers is not (R2, R3)."
+    },
+    "packages/runtime/tests/coordinator/issueDrafts.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/src/drafts/left.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
+      "owed": "A draft discarded, and one Althar closed while filing or waiting to, are held; drafting, filing and what a lead is told come with code hosts and sessions (R2, R3)."
+    },
+    "packages/runtime/tests/workflow/reviews/reviews.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/drafts.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
+      "owed": "A draft discarded, one Althar closed while posting and a posted review's task settled at the next launch are held; drafting, posting and what a lead is told come with code hosts and sessions (R2, R3)."
+    },
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/tasks.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
       "owed": "A quick task's branch as its lead first writes, in one repository or several, is held; its turns, rounds, plans and moves come with tasks and sessions (R2, R3)."
     },
@@ -1327,7 +1342,7 @@
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
-      "owed": "What holds a folder, its removal, its wait and it brought back are held; a teardown run first, a setup run again, what runs from one and what its lead kept to run come with launches and sessions (R2, R3)."
+      "owed": "What holds a folder, its removal, its wait and it brought back are held; a teardown run first, a setup run again and what runs from one come with launches and sessions (R2, R3); so does letting go of what its lead kept to run, told once the folder is gone (Going::folders_gone)."
     },
     "packages/runtime/tests/workspace/worktrees/coordinatorCopies.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/coordinator.rs"],

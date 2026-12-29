@@ -32,6 +32,8 @@ use rusqlite::Connection;
 
 use crate::Reading;
 
+pub use runs::{BeforeStart, before_start};
+
 /// Whether a task without an open or merged pull request has nothing on any of its branches, nor changes not committed:
 /// asked of git, so through [`crate::Queries::read_cards`].
 pub fn built_nothing(

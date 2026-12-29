@@ -2,7 +2,11 @@
 //! issue's (coordinator/issueDrafts.ts) and a card of changes to issues (workflow/tasks/issueChanges.ts). Nothing is sent
 //! to any host: the row says it is discarded, and its card with it, in one transaction.
 //!
+//! What a launch left being sent is settled as the next starts ([`settle_left`]).
+//!
 //! A lead hears what became of its own draft in its next turn, which starts one: one that would hear is refused for now.
+
+mod left;
 
 use althar_domain::{
     AggregateType, IssueChangeState, IssueDraftState, ReviewDraftState, ThreadItemKind, Vocabulary,
@@ -13,11 +17,21 @@ use althar_record::states::issue_changes::move_issue_changes_from;
 use althar_record::states::issue_drafts::move_issue_draft_from;
 use althar_record::states::review_drafts::move_review_draft_from;
 use althar_record::states::{Move, MoveFrom};
-use althar_record::{Fact, Writing, set};
+use althar_record::{Fact, Writing, fields, set};
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::{Content, update_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
+
+pub use left::settle_left;
+
+/// A review's draft as it is read: gone where its project went.
+const REVIEW: &str = "SELECT project_id, thread_id, state, task_id FROM review_drafts
+          WHERE id = ?1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)";
+
+/// An issue's.
+const ISSUE: &str = "SELECT project_id, thread_id, state, NULL FROM issue_drafts
+          WHERE id = ?1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)";
 
 /// What waits on the person, as it stands.
 struct Waiting<S> {
@@ -53,15 +67,27 @@ fn load<S: Vocabulary>(
     })
 }
 
+/// How it stands now, as its card says it: its state, and what went wrong.
+struct Stands<'a> {
+    state: &'a str,
+    error: Option<&'a str>,
+}
+
+const DISCARDED: Stands<'static> = Stands {
+    state: "discarded",
+    error: None,
+};
+
 impl<S> Waiting<S> {
-    /// Records that it is discarded, and shows it on its card: what else the card says of it stays as it was, as nothing
-    /// else of it changed.
-    fn discarded(
+    /// Records what became of it, and shows it on its card: what else the card says of it stays as it was, as nothing else
+    /// of it changed.
+    fn became(
         &self,
         writing: &Writing<'_>,
         actor_id: &str,
         (aggregate_type, card, kind): (AggregateType, ThreadItemKind, &'static str),
         (id, revision): (&str, i64),
+        Stands { state, error }: Stands<'_>,
         also: impl Fn(&mut Content),
     ) -> Result<(), ActError> {
         writing.record(&Fact {
@@ -70,7 +96,10 @@ impl<S> Waiting<S> {
             aggregate_id: id,
             revision,
             kind,
-            payload: Json::Fields(Vec::new()),
+            payload: match error {
+                Some(error) => fields! { "error" => error },
+                None => Json::Fields(Vec::new()),
+            },
             actor_id,
             command_id: None,
         })?;
@@ -87,8 +116,8 @@ impl<S> Waiting<S> {
             let Some(mut content) = Content::read(card, &kept) else {
                 continue;
             };
-            content.set("state", "discarded");
-            content.set("error", Json::Null);
+            content.set("state", state);
+            content.set("error", error.map_or(Json::Null, Json::from));
             also(&mut content);
             update_item(writing, &self.project_id, &item_id, &content)?;
         }
@@ -114,13 +143,7 @@ pub fn discard_review(
     draft_id: &str,
 ) -> Result<(), ActError> {
     use ReviewDraftState as State;
-    let row: Waiting<State> = load(
-        writing,
-        "review draft",
-        "SELECT project_id, thread_id, state, task_id FROM review_drafts
-          WHERE id = ?1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)",
-        draft_id,
-    )?;
+    let row: Waiting<State> = load(writing, "review draft", REVIEW, draft_id)?;
     if !matches!(row.state, State::Pending | State::Failed | State::Uncertain) {
         let state = match row.state {
             State::Posted => Some(ReviewDraftClosedState::Posted),
@@ -145,9 +168,16 @@ pub fn discard_review(
         ThreadItemKind::ReviewDraft,
         "review_draft.discarded",
     );
-    row.discarded(writing, actor_id, kind, (draft_id, revision), |card| {
-        card.set("revision", revision);
-    })?;
+    row.became(
+        writing,
+        actor_id,
+        kind,
+        (draft_id, revision),
+        DISCARDED,
+        |card| {
+            card.set("revision", revision);
+        },
+    )?;
     touch_card(writing, row.beside.as_deref().unwrap_or_default())
 }
 
@@ -158,13 +188,7 @@ pub fn discard_issue(
     draft_id: &str,
 ) -> Result<(), ActError> {
     use IssueDraftState as State;
-    let row: Waiting<State> = load(
-        writing,
-        "issue draft",
-        "SELECT project_id, thread_id, state, NULL FROM issue_drafts
-          WHERE id = ?1 AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)",
-        draft_id,
-    )?;
+    let row: Waiting<State> = load(writing, "issue draft", ISSUE, draft_id)?;
     let state = match row.state {
         State::Filed => Some(DraftClosedState::Filed),
         State::Discarded => Some(DraftClosedState::Discarded),
@@ -189,10 +213,17 @@ pub fn discard_issue(
         ThreadItemKind::IssueDraft,
         "issue_draft.discarded",
     );
-    row.discarded(writing, actor_id, kind, (draft_id, revision), |card| {
-        card.set("waitingUntil", Json::Null);
-        card.set("revision", revision);
-    })?;
+    row.became(
+        writing,
+        actor_id,
+        kind,
+        (draft_id, revision),
+        DISCARDED,
+        |card| {
+            card.set("waitingUntil", Json::Null);
+            card.set("revision", revision);
+        },
+    )?;
     if row.told(writing)? {
         return Err(ActError::owed(
             "telling a lead its issue draft was discarded",
@@ -237,7 +268,14 @@ pub fn discard_changes(
         ThreadItemKind::IssueChanges,
         "issue_change.discarded",
     );
-    row.discarded(writing, actor_id, kind, (changes_id, revision), |_| {})?;
+    row.became(
+        writing,
+        actor_id,
+        kind,
+        (changes_id, revision),
+        DISCARDED,
+        |_| {},
+    )?;
     if row.beside.as_deref() == Some("lead") && row.told(writing)? {
         return Err(ActError::owed(
             "telling a lead its changes to an issue were discarded",

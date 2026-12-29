@@ -23,6 +23,7 @@ use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::{self, Folders};
+use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
@@ -32,6 +33,7 @@ use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, Launch, Live, ReadError, Reads};
 use althar_rt_workflow::course::{self, Course};
+use althar_rt_workflow::drafts::settle_left;
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::follow_person;
@@ -150,6 +152,12 @@ impl Runtime {
             opened: after_open.clone(),
             environment: althar_git::environment::Environment::of_this_process(),
         });
+        // No session, launch or terminal of this runtime's yet, so nothing goes on that a task's end or a project's removal
+        // stops.
+        let going: Arc<dyn Going> = Arc::new(NothingGoes);
+        // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
+        settle_cut_short(&git, &ledger, &launch.instance).await?;
+        settle_left(&ledger, going.as_ref(), &launch.instance.system_id).await;
         let repair = WorktreeRepair::new(repair::Parts {
             git: git.clone(),
             ledger: ledger.clone(),
@@ -220,9 +228,6 @@ impl Runtime {
             room: Room::default(),
             setups: setups.clone(),
         });
-        // No session, launch or terminal of this runtime's yet, so nothing goes on that a task's end or a project's removal
-        // stops.
-        let going: Arc<dyn Going> = Arc::new(NothingGoes);
         let task_folders = Arc::new(Folders::new(bring_back::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),

@@ -15,6 +15,12 @@
       "at": "feed › 7 SetTaskResolveConflicts.*",
       "scenario": "what one task does of conflicts and of a review after its merge",
       "reason": "A settled card a board just showed, which the change leaves as it was: the TypeScript says it the first time all the same."
+    },
+    {
+      "at": "feed › 4 DiscardReviewDraft.*",
+      "scenario": "what stopped in the middle, settled as the next launch starts",
+      "one": "(nothing)",
+      "reason": "A card its launch brought up, which the change leaves as it was: the TypeScript reads every open card as it starts, and the Rust says one it told nobody of yet."
     }
   ]
 }
