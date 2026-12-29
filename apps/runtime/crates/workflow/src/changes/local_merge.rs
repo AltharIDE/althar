@@ -509,13 +509,11 @@ async fn still_on(git: &Git, checkout: &Path, branch: &str, at: &str) -> bool {
             .is_ok_and(|now| now == at)
 }
 
-/// Whether a move git failed at was made all the same: the branch, and the checkout it is in, are where it goes.
+/// Whether a fast-forward git failed at was made all the same: the checkout's branch is where it goes. A ref moves whole or not
+/// at all.
 async fn is_moved(git: &Git, one: Moving<'_>) -> bool {
     match &one.to.checkout {
-        None => {
-            let now = git.commit_of(one.root, &named(one.branch)).await;
-            now.is_ok_and(|now| now == one.to.to)
-        }
+        None => false,
         Some(checkout) => still_on(git, checkout, one.branch, &one.to.to).await,
     }
 }
