@@ -81,6 +81,21 @@ const commonDirOf = (root: string): string | null => {
   return common === null ? gitdir : resolve(gitdir, common)
 }
 
+/**
+ * Whether what is at a folder is a worktree of the repository checked out at
+ * `root`: another clone put in its place isn't, nor a folder whose `.git` is
+ * gone, which git answers for from a repository above it, where there is one.
+ */
+export const isWorktreeOf = (folder: string, root: string): boolean => {
+  try {
+    if (!lstatSync(join(folder, '.git')).isFile()) return false
+  } catch {
+    return false
+  }
+  const [own, its] = [commonDirOf(folder), commonDirOf(root)]
+  return own !== null && its !== null && same(own, its)
+}
+
 /** The worktree a repository's record of one names, by its `gitdir` file: that worktree's `.git`. Null where it names none. */
 const namedBy = (record: string): string | null => {
   const back = read(join(record, 'gitdir'))

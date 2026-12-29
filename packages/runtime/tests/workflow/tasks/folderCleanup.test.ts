@@ -9,7 +9,9 @@ import {
   mkdtempSync,
   openSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
   writeSync,
 } from 'node:fs'
@@ -590,6 +592,7 @@ describe('finished tasks’ folders', () => {
       commit(store, 'read.md', 'read\n')
       git(task.root, 'worktree', 'remove', '--force', task.worktree)
       git(task.root, 'clone', '-q', '--shared', store, task.worktree)
+      writeFileSync(join(task.worktree, '.git', 'althar-read-copy'), '')
       removeTreeSync(store)
       const cleanup = yield* FolderCleanup
       yield* cleanup.sweep
@@ -598,6 +601,66 @@ describe('finished tasks’ folders', () => {
       assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unreadable', count: null })
       yield* cleanup.remove(task.taskId, { why: 'unreadable', count: null }, yield* person)
       assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  for (const [what, replace] of [
+    [
+      'another clone put in its place',
+      (task: { readonly root: string; readonly worktree: string }) => {
+        removeTreeSync(task.worktree)
+        execFileSync('git', ['clone', '-q', task.root, task.worktree])
+        // Nothing of it is uncommitted, and its commit is nowhere else.
+        commit(task.worktree, 'only-here.ts', 'here\n')
+      },
+    ],
+    [
+      'its .git gone, in a repository git answers for from above',
+      (task: { readonly root: string; readonly worktree: string }) => {
+        rmSync(join(task.worktree, '.git'))
+        // The place its task's folder and every other is in, which leaves them all out.
+        const above = dirname(dirname(dirname(task.worktree)))
+        git(above, 'init', '-q')
+        git(above, 'commit', '-q', '--allow-empty', '-m', 'Start')
+        writeFileSync(join(above, '.git', 'info', 'exclude'), '*\n')
+      },
+    ],
+  ] as const)
+    it.live(`holds a folder with ${what} as one it can’t read, and takes it only by hand`, () =>
+      Effect.gen(function* () {
+        const task = yield* finished('done', 60)
+        replace(task)
+        const cleanup = yield* FolderCleanup
+        yield* cleanup.sweep
+        const freed = yield* cleanup.cleanUp(yield* person)
+        assert.strictEqual(freed.failed, 0)
+        assert.isTrue(existsSync(join(task.worktree, 'README.md')) || existsSync(join(task.worktree, 'retry.ts')))
+        assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
+        const held = (yield* measured).folders[0]?.held
+        assert.strictEqual(held?.why, 'unreadable')
+        yield* cleanup.remove(task.taskId, held ?? null, yield* person)
+        assert.isFalse(existsSync(task.worktree))
+        assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+      }).pipe(Effect.provide(withCleanup())),
+    )
+
+  it.live.skipIf(windows)('never marks a folder gone where it can’t be looked at', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      const [around, away] = [dirname(task.worktree), `${dirname(task.worktree)}-away`]
+      renameSync(around, away)
+      // A link to itself: nobody can look past it, whoever they are.
+      symlinkSync(around, around)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      yield* cleanup.cleanUp(yield* person)
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
+      assert.strictEqual((yield* measured).folders[0]?.held?.why, 'unreadable')
+      rmSync(around)
+      renameSync(away, around)
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
     }).pipe(Effect.provide(withCleanup())),
   )
 
