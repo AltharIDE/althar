@@ -42,7 +42,7 @@ export const AcpSavedConnection = Schema.Struct({
   state: Schema.Literals(['unchecked', 'checking', 'ready', 'failed']),
   reason: Schema.NullOr(Schema.String),
   version: Schema.NullOr(Schema.String),
-  /** Whether its check found a role that only reads keeps Althar's tools on it; absent on one checked before the check looked. */
+  /** Whether its check found a reviewer or a review's lead keeps Althar's tools on it; absent on one checked before the check looked. */
   reader: Schema.optional(Schema.Boolean),
 })
 export type AcpSavedConnection = typeof AcpSavedConnection.Type

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { removeTreeSync } from '@althar/testing'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,16 +9,18 @@ import { afterEach, vi } from 'vitest'
 import { Effect, Layer, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { until } from '@althar/testing/effect'
-import { Ids, newId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import { compatibilityAgentMain } from '@althar/provider-adapters/testing'
 import { connect, externalDefinition } from '@althar/provider-adapters'
 
 import { AgentCatalog } from '../../../src/agents/installs/agentCatalog'
 import { Agents } from '../../../src/store/instance/config'
-import { Instance } from '../../../src/store/instance/instance'
 import { Models } from '../../../src/agents/models/models'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Projects } from '../../../src/workspace/projects/projects'
+import { reviewCopyOf } from '../../../src/workspace/worktrees/reviewCopy'
+import { Plans } from '../../../src/workflow/plans/plans'
+import { Instance } from '../../../src/store/instance/instance'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import * as Runtime from '../../../src/runtime'
 import { runtime as baseRuntime, fakeAgents, repository } from '../../support/support'
@@ -138,16 +140,36 @@ describe('the person’s saved ACP connections', () => {
       const result = yield* until(catalog.read(), (state) => state.connections[0]?.state !== 'checking')
       const checked = result.connections[0]
       assert.deepInclude(checked, { state: 'ready', version: '1.2.3', reader: false })
-      assert.include(checked?.reason ?? '', 'can’t review or coordinate')
+      assert.include(checked?.reason ?? '', 'can lead tasks and coordinate. It can’t review:')
       assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, 'refused')
     }).pipe(Effect.provide(runtime(file)))
     const again = Effect.gen(function* () {
       assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, 'refused')
-      // The coordinator only reads: it says why it can't start there, before anything opens.
-      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
-      const threadId = yield* (yield* Coordinator).thread(project.projectId)
-      const failed = yield* Effect.flip((yield* Sessions).start({ threadId, agentId: spec.id }))
-      assert.include(failed instanceof Error ? failed.message : String(failed), 'can’t review or coordinate')
+      const projects = yield* Projects
+      const sessions = yield* Sessions
+      const { projectId: opened } = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const projectId = opened as ProjectId
+      // The coordinator starts there: it is in the asking mode, by the project's rules, which the reading half says nothing of.
+      const coordinator = yield* (yield* Coordinator).thread(projectId)
+      yield* sessions.start({ threadId: coordinator, agentId: spec.id })
+      yield* sessions.stop(coordinator)
+      // A task's reviewer is held to the reader rules: it says why it can't start there, before anything opens.
+      const title = 'Retry checkout'
+      const { taskId } = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', { title }), projectId, title })
+      const threadId = 'thr_11111111111111111111111111111111'
+      const plans = yield* Plans
+      const actorId = (yield* Instance).personId
+      const steps = [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }] as const
+      yield* plans.start(yield* plans.propose({ projectId, taskId, steps, reason: null, actorId, held: true }), actorId)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`INSERT INTO threads (id, project_id, kind, task_id, execution_id, node_key, created_at)
+        SELECT ${threadId}, r.project_id, 'step', r.task_id, e.id, 'review', '2026-01-01T00:00:00.000Z'
+        FROM runs r JOIN workflow_executions e ON e.run_id = r.id WHERE r.task_id = ${taskId}`
+      // Its copy of the work, there already.
+      const [work] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+      mkdirSync(reviewCopyOf(work?.path ?? assert.fail('no worktree')), { recursive: true })
+      const failed = yield* Effect.flip(sessions.start({ threadId, agentId: spec.id }))
+      assert.include(failed instanceof Error ? failed.message : String(failed), 'so it can’t review.')
     }).pipe(Effect.provide(runtime(file)))
     return Effect.andThen(check, again)
   })
@@ -235,7 +257,7 @@ describe('the person’s saved ACP connections', () => {
       const entry = yield* agents.get(spec.id)
       // Checked before the check looked at a reading role: it leads, and reads only once checked again.
       assert.strictEqual(entry.definition.noReader, 'unchecked')
-      assert.include((yield* (yield* AgentCatalog).read()).connections[0]?.reason ?? '', 'let it review or coordinate')
+      assert.include((yield* (yield* AgentCatalog).read()).connections[0]?.reason ?? '', 'let it review')
       const transport = entry.transport(tmpdir())
       assert.strictEqual(transport._tag, 'Process')
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')

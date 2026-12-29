@@ -18,7 +18,7 @@ export class AcpCheckFailed extends Schema.TaggedError<AcpCheckFailed>()('AcpChe
 
 const requireCheck = (ok: boolean, message: string) => (ok ? Effect.void : Effect.fail(new AcpCheckFailed({ message })))
 
-/** What a check found: the version it was made on, and whether a role that only reads keeps Althar's tools on it. */
+/** What a check found: the version it was made on, and whether a reviewer or a review's lead keeps Althar's tools on it. */
 export interface AcpCheck {
   readonly version: string
   readonly reader: boolean
@@ -26,7 +26,8 @@ export interface AcpCheck {
 
 /**
  * A short live contract, always started by the person. Writes and commands are refused. `readerAllows` is the decision a
- * role that only reads is held to, so what passes here in the reading mode is what such a role is allowed at work.
+ * reviewer or a review's lead is held to, so what passes here in the reading mode is what it is allowed at work. The
+ * coordinator is none of those: it works in the asking mode by the project's rules, as a lead.
  */
 export const qualifyAcp = (
   definition: AgentDefinition,

@@ -38,10 +38,10 @@ import { redact } from '../../store/artifacts/diagnostics'
 /** A person's own agent connection not changed, by why; one blocked in the words of the agents' catalog. */
 const refused = (why: Exclude<CodeOf<'AgentConnectionRefused'>['why'], 'unknown'>, said?: string) =>
   codedError({ _tag: 'AgentConnectionRefused', why }, { reason: 'AcpConnectionRefused', ...(said === undefined ? {} : { said }) })
-/** What a ready connection can't do, said on it in Settings: no role that only reads runs on it (`noReader`). */
+/** What a ready connection can't do, said on it in Settings: no reviewer or review lead runs on it (`noReader`). */
 const NO_READER = {
-  refused: 'It can lead tasks. It can’t review or coordinate: it asks for Althar’s tools in a way Althar can’t recognize.',
-  unchecked: 'It can lead tasks. To let it review or coordinate, check it again.',
+  refused: 'It can lead tasks and coordinate. It can’t review: it asks for Althar’s tools in a way Althar can’t recognize.',
+  unchecked: 'It can lead tasks and coordinate. To let it review, check it again.',
 } as const
 const noReaderOf = (reader: boolean | undefined) => (reader === true ? undefined : reader === false ? 'refused' : 'unchecked')
 const keyOf = (device: string, id: string) => `acp:${device}:${id}`
