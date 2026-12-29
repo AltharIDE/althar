@@ -51,6 +51,10 @@ const opened = (database: string, worktreeRoot: string) =>
         agentsRoot: folder('agents'),
         busy: { machine: ROOMY, pressure: false },
         checksAppear: Duration.zero,
+        // What it looks at every so often it doesn't here: what it wrote meanwhile the Rust's own copy wouldn't have.
+        listenEvery: Duration.hours(1),
+        externalWaitEvery: Duration.hours(1),
+        mergeLineEvery: Duration.hours(1),
       }),
     )
     yield* settle().pipe(Effect.provideContext(context))
