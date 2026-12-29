@@ -35,6 +35,21 @@ const readWhole = (profile: string) => {
   }
 }
 
+/** A profile the TypeScript runtime made and closed, with nothing in it. */
+export const freshProfile = (): Promise<string> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = homeOn(undefined, DAY_BEFORE)
+        const runtime = yield* openedOn(home, 'fresh')
+        yield* runtime.settled
+        yield* Effect.sync(() => readWhole(home.profile))
+        yield* runtime.stop
+        return home.profile
+      }),
+    ),
+  )
+
 /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open (startupProfile.ts), once the TypeScript runtime opened it. */
 export const startupOpened = (folder: string): Promise<string> =>
   Effect.runPromise(

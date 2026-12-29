@@ -292,6 +292,12 @@ impl Runtime {
         &self.ledger
     }
 
+    /// The projects of the workspace.
+    #[cfg(feature = "testing")]
+    pub(crate) fn projects(&self) -> &Projects {
+        &self.api.0.projects
+    }
+
     /// What follows from what ends in it, owed and given by name.
     pub fn follow_ups(&self) -> &FollowUps {
         &self.follow_ups

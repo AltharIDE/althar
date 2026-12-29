@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { openedProfile, startupOpened } from './openedProfile'
+import { freshProfile, openedProfile, startupOpened } from './openedProfile'
 import { waitingProfile } from './waitingProfile'
 
 /*
@@ -13,6 +13,8 @@ import { waitingProfile } from './waitingProfile'
 const makers = {
   /** No profile: the runtime makes its own. */
   empty: undefined,
+  /** One the TypeScript runtime opened and left as it made it: for a runtime that opens no profile of its own. */
+  fresh: freshProfile,
   /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open, which the TypeScript runtime opened. */
   startup: startupOpened,
   /** One the TypeScript runtime opened: two projects, tasks open, abandoned and set aside, notes, a canvas and two presets. */

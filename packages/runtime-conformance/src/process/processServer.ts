@@ -6,6 +6,7 @@ import { homeOn } from './home'
 import { processRuntime } from './processRuntime'
 import type { Program } from './programs'
 import { scriptServer } from './scriptServer'
+import { type Seed, seeded } from './seeds'
 
 /*
  * A runtime as a process, as the server the protocol's conformance cases run against (`@althar/contracts/conformance`):
@@ -27,10 +28,12 @@ const turns: ReadonlyArray<Turn> = Array.from({ length: 12 }, () => PIECES.map((
 
 export const CLOCK = '2026-12-01T09:00:00.000Z'
 
-export const processServer = (program: Program): Effect.Effect<Server, Error, Scope.Scope> =>
+/** The program's server, on a profile of its own making, or a copy of a seed's. */
+export const processServer = (program: Program, seed: Seed = 'empty'): Effect.Effect<Server, Error, Scope.Scope> =>
   Effect.gen(function* () {
+    const from = yield* Effect.promise(async () => seeded(seed))
     const home = yield* Effect.acquireRelease(
-      Effect.sync(() => homeOn(undefined, CLOCK)),
+      Effect.sync(() => homeOn(from, CLOCK)),
       (made) => Effect.sync(made.remove),
     )
     const { path } = yield* scriptServer(script({ lead: turns, helper: turns, coordinator: turns, reviewer: turns }))

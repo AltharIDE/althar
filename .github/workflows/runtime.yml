@@ -254,10 +254,11 @@ jobs:
         working-directory: packages/runtime-conformance
         env:
           ALTHAR_SCENARIO_TIMES: '3'
-      # The Rust runtime against the TypeScript one, on every scenario whose calls it serves (apps/runtime/owed.json).
+      # The Rust runtime on the protocol's cases, and against the TypeScript one on every scenario: those whose calls it
+      # serves (apps/runtime/owed.json).
       - run: rustup show
       - run: cargo build --locked -p althar-runtime --features althar-runtime/testing
-      - run: bun run test tests/scenarios.test.ts --maxWorkers=1
+      - run: bun run test tests/conformance.test.ts tests/scenarios.test.ts --maxWorkers=1
         working-directory: packages/runtime-conformance
         env:
           ALTHAR_RUNTIME_PROGRAM: ${{ github.workspace }}/target/debug/althar-runtime
