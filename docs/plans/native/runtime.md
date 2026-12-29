@@ -529,6 +529,9 @@ Tasks 1 to 4 run in parallel. Task 5 needs 1 and 2, and task 4's clock and regis
 9. **Capacity.** One 4-core machine carrying both ports at once roughly doubles calendar time. Are more machines possible, or can the runtime's bulk wait for the window's kit waves?
 10. **Effect's guarantees in Rust.** Cancellation safety at await points, panics (abort or catch per task), and allocator fragmentation in a long-lived process (mimalloc or jemalloc, measured in R1). Each needs a written rule in `apps/runtime/ARCHITECTURE.md` and a review owner.
 11. **Replace past a hold.** `ReplacePullRequest` sends what the person saw though the task's work waits for Ship, where `Push` refuses. Both runtimes do as the TypeScript does. Should it wait for Ship too?
+12. **When a merge waits for checks, decided 29 December 2026.**
+    - A second press on the same head, once checks have had time to start, merges without those that never did: it is the person's word.
+    - The first head of a pull request that requires no check, with none before it to go by, merges on what has run.
 
 ### Critical files for implementation
 
