@@ -411,23 +411,37 @@ interface Remembered {
   readonly title?: string
   readonly kind?: string
   readonly rawInput?: unknown
+  readonly locations?: ReadonlyArray<acp.ToolCallLocation>
   readonly called?: McpCall
   readonly conflicted?: true
 }
 
 /**
- * What is remembered of a call, with what a message's own words say of whose tool it is. One that says nothing of it leaves
- * the name standing; one that disagrees takes it away, so what it says the call does, a command it gives as its input among
- * it, is never read by the tool the call began as.
+ * What is remembered of a call, with a message's own words, an update's or a request's alike: what comes after is about the
+ * call as last said. One that says nothing of whose tool it is leaves the name standing; one that disagrees takes the name
+ * away, and the kind, input and paths said before it, so what it says the call does, a command it gives as its input among it, is
+ * never read by the tool the call began as.
  */
-const heardOf = (known: Remembered, own: SaidInPart, names: ToolNames | undefined): Remembered => {
-  const { called: before, ...rest } = known
+const heardOf = (
+  known: Remembered,
+  own: SaidInPart & { readonly locations?: ReadonlyArray<acp.ToolCallLocation> | null | undefined },
+  names: ToolNames | undefined,
+): Remembered => {
+  const { called: before, title, kind, rawInput, locations } = known
   const said = { ...own, title: own.title ?? '' }
   const conflicted = known.conflicted === true || conflicts(own, before, names)
-  const kept = before !== undefined && disagrees(own, before, names) ? undefined : before
+  const turned = before !== undefined && disagrees(own, before, names)
+  const kept = turned ? undefined : before
   const isCommand = typeof own.input === 'object' && own.input !== null && 'command' in own.input
   const called = namedCall(said, names) ?? kept ?? (conflicted && !isCommand ? mcpCallOf(said, undefined) : undefined)
-  return { ...rest, ...(called === undefined ? {} : { called }), ...(conflicted ? { conflicted } : {}) }
+  return {
+    ...(own.title ? { title: own.title } : title === undefined ? {} : { title }),
+    ...(own.kind != null ? { kind: own.kind } : kind === undefined || turned ? {} : { kind }),
+    ...(own.input != null ? { rawInput: own.input } : rawInput === undefined || turned ? {} : { rawInput }),
+    ...(own.locations != null ? { locations: own.locations } : locations === undefined || turned ? {} : { locations }),
+    ...(called === undefined ? {} : { called }),
+    ...(conflicted ? { conflicted } : {}),
+  }
 }
 
 /**
@@ -755,7 +769,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
       const key = `${sessionId}\u0000${update.toolCallId}`
       // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
-      const own = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput }
+      const own = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput, locations: update.locations }
       const heard = heardOf(calls.get(key) ?? {}, own, names)
       // Said before the update itself, so a call that ends with it isn't taken to have gone through as Althar's.
       if (heard.conflicted === true) takeBack(sessionId, update.toolCallId, heard.called)
@@ -766,12 +780,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       }
       const shown = update.sessionUpdate === 'tool_call' ? altharToolOf({ ...own, title: update.title }, names, offered) : undefined
       if (shown !== undefined) shownAs.set(key, shown)
-      calls.set(key, {
-        ...heard,
-        ...(update.title === undefined || update.title === null || update.title === '' ? {} : { title: update.title }),
-        ...(update.kind === undefined || update.kind === null ? {} : { kind: update.kind }),
-        ...(update.rawInput === undefined || update.rawInput === null ? {} : { rawInput: update.rawInput }),
-      })
+      calls.set(key, heard)
     }
     const described = (params: acp.RequestPermissionRequest): acp.RequestPermissionRequest => {
       const known = calls.get(`${params.sessionId}\u0000${params.toolCall.toolCallId}`)
@@ -784,15 +793,16 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
           ...(toolCall.title === undefined || toolCall.title === null || toolCall.title === '' ? { title: known.title } : {}),
           ...(toolCall.kind === undefined || toolCall.kind === null ? { kind: known.kind as acp.ToolKind } : {}),
           ...(toolCall.rawInput === undefined || toolCall.rawInput === null ? { rawInput: known.rawInput } : {}),
+          ...(toolCall.locations == null && known.locations !== undefined ? { locations: [...known.locations] } : {}),
         },
       }
     }
 
     const askedAbout = (params: acp.RequestPermissionRequest, signal: AbortSignal) => {
-      const { toolCallId, title, kind, _meta: meta, rawInput: input } = params.toolCall
+      const { toolCallId, title, kind, _meta: meta, rawInput: input, locations } = params.toolCall
       const key = `${params.sessionId}\u0000${toolCallId}`
-      // A request that disagrees is remembered as an update is: asked about again, the call is still none of Althar's.
-      const heard = heardOf(calls.get(key) ?? {}, { title, kind, meta, input }, names)
+      // Remembered as an update is: asked about again by its id alone, the call is what this request said of it.
+      const heard = heardOf(calls.get(key) ?? {}, { title, kind, meta, input, locations }, names)
       calls.set(key, heard)
       return answerPermission(described(params), signal, heard)
     }

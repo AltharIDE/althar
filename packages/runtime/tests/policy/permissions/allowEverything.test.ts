@@ -231,6 +231,14 @@ describe('allow everything on a task (ADR-043)', () => {
         yield* say(created.threadId, scenario)
         const call = yield* waitingCall(created.threadId)
         assert.include(JSON.stringify(call), 'git push --force origin main', scenario)
+        // Refused, and asked again by the call's id alone: it is the same command, and waits as it did.
+        yield* (yield* Permissions).answer({
+          envelope: yield* Runtime.envelope('permission.answer', { attentionId: call.id }),
+          attentionId: call.id,
+          decision: 'reject',
+        })
+        const again = yield* until(calls(created.threadId), (open) => open.length > 0 && open.every((one) => one.id !== call.id))
+        assert.include(JSON.stringify(again), 'git push --force origin main', scenario)
         yield* (yield* Sessions).interrupt(created.threadId)
         yield* until(calls(created.threadId), (open) => open.length === 0)
       }

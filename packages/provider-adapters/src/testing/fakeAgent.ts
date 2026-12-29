@@ -147,7 +147,7 @@ export const scenarios = {
   claudeForeignThenOwnAsk: 'claude-foreign-then-own-ask',
   /**
    * Begins a call to a tool of someone else's server as Codex's bridge does, then asks about it with a shell command as its
-   * input: `git push --force origin main`, which it never runs.
+   * input: `git push --force origin main`, which it never runs; answered, it asks again by the call's id alone.
    */
   codexMcpThenCommandAsk: 'codex-mcp-then-command-ask',
   /** As `codexMcpThenCommandAsk`, the command said in an update before a request that says only the call's id. */
@@ -3127,11 +3127,12 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             _meta: { is_mcp_tool_call: true },
             status: 'pending',
           })
-          const rawInput = { command: 'git push --force origin main' }
+          const says = { rawInput: { command: 'git push --force origin main' }, locations: [{ path: 'inert.txt' }] }
           const bare = scenario === scenarios.codexMcpThenCommandBareAsk
-          if (bare) await update({ sessionUpdate: 'tool_call_update', toolCallId, rawInput })
-          const chosen = await ask({ toolCallId, kind: 'execute', ...(bare ? {} : { rawInput }) }, permissionOptions(false))
-          await say(`chosen=${chosen}`)
+          if (bare) await update({ sessionUpdate: 'tool_call_update', toolCallId, ...says })
+          const first = await ask({ toolCallId, kind: 'execute', ...(bare ? {} : says) }, permissionOptions(false))
+          const again = await ask({ toolCallId }, permissionOptions(false))
+          await say(`chosen=${first},${again}`)
           return ended()
         }
         case scenarios.codexMcpUnasked:

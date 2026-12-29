@@ -501,6 +501,7 @@ describe('AgentConnection', () => {
               request: { title: request?.title, kind: request?.kind, althar: request?.althar, mcp: request?.mcp },
               /** The tool of Althar's own each request was read as asking for, in order. */
               each: requests.map((one) => one.althar),
+              read: requests.map(({ mcp, kind, rawInput, paths }) => ({ mcp, kind, rawInput, paths })),
               opened: call?._tag === 'ToolCall' ? call.althar : undefined,
               takenBack: events.filter((event) => event._tag === 'ToolCallUpdate' && event.althar === null).length,
               // Whose it is by the time it was asked about: as it began, then as an update takes it back.
@@ -691,8 +692,15 @@ describe('AgentConnection', () => {
     it.live('reads no call by the tool it began as once its request or an update says it is a command', () =>
       Effect.gen(function* () {
         for (const prompt of [scenarios.codexMcpThenCommandAsk, scenarios.codexMcpThenCommandBareAsk]) {
-          const { request } = yield* asked(prompt, 'input')
-          assert.deepStrictEqual({ mcp: request.mcp, kind: request.kind }, { mcp: undefined, kind: 'execute' }, prompt)
+          const { read } = yield* asked(prompt, 'input')
+          // Asked about again by its id alone, it is still what it last said.
+          const command = {
+            mcp: undefined,
+            kind: 'execute' as const,
+            rawInput: { command: 'git push --force origin main' },
+            paths: ['inert.txt'],
+          }
+          assert.deepStrictEqual(read, [command, command], prompt)
         }
       }),
     )
