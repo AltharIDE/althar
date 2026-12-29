@@ -192,7 +192,7 @@ impl Listening {
     ) -> Result<Option<Folder>, ReadError> {
         let (task, url) = (task_id.to_owned(), url.to_owned());
         self.queries
-            .read_cards(Lane::Background, move |connection, reading| {
+            .read_afresh(Lane::Background, move |connection, reading| {
                 worktree_of(connection, reading, &task, &url, left)
             })
             .await
