@@ -68,6 +68,8 @@ pub struct FakeFailure {
     pub message: Option<String>,
     /// How many calls go through first.
     pub after: u32,
+    /// Whether it failed before it was sent.
+    pub undone: bool,
 }
 
 impl FakeService {
@@ -275,12 +277,14 @@ impl FakeService {
             status,
             message,
             after,
+            undone,
         } = failure;
         let message =
             message.unwrap_or_else(|| format!("The fake {method} failed ({})", reason.as_str()));
         let failed = ConnectorFailed {
             retry_at,
             status,
+            undone,
             ..self.failed(reason, message)
         };
         let failure = Failure { failed, after };

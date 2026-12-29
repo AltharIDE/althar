@@ -170,7 +170,8 @@ impl GitHub {
         change: &ChangeRequest,
         method: Option<MergeMethod>,
     ) -> Result<ChangeRequest, ConnectorFailed> {
-        let (state, allowed) = self.standing(repository, change).await?;
+        let standing = self.standing(repository, change).await;
+        let (state, allowed) = standing.map_err(ConnectorFailed::nothing_done)?;
         // Asked only where `merge_ways` said it may: one turned off since is refused, never merged plainly instead.
         if !allowed {
             let message = format!("{} doesn’t allow auto-merge", repository.path.join("/"));
@@ -262,7 +263,7 @@ impl GitHub {
             {
                 None
             }
-            Err(refused) => return Err(refused),
+            Err(refused) => return Err(refused.nothing_done()),
         };
         if let Some(queue) = queue.filter(|queue| queue.enabled) {
             self.queued(&queue, change).await?;
@@ -290,7 +291,9 @@ impl GitHub {
         change: &ChangeRequest,
     ) -> Result<ChangeRequest, ConnectorFailed> {
         let named = Self::named(repository, change);
-        let answer: AdminAnswer = self.http.graphql(&self.graphql, AS_ADMIN, named).await?;
+        let answer: Result<AdminAnswer, _> =
+            self.http.graphql(&self.graphql, AS_ADMIN, named).await;
+        let answer = answer.map_err(ConnectorFailed::nothing_done)?;
         let pull = answer.repository.and_then(|repository| repository.pull);
         if !pull.is_some_and(|pull| pull.can) {
             let message = "GitHub does not allow you to bypass this merge queue. Use the merge queue instead.";
@@ -339,7 +342,8 @@ impl GitHub {
         change: &ChangeRequest,
         _how: MergeHow,
     ) -> Result<ChangeRequest, ConnectorFailed> {
-        let queue = self.queue_of(repository, change).await?;
+        let queue = self.queue_of(repository, change).await;
+        let queue = queue.map_err(ConnectorFailed::nothing_done)?;
         if !queue.enabled {
             let message = format!("{} has no merge queue", change.target);
             return Err(failed(Reason::Rejected, message));

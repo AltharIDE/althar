@@ -107,7 +107,8 @@ impl GitLab {
     async fn may_not<T>(&self, asked: Result<T, ConnectorFailed>) -> Result<T, ConnectorFailed> {
         match asked {
             Err(refused) if refused.status == Some(401) => {
-                self.account().await?;
+                let account = self.account().await;
+                account.map_err(ConnectorFailed::nothing_done)?;
                 Err(failed(Reason::Forbidden, refused.message).with_status(401))
             }
             asked => asked,

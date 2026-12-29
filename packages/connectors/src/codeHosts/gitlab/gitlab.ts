@@ -5,7 +5,7 @@ import { Clock, Duration, Effect, Schedule, Schema } from 'effect'
 import { type Access, type AccessLine, type AccessReason, line } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { updateInCopy } from '../branchUpdate'
-import { ConnectorFailed } from '../../http/errors'
+import { ConnectorFailed, nothingDone } from '../../http/errors'
 import { ApprovalsAnswer, ApprovalStateAnswer, gitlabRulesOf, ProjectRules, RequestRules, ReviewersAnswer } from './gitlabRules'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitLabReleases } from './gitlabReleases'
@@ -843,7 +843,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
       effect,
       (error) => error.status === 401,
       (error) =>
-        Effect.flatMap(account, () =>
+        Effect.flatMap(nothingDone(account), () =>
           Effect.fail(new ConnectorFailed({ product, reason: 'forbidden', status: 401, message: error.message })),
         ),
     )
@@ -1290,11 +1290,11 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
               Effect.gen(function* () {
                 // 401 is GitLab's word for an account that may not merge here, while its token still works.
                 if (error.status === 401) {
-                  yield* account
+                  yield* nothingDone(account)
                   return yield* new ConnectorFailed({ product, reason: 'forbidden', status: 401, message: error.message })
                 }
                 // 405 says only that it can't merge; the merge request says why.
-                const why = (yield* read(repository, change.number)).detailed_merge_status ?? ''
+                const why = (yield* nothingDone(read(repository, change.number))).detailed_merge_status ?? ''
                 return yield* new ConnectorFailed({
                   product,
                   reason: 'rejected',

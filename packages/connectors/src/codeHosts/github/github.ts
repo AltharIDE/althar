@@ -12,7 +12,7 @@ import {
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { mergeInCopy } from '../branchCopy'
 import { authorAsCommitted, botName, mentioned } from '../mentions'
-import { ConnectorFailed } from '../../http/errors'
+import { ConnectorFailed, nothingDone } from '../../http/errors'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
 import { makeGitHubReleases } from './githubReleases'
 import { mergeRulesOf, mergeRulesQuery, NEWER_FIELDS, NO_RULESETS, PullRulesAnswer, RulesetsAnswer, rulesetsOf } from './githubRules'
@@ -1156,7 +1156,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
    */
   const autoMerge = (repository: Repository, change: ChangeRequest, method?: MergeMethod) =>
     Effect.gen(function* () {
-      const state = yield* mergeStateOf(repository, change.number)
+      const state = yield* nothingDone(mergeStateOf(repository, change.number))
       // Asked only where `mergeWays` said it may: one turned off since is refused, never merged plainly instead.
       if (!state.autoMergeAllowed)
         return yield* new ConnectorFailed({ product, reason: 'rejected', message: `${repository.path.join('/')} doesn’t allow auto-merge` })
@@ -1974,6 +1974,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
               /doesn't exist|cannot query field/i.test(error.message),
             () => Effect.succeed(null),
           ),
+          nothingDone,
         )
         if (queue?.isMergeQueueEnabled) {
           if (!queue.isInMergeQueue) yield* http.graphql(Schema.Unknown, graphqlUrl, ENQUEUE, { id: change.id, head: change.headSha })
@@ -1996,18 +1997,20 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
       }),
     mergeWithoutQueue: (repository, change) =>
       Effect.gen(function* () {
-        const answer = yield* http.graphql(
-          Schema.Struct({
-            repository: Schema.NullOr(
-              Schema.Struct({ pullRequest: Schema.NullOr(Schema.Struct({ viewerCanMergeAsAdmin: Schema.Boolean })) }),
-            ),
-          }),
-          graphqlUrl,
-          `query($owner: String!, $name: String!, $number: Int!) {
+        const answer = yield* http
+          .graphql(
+            Schema.Struct({
+              repository: Schema.NullOr(
+                Schema.Struct({ pullRequest: Schema.NullOr(Schema.Struct({ viewerCanMergeAsAdmin: Schema.Boolean })) }),
+              ),
+            }),
+            graphqlUrl,
+            `query($owner: String!, $name: String!, $number: Int!) {
             repository(owner: $owner, name: $name) { pullRequest(number: $number) { viewerCanMergeAsAdmin } }
           }`,
-          { owner: repository.path[0], name: repository.path[1], number: change.number },
-        )
+            { owner: repository.path[0], name: repository.path[1], number: change.number },
+          )
+          .pipe(nothingDone)
         if (answer.repository?.pullRequest?.viewerCanMergeAsAdmin !== true)
           return yield* new ConnectorFailed({
             product,
@@ -2040,7 +2043,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
     // Only at the head Althar read: GitHub refuses to queue a head that moved since.
     enqueue: (repository, change) =>
       Effect.gen(function* () {
-        const queue = yield* queueOf(repository, change.number, change.target)
+        const queue = yield* nothingDone(queueOf(repository, change.number, change.target))
         if (!queue.isMergeQueueEnabled)
           return yield* new ConnectorFailed({ product, reason: 'rejected', message: `${change.target} has no merge queue` })
         if (!queue.isInMergeQueue) yield* http.graphql(Schema.Unknown, graphqlUrl, ENQUEUE, { id: change.id, head: change.headSha })

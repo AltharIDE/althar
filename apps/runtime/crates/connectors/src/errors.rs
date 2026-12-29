@@ -52,6 +52,11 @@ pub struct ConnectorFailed {
     /// The scope, or the token's permission, a `forbidden` call needs and the connection lacks, where the adapter knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+    /// Whether nothing was done: what was asked was never sent, as a question asked before it failed, or its service had
+    /// refused it already. Without it, an answer that was lost (`Unreachable`, `InvalidResponse`) may be to a call that was
+    /// done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
 }
 
 impl ConnectorFailed {
@@ -66,6 +71,15 @@ impl ConnectorFailed {
             status: None,
             retry_at: None,
             scope: None,
+            undone: false,
+        }
+    }
+
+    /// The same, of what is asked before something is done, or once its service refused it.
+    pub fn nothing_done(self) -> Self {
+        Self {
+            undone: true,
+            ..self
         }
     }
 

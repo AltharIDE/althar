@@ -722,6 +722,22 @@ describe('Bitbucket Cloud as a code host', () => {
     }),
   )
 
+  it.effect('says a merge was never sent where what it reads first failed, and nothing of one whose own answer didn’t come', () =>
+    Effect.gen(function* () {
+      const down = { status: 503, json: {} }
+      const seen = { ...(yield* cloud([['GET', PR, { json: pull() }]]).host.change(ace, 552)), headSha: null }
+      const unread = cloud([['GET', PR, down]])
+      assert.deepInclude(yield* Effect.flip(unread.host.merge(ace, seen)), { reason: 'unreachable', undone: true })
+      const lost = cloud([
+        ['GET', PR, { json: pull() }],
+        ['GET', `${ACE}/refs/branches/master`, { json: { name: 'master' } }],
+        ['POST', `${PR}/merge`, down],
+      ])
+      const error = yield* Effect.flip(lost.host.merge(ace, seen))
+      assert.deepStrictEqual([error.reason, error.undone], ['unreachable', undefined])
+    }),
+  )
+
   it('reads a commit status’s state', () => {
     assert.strictEqual(statusState('SUCCESSFUL'), 'passed')
     assert.strictEqual(statusState('FAILED'), 'failed')
@@ -1796,6 +1812,23 @@ describe('Bitbucket Data Center as a code host', () => {
       // The runtime reads a 409 as "changed since you looked", as it does GitHub's.
       assert.deepInclude(error, { reason: 'rejected', status: 409 })
       assert.isFalse(moved.sent.some((request) => request.method === 'POST'))
+    }),
+  )
+
+  it.effect('says a merge was never sent where what it reads first failed, or refused where why can’t be read', () =>
+    Effect.gen(function* () {
+      const down = { status: 503, json: {} }
+      const seen = yield* center([['GET', PULL, { json: pr() }]]).host.change(prj, 101)
+      const read: Array<Route> = [['GET', PULL, { json: pr() }]]
+      const settled: Array<Route> = [...read, ['GET', `${MY}/settings/pull-requests`, settings()]]
+      const undone = (routes: ReadonlyArray<Route>) =>
+        Effect.map(Effect.flip(center(routes).host.merge(prj, seen)), (error) => [error.reason, error.undone])
+      assert.deepStrictEqual(yield* undone([['GET', PULL, down]]), ['unreachable', true])
+      assert.deepStrictEqual(yield* undone([...read, ['GET', `${MY}/settings/pull-requests`, down]]), ['unreachable', true])
+      const merge = `${PULL}/merge?version=3`
+      assert.deepStrictEqual(yield* undone([...settled, ['POST', merge, down]]), ['unreachable', undefined])
+      const refused: Route = ['POST', merge, { status: 409, json: {} }]
+      assert.deepStrictEqual(yield* undone([...settled, refused, ['GET', `${PULL}/merge`, down]]), ['unreachable', true])
     }),
   )
 
