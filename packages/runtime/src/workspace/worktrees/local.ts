@@ -3,7 +3,6 @@ import { dirname, join, resolve } from 'node:path'
 
 import type { CheckoutAnswer, CheckoutAsk, OtherTask, WorksIn } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
-import { removeFully } from '@althar/provider-adapters'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -24,6 +23,7 @@ import {
 } from './checkouts'
 import { RuntimeConfig } from '../../store/instance/config'
 import { makeScratch } from './firstWrite'
+import { there } from '../../kit/files/there'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import {
   branchExists,
@@ -32,6 +32,7 @@ import {
   currentBranch,
   forgetGone,
   git,
+  gitExactly,
   gitOutcome,
   gitWith,
   gitWithInput,
@@ -334,26 +335,69 @@ export const toWorktree = (spot: Spot) =>
     )
   })
 
+/** What a worktree holds that would go with its folder, as its thread says it; null where nothing would. */
+const heldIn = (path: string) =>
+  Effect.gen(function* () {
+    // Said outright, as a repository's config can have `status` leave new files and a submodule's changes out.
+    const changed = yield* gitExactly(
+      path,
+      'status',
+      '--porcelain',
+      '-z',
+      '--no-renames',
+      '--untracked-files=normal',
+      '--ignore-submodules=none',
+    )
+    const files = changed
+      .split('\0')
+      .filter((line) => line !== '')
+      .map((line) => line.slice(3))
+    if (files.length > 0) return `${listed(files)} ${files.length === 1 ? 'has' : 'have'} uncommitted changes there`
+    // `--all` would count this worktree's own HEAD.
+    const commits = yield* git(path, 'rev-list', '--max-count=1', 'HEAD', '--not', '--glob=refs/*')
+    return commits === '' ? null : 'It has commits on no branch'
+  })
+
+/**
+ * Removes a task's worktree as the task works Local, where nothing in it
+ * would go with it: a draft's is taken to be unused by its branch alone, and
+ * one a running task moves from by what it held a moment before. One that
+ * holds anything stays where it is, on the disk and in git's list, as does
+ * one git won't remove: what its thread is told then, else null.
+ */
+const letGo = (spot: Spot) =>
+  Effect.gen(function* () {
+    if (!there(spot.path)) return null
+    const unknown = 'Git couldn’t remove it'
+    const held = yield* heldIn(spot.path).pipe(Effect.orElseSucceed(() => unknown))
+    const why =
+      held ??
+      (yield* removeWorktree(spot.repository, spot.path).pipe(
+        Effect.as(null),
+        Effect.catch((failed) => Effect.as(Effect.logWarning('Could not remove a task’s worktree as it works Local', failed), unknown)),
+      ))
+    if (why === null) return null
+    return { title: `${spot.name}: its worktree stays`, description: `${why}. It is at ${spot.path}, for you to look through and remove.` }
+  })
+
 /**
  * A worktree made with a draft that starts Local goes, unused: its folder,
  * and its branch where nothing was committed on it. The folder is the
- * checkout from now on, waiting to be taken.
+ * checkout from now on, waiting to be taken. One that holds anything stays
+ * as it is, with its branch, and the task's thread says where.
  */
 export const toCheckout = (spot: Spot) =>
   Effect.gen(function* () {
     if (existsSync(spot.path)) yield* tearDown(spot.id)
-    if (existsSync(spot.path))
-      yield* git(spot.repository, 'worktree', 'remove', '--force', '--force', spot.path).pipe(
-        Effect.catch(() => removeFully(spot.path)),
-        Effect.ignore,
-      )
-    if (spot.branched === 1 && spot.baseCommit !== null && (yield* branchExists(spot.repository, spot.branch))) {
+    const stays = yield* letGo(spot)
+    if (stays === null && spot.branched === 1 && spot.baseCommit !== null && (yield* branchExists(spot.repository, spot.branch))) {
       const tip = yield* commitOf(spot.repository, spot.branch).pipe(Effect.option)
       if (Option.isSome(tip) && tip.value === spot.baseCommit) yield* git(spot.repository, 'branch', '-D', spot.branch).pipe(Effect.ignore)
     }
     yield* record(spot, { kind: 'checkout', state: 'preparing', path: spot.repository, setup: null }, 'folder.planned', {
       worksIn: 'checkout',
     })
+    if (stays !== null) yield* say(spot, stays.title, stays.description)
   })
 
 /**
@@ -894,7 +938,7 @@ export const moveToLocal = (taskId: string, change: string | null = null, consen
         // Then each worktree goes, its branch in the checkout now, what its setup started outside it undone first.
         for (const { spot, was } of taken) {
           yield* tearDown(spot.id)
-          yield* removeWorktree(spot.repository, spot.path)
+          const stays = yield* letGo(spot)
           const returnsTo = was.branch ?? was.head
           yield* record(
             spot,
@@ -904,6 +948,7 @@ export const moveToLocal = (taskId: string, change: string | null = null, consen
             { to: 'checkout', from: spot.path, returnsTo, untracked: was.untracked },
           )
           yield* say(spot, `${spot.name}: checked out ${spot.branch}`, `It was on ${onOf(was)}, and goes back when you settle this task.`)
+          if (stays !== null) yield* say(spot, stays.title, stays.description)
         }
         return { kind: 'moved' } as Moved
       }),
