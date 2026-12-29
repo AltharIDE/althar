@@ -273,6 +273,21 @@ The shell change is small. `apps/native/crates/shell/src/runtime/launch.rs` gain
 
 For scale: the runtime's own memory is 127 MiB in Electron's utility process, 268 MiB under plain Node 24, and 137 to 141 MiB after an hour on a Mac (`docs/research/idle-memory.md`). Expect tens of MiB in Rust, to be measured in R1. The process model is worth well under 5% of the app's total. Agents' process trees dominate once work runs: one warm coordinator was 216 MiB across three processes, and the adapter on Node is one of them. The next memory lever after this rewrite is the adapters (§3).
 
+### 2.1 Work that outlives the app
+
+The owner raised it on 29 December 2026 and left it to this plan: should agents' sessions go on when the app isn't there, as a daemon's do? **Yes, after the switch, by letting the runtime outlive the window's process. Not a daemon for each session, and not one that is always there.**
+
+Closing the last window already leaves work running wherever Althar stays in reach. What still ends or holds work is the app's own process: a crash of it, Quit, and an update, which waits today until nothing runs.
+
+- **What outlives it is the whole runtime.** The store has one writer, and a session alone couldn't have a permission answered, a tool served or a follow-up run. The agents stay the runtime's children, so a crash of the runtime itself still ends their turns, as now.
+- **The app attaches.** It finds a running runtime by its profile's private endpoint, as the command line does, and proves it is the person's own window with a secret from the keychain. The pipe it starts the runtime with can't be taken up again by a second app. An agent's script running as the person must not be able to pass for the window: this is the part to get right first.
+- **Quit still means quit.** With work under way it asks, as now, and "Keep working" becomes a real answer on every edge. The runtime left behind ends by itself once nothing runs and no automation is due, and says so in a notification where it waits on the person. Nothing spends tokens where the person can't see it.
+- **Updates.** A new window attaches to an older runtime (clients of another version are already read), which gives way to its own new version once idle.
+- **What the app lends the runtime** goes missing while it is away: sealing secrets, the page beside a conversation, the computer's apps, notifications. Each says it waits for the app, or is refused by name.
+- **By system.** macOS ties folder permissions to the app that started a process, so the runtime needs its own identity there. Windows' job object must let it go. A Flatpak ends what it started unless the portal keeps it in the background.
+
+**When.** After R6, on all three systems together, since the switch is judged by the runtime doing as today's does. Until then one rule keeps it cheap: only the runtime's `host.rs` and `parent.rs` may know that an app started it, and what it needs of the app it asks through the control messages, ready for no answer.
+
 ---
 
 ## 3. The agents' SDKs
