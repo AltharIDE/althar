@@ -51,6 +51,16 @@ export const givenIn = (input: string) =>
       AND (SELECT coalesce(max(gf.sequence), 9223372036854775807) FROM record_events gf WHERE gf.aggregate_type = 'turn_delivery' AND gf.aggregate_id = gd.id)
         > ${saidIn(input)})`
 
+/** Whether a message waits for a launch to start an agent on it: still in line, neither held, stopped, nor given to one already. */
+export const waitsForAgent = (inputId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const waiting = yield* sql`
+      SELECT 1 FROM user_inputs i WHERE i.id = ${inputId} AND i.state = 'queued' AND i.held_for_person = 0
+        AND NOT ${sql.unsafe(givenIn('i'))} AND NOT ${sql.unsafe(stoppedIn('i'))}`
+    return waiting.length > 0
+  })
+
 /** Keeps that a thread was stopped, on what waits in it: no launch starts an agent on that (`stoppedIn`). */
 export const keepStopped = (threadId: string) =>
   Effect.gen(function* () {

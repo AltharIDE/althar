@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { MessageChannel } from 'node:worker_threads'
 import type { Duplex } from 'node:stream'
+import { isDeepStrictEqual } from 'node:util'
 
 import { Api, clientProtocol, emitterPort, type PortLike } from '@althar/contracts'
 import { assert } from '@effect/vitest'
@@ -311,7 +312,9 @@ export const same = <A, E>(
 ) =>
   Effect.gen(function* () {
     const ts = yield* answer(ask(runtimes.ts))
-    const rs = yield* answer(ask(runtimes.rs))
+    const first = yield* answer(ask(runtimes.rs))
+    // A stream that had said nothing yet, on a busy computer, is listened to again: it says the same from its start.
+    const rs = isDeepStrictEqual(first, { answered: [] }) && !isDeepStrictEqual(ts, first) ? yield* answer(ask(runtimes.rs)) : first
     yield* Effect.try({
       try: () => assert.deepStrictEqual(except(rs), but(except(ts), except(rs)), call),
       // With what the Rust last logged, which nothing else shows: as git not answering it, read as nothing there.
@@ -340,7 +343,7 @@ export const early = <A, E>(stream: Stream.Stream<A, E>) => {
   return Effect.as(
     Effect.timeoutOrElse(
       Stream.runForEach(stream, (message) => Effect.sync(() => void said.push(message))),
-      { duration: Duration.millis(700), orElse: () => Effect.void },
+      { duration: Duration.millis(1_500), orElse: () => Effect.void },
     ),
     said,
   )

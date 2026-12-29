@@ -94,9 +94,9 @@ pub fn answer_queued(
     keeps(writing, attention_id, ("toldAs", input_id))
 }
 
-/// Whether an answer was put in its thread's queue.
-pub fn is_queued(payload: &Json) -> bool {
-    payload.text_of("toldAs").is_some()
+/// Which message of its thread's queue tells an answer; none where it wasn't put there.
+pub fn told_as(payload: &Json) -> Option<&str> {
+    payload.text_of("toldAs")
 }
 
 /// Gives each answer an earlier release left in a thread's queue its question (`toldAs`), which that release didn't keep: once
@@ -197,7 +197,11 @@ impl Questions {
         let id = attention_id.to_owned();
         let queued = (self.shared.ledger).write(None, move |writing| {
             let payload = payload_of(writing, &id)?;
-            Ok::<_, ActError>(payload.as_ref().is_some_and(is_queued))
+            Ok::<_, ActError>(
+                payload
+                    .as_ref()
+                    .is_some_and(|payload| told_as(payload).is_some()),
+            )
         });
         if !queued.await.unwrap_or(false) {
             follow_ups.release(owed);

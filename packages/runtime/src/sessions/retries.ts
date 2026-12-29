@@ -60,13 +60,13 @@ export const retryOf = (threads: ReadonlyMap<string, Running>, threadId: string)
       SELECT d.id, d.state, t.project_id, d.prompt IS ${COMPACT} AS compacting, d.goal_round, ${wentBack(sql)} AS back, ${stoppedByPerson(sql)} AS stopped
       FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
       WHERE d.thread_id = ${threadId} AND d.undone_at IS NULL ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
-    const [session] = yield* sql<{ id: string; state: string }>`
-      SELECT id, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`
+    const [session] = yield* sql<{ id: string; state: string; agentId: string }>`
+      SELECT id, state, agent_id FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`
     const running = threads.get(threadId)
     // No session ever recorded, as where its first start failed before one was: that start is tried again.
     if (session === undefined) {
       const started = yield* failedStartOf(threadId)
-      return { last, retryable: started !== undefined && running === undefined, started }
+      return { last, retryable: started !== undefined && running === undefined, started, agentId: started?.agentId ?? '' }
     }
     const ready =
       session.state !== 'starting' &&
@@ -74,7 +74,8 @@ export const retryOf = (threads: ReadonlyMap<string, Running>, threadId: string)
       !running?.turnRunning &&
       last?.state !== 'pending' &&
       last?.state !== 'delivered'
-    return { last, retryable: ready && (last?.state === 'failed' || running === undefined || running.deliveryHeld === 'recovery') }
+    const retryable = ready && (last?.state === 'failed' || running === undefined || running.deliveryHeld === 'recovery')
+    return { last, retryable, agentId: session.agentId }
   })
 
 /** Whether its last turn failed with nothing the person said in it or waiting (`Sessions.retriesNothingOfTheirs`). */

@@ -2,6 +2,7 @@ import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Instance } from '../../store/instance/instance'
+import { contentOf } from '../../store/threads/itemContent'
 import { inBranchOrItsRemote } from '../../kit/git/git'
 import type { Snapshot } from './changeRecords'
 
@@ -79,13 +80,12 @@ export const strays = (to: Destination, target: string): boolean =>
 const mergedBefore = (taskId: string, first: string, then: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const rows = yield* sql<{ url: string; at: number }>`
-      SELECT json_extract(i.content, '$.url') AS url, min(i.sequence) AS at FROM thread_items i JOIN threads t ON t.id = i.thread_id
-      WHERE t.task_id = ${taskId} AND t.kind = 'task' AND json_extract(i.content, '$.kind') = 'merged'
-        AND json_extract(i.content, '$.url') IN (${first}, ${then}) GROUP BY 1`
-    const at = (url: string) => rows.find((row) => row.url === url)?.at
-    const [a, b] = [at(first), at(then)]
-    return a !== undefined && b !== undefined && a < b
+    const arrivals = yield* sql<{ content: string }>`
+      SELECT i.content FROM thread_items i JOIN threads t ON t.id = i.thread_id
+      WHERE t.task_id = ${taskId} AND t.kind = 'task' AND i.kind = 'arrival' ORDER BY i.sequence`
+    const merged = arrivals.map((row) => contentOf('arrival', row.content)).filter((arrival) => arrival?.kind === 'merged')
+    const at = (url: string) => merged.findIndex((arrival) => arrival?.url === url)
+    return at(first) !== -1 && at(first) < at(then)
   })
 
 /**

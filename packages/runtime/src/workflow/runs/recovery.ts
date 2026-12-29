@@ -961,7 +961,6 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       readonly answers?: string
     }) =>
       Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient
         // Queued first, so the agent that starts reads it in its first turn.
         yield* sessions.send({
           envelope: input.envelope,
@@ -970,22 +969,39 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           quiet: true,
           ...(input.answers === undefined ? {} : { answers: input.answers }),
         })
-        if (Option.isSome(yield* sessions.running(input.threadId))) return
-        const [step] = yield* sql<{ taskId: string; attemptId: string }>`
-            SELECT r.task_id, a.id AS attempt_id FROM threads t
+        yield* readAnswer(input.threadId)
+      })
+
+    /**
+     * Starts the lead on a thread to read the answer that waits there, as `answered` says. Told so by a launch after the one
+     * the answer was given to (`owed`), it leaves a run that carries on by itself, or waits on the person still, to that.
+     */
+    const readAnswer = (threadId: string, owed = false) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        if (Option.isSome(yield* sessions.running(threadId))) return
+        const [step] = yield* sql<{ taskId: string; attemptId: string; state: string }>`
+            SELECT r.task_id, a.id AS attempt_id, a.state FROM threads t
             JOIN runs r ON r.task_id = t.task_id AND r.state = 'running'
             JOIN workflow_executions e ON e.run_id = r.id
             JOIN nodes n ON n.execution_id = e.id AND n.node_key IN ('implement', 'settle')
             JOIN node_attempts a ON a.node_id = n.id AND a.state IN ('running', 'waiting_attention')
-            WHERE t.id = ${input.threadId} AND t.kind = 'task'
+            WHERE t.id = ${threadId} AND t.kind = 'task'
             ORDER BY a.admitted_at DESC LIMIT 1`
+        if (owed) {
+          const [left] = yield* sql<{ asks: number }>`
+              SELECT EXISTS (SELECT 1 FROM attention_requests q WHERE q.task_id = r.task_id AND q.kind IN ('question', 'stuck') AND q.state = 'open') AS asks
+              FROM threads t JOIN runs r ON r.task_id = t.task_id AND r.state IN ('running', 'suspended') WHERE t.id = ${threadId} LIMIT 1`
+          if (left !== undefined && (step?.state !== 'waiting_attention' || left.asks === 1)) return
+        }
         const current = step === undefined ? undefined : yield* currentRun(step.taskId)
         if (step !== undefined && current !== undefined) {
           const sessionId = yield* leadOn(current)
           yield* begin(current, step.attemptId, sessionId, current.threadId, true)
           return
         }
-        yield* sessions.startLast(input.threadId)
+        // One started meanwhile reads it too.
+        yield* sessions.startLast(threadId).pipe(Effect.catchTag('SessionRunning', () => Effect.void))
       })
 
     /** The lead's step a resume carries on, on the lead given, told to carry on; a lead that can't start leaves it needing the person, as when a plan starts. */
@@ -1992,6 +2008,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
     return {
       answerStuck,
       answered,
+      readAnswer,
       carryOn,
       carryOnAfterRestart,
       handOverHeld,

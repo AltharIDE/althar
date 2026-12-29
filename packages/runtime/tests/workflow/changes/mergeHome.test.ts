@@ -21,7 +21,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, items, runtime, settle, until } from '../../support/support'
 
 /*
  * A pull request merges only into the branch its work is to go into, at a head the person saw, and once: one stacked on
@@ -123,6 +123,8 @@ const stacked = (working: string, github: FakeService) =>
       Effect.sync(() => github.changes.length),
       (count) => count === 2,
     )
+    // Both are read again once they are open, and what is read then is what the person sees.
+    yield* settle()
     return { ...task, above: path, url: github.changes[1]?.url ?? '' }
   })
 
@@ -235,12 +237,10 @@ describe('where a stacked pull request merges', () => {
       assert.strictEqual(yield* stateOf(task.taskId), 'open')
       assert.include(yield* noticesOf(task.threadId), 'Not done yet: PR #2 went into althar/add-a-retry, not main.')
       // Heard the other way round, it went in with the one beneath it.
-      yield* sql`UPDATE thread_items SET content = json_set(content, '$.url', ${`${task.url}?`})
-        WHERE json_extract(content, '$.kind') = 'merged' AND json_extract(content, '$.url') = ${task.url}`
-      yield* sql`UPDATE thread_items SET content = json_set(content, '$.url', ${task.url}) WHERE rowid = (SELECT min(rowid) FROM thread_items
-        WHERE thread_id = ${task.threadId})`
-      yield* sql`UPDATE thread_items SET content = json_set(content, '$.kind', 'merged') WHERE rowid = (SELECT min(rowid) FROM thread_items
-        WHERE thread_id = ${task.threadId})`
+      const [below] = yield* sql<{ url: string }>`SELECT url FROM external_links WHERE task_id = ${task.taskId} AND url <> ${task.url}`
+      yield* sql`UPDATE thread_items SET content = json_set(content, '$.url',
+          CASE json_extract(content, '$.url') WHEN ${task.url} THEN ${below?.url ?? ''} ELSE ${task.url} END)
+        WHERE kind = 'arrival' AND json_extract(content, '$.kind') = 'merged'`
       yield* sql`UPDATE external_links SET listening = 1 WHERE url = ${task.url}`
       yield* (yield* Changes).refresh(task.taskId)
       yield* until(stateOf(task.taskId), (state) => state === 'done')

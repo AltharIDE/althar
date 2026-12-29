@@ -3,9 +3,10 @@
 //! held in one is held in the next. Each is SQL of `i`, a row of `user_inputs`.
 
 use althar_domain::AggregateType;
+use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Writing, fields, set};
-use althar_rt_store::ActError;
-use althar_rt_store::reads::rows;
+use althar_rt_store::reads::{first, rows};
+use althar_rt_store::{ActError, ReadError};
 
 /// When it was last said: accepted, or let go or put back in line since by the person, as their Try again does. The record's
 /// place, to hold against another's.
@@ -41,6 +42,19 @@ pub fn given() -> String {
             AND (SELECT coalesce(max(gf.sequence), 9223372036854775807) FROM record_events gf
               WHERE gf.aggregate_type = 'turn_delivery' AND gf.aggregate_id = gd.id) > {SAID})"
     )
+}
+
+/// Whether a message waits for a launch to start an agent on it: still in line, neither held, stopped, nor given to one
+/// already.
+pub fn waits_for_agent(connection: &Connection, input_id: &str) -> Result<bool, ReadError> {
+    let waits = format!(
+        "SELECT EXISTS (SELECT 1 FROM user_inputs i WHERE i.id = ?1 AND i.state = 'queued' AND i.held_for_person = 0
+           AND NOT {} AND NOT {})",
+        given(),
+        stopped("0")
+    );
+    let waits = first(connection, &waits, [input_id], |row| row.get(0))?;
+    Ok(waits.unwrap_or_default())
 }
 
 /// Keeps that a thread was stopped, on what waits in it: no launch starts an agent on that (`stopped`).
