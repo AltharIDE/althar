@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
@@ -36,6 +38,10 @@ import { fakeConnectors, HOST, hosted, late, repository, runtime, settle, until 
 
 /** The statement a board reads its tasks with, once a read. */
 const BOARD_ROWS = 'SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, w.path AS worktree'
+
+/** The statement the watcher reads a task that moved with. */
+const WATCHED_ROW = 'SELECT id, project_id, state, created_at, settled_at, kept_at FROM tasks WHERE id ='
+const SETTLED_AT = '2026-12-01T09:02:00.000Z'
 
 /** Each card worked out, as its span says: its task, and whether it was kept, or why not; and how many boards were read. */
 const cardsWorkedOut = () => {
@@ -368,6 +374,60 @@ describe('a kept card', () => {
       }
     }).pipe(Effect.provide(keeping)),
   )
+
+  it.live('is no older than its task where that settles between the watcher’s read of the task and of its card', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-kept-')), 'althar.sqlite')
+    /** The task to settle, once, as soon as the watcher has read its row. */
+    let settles: string | undefined
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        const end = span.end.bind(span)
+        span.end = (endTime, exit) => {
+          end(endTime, exit)
+          const text = span.attributes.get('db.query.text')
+          if (settles === undefined || typeof text !== 'string' || !text.includes(WATCHED_ROW)) return
+          const store = new DatabaseSync(file, { timeout: 5_000 })
+          store.exec('BEGIN IMMEDIATE')
+          store.prepare(`UPDATE tasks SET state = 'done', settled_at = ? WHERE id = ?`).run(SETTLED_AT, settles)
+          store
+            .prepare(
+              `INSERT INTO change_log (project_id, aggregate_type, aggregate_id, aggregate_revision, changed_at)
+              SELECT project_id, 'task', id, 1000, ? FROM tasks WHERE id = ?`,
+            )
+            .run(SETTLED_AT, settles)
+          store.exec('COMMIT')
+          store.close()
+          settles = undefined
+        }
+        return span
+      },
+    })
+    return Effect.gen(function* () {
+      const queries = yield* Queries
+      const from = yield* queries.cursor
+      const { projectId, made } = yield* tasks('Add a retry', 'Tidy the docs')
+      const [first, second] = made.map((one) => one.taskId)
+      yield* watched(from, [first!, second!])
+      yield* settle()
+      settles = first!
+      yield* retitleTask({ envelope: yield* Runtime.envelope('task.retitle', {}), taskId: first!, title: 'Add a retry, again' })
+      yield* until(
+        Effect.sync(() => settles),
+        (left) => left === undefined,
+        'the watcher to read the task',
+      )
+      // The other's change is what tells the watcher of what was recorded beside it.
+      yield* retitleTask({ envelope: yield* Runtime.envelope('task.retitle', {}), taskId: second!, title: 'Tidy the docs, again' })
+      yield* settle()
+      const card = (yield* queries.board(projectId)).tasks.find((one) => one.taskId === first)
+      assert.deepStrictEqual([card?.phase, card?.state, card?.settledAt], ['settled', 'done', SETTLED_AT])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(file, {}, { keptFor: Duration.hours(1) })))),
+      Effect.provideService(Tracer.Tracer, tracer),
+    )
+  })
 
   it.live('is worked out again once the time it read says otherwise, with nothing recorded', () => {
     const traced = cardsWorkedOut()

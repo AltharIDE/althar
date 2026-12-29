@@ -319,12 +319,15 @@ export const cardReads = (kit: QueriesKit) => {
     )
   }
 
+  /** A task's row, as `standingFor` says the one its card read. */
+  const rowOf = (row: BoardRow) => `${row.state} ${row.createdAt} ${row.settledAt} ${row.keptAt ?? null}`
+
   /** A task as its board shows it, as kept where it still holds, else worked out and kept. */
   const keptBoard = (row: BoardRow) => {
     const served = Effect.gen(function* () {
       const kept = yield* keptOf(row.id)
       // Its row moved with nothing recorded: worked out afresh, as the store says it now.
-      if (kept === undefined || kept.row !== `${row.state} ${row.createdAt} ${row.settledAt} ${row.keptAt ?? null}`) return undefined
+      if (kept === undefined || kept.row !== rowOf(row)) return undefined
       if (kept.board !== undefined) return kept.board
       // Its card kept as the coordinator's thread read it, what its board adds is worked out on it.
       const [read, on] = yield* cardWorkedOut(row.id, boardOf(row, kept.card))
@@ -366,7 +369,8 @@ export const cardReads = (kit: QueriesKit) => {
           card: found.card,
           row: found.row,
           links: found.links,
-          board,
+          // Not where the task moved between its board's read of its row and its card's: the board has the older row's.
+          ...(found.row === rowOf(row) ? { board } : {}),
         })
         const shown: Shown = board
         return shown
