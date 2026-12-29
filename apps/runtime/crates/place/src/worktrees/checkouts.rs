@@ -62,7 +62,7 @@ const MIDWAY: [(&str, Midway); 6] = [
 
 /// The step under way in a git directory. A cherry-pick or revert of several commits keeps its sequencer between them,
 /// with the current one committed by hand: still under way, by what its next is.
-fn midway_in(git_dir: &Path) -> Option<Midway> {
+pub fn midway_in(git_dir: &Path) -> Option<Midway> {
     let found = MIDWAY.iter().find(|(file, _)| git_dir.join(file).exists());
     if let Some((_, midway)) = found {
         return Some(*midway);

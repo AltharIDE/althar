@@ -13,7 +13,7 @@ import { change, fact, timestamp } from './records'
  * pattern). The intent is committed first, as a work item this launch holds
  * and a receipt marked intended; then the call is made, outside any
  * transaction; then the receipt is confirmed with what came back, or marked
- * failed, or uncertain when the answer was lost. The same action asked for
+ * failed, or uncertain when the answer was lost or never waited for. The same action asked for
  * again, by its key, gets the confirmed answer without calling again. One
  * whose earlier answer was lost is called again only if calling again can't
  * do it twice (`retryable`), such as opening a change, which adopts one
@@ -117,8 +117,10 @@ export const outward = <A, E, R, ES = never, RS = never>(action: Outward<A, E, R
       Effect.gen(function* () {
         const at = yield* timestamp
         const failure = exit._tag === 'Failure' ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+        // Cut short as it was asked, by a stop or a fault of Althar's own, nobody knows either whether its service did it.
+        const cut = exit._tag === 'Failure' && failure === undefined
         const confirmed = Exit.isSuccess(exit) && (action.confirmed?.(exit.value) ?? true)
-        const state = Exit.isSuccess(exit) ? (confirmed ? 'confirmed' : 'uncertain') : lost(failure) ? 'uncertain' : 'failed'
+        const state = Exit.isSuccess(exit) ? (confirmed ? 'confirmed' : 'uncertain') : cut || lost(failure) ? 'uncertain' : 'failed'
         const revision = yield* change('mutation_receipts', begun.receiptId, {
           state,
           response: Exit.isSuccess(exit) ? JSON.stringify(action.encode(exit.value)) : null,

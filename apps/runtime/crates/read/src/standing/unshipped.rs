@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use althar_git::Git;
 
+use althar_rt_store::ReadError;
 use althar_rt_store::evidence::{Handed, handed_as};
 
 use super::on_git::{IN_TARGET, there};
@@ -50,20 +51,38 @@ pub struct Unshipped {
     pub del: i64,
 }
 
-/// Every worktree's together.
+/// Every worktree's together, as a screen shows them: one git couldn't read has none.
 pub async fn unshipped(git: &Git, worktrees: &[Shipping]) -> Unshipped {
     let mut all = Unshipped::default();
     for worktree in worktrees {
         if !there(&worktree.path).await {
             continue;
         }
-        if let Some(one) = unshipped_in(git, worktree).await {
+        if let Ok(Some(one)) = unshipped_in(git, worktree).await {
             all.commits += one.commits;
             all.add += one.add;
             all.del += one.del;
         }
     }
     all
+}
+
+/// How many commits every worktree has together, for what is done by it: none are taken from what git couldn't read.
+pub async fn commits_in(git: &Git, worktrees: &[Shipping]) -> Result<usize, ReadError> {
+    let mut commits = 0;
+    for worktree in worktrees {
+        if there(&worktree.path).await {
+            let one = unshipped_in(git, worktree).await?;
+            commits += one.map_or(0, |one| one.commits);
+        }
+    }
+    Ok(commits)
+}
+
+/// Git couldn't say something of a folder.
+fn unread(cwd: &Path) -> ReadError {
+    let of = format!("what is unshipped in {}", cwd.display());
+    ReadError::unreadable(of, "git couldn’t say")
 }
 
 /// The default branch's refs a worktree is read against: as Althar fetched it, as the worktree started, and its own.
@@ -85,17 +104,17 @@ fn defaults_of(worktree: &Shipping) -> Vec<String> {
     refs
 }
 
-async fn unshipped_in(git: &Git, worktree: &Shipping) -> Option<Unshipped> {
+async fn unshipped_in(git: &Git, worktree: &Shipping) -> Result<Option<Unshipped>, ReadError> {
     let cwd = worktree.path.as_path();
     let moved = worktree.change_branch.as_deref() != Some(worktree.branch.as_str());
     let head = match &worktree.seen {
         // Open, it takes the branch's pushes: unless the change moved to a branch of its own since, pointed at another to
         // work toward, and Althar follows it no more, whose work goes in a new one.
-        Some(seen) if seen.open && (seen.listening || !moved) => return None,
+        Some(seen) if seen.open && (seen.listening || !moved) => return Ok(None),
         // None yet: from where its branch started, where it is on a code host Althar knows; one on none merges here.
         None => {
             if !on_a_known_host(git, worktree).await {
-                return None;
+                return Ok(None);
             }
             worktree
                 .base_commit
@@ -108,7 +127,7 @@ async fn unshipped_in(git: &Git, worktree: &Shipping) -> Option<Unshipped> {
         Some(seen) => {
             let mut found = None;
             for candidate in [&seen.head, &worktree.sent].into_iter().flatten() {
-                if on_head_here(git, cwd, candidate).await {
+                if on_head_here(git, cwd, candidate).await? {
                     found = Some(candidate.clone());
                     break;
                 }
@@ -116,12 +135,14 @@ async fn unshipped_in(git: &Git, worktree: &Shipping) -> Option<Unshipped> {
             found
         }
     };
-    let mut head = head?;
+    let Some(mut head) = head else {
+        return Ok(None);
+    };
     // What the person left out after it stays out: the count starts where they did, while the branch still has it.
-    let left = commit_named(git, cwd, &format!("{LEFT_OUT}{}", worktree.folder_id)).await;
+    let left = commit_named(git, cwd, &format!("{LEFT_OUT}{}", worktree.folder_id)).await?;
     if let Some(left) = left.filter(|left| *left != head)
-        && on_head_here(git, cwd, &left).await
-        && is_ancestor(git, cwd, &head, &left).await
+        && on_head_here(git, cwd, &left).await?
+        && is_ancestor(git, cwd, &head, &left).await?
     {
         head = left;
     }
@@ -129,12 +150,12 @@ async fn unshipped_in(git: &Git, worktree: &Shipping) -> Option<Unshipped> {
     let listed = git
         .git(cwd, ["rev-list", "--reverse", "--no-merges", &range])
         .await;
-    let listed = listed.unwrap_or_default();
+    let listed = listed.map_err(|_| unread(cwd))?;
     let all: Vec<&str> = listed.split('\n').filter(|line| !line.is_empty()).collect();
     if all.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let commits = not_on_default(git, worktree, &head, &all).await;
+    let commits = not_on_default(git, worktree, &head, &all).await?;
     // Some of them in the default branch already, the diff from that head has its changes too: theirs are counted alone.
     let whole = commits.len() == all.len();
     // Commits that change nothing, all together, have nothing to ship.
@@ -145,7 +166,7 @@ async fn unshipped_in(git: &Git, worktree: &Shipping) -> Option<Unshipped> {
                 .await
                 .is_ok())
     {
-        return None;
+        return Ok(None);
     }
     let mut args = if whole {
         vec!["diff", "--numstat", &head, "HEAD"]
@@ -168,7 +189,7 @@ async fn unshipped_in(git: &Git, worktree: &Shipping) -> Option<Unshipped> {
         said.add += parts.next().unwrap_or(0);
         said.del += parts.next().unwrap_or(0);
     }
-    Some(said)
+    Ok(Some(said))
 }
 
 async fn on_a_known_host(git: &Git, worktree: &Shipping) -> bool {
@@ -185,25 +206,33 @@ async fn on_a_known_host(git: &Git, worktree: &Shipping) -> bool {
 }
 
 /// A commit by a name of it; none git doesn't have.
-async fn commit_named(git: &Git, cwd: &Path, name: &str) -> Option<String> {
+async fn commit_named(git: &Git, cwd: &Path, name: &str) -> Result<Option<String>, ReadError> {
     let name = format!("{name}^{{commit}}");
     let found = git
         .outcome(cwd, ["rev-parse", "--verify", "-q", &name])
         .await;
-    (found.is_ok() && !found.stdout.is_empty()).then_some(found.stdout)
+    match found.code {
+        0 => Ok(Some(found.stdout).filter(|commit| !commit.is_empty())),
+        1 => Ok(None),
+        _ => Err(unread(cwd)),
+    }
 }
 
-async fn is_ancestor(git: &Git, cwd: &Path, commit: &str, of: &str) -> bool {
-    git.outcome(cwd, ["merge-base", "--is-ancestor", commit, of])
-        .await
-        .is_ok()
+async fn is_ancestor(git: &Git, cwd: &Path, commit: &str, of: &str) -> Result<bool, ReadError> {
+    let args = ["merge-base", "--is-ancestor", commit, of];
+    match git.git(cwd, args).await {
+        Ok(_) => Ok(true),
+        // A history it can't walk whole is no answer either, which it says while it answers no.
+        Err(failed) if failed.code == Some(1) && failed.stderr.is_empty() => Ok(false),
+        Err(_) => Err(unread(cwd)),
+    }
 }
 
 /// Whether a commit is here and on the worktree's head.
-async fn on_head_here(git: &Git, cwd: &Path, commit: &str) -> bool {
-    match commit_named(git, cwd, commit).await {
+async fn on_head_here(git: &Git, cwd: &Path, commit: &str) -> Result<bool, ReadError> {
+    match commit_named(git, cwd, commit).await? {
         Some(commit) => is_ancestor(git, cwd, &commit, "HEAD").await,
-        None => false,
+        None => Ok(false),
     }
 }
 
@@ -216,11 +245,11 @@ async fn not_on_default<'c>(
     worktree: &Shipping,
     head: &str,
     commits: &[&'c str],
-) -> Vec<&'c str> {
+) -> Result<Vec<&'c str>, ReadError> {
     let cwd = worktree.path.as_path();
     let mut tips: Vec<String> = Vec::new();
     for name in defaults_of(worktree) {
-        if let Some(tip) = commit_named(git, cwd, &name).await
+        if let Some(tip) = commit_named(git, cwd, &name).await?
             && !tips.contains(&tip)
         {
             tips.push(tip);
@@ -244,7 +273,7 @@ async fn not_on_default<'c>(
         let lacks: HashSet<&str> = listed.stdout.split('\n').collect();
         kept.retain(|commit| lacks.contains(commit));
     }
-    kept
+    Ok(kept)
 }
 
 /// A task's worktrees that write, to be told empty.

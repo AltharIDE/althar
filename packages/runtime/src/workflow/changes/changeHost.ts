@@ -1032,9 +1032,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         path: string
         name: string | null
         branch: string
+        state: string
         toward: string | null
       }>`
-            SELECT w.id, w.project_id, w.path, w.name, w.branch, w.toward FROM folders w
+            SELECT w.id, w.project_id, w.path, w.name, w.branch, w.state, w.toward FROM folders w
             WHERE w.task_id = ${link.taskId} AND w.waits_for IN (
               SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${merged.url})`
       for (const one of waiting) {
@@ -1055,9 +1056,15 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         const into = merged.target ?? one.toward ?? 'main'
         const brought = yield* Effect.exit(
           Effect.gen(function* () {
+            // Its folder may be another change's by now, or on a branch the person switched it to: it is merged into its own alone.
+            const on = yield* gitOutcome(one.path, 'symbolic-ref', '--quiet', 'HEAD')
+            if (one.state !== 'ready' || on.stdout !== `refs/heads/${one.branch}`) return 'none' as const
             yield* git(one.path, 'fetch', '--quiet', 'origin', into).pipe(Effect.ignore)
             const tip = (yield* gitOutcome(one.path, 'rev-parse', '--verify', '-q', `refs/remotes/origin/${into}`)).stdout
             if (tip === '') return 'none' as const
+            // A merge its lead is in the middle of is its own: aborting over it would lose what they resolved.
+            const underWay = yield* gitOutcome(one.path, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')
+            if (underWay.code === 0) return 'none' as const
             const done = yield* gitOutcome(
               one.path,
               '-c',
@@ -1125,7 +1132,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         if (into == null) continue
         const [open] = yield* sql<{ url: string }>`
               SELECT l.url FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
-              WHERE c.folder_id = ${one.id} AND l.state = 'open'
+              WHERE c.folder_id = ${one.id} AND l.state = 'open' AND l.listening = 1
                 AND json_extract(l.snapshot, '$.target') = ${below.branch}
               ORDER BY l.created_at DESC LIMIT 1`
         if (open === undefined) continue
@@ -1133,6 +1140,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           Effect.gen(function* () {
             const on = yield* current(link.taskId, open.url)
             const now = yield* on.host.change(on.repository, on.snapshot.number)
+            // Pointed elsewhere since, or not open any more, it is left as the person has it.
+            if (now.state !== 'open' || (now.target !== below.branch && now.target !== into)) return null
             const edited = yield* outward({
               projectId: on.link.projectId,
               subject: { type: 'external_link', id: on.link.id },
@@ -1149,6 +1158,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             return nameOf(on.snapshot)
           }),
         )
+        if (pointed._tag === 'Success' && pointed.value === null) continue
         if (pointed._tag === 'Success')
           yield* dependencies.sayOn(link, `${pointed.value} goes into ${into} now, as ${nameOf(merged)} merged.`)
         else {
@@ -1194,7 +1204,18 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           Effect.forkIn(fastLane.reviewMerged(link.taskId, before.url), scope).pipe(Effect.asVoid),
         )
       }
-      if (after.state === 'merged') yield* dependencies.settleIfDone(link.taskId)
+      // Where git or the store couldn't say whether all of it merged, the merge stands, and listening asks again.
+      if (after.state === 'merged')
+        yield* dependencies
+          .settleIfDone(link.taskId)
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.andThen(
+                Effect.logWarning('Could not settle a merged task', cause),
+                change('external_links', link.id, { listening: 1 }),
+              ),
+            ),
+          )
       if (settled) yield* dependencies.forgetUnsent(link.taskId)
       return after
     })
@@ -1409,7 +1430,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             : `Merged into ${merged[0]?.branch ?? 'its default branch'} here.`,
       })
       // Merged, its task is done, as a merged pull request's is, once any others it has are merged too.
-      yield* dependencies.settleIfDone(taskId, { actorId: instance.personId, here: merged })
+      yield* dependencies
+        .settleIfDone(taskId, { actorId: instance.personId, here: merged })
+        .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not settle a task merged here', cause)))
       return merged
     })
 

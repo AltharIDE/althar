@@ -1,0 +1,398 @@
+//! A task with one pull request on a code host in memory, listened to in a home of its own, and a lead that keeps what it is
+//! told.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use althar_connectors::code_hosts::branch_copy::{CopyMerge, CopyMerged, MergeInCopy};
+use althar_connectors::http::{Fetch, NoReply, Request, Response};
+use althar_connectors::model::{ChangeRequest, CheckState, Product};
+use althar_connectors::products::info_of;
+use althar_connectors::testing::{FakeCheck, FakePullRequest, FakeService, FakeServiceOptions};
+use althar_domain::kinds;
+use althar_git::environment::Environment;
+use althar_git::{Git, Parts as GitParts};
+use althar_kit::background::AfterOpen;
+use althar_kit::machine::size::Size;
+use althar_kit::machine::spawner::Lanes;
+use althar_record::json::Json;
+use althar_record::rusqlite::types::FromSql;
+use althar_record::{Ledger, Writing, set};
+use althar_rt_place::connections::{
+    self, Apps, CliTokens, CliTool, CliUnanswered, Connections, Connectors, Offered,
+};
+use althar_rt_place::going::NothingGoes;
+use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::secrets::{InMemory, Secrets as _};
+use althar_rt_read::{Queries, Reading};
+use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
+use althar_rt_workflow::changes::lead::{Lead, Told};
+use althar_rt_workflow::changes::{self, Changes};
+use althar_web::Secret;
+use futures_util::future::BoxFuture;
+
+use crate::support::home::{Home, PERSON, PROJECT};
+
+const AT: &str = "2026-11-02T08:00:00.000Z";
+pub const DEVICE: &str = "dev_00000000000000000000000000000001";
+const SYSTEM: &str = "act_00000000000000000000000000000002";
+pub const TASK: &str = "task_00000000000000000000000000000001";
+pub const LINK: &str = "xlink_00000000000000000000000000000001";
+/// Where the code host's API is.
+const API: &str = "https://api.github.com";
+
+fn id(kind: &str, number: u32) -> String {
+    format!("{kind}_{number:032}")
+}
+
+/// A lead that keeps what it is told, in a runtime that runs agents or none: each waits on its thread, as one no turn has
+/// taken yet.
+pub struct Recorder {
+    ledger: Ledger,
+    pub told: Mutex<Vec<Told>>,
+    pub hears: Mutex<bool>,
+    pub running: Mutex<bool>,
+    /// Whether one not running has a session to start again from.
+    pub starts: Mutex<bool>,
+    /// Telling it fails, once.
+    pub fails: Mutex<bool>,
+    /// Althar stops once it was told, before it hears so.
+    pub stops: Mutex<bool>,
+    /// Asking whether it can be told panics, once.
+    pub panics: Mutex<bool>,
+}
+
+impl Recorder {
+    fn new(ledger: Ledger) -> Self {
+        Self {
+            ledger,
+            told: Mutex::default(),
+            hears: Mutex::new(true),
+            running: Mutex::new(true),
+            starts: Mutex::new(true),
+            fails: Mutex::new(false),
+            stops: Mutex::new(false),
+            panics: Mutex::new(false),
+        }
+    }
+}
+
+impl Lead for Recorder {
+    fn hears(&self) -> bool {
+        let panics = std::mem::take(&mut *self.panics.lock().unwrap());
+        assert!(!panics, "a look that can’t be made");
+        *self.hears.lock().unwrap()
+    }
+
+    fn running(&self, _: &str) -> bool {
+        *self.running.lock().unwrap()
+    }
+
+    fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, ActError>> {
+        Box::pin(async move {
+            if std::mem::take(&mut *self.fails.lock().unwrap()) {
+                return Err(ActError::owed("a lead that can’t be told"));
+            }
+            let waiting = keep(told.clone());
+            let (input, anew) = self.ledger.write(None, waiting).await?;
+            if anew {
+                self.told.lock().unwrap().push(told);
+            }
+            if std::mem::take(&mut *self.stops.lock().unwrap()) {
+                return Err(ActError::owed("what comes after a stop"));
+            }
+            Ok(input)
+        })
+    }
+
+    fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, ActError>> {
+        Box::pin(async { Ok(*self.starts.lock().unwrap()) })
+    }
+}
+
+/// What a lead is told, as a message waiting on its thread; and whether it wasn't told by that command already.
+fn keep(
+    told: Told,
+) -> impl FnOnce(&Writing<'_>) -> Result<(String, bool), ActError> + Send + 'static {
+    move |writing: &Writing<'_>| {
+        let by = "SELECT id FROM user_inputs WHERE command_id = ?1";
+        let before = writing.read(|connection| {
+            let before = first(connection, by, [&told.command_id], |row| row.get(0));
+            before.map_err(ActError::from)
+        })?;
+        if let Some(before) = before {
+            return Ok((before, false));
+        }
+        let (input, at) = (writing.id::<kinds::UserInput>()?, writing.timestamp()?);
+        let next = "SELECT count(*) + 1 FROM user_inputs WHERE thread_id = ?1";
+        let sequence = writing.read(|connection| {
+            let next = first(connection, next, [&told.thread_id], |row| row.get(0));
+            next.map_err(ActError::from)
+        })?;
+        writing.insert(&set!("user_inputs";
+            "id" => input.clone(),
+            "project_id" => PROJECT.to_owned(),
+            "thread_id" => told.thread_id,
+            "sequence" => sequence.unwrap_or(1_i64),
+            "command_id" => told.command_id,
+            "disposition" => "after_current".to_owned(),
+            "body" => told.body,
+            "author_actor_id" => SYSTEM.to_owned(),
+            "state" => if told.note { "noted" } else { "queued" }.to_owned(),
+            "accepted_at" => at,
+        ))?;
+        Ok((input, true))
+    }
+}
+
+struct NoNetwork;
+
+impl Fetch for NoNetwork {
+    fn fetch(&self, _: Request) -> BoxFuture<'_, Result<Response, NoReply>> {
+        Box::pin(async { Err(NoReply("Error: no network here")) })
+    }
+}
+
+struct NoTools;
+
+impl CliTokens for NoTools {
+    fn token<'a>(
+        &'a self,
+        _: CliTool,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Secret>, CliUnanswered>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+struct NoCopies;
+
+impl MergeInCopy for NoCopies {
+    fn merge(&self, _: CopyMerge) -> BoxFuture<'_, CopyMerged> {
+        Box::pin(async { CopyMerged::Refused("no copies here".to_owned()) })
+    }
+}
+
+pub struct Stage {
+    pub home: Home,
+    pub host: Arc<FakeService>,
+    pub lead: Arc<Recorder>,
+    changes: Changes,
+}
+
+/// A check called `test`, ended as `state` says.
+pub fn check(state: CheckState) -> FakeCheck {
+    FakeCheck::new("test", state)
+}
+
+impl Stage {
+    pub async fn new() -> Self {
+        Self::on(FakeServiceOptions::of(Product::GitHub)).await
+    }
+
+    /// One on a host as `options` say it, with the task's pull request, #1, open.
+    pub async fn on(options: FakeServiceOptions) -> Self {
+        let home = Home::of(&Json::Null);
+        let host = Arc::new(FakeService::new(options));
+        host.add_repository(&["meridian", "api"]);
+        let change = host.add_pull_request(FakePullRequest {
+            path: vec!["meridian".to_owned(), "api".to_owned()],
+            title: "Round up".to_owned(),
+            author: "you".to_owned(),
+            source: Some("althar/round-up".to_owned()),
+            head_sha: Some("a".repeat(40)),
+            ..FakePullRequest::default()
+        });
+        seed(&home, &change);
+        let lead = Arc::new(Recorder::new(home.ledger.clone()));
+        let changes = begin(&home, &host, &lead).await;
+        Self {
+            home,
+            host,
+            lead,
+            changes,
+        }
+    }
+
+    /// Asks about the pull request now, and waits until Althar has.
+    pub async fn look(&self) {
+        self.changes.refresh(TASK);
+        self.home.background.settled().await;
+    }
+
+    /// So many looks.
+    pub async fn looks(&self, times: usize) {
+        for _ in 0..times {
+            self.look().await;
+        }
+    }
+
+    /// A turn of all that is due.
+    pub async fn turn(&self) {
+        self.home.background.tick("Changes.listen").await.unwrap();
+        self.home.background.settled().await;
+    }
+
+    /// So many seconds go by.
+    pub async fn later(&self, seconds: u64) {
+        self.home.clock.advance(Duration::from_secs(seconds)).await;
+        self.home.background.settled().await;
+    }
+
+    /// What its lead was told since this was last asked: each in its words, and whether as a note.
+    pub fn told(&self) -> Vec<(String, bool)> {
+        let told = std::mem::take(&mut *self.lead.told.lock().unwrap());
+        told.into_iter().map(|one| (one.body, one.note)).collect()
+    }
+
+    /// The words of the lines on the task's thread, in order.
+    pub fn lines(&self) -> Vec<String> {
+        let all = "SELECT coalesce(content ->> '$.title', '') || coalesce(': ' || (content ->> '$.text'), '')
+            FROM thread_items ORDER BY sequence";
+        self.column(all)
+    }
+
+    pub fn column<T: FromSql>(&self, query: &str) -> Vec<T> {
+        let mut statement = self.home.beside.prepare(query).unwrap();
+        let rows = statement.query_map([], |row| row.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    }
+
+    pub fn one<T: FromSql>(&self, query: &str) -> T {
+        self.column(query).pop().expect("a row")
+    }
+
+    pub fn run(&self, sql: &str) {
+        self.home.beside.execute_batch(sql).unwrap();
+    }
+}
+
+async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Changes {
+    let reads = Reads::new(home.ledger.store().clone());
+    let instance = Instance {
+        workspace_id: id("ws", 1),
+        device_id: DEVICE.to_owned(),
+        person_id: PERSON.to_owned(),
+        system_id: SYSTEM.to_owned(),
+        coordinator_id: PERSON.to_owned(),
+    };
+    let quiet = [
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let own = std::env::vars().filter(|(name, _)| !name.starts_with("GIT_"));
+    let own = own.chain(quiet.map(|(name, value)| (name.to_owned(), value.to_owned())));
+    let git = Git::new(GitParts {
+        spawner: Arc::new(Lanes::new()),
+        clock: home.clock.shared(),
+        opened: AfterOpen::immediate(),
+        environment: Environment::of(own),
+    });
+    let config = Config {
+        worktree_root: home.root().join("trees"),
+        artifacts: Artifacts::new(home.root().join("artifacts")),
+        app_version: String::new(),
+        machine: Size::here(),
+    };
+    let reading = Reading::new(instance.clone(), config, home.clock.shared());
+    let secrets = InMemory::default();
+    let token = Secret::new("made-up-for-a-test");
+    secrets.set("its-token", token).await.unwrap();
+    let made = host.clone();
+    let github = Offered {
+        info: *info_of(Product::GitHub),
+        make: Some(Arc::new(move |_| made.adapter())),
+        access: None,
+    };
+    let live = Connectors::live(
+        Apps {
+            client_ids: HashMap::new(),
+            github: None,
+        },
+        Arc::new(NoNetwork),
+        Arc::new(NoTools),
+        Arc::new(NoCopies),
+    );
+    let connections = Connections::begin(connections::Parts {
+        ledger: home.ledger.clone(),
+        reads: reads.clone(),
+        instance: Arc::new(instance.clone()),
+        secrets: Arc::new(secrets),
+        connectors: Arc::new(Connectors {
+            products: vec![github],
+            callback_port: 0,
+            ..live
+        }),
+        git: git.clone(),
+        background: home.background.clone(),
+        scope: home.scope.clone(),
+        after_open: AfterOpen::immediate(),
+    })
+    .await;
+    let launch_id = id("rt", 1);
+    let changes = Changes::new(changes::Parts {
+        ledger: home.ledger.clone(),
+        connections,
+        git: git.clone(),
+        clock: home.clock.shared(),
+        queries: Queries::new(reading, reads.clone(), git),
+        policies: Policies::new(home.ledger.clone(), reads, instance.clone()),
+        follow_ups: FollowUps::new(
+            home.ledger.clone(),
+            home.background.clone(),
+            home.scope.child(),
+            launch_id.clone(),
+        ),
+        instance,
+        going: Arc::new(NothingGoes),
+        lead: lead.clone(),
+        launch_id,
+        background: home.background.clone(),
+        scope: home.scope.child(),
+    });
+    changes.reconcile().await;
+    changes.begin();
+    home.background.settled().await;
+    changes
+}
+
+/// A task at work with a pull request opened for it, listened to.
+fn seed(home: &Home, change: &ChangeRequest) {
+    let snapshot = format!(
+        r##"{{"number":1,"title":"Round up","url":"{}","state":"open","draft":false,"headSha":"{}","additions":null,
+            "deletions":null,"changedFiles":null,"repository":["meridian","api"],
+            "words":{{"noun":"pull request","short":"PR","prefix":"#"}},"checks":null}}"##,
+        change.url,
+        change.head_sha.as_deref().unwrap(),
+    );
+    let sql = format!(
+        "INSERT INTO devices (id, name, created_at) VALUES ('{DEVICE}', 'Mac', '{AT}');
+         INSERT INTO actors (id, kind, display_name, created_at) VALUES ('{PERSON}', 'person', 'You', '{AT}'),
+           ('{SYSTEM}', 'system', 'Althar', '{AT}');
+         INSERT INTO projects (id, slug, name, created_by_actor_id, created_at)
+           VALUES ('{PROJECT}', 'meridian', 'Meridian', '{PERSON}', '{AT}');
+         INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at)
+           VALUES ('{launch}', '{DEVICE}', 1, '1', '{AT}'), ('{next}', '{DEVICE}', 2, '1', '{AT}');
+         INSERT INTO connections (id, device_id, product, web_url, api_url, account_id, account_login, auth, credential_ref,
+             state, created_at, updated_at)
+           VALUES ('{connection}', '{DEVICE}', 'github', 'https://github.com', '{API}', '1', 'you', 'token', 'its-token',
+             'connected', '{AT}', '{AT}');
+         INSERT INTO tasks (id, project_id, title, slug, state, created_by_actor_id, created_at)
+           VALUES ('{TASK}', '{PROJECT}', 'Round up', 'round-up', 'open', '{PERSON}', '{AT}');
+         INSERT INTO threads (id, project_id, kind, task_id, created_at) VALUES ('{thread}', '{PROJECT}', 'task', '{TASK}', '{AT}');
+         INSERT INTO external_links (id, project_id, task_id, connection_id, product, kind, external_id, ref, key, url, snapshot,
+             listening, cursor, created_at, updated_at, state)
+           VALUES ('{LINK}', '{PROJECT}', '{TASK}', '{connection}', 'github', 'change', '{external}', 'meridian/api#1', '#1',
+             '{url}', '{snapshot}', 1, '2026-01-01T00:00:00.000Z', '{AT}', '{AT}', 'open');",
+        launch = id("rt", 1),
+        next = id("rt", 2),
+        connection = id("conn", 1),
+        thread = id("thr", 1),
+        external = change.id,
+        url = change.url,
+    );
+    home.beside.execute_batch(&sql).unwrap();
+}

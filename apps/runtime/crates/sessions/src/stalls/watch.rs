@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 
 use althar_agents::connection::SessionEvent;
+use althar_kit::time::span_of;
 use althar_rt_store::live::{LiveEvent, Streaming};
 
 use super::calls::{Call, CallNews, Finished, repeated};
@@ -171,19 +172,6 @@ struct Watch {
 
 /// How many finished calls are kept to tell a loop by.
 const KEPT: usize = 12;
-
-/// A duration in words: 6 hours, 90 minutes.
-pub fn span_of(ms: i64) -> String {
-    let minutes = (ms.saturating_add(30_000).div_euclid(60_000)).max(1);
-    if minutes >= 120 && minutes % 60 == 0 {
-        return format!("{} hours", minutes / 60);
-    }
-    if minutes == 1 {
-        "a minute".to_owned()
-    } else {
-        format!("{minutes} minutes")
-    }
-}
 
 impl Watch {
     /// The person said something, or a step began: the budget is whole again, and so is the patience.

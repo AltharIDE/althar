@@ -17,6 +17,7 @@
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {
+    "@althar/connectors": "workspace:*",
     "@althar/contracts": "workspace:*",
     "@althar/provider-adapters": "workspace:*",
     "effect": "4.1.7"

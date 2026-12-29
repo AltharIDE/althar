@@ -1,11 +1,13 @@
 import type { Api } from '@althar/contracts'
 import type { Who } from '@althar/contracts/conformance'
 import type { TestAsk } from '@althar/contracts/testing'
+import type { HostAct } from '@althar/connectors/testing'
 import type { Role, Turn } from '@althar/provider-adapters/testing'
 import type { Rpc, RpcGroup } from 'effect/rpc'
 
 import type { ByHand, Folder } from '../process/home'
 import type { Seed } from '../process/seeds'
+import type { Put } from './tables'
 
 /*
  * A scenario is data: the profile a runtime starts on, what its agents do, and the steps a client and the harness take,
@@ -50,6 +52,10 @@ export type Step =
   | (TestAsk & { readonly keep?: string; readonly during?: true })
   /** What the person does on the disk themselves, in order; then a settle. */
   | { readonly byHand: ReadonlyArray<ByHand> }
+  /** What other people do on the harness's code host, in order: there when the runtime next asks it anything. */
+  | { readonly host: ReadonlyArray<HostAct> }
+  /** Rows put into the store beside the runtime (`putBeside`): what an agent would have left there, their strings references too. */
+  | { readonly beside: ReadonlyArray<Put> }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string> }
   /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */

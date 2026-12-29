@@ -20,8 +20,8 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, connections, devices, folders, home, keeps, launches, live_lane, marks,
-    models, plans, presets, projects, repositories, rules as project_rules, search, sending,
+    Services, accounts, changes, connections, devices, folders, home, keeps, launches, live_lane,
+    marks, models, plans, presets, projects, repositories, rules as project_rules, search, sending,
     sessions, settings, skills, task_folders, tasks, threads, tools, workspace,
 };
 
@@ -230,6 +230,8 @@ served! {
     command DiscardReviewDraft => plans::discard_review_draft;
     command DiscardIssueDraft => plans::discard_issue_draft;
     command DiscardIssueChanges => plans::discard_issue_changes;
+    command RefreshTask => changes::refresh_task;
+    command StopListening => changes::stop_listening;
     command LineOldestFirst => plans::line_oldest_first;
     command SetToolInProject => settings::set_tool_in_project;
     answer GetAgentTools => tools::get_agent_tools;

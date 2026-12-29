@@ -186,6 +186,11 @@ impl Writing<'_> {
         self.making.id::<K>()
     }
 
+    /// A new id of a row whose table has no kind of id of its own ([`Making::id_as`]).
+    pub fn id_as(&self, prefix: &str) -> Result<String, WriteError> {
+        self.making.id_as(prefix)
+    }
+
     /// Reads the store as it stands in this transaction, what it wrote itself included. A read that writes fails the
     /// transaction: what is written goes through this, so the tables with a module of their own are written by it alone.
     pub fn read<T, E: From<WriteError>>(

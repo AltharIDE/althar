@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use althar_domain::{IdGenerator, Kind, MovePolicy, OsRandom, Random, Timestamp};
+use althar_domain::{IdGenerator, Kind, MovePolicy, OsRandom, Random, Timestamp, kinds};
 
 use crate::ledger::WriteError;
 
@@ -54,6 +54,13 @@ impl Making {
     /// A new id, after every one made before it.
     pub fn id<K: Kind>(&self) -> Result<String, WriteError> {
         Ok(self.ids().new_id::<K>(self.millis())?.to_string())
+    }
+
+    /// A new id of a row whose table has no kind of id of its own, as `fpull_…`.
+    pub fn id_as(&self, prefix: &str) -> Result<String, WriteError> {
+        let made = self.id::<kinds::Observation>()?;
+        let unique = made.rsplit('_').next().unwrap_or_default();
+        Ok(format!("{prefix}_{unique}"))
     }
 
     /// What becomes of a move a lifecycle forbids.

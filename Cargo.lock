@@ -381,6 +381,7 @@ name = "althar-rt-workflow"
 version = "0.0.0"
 dependencies = [
  "althar-agents",
+ "althar-connectors",
  "althar-domain",
  "althar-git",
  "althar-kit",
@@ -388,6 +389,7 @@ dependencies = [
  "althar-rt-place",
  "althar-rt-read",
  "althar-rt-store",
+ "althar-web",
  "althar-wire",
  "base64 0.22.1",
  "futures-util",

@@ -57,18 +57,27 @@ pub fn links_of(connection: &Connection, task_id: &str) -> Result<Vec<Link>, Rea
     )
 }
 
-/// The worktree a pull request is from, and since when what is on it waits for Ship.
-struct Folder {
-    id: String,
-    path: PathBuf,
-    held_at: Option<String>,
+/// The worktree a pull request is from.
+#[derive(Clone, Debug)]
+pub struct Folder {
+    pub id: String,
+    pub path: PathBuf,
+    pub branch: String,
+    /// The branch its work goes into.
+    pub base: String,
+    /// Since when what is on it waits for Ship, or what is beneath it does.
+    pub held_at: Option<String>,
 }
 
 /// The worktree of the repository a pull request is from; the task's first, where the record doesn't say.
-fn worktree_of(facts: &Facts<'_>, task_id: &str, url: &str) -> Result<Option<Folder>, ReadError> {
+pub fn worktree_of(
+    facts: &Facts<'_>,
+    task_id: &str,
+    url: &str,
+) -> Result<Option<Folder>, ReadError> {
     let found = first(
         facts.connection,
-        "SELECT w.id, w.path, w.held_at,
+        "SELECT w.id, w.path, w.branch, coalesce(w.toward, b.default_base_ref, w.base_ref, '') AS base, w.held_at,
               EXISTS (SELECT 1 FROM folders s WHERE s.task_id = w.task_id AND s.binding_id = w.binding_id AND s.branch = w.toward
                 AND s.id <> w.id AND s.reviewing IS NULL) AS stacked
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
@@ -81,9 +90,11 @@ fn worktree_of(facts: &Facts<'_>, task_id: &str, url: &str) -> Result<Option<Fol
             let folder = Folder {
                 id: row.get(0)?,
                 path: row.get::<_, String>(1)?.into(),
-                held_at: row.get(2)?,
+                branch: row.get(2)?,
+                base: row.get(3)?,
+                held_at: row.get(4)?,
             };
-            Ok((folder, row.get::<_, bool>(3)?))
+            Ok((folder, row.get::<_, bool>(5)?))
         },
     )?;
     let Some((mut folder, stacked)) = found else {
@@ -116,20 +127,18 @@ fn held_below(
             LIMIT 1",
         (task_id, above),
         |row| {
-            let folder = Folder {
-                id: row.get(0)?,
-                path: row.get::<_, String>(1)?.into(),
-                held_at: row.get(3)?,
-            };
-            Ok((folder, row.get::<_, String>(2)?, row.get::<_, String>(4)?))
+            let path = PathBuf::from(row.get::<_, String>(1)?);
+            let (id, branch): (String, String) = (row.get(0)?, row.get(2)?);
+            let held_at: Option<String> = row.get(3)?;
+            Ok((id, path, branch, held_at, row.get::<_, String>(4)?))
         },
     )?;
-    let Some((below, branch, project_id)) = below else {
+    let Some((below, its, branch, held_at, project_id)) = below else {
         return Ok(None);
     };
-    let held = match &below.held_at {
-        Some(held) => Some(held.clone()),
-        None => held_below(facts, task_id, &below.id, &below.path, depth + 1)?,
+    let held = match held_at {
+        Some(held) => Some(held),
+        None => held_below(facts, task_id, &below, &its, depth + 1)?,
     };
     let Some(held) = held else {
         return Ok(None);
@@ -139,7 +148,7 @@ fn held_below(
         "SELECT l.url, json_extract(l.snapshot, '$.headSha') AS head FROM repository_changes c
             JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
             WHERE c.folder_id = ?1 ORDER BY l.created_at DESC LIMIT 1",
-        [&below.id],
+        [&below],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     // Never sent, all the branch below has waits with it.
@@ -327,6 +336,13 @@ pub fn unshipped(facts: &Facts<'_>, task_id: &str) -> Result<Unshipped, ReadErro
         return Ok(Unshipped::default());
     }
     Ok(facts.asked.unshipped(found))
+}
+
+/// The task's worktrees that have had a pull request, whose commits after the last count.
+pub fn shipped(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadError> {
+    let mut found = shipping(facts, task_id)?;
+    found.retain(|one| one.seen.is_some());
+    Ok(found)
 }
 
 /// The task's worktrees that write, each with its last pull request.

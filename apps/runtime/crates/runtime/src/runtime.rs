@@ -41,6 +41,8 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
+use althar_rt_workflow::changes::lead::NobodyLeads;
+use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
@@ -356,6 +358,24 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
+        let changes = Changes::new(changes::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            clock: background.clock().clone(),
+            queries: queries.clone(),
+            policies: policies.clone(),
+            follow_ups: follow_ups.clone(),
+            going: going.clone(),
+            // No session of this runtime's leads yet: what is said on a pull request waits for one that does.
+            lead: Arc::new(NobodyLeads),
+            launch_id: launch.id.clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        changes.reconcile().await;
+        changes.begin();
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;
@@ -369,6 +389,7 @@ impl Runtime {
             task_folders,
             setups,
             cleanup,
+            changes,
             folders,
             going,
             after_open,
