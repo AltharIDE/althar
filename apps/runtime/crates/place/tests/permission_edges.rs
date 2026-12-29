@@ -133,6 +133,49 @@ async fn a_push_the_person_allows_is_let_past_the_guard_and_one_they_refuse_is_n
     assert_eq!(pass_once(Decided::Reject).await, None);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_push_allowed_while_its_lead_went_on_is_let_past_from_where_its_shell_is() {
+    let home = home(asks_first()).await;
+    let root = home.root().to_owned();
+    for (name, remote) in [("checkout", "own.git"), ("beside", "other.git")] {
+        git(&root, &["init", "-q", "--bare", remote]);
+        git(&root, &["init", "-q", "-b", "main", name]);
+        let (folder, to) = (root.join(name), root.join(remote));
+        git(&folder, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+        git(&folder, &["remote", "add", "origin", &to.to_string_lossy()]);
+    }
+    let guards = Arc::new(Guards::default());
+    let guard = guards.guard(&root).unwrap();
+    let live = Live::new();
+    let heard = live.listen();
+    let (permissions, _) = asking(&home, live, Arc::new(NobodyJudges), guards);
+    let beside = root.join("beside").to_string_lossy().into_owned();
+    let asks = || {
+        let shell = beside.clone();
+        let mut from = lead(works_in(&root.join("checkout").to_string_lossy()));
+        from.shell = Some(Arc::new(move || Some(shell.clone())));
+        tokio::spawn(permissions.decides(from)(runs("git push origin main")))
+    };
+    let first = asks();
+    let Ok(LiveEvent::AttentionNeeded(call)) = heard.take().await else {
+        panic!("the person is asked")
+    };
+    assert!(permissions.set_aside(&call.attention_id).await.unwrap());
+    assert_eq!(first.await.unwrap().decision, Decided::Reject);
+    answer(&permissions, &call.attention_id, Decided::Allow).await;
+    let pass = guard.passes.join(SESSION);
+    let _ = std::fs::remove_file(&pass);
+    assert_eq!(asks().await.unwrap().decision, Decided::Allow);
+    let said = std::fs::read_to_string(pass).unwrap();
+    let real = std::fs::canonicalize(&root).unwrap();
+    let said = said.replace(&*real.to_string_lossy(), "$ROOT");
+    let said = said.replace(&*root.to_string_lossy(), "$ROOT");
+    assert_eq!(
+        said,
+        "$ROOT/beside\t$ROOT/other.git\tgit push origin main\n"
+    );
+}
+
 /// Every request and call of the store by how it stands, and its session.
 fn stands(home: &Home) -> [Vec<String>; 3] {
     [
@@ -185,6 +228,30 @@ async fn a_request_let_go_of_at_any_moment_leaves_nothing_open() {
         finished |= !calls.is_empty();
     }
     assert!(finished, "no round got as far as asking the person");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sessions_end_waits_for_the_requests_let_go_of_just_before() {
+    for _ in 0..10 {
+        let home = home(asks_first()).await;
+        let live = Live::new();
+        let heard = live.listen();
+        let (permissions, _) = asking(&home, live, Arc::new(NobodyJudges), Arc::default());
+        let decides = permissions.decides(lead(works_in("/althar/none/checkout")));
+        let asked = tokio::spawn(decides(runs("npm test")));
+        assert!(matches!(
+            heard.take().await,
+            Ok(LiveEvent::AttentionNeeded(_))
+        ));
+        asked.abort();
+        let _ = asked.await;
+        permissions.withdraw_all(SESSION).await;
+        let [requests, calls, _] = stands(&home);
+        assert_eq!(
+            (requests, calls),
+            (vec!["cancelled".to_owned()], vec!["withdrawn".to_owned()])
+        );
+    }
 }
 
 /// A coordinator that never answers.

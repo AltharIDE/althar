@@ -3630,7 +3630,9 @@ export class Sessions extends Context.Service<
                     if (running !== undefined) yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
                     yield* pauseGoal(item.threadId, 'The conversation was undone. Check the work before resuming.')
                     yield* recoverTurnUndo(item.threadId)
-                    return yield* undoConversation(input)
+                    const undone = yield* undoConversation(input)
+                    yield* permissions.forgetAllowed(target)
+                    return undone
                   }).pipe(
                     Effect.ensuring(
                       Effect.andThen(

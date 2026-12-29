@@ -1186,6 +1186,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
     catchButtons: () => say('buttons catch'),
     buttons: async () => (await hooks.ask('buttons')).asked as ReadonlyArray<'minimize' | 'maximize' | 'unmaximize'>,
+    pressClose: async () => {
+      // The window goes as it is clicked, so there is nothing after the click to wait for.
+      await opened.getByRole('button', { name: 'Close the window' }).click()
+      await opened.closed()
+      await ended
+    },
     attention: {
       catch: () => say('attention catch'),
       away: (is) => say(`attention ${is ? 'away' : 'back'}`),

@@ -7,7 +7,7 @@ use althar_agents::connection::PermissionDecision;
 use althar_kit::background::Latch;
 use althar_rules::always::{Always, TallyKind};
 use althar_rules::context::RuleContext;
-use tokio::sync::oneshot;
+use tokio::sync::{OnceCell, oneshot};
 
 use super::asked::Asked;
 
@@ -89,6 +89,8 @@ pub(super) struct Deciding {
     pub request_id: String,
     /// Open once it is withdrawn: nothing of it is written from then on but that.
     pub stopped: Latch,
+    /// Set once it was withdrawn: by the first to, whom the others wait for.
+    pub withdrawn: OnceCell<()>,
 }
 
 #[derive(Default)]
@@ -148,6 +150,15 @@ impl State {
 
     pub fn grant(&self, action: Action) {
         locked(&self.0).granted.insert(action);
+    }
+
+    /// Forgets what the person allowed on a task while its agent went on, and what of a thread's still waits for them so.
+    pub fn forget_allowed(&self, task_id: &str, thread_id: &str) {
+        let mut held = locked(&self.0);
+        held.granted
+            .retain(|action| action.task_id.as_deref() != Some(task_id));
+        let Held { waiting, aside, .. } = &mut *held;
+        waiting.retain(|id, one| one.asked.context.thread_id != thread_id || !aside.remove(id));
     }
 
     /// Whether the person allowed it while its agent went on: once.

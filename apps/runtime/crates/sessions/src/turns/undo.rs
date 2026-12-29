@@ -405,8 +405,15 @@ impl TurnUndo {
         plans: Vec<RestorePlan>,
         undoing: Undoing,
     ) -> Result<Undone, UndoError> {
-        for plan in &plans {
-            apply_restore(&self.checkpoints.git, plan).await?;
+        let command_id = undoing.envelope.command_id.as_str();
+        for (n, plan) in plans.iter().enumerate() {
+            let begun = plans.iter().enumerate().map(|(at, plan)| RestorePlan {
+                begun: Some(at <= n),
+                ..plan.clone()
+            });
+            let begun: Vec<RestorePlan> = begun.collect();
+            let begins = self.checkpoints.keep_plans(command_id, &begun);
+            apply_restore(&self.checkpoints.git, plan, begins).await?;
         }
         let written = (self.checkpoints.ledger).write(None, move |writing| undoing.write(writing));
         Ok(written.await?)
