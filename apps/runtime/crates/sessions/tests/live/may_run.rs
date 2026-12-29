@@ -22,7 +22,12 @@ struct None(AtomicBool);
 impl MayRun for None {
     fn may_run<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), ActError>> {
         let set = self.0.load(Ordering::SeqCst);
-        ready(set.then(|| Err(ActError::owed("a part"))).unwrap_or(Ok(()))).boxed()
+        ready(if set {
+            Err(ActError::owed("a part"))
+        } else {
+            Ok(())
+        })
+        .boxed()
     }
 }
 

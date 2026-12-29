@@ -13,11 +13,12 @@ use althar_rt_store::reserve::OutOfRoom as _;
 use althar_rt_store::{ActError, Lane};
 
 use super::super::Core;
-use super::super::running::{Given, Held, Running, TurnNow};
+use super::super::running::{Given, Held, Running, Spent, TurnNow};
 use super::super::sending::{input_fact, input_waiting};
 use super::choosing::is_persons_word;
 use super::giving::Turning;
 use super::outcome::{Outcome, Went};
+use super::telling::Ready;
 use crate::briefs::compact::COMPACT;
 use crate::goals::rounds::end_goal_round;
 use crate::state::thread::ThreadContext;
@@ -27,22 +28,40 @@ use crate::turns::times::TurnTimings;
 const REFUSED_AGAIN: Duration = Duration::from_secs(1);
 
 /// What recording a turn's end gave.
-struct Recorded {
+pub(super) struct Recorded {
     owed: Owed,
-    /// What the person said in it, out of its service's reach, that waits for their own word.
+    /// What it was given that waits for the person's own word, by id.
     held_theirs: Vec<String>,
 }
 
-/// What of a turn's end its transaction writes.
-struct Ending {
-    turn_id: String,
-    outcome: Outcome,
+/// Gives what follows from a turn's recorded end, as Live says it ended, in one step nothing interrupts: as it is let go
+/// of, so that a line of its thread that can't be said, or a panic as it is, never keeps it from its followers.
+struct Follows {
+    core: Arc<Core>,
+    owed: Option<Owed>,
     end: TurnEnd,
-    timings: String,
+}
+
+impl Drop for Follows {
+    fn drop(&mut self) {
+        if let Some(owed) = self.owed.take() {
+            self.core.follow_ups.release(owed);
+        }
+        self.core.live.tell(LiveEvent::TurnEnded(self.end.clone()));
+    }
+}
+
+/// What of a turn's end its transaction writes.
+pub(super) struct Ending {
+    pub turn_id: String,
+    pub outcome: Outcome,
+    pub end: TurnEnd,
+    /// Where its time went, where that is known.
+    pub timings: Option<String>,
     /// The goal it worked on, and whether it was a turn of Althar's own for it.
-    goal: Option<(i64, bool)>,
+    pub goal: Option<(i64, bool)>,
     /// What it was given, as its session kept it.
-    given: Vec<Given>,
+    pub given: Vec<Given>,
 }
 
 impl Core {
@@ -92,27 +111,47 @@ impl Core {
         self.say_compaction(running, &turning, &outcome).await;
         let ending = Arc::new(Ending {
             end: outcome.end(running, &turn_id),
-            timings: timings.json().text(),
-            goal: (chosen.goal.as_ref()).map(|goal| (goal.revision, chosen.goal_round)),
+            timings: Some(timings.json().text()),
+            goal: chosen.works_on(),
             turn_id,
             outcome,
             given,
         });
         let recorded = self.record_turn_end(running, &ending).await?;
-        let owed = recorded.owed;
-        self.put_back(running, &turning, &ending.outcome, recorded.held_theirs);
-        let said = self.say_ended(running, &turning, &ending.outcome).await;
-        if let Err(error) = said {
-            tracing::warn!(%error, "Could not say how a turn ended");
-        }
-        self.log_turn_end(running, &turning, &ending.outcome);
-        // What follows from the turn's end is given as Live says it ended, in one step nothing interrupts.
-        self.follow_ups.release(owed);
-        self.live.tell(LiveEvent::TurnEnded(ending.end.clone()));
+        let (ready, spent) = (&turning.ready, turning.spent);
+        self.settles(running, ready, spent, &ending, recorded).await;
         let outcome = &ending.outcome;
+        if outcome.is_lost() {
+            self.hand_over_lost(running, outcome.said.clone().unwrap_or_default());
+            return Ok(false);
+        }
         let again = chosen.idle || !(outcome.went.prevented || outcome.is_refused());
         let held = running.now().held == Some(Held::Recovery) || outcome.held.is_some();
-        Ok(again && !held && !outcome.is_lost())
+        Ok(again && !held)
+    }
+
+    /// What there is to do once a turn's end is recorded: what its agent never read goes back, its thread says what the person
+    /// should know, and what follows from it is given.
+    pub(super) async fn settles(
+        self: &Arc<Self>,
+        running: &Arc<Running>,
+        ready: &Ready,
+        spent: Spent,
+        ending: &Ending,
+        recorded: Recorded,
+    ) {
+        let follows = Follows {
+            core: self.clone(),
+            owed: Some(recorded.owed),
+            end: ending.end.clone(),
+        };
+        let (turn_id, outcome) = (ending.turn_id.as_str(), &ending.outcome);
+        self.put_back(running, ready, spent, outcome, recorded.held_theirs);
+        if let Err(error) = self.say_ended(running, turn_id, outcome).await {
+            tracing::warn!(%error, "Could not say how a turn ended");
+        }
+        self.log_turn_end(running, turn_id, outcome);
+        drop(follows);
     }
 
     async fn timings(
@@ -175,7 +214,7 @@ impl Core {
 
     /// Records it. Until it is written the turn reads as running, and no other can begin on the thread: written as soon as
     /// it can be.
-    async fn record_turn_end(
+    pub(super) async fn record_turn_end(
         self: &Arc<Self>,
         running: &Arc<Running>,
         ending: &Arc<Ending>,
@@ -324,7 +363,8 @@ impl Core {
             }
             // What the person said, out of reach, is held for them, on the input: only their own word lets it go, whatever
             // else starts or resumes the thread meanwhile.
-            let theirs = outcome.held == Some(Held::Transient) && input.persons;
+            let called_off = outcome.is_called_off();
+            let theirs = input.persons && (called_off || outcome.held == Some(Held::Transient));
             let set = set!("user_inputs";
                 // A note goes back to being one: it still starts no turn of its own.
                 "state" => if input.noted { "noted" } else { "queued" }.to_owned(),
@@ -334,7 +374,7 @@ impl Core {
             let by = (self.instance.system_id.as_str(), None);
             let kind = "user_input.requeued";
             input_fact(writing, running.project_id(), &input.id, revision, kind, by)?;
-            if theirs {
+            if theirs || called_off {
                 held_theirs.push(input.id);
             }
         }
@@ -346,11 +386,11 @@ impl Core {
     fn put_back(
         self: &Arc<Self>,
         running: &Arc<Running>,
-        turning: &Turning,
+        ready: &Ready,
+        spent: Spent,
         outcome: &Outcome,
         held_theirs: Vec<String>,
     ) {
-        let ready = &turning.ready;
         let (prevented, refused) = (outcome.went.prevented, outcome.is_refused());
         let mut now = running.now();
         // What the person said waits aside from here, as it does for any session the thread starts later.
@@ -369,7 +409,10 @@ impl Core {
         }
         // Refused, its prompt never went: what it spent before is the turn's that tries again.
         if refused {
-            now.before = turning.spent;
+            now.before = spent;
+        }
+        if outcome.is_called_off() {
+            now.held = Some(Held::Recovery);
         }
         let tried = outcome.state == "failed" && !outcome.compacting;
         now.retry_brief = ready.brief.clone().filter(|_| tried);

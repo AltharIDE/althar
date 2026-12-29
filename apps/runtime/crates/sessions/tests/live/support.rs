@@ -31,7 +31,7 @@ use althar_rt_sessions::input::files::SentFiles;
 use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
 use althar_rt_sessions::sessions::here::Here;
 use althar_rt_sessions::sessions::ports::{
-    AgentsHere, Alone, AnyThread, Bare, FoldersReady, MayRun, Outfit, Times, Waits,
+    AgentsHere, Alone, AnyThread, AroundTurns, Bare, FoldersReady, MayRun, Outfit, Times, Waits,
 };
 use althar_rt_sessions::sessions::sending::{Accepted, Message, Sender};
 use althar_rt_sessions::sessions::{Asked, Parts, Sessions};
@@ -161,8 +161,20 @@ impl Host for Nothing {
 struct Given {
     outfit: Arc<dyn Outfit>,
     may_run: Arc<dyn MayRun>,
+    around: Arc<dyn AroundTurns>,
     /// The sessions have the agents' own services, over the scripted agents.
     services: bool,
+}
+
+impl Default for Given {
+    fn default() -> Self {
+        Self {
+            outfit: Arc::new(Bare),
+            may_run: Arc::new(AnyThread),
+            around: Arc::new(Alone),
+            services: false,
+        }
+    }
 }
 
 /// One launch of the runtime, as far as its sessions go.
@@ -293,7 +305,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         outfit: given.outfit.clone(),
         folders: Arc::new(Nothing),
         may_run: given.may_run.clone(),
-        around: Arc::new(Alone),
+        around: given.around.clone(),
         undo: TurnUndo::over(checkpoints, background.clone(), scope.clone()),
         files: SentFiles {
             reads: reads.clone(),
@@ -336,8 +348,7 @@ impl Runtime {
     pub async fn with(outfit: Arc<dyn Outfit>) -> Self {
         Self::given(Given {
             outfit,
-            may_run: Arc::new(AnyThread),
-            services: false,
+            ..Given::default()
         })
         .await
     }
@@ -345,9 +356,17 @@ impl Runtime {
     /// One whose agents run where `may_run` says.
     pub async fn where_it_may(may_run: Arc<dyn MayRun>) -> Self {
         Self::given(Given {
-            outfit: Arc::new(Bare),
             may_run,
-            services: false,
+            ..Given::default()
+        })
+        .await
+    }
+
+    /// One whose tasks' turns have `around` around them.
+    pub async fn around(around: Arc<dyn AroundTurns>) -> Self {
+        Self::given(Given {
+            around,
+            ..Given::default()
         })
         .await
     }
@@ -355,9 +374,8 @@ impl Runtime {
     /// One whose sessions have the agents by their own services.
     pub async fn with_services() -> Self {
         Self::given(Given {
-            outfit: Arc::new(Bare),
-            may_run: Arc::new(AnyThread),
             services: true,
+            ..Given::default()
         })
         .await
     }

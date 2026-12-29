@@ -160,6 +160,15 @@ impl Sessions {
         }
     }
 
+    /// An agent turned on or off: what waits for one that was off is looked at again.
+    pub fn agent_turned(&self, agent_id: &str) {
+        for running in self.all() {
+            if running.agent.id == agent_id {
+                running.wake.offer(());
+            }
+        }
+    }
+
     /// Every session running.
     pub fn all(&self) -> Vec<Arc<Running>> {
         self.0.running().values().cloned().collect()

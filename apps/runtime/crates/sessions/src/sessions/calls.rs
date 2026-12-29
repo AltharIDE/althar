@@ -80,6 +80,11 @@ impl Calls {
         all.closed || all.threads.get(thread_id).map_or(0, |on| on.stops) != since
     }
 
+    /// Whether the runtime stops.
+    pub fn are_closed(&self) -> bool {
+        self.lock().closed
+    }
+
     /// Counts a stop, and calls off every start under way on the thread.
     pub fn stop(&self, thread_id: &str) -> Stopped {
         let mut all = self.lock();

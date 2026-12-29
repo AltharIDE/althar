@@ -32,10 +32,11 @@ async fn led_by(agent_id: &str) -> Runtime {
 
 /// Waits until the agent has begun its scripted turn `count`, which stands open until something ends it.
 async fn at_work(runtime: &Runtime, count: usize) {
-    until("the agent has its turn", || {
+    // The burst the message is in may begin to be waited out only once the clock has moved.
+    let given = until("the agent has its turn", || {
         runtime.script.played().given.len() >= count
-    })
-    .await;
+    });
+    runtime.as_time_goes(given).await;
     runtime.settled().await;
 }
 

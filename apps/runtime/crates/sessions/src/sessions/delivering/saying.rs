@@ -111,12 +111,11 @@ impl Core {
     pub(super) async fn say_ended(
         self: &Arc<Self>,
         running: &Arc<Running>,
-        turning: &Turning,
+        turn_id: &str,
         outcome: &Outcome,
     ) -> Result<(), ActError> {
         self.hold_what_is_aside(running).await?;
         let name = running.agent.name.as_str();
-        let turn_id = turning.id();
         let class = outcome.error_class;
         if class == Some(DISK_FULL) {
             let said = content! { Notice;
@@ -177,7 +176,8 @@ impl Core {
     /// a step's lost connection is; a refused prompt is tried again; a lost session is said where it is started afresh, or
     /// where it can't be.
     async fn says_failure(&self, running: &Running, outcome: &Outcome) -> Result<bool, ReadError> {
-        let failed = matches!(outcome.went.failed, Some(AgentError::RequestFailed(_)))
+        let failed = outcome.went.broke
+            || matches!(outcome.went.failed, Some(AgentError::RequestFailed(_)))
             || (outcome.went.ended.as_ref()).is_some_and(|ended| ended.failure.is_some());
         let elsewhere = outcome.held == Some(Held::UsageLimit) || outcome.is_lost();
         if !failed || elsewhere || outcome.is_refused() {
@@ -286,8 +286,8 @@ impl Core {
     }
 
     /// The app's log has each turn's start and end by its ids, never what was said.
-    pub(super) fn log_turn_end(&self, running: &Running, turning: &Turning, outcome: &Outcome) {
-        let (turn, thread) = (turning.id(), running.thread_id());
+    pub(super) fn log_turn_end(&self, running: &Running, turn: &str, outcome: &Outcome) {
+        let thread = running.thread_id();
         let (session, agent) = (running.session_id.as_str(), running.agent.id.as_str());
         let stop_reason = outcome
             .went

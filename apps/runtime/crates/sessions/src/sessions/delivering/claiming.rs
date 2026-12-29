@@ -4,17 +4,19 @@
 use std::sync::Arc;
 
 use althar_domain::{AggregateType, kinds};
+use althar_kit::background::Latch;
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
 use super::super::Core;
-use super::super::running::Running;
+use super::super::running::{Running, TurnNow};
 use super::choosing::Input;
 use super::telling::Ready;
 use crate::briefs::news::{Told, coordinator_news};
 use crate::goals::runnable_goal;
+use crate::state::thread::ThreadContext;
 
 /// A turn whose input is its own.
 #[derive(Clone, Debug)]
@@ -24,6 +26,8 @@ pub(super) struct Claimed {
     pub model: Option<String>,
     /// What its agent is told.
     pub prompt: String,
+    /// Open once its agent has it, or never will.
+    pub sent: Arc<Latch>,
 }
 
 /// What still waits on a thread, by id, but for what is left aside.
@@ -48,10 +52,16 @@ impl Core {
         running: &Arc<Running>,
         ready: &Arc<Ready>,
     ) -> Result<Option<Claimed>, ActError> {
-        let claimed = self.reserve.kept(|| {
-            let (core, running, ready) = (self.clone(), running.clone(), ready.clone());
-            self.ledger
-                .write(None, move |writing| core.claims(writing, &running, &ready))
+        let claimed = self.reserve.kept(|| async move {
+            let (core, of, ready) = (self.clone(), running.clone(), ready.clone());
+            let claimed = self
+                .ledger
+                .write(None, move |writing| core.claims(writing, &of, &ready));
+            let claimed = claimed.await;
+            if claimed.is_err() {
+                running.now().turn = None;
+            }
+            claimed
         });
         claimed.await
     }
@@ -139,10 +149,27 @@ impl Core {
             actor_id: &self.instance.system_id,
             command_id: None,
         })?;
+        // It is the thread's turn in the same step, though its prompt goes out later: a stop from here finds it.
+        let sent = Arc::new(Latch::default());
+        running.now().turn = Some(TurnNow {
+            id: turn_id.clone(),
+            prompt_sent: sent.clone(),
+            stop_asked: false,
+            stopped_by: None,
+            out: false,
+            recording: None,
+            started_at: self.now(),
+            inputs: chosen.inputs.iter().map(Input::given).collect(),
+            steerable: false,
+            split: false,
+            by_person: matches!(running.thread, ThreadContext::Task(_)) && ready.is_shown(),
+            goal_round: chosen.goal_round,
+        });
         Ok(Some(Claimed {
             turn_id,
             model,
             prompt,
+            sent,
         }))
     }
 

@@ -12,11 +12,16 @@ use crate::turns::times::ToolClock;
 /// The class of a turn the disk had no room for.
 pub(super) const DISK_FULL: &str = "disk_full";
 
+/// What a thread says of a turn Althar itself broke down in: which of its parts did is for the log.
+const BROKE_DOWN: &str = "Something went wrong in Althar in this turn.";
+
 /// How an agent's work on a turn went.
 #[derive(Default)]
 pub(super) struct Went {
     /// It never went out: a stop, a takeover or a move came first.
     pub prevented: bool,
+    /// Althar itself broke down in it.
+    pub broke: bool,
     /// Its agent has its prompt.
     pub received: bool,
     pub ended: Option<Ended>,
@@ -37,6 +42,9 @@ impl Went {
 
     /// What went wrong, as a class for the record.
     fn error_class(&self) -> Option<&'static str> {
+        if self.broke {
+            return Some(Failure::Unknown.as_str());
+        }
         if self.unsaved && !self.prevented {
             return Some(DISK_FULL);
         }
@@ -49,6 +57,9 @@ impl Went {
 
     /// What the agent said went wrong.
     fn said(&self) -> Option<String> {
+        if self.broke {
+            return Some(BROKE_DOWN.to_owned());
+        }
         let said = match (&self.failed, &self.ended) {
             (Some(AgentError::RequestFailed(failed)), _) => failed.message.clone(),
             (Some(AgentError::TurnInProgress(_)), _) => String::new(),
@@ -85,7 +96,7 @@ impl Outcome {
     pub fn of(went: Went, compacting: bool, stopped_by: Option<TurnStopper>) -> Self {
         let error_class = went.error_class();
         let cancelled = |ended: &Ended| ended.stop_reason == "cancelled";
-        let state = if went.prevented {
+        let state = if went.prevented && !went.broke {
             "interrupted"
         } else if error_class.is_some() {
             "failed"
@@ -109,6 +120,11 @@ impl Outcome {
             compacting,
             went,
         }
+    }
+
+    /// The person stopped it before its prompt went out: its agent never had what they said, which waits for their own word.
+    pub fn is_called_off(&self) -> bool {
+        self.went.prevented && self.stopped_by == Some(TurnStopper::Person)
     }
 
     /// The agent refused the prompt: nothing was delivered.

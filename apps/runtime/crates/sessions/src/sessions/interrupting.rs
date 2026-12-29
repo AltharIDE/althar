@@ -1,5 +1,6 @@
 //! A turn stopped, by the person or by Althar (`interrupt`, packages/runtime/src/sessions/sessions.ts): only once its agent
-//! has its prompt, and only the turn that was asked to stop, never one that began while the stop was on its way.
+//! has its prompt, and only the turn that was asked to stop, never one that began while the stop was on its way. One whose
+//! prompt hasn't gone out by then never goes: what it was given waits.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,6 +30,7 @@ impl Running {
         // Who stops it: its end says so, and the person's stop in the thread. The first stop's cancellation is the one the
         // agent answers, so one asked while it still answers never takes its cause.
         turn.stopped_by = turn.stopped_by.or(by);
+        turn.stop_asked = true;
         Some(Stopping {
             turn_id: turn.id.clone(),
             prompt_sent: turn.prompt_sent.clone(),

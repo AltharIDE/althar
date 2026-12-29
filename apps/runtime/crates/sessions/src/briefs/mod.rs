@@ -208,7 +208,10 @@ impl SessionBriefs {
     /// The brief a session starts from.
     pub async fn brief_for(&self, thread: &ThreadContext, why: &Why) -> Result<String, ReadError> {
         match thread {
-            ThreadContext::Coordinator(thread) => self.coordinator_brief(thread).await,
+            ThreadContext::Coordinator(thread) => match why {
+                Why::Handover { .. } => self.handover_brief(thread).await,
+                _ => self.coordinator_brief(thread).await,
+            },
             ThreadContext::Reviewer(thread) => self.review_brief(thread).await,
             ThreadContext::Task(thread) => match (&thread.helper, &thread.review) {
                 (Some(helper), _) => {

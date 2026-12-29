@@ -2,6 +2,7 @@
 //! what was said, made ready, claimed, given, and recorded to its end, by one loop of the session's that whatever may have
 //! brought work for it wakes.
 
+mod breaking;
 mod choosing;
 mod claiming;
 mod ending;
@@ -11,15 +12,17 @@ mod saying;
 mod streaming;
 mod telling;
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
-use althar_kit::background::Loop;
+use althar_kit::background::{Loop, panic_said};
 use althar_kit::js::date_parse;
 use althar_record::rusqlite::Connection;
 use althar_rt_store::cards::touch_task;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
+use futures_util::FutureExt as _;
 
 pub(super) use self::choosing::is_persons_word;
 use super::Core;
@@ -32,6 +35,15 @@ use crate::state::thread::ThreadContext;
 
 /// How often a turn that waits for its account's usage looks for it again.
 const USAGE_AGAIN: Duration = Duration::from_secs(1);
+
+/// How often one that couldn't be recorded as delivered is tried again before it waits for something else to wake it.
+const RECORDED_TRIES: u32 = 8;
+
+/// How long what waits rests once `failed` rounds before this one failed too: a second, then twice as long each time, up to
+/// a minute.
+fn rest_after(failed: u32) -> Duration {
+    Duration::from_secs(1 << failed.min(6)).min(Duration::from_secs(60))
+}
 
 /// What a session's deliveries do next.
 enum Next {
@@ -64,23 +76,54 @@ impl Core {
     pub(super) fn deliveries(self: &Arc<Self>, running: &Arc<Running>) {
         let (core, of) = (self.clone(), running.clone());
         let work = move |looping: Loop| async move {
+            // How many rounds in a row have failed.
+            let mut failed = 0;
             while looping.take(&of.wake).await.is_ok() {
-                let next = looping.round(core.next(&looping, &of)).await;
-                match next {
+                match looping.round(core.contained(&looping, &of)).await {
                     Ok(Next::After(wait)) => {
+                        failed = 0;
                         looping.rest(wait).await;
                         of.wake.offer(());
+                        continue;
                     }
-                    Ok(Next::Again | Next::Woken) => {}
-                    Err(error) => {
+                    Ok(Next::Again | Next::Woken) => {
+                        failed = 0;
+                        continue;
+                    }
+                    Err(why) => {
                         let session = of.session_id.as_str();
-                        tracing::warn!(session, %error, "Could not deliver a turn");
+                        tracing::warn!(session, why, "Could not deliver a turn");
                     }
                 }
+                // What waits still does, and its wake is used up: it is looked at again after a rest, or as soon as something
+                // else wakes it.
+                core.wake_after(&of, rest_after(failed));
+                failed += 1;
             }
         };
         self.background
             .run("Sessions.deliveries", &running.scope, work);
+    }
+
+    /// One round of its deliveries, or why it failed: a panic in it is one that failed, and leaves nothing of a turn behind.
+    async fn contained(
+        self: &Arc<Self>,
+        looping: &Loop,
+        running: &Arc<Running>,
+    ) -> Result<Next, String> {
+        let next = AssertUnwindSafe(self.next(looping, running)).catch_unwind();
+        match next.await {
+            Ok(next) => next.map_err(|error| error.to_string()),
+            Err(panicked) => {
+                let place = {
+                    let mut now = running.now();
+                    now.turn = None;
+                    now.place.take()
+                };
+                drop(place);
+                Err(format!("It panicked: {}", panic_said(&*panicked)))
+            }
+        }
     }
 
     async fn next(
@@ -100,6 +143,9 @@ impl Core {
         looping: &Loop,
         running: &Arc<Running>,
     ) -> Result<Next, ActError> {
+        // Since when it asks for a place, where it still does: what ends without one, as with what waited taken back, no longer
+        // asks, and what comes later waits from its own time.
+        let asked = running.now().asked_for_place.take();
         // A lead's turn waits for its worktrees to be set up, and so has what was said meanwhile: its first, and one after an
         // aside became work, whose copy was never set up as an aside. It waits before it holds the turn, so the lead can be
         // stopped meanwhile. Its first turn counts the wait as its start.
@@ -134,7 +180,7 @@ impl Core {
         if let Some(wait) = self.is_out_of_usage(running).await? {
             return Ok(Next::After(wait));
         }
-        if !self.has_place(running).await {
+        if !self.has_place(running, asked).await {
             return Ok(Next::Woken);
         }
         let _delivering = running.delivering.lock().await;
@@ -212,6 +258,13 @@ impl Core {
         let Some(chosen) = self.choose(running, idle, goal).await? else {
             return Ok(false);
         };
+        // Its agent turned off: no turn goes to it. What waits stays queued, for the agent turned on again or another the
+        // person hands it to.
+        if (chosen.goal.is_some() || !chosen.inputs.is_empty())
+            && self.waits_turned_off(running).await?
+        {
+            return Ok(false);
+        }
         let ready = Arc::new(self.ready(running, chosen).await?);
         let Some(claimed) = self.claim(running, &ready).await? else {
             // Taken back, or more was said, while it was made ready: chosen again.
@@ -392,7 +445,7 @@ impl Core {
 
     /// Whether its turn has a place among the agents at work here, kept for it until it begins. Without one it waits, and is
     /// woken when there may be one; the wait is the turn's from the first time it asked.
-    async fn has_place(&self, running: &Arc<Running>) -> bool {
+    async fn has_place(&self, running: &Arc<Running>, asked_from: Option<i64>) -> bool {
         let Some(task_id) = running.thread.task_id().map(str::to_owned) else {
             return true;
         };
@@ -408,13 +461,13 @@ impl Core {
             helper,
             by_person: (running.now().brief.as_ref()).is_some_and(|brief| brief.by_person),
         };
-        let from = *running.now().asked_for_place.get_or_insert(self.now());
+        let from = asked_from.unwrap_or_else(|| self.now());
         let Some(place) = self.around.place(asked).await else {
+            running.now().asked_for_place = Some(from);
             return false;
         };
         let waited = (self.now() - from).max(0);
         let mut now = running.now();
-        now.asked_for_place = None;
         now.before.place += waited;
         now.place = Some(place);
         true
@@ -428,6 +481,21 @@ impl Core {
             rows(connection, queued, [thread], |row| row.get(0))
         };
         self.reads.run(Lane::Interactive, queued).await
+    }
+
+    /// Has a turn that couldn't be recorded as delivered, though there was room, tried again in a while, so often.
+    fn tries_to_record_again(&self, running: &Arc<Running>) {
+        let tries = {
+            let mut now = running.now();
+            now.unrecorded += 1;
+            now.unrecorded
+        };
+        if tries > RECORDED_TRIES {
+            let session = running.session_id.as_str();
+            tracing::error!(session, "What waits can't be recorded as delivered");
+            return;
+        }
+        self.wake_after(running, rest_after(tries.saturating_sub(1)));
     }
 
     /// Wakes its deliveries in a while.

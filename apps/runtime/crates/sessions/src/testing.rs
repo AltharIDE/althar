@@ -64,6 +64,10 @@ pub struct Says {
     pub off: Vec<String>,
     /// Until when an account, by its agent's id, has nothing left.
     pub out: HashMap<String, String>,
+    /// How many times it can't be read whether an agent is turned off, from now on.
+    pub unreadable: usize,
+    /// Has a turn that reaches its account's limit break down as its end is said.
+    pub panics_at_limit: bool,
     /// The accounts read again after a turn reached their limit, by their agents' ids.
     pub limited: Vec<String>,
 }
@@ -386,9 +390,13 @@ impl AgentsHere for FakeAgents {
     }
 
     fn is_off<'a>(&'a self, agent_id: &'a str) -> BoxFuture<'a, Result<bool, ActError>> {
-        ready(Ok(
-            self.says(|says| says.off.iter().any(|off| off == agent_id))
-        ))
+        ready(self.says(|says| {
+            if says.unreadable > 0 {
+                says.unreadable -= 1;
+                return Err(ActError::owed("what is turned off"));
+            }
+            Ok(says.off.iter().any(|off| off == agent_id))
+        }))
     }
 
     fn out_until<'a>(
@@ -409,7 +417,11 @@ impl AgentsHere for FakeAgents {
     }
 
     fn reached_its_limit<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, ()> {
-        self.says(|says| says.limited.push(account.agent_id.clone()));
+        let panics = self.says(|says| {
+            says.limited.push(account.agent_id.clone());
+            says.panics_at_limit
+        });
+        assert!(!panics, "The account can't be read");
         ready(())
     }
 }

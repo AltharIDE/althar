@@ -1,13 +1,14 @@
 //! A claimed turn given to its agent: its thread as it stands kept first, the turn recorded as delivered before its prompt
 //! goes out, as one delivered may have acted, and all its agent says of it heard to its end.
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use althar_agents::connection::{CompactionStatus, SessionEvent, ToolCallStatus, Turn};
 use althar_agents::failures::Classified;
 use althar_domain::AggregateType;
-use althar_kit::background::{Latch, Loop};
+use althar_kit::background::{Exit, Latch, Loop, panic_said};
 use althar_record::ledger::Table;
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Writing, fields, set};
@@ -19,12 +20,14 @@ use althar_rt_store::live::LiveEvent;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::reserve::OutOfRoom;
 use althar_rt_store::{ActError, Lane, content};
+use futures_util::FutureExt as _;
 
 use super::super::Core;
 use super::super::ports::PersonsTurn;
-use super::super::running::{Running, Spent, TurnNow};
+use super::super::running::{Running, Spent};
 use super::super::sending::{input_fact, input_waiting};
 use super::super::sent::{Shown, show_where_read};
+use super::breaking::Broken;
 use super::claiming::Claimed;
 use super::outcome::Went;
 use super::streaming::Stream;
@@ -46,7 +49,6 @@ pub(super) struct Turning {
     pub items: Recorder,
     /// How much of its agent's context was used as it began, in tokens.
     pub context: Option<u64>,
-    prompt_sent: Arc<Latch>,
 }
 
 /// Where one change of a task's stands.
@@ -92,14 +94,52 @@ impl Core {
         claimed: Claimed,
         readying: i64,
     ) -> Result<bool, ActError> {
+        let _sent = Sent(claimed.sent.clone());
+        let turn_id = claimed.turn_id.clone();
+        // Where Althar itself breaks down in it, the turn ends as one that failed: its session goes on.
+        let going = self.goes(looping, running, ready.clone(), claimed, readying);
+        let gone = AssertUnwindSafe(going).catch_unwind().await;
+        let gone = gone.map_err(|panicked| panic_said(&*panicked));
+        let broken = Broken::of(running, ready, turn_id, gone.is_ok());
+        // Its end is recorded and said whole, though its session ends meanwhile: that waits for it.
+        let finishing = running.finishing.clone().lock_owned().await;
+        let (core, of, broke) = (self.clone(), running.clone(), broken.clone());
+        let finish = async move {
+            let _finishing = finishing;
+            match gone {
+                Ok((turning, went)) => core.finish_turn(&of, turning, went).await,
+                Err(panicked) => core.breaks(&of, broke, &panicked).await,
+            }
+        };
+        let finish = (self.background).fork("Sessions.finishTurn", &self.closing, finish);
+        match finish.join().await {
+            Exit::Done(again) => again,
+            Exit::Interrupted => Ok(false),
+            Exit::Panicked(panicked) => {
+                let _finishing = running.finishing.lock().await;
+                self.breaks(running, broken, &panicked).await
+            }
+        }
+    }
+
+    /// Takes a claimed turn to its agent and hears it to its end.
+    async fn goes(
+        self: &Arc<Self>,
+        looping: &Loop,
+        running: &Arc<Running>,
+        ready: Arc<Ready>,
+        claimed: Claimed,
+        readying: i64,
+    ) -> (Turning, Went) {
         if let Some(copies) = &ready.copies {
             self.copies.tell(running.project_id(), copies.note.clone());
         }
         self.keep_where_it_began(running, &ready, &claimed.turn_id)
             .await;
         let turning = self.begin_turn(running, ready, claimed, readying).await;
-        let _sent = Sent(turning.prompt_sent.clone());
-        self.say_begun(running, &turning).await?;
+        if let Err(error) = self.say_begun(running, &turning).await {
+            tracing::warn!(%error, "Could not say that a turn began");
+        }
         tracing::info!(
             turn = turning.id(),
             thread = running.thread_id(),
@@ -114,15 +154,7 @@ impl Core {
             turn.recording = Some(turning.items.clone());
         }
         let went = self.dispatch(looping, running, &turning).await;
-        // Its end is recorded and said whole, though its session ends meanwhile: that waits for it.
-        let finishing = running.finishing.clone().lock_owned().await;
-        let (core, of) = (self.clone(), running.clone());
-        let finish = async move {
-            let _finishing = finishing;
-            core.finish_turn(&of, turning, went).await
-        };
-        let finish = (self.background).fork("Sessions.finishTurn", &self.closing, finish);
-        finish.join().await.done().unwrap_or(Ok(false))
+        (turning, went)
     }
 
     /// Keeps where a task's worktrees stand as a turn of its lead's begins, before the lead reads anything.
@@ -181,19 +213,6 @@ impl Core {
             false => self.heads_of(running).await,
         };
         let started_at = self.now();
-        let prompt_sent = Arc::new(Latch::default());
-        let turn = TurnNow {
-            id: claimed.turn_id.clone(),
-            prompt_sent: prompt_sent.clone(),
-            stopped_by: None,
-            recording: None,
-            started_at,
-            inputs: chosen.inputs.iter().map(|input| input.given()).collect(),
-            steerable: false,
-            split: false,
-            by_person: matches!(running.thread, ThreadContext::Task(_)) && ready.is_shown(),
-            goal_round: chosen.goal_round,
-        };
         let (spent, place, context) = {
             let mut now = running.now();
             if !chosen.compacting {
@@ -214,7 +233,9 @@ impl Core {
             } else if !chosen.idle && now.context.full(&running.thread) {
                 now.context.compact_attempted = true;
             }
-            now.turn = Some(turn);
+            if let Some(turn) = &mut now.turn {
+                turn.started_at = started_at;
+            }
             let context = now.context.used.map(|context| context.used);
             (std::mem::take(&mut now.before), now.place.take(), context)
         };
@@ -237,7 +258,6 @@ impl Core {
             heads,
             items,
             context,
-            prompt_sent,
         }
     }
 
@@ -324,32 +344,34 @@ impl Core {
         let mut went = Went::default();
         // Making it ready can take a while: whose it is is looked at again here, and once more after it is recorded. What it
         // would have read goes back to wait.
-        if !self.can_be_given(running) {
+        let stopped = (running.now().turn.as_ref()).is_none_or(|turn| turn.stop_asked);
+        if stopped || !self.can_be_given(running) {
             return went.prevented();
         }
-        match self.admit(running, turning).await {
+        let admitted = self.admit(running, turning).await;
+        if admitted.is_ok() {
+            running.now().unrecorded = 0;
+        }
+        match admitted {
             Ok(true) => {}
             Ok(false) => return went.prevented(),
             Err(error) => {
                 tracing::warn!(%error, "Could not record a turn as delivered");
+                self.tries_to_record_again(running);
                 return went.prevented();
             }
         }
         // Recording delivery and dispatch are one boundary: any crash from here may have reached the agent.
         let chosen = &turning.ready.chosen;
         let still_idle = || !self.batches.pending(running.thread_id()) && self.idle_due(running);
-        if !self.can_be_given(running) || (chosen.idle && !still_idle()) {
+        if !self.can_be_given(running)
+            || (chosen.idle && !still_idle())
+            || !running.goes_out(chosen.compacting)
+        {
             return went.prevented();
         }
-        {
-            let mut now = running.now();
-            if chosen.idle {
-                now.context.compact_attempted = true;
-            }
-            // What is sent now may be said in it as it goes; not in a compaction, which is the agent's command.
-            if let Some(turn) = now.turn.as_mut().filter(|_| !chosen.compacting) {
-                turn.steerable = true;
-            }
+        if chosen.idle {
+            running.now().context.compact_attempted = true;
         }
         let parts = &turning.ready.parts;
         match running.session.prompt(&turning.claimed.prompt, parts) {
@@ -482,7 +504,7 @@ impl Core {
         if said {
             self.live.tell(LiveEvent::TurnStarted(start));
         }
-        turning.prompt_sent.open();
+        turning.claimed.sent.open();
     }
 
     fn receives(

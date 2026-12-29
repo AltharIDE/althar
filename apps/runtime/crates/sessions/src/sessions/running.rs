@@ -117,8 +117,12 @@ pub struct TurnNow {
     pub id: String,
     /// Open once its prompt has reached the agent: before, there is nothing for an interrupt to stop.
     pub prompt_sent: Arc<Latch>,
+    /// Asked to stop: one whose prompt hasn't gone out never does.
+    pub stop_asked: bool,
     /// Who stopped it, where they said: its end says so, and the person's in the thread.
     pub stopped_by: Option<TurnStopper>,
+    /// Its prompt goes out, or has: a stop from here is its agent's to answer.
+    pub out: bool,
     /// What records its events, once it does.
     pub recording: Option<Recorder>,
     pub started_at: i64,
@@ -144,6 +148,8 @@ pub struct Now {
     pub place: Option<Place>,
     /// Since when its turn has asked for a place it hasn't been given.
     pub asked_for_place: Option<i64>,
+    /// How many times in a row a turn couldn't be recorded as delivered, though there was room.
+    pub unrecorded: u32,
     pub stopping: bool,
     /// The first intent to stop it, which survives a crash while it is carried out and can't be replaced.
     pub stop_intent: Option<StopRequest>,
@@ -268,6 +274,19 @@ impl Running {
     /// Whether its turn runs now.
     pub fn in_turn(&self) -> bool {
         self.now().turn.is_some()
+    }
+
+    /// Whether the turn's prompt goes out from here, in one step with whether it was asked to stop: a stop before never
+    /// sees it sent, and one after is for its agent. What is sent now may be said in it as it goes; not in a compaction,
+    /// which is the agent's command.
+    pub(super) fn goes_out(&self, compacting: bool) -> bool {
+        let mut now = self.now();
+        let Some(turn) = now.turn.as_mut().filter(|turn| !turn.stop_asked) else {
+            return false;
+        };
+        turn.out = true;
+        turn.steerable = !compacting;
+        true
     }
 
     /// Whether its agent is still at work, though its turn may have ended.

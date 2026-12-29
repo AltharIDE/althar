@@ -2,17 +2,19 @@
 //! `heardBackground`, packages/runtime/src/sessions/sessions.ts): what the session costs and how its account's plan stands,
 //! whether it is at work outside a turn, and what it leaves running, with where that answers once its output says.
 
+use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Arc;
 
 use althar_agents::connection::{BackgroundEnd, SessionEvent, ToolCallStatus};
-use althar_kit::background::{Loop, Queue};
+use althar_kit::background::{Loop, Queue, panic_said};
 use althar_kit::clock::iso_of_millis;
 use althar_record::json::Json;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::live::LiveEvent;
 use althar_rt_store::reads::first;
 use althar_rt_store::{Lane, ReadError};
+use futures_util::FutureExt as _;
 
 use super::Core;
 use super::left_running::{
@@ -46,7 +48,12 @@ impl Core {
                 running.ask_to_stop(StopRequest::Lost);
                 continue;
             }
-            looping.round(self.heard_between(running, event)).await;
+            let heard = AssertUnwindSafe(self.heard_between(running, event)).catch_unwind();
+            let heard = async { heard.await.map_err(|panicked| panic_said(&*panicked)) };
+            if let Err(panicked) = looping.round(heard).await {
+                let session = running.session_id.as_str();
+                tracing::error!(session, panicked, "Hearing an agent panicked");
+            }
         }
     }
 

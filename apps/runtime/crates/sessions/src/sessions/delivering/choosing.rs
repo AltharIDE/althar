@@ -112,6 +112,14 @@ pub(super) struct Chosen {
     pub goal_round: bool,
 }
 
+impl Chosen {
+    /// The goal it works on, by its number, and whether it is a turn of Althar's own for it.
+    pub fn works_on(&self) -> Option<(i64, bool)> {
+        let goal = self.goal.as_ref()?;
+        Some((goal.revision, self.goal_round))
+    }
+}
+
 impl Core {
     /// Whether an idle compaction is due: its context is full, nothing else is under way, and it has rested long enough.
     pub(in crate::sessions) fn idle_due(&self, running: &Running) -> bool {
