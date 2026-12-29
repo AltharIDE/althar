@@ -231,6 +231,7 @@ served! {
     command DiscardIssueDraft => plans::discard_issue_draft;
     command DiscardIssueChanges => plans::discard_issue_changes;
     command RefreshTask => changes::refresh_task;
+    command OpenChange => changes::open_change;
     command MarkReady => changes::mark_ready;
     command Push => changes::push;
     command ReplacePullRequest => changes::replace_pull_request;

@@ -2,7 +2,7 @@
 
 use althar_wire::generated::{
     ClosePullRequestPayload, ClosePullRequestSuccess, MarkReadyPayload, MergeNotePayload,
-    MergeNoteSuccess, PushBranchPayload, PushPayload, RefreshTaskPayload,
+    MergeNoteSuccess, OpenChangePayload, PushBranchPayload, PushPayload, RefreshTaskPayload,
     ReplacePullRequestPayload, StopListeningPayload,
 };
 use althar_wire::server::Answered;
@@ -22,6 +22,14 @@ pub async fn stop_listening(asked: Commanded<StopListeningPayload>) -> Answered<
     let changes = &asked.services.changes;
     let stopped = changes.stop_listening(asked.cause(), &given.task_id, &given.url);
     stopped.await.map_err(asked.failed())
+}
+
+/// `OpenChange`.
+pub async fn open_change(asked: Commanded<OpenChangePayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let changes = &asked.services.changes;
+    let opened = changes.open_change(cause, asked.payload.task_id);
+    opened.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `MarkReady`.

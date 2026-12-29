@@ -58,7 +58,14 @@ impl Work {
 
     async fn is_only_base(&self, from: &str, to: &str, refs: &[&str]) -> bool {
         let refs: Vec<String> = refs.iter().map(|&one| one.to_owned()).collect();
-        only_base(&quiet_git(SystemClock::shared()), self.0.path(), from, to, &refs).await
+        only_base(
+            &quiet_git(SystemClock::shared()),
+            self.0.path(),
+            from,
+            to,
+            &refs,
+        )
+        .await
     }
 }
 
@@ -75,7 +82,10 @@ async fn a_merge_of_main_that_settled_no_conflict_is_none_of_the_task_s_work() {
     // By the freshest of the base's refs.
     assert!(on.is_only_base(&opened, &merged, &["stale", "main"]).await);
     // With none git knows, nothing says it is the base's.
-    assert!(!on.is_only_base(&opened, &merged, &["refs/heads/gone"]).await);
+    assert!(
+        !on.is_only_base(&opened, &merged, &["refs/heads/gone"])
+            .await
+    );
     assert!(!on.is_only_base(&opened, &merged, &[]).await);
     assert!(!on.is_only_base(&opened, &opened, &["main"]).await);
     // Nor of a commit git doesn't have.

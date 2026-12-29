@@ -41,6 +41,7 @@ use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::follow_person;
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
+use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
@@ -268,7 +269,7 @@ impl Runtime {
         let checkouts = Checkouts::new(checkouts::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
-            local,
+            local: local.clone(),
             setups: setups.clone(),
             going: going.clone(),
             course,
@@ -287,6 +288,11 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
+        let models = agents.services.models.clone();
+        let catalog = move || -> BoxFuture<'static, _> {
+            let models = models.clone();
+            Box::pin(async move { models.catalog().await.unwrap_or_default() })
+        };
         let changes = Changes::new(changes::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -301,6 +307,8 @@ impl Runtime {
             lead: Arc::new(NobodyLeads),
             launch_id: launch.id.clone(),
             agents: credited,
+            models: Arc::new(catalog),
+            local,
             background: background.clone(),
             scope: scope.child(),
         });

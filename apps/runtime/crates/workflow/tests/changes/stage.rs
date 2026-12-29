@@ -27,6 +27,9 @@ use althar_rt_place::connections::{
 use althar_rt_place::going::NothingGoes;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::secrets::{InMemory, Secrets as _};
+use althar_rt_place::worktrees::bring_back::{self, Folders};
+use althar_rt_place::worktrees::local::{self, Local};
+use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::{Queries, Reading};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
@@ -306,6 +309,21 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         coordinator_id: PERSON.to_owned(),
     };
     let git = quiet_git(home.clock.shared());
+    let folders = Arc::new(Folders::new(bring_back::Parts {
+        git: git.clone(),
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        worktree_root: home.root().join("trees"),
+        room: Room::default(),
+    }));
+    let local = Local::new(local::Parts {
+        git: git.clone(),
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        worktree_root: home.root().join("trees"),
+        room: Room::default(),
+        folders,
+    });
     let config = Config {
         worktree_root: home.root().join("trees"),
         artifacts: Artifacts::new(home.root().join("artifacts")),
@@ -366,6 +384,8 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         lead: lead.clone(),
         launch_id,
         agents: Agents::new([]),
+        models: Arc::new(|| Box::pin(async { Vec::new() })),
+        local: Arc::new(local),
         background: home.background.clone(),
         scope: home.scope.child(),
     });

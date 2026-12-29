@@ -7,6 +7,8 @@ mod ahead;
 mod branches;
 pub mod checks;
 mod closing;
+mod describing;
+pub mod follow_up_words;
 pub(crate) mod heard;
 mod holding;
 pub mod keeping;
@@ -14,13 +16,19 @@ mod kept;
 pub mod lead;
 mod look;
 mod merged;
+mod next_branch;
+mod open_change;
+mod opening;
 pub mod others;
 pub mod pace;
+mod publishing;
 pub mod pushed;
 mod pushing;
 mod reaching;
 pub mod records;
 mod reruns;
+mod review_record;
+pub mod review_shown;
 mod said;
 mod settling;
 mod turns;
@@ -36,13 +44,16 @@ use althar_kit::clock::SharedClock;
 use althar_kit::errors::{CommandRefusedWhy, ErrorCode};
 use althar_record::{Cause, Ledger};
 use althar_rt_place::agents::Agents;
+use althar_rt_place::agents::models::offered::AgentModels;
 use althar_rt_place::code_hosts::credit_branch::Memory;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::{ActError, Instance, Reads};
+use futures_util::future::BoxFuture;
 
 use self::lead::Lead;
 use self::turns::{Listening, PaceKept};
@@ -52,6 +63,9 @@ use crate::pull_requests::follow::{self, Following};
 
 /// How often what Althar listens to is asked about.
 const EVERY: Duration = Duration::from_secs(30);
+
+/// The models each agent offers, as they are known now; none, where that can't be read.
+pub type Catalog = Arc<dyn Fn() -> BoxFuture<'static, Vec<AgentModels>> + Send + Sync>;
 
 /// What tasks' changes stand on.
 pub struct Parts {
@@ -72,6 +86,10 @@ pub struct Parts {
     pub launch_id: String,
     /// The agents Althar runs, whose credit a commit sent has none of.
     pub agents: Agents,
+    /// What names the model that reviewed a change, on its pull request.
+    pub models: Catalog,
+    /// Where tasks work, whose folders hold what a lead left uncommitted.
+    pub local: Arc<Local>,
 }
 
 /// Tasks' changes on their code hosts. Cloning it shares it.
@@ -103,6 +121,8 @@ impl Changes {
         let listening = Listening {
             memory: Memory::new(parts.ledger.clone()),
             agents: parts.agents,
+            models: parts.models,
+            local: parts.local,
             reads: Reads::new(parts.ledger.store().clone()),
             ledger: parts.ledger,
             instance: parts.instance,
@@ -181,6 +201,21 @@ impl Changes {
         url: &str,
     ) -> Result<(), ActError> {
         self.0.listening.stop(cause, task_id, url).await
+    }
+
+    /// Opens the task's pull request, or its next, after its last merged or closed: a draft.
+    pub async fn open_change(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Runs.publish",
+            task_id,
+            move |of, task_id| async move {
+                of.listening.open_change(&task_id).await?;
+                of.wake.offer(Some(task_id));
+                Ok(())
+            },
+        )
+        .await
     }
 
     /// Pushes the task's branch to its pull request, up to the commit the person saw.

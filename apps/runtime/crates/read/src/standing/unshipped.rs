@@ -13,7 +13,7 @@ use althar_rt_store::evidence::{Handed, handed_as};
 use super::on_git::{IN_TARGET, there};
 
 /// Where Althar keeps, by worktree, the commit the person left out what came before: only what comes after counts.
-const LEFT_OUT: &str = "refs/althar/left-out/";
+pub const LEFT_OUT: &str = "refs/althar/left-out/";
 
 /// A pull request as Althar last saw it, as far as what is unshipped after it is told by.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -104,7 +104,24 @@ fn defaults_of(worktree: &Shipping) -> Vec<String> {
     refs
 }
 
-async fn unshipped_in(git: &Git, worktree: &Shipping) -> Result<Option<Unshipped>, ReadError> {
+/// A worktree's commits after its last pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterLast {
+    /// Where they are counted from: that pull request's head, as the branch has it, or, `moved` or with none, where its
+    /// branch started; or, where the person left out what came after that, where they did.
+    pub head: String,
+    /// That head, or where its branch started, before what the person left out: `head`, where they left out nothing.
+    pub shipped: String,
+    /// The worktree is on a branch made for its next pull request already, which didn't open: it goes on that one.
+    pub moved: bool,
+    /// The commits after it, oldest first: neither merges nor those the default branch has already.
+    pub commits: Vec<String>,
+    /// Whether that is all of them, but merges.
+    whole: bool,
+}
+
+/// What a worktree has after its last pull request; none where that takes its branch's pushes still, or there is nothing.
+pub async fn after_last(git: &Git, worktree: &Shipping) -> Result<Option<AfterLast>, ReadError> {
     let cwd = worktree.path.as_path();
     let moved = worktree.change_branch.as_deref() != Some(worktree.branch.as_str());
     let head = match &worktree.seen {
@@ -135,9 +152,10 @@ async fn unshipped_in(git: &Git, worktree: &Shipping) -> Result<Option<Unshipped
             found
         }
     };
-    let Some(mut head) = head else {
+    let Some(shipped) = head else {
         return Ok(None);
     };
+    let mut head = shipped.clone();
     // What the person left out after it stays out: the count starts where they did, while the branch still has it.
     let left = commit_named(git, cwd, &format!("{LEFT_OUT}{}", worktree.folder_id)).await?;
     if let Some(left) = left.filter(|left| *left != head)
@@ -168,13 +186,29 @@ async fn unshipped_in(git: &Git, worktree: &Shipping) -> Result<Option<Unshipped
     {
         return Ok(None);
     }
+    Ok(Some(AfterLast {
+        moved: moved && worktree.seen.is_some(),
+        commits: commits.into_iter().map(str::to_owned).collect(),
+        head,
+        shipped,
+        whole,
+    }))
+}
+
+async fn unshipped_in(git: &Git, worktree: &Shipping) -> Result<Option<Unshipped>, ReadError> {
+    let cwd = worktree.path.as_path();
+    let Some(after) = after_last(git, worktree).await? else {
+        return Ok(None);
+    };
+    let AfterLast { head, commits, .. } = &after;
+    let whole = after.whole;
     let mut args = if whole {
-        vec!["diff", "--numstat", &head, "HEAD"]
+        vec!["diff", "--numstat", head, "HEAD"]
     } else {
         vec!["show", "--numstat", "--format="]
     };
     if !whole {
-        args.extend(&commits);
+        args.extend(commits.iter().map(String::as_str));
     }
     // A binary file counts no lines.
     let counted = git.git(cwd, args).await.unwrap_or_default();

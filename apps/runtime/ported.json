@@ -1820,16 +1820,35 @@
       "vectors": ["apps/runtime/crates/api/tests/vectors/changeWords.json"]
     },
     "packages/runtime/tests/workflow/changes/changesPushes.test.ts": {
-      "rust": [
-        "apps/runtime/crates/workflow/tests/changes/pushing.rs",
-        "apps/runtime/crates/workflow/tests/changes/outward.rs"
-      ],
+      "rust": ["apps/runtime/crates/workflow/tests/changes/pushing.rs", "apps/runtime/crates/workflow/tests/changes/outward.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
       "owed": "What a lead asks the person to push comes with its tools, and what goes up by itself as its turn ends with sessions."
     },
     "packages/runtime/tests/workflow/changes/changeHostEdges.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/pushing.rs"],
       "owed": "Editing a pull request and pushing a tag come with the tools of leads and releases."
+    },
+    "packages/runtime/tests/workflow/changes/describingVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/describing.json"]
+    },
+    "packages/runtime/tests/workflow/changes/followUpWords.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/describing.json"]
+    },
+    "packages/runtime/tests/workflow/changes/pullRequestReview.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs", "apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/describing.json"],
+      "owed": "A review read on a copy with uncommitted work, and one whose fixes nobody read, are held as words alone; the rounds themselves come with sessions."
+    },
+    "packages/runtime/tests/workflow/changes/nextPullRequest.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
+      "owed": "What Ship does of a next pull request, and what a read of what is after the last one keeps, come with Ship."
+    },
+    "packages/runtime/tests/workflow/changes/forkTargets.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "owed": "A fork's branch goes to the fork and its pull request where the project says; following one already open upstream comes with attaching."
     }
   }
 }

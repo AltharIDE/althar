@@ -172,6 +172,12 @@ impl Snapshot {
         said_words::name_of(word("short"), word("prefix"), self.number())
     }
 
+    /// What its host calls it, and its number as the host writes it: `pull request`, `#12`.
+    pub fn called(&self) -> (&str, String) {
+        let word = |word| self.word(word).unwrap_or_default();
+        (word("noun"), format!("{}{}", word("prefix"), self.number()))
+    }
+
     pub fn title(&self) -> &str {
         self.said("title")
     }

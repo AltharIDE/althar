@@ -109,7 +109,7 @@ pub fn worktree_of(
 
 /// Since when a change is held by the one it is stacked on, whose commits that wait for Ship it carries: a push sends a
 /// branch's whole history.
-fn held_below(
+pub fn held_below(
     facts: &Facts<'_>,
     task_id: &str,
     above: &str,

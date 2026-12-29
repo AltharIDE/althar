@@ -16,12 +16,14 @@ use althar_rt_place::code_hosts::credit_branch::Memory;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::standing::{Folder, worktree_of};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
+use super::Catalog;
 use super::keeping;
 use super::lead::Lead;
 use super::pace::{Listened, listen_due};
@@ -113,6 +115,8 @@ pub(super) struct Listening {
     pub outside: Outside,
     /// What crediting a branch before it is sent stands on: the agents' names, and what it made of commits before.
     pub agents: Agents,
+    pub models: Catalog,
+    pub local: Arc<Local>,
     pub memory: Memory,
     /// How long a turn is, in milliseconds.
     pub every: f64,

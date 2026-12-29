@@ -272,7 +272,10 @@ async fn what_the_person_saw_there_is_replaced_once_and_the_record_says_so() {
     assert_eq!(on.there(), seen);
     on.is_kept(&seen);
     let forced = "SELECT payload ->> '$.replaced' FROM record_events WHERE type = 'external_link.force_pushed'";
-    assert_eq!(on.stage.column::<String>(forced), std::slice::from_ref(&on.first));
+    assert_eq!(
+        on.stage.column::<String>(forced),
+        std::slice::from_ref(&on.first)
+    );
     assert!(
         on.stage
             .lines()
@@ -284,8 +287,9 @@ async fn what_the_person_saw_there_is_replaced_once_and_the_record_says_so() {
 #[tokio::test]
 async fn a_contributor_s_branch_takes_a_plain_push_only_while_its_author_allows_it() {
     let on = Pushed::new().await;
-    on.stage
-        .run("UPDATE external_links SET snapshot = json_set(snapshot, '$.maintainerEdit', json('true'))");
+    on.stage.run(
+        "UPDATE external_links SET snapshot = json_set(snapshot, '$.maintainerEdit', json('true'))",
+    );
     let seen = on.commits("c.txt", "three");
     let refused = why(on.push(&seen).await);
     assert_eq!(refused, PushRefusal::MaintainerEditsDisabled);
@@ -293,7 +297,10 @@ async fn a_contributor_s_branch_takes_a_plain_push_only_while_its_author_allows_
     assert_eq!(refused, PushRefusal::ContributorForcePush);
     on.stage.host.close(1);
     let refused = code(on.push(&seen).await);
-    assert!(matches!(refused, ErrorCode::ChangedSinceSeen { what: None }));
+    assert!(matches!(
+        refused,
+        ErrorCode::ChangedSinceSeen { what: None }
+    ));
     assert_eq!(on.there(), on.first);
 }
 

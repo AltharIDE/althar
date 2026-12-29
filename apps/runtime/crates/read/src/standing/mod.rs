@@ -35,8 +35,9 @@ use crate::Reading;
 
 pub use branches::Folder;
 pub use checks::{FIX_ROUNDS, FixingOn, Hands, OTHERS_WAIT, STUCK_AFTER};
+pub use on_git::IN_TARGET;
 pub use runs::{BeforeStart, before_start};
-pub use unshipped::{Shipping, commits_in};
+pub use unshipped::{AfterLast, LEFT_OUT, Shipping, after_last, commits_in};
 
 /// Whether a task without an open or merged pull request has nothing on any of its branches, nor changes not committed:
 /// asked of git, so through [`crate::Queries::read_cards`].
@@ -76,6 +77,19 @@ pub fn worktree_of(
     let now = reading.clock.now_millis();
     let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
     branches::worktree_of(&facts, task_id, url)
+}
+
+/// Whether what is beneath one of a task's worktrees waits for Ship, whose commits it carries: asked of git, as
+/// [`built_nothing`] is.
+pub fn is_held_below(
+    connection: &Connection,
+    reading: &Reading,
+    task_id: &str,
+    (folder_id, path): (&str, &std::path::Path),
+) -> Result<bool, ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    Ok(branches::held_below(&facts, task_id, folder_id, path, 0)?.is_some())
 }
 
 /// A task's worktrees that have had a pull request: how many commits they have after the last, once it merged or closed, is
