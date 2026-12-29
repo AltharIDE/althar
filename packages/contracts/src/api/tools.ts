@@ -82,6 +82,11 @@ export const ToolRow = Schema.Struct({
   sources: Schema.Array(ToolSource),
   /** The roles that get it, in every project. A repository's own is in no role until the person turns it on. */
   roles: Schema.Array(ToolRole),
+  /**
+   * A repository's own server: a mark of its whole set-up as this row was read, which turning it on names (`SetToolRoles`),
+   * so what is turned on is what was shown. Absent for the person's own, for a skill, and from an older workspace.
+   */
+  setUp: Schema.optional(Schema.String),
   here: Schema.Record(SyncedAgent, ToolHere),
   /** The projects whose marks the person pressed out: it isn't given in them, whatever the roles say. Empty for a repository's own. */
   offIn: Schema.Array(Schema.String),
@@ -236,6 +241,8 @@ export const ToolsApi = RpcGroup.make(
       roles: Schema.Array(ToolRole),
       projectId: Schema.NullOr(Schema.String),
       repository: Schema.optional(Schema.NullOr(Schema.String)),
+      /** For a repository's own server turned on: its row's `setUp`. Refused where the file says another by now, or it is absent. */
+      setUp: Schema.optional(Schema.String),
     },
     Schema.Void,
     { socket: true },

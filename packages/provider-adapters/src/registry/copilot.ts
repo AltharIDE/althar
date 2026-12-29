@@ -23,6 +23,10 @@ export const copilotDefinition: AgentDefinition<'copilot-direct'> = {
   service: { name: 'GitHub Copilot', url: 'https://api.githubcopilot.com' },
   ownHelpers: { off: true, how: 'Althar owns the agent loop.', kept: 'Helpers are started and supervised through Althar’s tools.' },
   skills: { layout: 'plain', capabilities: ['filesystem'], via: { kind: 'env', env: (folder) => ({ ALTHAR_NATIVE_SKILLS: folder }) } },
+  // Althar's own agent: of a repository it reads only its AGENTS.md, and not that where it is untrusted (native/agent.ts).
+  // It loads no hooks, plugins or settings of a repository's, so a review's lead needs nothing more.
+  reviewing: {},
+  withoutRepositoryOnWorker: true,
   knownGaps: [
     'GitHub must allow Althar’s OAuth application and Copilot model access for the account.',
     'Copilot’s inference endpoints are a compatibility integration and may change independently of Althar.',

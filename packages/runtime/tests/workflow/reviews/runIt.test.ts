@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Exit, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../../../src/connections/connections'
@@ -15,9 +15,22 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import { reviewBriefOf, Reviews, runOutside, setRunOutside } from '../../../src/workflow/reviews/reviews'
 import * as Runtime from '../../../src/runtime'
+import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import { COMPOSE, composeOf } from '../../../src/kit/machine/machine'
-import { callTool, fakeConnectors, HOST, hosted, items, launches, listTools, runtime, sessionMetas, until } from '../../support/support'
+import {
+  callTool,
+  fakeConnectors,
+  HOST,
+  hosted,
+  items,
+  launches,
+  listTools,
+  runtime,
+  sessionMetas,
+  sessionsAsked,
+  until,
+} from '../../support/support'
 
 /*
  * "Run it" on a pull request a task reviews (a task is a conversation plus
@@ -146,6 +159,35 @@ describe('Run it', () => {
       }).pipe(Effect.provide(withQueries(github)))
     },
   )
+
+  it.live('starts an outside author’s code on an agent that leads one before it is trusted fully, and says so for another', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    const { pull } = pullRequest(at, github, true)
+    return Effect.gen(function* () {
+      const { projectId, coordinator } = yield* project(at.working)
+      yield* callTool(coordinator, 'review_pull_request', { pull_request: `#${pull.number}`, lead: { agent: 'claude-code' } })
+      const { task } = yield* reviewTask(projectId)
+      yield* until(
+        Effect.map(items(task.threadId), (all) => all.filter((item) => item.kind === 'agent_message')),
+        (all) => all.length > 0,
+      )
+      const sessions = yield* Sessions
+      yield* sessions.stop(task.threadId)
+      // Its lead changed for one that waits for the pull request to be trusted fully, as Copilot's CLI does.
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(sessions.start({ threadId: task.threadId, agentId: 'copilot' }))))
+      const said = (yield* items(task.threadId)).map((item) => JSON.stringify(item))
+      assert.isTrue(said.some((one) => one.includes('once you trust it fully') && one.includes('Choose another agent for this review')))
+      // It never got a session there.
+      assert.isFalse(sessionsAsked.some((one) => one.agentId === 'copilot'))
+      // Althar's own Copilot agent starts, still untrusted and offline.
+      yield* sessions.start({ threadId: task.threadId, agentId: 'copilot-direct' })
+      assert.isTrue(sessionsAsked.some((one) => one.agentId === 'copilot-direct'))
+      assert.deepInclude(launches.findLast((one) => one.agentId === 'copilot-direct')?.options ?? {}, { untrusted: true, offline: true })
+      yield* sessions.stop(task.threadId)
+    }).pipe(Effect.provide(withQueries(github)))
+  })
 
   it.live('runs the team’s own at once, trusted as their code, and keeps how outside code is answered', () => {
     const at = hosted()

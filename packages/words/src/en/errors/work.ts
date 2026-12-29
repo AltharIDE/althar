@@ -228,6 +228,7 @@ export const work = {
   serverRefused: {
     not_read: () => 'This Althar doesn’t read your agents’ settings.',
     not_in_repository: ({ name }: Server) => `This project’s repository has no server named ${name}.`,
+    changed: ({ name }: Server) => `${name} isn’t set up as it was shown. Look at what it runs now, then turn it on.`,
     not_had: ({ name }: Server) => `None of your agents has a server named ${name}.`,
     no_agent: () => 'Choose an agent to add it to.',
     bad_name: () => 'A server’s name is letters, digits, hyphens and underscores.',

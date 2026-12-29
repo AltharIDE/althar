@@ -135,6 +135,15 @@ export const runCommandIn = (folder: string, root: string = folder, platform: No
   fromPackage(folder, root, platform) ?? fromProcfile(folder) ?? fromMakefile(folder)
 
 /**
+ * How the repository in `folder` runs, where what is in it says so by naming a script or a target of its own, in
+ * Althar's own words for it (`npm run dev`, `make dev`); null where only a line of the repository's own writing says, as
+ * a Procfile's does, or nothing does. For what is said in Althar's own words alone: the commands a lead's
+ * sandbox lets through from the start (`policy/rules/sandboxReach.ts`).
+ */
+export const namedRunIn = (folder: string, root: string = folder, platform: NodeJS.Platform = process.platform): string | null =>
+  fromPackage(folder, root, platform)?.command ?? (fromProcfile(folder) === null ? (fromMakefile(folder)?.command ?? null) : null)
+
+/**
  * What installs the packages of the repository in `folder`, as what is in it
  * says, whether or not it says how it runs: its package.json's, or its
  * workspaces', with the package manager its lockfile names. Run as it is,

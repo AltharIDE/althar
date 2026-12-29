@@ -131,8 +131,13 @@ export const useAgentTools = (options: { readonly check?: boolean; readonly setu
     error,
     busy,
     setRoles: (kind, name, roles, repository = null) => {
+      // A repository's own server is turned on as the row the person sees sets it up: another by now is refused, and read again.
+      const setUp =
+        kind === 'server' && repository !== null
+          ? query.data?.servers.find((row) => row.name === name && row.repository === repository)?.setUp
+          : undefined
       shown(kind, name, repository, (row) => ({ ...row, roles: [...roles] }))
-      after(client.setToolRoles({ kind, name, roles, projectId: null, repository }))
+      after(client.setToolRoles({ kind, name, roles, projectId: null, repository, ...(setUp === undefined ? {} : { setUp }) }))
     },
     setInProject: (kind, name, projectId, on) => {
       shown(kind, name, null, (row) => ({ ...row, offIn: on ? row.offIn.filter((id) => id !== projectId) : [...row.offIn, projectId] }))

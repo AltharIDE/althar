@@ -1088,6 +1088,10 @@ const WORK: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'ServerRefused', why: 'not_in_repository', name: 'linear' },
     said: 'This project’s repository has no server named linear.',
   },
+  {
+    code: { _tag: 'ServerRefused', why: 'changed', name: 'linear' },
+    said: 'linear isn’t set up as it was shown. Look at what it runs now, then turn it on.',
+  },
   { code: { _tag: 'ServerRefused', why: 'not_had', name: 'linear' }, said: 'None of your agents has a server named linear.' },
   {
     code: { _tag: 'ServerRefused', why: 'bad_variable', name: '1KEY' },

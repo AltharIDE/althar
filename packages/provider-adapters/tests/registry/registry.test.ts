@@ -432,8 +432,6 @@ describe('the agent registry', () => {
     // The coordinator and a reviewer read the person's own code, with their settings, as before.
     assert.isUndefined(optionsOf().settingSources)
     assert.isUndefined(optionsOf().settings.disableAllHooks)
-    // A lead's session is never untrusted this way: the option is a review's lead's.
-    assert.isUndefined((metaOf('lead', { untrusted: true }) as { claudeCode: { options: Options } }).claudeCode.options.settingSources)
   })
 
   it('holds the coordinator’s Claude Code to its folder: commands run sandboxed, writing only there, with an open network and every command asking', () => {
@@ -530,6 +528,11 @@ describe('the agent registry', () => {
     )
   })
 
+  it('lets Althar’s own Copilot agent lead a review of outside code before it is trusted fully, and the Copilot CLI after', () => {
+    assert.isDefined(agents['copilot-direct'].reviewing)
+    assert.isUndefined(agents.copilot.reviewing)
+  })
+
   it('holds every agent that can lead a review as one, Codex included', () => {
     // Any agent leads a review (the person's note of 11 Nov): none is marked as unable to.
     for (const id of ['claude-code', 'opencode', 'codex'] as const) {
@@ -538,6 +541,50 @@ describe('the agent registry', () => {
     }
     // Codex's shell network is open; its own sandbox still decides when it asks.
     assert.isTrue(JSON.parse(agents.codex.sessionEnv?.({}, {}).CODEX_CONFIG ?? '{}')['sandbox_workspace_write.network_access'])
+  })
+
+  it('loads no settings file and runs no hook in a Claude Code lead that runs untrusted code, as Run safely has it', () => {
+    type Meta = { claudeCode: { options: { settingSources?: ReadonlyArray<string>; settings: { disableAllHooks?: boolean } } } }
+    const lead = (options?: Parameters<NonNullable<(typeof agents)['claude-code']['sessionMeta']>>[1]) =>
+      (agents['claude-code'].sessionMeta?.('lead', options) as Meta).claudeCode.options
+    const untrusted = lead({ untrusted: true, offline: true })
+    assert.deepStrictEqual(untrusted.settingSources, [])
+    assert.isTrue(untrusted.settings.disableAllHooks)
+    // A task's own lead is as it was.
+    assert.isUndefined(lead().settingSources)
+    assert.isUndefined(lead().settings.disableAllHooks)
+  })
+
+  it('starts a reader without the settings and hooks of the branch it reads, with the person’s own and its instructions', () => {
+    const without = { withoutRepositorySettings: { folders: ['/work/api', '/work/api/apps/web'] } }
+    type Options = {
+      settingSources?: ReadonlyArray<string>
+      additionalDirectories?: ReadonlyArray<string>
+      env?: Record<string, string>
+      settings: { disableAllHooks?: boolean; permissions: { deny: ReadonlyArray<string> } }
+    }
+    const reader = (options = {}) =>
+      (agents['claude-code'].sessionMeta?.('reader', options) as { claudeCode: { options: Options } }).claudeCode.options
+    const held = reader(without)
+    assert.deepStrictEqual(held.settingSources, ['user'])
+    assert.isUndefined(held.settings.disableAllHooks)
+    assert.deepStrictEqual(held.additionalDirectories, ['/work/api', '/work/api/apps/web'])
+    assert.strictEqual(held.env?.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, '1')
+    // Its own rules stay.
+    assert.include(held.settings.permissions.deny, 'Edit')
+    // Untrusted holds harder: nothing of the person's either, nor the folders' instructions.
+    const untrusted = reader({ ...without, untrusted: true })
+    assert.deepStrictEqual(untrusted.settingSources, [])
+    assert.isUndefined(untrusted.additionalDirectories)
+
+    // Which agents start in a repository so, on a worker too: the rest start a reviewer outside it.
+    assert.deepStrictEqual(
+      Object.values(agents)
+        .filter((agent) => agent.withoutRepositoryOnWorker === true)
+        .map((agent) => agent.id)
+        .toSorted(),
+      ['claude-code', 'copilot-direct'],
+    )
   })
 
   it('turns Codex’s web search and hooks off for a review’s lead, beside the person’s MCP servers switched off', () => {

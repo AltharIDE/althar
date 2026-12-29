@@ -31,10 +31,10 @@ export const toolsHandlers = ({ api, skillAct, settingLogged }: ApiKit) =>
     return {
       GetAgentTools: ({ projectId }) =>
         api(agentTools(projectId)).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.provideService(RuntimeConfig, config)),
-      SetToolRoles: ({ commandId, kind, name, roles, projectId, repository }) =>
+      SetToolRoles: ({ commandId, kind, name, roles, projectId, repository, setUp }) =>
         api(
           kind === 'server'
-            ? settingLogged('agentTools')(setToolRoles(kind, name, roles, projectId, repository ?? null))
+            ? settingLogged('agentTools')(setToolRoles(kind, name, roles, projectId, repository ?? null, setUp))
             : // A skill added from GitHub is on while any role gets it, which turns it on or off in the store, as a switch there
               // did: its files are written as it is, so it is said after.
               settingLogged(

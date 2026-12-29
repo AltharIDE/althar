@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -299,6 +300,27 @@ const canonical = (server: ServerSpec): string => {
     sorted(server.env),
     headers,
   ])
+}
+
+/**
+ * A mark of a server's whole set-up as its file writes it, but for the order of its variables and headers: what a choice
+ * about a server is kept by, so it holds for what the server ran when it was made. Stricter
+ * than `sameServer`, which reads two agents' ways of writing one server as the same: HTTP and SSE are told apart here, and
+ * so is the case of a variable's name, since each changes what a session runs.
+ */
+export const setUpOf = (server: ServerSpec): string => {
+  const sorted = (values: Readonly<Record<string, string>> | undefined) =>
+    Object.entries(values ?? {}).sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
+  const whole = [
+    server.transport,
+    server.command ?? null,
+    server.args ?? [],
+    sorted(server.env),
+    server.url ?? null,
+    sorted(server.headers),
+    server.tokenVariable ?? null,
+  ]
+  return createHash('sha256').update(JSON.stringify(whole)).digest('hex')
 }
 
 /** Whether two agents set a server up the same way: the same command, arguments and environment, or address and headers. */

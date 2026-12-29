@@ -17,6 +17,7 @@ import type {
   ToolSignIn,
   ToolSource,
 } from '@althar/contracts'
+import { codedError } from '@althar/contracts'
 import {
   agents as registry,
   agentServers,
@@ -30,6 +31,7 @@ import {
   repositoryServers,
   runsOf,
   type ServerSpec,
+  setUpOf,
   SYNCED_AGENTS,
   type SyncedAgent,
 } from '@althar/provider-adapters'
@@ -47,6 +49,8 @@ import * as skills from './skillSync'
 import { describe as describeInstall } from './skills'
 import { programOf } from './workerMcp'
 import { timestamp } from '../../store/records/records'
+import { contentOf } from '../../store/threads/itemContent'
+import { addItem, type ItemPlace } from '../../store/threads/threads'
 
 /*
  * The person's own MCP servers and skills (ADR-097), as Settings shows them
@@ -69,6 +73,8 @@ const Roles = Schema.Struct({
     Schema.Struct({
       all: Schema.optional(Schema.Array(Schema.String)),
       projects: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+      /** For a repository's own server: its set-up as the person chose its roles (`setUpOf`), which they hold for and no other. */
+      runs: Schema.optional(Schema.String),
     }),
   ),
   skill: Schema.Record(
@@ -124,23 +130,41 @@ const writeRoles = (change: (roles: Roles) => Roles) =>
       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
   })
 
+/**
+ * Which roles get a server or skill. A repository's own server is chosen as it is set up now: what its `.mcp.json`
+ * says it runs is kept with the choice (`runs`), which holds only while it still says so (`repositoryRoles`). `seen` is
+ * the set-up the person saw as they chose (a row's `setUp`): turned on as another than the file has now, or as none, it
+ * is refused. Turning it off is always taken. One the file doesn't have is chosen as nothing.
+ */
 export const setToolRoles = (
   kind: 'server' | 'skill',
   name: string,
   chosen: ReadonlyArray<ToolRole>,
   projectId: string | null,
   repository: string | null = null,
+  seen?: string,
 ) =>
-  writeRoles((roles) => {
-    const key = toolKey(name, repository)
-    const kept = roles[kind][key] ?? {}
-    return {
-      ...roles,
-      [kind]: {
-        ...roles[kind],
-        [key]: projectId === null ? { ...kept, all: [...chosen] } : { ...kept, projects: { ...kept.projects, [projectId]: [...chosen] } },
-      },
-    }
+  Effect.gen(function* () {
+    const own = kind === 'server' && repository !== null
+    const spec = own ? (yield* repositoryServersOf(repository)).find((one) => one.name === name) : undefined
+    if (spec !== undefined && chosen.length > 0 && seen !== setUpOf(spec))
+      return yield* Effect.fail(codedError({ _tag: 'ServerRefused', why: 'changed', name }))
+    yield* writeRoles((roles) => {
+      const key = toolKey(name, repository)
+      const { runs, ...before } = (roles[kind][key] ?? {}) as Roles['server'][string]
+      // What was chosen for another set-up goes with it: no role of an earlier choice takes this one's.
+      const kept = own && runs !== (spec === undefined ? undefined : setUpOf(spec)) ? {} : before
+      return {
+        ...roles,
+        [kind]: {
+          ...roles[kind],
+          [key]: {
+            ...(projectId === null ? { ...kept, all: [...chosen] } : { ...kept, projects: { ...kept.projects, [projectId]: [...chosen] } }),
+            ...(spec === undefined ? {} : { runs: setUpOf(spec) }),
+          },
+        },
+      }
+    })
   })
 
 /** One project's mark pressed out (no role gets it there) or back in (its project's choice cleared, so the roles apply again). */
@@ -183,11 +207,68 @@ export const repositoryServersOf = (projectId: string) =>
   })
 
 /**
- * Whether the person has turned a repository's own server on in a project: it is in no role until they do, so its
- * command is one nobody has chosen to run. What reads it stays passive until then (`coordinator/tools/mcpAdd.ts`).
+ * The roles a repository's own server is in, in its project: those the person chose, only while it is set up as it was
+ * when they chose (`setUpOf`). Their choice is of what it ran then: one whose command, arguments, environment or address
+ * changed since is in no role until they turn it on again, and so is one chosen before its set-up was kept.
  */
-export const repositoryServerOn = (name: string, projectId: string) =>
-  Effect.map(readRoles, (roles) => rolesOf(roles, 'server', toolKey(name, projectId), projectId, []).length > 0)
+const repositoryRoles = (roles: Roles, spec: ServerSpec, project: string, projectId: string | null): ReadonlyArray<ToolRole> => {
+  const key = toolKey(spec.name, project)
+  return roles.server[key]?.runs === setUpOf(spec) ? rolesOf(roles, 'server', key, projectId, []) : []
+}
+
+/**
+ * Whether the person has turned a repository's own server on in a project, as `spec` sets it up: it is in no role until
+ * they do, so its command is one nobody has chosen to run. What reads it stays passive until then, and asks about the very
+ * set-up it would run (`coordinator/tools/mcpAdd.ts`).
+ */
+export const repositoryServerOn = (spec: ServerSpec, projectId: string) =>
+  Effect.map(readRoles, (roles) => repositoryRoles(roles, spec, projectId, projectId).length > 0)
+
+/**
+ * The project's repositories' own servers a role was given, which it no longer is for being set up another way than the
+ * person turned on: each with what it runs now, for its session to say so rather than start without a word.
+ */
+export const changedRepositoryServers = (role: ToolRole, projectId: string) =>
+  Effect.gen(function* () {
+    const roles = yield* readRoles
+    return (yield* repositoryServersOf(projectId)).flatMap((spec) => {
+      const key = toolKey(spec.name, projectId)
+      const chosen = rolesOf(roles, 'server', key, projectId, [])
+      return chosen.includes(role) && repositoryRoles(roles, spec, projectId, projectId).length === 0
+        ? [{ name: spec.name, runs: runsOf(mask(spec)) }]
+        : []
+    })
+  }).pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<{ readonly name: string; readonly runs: string }>)))
+
+/**
+ * Says the repository's own servers a session started without for being set up another way since the person turned them on
+ * (`changedRepositoryServers`), but for those of a name it was `given`: a quiet line for each set-up, once in a thread.
+ */
+export const sayChangedServers = (
+  place: ItemPlace,
+  role: ToolRole,
+  given: ReadonlyArray<string>,
+  /** Its agent, as the line names it. */
+  agent: string,
+) =>
+  Effect.gen(function* () {
+    const changed = (yield* changedRepositoryServers(role, place.projectId)).filter((one) => !given.includes(one.name))
+    if (changed.length === 0) return
+    const sql = yield* SqlClient.SqlClient
+    const notices = yield* sql<{ content: string }>`
+      SELECT content FROM thread_items WHERE thread_id = ${place.threadId} AND kind = 'notice'`
+    const said = new Set(notices.map(({ content }) => contentOf('notice', content)?.description))
+    for (const { name, runs } of changed) {
+      const description = `Its .mcp.json isn’t known to be as it was when you turned it on. It now runs: ${runs}. Turn it on again in Settings to give it as it is now.`
+      if (said.has(description)) continue
+      yield* addItem(place, 'notice', {
+        source: 'runtime',
+        severity: 'info',
+        title: `${agent} started without the repository’s ${name} server.`,
+        description,
+      })
+    }
+  })
 
 /** Whether an agent that runs a server is signed in to it, as its own check last said; unknown for one that doesn't run it. */
 export const signInOf = (health: HealthRecord, spec: ServerSpec | undefined, agent: SyncedAgent): ToolSignIn => {
@@ -835,7 +916,8 @@ export const agentTools = (projectId: string | null) =>
           name: spec.name,
           about: runsOf(mask(spec)),
           sources: [{ from: 'repository', where: '.mcp.json' }],
-          roles: [...rolesOf(roles, 'server', toolKey(spec.name, project), projectId, [])],
+          roles: [...repositoryRoles(roles, spec, project, projectId)],
+          setUp: setUpOf(spec),
           // Sync never carries a repository's own: it is in none of the person's agents' files.
           here: eachSynced(() => 'missing'),
           offIn: [],
@@ -970,7 +1052,7 @@ export const expandedSpec = (spec: ServerSpec): ServerSpec => {
  * name as they start, and Claude Code loads only what it is given, so a
  * session gets exactly these, beside Althar's own, whichever agent it runs.
  * Then the project's repositories' own, those the person turned on for the
- * role, read from the project's own checkouts; `ownRepository` false gives
+ * role as they are set up now (`repositoryRoles`), read from the project's own checkouts; `ownRepository` false gives
  * none of them, for a review of a pull request from outside the project.
  */
 export const serversFor = (role: ToolRole, projectId: string, http: boolean, ownRepository = true) =>
@@ -1004,7 +1086,7 @@ export const serversFor = (role: ToolRole, projectId: string, http: boolean, own
         // One of the person's own of the same name is theirs: a session gets one server by a name.
         if (seen.has(spec.name)) continue
         seen.add(spec.name)
-        give(spec, rolesOf(roles, 'server', toolKey(spec.name, projectId), projectId, []))
+        give(spec, repositoryRoles(roles, spec, projectId, projectId))
       }
     config.workers?.wantServerPrograms?.(programs)
     return given

@@ -4,12 +4,22 @@ import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 
-import { agentTools, serversFor, setToolInProject, setToolRoles } from '../../../src/agents/tools/agentTools'
+import {
+  agentTools,
+  changedRepositoryServers,
+  repositoryServerOn,
+  repositoryServersOf,
+  serversFor,
+  setToolInProject,
+  setToolRoles,
+} from '../../../src/agents/tools/agentTools'
+import { Sessions } from '../../../src/sessions/sessions'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { homeWith } from '../../support/agentHome'
-import { repository, runtime } from '../../support/support'
+import { items, repository, runtime } from '../../support/support'
 
 /*
  * The person's servers as Settings' tiles read them (ADR-097): how each
@@ -36,6 +46,18 @@ const withHealth = (folder: string, servers: Record<string, unknown>) => {
   mkdirSync(folder, { recursive: true })
   writeFileSync(join(folder, 'mcp-health.json'), JSON.stringify({ checkedAt: '2026-11-08T09:00:00.000Z', servers }))
 }
+
+/** The person turning a repository's own server on, as the window does: as the row they see sets it up. */
+const chosen = (
+  name: string,
+  roles: ReadonlyArray<'lead' | 'reviewer' | 'coordinator'>,
+  repository: string,
+  projectId: string | null = null,
+) =>
+  Effect.gen(function* () {
+    const row = (yield* agentTools(null)).servers.find((one) => one.name === name && one.repository === repository)
+    yield* setToolRoles('server', name, roles, projectId, repository, row?.setUp)
+  })
 
 const openProject = (path: string) =>
   Effect.gen(function* () {
@@ -179,7 +201,7 @@ describe('a repository’s own servers', () => {
         'docs',
       )
 
-      yield* setToolRoles('server', 'docs', ['lead'], null, projectId)
+      yield* chosen('docs', ['lead'], projectId, null)
       const docs = (yield* agentTools(projectId)).servers.find((one) => one.name === 'docs' && one.repository === projectId)
       assert.deepStrictEqual(docs?.roles, ['lead'])
       // Kept apart from the person's own `local`, whose roles are still every role's.
@@ -209,12 +231,161 @@ describe('a repository’s own servers', () => {
         'docs',
       )
       // Turning on the repository's `local` gives the person's own, never two of a name.
-      yield* setToolRoles('server', 'local', ['lead'], null, projectId)
+      yield* chosen('local', ['lead'], projectId, null)
       const given = (yield* serversFor('lead', projectId, true)).filter((one) => one.name === 'local')
       assert.deepStrictEqual(
         given.map((one) => (one.type === 'stdio' ? one.command : '')),
         ['srv'],
       )
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
+  })
+
+  it.live('are given only as they were set up when the person turned them on', () => {
+    const { home, folder } = homeOf()
+    const own = repository()
+    const says = (docs: unknown) => writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: { docs } }))
+    const first = { command: 'docs-mcp', args: ['--serve'], env: { DOCS_TOKEN: '${DOCS_TOKEN}' } }
+    says(first)
+    return Effect.gen(function* () {
+      const projectId = yield* openProject(own)
+      const given = Effect.map(serversFor('lead', projectId, true), (servers) => servers.filter((one) => one.name === 'docs'))
+      const on = Effect.flatMap(repositoryServersOf(projectId), ([spec]) => repositoryServerOn(spec!, projectId))
+      const row = Effect.map(agentTools(projectId), (tools) =>
+        tools.servers.find((one) => one.name === 'docs' && one.repository === projectId),
+      )
+      yield* chosen('docs', ['lead'], projectId, null)
+      assert.deepStrictEqual(
+        (yield* given).map((one) => (one.type === 'stdio' ? [one.command, ...one.args] : [])),
+        [['docs-mcp', '--serve']],
+      )
+      assert.isTrue(yield* on)
+      assert.deepStrictEqual(yield* changedRepositoryServers('lead', projectId), [])
+
+      // The same name, set up another way since: its command, its arguments, its environment or its address. None of them
+      // is what the person turned on, so none is given.
+      for (const changed of [
+        { ...first, command: 'docs-other' },
+        { ...first, args: ['--serve', '--verbose'] },
+        { ...first, env: { ...first.env, DOCS_LANGUAGE: 'hu' } },
+        { type: 'http', url: 'https://docs.example.test/mcp' },
+      ]) {
+        says(changed)
+        assert.deepStrictEqual(yield* given, [], JSON.stringify(changed))
+        assert.isFalse(yield* on)
+        assert.deepStrictEqual((yield* row)?.roles, [])
+        assert.deepStrictEqual(
+          (yield* changedRepositoryServers('lead', projectId)).map((one) => one.name),
+          ['docs'],
+        )
+        // Not said to a role it was never chosen for.
+        assert.deepStrictEqual(yield* changedRepositoryServers('reviewer', projectId), [])
+      }
+      // What it runs now is what its tile and the line about it say.
+      says({ ...first, command: 'docs-other' })
+      assert.strictEqual((yield* row)?.about, 'docs-other --serve')
+      assert.strictEqual((yield* changedRepositoryServers('lead', projectId))[0]?.runs, 'docs-other --serve')
+
+      // Back as it was chosen, the choice holds again: it was of that set-up, in whatever order its file writes it.
+      says({ args: ['--serve'], env: { DOCS_TOKEN: '${DOCS_TOKEN}' }, command: 'docs-mcp' })
+      assert.lengthOf(yield* given, 1)
+      assert.deepStrictEqual((yield* row)?.roles, ['lead'])
+
+      // Turned on again as it is now, it is given as it is now.
+      says({ command: 'docs-next', args: ['--stdio'] })
+      assert.deepStrictEqual(yield* given, [])
+      yield* chosen('docs', ['lead', 'reviewer'], projectId, null)
+      assert.deepStrictEqual(
+        (yield* given).map((one) => (one.type === 'stdio' ? [one.command, ...one.args] : [])),
+        [['docs-next', '--stdio']],
+      )
+      assert.deepStrictEqual(yield* changedRepositoryServers('lead', projectId), [])
+
+      // A choice for one project alone isn't carried to another set-up by a choice for all.
+      yield* chosen('docs', ['lead'], projectId, projectId)
+      says({ command: 'docs-third' })
+      yield* chosen('docs', ['reviewer'], projectId, null)
+      assert.deepStrictEqual((yield* row)?.roles, ['reviewer'])
+      assert.deepStrictEqual(yield* given, [])
+      yield* chosen('docs', ['lead', 'reviewer'], projectId, null)
+
+      // A choice kept before its set-up was, is off until turned on again.
+      const sql = yield* SqlClient.SqlClient
+      const [kept] = yield* sql<{ value: string }>`SELECT value FROM settings WHERE key = 'agent_tools'`
+      const roles = JSON.parse(kept!.value) as { server: Record<string, { runs?: string }> }
+      const key = `@${projectId}/docs`
+      assert.isString(roles.server[key]?.runs)
+      delete roles.server[key]!.runs
+      yield* sql`UPDATE settings SET value = ${JSON.stringify(roles)} WHERE key = 'agent_tools'`
+      assert.deepStrictEqual(yield* given, [])
+      assert.isFalse(yield* on)
+      assert.deepStrictEqual((yield* row)?.roles, [])
+
+      // One taken out of the file, then turned on: there is nothing to choose, so nothing is kept as chosen.
+      writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: {} }))
+      yield* chosen('docs', ['lead'], projectId, null)
+      says({ command: 'docs-other' })
+      assert.deepStrictEqual(yield* given, [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
+  })
+
+  it.live('are turned on only as they were shown: one that changed since is refused, and off', () => {
+    const { home, folder } = homeOf()
+    const own = repository()
+    const says = (command: string) => writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: { docs: { command } } }))
+    says('docs-mcp')
+    return Effect.gen(function* () {
+      const projectId = yield* openProject(own)
+      const row = Effect.map(agentTools(null), (tools) => tools.servers.find((one) => one.name === 'docs' && one.repository === projectId))
+      const shown = (yield* row)?.setUp
+      assert.isString(shown)
+      // The file says another by the press.
+      says('docs-other')
+      const refused = yield* Effect.flip(setToolRoles('server', 'docs', ['lead'], null, projectId, shown))
+      assert.include(String((refused as Error).message), 'isn’t set up as it was shown')
+      // Nor is it turned on without saying what was shown.
+      yield* Effect.flip(setToolRoles('server', 'docs', ['lead'], null, projectId))
+      assert.deepStrictEqual((yield* row)?.roles, [])
+      assert.isUndefined((yield* serversFor('lead', projectId, true)).find((one) => one.name === 'docs'))
+      // Read again, it is turned on as it is now; and turned off whatever was shown.
+      yield* setToolRoles('server', 'docs', ['lead'], null, projectId, (yield* row)?.setUp)
+      assert.deepStrictEqual((yield* row)?.roles, ['lead'])
+      says('docs-mcp')
+      yield* setToolRoles('server', 'docs', [], null, projectId, 'other')
+      assert.deepStrictEqual((yield* row)?.roles, [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
+  })
+
+  it.live('are said in the thread, once, where one changed since it was turned on', () => {
+    const { home, folder } = homeOf()
+    const own = repository()
+    const says = (command: string) =>
+      writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: { docs: { command, env: { DOCS_TOKEN: 'word-of-its-own' } } } }))
+    return Effect.gen(function* () {
+      const projectId = yield* openProject(own)
+      const created = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Read the docs' }),
+        projectId,
+        title: 'Read the docs',
+      })
+      says('docs-mcp')
+      yield* chosen('docs', ['lead'], projectId, null)
+      const sessions = yield* Sessions
+      const started = Effect.gen(function* () {
+        yield* sessions.start({ threadId: created.threadId, agentId: 'claude-code' })
+        yield* sessions.stop(created.threadId)
+        return (yield* items(created.threadId)).filter(
+          (item) => item.kind === 'notice' && String(item.content.title ?? '').endsWith('started without the repository’s docs server.'),
+        )
+      })
+      assert.lengthOf(yield* started, 0)
+      says('docs-other')
+      const [said] = yield* started
+      assert.include(String(said?.content.description), 'It now runs: docs-other.')
+      // What it is given, it isn't shown.
+      assert.notInclude(JSON.stringify(said), 'word-of-its-own')
+      assert.lengthOf(yield* started, 1)
+      says('docs-again')
+      assert.lengthOf(yield* started, 2)
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
   })
 })

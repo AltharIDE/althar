@@ -17,6 +17,8 @@ import {
   repositoryServers,
   runsOf,
   sameServer,
+  type ServerSpec,
+  setUpOf,
   serverFiles,
 } from '../../src/servers/agentServers'
 
@@ -214,5 +216,27 @@ describe('each agent’s servers, read into one shape', () => {
     expect(sameServer(written, { ...written, transport: 'sse', headers: { Authorization: 'Bearer {env:T}' } })).toBe(true)
     expect(asWritten(written, written)).toBe(true)
     expect(asWritten({ ...written, off: true }, written)).toBe(false)
+  })
+})
+
+describe('a server’s set-up, as a choice about it is kept', () => {
+  const stdio: ServerSpec = { name: 'docs', transport: 'stdio', command: 'docs-mcp', args: ['--serve'], env: { A: '1', B: '2' } }
+  const remote: ServerSpec = { name: 'docs', transport: 'http', url: 'https://docs.example.test/mcp', headers: { 'X-One': '1' } }
+
+  it('is another for anything that changes what a session runs, where two agents’ files would read alike', () => {
+    // A session is given an HTTP server and not an SSE one.
+    expect(sameServer(remote, { ...remote, transport: 'sse' })).toBe(true)
+    expect(setUpOf(remote)).not.toBe(setUpOf({ ...remote, transport: 'sse' }))
+    // A variable's name reaches the program in the case it is written in.
+    const variable = (name: string): ServerSpec => ({ ...stdio, env: { [name]: 'x' } })
+    expect(sameServer(variable('Authorization'), variable('AUTHORIZATION'))).toBe(true)
+    expect(setUpOf(variable('Authorization'))).not.toBe(setUpOf(variable('AUTHORIZATION')))
+    for (const other of [{ command: 'docs-other' }, { args: ['--serve', '-x'] }, { args: ['--serve -x'] }, { env: { A: '1', B: '3' } }])
+      expect(setUpOf({ ...stdio, ...other })).not.toBe(setUpOf(stdio))
+    expect(setUpOf({ ...remote, headers: { 'X-One': '2' } })).not.toBe(setUpOf(remote))
+  })
+
+  it('is the same whatever order its variables are written in', () => {
+    expect(setUpOf({ ...stdio, env: { B: '2', A: '1' } })).toBe(setUpOf(stdio))
   })
 })

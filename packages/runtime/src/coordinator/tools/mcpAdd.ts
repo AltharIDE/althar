@@ -83,14 +83,19 @@ const refused = () => ServerRefused.of({ why: 'not_read' })
 /**
  * One server opened out: for one of the person's, each agent's own file as it keeps it, or would where it isn't
  * there; for a repository's own, its `.mcp.json`. With the count of its tools, where Althar's own check could read it.
- * A repository's own is only asked once the person has turned it on: reading it never runs a command nobody chose.
+ * A repository's own is only asked once the person has turned it on as it was read here: reading it never runs a command
+ * nobody chose. `read` and `ask` are for a test, which says what the file held and hears what would run.
  */
-export const serverDetail = (name: string, repository: string | null) =>
+export const serverDetail = (
+  name: string,
+  repository: string | null,
+  { read = repositoryServersOf, ask = probe }: { readonly read?: typeof repositoryServersOf; readonly ask?: typeof probe } = {},
+) =>
   Effect.gen(function* () {
     const io = yield* syncIo
     if (io === undefined) return yield* Effect.fail(refused())
     if (repository !== null) {
-      const spec = (yield* repositoryServersOf(repository)).find((one) => one.name === name)
+      const spec = (yield* read(repository)).find((one) => one.name === name)
       if (spec === undefined) return yield* Effect.fail(ServerRefused.of({ why: 'not_in_repository', name }))
       const file: ToolFile = {
         agent: 'repository',
@@ -101,8 +106,8 @@ export const serverDetail = (name: string, repository: string | null) =>
         why: null,
         signIn: 'unknown',
       }
-      const probed: Probed = (yield* repositoryServerOn(name, repository))
-        ? yield* probe(spec)
+      const probed: Probed = (yield* repositoryServerOn(spec, repository))
+        ? yield* ask(spec)
         : { tools: null, why: 'It isn’t turned on here, so Althar hasn’t run it.' }
       return {
         name,

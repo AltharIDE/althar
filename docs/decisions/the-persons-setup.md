@@ -43,7 +43,13 @@ project it is in. Its servers run commands the person hasn't chosen, so each
 is off until they turn it on, for the roles they choose, and it is given only
 to sessions of that project; a server of the person's own with the same name
 wins. An outside author's review never gets one (`serversFor`'s
-`ownRepository`).
+`ownRepository`). Turning one on is a choice of what it runs then: its
+whole set-up (command, arguments, environment, address, headers) is
+kept by a hash with the choice, and one that changed since is
+given to no session, and shows as off, until the person turns it on again.
+What is turned on is the set-up the tile showed: where the file says another
+by the press, it is refused and the tiles are read again.
+The thread says so once for each set-up, with what it runs now.
 
 **Each server's tile** shows what waits on the person first: why its last
 start failed, then that it runs two ways or isn't signed in. Opened, it shows
@@ -460,3 +466,4 @@ goes on is open.
 - 7 Dec 2026: when part of the person's own setup doesn't load (DEV-269, first made as #1092). Claude Code and Codex are asked what they load, in the copies their sessions run, without a turn, a hook or a server, and only as Settings opens, and Althar reads the rest itself. Settings marks each part under its agent's accounts, and a skill on its tile.
 - 7 Dec 2026: the person's instructions (DEV-271): a set for every project and one for each, in the coordinator's and every lead's brief, every project's first, and from their next turn once changed; not a reviewer's or a helper's, and changed by the person alone, from the workspace's own window (a window on another computer shows them, held). Kept by scope, so a preset's set can be added later without moving them.
 - 19 Dec 2026: the person's MCP servers run on a worker (DEV-294). One that starts as a command goes with its arguments and environment on the agent's own input, the worker finds its program or installs a package runner into its own folder without root, and the thread names each server left out, with why ([MCP servers](#mcp-servers)).
+- 28 Dec 2026: turning on a repository's own MCP server holds for its set-up as it was then; one changed since, or turned on before this was kept, is off until turned on again.
