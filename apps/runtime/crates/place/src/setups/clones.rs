@@ -6,7 +6,7 @@
 //! Each is made file by file, never over or into what is there: every file and folder is made anew, or the copy fails. All
 //! of it waits on the disk.
 
-use std::fs::{File, FileTimes, Metadata, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -167,7 +167,7 @@ fn fill(from: &Path, to: &Path, looked: &Metadata, how: How<'_>) -> io::Result<(
 
 #[cfg(unix)]
 fn keep_times(to: &Path, looked: &Metadata) -> io::Result<()> {
-    let times = FileTimes::new()
+    let times = std::fs::FileTimes::new()
         .set_accessed(looked.accessed()?)
         .set_modified(looked.modified()?);
     match File::open(to) {
