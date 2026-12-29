@@ -48,6 +48,18 @@ impl Cause {
     pub async fn over<F: Future>(self, work: F) -> F::Output {
         ANSWERED.scope(self, work).await
     }
+
+    /// The same `work`, caused as what the task asking for it now is, where that answers a command: for a part of the
+    /// answer done by work of its own.
+    pub fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
+        let answering = ANSWERED.try_with(Clone::clone).ok();
+        async move {
+            match answering {
+                Some(cause) => cause.over(work).await,
+                None => work.await,
+            }
+        }
+    }
 }
 
 type Told = Arc<dyn Fn() + Send + Sync>;

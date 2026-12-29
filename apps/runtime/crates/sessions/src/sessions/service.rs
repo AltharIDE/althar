@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use althar_kit::background::{Exit, Scope};
 use althar_kit::errors::ErrorCode;
-use althar_record::Envelope;
+use althar_record::{Cause, Envelope};
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::{ActError, Lane};
 use futures_util::future::{join, join_all};
@@ -114,7 +114,7 @@ impl Sessions {
     /// accepted with nothing told of it.
     pub async fn send(&self, message: Message) -> Result<Accepted, ActError> {
         let core = self.0.clone();
-        let sending = async move { core.send(message).await };
+        let sending = Cause::carried(async move { core.send(message).await });
         let sending = self
             .0
             .background

@@ -19,8 +19,13 @@ const PASSED_OVER = new Set(['.gitconfig', '.cache', '.bun', '.npm'])
 
 const mode = (bits: number) => (bits & 0o777).toString(8)
 
-const digest = (bytes: Uint8Array) =>
-  bytes.length <= 400 ? Buffer.from(bytes).toString('utf8') : createHash('sha256').update(bytes).digest('hex')
+/** What a file holds, or its digest where that is long: one of text that names the run's folder says it as every run would. */
+const digest = (bytes: Buffer, root: string) => {
+  const text = bytes.toString('utf8')
+  if (bytes.length <= 400) return text
+  const alike = text.includes(root) ? text.replaceAll(root, '<run>') : bytes
+  return createHash('sha256').update(alike).digest('hex')
+}
 
 /**
  * An index of git's kept beside its repositories, as what it stages: the rest of it is when git looked at each file, and
@@ -59,12 +64,12 @@ const said = (home: Home, path: string, ...args: ReadonlyArray<string>) => {
 }
 
 /** The repository's hooks, each with its mode, but the samples git makes. */
-const hooksOf = (git: string) => {
+const hooksOf = (git: string, root: string) => {
   try {
     return readdirSync(join(git, 'hooks'))
       .filter((name) => !name.endsWith('.sample'))
       .toSorted()
-      .map((name) => `${mode(lstatSync(join(git, 'hooks', name)).mode)} ${name} ${digest(readFileSync(join(git, 'hooks', name)))}`)
+      .map((name) => `${mode(lstatSync(join(git, 'hooks', name)).mode)} ${name} ${digest(readFileSync(join(git, 'hooks', name)), root)}`)
   } catch {
     return []
   }
@@ -82,7 +87,7 @@ export const diskOf = (home: Home): Readonly<Record<string, unknown>> => {
     }
     if (!found.isDirectory()) {
       const bytes = readFileSync(path)
-      disk[at] = { mode: mode(found.mode), holds: stagedIn(bytes) ?? digest(bytes) }
+      disk[at] = { mode: mode(found.mode), holds: stagedIn(bytes) ?? digest(bytes, home.root) }
       return
     }
     disk[at] = `folder ${mode(found.mode)}`
@@ -97,7 +102,7 @@ export const diskOf = (home: Home): Readonly<Record<string, unknown>> => {
               worktrees: said(home, path, 'worktree', 'list', '--porcelain'),
               refs: said(home, path, 'for-each-ref', '--format=%(refname) %(objectname) %(symref)'),
               config: said(home, path, 'config', '--local', '--list'),
-              hooks: hooksOf(join(path, '.git')),
+              hooks: hooksOf(join(path, '.git'), home.root),
             }
           : {}),
       }

@@ -118,11 +118,11 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       }
       const turns = script(scenario.turns)
       const { path, received, waiting } = yield* scriptServer(turns)
+      const whole = yield* Effect.scope
       let launches = 0
       const launched = (clock: string) =>
         Effect.gen(function* () {
-          const running = yield* Scope.make()
-          yield* Effect.addFinalizer((exit) => Scope.close(running, exit))
+          const running = yield* Scope.fork(whole)
           // Each launch's ids its own, as the ones before are in the store.
           const ids = ++launches === 1 ? scenario.name : `${scenario.name}, launch ${launches}`
           const start = { program, home, start: { clock, ids }, script: path, waiting }

@@ -131,7 +131,7 @@ const presets = (profile: string, projectId: string) => {
  * A profile the TypeScript runtime opened, filled a little and closed: two projects, one of two repositories, tasks that
  * are open, abandoned and set aside, notes, a canvas and two presets. A runtime that opens only a profile a released Althar opened first
  * (docs/plans/native/runtime.md, 1.5) starts from it, and so does a scenario of what needs no git of its own: the
- * projects and tasks it acts on are there. Its folders stay beside it, as its record names them.
+ * projects and tasks it acts on are there. Its folders are beside it, as its record names them, and go with it into each run (home.ts).
  */
 export const openedProfile = (): Promise<string> =>
   Effect.runPromise(

@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -15,6 +16,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 /*
  * A run's own folder, and in it all a runtime and its agents touch: the profile, a copy of the seed's; the home their
@@ -83,13 +85,57 @@ const workedOn = (git: string, clock: string, place: number) => {
   for (const name of ['HEAD', 'index', 'logs/HEAD']) if (existsSync(join(git, name))) utimesSync(join(git, name), at, at)
 }
 
-/** A run's folder, its profile a copy of the one at `from`, or none yet. */
+/** What a profile's own run had beside it, which its record and git name by where it is. */
+const BESIDE = ['worktrees', 'repositories']
+
+/** Says a copy's folders where git names them: a worktree's `.git` file, and its repository's `gitdir` for it. */
+const linkedAgain = (folder: string, from: string, to: string) => {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name)
+    if (entry.isDirectory()) linkedAgain(path, from, to)
+    else if (entry.isFile() && (entry.name === '.git' || entry.name === 'gitdir'))
+      writeFileSync(path, readFileSync(path, 'utf8').replaceAll(from, to))
+  }
+}
+
+/** Says a copy's folders where its record names them. */
+const recordedAgain = (profile: string, from: string, to: string) => {
+  const db = new DatabaseSync(join(profile, 'althar.sqlite'))
+  const quoted = (name: unknown) => `"${String(name)}"`
+  try {
+    for (const { name: table } of db
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'")
+      .all())
+      for (const { name: column, type } of db.prepare(`SELECT name, type FROM pragma_table_info(?)`).all(String(table)))
+        if (type === 'TEXT')
+          db.prepare(
+            `UPDATE ${quoted(table)} SET ${quoted(column)} = replace(${quoted(column)}, ?, ?) WHERE instr(${quoted(column)}, ?) > 0`,
+          ).run(from, to, from)
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * A run's folder, its profile a copy of the one at `from`, or none yet. What that one's run had beside it, its projects'
+ * repositories and its tasks' folders, is copied with it, and named where the copy is: a run that moved, removed or
+ * committed in the seed's own would change what every other run finds.
+ */
 export const homeOn = (from: string | undefined, clock: string): Home => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-run-')))
   const inside = (name: string) => join(root, name)
   for (const name of ['home', 'tmp', 'worktrees', 'logs', 'repositories', 'folders']) mkdirSync(inside(name))
   const profile = inside('profile')
-  if (from !== undefined) cpSync(from, profile, { recursive: true })
+  if (from !== undefined) {
+    cpSync(from, profile, { recursive: true })
+    const seeds = dirname(realpathSync(from))
+    const had = BESIDE.filter((name) => existsSync(join(seeds, name)))
+    for (const name of had) {
+      cpSync(join(seeds, name), inside(name), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true })
+      linkedAgain(inside(name), seeds, root)
+    }
+    if (had.length > 0) recordedAgain(profile, seeds, root)
+  }
   writeFileSync(
     join(inside('home'), '.gitconfig'),
     '[user]\n\tname = Test\n\temail = test@althar.test\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n',
