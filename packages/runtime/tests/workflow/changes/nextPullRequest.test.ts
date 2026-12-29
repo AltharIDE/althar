@@ -28,11 +28,11 @@ import { fakeConnectors, HOST, hosted, notices, runtime, until } from '../../sup
  * it, whose task isn't done yet.
  */
 
-const runtimeWith = (github: FakeService) =>
+const runtimeWith = (github: FakeService, database = ':memory:') =>
   Queries.layer.pipe(
     Layer.provideMerge(
       runtime(
-        ':memory:',
+        database,
         {},
         {
           connectors: fakeConnectors({ github }),
@@ -209,6 +209,66 @@ describe('a task’s next pull request, from its worktree as it is', () => {
       assert.strictEqual(git(task.path, 'rev-parse', 'althar/add-a-retry'), mine)
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), main)
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+})
+
+describe('a move onto the next pull request’s branch, cut short before it is recorded', () => {
+  const on = (path: string) => git(path, 'rev-parse', '--abbrev-ref', 'HEAD')
+
+  it.live('is put back at once where the record fails, and made again at the next press', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* merged(working, bare, github)
+      const head = commitIn(task.path, 'slider.txt', 'Slider')
+      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TRIGGER stop BEFORE UPDATE OF branch ON folders BEGIN SELECT RAISE(ABORT, 'stopped here'); END`
+      yield* Effect.flip((yield* Runs).publish(task.taskId))
+      assert.deepStrictEqual([on(task.path), git(task.path, 'rev-parse', 'HEAD')], ['althar/add-a-retry', head])
+      assert.strictEqual(git(task.path, 'for-each-ref', 'refs/althar/moving', 'refs/heads/althar/add-a-retry-2'), '')
+      yield* sql`DROP TRIGGER stop`
+      yield* (yield* Runs).publish(task.taskId)
+      assert.strictEqual(github.changes[1]?.source, 'althar/add-a-retry-2')
+      assert.strictEqual(git(task.path, 'log', '-1', '--format=%s', 'althar/add-a-retry-2'), 'Slider')
+      assert.strictEqual(git(task.path, 'for-each-ref', 'refs/althar/moving'), '')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('is put back as Althar next starts, with what was committed since', () => {
+    const { working, bare, github } = onGitHub()
+    const database = join(mkdtempSync(join(tmpdir(), 'althar-moving-')), 'althar.sqlite')
+    return Effect.gen(function* () {
+      const task = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const task = yield* merged(working, bare, github)
+          commitIn(task.path, 'slider.txt', 'Slider')
+          yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
+          const sql = yield* SqlClient.SqlClient
+          const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
+          return { ...task, folderId: folder?.id ?? '' }
+        }).pipe(Effect.provide(runtimeWith(github, database))),
+      )
+      // As it stood between git's switch and the record of it, and its lead went on there.
+      git(task.path, 'fetch', '-q', bare, 'main')
+      git(task.path, 'update-ref', `refs/althar/moving/${task.folderId}/althar/add-a-retry-2`, 'FETCH_HEAD')
+      git(task.path, 'checkout', '-q', '-b', 'althar/add-a-retry-2', 'FETCH_HEAD')
+      git(task.path, 'cherry-pick', 'althar/add-a-retry')
+      commitIn(task.path, 'warmer.txt', 'Warmer')
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* until(
+            Effect.sync(() => git(task.path, 'for-each-ref', 'refs/althar/moving')),
+            (left) => left === '',
+          )
+          assert.strictEqual(on(task.path), 'althar/add-a-retry')
+          assert.strictEqual(git(task.path, 'log', '-2', '--format=%s'), 'Warmer\nSlider')
+          yield* until(cards(task.projectId), (all) => all[0]?.unshipped?.commits === 2)
+          yield* (yield* Runs).publish(task.taskId)
+          assert.strictEqual(github.changes[1]?.source, 'althar/add-a-retry-2')
+          assert.strictEqual(git(task.path, 'log', '-2', '--format=%s'), 'Warmer\nSlider')
+        }).pipe(Effect.provide(runtimeWith(github, database))),
+      )
+    })
   })
 })
 

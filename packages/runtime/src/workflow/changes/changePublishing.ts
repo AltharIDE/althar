@@ -78,6 +78,7 @@ import {
   remoteTip,
   uncommittedFiles,
 } from '../../kit/git/git'
+import { there } from '../../kit/git/standsOn'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { outward } from '../../store/records/outward'
 import { Policies, linksIssues } from '../../policy/policies'
@@ -438,6 +439,60 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       return null
     })
 
+  /** Where a move onto a next pull request's branch is marked while it is made, by its worktree and that branch: the commit it starts from. */
+  const MOVING = 'refs/althar/moving/'
+
+  /**
+   * Puts a worktree a move left between git's switch and its record back on
+   * the branch the record has: what was committed on the other since comes
+   * with it, and the other goes. Where that conflicts it stays, and so does
+   * one on neither branch, or with a pick under way that isn't the move's.
+   */
+  const putBack = (folderId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [folder] = yield* sql<{ projectId: ProjectId; threadId: string; path: string; branch: string }>`
+            SELECT w.project_id, t.id AS thread_id, w.path, w.branch FROM folders w JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
+            WHERE w.id = ${folderId}`
+      if (folder === undefined || !(yield* there(folder.path))) return
+      const { path, branch } = folder
+      const marks = yield* git(path, 'for-each-ref', '--format=%(refname) %(objectname)', `${MOVING}${folderId}/`)
+      for (const line of marks.split('\n').filter((line) => line !== '')) {
+        const [mark = '', started = ''] = line.split(' ')
+        const fresh = mark.slice(`${MOVING}${folderId}/`.length)
+        if (fresh !== branch && (yield* branchExists(path, fresh))) {
+          const on = yield* currentBranch(path)
+          if (on !== fresh && on !== branch) return
+          if ((yield* gitOutcome(path, 'rev-parse', '--verify', '-q', 'CHERRY_PICK_HEAD')).code === 0) {
+            if (!(yield* isUnder(path, 'CHERRY_PICK_HEAD', `refs/heads/${on === fresh ? branch : fresh}`))) return
+            yield* git(path, 'cherry-pick', '--abort')
+          }
+          // Those it picked are on the old branch, by their change; the rest were made since.
+          const both = `refs/heads/${branch}...refs/heads/${fresh}`
+          const since = yield* git(path, 'rev-list', '--reverse', '--no-merges', '--right-only', '--cherry-pick', both, `^${started}`)
+          yield* git(path, 'checkout', '-q', branch)
+          const commits = since.split('\n').filter((commit) => commit !== '')
+          if (commits.length > 0 && (yield* pickOnto(path, commits, yield* committerIn(path, folder))) !== null)
+            return yield* Effect.asVoid(git(path, 'checkout', '-q', fresh))
+          yield* git(path, 'branch', '-q', '-D', fresh)
+        }
+        yield* git(path, 'update-ref', '-d', mark)
+      }
+    })
+
+  /** The worktrees a move was under way in as Althar stopped, each with its task: a clone's worktrees share its marks. */
+  const stillMoving = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const clones = yield* sql<{ path: string }>`
+          SELECT DISTINCT path FROM repository_locations WHERE device_id = ${instance.deviceId} AND state = 'ready'`
+    const marked = new Set<string>()
+    for (const { path } of clones)
+      for (const mark of (yield* gitOutcome(path, 'for-each-ref', '--format=%(refname)', MOVING)).stdout.split('\n'))
+        if (mark !== '') marked.add(mark.slice(MOVING.length).split('/')[0] ?? '')
+    if (marked.size === 0) return []
+    return yield* sql<{ id: string; taskId: string }>`SELECT id, task_id FROM folders WHERE ${sql.in('id', [...marked])}`
+  })
+
   /**
    * Moves a repository's worktree onto a new branch for its next pull
    * request, the last one merged or closed with commits after it
@@ -511,6 +566,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const tail = start === null || accepted === undefined ? [] : yield* commits(source, accepted)
       if (task.acceptedHead !== undefined)
         yield* sql`UPDATE runs SET parameters = json_set(parameters, ${`$.ships.rebranching."${task.folderId}"`}, json(${JSON.stringify({ fromBranch: task.branch, fromHead: source, branch: fresh, recoveryBranch: recovery?.recoveryBranch, onto: start ?? source, copies: [...prefix, ...tail, ...carry], carry })})), revision = revision + 1 WHERE id = ${runId}`
+      // A Ship keeps its own journal of it; any other move is marked in git, and put back where it is cut short.
+      if (task.acceptedHead === undefined) yield* git(task.path, 'update-ref', `${MOVING}${task.folderId}/${fresh}`, start ?? source)
       // Who the picked commits are written as, resolved, and said, once for the switch.
       let as: Committer | undefined
       if (start === null) yield* git(task.path, 'checkout', '-q', '-b', fresh)
@@ -568,8 +625,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           yield* indexTask(taskId)
         }),
       )
+      yield* gitOutcome(task.path, 'update-ref', '-d', `${MOVING}${task.folderId}/${fresh}`)
       return { ...task, branch: fresh, baseCommit: base, ...(accepted === undefined ? {} : { acceptedHead: accepted }) }
-    })
+    }).pipe(Effect.onError(() => (task.acceptedHead === undefined ? Effect.ignore(putBack(task.folderId)) : Effect.void)))
 
   /**
    * What a next pull request says of itself, after the one it follows (ADR-034): the words of its title (the lead's, given with its
@@ -2319,7 +2377,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     leaveWorktree,
     lineIn,
     publish,
+    putBack,
     retarget,
+    stillMoving,
     askToward,
     checkToward,
     towardSettled,
