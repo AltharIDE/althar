@@ -22,7 +22,7 @@ const CHOICES: &str = "SELECT json_extract(payload, '$.nextLead.agentId'), json_
       json_extract(payload, '$.choice.agentId'), json_extract(payload, '$.resolved')
     FROM record_events WHERE type = 'provider_session.lead_choice_changed' ORDER BY sequence";
 
-fn to(agent_id: &str) -> Switch {
+pub fn to(agent_id: &str) -> Switch {
     Switch {
         asked: asked(agent_id),
         by_person: true,

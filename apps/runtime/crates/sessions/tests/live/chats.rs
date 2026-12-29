@@ -15,7 +15,7 @@ const SO_FAR: &str = "The thread so far, oldest first:";
 const HISTORY: &str = "SELECT json_extract(content, '$.title') FROM thread_items WHERE kind = 'notice' AND content LIKE '%history%'";
 
 /// An artifact's own chat, its first words said and answered.
-async fn talked() -> Runtime {
+pub async fn talked() -> Runtime {
     let runtime = Runtime::start().await;
     runtime.home.beside.execute(CHAT, []).unwrap();
     runtime
@@ -32,12 +32,12 @@ async fn talked() -> Runtime {
     runtime
 }
 
-fn prompts(runtime: &Runtime) -> Vec<String> {
+pub fn prompts(runtime: &Runtime) -> Vec<String> {
     runtime.script.played().prompts.clone()
 }
 
 /// That a prompt carries the chat on, with each of `said` in it once, the last as the turn's own words.
-fn carries_on(prompt: &str, said: &[&str]) {
+pub fn carries_on(prompt: &str, said: &[&str]) {
     assert!(
         prompt.starts_with("You are carrying on an artifact's own chat"),
         "{prompt}"
@@ -49,7 +49,7 @@ fn carries_on(prompt: &str, said: &[&str]) {
     assert!(prompt.ends_with(said.last().unwrap()), "{prompt}");
 }
 
-async fn takes_back(runtime: &Runtime, body: &str) {
+pub async fn takes_back(runtime: &Runtime, body: &str) {
     let item = "SELECT id FROM thread_items WHERE json_extract(content, '$.text') = ?1";
     let item: String = (runtime.home.beside)
         .query_row(item, [body], |row| row.get(0))

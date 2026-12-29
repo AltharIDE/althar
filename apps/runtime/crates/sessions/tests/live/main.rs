@@ -7,6 +7,7 @@
 mod chats;
 #[path = "../common/mod.rs"]
 mod common;
+mod chats_switched;
 mod going_wrong;
 mod hand_overs;
 mod here;
