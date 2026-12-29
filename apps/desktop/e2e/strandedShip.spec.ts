@@ -5,10 +5,11 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { budget } from '@althar/testing/budget'
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, quitAnyway, say, SHIP_ON_CARD, showPanes, startTask, toConversation } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { connectGitHub, openFirstProject, say, SHIP_ON_CARD, showPanes, startTask, toConversation } from './driver/flows'
 
 /*
  * A task's clock while its Ship's review waits for a place (DEV-362), in a real window on a machine that runs one agent at
@@ -19,20 +20,24 @@ import { connectGitHub, launch, openFirstProject, quitAnyway, say, SHIP_ON_CARD,
 
 const TITLE = 'Add a retry'
 const BRANCH = 'althar/add-a-retry'
+/** What its header says while its review runs. */
+const REVIEWING = 'Reviewing'
 
 const git = (cwd: string, ...args: Array<string>) =>
   execFileSync('git', ['-c', 'user.name=Host', '-c', 'user.email=host@althar.test', ...args], { cwd, encoding: 'utf8' }).trim()
 
-const header = (page: Page) => page.locator(`header[aria-label="${TITLE}"]`)
+const header = (page: Win) => page.getByRole('banner', { name: TITLE })
 
-/** Where the task stands, while its steps run: hovered, its card says who does each and for how long. */
-const steps = (page: Page) => header(page).locator('[data-status] [tabindex="0"]')
+/** Where the task stands, while its review runs: hovered, its card says who does each step and for how long. */
+const reviewing = (page: Win) => header(page).getByText(REVIEWING, { exact: true })
 
-/** How long the task has run, in seconds, as its header's card of steps says while its review waits. */
-const seconds = async (page: Page) => {
-  const card = page.getByText('Review', { exact: true }).filter({ visible: true }).last().locator('xpath=../..')
-  const said = (await card.innerText()).match(/(\d+)s\b/)
-  return said === null ? null : Number(said[1])
+/** How long the review has run, in seconds, as the header's card of steps says; null while it doesn't. */
+const seconds = async (page: Win) => {
+  const said = page
+    .getByText(/^\d+s$/)
+    .filter({ visible: true })
+    .last()
+  return (await said.count()) === 0 ? null : Number.parseInt((await said.textContent()) ?? '', 10)
 }
 
 /** The Ship as an Althar before DEV-362 left it 26 days ago: its review waiting, on a task still done since five days before. */
@@ -64,7 +69,7 @@ const leaveAsBefore = (home: string) => {
 }
 
 /** Opens the task again in a window opened again, which shows where the person was: the task, or its project's work. */
-const openAgain = async (page: Page) => {
+const openAgain = async (page: Win) => {
   await page.getByRole('navigation', { name: 'Projects' }).getByText('kestrel').click()
   const card = page.getByRole('region', { name: 'The project’s work' }).getByRole('button', { name: TITLE, exact: true })
   await expect(card.or(header(page)).first()).toBeVisible()
@@ -72,11 +77,10 @@ const openAgain = async (page: Page) => {
   await toConversation(page)
 }
 
-const shoot = (page: Page, name: string) =>
+const shoot = (page: Win, name: string) =>
   page.screenshot({
     path: `test-results/stranded-ship-${name}.png`,
     animations: 'disabled',
-    scale: 'css',
     clip: { x: 0, y: 0, width: 1180, height: 420 },
   })
 
@@ -90,11 +94,11 @@ for (const merged of [false, true])
     execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
     const name = merged ? 'merged' : 'open'
     const env = { ALTHAR_FAKE_REMOTE: remote, ALTHAR_MACHINE: '3,7' }
-    const first = await launch(home, env)
-    const { page } = first
+    const app = await launch(home, env)
+    const page = app.window
     try {
-      await page.setViewportSize({ width: 1180, height: 800 })
-      await openFirstProject(first.electronApp, page, repo)
+      await page.setSize(1180, 800)
+      await openFirstProject(app, repo)
       await connectGitHub(page)
       await say(page, `${TITLE}. [coordinator:plan] [lead:finish] [lead:edit] [review:pass] [review:wait-later]`)
       await page.getByRole('button', { name: 'Start now' }).click()
@@ -141,28 +145,28 @@ for (const merged of [false, true])
       await page.getByRole('menuitem', { name: /Stop the task/ }).click()
       await page.getByRole('button', { name: 'Back to kestrel' }).click()
       await work.getByRole('button', { name: TITLE, exact: true }).click()
-      await steps(page).hover()
+      await reviewing(page).hover()
       await expect.poll(() => seconds(page)).not.toBeNull()
       const began = (await seconds(page)) ?? 0
       await expect.poll(() => seconds(page)).toBeGreaterThan(began)
       await shoot(page, `reviewing-${name}`)
     } finally {
-      await quitAnyway(first.electronApp, first.child)
+      await app.quitAnyway()
     }
     if (!merged) return
 
     leaveAsBefore(home)
     const again = await launch(home, env)
     try {
-      await again.page.setViewportSize({ width: 1180, height: 800 })
-      await openAgain(again.page)
-      await expect(again.page.getByText('A Ship left waiting on this task has ended. Nothing went up.')).toBeVisible()
+      await again.window.setSize(1180, 800)
+      await openAgain(again.window)
+      await expect(again.window.getByText('A Ship left waiting on this task has ended. Nothing went up.')).toBeVisible()
       // Nothing under way, so no card of steps and no clock: ready, its commit still the person's to ship.
-      await expect(header(again.page).getByText(/^\d commits? not shipped$/)).toBeVisible()
-      await expect(steps(again.page)).toHaveCount(0)
-      await expect(again.page.getByText(/\d+d\b/)).toHaveCount(0)
-      await shoot(again.page, 'recovered')
+      await expect(header(again.window).getByText(/^\d commits? not shipped$/)).toBeVisible()
+      await expect(reviewing(again.window)).toHaveCount(0)
+      await expect(again.window.getByText(/\d+d\b/)).toHaveCount(0)
+      await shoot(again.window, 'recovered')
     } finally {
-      await quitAnyway(again.electronApp, again.child)
+      await again.quitAnyway()
     }
   })
