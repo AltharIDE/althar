@@ -42,8 +42,8 @@ pub struct Request {
 /// What a command answers, for its receipt.
 #[derive(Clone, Copy, Debug)]
 pub enum Gives {
-    /// Nothing, which its receipt keeps as `undefined`.
-    Nothing,
+    /// Nothing, which its receipt keeps as `undefined`; or a plain value, as it is: never `null`, which reads as nothing.
+    Plain,
     /// An object, its fields in the order the TypeScript's receipt has them.
     Fields(&'static [&'static str]),
 }

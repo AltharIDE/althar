@@ -35,6 +35,20 @@ impl Git {
             .await
     }
 
+    /// Every folder in a commit, each by its path from the repository's root, in git's order, as many as `most` and one
+    /// more where there are more.
+    pub async fn folders_in(
+        &self,
+        cwd: &Path,
+        commit: &str,
+        most: usize,
+    ) -> Result<Vec<String>, GitFailed> {
+        let listed = ["ls-tree", "-d", "-r", "-z", "--name-only", commit];
+        let listed = self.exactly(cwd, listed).await?;
+        let folders = listed.split('\0').filter(|folder| !folder.is_empty());
+        Ok(folders.take(most + 1).map(str::to_owned).collect())
+    }
+
     /// Makes a new repository in the empty folder `path`, on `main`, with a first commit and nothing in it, so a task has
     /// a commit to branch from. The commit is the person's, as git knows them; where git doesn't, Althar's. It is never
     /// signed, as signing could wait on a passphrase nobody is asked for.

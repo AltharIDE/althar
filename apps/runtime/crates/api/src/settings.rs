@@ -4,16 +4,23 @@
 use althar_record::json::Json;
 use althar_record::{WriteError, fields};
 use althar_rt_place::{instructions, settings, tool_roles};
-use althar_rt_store::{ActError, reads::first};
+use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, ReadError};
+use althar_rt_workflow::folders::wait_kept;
+use althar_rt_workflow::places;
 use althar_wire::generated::{
-    SetCoAuthorPayload, SetInstructionsPayload, SetNewProjectDefaultsPayload,
-    SetPlansAndReviewsPayload, SetPostTeamReviewsPayload, SetReviewSealPayload,
-    SetReviewSealStylePayload, SetRunOutsidePayload, SetSendMidTurnPayload, SetShipRoutePayload,
-    SetToolInProjectPayload,
+    AgentsAtOnce, AgentsAtOnceMachine, AppSettings, GetSettingChangesPayload,
+    PickToolWayPayloadKind, SetCoAuthorPayload, SetInstructionsPayload,
+    SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload, SetPostTeamReviewsPayload,
+    SetReviewSealPayload, SetReviewSealStylePayload, SetRunOutsidePayload, SetSendMidTurnPayload,
+    SetShipRoutePayload, SetToolInProjectPayload, SetToolRolesPayload, SettingChanged,
 };
+use althar_wire::rpc::NoPayload;
 use althar_wire::server::Answered;
 
 use crate::commanded::{Commanded, act};
+use crate::errors::read_failed;
+use crate::{Asked, lane};
 
 /// A switch's command: what it takes, and how it is written.
 macro_rules! switches {
@@ -84,4 +91,74 @@ pub async fn set_tool_in_project(asked: Commanded<SetToolInProjectPayload>) -> A
         tool_roles::set_in_project(writing, kind, &given.name, &given.project_id, given.on)
     })
     .await
+}
+
+/// `SetToolRoles`: a server's. A skill added from GitHub is turned on or off in its store as its roles change, which is its
+/// files: the skills' own.
+pub async fn set_tool_roles(asked: Commanded<SetToolRolesPayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        let given = &asked.payload;
+        if given.kind != PickToolWayPayloadKind::Server {
+            return Err(ActError::owed("a skill's files, as its roles change"));
+        }
+        let roles = given.roles.iter().map(|role| role.as_str().to_owned());
+        let repository = given.repository.as_ref().and_then(Option::as_deref);
+        let project_id = given.project_id.as_deref();
+        tool_roles::set_server_roles(
+            writing,
+            &given.name,
+            roles.collect(),
+            project_id,
+            repository,
+        )
+    })
+    .await
+}
+
+/// `GetSettings`.
+pub async fn get_settings((services, caller, _): Asked<NoPayload>) -> Answered<AppSettings> {
+    let read = services.queries.read(lane(&caller), |connection, reading| {
+        let switches = settings::switches(connection)?;
+        let at_once = places::at_once(connection, reading.config.machine)?;
+        Ok::<_, ReadError>(AppSettings {
+            plans_and_reviews: settings::plans_and_reviews(connection)?.into(),
+            new_projects: settings::new_project_defaults(connection)?.into(),
+            co_author: switches.co_author,
+            review_seal: switches.review_seal,
+            post_team_reviews: switches.post_team_reviews,
+            run_outside: Some(switches.run_outside),
+            send_mid_turn: Some(switches.send_mid_turn),
+            ship_route: switches.ship_route,
+            automations_paused: switches.automations_paused,
+            folder_wait: wait_kept(connection)?,
+            agents_at_once: AgentsAtOnce {
+                count: at_once.count,
+                own: at_once.own,
+                machine: AgentsAtOnceMachine {
+                    count: at_once.machine.count,
+                    cores: at_once.machine.cores,
+                    memory: at_once.machine.memory,
+                    extra: Default::default(),
+                },
+                extra: Default::default(),
+            },
+            extra: Default::default(),
+        })
+    });
+    read.await.map_err(read_failed("GetSettings"))
+}
+
+/// `GetSettingChanges`: what agents changed that still stands so. No agent changes a setting here yet, so there is none
+/// unless one did under the TypeScript, whose change is read against the setting it was to: the settings tools' own.
+pub async fn get_setting_changes(
+    (services, caller, given): Asked<GetSettingChangesPayload>,
+) -> Answered<Vec<SettingChanged>> {
+    let read = services.queries.read(lane(&caller), move |connection, _| {
+        let sql = "SELECT 1 FROM setting_changes WHERE state = 'done' AND project_id IS ?1 LIMIT 1";
+        match first(connection, sql, [&given.project_id], |_| Ok(()))? {
+            Some(()) => Err(ReadError::Owed("the settings an agent changed")),
+            None => Ok(Vec::new()),
+        }
+    });
+    read.await.map_err(read_failed("GetSettingChanges"))
 }

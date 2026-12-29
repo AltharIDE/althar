@@ -38,6 +38,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 tracing.workspace = true
+unicode-normalization.workspace = true
 url.workspace = true
 zip.workspace = true
 

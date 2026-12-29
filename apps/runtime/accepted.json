@@ -1,4 +1,26 @@
 {
-  "about": "Each difference let be between the TypeScript runtime and the Rust one as the scenarios compare them (packages/runtime-conformance): where it is (`at`, as the report says it, `*` for anything), in which scenario where only in one, and why.",
-  "accepted": []
+  "about": "Each difference let be between the TypeScript runtime and the Rust one as the scenarios compare them (packages/runtime-conformance): where it is (`at`, as the report says it, `*` for anything), what each has there where only that is let be (`one`, `other`), in which scenario where only in one, and why.",
+  "accepted": [
+    {
+      "at": "answers › * GetRepositories.answer.*.workToward",
+      "one": "null",
+      "other": "(nothing)",
+      "reason": "A repository whose tasks work toward its default says so with null, and the wire's generated type leaves it out: a client reads the two alike."
+    },
+    {
+      "at": "answers › * GetTaskFolders.answer.disk.*",
+      "reason": "What the computer's disk holds as each asks, which whatever else writes to it moves."
+    },
+    {
+      "at": "feed › 7 SetTaskResolveConflicts.*",
+      "scenario": "what one task does of conflicts and of a review after its merge",
+      "reason": "A settled card a board just showed, which the change leaves as it was: the TypeScript says it the first time all the same."
+    },
+    {
+      "at": "feed › 4 DiscardReviewDraft.*",
+      "scenario": "what stopped in the middle, settled as the next launch starts",
+      "one": "(nothing)",
+      "reason": "A card its launch brought up, which the change leaves as it was: the TypeScript reads every open card as it starts, and the Rust says one it told nobody of yet."
+    }
+  ]
 }

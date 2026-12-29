@@ -55,20 +55,6 @@ pub fn add_item(writing: &Writing<'_>, at: &At, content: &Content) -> Result<Add
     add_linked(writing, at, content, Links::default())
 }
 
-/// A line of Althar's own in a thread, of no weight: what it says, and how the thread draws it.
-pub fn add_note(
-    writing: &Writing<'_>,
-    at: &At,
-    title: &str,
-    role: Option<&str>,
-) -> Result<(), ActError> {
-    let content = content!(Notice;
-        "source" => "runtime", "severity" => "info", "title" => title, "role" if role
-    );
-    add_item(writing, at, &content)?;
-    Ok(())
-}
-
 /// Adds an item as [`add_item`] does, with what it answers.
 pub fn add_linked(
     writing: &Writing<'_>,
@@ -119,6 +105,20 @@ pub fn add_linked(
         moved(writing, &at.thread_id);
     }
     Ok(Added { id, sequence })
+}
+
+/// A line of Althar's own in a thread, of no weight: what it says, and how the thread draws it.
+pub fn add_note(
+    writing: &Writing<'_>,
+    at: &At,
+    title: &str,
+    role: Option<&str>,
+) -> Result<(), ActError> {
+    let content = content!(Notice;
+        "source" => "runtime", "severity" => "info", "title" => title, "role" if role
+    );
+    add_item(writing, at, &content)?;
+    Ok(())
 }
 
 fn or_null(text: Option<String>) -> Value {

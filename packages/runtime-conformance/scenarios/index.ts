@@ -1,8 +1,11 @@
 import type { Scenario } from '../src/index'
 import { accounts } from './accounts'
 import { commands } from './commands'
+import { folders } from './folders'
 import { keeps } from './keeps'
+import { made } from './made'
 import { marks } from './marks'
+import { openings } from './openings'
 import { models } from './models'
 import { presets } from './presets'
 import { projects } from './projects'
@@ -10,12 +13,16 @@ import { reads } from './reads'
 import { rules } from './rules'
 import { settings } from './settings'
 import { tasks } from './tasks'
+import { waiting } from './waiting'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
 export const scenarios: ReadonlyArray<Scenario> = [
   ...reads,
   ...settings,
   ...rules,
+  ...folders,
+  ...openings,
+  ...made,
   ...projects,
   ...marks,
   ...keeps,
@@ -23,5 +30,6 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...accounts,
   ...models,
   ...commands,
+  ...waiting,
   ...tasks,
 ]

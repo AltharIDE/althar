@@ -101,8 +101,13 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
   return { named: (text) => through(text, made), ordered: (text) => through(text, (_, kind) => `${kind}#`) }
 }
 
-/** Whether a field of an answer isn't compared but for being there: its place in that order, or how the computer's disk stands. */
-export const isApart = (field: string, value: unknown) => isOrder(field, value) || field === 'disk'
+/**
+ * Whether a field of an answer isn't compared but for being there: its place in that order, how the computer's disk
+ * stands, or when a repository a call itself made or worked in was last worked on, which is the disk's own time. One the
+ * scenario made is dated on the minute (`workedOn`, process/home.ts), and compared.
+ */
+export const isApart = (field: string, value: unknown) =>
+  isOrder(field, value) || field === 'disk' || (field === 'worked' && Number(value) % 60_000 !== 0)
 
 type Fields = (value: object) => ReadonlyArray<[string, unknown]>
 
@@ -132,6 +137,18 @@ export const alike = said((value) => Object.entries(value).toSorted(([a], [b]) =
 
 /** As `alike`, of a table's row: its columns stay in their order, which the rows are put in order by. */
 export const rowAlike = said(Object.entries)
+
+/** A value with each object's fields by their names, so what is named in turn is named alike whichever order they came in. */
+export const byName = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(byName)
+    : typeof value === 'object' && value !== null
+      ? Object.fromEntries(
+          Object.entries(value)
+            .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([field, one]) => [field, byName(one)]),
+        )
+      : value
 
 /**
  * A value as text to put it in order by: each object's fields by their names, as two runtimes may write the same one's in

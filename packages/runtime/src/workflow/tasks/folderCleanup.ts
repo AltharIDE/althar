@@ -528,6 +528,7 @@ export class FolderCleanup extends Context.Service<
       const launches = yield* Launches
       const terminals = yield* Terminals
       const changes = yield* Changes
+      const background = yield* Background
       const scope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       const diskAt = config.disk ?? diskOf
       const deviceAt = config.device ?? deviceOf
@@ -782,7 +783,8 @@ export class FolderCleanup extends Context.Service<
           const stale = all.filter((candidate) => (facts.get(candidate.taskId)?.at ?? 0) < now - KEPT_FOR)
           if (stale.length === 0 || measuring) return
           measuring = true
-          yield* Effect.forkIn(
+          yield* background.fork(
+            'Folders.measure',
             provide(
               Effect.forEach(stale, (candidate) => measure(candidate), { concurrency: 2, discard: true }).pipe(
                 contained('Folders.measure', () => undefined),
@@ -1053,11 +1055,11 @@ export class FolderCleanup extends Context.Service<
               ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
           }
           // The new wait takes effect at once, in the background.
-          yield* Effect.forkIn(provide(sweep.pipe(contained('Folders.sweep', () => undefined))), scope)
+          yield* background.fork('Folders.sweepNow', provide(sweep.pipe(contained('Folders.sweep', () => undefined))), scope)
         })
 
       // A while after Althar starts, then every hour: what came due while it was closed goes too.
-      yield* (yield* Background).every(
+      yield* background.every(
         'Folders.sweep',
         config.foldersEvery ?? EVERY_SWEEP,
         provide(sweep.pipe(contained('Folders.sweep', () => undefined))),

@@ -50,6 +50,23 @@ pub fn plan(
     say("id", plan_id.as_str().into());
     say("steps", steps.into());
     if proposed {
+        // What a worker would need to run it (`workerRequirementFields`).
+        let here = task.says("here");
+        let only = task
+            .parameters
+            .get("workspaceOnly")
+            .and_then(Value::as_bool);
+        let count = "SELECT count(*) FROM task_repository_requirements WHERE task_id = ?1";
+        let repositories: Option<i64> =
+            first(facts.connection, count, [&task.id], |row| row.get(0))?;
+        say(
+            "workerRequirements",
+            json!({
+                "workspaceOnly": only.unwrap_or(here),
+                "readOnly": task.says("reads"),
+                "repositoryCount": repositories.unwrap_or(0),
+            }),
+        );
         // Where it runs, and when that was chosen (`placedOn`).
         if let Some(on) = text_or_null(&task.parameters, "runsOn") {
             say("runsOn", on.into());

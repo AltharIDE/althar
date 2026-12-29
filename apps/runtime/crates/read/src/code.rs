@@ -2,7 +2,7 @@
 //! reviews found, and the files where its agent works. What is where comes of one read; git and the disk are asked once the
 //! reader is given back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use althar_git::Git;
@@ -10,15 +10,16 @@ use althar_kit::files::real_path;
 use althar_rt_place::worktrees::code::{Asked, CodeRoot, CodeRoots, find_code};
 use althar_rt_place::worktrees::coordinator_folder::coordinator_folder_at;
 use althar_rt_place::worktrees::diffs::{base_of, changed_files, file_diff, unchanged_file_diff};
+use althar_rt_place::worktrees::line_comments::{CommentedWorktree, CommentsRow, comments_now};
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::task_findings::{FindingsRows, FindingsWorktree, placed};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_wire::generated::{
     CodePlace, CodePlaceKind, CodePlaceRepository, FileDiff, FindCodePayloadMessage,
-    FindCodeSuccess, FindCodeSuccessMessage, TaskFindings,
+    FindCodeSuccess, FindCodeSuccessMessage, TaskFindings, TaskLineComments,
 };
-use futures_util::future::join_all;
+use futures_util::future::{join_all, try_join_all};
 use rusqlite::Connection;
 
 use crate::Reading;
@@ -315,4 +316,65 @@ pub async fn code_found(
             .collect(),
         extra: Default::default(),
     }
+}
+
+/// The files under one of the places a thread's agent works, each under its repository's name where there are several.
+async fn files_of(git: &Git, root: &CodeRoot, several: bool) -> Result<Vec<String>, ReadError> {
+    let said = match &root.commit {
+        None => {
+            let args = [
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ];
+            git.exactly(&root.path, args).await?
+        }
+        Some(commit) => {
+            let args = ["ls-tree", "-r", "--name-only", "-z", commit];
+            git.exactly(&root.path, args).await?
+        }
+    };
+    let within = root.within.as_ref().map(|within| format!("{within}/"));
+    let here = said.split('\0').filter(|path| {
+        let inside = within
+            .as_deref()
+            .is_none_or(|within| path.starts_with(within));
+        !path.is_empty() && inside
+    });
+    let named = here.map(|path| match several {
+        true => format!("{}/{path}", root.slug),
+        false => path.to_owned(),
+    });
+    Ok(named.collect())
+}
+
+/// The files a thread's agent could name (`searchFiles`, packages/runtime/src/read/finder/searchFiles.ts), from the same
+/// places as the code it names: what its worktrees hold now, but for what git ignores, or what the default branch does.
+pub async fn files_in(git: &Git, place: &CodeRoots) -> Result<Vec<String>, ReadError> {
+    let several = place.roots.len() > 1;
+    let mut files = Vec::new();
+    for pair in place.roots.chunks(2) {
+        let read = pair.iter().map(|root| files_of(git, root, several));
+        files.extend(try_join_all(read).await?.into_iter().flatten());
+    }
+    // Each once, where it first is: a file in conflict is listed once a side.
+    let mut met = HashSet::with_capacity(files.len());
+    files.retain(|file: &String| met.insert(file.clone()));
+    Ok(files)
+}
+
+/// Every comment the person sent on a task's diff, each where its lines are in its worktrees here now.
+pub async fn line_comments(
+    git: &Git,
+    worktrees: Vec<Worktree>,
+    sent: Vec<CommentsRow>,
+) -> TaskLineComments {
+    let worktrees = there(worktrees).await.into_iter();
+    let named = worktrees.map(|worktree| CommentedWorktree {
+        slug: worktree.slug,
+        path: worktree.path,
+    });
+    comments_now(git, sent, &named.collect::<Vec<_>>()).await
 }

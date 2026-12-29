@@ -5,6 +5,7 @@
 //! else doesn't compile ([`crate::set`], [`crate::sql`]), and `moving` is this module's alone.
 
 pub mod attention;
+pub mod issue_changes;
 pub mod issue_drafts;
 pub mod links;
 mod moving;

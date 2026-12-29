@@ -1,11 +1,8 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { scenarios } from '../scenarios/index'
-import { compare, reference, report, run, underTest } from '../src/index'
+import { compare, owed, reference, report, run, servedOnly, underTest } from '../src/index'
 
 /*
  * Every scenario against a pair of runtimes, two at once, and nothing they gave differs. Without a program named
@@ -17,13 +14,8 @@ import { compare, reference, report, run, underTest } from '../src/index'
 const pair = [reference(), underTest()] as const
 const times = Number(process.env.ALTHAR_SCENARIO_TIMES ?? 1)
 
-const owed = () => {
-  const file = join(import.meta.dirname, '../../../apps/runtime/owed.json')
-  return new Set((JSON.parse(readFileSync(file, 'utf8')) as { readonly calls: ReadonlyArray<string> }).calls)
-}
-
 const those = () => {
-  if (process.env.ALTHAR_SCENARIOS_SERVED !== '1') return scenarios
+  if (!servedOnly()) return scenarios
   const missing = owed()
   return scenarios.filter((scenario) => scenario.steps.every((step) => !('call' in step) || !missing.has(step.call)))
 }

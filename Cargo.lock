@@ -219,6 +219,7 @@ dependencies = [
  "althar-rt-read",
  "althar-rt-store",
  "althar-rt-workflow",
+ "althar-rules",
  "althar-wire",
  "althar-words",
  "futures-util",
@@ -270,6 +271,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "url",
  "zip",
 ]
@@ -352,14 +354,23 @@ dependencies = [
 name = "althar-rt-workflow"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-record",
+ "althar-rt-place",
+ "althar-rt-read",
  "althar-rt-store",
+ "althar-wire",
+ "base64 0.22.1",
+ "futures-util",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tokio",
  "tracing",
 ]

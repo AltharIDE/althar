@@ -72,8 +72,12 @@ export const workOn = ({ database, projects, tasks, coordinator }: Busy) => {
       taskId,
     )
 
-  // The first: its files committed as its review read them, then changed on.
+  // The first: its files committed as they were commented on, then as its review read them, then changed on.
   const one = folderOf(first.taskId)
+  write(one.path, { 'src/long.ts': `${long(1, 4)}const line5 = 'first'\n${long(6, 29)}${long(32, 60)}`, 'src/gone.ts': 'export {}\n' })
+  git(one.path, 'add', '-A')
+  git(one.path, 'commit', '-qm', 'As it was commented on')
+  const commented = git(one.path, 'rev-parse', 'HEAD')
   write(one.path, {
     'src/long.ts': long(1, 60),
     'src/old.ts': long(100, 130),
@@ -211,6 +215,71 @@ export const workOn = ({ database, projects, tasks, coordinator }: Busy) => {
       bytes: 14,
       path,
     })
+
+  // Messages with comments on the diff: made on the first commit, on the review's, on files as git no longer has them; one
+  // taken back; and one of what can't be read.
+  const on = (path: string, start: number, more: Readonly<Record<string, unknown>> = {}) => ({
+    path,
+    side: 'new',
+    start,
+    end: start + 1,
+    code: [{ kind: 'added', text: `const line${start} = ${start}` }, { kind: 'odd' }, null],
+    note: `About ${path}:${start}`,
+    tree: git(one.path, 'rev-parse', `${commented}^{tree}`),
+    head: commented,
+    ...more,
+  })
+  const reviewed = { tree: git(one.path, 'rev-parse', `${snapshot}^{tree}`), head: snapshot }
+  const lines = [1, 4, 5, 19, 21, 29, 30, 38, 58]
+  const messages: ReadonlyArray<readonly [string, ReadonlyArray<unknown>]> = [
+    ['delivered', lines.map((line) => on('src/long.ts', line))],
+    ['queued', lines.map((line) => on('src/long.ts', line, reviewed))],
+    [
+      'delivered',
+      [
+        ...lines.map((line) => on('src/long.ts', line, { side: 'old', end: line, under: line - 1 })),
+        on('src/long.ts', 5, { side: 'old' }),
+        on('src/long.ts', 5, { tree: null, head: null }),
+        on('src/long.ts', 5, { head: null }),
+        on('src/long.ts', 5, { tree: '0'.repeat(40) }),
+        on('src/gone.ts', 1),
+        on('no such file', 1),
+        on('more/src/long.ts', 5),
+        { path: 'src/long.ts' },
+        7,
+        null,
+      ],
+    ],
+    ['withdrawn', [on('src/long.ts', 5)]],
+    ['delivered', []],
+  ]
+  for (const [index, [state, comments]] of messages.entries()) {
+    const own = id('input', 10 + index)
+    put('user_inputs', {
+      id: own,
+      project_id: project,
+      thread_id: first.threadId,
+      sequence: 910 + index,
+      command_id: id('cmd', 10 + index),
+      disposition: words.disposition,
+      state,
+      // Held, or the TypeScript would start an agent on it as it opens.
+      held_for_person: state === 'queued' ? 1 : 0,
+      body: 'See the lines.',
+      author_actor_id: person,
+      accepted_at: at(52),
+    })
+    put('thread_items', {
+      id: id('item', 600 + index),
+      project_id: project,
+      thread_id: first.threadId,
+      sequence: top + 10 + index,
+      kind: 'user_message',
+      content: JSON.stringify({ text: 'See the lines.', comments }),
+      user_input_id: own,
+      created_at: at(52),
+    })
+  }
 
   // The second changes a repository more.
   const two = folderOf(second.taskId)

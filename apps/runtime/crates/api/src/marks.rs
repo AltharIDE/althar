@@ -17,7 +17,7 @@ use crate::commanded::{Commanded, act};
 fn by<P>(asked: &Commanded<P>) -> By<'_> {
     By {
         instance: asked.instance(),
-        command_id: &asked.command_id,
+        command_id: Some(&asked.command_id),
     }
 }
 

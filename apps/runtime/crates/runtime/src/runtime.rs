@@ -14,15 +14,28 @@ use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
+use althar_rt_place::going::{Going, NothingGoes};
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
+use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::projects::Projects;
+use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
+use althar_rt_place::setups::Setups;
+use althar_rt_place::worktrees::bring_back::{self, Folders};
+use althar_rt_place::worktrees::cut_short::settle_cut_short;
+use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
+use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, Launch, Live, ReadError, Reads};
+use althar_rt_workflow::course::{self, Course};
+use althar_rt_workflow::drafts::settle_left;
+use althar_rt_workflow::folders::{self, Cleanup, Disks};
+use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::follow_person;
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
@@ -96,7 +109,12 @@ impl Runtime {
                 ReadError::NotFound { .. } => StartError::NoProfile(environment.profile.clone()),
                 error => StartError::Instance(error),
             })?;
-        let Ground { clock, random, .. } = ground;
+        let Ground {
+            clock,
+            random,
+            machine,
+            ..
+        } = ground;
         let (grown, growing) = watch::channel(0);
         let reads_clock = clock.clone();
         let making = Making::random_by(
@@ -116,6 +134,7 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             artifacts: Artifacts::new(environment.artifacts()),
             app_version: environment.app_version.clone(),
+            machine,
         };
         let reading = Reading::new(launch.instance.clone(), config, clock);
         finder::index(background, scope, reads.clone(), ledger.clone());
@@ -133,6 +152,12 @@ impl Runtime {
             opened: after_open.clone(),
             environment: althar_git::environment::Environment::of_this_process(),
         });
+        // No session, launch or terminal of this runtime's yet, so nothing goes on that a task's end or a project's removal
+        // stops.
+        let going: Arc<dyn Going> = Arc::new(NothingGoes);
+        // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
+        settle_cut_short(&git, &ledger, &launch.instance).await?;
+        settle_left(&ledger, going.as_ref(), &launch.instance.system_id).await;
         let repair = WorktreeRepair::new(repair::Parts {
             git: git.clone(),
             ledger: ledger.clone(),
@@ -163,6 +188,7 @@ impl Runtime {
         follow_person(&follow_ups, &ledger, scope, &launch.instance.person_id);
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens.
         follow_ups.resume().await;
+        let policies = Policies::new(ledger.clone(), reads.clone(), launch.instance.clone());
         let standing = Standing {
             ledger: ledger.clone(),
             reads: reads.clone(),
@@ -187,14 +213,84 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
         });
+        let projects = Projects::new(ledger.clone(), queries.git.clone(), launch.instance.clone());
+        let setups = Setups::new(
+            ledger.clone(),
+            launch.instance.clone(),
+            background.clone(),
+            scope.child(),
+        );
+        let tasks = Tasks::new(tasks::Parts {
+            git: queries.git.clone(),
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            worktree_root: environment.worktrees.clone(),
+            room: Room::default(),
+            setups: setups.clone(),
+        });
+        let task_folders = Arc::new(Folders::new(bring_back::Parts {
+            git: queries.git.clone(),
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            worktree_root: environment.worktrees.clone(),
+            room: Room::default(),
+        }));
+        let local = Arc::new(Local::new(local::Parts {
+            git: queries.git.clone(),
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            worktree_root: environment.worktrees.clone(),
+            room: Room::default(),
+            folders: task_folders.clone(),
+        }));
+        let course = Arc::new(Course::new(course::Parts {
+            ledger: ledger.clone(),
+            queries: queries.clone(),
+            instance: launch.instance.clone(),
+            local: local.clone(),
+            folders: task_folders.clone(),
+            setups: setups.clone(),
+            going: going.clone(),
+        }));
+        let checkouts = Checkouts::new(checkouts::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            local,
+            setups: setups.clone(),
+            going: going.clone(),
+            course,
+        });
+        checkouts.begin(background, scope);
+        let cleanup = Cleanup::new(folders::Parts {
+            git: queries.git.clone(),
+            ledger: ledger.clone(),
+            queries: queries.clone(),
+            instance: launch.instance.clone(),
+            worktree_root: environment.worktrees.clone(),
+            folders: task_folders.clone(),
+            going: going.clone(),
+            disks: Disks::default(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
+        cleanup.begin();
+        let person_home = std::env::home_dir().unwrap_or_default();
         let services = Services {
             queries,
+            projects,
+            tasks,
+            checkouts,
+            task_folders,
+            setups,
+            cleanup,
+            folders: GrantedFolders::new(person_home),
+            going,
             after_open,
             ledger: ledger.clone(),
             commands: Arc::new(commands),
             permissions,
+            policies,
             agents,
-            folders: GrantedFolders::default(),
             open_terminal,
             grown: growing,
         };
@@ -216,6 +312,12 @@ impl Runtime {
     /// What everything it writes goes through.
     pub fn ledger(&self) -> &Ledger {
         &self.ledger
+    }
+
+    /// The projects of the workspace.
+    #[cfg(feature = "testing")]
+    pub(crate) fn projects(&self) -> &Projects {
+        &self.api.0.projects
     }
 
     /// What follows from what ends in it, owed and given by name.
