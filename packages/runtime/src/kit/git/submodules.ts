@@ -84,17 +84,15 @@ const atATop = (cwd: string) =>
       : Effect.fail(new GitFailed({ args: ['rev-parse', '--show-cdup'], cwd, stderr: 'fatal: not a repository of its own' })),
   )
 
-/**
- * The files a checkout and its submodules haven't committed, changed, new or deleted, ignored files aside, whatever its
- * config leaves out: by path from its root, sorted. A submodule at another commit than the one recorded is one of them. So
- * is every file where one isn't checked out, ignored or not.
- */
-export const uncommittedWhole = (cwd: string): Effect.Effect<ReadonlyArray<string>, GitFailed> =>
+/** What isn't committed in a checkout, its own files and those in its submodules. */
+const uncommittedIn = (cwd: string) =>
   Effect.gen(function* () {
-    const all = new Set<string>()
+    const own = new Set<string>()
+    const inSubmodules = new Set<string>()
     const left = [{ at: cwd, inside: '' }]
     for (let next = left.pop(); next !== undefined; next = left.pop()) {
       const { at: folder, inside } = next
+      const all = inside === '' ? own : inSubmodules
       yield* atATop(folder)
       // A submodule's own files are asked of it; here, only whether it is where its repository says.
       const changed = yield* gitExactly(folder, 'diff', '--name-only', '-z', '--ignore-submodules=dirty', 'HEAD')
@@ -106,11 +104,23 @@ export const uncommittedWhole = (cwd: string): Effect.Effect<ReadonlyArray<strin
         if ((yield* looked(folder, () => at(join(there, '.git')))) !== null) left.push({ at: there, inside: within })
         else
           for (const file of yield* looked(folder, () => (at(there)?.isDirectory() === true ? filesUnder(there) : [])))
-            all.add(`${within}${file}`)
+            inSubmodules.add(`${within}${file}`)
       }
     }
-    return [...all].toSorted()
+    return { own, inSubmodules }
   })
+
+/**
+ * The files a checkout and its submodules haven't committed, changed, new or deleted, ignored files aside, whatever its
+ * config leaves out: by path from its root, sorted. A submodule at another commit than the one recorded is one of them. So
+ * is every file where one isn't checked out, ignored or not.
+ */
+export const uncommittedWhole = (cwd: string): Effect.Effect<ReadonlyArray<string>, GitFailed> =>
+  Effect.map(uncommittedIn(cwd), ({ own, inSubmodules }) => [...own, ...inSubmodules].toSorted())
+
+/** Those of them in its submodules, which a commit in it doesn't take. */
+export const uncommittedInSubmodules = (cwd: string): Effect.Effect<ReadonlyArray<string>, GitFailed> =>
+  Effect.map(uncommittedIn(cwd), ({ inSubmodules }) => [...inSubmodules].toSorted())
 
 /**
  * How many commits in a checkout's submodules, those inside them too, no remote is known to have: a worktree keeps their

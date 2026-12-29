@@ -80,6 +80,7 @@ import {
   remoteTip,
   uncommittedFiles,
 } from '../../kit/git/git'
+import { commitsInSubmodules, uncommittedInSubmodules } from '../../kit/git/submodules'
 import { there } from '../../kit/git/standsOn'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { outward } from '../../store/records/outward'
@@ -1725,6 +1726,20 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       message: `${changeWords(one)} is in a folder another tool made, which Althar leaves where it is: its branch stays the task's, and the folder is that tool's to remove.`,
     })
 
+  /** Refuses where a submodule in a change's folder holds what is nowhere else: its repository would go with the folder. */
+  const submodulesDone = (row: Pick<ChangeRow, 'path' | 'baseCommit' | 'name' | 'branch'>) =>
+    Effect.gen(function* () {
+      const left = yield* uncommittedInSubmodules(row.path)
+      if (left.length > 0)
+        return yield* new ToolRefused({
+          message: `Commit and push what's changed in the submodules of ${changeWords(row)} first (${filesWord(left)}): they go with its folder.`,
+        })
+      if ((yield* commitsInSubmodules(row.path, row.baseCommit)) > 0)
+        return yield* new ToolRefused({
+          message: `A submodule in ${changeWords(row)} has commits pushed nowhere, which would go with its folder: push them first.`,
+        })
+    })
+
   const commitLeftIn = (row: Pick<ChangeRow, 'path' | 'projectId' | 'threadId'>, message: string) =>
     Effect.gen(function* () {
       if ((yield* uncommittedFiles(row.path)).length === 0) return false
@@ -1816,6 +1831,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         if (left.length > 0)
           return yield* new ToolRefused({ message: `Commit what's changed in ${changeWords(one)} first (${filesWord(left)}).` })
       }
+      yield* submodulesDone(from)
       const head = yield* commitOf(from.path, 'HEAD')
       const start = from.baseCommit ?? (yield* git(from.path, 'merge-base', 'HEAD', into.branch))
       const own = (yield* git(from.path, 'rev-list', '--reverse', '--no-merges', `${start}..${head}`))
@@ -1842,7 +1858,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               '',
             )
             // What its setup started outside it is undone first, in it, as its repository's teardown says.
-            yield* tearDown(from.id)
+            // What it writes there meanwhile is committed: its branch stays.
+            if (yield* tearDown(from.id)) yield* commitLeftIn(from, 'Work in progress, as its folder was torn down')
             yield* removeWorktree(root === '' ? into.path : root, from.path)
           }
           yield* goneRow(from, 'folder.joined', { into: into.id, commits: own.length }, actorId)
@@ -1885,6 +1902,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         return yield* new ToolRefused({
           message: `${changeWords(row)} is the task's only change: its lead needs a folder. Remove the task's worktree instead, which keeps its branch.`,
         })
+      if (left === undefined) yield* submodulesDone(row)
       const committed = yield* commitLeftIn(row, 'Work in progress, as its change was dropped')
       // Its folder goes, or back to the change that left it, and its row says so with nothing bringing the folder back
       // between (`withFolder`).
@@ -1913,7 +1931,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
               /\/\.git$/,
               '',
             )
-            yield* tearDown(row.id)
+            if (yield* tearDown(row.id)) yield* commitLeftIn(row, 'Work in progress, as its folder was torn down')
             yield* removeWorktree(root, row.path)
           }
           yield* goneRow(row, 'folder.dropped', { committed }, actorId)
