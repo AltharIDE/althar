@@ -240,6 +240,7 @@ describe('allow everything on a task (ADR-043)', () => {
         [scenarios.unmarkedListThenMergeAsk, 'mcp__github__merge_pull_request'],
         // Another call as its input alone: one that only reads, and still not what it said before.
         [scenarios.titledThenOtherInputAsk, 'mcp__notes__list'],
+        [scenarios.titledThenCommandInputAsk, 'git push --force origin main'],
       ] as const) {
         yield* say(created.threadId, scenario)
         const call = yield* waitingCall(created.threadId)

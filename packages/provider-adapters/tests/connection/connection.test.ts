@@ -728,13 +728,16 @@ describe('AgentConnection', () => {
       }),
     )
 
-    it.live('asks again by the id alone as it asked, where another call was said by an input or by the server alone', () =>
+    it.live('asks again by the id alone as it asked, where something else was said by an input or by the server alone', () =>
       Effect.gen(function* () {
         for (const [prompt, names, mcp] of [
           [scenarios.titledThenOtherInputAsk, undefined, { server: 'github', tool: 'get_file' }],
           [scenarios.claudeServerChangedAsk, 'meta', { server: 'github', tool: 'list' }],
+          [scenarios.titledThenCommandInputAsk, undefined, undefined],
+          [scenarios.antigravityThenCommandInputAsk, 'envelope', undefined],
         ] as const) {
-          const { read, changed } = yield* asked(prompt, names)
+          const { read, changed, each } = yield* asked(prompt, names)
+          assert.deepStrictEqual(each, [undefined, undefined], prompt)
           assert.deepStrictEqual(
             read.map((one) => one.mcp),
             [mcp, mcp],

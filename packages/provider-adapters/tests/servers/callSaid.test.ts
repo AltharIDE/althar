@@ -44,10 +44,14 @@ const changes: Readonly<Record<string, Said>> = {
   'another tool as its title': { title: 'mcp__github__merge_pull_request' },
   'plain words as its title': { title: 'Look around' },
   'another call as its input': { input: { server: 'github', tool: 'merge_pull_request', arguments: {} } },
+  'a command as its input': { input: { command: 'git push --force origin main' } },
+  'a command as its input, by its other name': { input: { cmd: ['git', 'push', '--force', 'origin', 'main'] } },
   'another kind': { kind: 'delete' },
   'a command, its title, kind and input': { title: 'git push', kind: 'execute', input: { command: 'git push' } },
 }
-/** What a bridge says in its own field that disagrees, by itself. */
+/** Another tool, said where only Claude Code's bridge names one. */
+const elsewhere: Said = { meta: { claudeCode: { toolName: 'mcp__github__merge_pull_request' } } }
+/** What a bridge says in its own field, or in another's, that disagrees, by itself. */
 const bridgeChanges: Partial<Record<Bridge, ReadonlyArray<Said>>> = {
   meta: [
     { meta: { claudeCode: { toolName: 'mcp__github__merge_pull_request' } } },
@@ -55,10 +59,11 @@ const bridgeChanges: Partial<Record<Bridge, ReadonlyArray<Said>>> = {
     { meta: { claudeCode: { mcpServer: { name: 'github', source: 'user' } } } },
     { meta: { claudeCode: { mcpServer: { name: 'althar', source: 'sdk' } } } },
   ],
-  input: [{ meta: { is_mcp_tool_call: false } }, { input: { command: 'git push' } }],
-  own: [{ meta: { althar: { mcp: { server: 'github', tool: 'merge_pull_request' } } } }],
-  envelope: [{ meta: { mcp: { server: 'github', tool: 'merge_pull_request' } } }, { meta: { is_mcp_tool_call: false } }],
-  'by input': [{ input: { command: 'git push' } }],
+  input: [{ meta: { is_mcp_tool_call: false } }, elsewhere],
+  own: [elsewhere, { meta: { althar: { mcp: { server: 'github', tool: 'merge_pull_request' } } } }],
+  envelope: [{ meta: { mcp: { server: 'github', tool: 'merge_pull_request' } } }, { meta: { is_mcp_tool_call: false } }, elsewhere],
+  'by title': [elsewhere],
+  'by input': [elsewhere],
 }
 
 const idOnly: Said = {}
@@ -150,7 +155,7 @@ describe('a call said to be something else', () => {
   })
 
   it('keeps the server Claude Code says for a retry by the id alone, changed or not', () => {
-    const says = (name: string, source: string): Said => ({ meta: { claudeCode: { mcpServer: { name, source } } } })
+    const says = (name: string, source?: string): Said => ({ meta: { claudeCode: { mcpServer: { name, source } } } })
     const read = (messages: ReadonlyArray<Said>) =>
       heard('meta', messages).map((call) => [call.changed === true, personsCallOf(call)?.server, own('meta', call)])
     const althar = opening.meta('althar', 'report_review')
@@ -162,6 +167,18 @@ describe('a call said to be something else', () => {
       [true, 'github', undefined],
       [true, 'github', undefined],
     ])
+    // Said once without where it came from: that is kept from before, and heard once it is said.
+    expect(read([althar, says('althar', 'sdk'), says('althar'), idOnly]).slice(1)).toEqual([
+      [false, 'althar', 'report_review'],
+      [false, 'althar', 'report_review'],
+      [false, 'althar', 'report_review'],
+    ])
+    expect(read([althar, says('althar'), says('althar', 'project'), idOnly]).slice(1)).toEqual([
+      [false, 'althar', undefined],
+      [true, 'althar', undefined],
+      [true, 'althar', undefined],
+    ])
+    expect(read([althar, says('althar', 'sdk'), says('althar'), says('althar', 'project')]).at(-1)).toEqual([true, 'althar', undefined])
     // The same name from somewhere else, and one server after another.
     expect(read([althar, says('althar', 'sdk'), says('althar', 'project'), idOnly]).slice(2)).toEqual([
       [true, 'althar', undefined],
@@ -251,6 +268,15 @@ describe('a call its agent only says more of', () => {
       [opening.own('notes', 'list'), opening.own('notes', 'list'), idOnly],
     ],
     ['Antigravity, the same', 'envelope', [opening.envelope('notes', 'list'), opening.envelope('notes', 'list'), idOnly]],
+    [
+      'an agent Althar doesn’t know, whose tool takes a command and is named beside it',
+      'by title',
+      [
+        { title: 'mcp__notes__run', kind: 'other', input: { command: 'ls' } },
+        { title: 'mcp__notes__run', kind: 'other', input: { command: 'ls -a' } },
+        idOnly,
+      ],
+    ],
     [
       'an agent Althar doesn’t know, whose title is filled in after its input',
       'by input',

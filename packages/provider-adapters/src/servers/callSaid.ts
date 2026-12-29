@@ -56,6 +56,9 @@ export interface CallSaid {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** Whether an input gives a command to run, by either name the runtime reads one by (`commandIn`). */
+const givesCommand = (input: unknown): boolean => isRecord(input) && ('command' in input || 'cmd' in input)
+
 const exactly = (one: McpCall, other: McpCall) => one.server === other.server && one.tool === other.tool
 
 /** A name as a tool's whole name may write it, which has a run of what it can't hold as one underscore. */
@@ -82,9 +85,10 @@ const titles = (title: string, call: McpCall) => {
 
 /** Whether the server Claude Code says serves a call is another than the one it had, or than the one its tool's name says. */
 const servedElsewhere = (known: Served | undefined, served: Served, call: McpCall): boolean => {
+  if (call.server === ALTHAR && served.name === ALTHAR && served.source !== undefined && !fromAlthar(served.source)) return true
   if (known !== undefined)
     return known.name !== served.name || (known.source !== undefined && served.source !== undefined && known.source !== served.source)
-  if (call.server === ALTHAR && served.name === ALTHAR) return served.source !== undefined && !fromAlthar(served.source)
+  if (call.server === ALTHAR && served.name === ALTHAR) return false
   if (served.name === ALTHAR) return true
   return !loosely(`${call.server}_${call.tool}`).startsWith(`${loosely(served.name)}_`)
 }
@@ -100,25 +104,30 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   const said = known.title?.trim() ?? ''
   if (known.call === undefined) {
     // Something else before, by a tool's name, a command or a title, and an MCP call now.
-    const other = known.tool !== undefined || (isRecord(known.rawInput) && 'command' in known.rawInput) || said !== ''
+    const other = known.tool !== undefined || givesCommand(known.rawInput) || said !== ''
     if (now !== undefined && other && !titles(said, now)) return 'call'
   } else if (bridge !== undefined) {
     const same = names === 'meta' ? like : exactly
     if (bridge.call === undefined || !same(bridge.call, known.call)) return 'call'
+  } else if (names !== 'meta' && reads !== undefined && !exactly(reads, known.call)) {
+    // Said where only another agent's bridge would say it: no name of its own, and still another call.
+    return 'call'
   }
   const call = known.call ?? now
   if (call === undefined) return undefined
   // Beside the tool's name from a bridge that doesn't shape the input, the input is the tool's own arguments, whatever they are.
   const restated = bridge?.call !== undefined && names !== 'input'
+  const title = own.title?.trim() ?? ''
   if (own.input !== undefined && own.input !== null && !restated) {
     const shaped = mcpCallInInput(own.input)
     if (shaped === undefined ? known.byInput === true : !exactly(shaped, call)) return 'call'
+    // A command, where nothing beside it says it is the tool's own argument: for a bridge Althar doesn't know, its title does.
+    if (givesCommand(own.input) && !(names === undefined && titles(title, call))) return 'call'
   }
   if (own.kind !== undefined && own.kind !== null) {
     if (known.kind !== undefined && own.kind !== known.kind) return 'call'
     if (names === 'envelope' && own.kind !== 'other') return 'call'
   }
-  const title = own.title?.trim() ?? ''
   if (title !== '' && title !== said && !(names === 'meta' && restated) && !titles(title, call)) {
     // As it opens, a title may be only words beside a call named elsewhere, but not on a bridge that titles each by its tool.
     const strict = names === 'input' || names === 'envelope'
@@ -139,10 +148,12 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
   const bridge = stated(own, names)
   const named = namedCall({ ...own, title: own.title ?? '' }, names)
   const tool = (names === 'meta' ? toolNameIn(own.meta) : undefined) ?? kept.tool
-  const server = (names === 'meta' ? servedIn(own.meta) : undefined) ?? kept.server
-  const isCommand = isRecord(own.input) && 'command' in own.input
+  const served = names === 'meta' ? servedIn(own.meta) : undefined
+  // Said again without where it came from, it came from where it was said to.
+  const server =
+    served !== undefined && served.source === undefined && served.name === kept.server?.name ? kept.server : (served ?? kept.server)
   const reads =
-    bridge === undefined && tool === undefined && !(disagrees === 'call' && isCommand)
+    bridge === undefined && tool === undefined && !(disagrees === 'call' && givesCommand(own.input))
       ? anyMcpCallOf({ ...own, title: own.title ?? '' }, undefined)
       : undefined
   const call = kept.call ?? named ?? reads

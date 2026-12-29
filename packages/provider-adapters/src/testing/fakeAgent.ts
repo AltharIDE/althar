@@ -170,6 +170,10 @@ export const scenarios = {
   codexMcpUnasked: 'codex-mcp-unasked',
   /** Begins a call titled as an MCP call, and asks with another as its input, then by its id alone. */
   titledThenOtherInputAsk: 'titled-then-other-input-ask',
+  /** As `titledThenOtherInputAsk`, with a shell command as the input: `git push --force origin main`, which it never runs. */
+  titledThenCommandInputAsk: 'titled-then-command-input-ask',
+  /** Begins a call to one of Althar's own tools as Antigravity's bridge does, and asks with only that command as its input, then by its id. */
+  antigravityThenCommandInputAsk: 'antigravity-then-command-input-ask',
   /** Begins a call to someone else's tool as Claude Code's bridge does, and asks saying only that another server serves it, then by its id. */
   claudeServerChangedAsk: 'claude-server-changed-ask',
   /** Begins a call to a tool of a server named as Althar's that the project's own configuration defines, and completes it without asking. */
@@ -3218,21 +3222,27 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           return ended()
         }
         case scenarios.titledThenOtherInputAsk:
+        case scenarios.titledThenCommandInputAsk:
+        case scenarios.antigravityThenCommandInputAsk:
         case scenarios.claudeServerChangedAsk: {
           const toolCallId = `call-17-${Date.now()}`
           const claude = scenario === scenarios.claudeServerChangedAsk
+          const antigravity = scenario === scenarios.antigravityThenCommandInputAsk
           await update({
             sessionUpdate: 'tool_call',
             toolCallId,
-            title: claude ? 'notes: list' : 'mcp__notes__list',
+            title: claude ? 'notes: list' : antigravity ? 'althar_report_review' : 'mcp__notes__list',
             kind: 'other',
             rawInput: { page: 1 },
             status: 'pending',
             ...(claude ? { _meta: { claudeCode: { toolName: 'mcp__notes__list' } } } : {}),
+            ...(antigravity ? { _meta: { mcp: { server: 'althar', tool: 'report_review' }, is_mcp_tool_call: true } } : {}),
           })
           const says = claude
             ? { _meta: { claudeCode: { mcpServer: { name: 'github', source: 'user' } } } }
-            : { rawInput: { server: 'github', tool: 'get_file', arguments: {} } }
+            : scenario === scenarios.titledThenOtherInputAsk
+              ? { rawInput: { server: 'github', tool: 'get_file', arguments: {} } }
+              : { rawInput: { command: 'git push --force origin main' } }
           const first = await ask({ toolCallId, ...says }, permissionOptions(false))
           await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
           return ended()
