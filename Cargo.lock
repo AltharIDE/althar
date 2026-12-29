@@ -356,8 +356,11 @@ dependencies = [
  "althar-kit",
  "althar-record",
  "althar-rt-store",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
  "tracing",
 ]
 
