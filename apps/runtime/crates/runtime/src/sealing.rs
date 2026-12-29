@@ -2,7 +2,7 @@
 //! sealing.ts): each asked by a number of its own and answered whole, so a refusal keeps the marks that say why.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -36,6 +36,8 @@ pub struct SecretsUnavailable {
 pub struct Sealing {
     pending: Mutex<HashMap<String, oneshot::Sender<Result<String, SecretsUnavailable>>>>,
     asked: AtomicU64,
+    /// The app is gone: nothing asked of it is answered.
+    gone: AtomicBool,
 }
 
 impl Sealing {
@@ -55,7 +57,12 @@ impl Sealing {
     ) -> Result<String, SecretsUnavailable> {
         let request = format!("seal-{}", self.asked.fetch_add(1, Ordering::Relaxed));
         let (answer, answered) = oneshot::channel();
-        self.pending().insert(request.clone(), answer);
+        {
+            let mut pending = self.pending();
+            if !self.gone.load(Ordering::Relaxed) {
+                pending.insert(request.clone(), answer);
+            }
+        }
         let forgotten = Forgotten(self, request.clone());
         let kind = match what {
             Seal::Seal => "seal",
@@ -72,6 +79,13 @@ impl Sealing {
                 unreadable: false,
             }),
         }
+    }
+
+    /// The app is gone: what waits for its answer, and whatever is asked from now on, goes without.
+    pub fn gone(&self) {
+        let mut pending = self.pending();
+        self.gone.store(true, Ordering::Relaxed);
+        pending.clear();
     }
 
     /// Takes what the app answers (`sealed`); an answer to nothing asked is passed over.

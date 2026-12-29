@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::aside;
 
-use althar_kit::background::{Background, Exit, First, Queue, Scope, TickError, WorkInfo};
+use althar_kit::background::{
+    Background, Exit, FINISHES_WITHIN, First, Latch, Queue, Scope, TickError, WorkInfo,
+};
 use althar_kit::clock::SteppedClock;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -637,4 +639,32 @@ async fn settles_on_many_threads_only_once_every_offer_is_handled() {
     }
     scope.close().await;
     assert_eq!(background.running(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn finishes_what_has_begun_as_its_scope_closes_but_not_for_ever_and_begins_nothing_after() {
+    let (background, _, scope) = registry();
+    let (begun, on) = (Arc::new(Latch::default()), Arc::new(Latch::default()));
+    let work = {
+        let (begun, on) = (begun.clone(), on.clone());
+        background.finish("spends", &scope, async move {
+            begun.open();
+            on.wait().await;
+            "kept"
+        })
+    };
+    let stuck = background.finish("stuck", &scope, std::future::pending::<()>());
+    begun.wait().await;
+    let began = tokio::time::Instant::now();
+    let letting = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        on.open();
+        work.join().await
+    };
+    let (done, ()) = tokio::join!(letting, scope.close());
+    assert_eq!(done.done(), Some("kept"));
+    assert_eq!(began.elapsed().as_secs(), FINISHES_WITHIN.as_secs());
+    assert!(matches!(stuck.join().await, Exit::Interrupted));
+    let late = background.finish("late", &scope, async { "begun" });
+    assert!(matches!(late.join().await, Exit::Interrupted));
 }

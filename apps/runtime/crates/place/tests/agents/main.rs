@@ -4,6 +4,9 @@
 
 mod accounts;
 mod catalog;
+mod connecting;
+mod connections;
+mod connections_issues;
 mod copilot;
 mod installs;
 mod model_names;

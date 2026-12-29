@@ -4,6 +4,7 @@
 //! and its log ([`log`]).
 
 pub mod agents;
+pub mod connections;
 pub mod environment;
 pub mod ground;
 pub mod host;

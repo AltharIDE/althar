@@ -95,6 +95,7 @@ struct Stage {
     secrets: Arc<InMemory>,
     clock: SteppedClock,
     background: Background,
+    scope: Arc<Scope>,
     copilot: CopilotAccounts,
 }
 
@@ -135,6 +136,7 @@ fn stage(host: &'static str, part: &'static str, instead: Option<(u16, Value)>) 
     github.answers.lock().unwrap().open();
     let (secrets, clock) = (Arc::new(InMemory::default()), SteppedClock::at(STARTS));
     let background = Background::new(clock.shared());
+    let scope = Arc::new(Scope::new());
     let to = github.clone();
     let enterprise = ("company.ghe.com".to_owned(), "enterprise-app".to_owned());
     let copilot = CopilotAccounts::new(CopilotParts {
@@ -147,13 +149,14 @@ fn stage(host: &'static str, part: &'static str, instead: Option<(u16, Value)>) 
         },
         app_version: "test".to_owned(),
         background: background.clone(),
-        scope: Arc::new(Scope::new()),
+        scope: scope.clone(),
     });
     Stage {
         github,
         secrets,
         clock,
         background,
+        scope,
         copilot,
     }
 }
@@ -457,6 +460,36 @@ async fn keeps_a_renewal_whose_asker_let_go() {
     let asked = stage.github.asked();
     let renewals = asked.iter().filter(|one| one.0.ends_with("access_token"));
     assert_eq!(renewals.count(), 1);
+}
+
+#[tokio::test]
+async fn keeps_a_renewal_althar_quits_in_the_middle_of_and_begins_none_after() {
+    let renewed =
+        json!({ "access_token": TOKEN, "refresh_token": "made-up-next", "expires_in": 28800 });
+    let part = "/login/oauth/access_token";
+    let stage = stage("github.com", part, Some((200, renewed)));
+    stage.keep(&running_out()).await;
+    let answers = Arc::new(Latch::default());
+    *stage.github.answers.lock().unwrap() = answers.clone();
+    let quitting = async {
+        while stage.github.asked().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let mut closing = Box::pin(stage.scope.close());
+        assert!(futures_util::poll!(&mut closing).is_pending());
+        answers.open();
+        closing.await;
+    };
+    let provider = stage.copilot.provider("account-a");
+    let (_, ()) = tokio::join!(provider.models(), quitting);
+    let kept: Value = serde_json::from_str(&stage.kept().await.unwrap()).unwrap();
+    assert_eq!(kept["token"]["refreshToken"], "made-up-next");
+    // Closed, it spends no other.
+    stage.keep(&running_out()).await;
+    stage.github.asked.lock().unwrap().clear();
+    assert!(provider.models().await.is_err());
+    assert_eq!(stage.github.asked().len(), 0);
+    assert_eq!(stage.kept().await, Some(running_out()));
 }
 
 #[tokio::test]

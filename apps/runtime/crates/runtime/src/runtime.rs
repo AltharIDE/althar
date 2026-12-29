@@ -42,6 +42,7 @@ use althar_wire::generated::{ClientIdentity, ClientRole};
 use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
+use crate::connections;
 use crate::environment::Environment;
 use crate::ground::Ground;
 
@@ -189,6 +190,13 @@ impl Runtime {
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens.
         follow_ups.resume().await;
         let policies = Policies::new(ledger.clone(), reads.clone(), launch.instance.clone());
+        let over = connections::Ground {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            git: git.clone(),
+            after_open: after_open.clone(),
+        };
         let standing = Standing {
             ledger: ledger.clone(),
             reads: reads.clone(),
@@ -197,7 +205,9 @@ impl Runtime {
             sealer,
         };
         let agents = agents::begin(environment, standing, background, scope).await;
-        let (agents, open_terminal) = agents.map_err(StartError::Agents)?;
+        let agents = agents.map_err(StartError::Agents)?;
+        let given = &environment.connections;
+        let connections = given.begin(over, agents.outside, background, scope).await;
         let permissions = Permissions::new(permissions::Parts {
             ledger: ledger.clone(),
             reads,
@@ -290,8 +300,9 @@ impl Runtime {
             commands: Arc::new(commands),
             permissions,
             policies,
-            agents,
-            open_terminal,
+            agents: agents.services,
+            connections,
+            open_terminal: agents.open_terminal,
             grown: growing,
         };
         Ok(Self {

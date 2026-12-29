@@ -57,6 +57,7 @@ use crate::standing::asked::Asked;
 const ASKS: usize = 12;
 
 /// A reader's connection, as a read is given it.
+pub use nulls::said_null;
 pub use rusqlite::Connection;
 
 /// What a read reads beside the record: whose workspace it is, what the runtime was started with, and the time.

@@ -2,14 +2,19 @@
 //! facts its words need and those words for clients already released (`words`, packages/runtime/src/store/words/words.ts;
 //! `codeOf`, packages/runtime/src/kit/errors/errorCodes.ts), and where a call not served yet is refused.
 
+use althar_connectors::errors::{ConnectorFailed, Reason};
+use althar_connectors::products::{info_of, product_info};
 use althar_git::GitFailed;
 use althar_kit::errors::{
     ChangedSinceSeenWhat, ChangesClosedState, CommandRefusedWhy, DocumentRefusedWhy,
-    DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone, InstructionsRefusedWhy,
-    LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal,
-    RepositoryRefusedWhy, ReviewDraftClosedState, RuleOnAnotherListList, TaskRefusal, gone,
+    DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone, HostRefusal,
+    InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
+    PresetRefusedWhy, ProjectRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
+    RuleOnAnotherListList, TaskRefusal, gone, last_line,
 };
 use althar_record::WriteError;
+use althar_rt_place::connections::ConnectionError;
+use althar_rt_store::device::this_device;
 use althar_rt_store::{ActError, ReadError};
 use althar_wire::generated::{
     ApiError, ErrorCode, ErrorCodeNotFound, ErrorCodeNotFoundWhat, ErrorCodeSnapshotRequired,
@@ -20,7 +25,7 @@ use althar_words::args::{Folder, Launch};
 use althar_words::words;
 use serde_json::Value;
 
-use crate::{agent_words, git_words};
+use crate::{agent_words, connection_words, git_words};
 
 /// What is said of a failure there are no other words for.
 const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
@@ -313,7 +318,9 @@ fn code_words(code: &Code) -> Option<String> {
             why: InstructionsRefusedWhy::Long,
             most: Some(most),
         } => return Some(general.instructions_too_long(*most as f64)),
-        _ => return agent_words::code_words(code),
+        _ => {
+            return agent_words::code_words(code).or_else(|| connection_words::code_words(code));
+        }
     };
     Some(said.to_owned())
 }
@@ -431,6 +438,77 @@ pub fn act_failed(tag: &'static str) -> impl Fn(ActError) -> Failure {
             };
             ApiError::new(reason, UNSAID).into()
         }
+    }
+}
+
+/// What a service's refusal says: which it was, for the window to say it where it happened, a token it didn't take as
+/// against one it took and limits. What the service said is in it only for a refusal its words quote: elsewhere that is a
+/// request's own error, or a page's body.
+fn connector_failed(failed: &ConnectorFailed) -> Box<ApiError> {
+    let said = || Some(last_line(&failed.message).to_owned()).filter(|said| !said.is_empty());
+    let (why, said) = match failed.reason {
+        Reason::Unauthorized => (HostRefusal::Unauthorized, None),
+        Reason::Forbidden => (HostRefusal::Forbidden, said()),
+        Reason::NotFound => (HostRefusal::NotFound, None),
+        Reason::RateLimited => (HostRefusal::RateLimited, None),
+        Reason::Unreachable => (HostRefusal::Unreachable, None),
+        Reason::Rejected => (HostRefusal::Rejected, said()),
+        Reason::InvalidResponse => (HostRefusal::InvalidResponse, None),
+    };
+    let mut error = coded(&Code::ConnectorFailed {
+        why,
+        service: info_of(failed.product).name.to_owned(),
+        said,
+    });
+    error.why = Some(failed.reason.as_str().to_owned());
+    error
+}
+
+/// What something of a connection that didn't happen says, as the window gets it. One there are no words for is in the
+/// log too, by the call it failed; none of it holds a token.
+pub fn connection_failed(tag: &'static str) -> impl Fn(ConnectionError) -> Failure {
+    move |error| {
+        let unsaid = |reason: &str| {
+            tracing::warn!(call = tag, error = %error, "A call failed");
+            ApiError::new(reason, UNSAID).into()
+        };
+        Failure::Fail(match &error {
+            ConnectionError::Failed(failed) => connector_failed(failed),
+            ConnectionError::Secrets(away) if away.keyring && !away.reason.is_empty() => {
+                ApiError::new("SecretsUnavailable", &away.reason)
+            }
+            ConnectionError::Secrets(_) => return unsaid("SecretsUnavailable"),
+            ConnectionError::NotConnected { product } => coded(&Code::NotConnected {
+                service: product_info(product).map(|info| info.name.to_owned()),
+            }),
+            ConnectionError::CliSignedOut { tool, host } => {
+                let said = format!("{tool} isn't signed in to {host} on {}.", this_device());
+                coded_with("CliSignedOut", &Code::CliSignedOut, Some(said))
+            }
+            ConnectionError::CliUnanswered(of) => coded(&Code::CliUnanswered {
+                tool: of.tool.to_string(),
+            }),
+            ConnectionError::CliElsewhere { tool, address } => coded(&Code::CliElsewhere {
+                tool: tool.to_string(),
+                address: address.clone(),
+            }),
+            ConnectionError::OtherAccount(of) => coded(&Code::OtherAccount {
+                login: of.login.clone(),
+                expected: of.expected.clone(),
+            }),
+            ConnectionError::SignInUnavailable { .. } => return unsaid("SignInUnavailable"),
+            ConnectionError::WouldLoseReach(_) => return unsaid("WouldLoseReach"),
+            ConnectionError::Ended(_) => return unsaid("SignInEnded"),
+            ConnectionError::NoToken(_) => return unsaid("NoToken"),
+            ConnectionError::MovedOn => return unsaid("MovedOn"),
+            ConnectionError::NoRandom | ConnectionError::Stopping => return unsaid("Unknown"),
+            ConnectionError::Act(_) => {
+                let ConnectionError::Act(error) = error else {
+                    unreachable!("matched so")
+                };
+                return act_failed(tag)(error);
+            }
+        })
     }
 }
 
