@@ -307,6 +307,17 @@ describe('a setup still under way as its task’s folder goes', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('is stopped, then torn down, as it moves to Local', () =>
+    Effect.gen(function* () {
+      const { path, task, notes } = yield* settingUp
+      assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
+      assert.isFalse(existsSync(task.worktree))
+      assert.deepStrictEqual(tally(join(notes, 'torn')), ['stopped'])
+      const [folder] = yield* worktreesOf(task.taskId)
+      assert.deepInclude(folder, { kind: 'checkout', path })
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('is stopped as the task settles, and torn down as its folder goes later', () =>
     Effect.gen(function* () {
       const { task, notes } = yield* settingUp
@@ -340,6 +351,109 @@ describe('a setup still under way as its task’s folder goes', () => {
         assert.deepStrictEqual(tally(join(notes, 'torn')), ['stopped'])
       }).pipe(Effect.provide(again()))
     }),
+  )
+})
+
+describe('a move to Local whose worktree is torn down', () => {
+  const branchOf = (path: string) => git(path, 'rev-parse', '--abbrev-ref', 'HEAD').trim()
+  const kept = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [row] = yield* sql<{ kind: string | null; movingTo: string | null; returnsTo: string | null }>`
+        SELECT kind, moving_to, returns_to FROM folders WHERE task_id = ${taskId}`
+      return row ?? assert.fail('no folder')
+    })
+  const tearing = (notes: string) =>
+    until(
+      Effect.sync(() => [existsSync(join(notes, 'begun'))]),
+      ([there]) => there === true,
+    )
+
+  it.live('leaves the person’s checkout as it was where Althar quits meanwhile, and carries on from there the next time', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const profile = realpathSync(mkdtempSync(join(tmpdir(), 'althar-profile-')))
+      const again = withCleanupOn(join(profile, 'althar.sqlite'), join(profile, 'worktrees'))
+      const { path, task, branch } = yield* Effect.gen(function* () {
+        const made = yield* taskWith({ copy: [], commands: [], teardown: [untilTold(notes)] })
+        const branch = branchOf(made.task.worktree)
+        yield* Effect.forkChild(move(made.task.taskId, 'checkout'))
+        yield* tearing(notes)
+        // Not switched before its worktree is ready to go, with what the checkout goes back to kept already.
+        assert.strictEqual(branchOf(made.path), 'main')
+        assert.deepStrictEqual(yield* kept(made.task.taskId), { kind: null, movingTo: 'checkout', returnsTo: 'main' })
+        return { ...made, branch }
+      }).pipe(Effect.provide(again()))
+      assert.strictEqual(branchOf(path), 'main')
+      assert.strictEqual(branchOf(task.worktree), branch)
+
+      writeFileSync(join(notes, 'go'), '')
+      yield* Effect.gen(function* () {
+        yield* (yield* Runs).checkoutsMoved
+        yield* until(
+          Effect.map(kept(task.taskId), (row) => [row]),
+          ([row]) => row?.kind === 'checkout',
+        )
+        assert.deepStrictEqual(yield* kept(task.taskId), { kind: 'checkout', movingTo: null, returnsTo: 'main' })
+        assert.strictEqual(branchOf(path), branch)
+        yield* until(
+          Effect.sync(() => [existsSync(task.worktree)]),
+          ([there]) => there === false,
+        )
+      }).pipe(Effect.provide(again()))
+    }),
+  )
+
+  it.live('gives the person’s own branch back though Althar stopped just as the checkout had switched', () =>
+    Effect.gen(function* () {
+      const { path, task } = yield* taskWith({ copy: [], commands: [] })
+      const branch = branchOf(task.worktree)
+      const sql = yield* SqlClient.SqlClient
+      git(path, 'switch', '-q', '-c', 'mine')
+      // As a move cut short there leaves them.
+      yield* sql`UPDATE folders SET moving_to = 'checkout', returns_to = 'mine' WHERE task_id = ${task.taskId}`
+      git(task.worktree, 'switch', '-q', '--detach')
+      git(path, 'switch', '-q', branch)
+      assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
+      assert.deepStrictEqual(yield* kept(task.taskId), { kind: 'checkout', movingTo: null, returnsTo: 'mine' })
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('puts a worktree back on its branch where Althar stopped before the checkout had switched', () =>
+    Effect.gen(function* () {
+      const { path, task } = yield* taskWith({ copy: [], commands: [] })
+      const branch = branchOf(task.worktree)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE folders SET moving_to = 'checkout', returns_to = 'main' WHERE task_id = ${task.taskId}`
+      git(task.worktree, 'switch', '-q', '--detach')
+      writeFileSync(join(path, 'README.md'), 'changed by the person\n')
+      assert.strictEqual((yield* move(task.taskId, 'checkout')).kind, 'waits')
+      assert.strictEqual(branchOf(task.worktree), branch)
+      assert.strictEqual(branchOf(path), 'main')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('waits where the person changed their checkout meanwhile, its worktree set up again', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const setups = join(notes, 'setups')
+      const { path, task } = yield* taskWith({ copy: [], commands: [tallied(setups)], teardown: [untilTold(notes)] })
+      const branch = branchOf(task.worktree)
+      const moving = yield* Effect.forkChild(move(task.taskId, 'checkout'))
+      yield* tearing(notes)
+      writeFileSync(join(path, 'README.md'), 'changed by the person\n')
+      writeFileSync(join(notes, 'go'), '')
+      assert.strictEqual((yield* Fiber.join(moving)).kind, 'waits')
+      assert.strictEqual(branchOf(path), 'main')
+      assert.strictEqual(branchOf(task.worktree), branch)
+      assert.strictEqual(readFileSync(join(path, 'README.md'), 'utf8'), 'changed by the person\n')
+      yield* until(
+        Effect.sync(() => [tally(setups).length]),
+        ([ran]) => ran === 2,
+      )
+      yield* setUpOf(task.taskId)
+    }).pipe(Effect.provide(withCleanup())),
   )
 })
 
