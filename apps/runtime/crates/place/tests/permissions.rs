@@ -129,6 +129,7 @@ fn event(event: &LiveEvent) -> Json {
                 },
             }),
         },
+        other => panic!("a call said {other:?}"),
     }
 }
 

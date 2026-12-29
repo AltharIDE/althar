@@ -2,14 +2,17 @@
 //! session needs no agent running.
 
 pub mod briefs;
+pub mod goals;
 pub mod input;
 pub mod lead_choice;
 pub mod never_started;
 pub mod reading;
 pub mod siblings;
+pub mod stalls;
 pub mod stand_in;
 pub mod state;
 pub mod team_lead;
 pub mod thread_place;
+pub mod turning_off;
 pub mod turns;
 pub mod worker_wait;

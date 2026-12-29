@@ -12,7 +12,8 @@ import { placed } from '../../support/storeVectors'
 
 const FILE = new URL('../../../../../apps/runtime/crates/kit/tests/vectors/files.json', import.meta.url)
 const { kept, vector } = vectors(FILE)
-afterAll(kept)
+// The paths of the cases are Unix's: on Windows node reads them another way.
+if (process.platform !== 'win32') afterAll(kept)
 
 describe('a file’s name', () => {
   it('is one a copy can have', () => {

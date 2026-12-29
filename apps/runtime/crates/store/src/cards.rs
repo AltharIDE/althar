@@ -33,3 +33,25 @@ pub fn touch_card(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> 
     })?;
     Ok(())
 }
+
+/// Tells watching clients the task's card and its own thread changed: what a task waits for shows in its thread too, which
+/// the coordinator's card alone doesn't tell an open thread to read again (`touchTask`).
+pub fn touch_task(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> {
+    touch_card(writing, task_id)?;
+    let task: Option<(String, i64)> = writing.read(|connection| {
+        let task = "SELECT project_id, revision FROM tasks WHERE id = ?1";
+        first(connection, task, [task_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(ActError::from)
+    })?;
+    if let Some((project_id, revision)) = task {
+        writing.notify(&Change {
+            project_id: Some(&project_id),
+            aggregate_type: AggregateType::Task,
+            aggregate_id: task_id,
+            revision,
+        })?;
+    }
+    Ok(())
+}

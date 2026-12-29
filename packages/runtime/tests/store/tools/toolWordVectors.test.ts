@@ -15,7 +15,8 @@ import { placed } from '../../support/storeVectors'
  */
 
 const { vector, kept } = vectors(new URL('../../../../../apps/runtime/crates/store/tests/vectors/toolWords.json', import.meta.url))
-afterAll(kept)
+// The paths of the cases are Unix's: on Windows node reads them another way.
+if (process.platform !== 'win32') afterAll(kept)
 
 const INPUTS: ReadonlyArray<unknown> = [
   null,

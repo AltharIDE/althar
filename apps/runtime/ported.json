@@ -946,6 +946,60 @@
     "packages/runtime/tests/sessions/turns/turnTimesEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"]
+    },
+    "packages/runtime/tests/sessions/turns/undoVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"]
+    },
+    "packages/runtime/tests/sessions/turns/turnUndo.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"],
+      "owed": "What is put back once is held; a session that waits for it before it starts, and a running turn refused, come with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/turns/turnUndoSafety.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"],
+      "owed": "The refusal in the command line's words comes with the command line (R5)."
+    },
+    "packages/runtime/tests/sessions/turns/turnSnapshots.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/turn_files.rs"]
+    },
+    "packages/runtime/tests/sessions/goalVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/goals.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"]
+    },
+    "packages/runtime/tests/sessions/goals.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/goals.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"],
+      "owed": "Its moves, rounds and words are held; the rounds a session runs, its lead started or lost, and the command that sets one come with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/stateVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/state.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/state.json"]
+    },
+    "packages/runtime/tests/sessions/stalls/stallVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stall_watch.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/stalls.json"]
+    },
+    "packages/runtime/tests/sessions/stalls/stallWatch.test.ts": {
+      "rust": [
+        "apps/runtime/crates/sessions/tests/stall_watch.rs",
+        "apps/runtime/crates/sessions/tests/stalls.rs",
+        "apps/runtime/crates/kit/src/machine/tree.rs"
+      ],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/stalls.json"]
+    },
+    "packages/runtime/tests/sessions/stalls/stallWatchEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stall_watch.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/stalls.json"]
+    },
+    "packages/runtime/tests/sessions/stalls/stalls.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
+      "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns, and a step's call for the person with the runs (R3)."
+    },
+    "packages/runtime/tests/sessions/stalls/stallEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
+      "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns (R3)."
     }
   }
 }
