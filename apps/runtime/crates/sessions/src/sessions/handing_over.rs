@@ -195,7 +195,11 @@ impl Core {
         let notice = content! { Notice;
             "source" => "runtime", "severity" => "info", "title" => fresh.said,
         };
-        if let Err(error) = self.say_of(previous, &session_id, notice).await {
+        let said = async {
+            self.runs_on_from_here(&connected).await?;
+            self.say_of(previous, &session_id, notice).await
+        };
+        if let Err(error) = said.await {
             tracing::warn!(%error, "Could not say that a session started afresh");
         }
         let blocked = previous.now().blocked.take();

@@ -413,6 +413,7 @@ impl Core {
             session_id: Some(connecting.session_id.clone()),
             ..At::of(thread.project_id(), thread.thread_id())
         };
+        self.runs_on_from_here(connected).await?;
         self.ledger
             .write(None, move |writing| add_item(writing, &at, &said).map(drop))
             .await

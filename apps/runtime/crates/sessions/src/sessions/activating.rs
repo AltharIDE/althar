@@ -14,7 +14,7 @@ use althar_domain::ProviderSessionState;
 use althar_kit::background::{Latch, Listening, Queue, Scope};
 use althar_kit::js::date_parse;
 use althar_record::json::Json;
-use althar_record::{Writing, fields, set};
+use althar_record::{Writing, fields, set, sql};
 use althar_rt_place::policy::permissions::{Reach, move_session};
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::items::At;
@@ -111,6 +111,21 @@ impl Active {
 }
 
 impl Core {
+    /// Keeps what a session that connected runs on, though it is active only once it has its thread: what the thread says of it
+    /// before then names its model too.
+    pub(super) async fn runs_on_from_here(&self, connected: &Connected) -> Result<(), ActError> {
+        let active = Active::of(connected);
+        let session = connected.connecting.session_id.clone();
+        let kept = self.ledger.write(None, move |writing| {
+            writing.run(
+                sql!("UPDATE provider_sessions SET model = ?1, effort = ?2 WHERE id = ?3"),
+                (active.model, active.effort, session),
+            )?;
+            Ok::<_, ActError>(())
+        });
+        kept.await
+    }
+
     /// Makes a session that started take its thread over. Stopped before it is recorded as active, it never takes the
     /// thread; after, it is stopped here before its first turn is woken.
     pub(super) async fn activate(

@@ -7,7 +7,7 @@ const INPUT_QUIET = 100
 /**
  * How many threads have a turn under way, read from the runtime's own store as it runs: one with an agent, or words
  * queued for one that the clock, standing at `now`, no longer holds back, the earlier going with the last said. One that
- * waits on the person isn't.
+ * waits on the person isn't, nor words whose agent ran out of usage: they wait for its reset, or for another agent's session.
  */
 export const turnsUnderWay = (profile: string, now: number): number => {
   const db = new DatabaseSync(join(profile, 'althar.sqlite'), { readOnly: true })
@@ -19,6 +19,10 @@ export const turnsUnderWay = (profile: string, now: number): number => {
            UNION SELECT thread_id FROM user_inputs WHERE state = 'queued' AND held_for_person = 0
              GROUP BY thread_id HAVING max(accepted_at) <= ?
          ) under WHERE NOT EXISTS (
+           SELECT 1 FROM turn_deliveries d JOIN provider_sessions s ON s.id = d.provider_session_id AND s.state = 'active'
+           WHERE d.error_class = 'usage_limit'
+             AND d.id = (SELECT id FROM turn_deliveries WHERE thread_id = under.thread_id ORDER BY requested_at DESC, rowid DESC LIMIT 1)
+         ) AND NOT EXISTS (
            SELECT 1 FROM attention_requests a
            LEFT JOIN permission_requests p ON p.id = a.permission_request_id
            LEFT JOIN provider_sessions s ON s.id = p.provider_session_id

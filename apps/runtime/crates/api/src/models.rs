@@ -12,7 +12,7 @@ use althar_rt_place::agents::models::preferences;
 use althar_rt_place::agents::models::rooms::model_rooms;
 use althar_rt_sessions::sessions::leading::Pick;
 use althar_rt_sessions::turning_off::{AgentSwitch, turn_agent_off};
-use althar_rt_store::ReadError;
+use althar_rt_store::{ActError, ReadError};
 use althar_rt_workflow::model_moves;
 use althar_wire::generated::{
     AcpCatalog, AcpConnection, AgentModels, ApiError, CheckAcpConnectionPayload,
@@ -157,7 +157,11 @@ pub async fn set_agent_off(asked: Commanded<SetAgentOffPayload>) -> Answered<()>
 /// Has a lead picked lead a thread from its next turn. A thread whose agents don't run here is refused whole.
 async fn lead_picked<P>(asked: &Commanded<P>, pick: Pick) -> Answered<()> {
     let sessions = &asked.services.sessions;
-    (sessions.may_run(&pick.thread_id).await).map_err(asked.failed())?;
+    match sessions.may_run(&pick.thread_id).await {
+        // No session is on a thread that isn't there, which is what it says.
+        Ok(()) | Err(ActError::Read(ReadError::NotFound { .. })) => {}
+        Err(error) => return Err(asked.failed()(error)),
+    }
     let chosen = sessions.choose_lead(pick).await;
     chosen.map(drop).map_err(asked.failed())
 }
