@@ -195,7 +195,8 @@ impl Processes {
         let tail = StderrTail::default();
         let scope = Scope::new();
         let reading = read_stderr(stderr, pid, tail.clone(), told);
-        let reading = self.background.fork("an agent's stderr", &scope, reading);
+        // Read as long as the process runs: a loop between rounds, so nothing that waits for work to settle waits for it.
+        let reading = (self.background).run("an agent's stderr", &scope, |_| reading);
         Ok(Owned {
             pid,
             os_started_at,

@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use althar_agents::processes::{Processes, clean_up};
 use althar_git::Git;
 use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
-use althar_record::{Ledger, WriteError};
+use althar_record::{Cause, Ledger, WriteError};
 use althar_rt_store::{ActError, Instance, Reads};
 
 use crate::connections::fetches::Fetches;
@@ -203,7 +203,14 @@ impl Launches {
             return;
         };
         let this = self.clone();
-        let stopping = async move { this.stopping(launch).await };
+        let cause = Cause::answered();
+        let stopping = async move {
+            let stopping = this.stopping(launch);
+            match cause {
+                Some(cause) => cause.over(stopping).await,
+                None => stopping.await,
+            }
+        };
         let parts = &self.0.parts;
         let work = parts
             .background

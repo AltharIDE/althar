@@ -5,7 +5,7 @@
 
 use althar_wire::generated::{
     BoardTask, BoardTaskPlan, CanvasDetail, CanvasSummary, ChangeSummary, HeldForLimit, HomeTask,
-    SessionSummary, SmallChangeItemContent, TaskCard, TaskRepositoryHere, ThreadSnapshotTask,
+    RunItemContent, SessionSummary, SmallChangeItemContent, TaskCard, TaskRepositoryHere, ThreadSnapshotTask,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -105,6 +105,16 @@ impl SaysNulls for SmallChangeItemContent {
         keep(&mut self.extra, said, &["reviewer"]);
         keep(&mut self.lead.extra, &said["lead"], &["effort"]);
         part(&mut self.change, said, "change");
+    }
+}
+
+impl SaysNulls for RunItemContent {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(
+            &mut self.extra,
+            said,
+            &["runnableId", "name", "branch", "ref"],
+        );
     }
 }
 
