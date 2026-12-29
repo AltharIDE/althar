@@ -12,7 +12,7 @@ use althar_kit::background::{Background, Scope};
 use althar_kit::clock::SystemClock;
 use althar_kit::machine::terminal::{Exit, Screen, Shell, Starts, Terminal};
 use althar_rt_place::launches::terminals::{
-    Attached, Chunk, Computers, Kept, Opens, OpensTerminals, Parts, PersonsShell, PlacesTerminals,
+    Attached, Chunk, Kept, Opens, OpensTerminals, Parts, PersonsShell, PlacesTerminals,
     ShownTerminal, Terminals, ToOpen, env_of, is_shell, shell_of,
 };
 use althar_rt_store::{ActError, ReadError};
@@ -811,6 +811,7 @@ mod shells {
     use std::time::Instant;
 
     use althar_kit::machine::reader::runs;
+    use althar_rt_place::launches::terminals::Computers;
 
     use super::*;
 
