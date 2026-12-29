@@ -298,7 +298,10 @@ async fn what_was_said_after_a_stop_is_carried_on_though_althar_crashed_before_i
 async fn what_was_said_before_a_stop_is_not_carried_on() {
     let (runtime, around) = beginning("Fix it").await;
     runtime.sends(message(THREAD, "And this")).await;
-    let stop = runtime.sessions().stop(THREAD);
+    let running = runtime.sessions().on(THREAD).unwrap();
+    let mut stop = Box::pin(runtime.sessions().stop(THREAD));
+    assert!(poll!(&mut stop).is_pending());
+    until("its agent stops", || running.now().stopping).await;
     around.go.open();
     stop.await.unwrap();
     runtime.settled().await;

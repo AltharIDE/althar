@@ -397,6 +397,49 @@ describe('the person’s stop of a turn whose agent has yet to have it', () => {
     )
   })
 
+  it.live('calls off a Try again that is still reading what failed, nor does the next launch start one', () => {
+    let fails = false
+    return Effect.gen(function* () {
+      const { threadId, snapshot } = yield* Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const sql = yield* SqlClient.SqlClient
+        const threadId = yield* led
+        fails = true
+        yield* say(threadId, 'Fix it')
+        yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+        yield* sessions.stop(threadId)
+        // The store is held as they press Try again, then Stop.
+        const held = yield* Deferred.make<void>()
+        const goes = yield* Deferred.make<void>()
+        const holding = yield* Effect.forkChild(
+          sql.withTransaction(Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(goes))),
+        )
+        yield* Deferred.await(held)
+        const trying = yield* Effect.forkChild(Effect.exit(sessions.tryAgain(threadId, true)), { startImmediately: true })
+        const stop = yield* Effect.forkChild(Effect.exit(sessions.stop(threadId)), { startImmediately: true })
+        yield* Deferred.succeed(goes, undefined)
+        yield* Fiber.join(holding)
+        assert.strictEqual((yield* Fiber.join(stop))._tag, 'Success', 'there was a start to stop')
+        assert.strictEqual((yield* Fiber.join(trying))._tag, 'Failure')
+        yield* stays(threadId, 2)
+        assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+        // As it failed: theirs to try again.
+        assert.deepStrictEqual(yield* inputs(threadId), [['Fix it', 'delivered', 0]])
+        assert.isTrue(yield* sessions.retryable(threadId))
+        return { threadId, snapshot: yield* crash }
+      }).pipe(
+        Effect.provide(
+          runtime(':memory:', {
+            promptAsked: () => {
+              if (fails) throw new Error('It broke.')
+            },
+          }),
+        ),
+      )
+      yield* stays(threadId, 2).pipe(Effect.provide(runtime(snapshot)))
+    })
+  })
+
   it.live('calls it off as it is made ready, and what they said by then waits for their word', () => {
     const asked: Array<string> = []
     return Effect.gen(function* () {
