@@ -509,13 +509,14 @@ describe('a prompt its agent never had', () => {
   it.live('goes at the next launch, where this one ends before it is tried again', () => {
     let refuses = false
     return Effect.gen(function* () {
-      const { threadId, snapshot } = yield* Effect.gen(function* () {
+      const { threadId, refused, snapshot } = yield* Effect.gen(function* () {
         const threadId = yield* led
         refuses = true
         yield* say(threadId, 'Fix it')
-        yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
-        assert.strictEqual((yield* turns(threadId)).at(-1)?.errorClass, 'turn_in_progress')
-        return { threadId, snapshot: yield* crash }
+        // Tried again each second: a busy computer may see the second try, or a later one.
+        const refused = yield* until(turns(threadId), (rows) => rows.length > 1 && rows.every(over))
+        assert.strictEqual(refused.at(-1)?.errorClass, 'turn_in_progress')
+        return { threadId, refused: refused.length, snapshot: yield* crash }
       }).pipe(
         Effect.provide(
           runtime(':memory:', {
@@ -526,7 +527,7 @@ describe('a prompt its agent never had', () => {
         ),
       )
       yield* Effect.gen(function* () {
-        yield* until(turns(threadId), (rows) => rows.length === 3 && rows.every(over))
+        yield* until(turns(threadId), (rows) => rows.length > refused && rows.at(-1)?.state === 'completed')
         assert.deepStrictEqual(yield* inputs(threadId), [['Fix it', 'delivered', 0]])
       }).pipe(Effect.provide(runtime(snapshot)))
     })
