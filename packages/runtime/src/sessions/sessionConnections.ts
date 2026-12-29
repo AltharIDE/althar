@@ -474,6 +474,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // A review's lead only reads, as the coordinator and a reviewer do, and loads nothing of the repository's own settings,
       // hooks or plugins (the pull request's to write); offline, for a pull request from outside the project.
       const reads = onlyReads(thread)
+      // Of those, the ones in the agent's reading mode, by the reader rules: the coordinator asks, by the project's.
+      const byReaderRules = reads && thread.role !== 'coordinator'
       // Trusted fully, by the person's word or as the team's, it runs as the team's code does: no longer untrusted or offline.
       const untrusted = thread.role === 'task' && thread.review !== null && thread.trust !== 'full'
       const offline = thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'
@@ -817,14 +819,14 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               message:
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
             })
-          if (reads && definition.noReader !== undefined)
+          if (byReaderRules && definition.noReader !== undefined)
             return yield* new AgentRequestFailed({
               method: 'session/new',
               failure: 'invalid_request',
               message:
                 definition.noReader === 'refused'
-                  ? `${definition.name} asks for Althar’s tools in a way Althar can’t recognize, so it can’t review or coordinate. Choose another agent.`
-                  : `${definition.name} needs a new compatibility check before it can review or coordinate. Check it again in Settings, or choose another agent.`,
+                  ? `${definition.name} asks for Althar’s tools in a way Althar can’t recognize, so it can’t review. Choose another agent.`
+                  : `${definition.name} needs a new compatibility check before it can review. Check it again in Settings, or choose another agent.`,
             })
           let agentCwd = cwdOf(thread)
           let workspaceWorktree: string | undefined
@@ -942,19 +944,23 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             transport: activeWorker?.transport ?? transport,
             ...(activeWorker === undefined ? {} : { checkpoint: activeWorker.checkpoint }),
             onPermission: (request) =>
-              permissions.decide(
-                held,
-                activeWorker === undefined || localRoot === undefined
-                  ? request
-                  : {
-                      ...request,
-                      paths: request.paths.map((path) =>
-                        path === activeWorker.path || path.startsWith(activeWorker.path + '/')
-                          ? join(localRoot, ...path.slice(activeWorker.path.length).split('/').filter(Boolean))
-                          : path,
-                      ),
-                    },
-              ),
+              Effect.gen(function* () {
+                // A tool of Althar's this session isn't listed, by its guards, is none the rules may allow it as Althar's own.
+                const { althar, ...asked } = request
+                const own = althar !== undefined && (yield* tools.allows(althar)) ? { althar } : {}
+                return yield* permissions.decide(held, {
+                  ...asked,
+                  ...own,
+                  paths:
+                    activeWorker === undefined || localRoot === undefined
+                      ? request.paths
+                      : request.paths.map((path) =>
+                          path === activeWorker.path || path.startsWith(activeWorker.path + '/')
+                            ? join(localRoot, ...path.slice(activeWorker.path.length).split('/').filter(Boolean))
+                            : path,
+                        ),
+                })
+              }),
             offersTool: tools.offers,
             permissions: definition.permissions,
             ...(definition.failsInText === undefined ? {} : { failsInText: definition.failsInText }),
@@ -1017,10 +1023,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             cwd: agentCwd,
             // The coordinator, a reviewer and a review's lead only read: in the agent's read-only mode where that still lets it call
             // Althar's tools, offline where the agent lets Althar take its network away (the registry says what each is held to).
-            mode: reads && thread.role !== 'coordinator' ? definition.modes.reader : definition.modes.ask,
+            mode: byReaderRules ? definition.modes.reader : definition.modes.ask,
             modeOptionId: definition.options.mode,
             // What would approve without asking stays off; and a role that only reads stays in its mode, whatever the agent does.
-            ...heldFor(definition, reads && thread.role !== 'coordinator'),
+            ...heldFor(definition, byReaderRules),
             mcpServers: [mcp, ...persons],
             ...(definition.skills?.via.kind === 'directory' && effectiveSkills !== undefined
               ? { additionalDirectories: [effectiveSkills] }

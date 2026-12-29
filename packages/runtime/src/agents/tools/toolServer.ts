@@ -81,13 +81,17 @@ export class ToolServer extends Context.Service<
   {
     /** The port it listens on, on this computer only: what no canvas may reach (ADR-104). */
     readonly port: number
-    /** The server a session is given, whether its role is offered a tool by a name there, and how to take it back. */
+    /**
+     * The server a session is given, and how to take it back. `offers`: whether its role has a tool by a name there, which a
+     * call is shown by. `allows`: whether the session may call it now, by the guards its listing and its calls ask.
+     */
     grant(
       access: ToolAccess,
       prepare?: Effect.Effect<void, ToolRefused>,
     ): Effect.Effect<{
       readonly server: McpServer
       readonly offers: (tool: string) => boolean
+      readonly allows: (tool: string) => Effect.Effect<boolean>
       readonly revoke: Effect.Effect<void>
     }>
     mountWorkerServer(
@@ -117,6 +121,18 @@ export class ToolServer extends Context.Service<
       const guards = new Map<ToolRole, ReadonlyArray<ToolGuard>>()
       const observers: Array<(called: ToolCalled) => Effect.Effect<void>> = []
 
+      /** Why a session may not call a tool now, by its role's guards; null where it may. */
+      const refusalOf = (access: ToolAccess, tool: Tool) =>
+        Effect.gen(function* () {
+          const current: ToolAccess = { ...access, ...(yield* errands.turn(access)) }
+          for (const check of guards.get(access.role) ?? []) {
+            const why = yield* check(tool, current)
+            if (why !== null) return why
+          }
+          return null
+        })
+      const toolOf = (access: ToolAccess, name: string) => (roles.get(access.role) ?? []).find((tool) => tool.name === name)
+
       const respond = async (req: IncomingMessage, res: ServerResponse) => {
         const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1]
         if (req.url === WORKER_MCP_PATH) return mounts.serve(token, req, res)
@@ -128,18 +144,7 @@ export class ToolServer extends Context.Service<
         const { access, prepare } = grant
         const tools = roles.get(access.role) ?? []
         const server = new Server({ name: 'althar', version: '1.0.0' }, { capabilities: { tools: {} } })
-        // Why this session may not call a tool, by its role's guards; null where it may.
-        const refusal = (tool: Tool) =>
-          Effect.runPromise(
-            Effect.gen(function* () {
-              const current: ToolAccess = { ...access, ...(yield* errands.turn(access)) }
-              for (const check of guards.get(access.role) ?? []) {
-                const why = yield* check(tool, current)
-                if (why !== null) return why
-              }
-              return null
-            }),
-          )
+        const refusal = (tool: Tool) => Effect.runPromise(refusalOf(access, tool))
         server.setRequestHandler(ListToolsRequestSchema, async () => {
           const allowed: Array<Tool> = []
           for (const tool of tools) if ((await refusal(tool)) === null) allowed.push(tool)
@@ -264,7 +269,13 @@ export class ToolServer extends Context.Service<
             grants.set(token, { access, ...(prepare === undefined ? {} : { prepare }) })
             return {
               server: { type: 'http', name: 'althar', url, headers: { Authorization: `Bearer ${token}` } },
-              offers: (name: string) => (roles.get(access.role) ?? []).some((tool) => tool.name === name),
+              offers: (name: string) => toolOf(access, name) !== undefined,
+              allows: (name: string) =>
+                Effect.suspend(() => {
+                  const tool = toolOf(access, name)
+                  return tool === undefined ? Effect.succeed(false) : Effect.map(refusalOf(access, tool), (why) => why === null)
+                  // Where Althar can't tell, it may not.
+                }).pipe(Effect.orElseSucceed(() => false)),
               revoke: Effect.sync(() => void grants.delete(token)),
             }
           }),

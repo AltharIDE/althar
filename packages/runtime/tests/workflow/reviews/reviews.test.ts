@@ -394,6 +394,42 @@ describe('reviewing someone else’s pull request', () => {
     }).pipe(Effect.provide(withQueries(github)))
   })
 
+  it.live('allows its lead only the tools of Althar’s it is listed, by the same guard', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    pullRequest(at, github, { outside: true })
+    const agent = script({
+      lead: [
+        [
+          { call: 'draft_task', asks: 'codex', input: { title: 'Retry' }, refused: true },
+          { call: 'read_pull_request', asks: 'codex' },
+        ],
+        // Told why, as Codex's cancel says nothing of it.
+        [{ say: 'I only read it.' }],
+      ],
+    })
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(at.working)
+      yield* callTool(coordinator, 'review_pull_request', { pull_request: '#1', lead: { agent: 'codex' } })
+      yield* until(
+        Effect.sync(() => agent.given.length),
+        (count) => count === 2,
+      )
+      const sql = yield* SqlClient.SqlClient
+      const decided = yield* sql<{ title: string; outcome: string }>`
+        SELECT r.title, d.outcome FROM decisions d JOIN permission_requests r ON r.id = d.permission_request_id ORDER BY d.decided_at`
+      assert.deepStrictEqual(
+        decided.map(({ title, outcome }) => [title, outcome.startsWith('allow')]),
+        [
+          ['althar: draft_task', false],
+          ['althar: read_pull_request', true],
+        ],
+      )
+      played(agent)
+    }).pipe(Effect.provide(withQueries(github, ':memory:', undefined, agent)))
+  })
+
   it.live('takes the lead’s agent by its name as well as its id', () => {
     const at = hosted()
     const github = makeFakeService({ pushUrl: () => at.bare })
