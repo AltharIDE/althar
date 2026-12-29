@@ -52,6 +52,7 @@ on:
       - 'packages/runtime/tests/agents/tools/tool*'
       - 'packages/runtime/tests/connections/**/*Vectors.test.ts'
       - 'packages/runtime/src/store/words/**'
+      - 'packages/runtime/src/workspace/launches/**'
       - 'packages/runtime/src/workspace/projects/**'
       - 'packages/runtime/src/workspace/worktrees/**'
       - 'packages/runtime/tests/kit/**'
@@ -67,6 +68,7 @@ on:
       - 'packages/runtime/tests/support/sessionSeeds.ts'
       - 'packages/runtime/tests/support/storeVectors.ts'
       - 'packages/runtime/tests/support/tool*.ts'
+      - 'packages/runtime/tests/workspace/launches/launchVectors.test.ts'
       - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
       - 'packages/runtime/tests/workspace/worktrees/vectors/**'
       - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
@@ -136,6 +138,9 @@ jobs:
       - run: >-
           bunx vitest run tests/policy/policyVectors.test.ts tests/policy/conventionVectors.test.ts
           tests/policy/permissions/permissionVectors.test.ts tests/policy/permissions/judgeVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # What a run is started as, and what is read of what it prints.
+      - run: bunx vitest run tests/workspace/launches/launchVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # Every word a session or a turn is sent, what an errand says of itself, and what goes with a message, over stores and
       # repositories the tests make (packages/runtime/tests/support/sessionSeeds.ts).

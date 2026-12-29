@@ -1302,8 +1302,8 @@
       "owed": "Where a review's change starts is held; what its lead and reviewer are told comes with briefs (R4)."
     },
     "packages/runtime/tests/read/queries/keptCards.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/looked.rs"],
-      "owed": "A card worked out from the record and git is held by apps/runtime/compare/cards.test.ts, and looked at again once it is shown and a while old. The Rust keeps none but as it is written, so what this says of the keeping has no part there; an agent at work moving a card comes with sessions (R3)."
+      "rust": ["apps/runtime/crates/read/src/looked.rs", "apps/runtime/crates/read/tests/kept_cards.rs"],
+      "owed": "A card worked out from the record and git is held by apps/runtime/compare/cards.test.ts, and looked at again once it is shown and a while old. The Rust keeps none but as it is written, so what this says of the keeping has no part there, and a card and its task’s row are read in one transaction; an agent at work moving a card comes with sessions (R3)."
     },
     "packages/runtime/tests/read/queries/boardKeepsUp.test.ts": {
       "rust": ["apps/runtime/crates/read/src/looked.rs"],
@@ -1617,10 +1617,45 @@
       "owed": "Whether a comment kept still stands against the code is held on the seeded stores (apps/runtime/compare/code.test.ts); no case of its own, and what the lead reads of comments comes with sending (R3)."
     },
     "packages/runtime/tests/workspace/launches/launches.test.ts": {
-      "rust": ["apps/runtime/crates/rules/tests/reach.rs"],
+      "rust": ["apps/runtime/crates/rules/tests/reach.rs", "apps/runtime/crates/runtime/tests/runs.rs"],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/reach.json"],
-      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts", "packages/runtime-conformance/scenarios/keeps.ts"],
-      "owed": "How a repository runs, what it offers and how a project runs are held; running anything, its copy, its log and what a lead keeps come with launches (R2)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/openings.ts",
+        "packages/runtime-conformance/scenarios/keeps.ts",
+        "packages/runtime-conformance/scenarios/runs.ts"
+      ],
+      "owed": "What the person runs, stops and clears is held; what an agent keeps and runs with its tools comes with sessions (R3), what a cleaned-up task kept with clean-up’s own half (R2), and a setup run in a worktree with setups (R2)."
+    },
+    "packages/runtime/tests/workspace/launches/launchVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/launches.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json"]
+    },
+    "packages/runtime/tests/workspace/launches/runProcess.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/launches.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json"]
+    },
+    "packages/runtime/tests/workspace/launches/leftRunning.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/launches.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/launches.json"],
+      "owed": "What is read of what a run printed is held; what an agent leaves running, how it is shown and whether it is still at work come with sessions (R3)."
+    },
+    "packages/runtime/tests/workspace/launches/launchPlaces.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/runs.ts"],
+      "owed": "What runs in a task’s repositories, one of another refused, and a worktree deleted by hand brought back, and what only the person’s checkout says how to run, are held; what an agent is told of it comes with its tools (R3), and the signal a run ended by is held by the vectors alone."
+    },
+    "packages/runtime/tests/workspace/launches/launchEdges.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
+      "owed": "A run stops once its folder is deleted; one whose default branch isn’t known isn’t held by a case of its own."
+    },
+    "packages/runtime/tests/workspace/launches/branchRuns.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/runs.ts"],
+      "owed": "What the person asks for is held; a lead’s fetch and branch, and the coordinator’s run, come with their tools (R3)."
+    },
+    "packages/runtime/tests/workspace/launches/branchRunsHosted.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs"],
+      "owed": "The listing past fifty and the sign-in header on git’s own request aren’t held by a case here; a lead’s fetch comes with its tools (R3)."
     },
     "packages/runtime/tests/kit/machine/atOnce.test.ts": {
       "rust": ["apps/runtime/crates/kit/src/machine/at_once.rs"]
@@ -1862,7 +1897,7 @@
       "owed": "Items of every kind, whole or not, are held as a thread's pages show them (apps/runtime/compare/threads.test.ts, over apps/runtime/compare/odd.ts), not case by case."
     },
     "packages/runtime/tests/read/queries/threadPlans.test.ts": {
-      "owed": "Which indexes each read of a thread finds its rows by isn't held: the Rust's statements are the TypeScript's but where they are joined."
+      "owed": "A task's thread is held, by apps/runtime/compare/threadPlans.test.ts, over the statements the runtime says it ran: the coordinator's isn't read here yet (R4)."
     },
     "packages/runtime/tests/read/usage/spending.test.ts": {
       "rust": ["apps/runtime/crates/read/src/thread/spending/vectors.rs"],

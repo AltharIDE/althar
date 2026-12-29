@@ -490,6 +490,28 @@ impl Background {
         self.spawn(id, scope, work, T::failure, None)
     }
 
+    /// Starts a loop as `run` does, that puts down what it holds before it goes: a scope that closes, or an interrupt, waits
+    /// for it, no longer than `FINISHES_WITHIN`. For a process Althar owns, asked to go before it is killed. The work hears
+    /// its scope close itself (`Scope::closing`); between its rounds nothing of it is under way, however long it holds on.
+    pub fn hold<F, Fut>(&self, name: &str, scope: &Scope, work: F) -> Work<()>
+    where
+        F: FnOnce(Loop) -> Fut,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let id = self.register(name, true);
+        let looping = Loop {
+            shared: self.shared.clone(),
+            id,
+        };
+        let begun = looping.clone();
+        let work = work(looping);
+        let held = Box::pin(async move {
+            begun.begin();
+            work.await;
+        });
+        self.spawn(id, scope, held, |()| None, Some(FINISHES_WITHIN))
+    }
+
     /// Starts a loop by name that runs `round`, then sleeps `interval` on the clock, for as long as its scope lasts. Its
     /// first round comes as `first` says. A round that fails ends the loop with what it gave back.
     pub fn every<F, Fut, T>(

@@ -10,7 +10,7 @@ use super::facts::Facts;
 use super::line::Places;
 use super::links::said;
 use super::on_git::OnTrees;
-use super::trees::on_git;
+use super::trees::{Wants, on_git};
 use crate::cards::BoardRow;
 use crate::json::text;
 
@@ -34,7 +34,15 @@ pub fn on_board(
     let at_work = ["running", "stopped"].contains(&phase) && is_change && no_change;
     let branched = card.get("branch").is_some_and(Value::is_string);
     let on_git: Option<OnTrees> = if facts.details && (ready || at_work) && branched {
-        Some(on_git(facts, &row.id, no_change || closed, ready)?)
+        Some(on_git(
+            facts,
+            &row.id,
+            Wants {
+                changed: no_change || closed,
+                here: ready,
+                fresh: false,
+            },
+        )?)
     } else {
         None
     };
@@ -47,9 +55,7 @@ pub fn on_board(
         && is_change
         && card.get("unshipped").is_none_or(Value::is_null)
         && (no_change || closed)
-        && on_git
-            .as_ref()
-            .is_none_or(|said| said.commits == 0 && said.files.is_empty())
+        && on_git.as_ref().is_none_or(OnTrees::is_nothing)
         && nothing_built(facts, &row.id)?;
     put_true(&mut card, "nothingBuilt", nothing);
     put(&mut card, "state", row.state.as_str());

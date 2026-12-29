@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::mem::ManuallyDrop;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -12,7 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use althar_record::{Options, Store};
-use althar_wire::wire;
+use althar_wire::{API_VERSION, wire};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -156,4 +157,88 @@ pub fn profile() -> TempDir {
 /// A profile's store, opened beside the runtime or after it.
 pub fn store(profile: &Path) -> rusqlite::Connection {
     rusqlite::Connection::open(profile.join("althar.sqlite")).unwrap()
+}
+
+/// Asks calls as a window's connection does.
+pub struct Window {
+    app: App,
+    asked: u64,
+    /// What was answered, by the request, before anyone waited for it.
+    answered: HashMap<String, Value>,
+}
+
+impl Window {
+    /// The app's first window, on a runtime that is ready.
+    pub fn open(mut app: App) -> Self {
+        app.post(0, json!({ "type": "open-window", "c": 1 }));
+        app.post(0, json!({ "type": "first-screen" }));
+        Self {
+            app,
+            asked: 0,
+            answered: HashMap::new(),
+        }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.app.child.id()
+    }
+
+    /// Asks a call, its id for its answer; a command's is of its own.
+    pub fn ask(&mut self, tag: &str, mut payload: Value) -> String {
+        self.asked += 1;
+        let id = self.asked;
+        payload["commandId"] = format!("cmd_{id:032}").into();
+        let headers = [["x-althar-api-version", &API_VERSION.to_string()]];
+        let asked = json!([0, { "_tag": "Request", "id": id, "tag": tag, "payload": payload, "headers": headers }]);
+        self.app.post(1, asked);
+        id.to_string()
+    }
+
+    /// What one was answered: what it gives, or what its refusal says.
+    pub fn answer(&mut self, id: &str) -> Result<Value, Value> {
+        loop {
+            if let Some(exit) = self.answered.remove(id) {
+                return match exit["_tag"].as_str() {
+                    Some("Success") => Ok(exit["value"].clone()),
+                    _ => Err(exit["cause"][0]["error"].clone()),
+                };
+            }
+            let (on, said) = self.app.next();
+            if on == 1 && said[1]["_tag"] == "Exit" {
+                let of = &said[1]["requestId"];
+                let of = of.as_str().map_or_else(|| of.to_string(), str::to_owned);
+                self.answered.insert(of, said[1]["exit"].clone());
+            }
+        }
+    }
+
+    pub fn call(&mut self, tag: &str, payload: Value) -> Result<Value, Value> {
+        let id = self.ask(tag, payload);
+        self.answer(&id)
+    }
+
+    /// Tells the runtime to stop, and waits until it has.
+    pub fn stop(mut self) {
+        self.app.post(0, json!({ "type": "shutdown" }));
+        assert_eq!(self.app.ended().0, Some(0));
+    }
+
+    /// Kills the runtime where it is, as a crash does.
+    pub fn crash(mut self) {
+        self.app.child.kill().unwrap();
+        self.app.child.wait().unwrap();
+    }
+}
+
+/// Waits until something is so, as what is started by the runtime takes its own time.
+#[track_caller]
+pub fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    let began = Instant::now();
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(began.elapsed() < Duration::from_secs(60), "never {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

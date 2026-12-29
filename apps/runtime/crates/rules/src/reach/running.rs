@@ -108,3 +108,16 @@ pub fn run_command_in(
         .or_else(|| repository.procfile_command())
         .or_else(|| repository.makefile_command())
 }
+
+/// What makes a fresh copy ready before a run, as what is in it says: its install, only where nothing is installed yet. None
+/// for nothing. It waits on the disk.
+pub fn setup_in(folder: &str, root: &str, platform: Platform, machine: &Machine) -> Option<String> {
+    let system = machine.system(None, None);
+    let repository = Repository {
+        folder,
+        root,
+        paths: &system.paths,
+        disk: machine.disk.as_ref(),
+    };
+    repository.setup(platform)
+}

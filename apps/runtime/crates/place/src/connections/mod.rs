@@ -12,6 +12,7 @@
 mod adopting;
 mod checking;
 mod errors;
+pub mod fetches;
 mod guarded;
 mod guide;
 mod issues;

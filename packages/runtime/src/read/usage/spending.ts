@@ -178,7 +178,8 @@ export const atListPrices = (
   if (usage === null) return 0
   let read: Usage
   try {
-    read = JSON.parse(usage) as Usage
+    // A turn kept as null said none.
+    read = (JSON.parse(usage) ?? {}) as Usage
   } catch {
     return 0
   }

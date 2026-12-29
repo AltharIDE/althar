@@ -38,6 +38,8 @@ const ROUND_ASK: &str = "SELECT i.sequence FROM thread_items i LEFT JOIN user_in
 pub struct Asking {
     pub before: Option<i64>,
     pub limit: Option<i64>,
+    /// The files it changed are read from git again, whatever is kept.
+    pub fresh: bool,
 }
 
 pub struct Page {

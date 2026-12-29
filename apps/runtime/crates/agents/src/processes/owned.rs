@@ -11,7 +11,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
-use althar_kit::background::{Background, Scope};
+use althar_kit::background::{Background, Scope, Work};
+use althar_kit::js::Decoder;
 #[cfg(target_os = "linux")]
 use althar_kit::machine::groups::cgroups::{ResourceGroup, ResourceGroups};
 use althar_kit::machine::groups::{Reach as _, StopReport, Tree, TreeOptions, TreeSignal};
@@ -194,8 +195,8 @@ impl Processes {
         let tail = StderrTail::default();
         let scope = Scope::new();
         let reading = read_stderr(stderr, pid, tail.clone(), told);
-        // A loop with no rounds: nothing of Althar's is under way while the process says nothing.
-        (self.background).run("an agent's stderr", &scope, |_| reading);
+        // Read as long as the process runs: a loop between rounds, so nothing that waits for work to settle waits for it.
+        let reading = (self.background).run("an agent's stderr", &scope, |_| reading);
         Ok(Owned {
             pid,
             os_started_at,
@@ -204,7 +205,10 @@ impl Processes {
             tail,
             exited,
             held,
-            _scope: scope,
+            stderr: Some(StderrReading {
+                reading,
+                _scope: scope,
+            }),
         })
     }
 
@@ -522,8 +526,9 @@ impl StderrTail {
 /// Reads a process's stderr until it ends, keeping its last and handing on all of it.
 async fn read_stderr(mut from: ChildStderr, pid: u32, tail: StderrTail, told: Option<Told>) {
     let mut buffer = vec![0; 16 * 1024];
+    let mut decoder = Decoder::default();
     while let Ok(count @ 1..) = from.read(&mut buffer).await {
-        let text = String::from_utf8_lossy(&buffer[..count]);
+        let text = decoder.read(&buffer[..count]);
         tail.add(&text);
         if let Some(told) = &told {
             told(&text, pid, false);
@@ -547,8 +552,22 @@ pub struct Owned {
     tail: StderrTail,
     exited: Exited,
     held: Held,
-    /// Where its stderr is read.
+    stderr: Option<StderrReading>,
+}
+
+/// Its stderr as it is read, until it ends or this is let go of.
+pub struct StderrReading {
+    reading: Work<()>,
+    /// Where it is read.
     _scope: Scope,
+}
+
+impl StderrReading {
+    /// Over once its stderr has ended, all of it read, or once `within` has gone by: something it started that left its
+    /// tree can hold it open.
+    pub async fn over(self, within: Duration) {
+        let _ = tokio::time::timeout(within, self.reading.join()).await;
+    }
 }
 
 impl Owned {
@@ -560,6 +579,11 @@ impl Owned {
     /// How it goes, to hold apart from it.
     pub fn exited(&self) -> Exited {
         self.exited.clone()
+    }
+
+    /// Its stderr as it is read, to hold apart from it: without this it is read no further once it is stopped.
+    pub fn take_stderr(&mut self) -> Option<StderrReading> {
+        self.stderr.take()
     }
 
     /// The last it wrote to its stderr, to hold apart from it.

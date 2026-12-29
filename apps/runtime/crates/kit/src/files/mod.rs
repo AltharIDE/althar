@@ -10,7 +10,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use beneath::{Anchor, file_id, open_beneath};
+pub use beneath::{Anchor, FolderMark, file_id, open_beneath};
 pub use disk::{Disk, device_of, disk_of};
 pub use owned::owned_bytes;
 

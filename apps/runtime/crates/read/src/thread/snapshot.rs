@@ -33,13 +33,13 @@ use crate::items::{Where, item_rows};
 use crate::json::{made, text, text_or_none};
 use crate::nulls::with_nulls;
 use crate::standing::branches::nothing_built;
-use crate::standing::card::card;
+use crate::standing::card::card_with;
 use crate::standing::facts::Facts;
 use crate::standing::line::{place_of, places};
 use crate::standing::on_git::OnTrees;
 use crate::standing::reviews::brief;
-use crate::standing::trees::on_git;
-use crate::{Queries, Reading, feed};
+use crate::standing::trees::{Wants, on_git};
+use crate::{Queries, Reading, feed, standing};
 
 /// How many of its steps' reports a thread reads beside its page, newest first: far more than a task's rounds have.
 const REPORTS: i64 = 200;
@@ -71,10 +71,11 @@ pub async fn thread(
 ) -> Result<Opened, ActError> {
     let mut models: Option<Arc<SameModels>> = None;
     let (mut opened, task_id) = loop {
-        let (thread_id, held) = (thread_id.clone(), beside.held.clone());
+        let (like, held) = (thread_id.clone(), beside.held.clone());
+        let thread_id = thread_id.clone();
         let agents = beside.paying.agents.clone();
         let asked = models.clone();
-        let read = queries.read_cards(lane, move |connection, reading| {
+        let read = queries.read_cards_like(lane, &like, move |connection, reading| {
             let opening = Opening {
                 thread_id: &thread_id,
                 asking,
@@ -345,8 +346,10 @@ impl On<'_> {
         let task_id = head.task_id.as_str();
         let mut said = head.said();
         beside(facts, task_id, &mut said)?;
-        said.extend(links(facts, task_id, self.opening.thread_id)?);
-        let found = card(facts, self.places, task_id, false)?;
+        // Its links are read once: its kind, and where it opens, depend on its pull requests.
+        let its = standing::links::links(facts, task_id)?;
+        let found = card_with(facts, self.places, task_id, &its, false)?;
+        said.extend(links(facts, task_id, self.opening.thread_id, its.changes)?);
         let card = Shown(found.as_ref());
         for key in ALWAYS {
             said.insert(
@@ -360,7 +363,15 @@ impl On<'_> {
                 said.insert((*key).to_owned(), value.clone());
             }
         }
-        let on_trees = on_git(facts, task_id, true, true)?;
+        let on_trees = on_git(
+            facts,
+            task_id,
+            Wants {
+                changed: true,
+                here: true,
+                fresh: self.opening.asking.fresh,
+            },
+        )?;
         let none_opened = said["changes"].as_array().is_none_or(Vec::is_empty);
         let mut put = |key: &str, value: Value| said.insert(key.to_owned(), value);
         put(
@@ -414,7 +425,7 @@ impl On<'_> {
         put("planId", course.plan_id.into());
         let runs = runnables(facts, &head.project_id, Some(task_id))?;
         put("runnables", runs.into());
-        // Nothing runs from here yet (packages/runtime/src/workspace/launches).
+        // What Althar runs in its worktrees isn't the record's: whoever answers with this says it.
         put("launches", json!([]));
         put("review", brief(connection, task_id)?);
         put("files", json!(on_trees.files));
@@ -477,8 +488,7 @@ impl On<'_> {
             && card.text("kind") == "change"
             && card.some("unshipped").is_none()
             && no_change
-            && on.commits == 0
-            && on.files.is_empty();
+            && on.is_nothing();
         Ok(nothing && nothing_built(self.facts, &self.head.task_id)?)
     }
 

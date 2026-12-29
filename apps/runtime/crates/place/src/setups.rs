@@ -63,7 +63,7 @@ impl Setups {
     pub fn begin(&self, task_id: &str) {
         let (inner, task_id) = (self.0.clone(), task_id.to_owned());
         let work = async move {
-            if let Err(error) = inner.ready(task_id).await {
+            if let Err(error) = inner.ready(&task_id).await {
                 tracing::warn!(error = %error, "Could not set up a task's worktrees");
             }
         };
@@ -72,16 +72,45 @@ impl Setups {
 
     /// Sets a task's worktrees up as [`Self::begin`] does, and is over once they are: what a lead's first turn waits for.
     pub async fn set_up(&self, task_id: &str) {
-        if let Err(error) = self.0.ready(task_id.to_owned()).await {
+        if let Err(error) = self.0.ready(task_id).await {
             tracing::warn!(error = %error, "Could not set up a task's worktrees");
         }
+    }
+
+    /// Sets a task's worktrees up before anything runs from them. Refused where one has something to run for it, which
+    /// isn't run here yet.
+    pub async fn ready(&self, task_id: &str) -> Result<(), ActError> {
+        self.0.ready(task_id).await?;
+        self.owing(task_id, false).await
+    }
+
+    /// Refused as [`Self::ready`] is, for an aside's worktrees too, whose setup is owed only once it is a task.
+    pub async fn owes(&self, task_id: &str) -> Result<(), ActError> {
+        self.owing(task_id, true).await
+    }
+
+    async fn owing(&self, task_id: &str, aside: bool) -> Result<(), ActError> {
+        let (inner, task_id) = (&self.0, task_id.to_owned());
+        let device_id = inner.instance.device_id.clone();
+        let read = move |connection: &Connection| {
+            let ids = unset_of(connection, &device_id, &task_id, aside)?;
+            let unset = ids.iter().map(|id| unset(connection, id));
+            unset.collect::<Result<Vec<_>, _>>()
+        };
+        let left = inner.reads.run(Lane::Interactive, read).await?;
+        let needs_a_run = on_disk(move || left.iter().flatten().any(needs)).await?;
+        if needs_a_run {
+            return Err(ActError::owed("setting a task's worktree up"));
+        }
+        Ok(())
     }
 }
 
 impl Inner {
-    async fn ready(&self, task_id: String) -> Result<(), ActError> {
+    async fn ready(&self, task_id: &str) -> Result<(), ActError> {
         let device_id = self.instance.device_id.clone();
-        let read = move |connection: &Connection| unset_of(connection, &device_id, &task_id);
+        let task_id = task_id.to_owned();
+        let read = move |connection: &Connection| unset_of(connection, &device_id, &task_id, false);
         let unset = self.reads.run(Lane::Interactive, read).await?;
         futures_util::future::try_join_all(unset.iter().map(|folder_id| self.settle(folder_id)))
             .await?;
@@ -111,11 +140,13 @@ impl Inner {
     }
 }
 
-/// The worktrees of a task on this computer that aren't set up yet: none for one on a worker, or an aside.
+/// The worktrees of a task on this computer that aren't set up yet: none for one on a worker, or for an aside but where its
+/// are asked for too.
 fn unset_of(
     connection: &Connection,
     device_id: &str,
     task_id: &str,
+    aside: bool,
 ) -> Result<Vec<String>, ReadError> {
     let worker: Option<Option<String>> = first(
         connection,
@@ -131,9 +162,9 @@ fn unset_of(
         connection,
         "SELECT w.id FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND w.setup IS NULL
-          AND coalesce((SELECT k.shelf FROM tasks k WHERE k.id = w.task_id), '') <> 'scratch'
+          AND (?3 OR coalesce((SELECT k.shelf FROM tasks k WHERE k.id = w.task_id), '') <> 'scratch')
         ORDER BY b.created_at, b.rowid",
-        (task_id, device_id),
+        (task_id, device_id, aside),
         |row| row.get(0),
     )
 }

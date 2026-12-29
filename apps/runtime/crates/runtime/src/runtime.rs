@@ -17,7 +17,9 @@ use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
 use althar_rt_coordinator::saying::{self, Coordinator};
-use althar_rt_place::going::Going;
+use althar_rt_place::connections::fetches::Fetches;
+use althar_rt_place::going::{Going, NothingGoes};
+use althar_rt_place::launches::{self, Launches, LaunchesGo};
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
 use althar_rt_place::policy::questions::Questions;
@@ -27,6 +29,7 @@ use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::{self, Folders};
+use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
@@ -55,7 +58,7 @@ use tokio::sync::watch;
 use crate::agents::{self, Standing};
 use crate::connections;
 use crate::environment::Environment;
-use crate::going::SessionsGo;
+use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::sessions;
 use crate::tools::{self, NoTools};
@@ -181,15 +184,10 @@ impl Runtime {
         });
         // Had by what is made before the sessions are, and none goes on until they are open.
         let later = Later::default();
-        let going: Arc<dyn Going> = Arc::new(SessionsGo::new(
-            later.clone(),
-            reads.clone(),
-            background.clone(),
-            scope.child(),
-        ));
         // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
         settle_cut_short(&git, &ledger, &launch.instance).await?;
-        settle_left(&ledger, going.as_ref(), &launch.instance.system_id).await;
+        // Nothing of this runtime's goes on yet, so there is nothing for it to stop.
+        settle_left(&ledger, &NothingGoes, &launch.instance.system_id).await;
         let repair = WorktreeRepair::new(repair::Parts {
             git: git.clone(),
             ledger: ledger.clone(),
@@ -308,17 +306,44 @@ impl Runtime {
             folders: task_folders.clone(),
             grants: folders.grants.clone(),
             tools: served,
-            later,
+            later: later.clone(),
         };
         let sessions = sessions::open(environment, shared, background, scope).await;
         let sessions = sessions.map_err(StartError::Sessions)?;
         let coordinator = Coordinator::new(saying::Parts {
             sessions: sessions.clone(),
             limits: agents.services.limits.clone(),
-            reads,
+            reads: reads.clone(),
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
+        let fetches = Fetches::new(
+            connections.clone(),
+            queries.git.clone(),
+            reads.clone(),
+            &launch.instance,
+        );
+        let launches = Launches::begin(launches::Parts {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            instance: launch.instance.clone(),
+            launch: launch.id.as_str().into(),
+            git: queries.git.clone(),
+            worktree_root: environment.worktrees.clone(),
+            processes: agents.processes,
+            copies: Copies::new(queries.git.clone(), queries.reading.clock.clone()),
+            folders: task_folders.clone(),
+            setups: setups.clone(),
+            fetches: fetches.clone(),
+            after_open: after_open.clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        })
+        .await;
+        let going: Arc<dyn Going> = Arc::new(AllGo {
+            launches: LaunchesGo(launches.clone()),
+            sessions: SessionsGo::new(later, reads.clone(), background.clone(), scope.child()),
+        });
         let local = Arc::new(Local::new(local::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
@@ -392,6 +417,8 @@ impl Runtime {
             changes,
             folders,
             going,
+            launches,
+            fetches,
             after_open,
             ledger: ledger.clone(),
             commands: Arc::new(commands),

@@ -1,9 +1,9 @@
 //! What is happening now, for one watch (the live lane; `streaming`, packages/runtime/src/api/workspace.ts, and
 //! `watchedOf`, `newestOf` and `deltasFor`, packages/runtime/src/store/instance/live.ts): an agent's message or thought as
 //! far as it has streamed, before the store has all of it; how full its context is, as it says; a command's output; what a
-//! session has left running; what the plans have left; and who else is looking at what. Each is whole, so a watch that falls
-//! behind is sent the newest of each, and nothing piles up for a window that stopped reading. With `deltas`, a message
-//! comes as what was added since this watch last sent it, not whole every time to every window.
+//! session has left running; what a project runs; what the plans have left; and who else is looking at what. Each is whole,
+//! so a watch that falls behind is sent the newest of each, and nothing piles up for a window that stopped reading. With
+//! `deltas`, a message comes as what was added since this watch last sent it, not whole every time to every window.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -11,16 +11,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use althar_agents::connection::SessionEvent;
 use althar_kit::background::{Listening, Scope};
 use althar_protocol::Caller;
+use althar_rt_place::launches::wire_of;
 use althar_rt_read::looked_at;
 use althar_rt_store::live::{LeftShown, LiveEvent, StreamKind, Streaming};
 use althar_rt_store::presence::{Place, Present};
 use althar_rt_store::{Lane, ReadError};
 use althar_wire::generated::{
     BackgroundCommand, BackgroundCommandEnded, HeardEvent, HeardEventBackground,
-    HeardEventCommands, HeardEventContext, HeardEventOutput, HeardEventPlanUsage,
-    HeardEventPresence, HeardEventStreaming, HeardEventStreamingKind, HeardLiveLaneEvent,
-    HeardLiveLaneEventCommands, HeardLiveLaneEventPlanUsage, PlanUsage, PresencePlace,
-    SayPresencePayload,
+    HeardEventCommands, HeardEventContext, HeardEventLaunches, HeardEventOutput,
+    HeardEventPlanUsage, HeardEventPresence, HeardEventStreaming, HeardEventStreamingKind,
+    HeardLiveLaneEvent, HeardLiveLaneEventCommands, HeardLiveLaneEventPlanUsage, Launch, PlanUsage,
+    PresencePlace, SayPresencePayload,
 };
 use althar_wire::server::Answered;
 use futures_util::{Stream, stream};
@@ -38,6 +39,8 @@ const SENT_KEPT: usize = 64;
 enum Watched {
     Live(LiveEvent),
     PlanUsage(Arc<PlanUsage>),
+    /// A project's runs, all of them.
+    Launches(String, Vec<Launch>),
 }
 
 /// What a watched event is of: a newer one of the same thing says all it said, whole. None for what no client is sent.
@@ -349,9 +352,10 @@ pub(crate) fn among_changes(event: HeardLiveLaneEvent) -> Option<HeardEvent> {
             usage: event.usage,
             extra: event.extra,
         }),
+        HeardLiveLaneEvent::Launches(event) => HeardEvent::Launches(event),
         HeardLiveLaneEvent::Output(event) => HeardEvent::Output(event),
         HeardLiveLaneEvent::Presence(event) => HeardEvent::Presence(event),
-        // Said by parts this runtime hasn't yet: launches, terminals, drafts and the cloud account.
+        // Said by parts this runtime hasn't yet: terminals, drafts and the cloud account.
         _ => return None,
     })
 }
@@ -372,6 +376,7 @@ impl Watching {
         let held = Arc::<Held>::default();
         let (said, usage): (Listening<LiveEvent>, _) =
             (services.live.listen(), services.agents.plan_usage.told());
+        let mut runs = services.launches.watch();
         let now = services.presence.now();
         let background = services.background.clone();
         let mut sight = Sight {
@@ -405,6 +410,21 @@ impl Watching {
                 looping.round(round).await;
             }
         });
+        let hears = held.clone();
+        background.run("Watch.launches", &scope, move |looping| async move {
+            while let Some(changed) = runs.next().await {
+                let round = async {
+                    for (project, runs) in changed {
+                        let runs = runs.iter().map(wire_of).collect();
+                        hears.put(
+                            format!("Launches:{project}"),
+                            Watched::Launches(project, runs),
+                        );
+                    }
+                };
+                looping.round(round).await;
+            }
+        });
         Self {
             held,
             deltas: deltas.then(Deltas::default),
@@ -422,6 +442,14 @@ impl Watching {
                         Some(HeardLiveLaneEvent::PlanUsage(HeardLiveLaneEventPlanUsage {
                             tag: Default::default(),
                             usage: usage.as_ref().clone(),
+                            extra: Default::default(),
+                        }))
+                    }
+                    Watched::Launches(project_id, launches) => {
+                        Some(HeardLiveLaneEvent::Launches(HeardEventLaunches {
+                            tag: Default::default(),
+                            launches,
+                            project_id,
                             extra: Default::default(),
                         }))
                     }

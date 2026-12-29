@@ -10,6 +10,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# What a harness hears of the statements read (src/heard.rs). No build for people has it.
+heard = ["rusqlite/trace"]
+
 [dependencies]
 althar-domain = { path = "../domain" }
 jiff.workspace = true

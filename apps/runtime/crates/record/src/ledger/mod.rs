@@ -49,10 +49,16 @@ impl Cause {
         ANSWERED.scope(self, work).await
     }
 
+    /// What is answered now, where something is: for work started on its own that is still part of the answer, as it is
+    /// waited for.
+    pub fn answered() -> Option<Self> {
+        ANSWERED.try_with(Clone::clone).ok()
+    }
+
     /// The same `work`, caused as what the task asking for it now is, where that answers a command: for a part of the
     /// answer done by work of its own.
     pub fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
-        let answering = ANSWERED.try_with(Clone::clone).ok();
+        let answering = Self::answered();
         async move {
             match answering {
                 Some(cause) => cause.over(work).await,
@@ -105,7 +111,7 @@ impl Ledger {
         R: Send + 'static,
         E: From<WriteError> + Send + 'static,
     {
-        let cause = cause.or_else(|| ANSWERED.try_with(Clone::clone).ok());
+        let cause = cause.or_else(Cause::answered);
         let (making, grown) = (self.making.clone(), self.grown.clone());
         self.store
             .write_then(

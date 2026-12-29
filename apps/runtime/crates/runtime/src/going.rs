@@ -1,7 +1,7 @@
 //! What goes on for the person's work in this runtime, as the layers below ask it to stop (`Going`): its agents' sessions,
-//! which are all it starts yet. What a project or a task launches and the terminals are later waves', and so are the rest of
-//! a settled task's leavings (packages/runtime/src/workflow/tasks/leftBehind.ts): what its agent left running, asked through
-//! it, and what is found by its mark alone.
+//! and what a project or a task launches. The terminals are a later wave's, and so are the rest of a settled task's leavings
+//! (packages/runtime/src/workflow/tasks/leftBehind.ts): what its agent left running, asked through it, and what is found by
+//! its mark alone.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -9,17 +9,99 @@ use std::time::Duration;
 
 use althar_kit::background::{Background, Loop, Scope};
 use althar_rt_place::going::{Going, Quiet};
+use althar_rt_place::launches::LaunchesGo;
 use althar_rt_read::Connection;
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::beside::Later;
 use althar_rt_store::reads::first;
 use althar_rt_store::{Lane, ReadError, Reads};
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, join};
 
 /// How long settling waits for an agent's turn to end, so what it says reaches the person, before it stops it all the same.
 const TURN_ENDS: Duration = Duration::from_secs(2 * 60);
 /// How often it looks whether the turn has.
 const LOOKS: Duration = Duration::from_millis(200);
+
+/// All that goes on for the person's work: each part is told what the others are, at once, so none waits for another's.
+pub struct AllGo {
+    pub launches: LaunchesGo,
+    pub sessions: SessionsGo,
+}
+
+impl AllGo {
+    fn both<'a>(launches: BoxFuture<'a, ()>, sessions: BoxFuture<'a, ()>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            join(launches, sessions).await;
+        })
+    }
+}
+
+impl Going for AllGo {
+    fn project_removed(&self, project_id: String, threads: Vec<String>) -> BoxFuture<'static, ()> {
+        Self::both(
+            (self.launches).project_removed(project_id.clone(), threads.clone()),
+            self.sessions.project_removed(project_id, threads),
+        )
+    }
+
+    fn task_settled(
+        &self,
+        project_id: String,
+        task_id: String,
+        at_once: bool,
+    ) -> BoxFuture<'static, ()> {
+        Self::both(
+            (self.launches).task_settled(project_id.clone(), task_id.clone(), at_once),
+            self.sessions.task_settled(project_id, task_id, at_once),
+        )
+    }
+
+    fn at_work(&self) -> HashSet<String> {
+        let mut at_work = self.launches.at_work();
+        at_work.extend(self.sessions.at_work());
+        at_work
+    }
+
+    fn at_turn(&self, thread_id: &str) -> bool {
+        self.launches.at_turn(thread_id) || self.sessions.at_turn(thread_id)
+    }
+
+    fn moved(&self, thread_id: String) -> BoxFuture<'static, ()> {
+        Self::both(
+            self.launches.moved(thread_id.clone()),
+            self.sessions.moved(thread_id),
+        )
+    }
+
+    fn runs_from(&self, task_id: &str, settled_at: &str) -> bool {
+        self.launches.runs_from(task_id, settled_at) || self.sessions.runs_from(task_id, settled_at)
+    }
+
+    /// None where either has something at work: what the other gave is let go of with it.
+    fn keep_quiet(&self, task_id: String) -> BoxFuture<'static, Option<Quiet>> {
+        let launches = self.launches.keep_quiet(task_id.clone());
+        let sessions = self.sessions.keep_quiet(task_id);
+        Box::pin(async move {
+            let launches = launches.await?;
+            let sessions = sessions.await?;
+            Some(Box::new((launches, sessions)) as Quiet)
+        })
+    }
+
+    fn folders_go(&self, project_id: String, task_id: String) -> BoxFuture<'static, ()> {
+        Self::both(
+            (self.launches).folders_go(project_id.clone(), task_id.clone()),
+            self.sessions.folders_go(project_id, task_id),
+        )
+    }
+
+    fn folders_gone(&self, task_id: String) -> BoxFuture<'static, ()> {
+        Self::both(
+            self.launches.folders_gone(task_id.clone()),
+            self.sessions.folders_gone(task_id),
+        )
+    }
+}
 
 /// The sessions, as what goes on for the person's work. Cloning it shares it.
 #[derive(Clone)]

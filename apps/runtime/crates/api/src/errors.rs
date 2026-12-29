@@ -238,6 +238,8 @@ fn code_words(code: &Code) -> Option<String> {
             repository,
             repositories,
             task,
+            runnable,
+            on,
             ..
         } => {
             let has: Vec<&str> = (repositories.iter().flatten().map(String::as_str)).collect();
@@ -245,12 +247,21 @@ fn code_words(code: &Code) -> Option<String> {
                 repository: repository.as_deref().unwrap_or_default(),
                 repositories: &has,
                 in_task: *task == Some(true),
+                runnable: runnable.as_deref().unwrap_or_default(),
+                on: on.as_deref(),
                 ..Launch::default()
             };
             let table = &errors.work.launch_refused;
             return match why {
                 LaunchRefusedWhy::NoRepositoryNamed => Some(table.no_repository_named(&of)),
+                LaunchRefusedWhy::BranchInWorktree => Some(table.branch_in_worktree()),
+                LaunchRefusedWhy::Aside => Some(table.aside()),
+                LaunchRefusedWhy::TaskNotHere => Some(table.task_not_here()),
                 LaunchRefusedWhy::RunnableGone => Some(table.runnable_gone()),
+                LaunchRefusedWhy::TaskRepositoryNotHere => Some(table.task_repository_not_here()),
+                LaunchRefusedWhy::NoWayToRun => Some(table.no_way_to_run(&of)),
+                LaunchRefusedWhy::ProjectRemoved => Some(table.project_removed()),
+                LaunchRefusedWhy::OtherRepository => Some(table.other_repository(&of)),
                 LaunchRefusedWhy::WhichRepositoryIn => Some(table.which_repository_in(&of)),
                 _ => None,
             };

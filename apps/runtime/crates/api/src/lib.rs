@@ -27,6 +27,7 @@ mod receipts;
 mod repositories;
 pub mod router;
 mod rules;
+mod runs;
 mod search;
 mod sending;
 mod session_words;
@@ -49,7 +50,9 @@ use althar_record::Ledger;
 use althar_rt_coordinator::saying::Coordinator;
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::connections::Connections;
+use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::Going;
+use althar_rt_place::launches::Launches;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
@@ -136,6 +139,10 @@ pub struct Services {
     pub folders: GrantedFolders,
     /// What the person's work runs on this computer, told as what it runs for goes.
     pub going: Arc<dyn Going>,
+    /// What the person runs of their projects, as it goes on.
+    pub launches: Launches,
+    /// What is fetched from the repositories' hosts, and what there is there to run.
+    pub fetches: Fetches,
     /// The agents: their programs, the person's accounts of each, and the models they offer.
     pub agents: AgentServices,
     /// Where the app can open one here.

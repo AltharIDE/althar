@@ -53,6 +53,11 @@ impl Scope {
         self.token.is_cancelled()
     }
 
+    /// Over once it is closing: for work that holds what it must put down itself first (`Background::hold`).
+    pub async fn closing(&self) {
+        self.token.cancelled().await;
+    }
+
     /// Closes it: interrupts all that runs in it and in its children, and waits until each has ended, its finalizers
     /// run.
     pub async fn close(&self) {

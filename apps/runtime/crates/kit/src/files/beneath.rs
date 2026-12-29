@@ -7,6 +7,7 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{is_name, real_path};
@@ -38,6 +39,29 @@ impl Anchor {
     /// Where it really is.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+/// Which folder was at a path when it was asked, to tell it from another put there since, by its links followed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FolderMark(Identity);
+
+impl FolderMark {
+    /// The one at a path now.
+    pub fn of(folder: &Path) -> io::Result<Self> {
+        let found = system::found_at(folder)?;
+        found.map(Self).ok_or_else(|| io::ErrorKind::Other.into())
+    }
+
+    /// Whether it is at a path still: not where nothing is there, or another is. None where that can't be told.
+    pub fn is_at(&self, folder: &Path) -> Option<bool> {
+        match system::found_at(folder) {
+            Ok(found) => found.map(|found| found == self.0),
+            Err(error) => {
+                let gone = [io::ErrorKind::NotFound, io::ErrorKind::NotADirectory];
+                gone.contains(&error.kind()).then_some(false)
+            }
+        }
     }
 }
 
@@ -95,6 +119,10 @@ mod system {
 
     pub fn identity_of(file: &File) -> Option<Identity> {
         file.metadata().ok().map(|found| identity(&found))
+    }
+
+    pub fn found_at(place: &Path) -> std::io::Result<Option<Identity>> {
+        Ok(Some(identity(&std::fs::metadata(place)?)))
     }
 
     pub fn folder_at(place: &Path) -> Option<Identity> {
@@ -159,6 +187,14 @@ mod system {
         let links = information_of(&file).map_or(1, |found| u64::from(found.nNumberOfLinks));
         let which = identity_of(&file).map(|found| (found.device, found.file));
         Ok((which, links))
+    }
+
+    pub fn found_at(place: &Path) -> std::io::Result<Option<Identity>> {
+        let mut looked = OpenOptions::new();
+        looked
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        Ok(identity_of(&looked.open(place)?))
     }
 
     /// Opened to be looked at alone, itself where it is a link.

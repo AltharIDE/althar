@@ -19,7 +19,7 @@ path = "src/main.rs"
 [features]
 # The conformance harness's hold on the runtime (src/testing): a clock and ids it moves, and what it asks. No build for
 # people has it, and one with it is held only where ALTHAR_TEST_CONTROL is set.
-testing = ["althar-connectors/testing", "althar-protocol/testing", "althar-rt-sessions/testing", "dep:base64", "dep:jiff", "dep:ring", "dep:serde"]
+testing = ["althar-connectors/testing", "althar-protocol/testing", "althar-record/heard", "althar-rt-sessions/testing", "dep:base64", "dep:jiff", "dep:ring", "dep:serde"]
 
 [dependencies]
 althar-agents = { path = "../agents" }
