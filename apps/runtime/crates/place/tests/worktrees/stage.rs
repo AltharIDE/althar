@@ -99,12 +99,12 @@ impl Spawner for Recording {
 }
 
 impl Recording {
-    /// What git was asked since this was last asked, past the hooks turned off and without `aside`: each command once, in
-    /// the order the vectors have them.
-    fn taken(&self, aside: &str) -> Value {
+    /// What git was asked since this was last asked, past the hooks turned off: each command once, in the order the vectors
+    /// have them.
+    fn taken(&self) -> Value {
         let asked = std::mem::take(&mut *self.asked.lock().expect("asked"));
         let args = asked.into_iter().map(|args| {
-            let kept = args.into_iter().skip(2).filter(|arg| arg != aside);
+            let kept = args.into_iter().skip(2);
             Value::from(kept.collect::<Vec<_>>())
         });
         let mut all: Vec<Value> = args.collect();
@@ -244,7 +244,8 @@ fn files_under((folder, root): (&Path, &str), at: &str, found: &mut Vec<String>)
         };
         let path = folder.join(&inside);
         let kind = fs::symlink_metadata(&path).expect("there");
-        if name == ".git" {
+        // A bare copy's own settings are said as git reads them (`look`).
+        if name == ".git" || inside == "config" && folder.join("HEAD").exists() {
             continue;
         }
         if kind.is_dir() {
@@ -281,10 +282,18 @@ pub fn look(folder: &Path, root: &str) -> Value {
     let mut files = Vec::new();
     files_under((folder, root), "", &mut files);
     files.sort_by_key(|file| file.encode_utf16().collect::<Vec<_>>());
+    // By name: which git writes first differs by its version. Not what macOS adds of its disks.
+    let settings = says(&["config", "--local", "--list"]).map(|mut all| {
+        all.retain(|one| {
+            !one.starts_with("core.ignorecase=") && !one.starts_with("core.precomposeunicode=")
+        });
+        all.sort();
+        all
+    });
     json!({
         "worktrees": says(&["worktree", "list", "--porcelain"]),
         "refs": says(&["for-each-ref", "--format=%(refname) %(objectname)"]),
-        "config": says(&["config", "--local", "--list"]),
+        "config": settings,
         "status": says(&["status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignored=matching"]),
         "files": files,
     })
@@ -339,7 +348,7 @@ fn shortened(value: &Value) -> Value {
 }
 
 /// Runs a case in a folder of its own: for each call the git it asked for, and what it answered.
-pub async fn run_case(case: &Value, aside: &str) -> Vec<Value> {
+pub async fn run_case(case: &Value) -> Vec<Value> {
     let stage = Stage::new();
     let root = stage.root.to_str().expect("text").to_owned();
     let mut names = BTreeMap::new();
@@ -369,7 +378,7 @@ pub async fn run_case(case: &Value, aside: &str) -> Vec<Value> {
             }
             _ => {
                 let answered = functions.call(name, args).await;
-                let git = recording.taken(aside);
+                let git = recording.taken();
                 told.push(match answered {
                     Ok(answer) => json!({ "git": git, "answer": answer }),
                     Err(failed) => json!({ "git": git, "failed": failed }),

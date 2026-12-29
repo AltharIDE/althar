@@ -297,6 +297,15 @@ describe('a task working Local', () => {
       for (const [title, make, over] of [
         ['Dark mode', () => (mkdirSync(join(root, 'foo')), writeFileSync(join(root, 'foo', 'bar'), 'mine\n')), 'foo/'],
         ['Light mode', () => writeFileSync(join(root, 'README.md'), '# Mine again\n'), 'README.md'],
+        // One git ignores is the person's as much.
+        [
+          'Dim mode',
+          () => {
+            writeFileSync(join(root, '.git', 'info', 'exclude'), 'README.md\n')
+            writeFileSync(join(root, 'README.md'), '# Mine, ignored\n')
+          },
+          'README.md',
+        ],
       ] as const) {
         const other = yield* drafted(projectId, title)
         assert.deepStrictEqual(yield* place(other.taskId, 'checkout'), { kind: 'ready' })

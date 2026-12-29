@@ -121,6 +121,8 @@ const filesUnder = (folder: string, root: string, at = ''): ReadonlyArray<string
   readdirSync(join(folder, at)).flatMap((name) => {
     const inside = at === '' ? name : `${at}/${name}`
     if (name === '.git') return []
+    // A bare copy's own settings are said as git reads them, below.
+    if (inside === 'config' && existsSync(join(folder, 'HEAD'))) return []
     const found = lstatSync(join(folder, inside))
     if (found.isDirectory()) return filesUnder(folder, root, inside)
     if (found.isSymbolicLink()) return [`link ${inside} ${readlinkSync(join(folder, inside))}`]
@@ -139,13 +141,19 @@ const says = (folder: string, ...args: ReadonlyArray<string>) => {
   }
 }
 
+/** A repository's own settings, by name: which git writes first differs by its version. Not what macOS adds of its disks. */
+const settings = (folder: string) =>
+  says(folder, 'config', '--local', '--list')
+    ?.filter((one) => !/^core\.(ignorecase|precomposeunicode)=/.test(one))
+    .toSorted() ?? null
+
 /** What is on the disk in a folder: a repository's worktrees, refs and own settings, and each file with what git says of it. */
 const look = (folder: string, root: string) =>
   existsSync(folder)
     ? {
         worktrees: says(folder, 'worktree', 'list', '--porcelain'),
         refs: says(folder, 'for-each-ref', '--format=%(refname) %(objectname)'),
-        config: says(folder, 'config', '--local', '--list'),
+        config: settings(folder),
         status: says(folder, 'status', '--porcelain=v2', '--branch', '--untracked-files=all', '--ignored=matching'),
         files: filesUnder(folder, root).toSorted(),
       }

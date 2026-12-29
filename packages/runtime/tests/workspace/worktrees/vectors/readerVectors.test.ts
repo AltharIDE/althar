@@ -113,7 +113,8 @@ const PATHS = [
 /** Half of a character JavaScript cuts in two, which no text of the Rust's can hold. */
 const halved = (value: unknown) => /\\ud[89a-f]/i.test(JSON.stringify(value))
 
-describe('worktrees’ readers held for the Rust', () => {
+// Where a copy goes is written with the system's own slashes, and the vectors hold Linux's.
+describe.skipIf(process.platform === 'win32')('worktrees’ readers held for the Rust', () => {
   const kept = vectors(new URL('../../../../../../apps/runtime/crates/place/tests/vectors/readers.json', import.meta.url))
   afterAll(() => kept.kept())
   const hold = <T extends ReadonlyArray<unknown>>(name: string, read: (...input: T) => unknown, inputs: ReadonlyArray<Readonly<T>>) =>

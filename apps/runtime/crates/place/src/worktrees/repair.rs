@@ -22,7 +22,7 @@ use althar_git::worktree_links::{
     BrokenWhy, Link, OnBranch, Taken, link_of, taken_from, worktree_at,
 };
 use althar_git::{Git, GitFailed};
-use althar_kit::background::{AfterOpen, Background, Scope, after_open};
+use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::clock::SharedClock;
 use althar_record::json::Json;
 use althar_record::ledger::Table;
@@ -189,13 +189,10 @@ impl WorktreeRepair {
             }),
         );
         let sweeping = self.clone();
-        background.fork("worktrees’ links looked at", scope, async move {
-            after_open(&gate, async {
-                if let Err(error) = sweeping.sweep().await {
-                    tracing::warn!(%error, "Could not look at whether worktrees’ links broke");
-                }
-            })
-            .await;
+        background.after_open("worktrees’ links looked at", scope, gate, async move {
+            if let Err(error) = sweeping.sweep().await {
+                tracing::warn!(%error, "Could not look at whether worktrees’ links broke");
+            }
         });
         Mends {
             _mending: mending,
