@@ -244,7 +244,8 @@ fn files_under((folder, root): (&Path, &str), at: &str, found: &mut Vec<String>)
         };
         let path = folder.join(&inside);
         let kind = fs::symlink_metadata(&path).expect("there");
-        if name == ".git" {
+        // A bare copy's own settings are said as git reads them (`look`).
+        if name == ".git" || inside == "config" && folder.join("HEAD").exists() {
             continue;
         }
         if kind.is_dir() {
@@ -281,14 +282,17 @@ pub fn look(folder: &Path, root: &str) -> Value {
     let mut files = Vec::new();
     files_under((folder, root), "", &mut files);
     files.sort_by_key(|file| file.encode_utf16().collect::<Vec<_>>());
+    // By name: which git writes first differs by its version. Not what macOS adds of its disks.
     let settings = says(&["config", "--local", "--list"]).map(|mut all| {
+        all.retain(|one| {
+            !one.starts_with("core.ignorecase=") && !one.starts_with("core.precomposeunicode=")
+        });
         all.sort();
         all
     });
     json!({
         "worktrees": says(&["worktree", "list", "--porcelain"]),
         "refs": says(&["for-each-ref", "--format=%(refname) %(objectname)"]),
-        // By name: which git has written first differs by its version.
         "config": settings,
         "status": says(&["status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignored=matching"]),
         "files": files,
