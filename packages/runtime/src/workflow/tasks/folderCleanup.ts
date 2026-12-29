@@ -322,6 +322,12 @@ const asMade = (folder: Pick<Folder, 'path' | 'access' | 'repository'>) =>
   isWorktreeOf(folder.path, folder.repository) ||
   (folder.access !== 'write' && existsSync(join(folder.path, '.git')) && isReadCopy(folder.path))
 
+/**
+ * Whether a folder isn't there because the disk it was on isn't: neither it nor the place Althar keeps every project's
+ * folders in, `<place>/<project>/<task>/<repository>`. It is no folder deleted by hand, and comes back with its disk.
+ */
+const offWithItsDisk = (path: string) => !there(dirname(dirname(dirname(path)))) && !there(path)
+
 /** What is left of a folder that should have gone, for the log to say. */
 const leftOf = (path: string) => {
   try {
@@ -633,6 +639,7 @@ export class FolderCleanup extends Context.Service<
               folder.taskId === task.taskId &&
               !places.some((place) => place.state !== 'cleaned' && place.path.startsWith(folder.path + sep)),
           )
+          if (mine.some((folder) => offWithItsDisk(folder.path))) return []
           const its = placesOf.get(task.taskId) ?? []
           const taskFolders = [
             ...new Set(

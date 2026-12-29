@@ -664,6 +664,25 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('leaves the folder of a task on a disk that isn’t plugged in as it was, until the disk is back', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      // Every task's folder is in one place, which is off with its disk.
+      const place = dirname(dirname(dirname(task.worktree)))
+      renameSync(place, `${place}-away`)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      yield* cleanup.cleanUp(yield* person)
+      assert.deepStrictEqual((yield* cleanup.list).folders, [])
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
+      assert.include(git(task.root, 'worktree', 'list', '--porcelain'), task.branch)
+      renameSync(`${place}-away`, place)
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('holds back a removed project’s finished folders from the sweep, but lists them, and Clean up takes them', () =>
     Effect.gen(function* () {
       const task = yield* finished('done', 30)
