@@ -49,7 +49,6 @@ pub(super) struct Look<'a> {
 
 /// What a look found and kept, for what follows from it.
 pub(super) struct Looked<'a> {
-    pub before: &'a Snapshot,
     pub now: &'a ChangeRequest,
     pub after: &'a Snapshot,
     /// How its checks end waits for its plan's run.
@@ -130,7 +129,9 @@ impl Listening {
         if before.state() == ChangeState::Merged {
             now.state = ChangeState::Merged;
         }
-        now.head_sha = self.head_of(link, &now, host, &repository).await?;
+        now.head_sha = self
+            .head_of((link, before.url()), &now, host, &repository)
+            .await?;
         let name = before.name();
         let look = Look {
             of: self,
@@ -144,19 +145,19 @@ impl Listening {
 }
 
 impl Listening {
-    /// Its head, once its host has read Althar's last push to it.
+    /// Its head, once its host has read Althar's last push to it. `url` is where Althar has it, which its host may have moved.
     async fn head_of(
         &self,
-        link: &Link,
+        (link, url): (&Link, &str),
         read: &ChangeRequest,
         host: &dyn CodeHost,
         repository: &Repository,
     ) -> Result<Option<String>, Failed> {
-        let (project, url) = (link.project_id.clone(), read.url.clone());
+        let (project, at) = (link.project_id.clone(), url.to_owned());
         let sent = self
-            .read(move |connection| sent_to(connection, &project, &url))
+            .read(move |connection| sent_to(connection, &project, &at))
             .await?;
-        let folder = self.worktree_of(&link.task_id, &read.url).await?;
+        let folder = self.worktree_of(&link.task_id, url).await?;
         let (Some(sent), Some(folder)) = (sent, folder) else {
             return Ok(read.head_sha.clone());
         };
@@ -293,7 +294,6 @@ impl Look<'_> {
             .pace
             .unknown(&self.link.id, after.is_open() && now.conflicts.is_none());
         let looked = Looked {
-            before,
             now,
             after: &after,
             held,
@@ -319,20 +319,15 @@ impl Look<'_> {
         checks: &ChecksRead,
         lead: ForLead,
     ) -> Result<(), Failed> {
-        let Looked {
-            before, now, after, ..
-        } = looked;
+        let Looked { now, after, .. } = looked;
         let task = &self.link.task_id;
         if after.state() == ChangeState::Merged {
-            // Listened to still, one that had merged already is one whose look never ended.
-            let onward = async {
-                self.of.retarget_above(self.link, before).await?;
-                self.of.bring_in_waiting(self.link, before).await
-            };
-            if let Err(error) = onward.await {
-                tracing::warn!(error = %error, "Could not point what was stacked on a merged change elsewhere");
-            }
-            let (of, url) = (task.clone(), before.url().to_owned());
+            // Listened to still, one that had merged already is one whose look never ended. What its host can't be asked now
+            // fails this one too, which the next takes up; one still waiting for it has it meanwhile.
+            let pointed = self.of.retarget_above(self.link, after).await;
+            self.of.bring_in_waiting(self.link, after).await?;
+            pointed?;
+            let (of, url) = (task.clone(), after.url().to_owned());
             let system = self.of.instance.system_id.clone();
             let deciding =
                 move |writing: &Writing<'_>| after_merge::merged(writing, &system, &of, &url);
@@ -341,12 +336,12 @@ impl Look<'_> {
         }
         // While a round is under way on this pull request, the checks that count are those on the merge it pushes: the round sees
         // them through. Another pull request's round leaves this one's checks to the lead.
-        let rounds = self.resolving(Some(before.url())).await?;
+        let rounds = self.resolving(Some(after.url())).await?;
         // Held for Ship, the checks that failed are the pushed head's, which Ship replaces: they start no fix, and show beside
         // Ship. Waiting for another change of the task's to merge, its failures are that one's to fix: they start no fix either.
-        let folder = self.of.worktree_of(task, before.url()).await?;
+        let folder = self.of.worktree_of(task, after.url()).await?;
         let held_back = folder.is_some_and(|folder| folder.held_at.is_some());
-        let (of, url) = (task.clone(), before.url().to_owned());
+        let (of, url) = (task.clone(), after.url().to_owned());
         let waits = self
             .read(move |connection| waits_for_another(connection, &of, &url))
             .await?;

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use althar_connectors::code_hosts::branch_copy::{CopyMerge, CopyMerged, MergeInCopy};
 use althar_connectors::http::{Fetch, NoReply, Request, Response};
@@ -60,6 +61,8 @@ pub struct Recorder {
     pub fails: Mutex<bool>,
     /// Althar stops once it was told, before it hears so.
     pub stops: Mutex<bool>,
+    /// Asking whether it can be told panics, once.
+    pub panics: Mutex<bool>,
 }
 
 impl Recorder {
@@ -72,12 +75,15 @@ impl Recorder {
             starts: Mutex::new(true),
             fails: Mutex::new(false),
             stops: Mutex::new(false),
+            panics: Mutex::new(false),
         }
     }
 }
 
 impl Lead for Recorder {
     fn hears(&self) -> bool {
+        let panics = std::mem::take(&mut *self.panics.lock().unwrap());
+        assert!(!panics, "a look that can’t be made");
         *self.hears.lock().unwrap()
     }
 
@@ -224,6 +230,18 @@ impl Stage {
         }
     }
 
+    /// A turn of all that is due.
+    pub async fn turn(&self) {
+        self.home.background.tick("Changes.listen").await.unwrap();
+        self.home.background.settled().await;
+    }
+
+    /// So many seconds go by.
+    pub async fn later(&self, seconds: u64) {
+        self.home.clock.advance(Duration::from_secs(seconds)).await;
+        self.home.background.settled().await;
+    }
+
     /// What its lead was told since this was last asked: each in its words, and whether as a note.
     pub fn told(&self) -> Vec<(String, bool)> {
         let told = std::mem::take(&mut *self.lead.told.lock().unwrap());
@@ -332,9 +350,11 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         going: Arc::new(NothingGoes),
         lead: lead.clone(),
         launch_id,
+        background: home.background.clone(),
+        scope: home.scope.child(),
     });
     changes.reconcile().await;
-    changes.begin(&home.background, &home.scope);
+    changes.begin();
     home.background.settled().await;
     changes
 }

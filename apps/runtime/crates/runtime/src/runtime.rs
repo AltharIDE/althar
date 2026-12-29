@@ -299,9 +299,11 @@ impl Runtime {
             // No session of this runtime's leads yet: what is said on a pull request waits for one that does.
             lead: Arc::new(NobodyLeads),
             launch_id: launch.id.clone(),
+            background: background.clone(),
+            scope: scope.child(),
         });
         changes.reconcile().await;
-        changes.begin(background, scope);
+        changes.begin();
         let person_home = std::env::home_dir().unwrap_or_default();
         let services = Services {
             queries,

@@ -8,14 +8,14 @@ use althar_record::rusqlite::Connection;
 use althar_record::states::tasks::move_task_from;
 use althar_record::states::{Move, MoveFrom};
 use althar_record::{Fact, Writing, fields, set};
-use althar_rt_read::standing::commits_after;
+use althar_rt_read::standing::{commits_in, shipped};
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::heard::line;
-use super::records::{Snapshot, seen_of};
+use super::records::{Link, Snapshot, links_of};
 use super::turns::Listening;
 use crate::failed::Failed;
 
@@ -44,9 +44,9 @@ fn counted(count: usize, one: &str) -> String {
     }
 }
 
-/// A repository of a task's: its name, the task's folder of it, the branch that goes into, the repository's own folder, and
-/// whether it has had a pull request.
-type Repository = (String, String, Option<String>, String, bool);
+/// A repository of a task's: its name, the task's folder of it, the branch that goes into, the repository's own folder,
+/// whether it has had a pull request, and the task's branch of it, none where it has made none yet.
+type Repository = (String, String, Option<String>, String, bool, Option<String>);
 
 fn repositories_of(
     connection: &Connection,
@@ -56,7 +56,8 @@ fn repositories_of(
     rows(
         connection,
         "SELECT b.display_name AS name, w.path, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root,
-              EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
+              EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL) AS opened,
+              CASE WHEN w.branched_at IS NOT NULL THEN w.branch END AS branch
             FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ?1
@@ -66,7 +67,7 @@ fn repositories_of(
                 AND e.aggregate_id = w.id ORDER BY e.sequence DESC LIMIT 1) IN ('folder.joined', 'folder.dropped'))
             ORDER BY b.created_at, b.rowid",
         [device_id, task_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
     )
 }
 
@@ -123,13 +124,16 @@ impl Listening {
 
     /// Where a task's change stands, by repository: what is left of it, and whether any of its pull requests merged. A
     /// repository with none is merged where its branch's head is in its default branch, here or as its remote has it: one the
-    /// task changed nothing in, started from the remote's, is merged though this computer's own copy is behind.
+    /// task changed nothing in, started from the remote's, is merged though this computer's own copy is behind. What can't be
+    /// read says nothing of it, and fails this: nothing is done on what isn't known.
     async fn left_of(&self, task_id: &str) -> Result<(Left, bool), Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let (repositories, seen) = self
             .read(move |connection| {
                 let repositories = repositories_of(connection, &device, &task)?;
-                Ok((repositories, seen_of(connection, &task)?))
+                let links = links_of(connection, &task)?;
+                let seen = links.iter().map(Link::seen);
+                Ok((repositories, seen.collect::<Result<Vec<_>, _>>()?))
             })
             .await?;
         // Each repository by its latest pull request, the open one else its newest: one closed before its next merged is history
@@ -144,17 +148,22 @@ impl Listening {
             open: named.collect(),
             ..Left::default()
         };
-        for (name, path, base, root, opened) in repositories {
+        for (name, path, base, root, opened, branch) in repositories {
             if opened {
                 continue;
             }
-            let head = self.git.commit_of(Path::new(&path), "HEAD").await;
+            let (path, root) = (Path::new(&path), Path::new(&root));
+            // By its branch, not by what its folder is on: that may be another change's, or none's.
+            let head = match branch {
+                Some(branch) => {
+                    let named = format!("refs/heads/{branch}");
+                    self.git.commit_of(root, &named).await
+                }
+                None => self.git.commit_of(path, "HEAD").await,
+            };
             let base = base.unwrap_or_default();
             let merged = match head {
-                Ok(head) => {
-                    let root = Path::new(&root);
-                    self.git.in_branch_or_its_remote(root, &head, &base).await
-                }
+                Ok(head) => self.git.in_branch_or_its_remote(root, &head, &base).await,
                 Err(_) => false,
             };
             if !merged {
@@ -163,12 +172,12 @@ impl Listening {
         }
         if left.open.is_empty() {
             let task = task_id.to_owned();
-            left.after = self
+            let reading = self
                 .queries
-                .read_cards(Lane::Background, move |connection, reading| {
-                    commits_after(connection, reading, &task)
-                })
-                .await?;
+                .read(Lane::Background, move |connection, reading| {
+                    shipped(connection, reading, &task)
+                });
+            left.after = commits_in(&self.git, &reading.await?).await?;
         }
         Ok((
             left,

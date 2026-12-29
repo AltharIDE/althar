@@ -71,6 +71,36 @@ pub fn keep_seen(
     touch_card(writing, &link.task_id)
 }
 
+/// A pull request's page moved, as its repository was renamed: what Althar has by its address goes with it, in the task it is
+/// of, so what is looked up by it is found still.
+pub fn moved(
+    writing: &Writing<'_>,
+    link: &Link,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> Result<Set, ActError> {
+    let (was, is) = (before.url(), after.url());
+    if was == is {
+        return Ok(nothing_else());
+    }
+    writing.run(
+        sql!(
+            "UPDATE repository_changes SET pull_request_url = ?1, revision = revision + 1
+            WHERE pull_request_url = ?2 AND (folder_id IN (SELECT id FROM folders WHERE task_id = ?3)
+              OR change_set_id IN (SELECT id FROM change_sets WHERE task_id = ?3))"
+        ),
+        (is, was, &link.task_id),
+    )?;
+    writing.run(
+        sql!(
+            "UPDATE conflict_resolutions SET pull_request_url = ?1, revision = revision + 1
+            WHERE pull_request_url = ?2 AND task_id = ?3"
+        ),
+        (is, was, &link.task_id),
+    )?;
+    Ok(set!("external_links"; "url" => is.to_owned()))
+}
+
 /// As [`keep_seen`], for a pull request listening heard close on its host: what follows is owed in the same transaction, so a
 /// restart, or a look its host couldn't answer, doesn't lose it.
 pub fn keep_closed(

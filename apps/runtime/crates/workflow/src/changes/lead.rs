@@ -326,8 +326,10 @@ impl Look<'_> {
             .read(move |connection| ran_again(connection, &link, &of))
             .await?;
         let again = reran.map_or(String::new(), |reran| reran.again);
+        // Kept by now, it is at its page as its host has it.
+        let at = (looked.now, looked.after.url());
         let text = self
-            .tell_alone(looked.now, sha, &again, failing, &logs, fixing)
+            .tell_alone(at, sha, &again, failing, &logs, fixing)
             .await?;
         let waking = Telling {
             wake: true,

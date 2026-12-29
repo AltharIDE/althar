@@ -14,16 +14,18 @@ pub mod others;
 pub mod pace;
 pub mod pushed;
 pub mod records;
+mod reruns;
 mod said;
 mod settling;
 mod turns;
 mod voices;
+mod waiting;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use althar_git::Git;
-use althar_kit::background::{Background, KeyedLock, Queue, Scope};
+use althar_kit::background::{Background, KeyedLock, Queue, Scope, contained};
 use althar_kit::clock::SharedClock;
 use althar_record::{Cause, Ledger};
 use althar_rt_place::connections::Connections;
@@ -53,6 +55,9 @@ pub struct Parts {
     pub follow_ups: FollowUps,
     pub going: Arc<dyn Going>,
     pub lead: Arc<dyn Lead>,
+    pub background: Background,
+    /// What a merge begun in a folder is finished in.
+    pub scope: Scope,
     /// This launch, for what is done outside Althar.
     pub launch_id: String,
 }
@@ -95,6 +100,8 @@ impl Changes {
             follow_ups: parts.follow_ups,
             going: parts.going,
             lead: parts.lead,
+            background: parts.background,
+            scope: parts.scope,
             outside,
             every,
             locks: KeyedLock::default(),
@@ -107,15 +114,33 @@ impl Changes {
         }))
     }
 
-    /// Listens, a turn every half minute, and sooner for a task that asks.
-    pub fn begin(&self, background: &Background, scope: &Scope) {
+    /// Listens, a turn every half minute, and sooner for a task that asks: which takes none of the rest's time, so tasks
+    /// opened one after another never keep the others from being asked about.
+    pub fn begin(&self) {
         let inner = self.0.clone();
+        let (background, scope) = (&self.0.listening.background, &self.0.listening.scope);
         background.run("Changes.listen", scope, move |turns| async move {
             turns.claim(&inner.wake);
-            while let Ok(asked) = turns.take_within(&inner.wake, EVERY).await {
-                turns
-                    .round(Box::pin(inner.listen_once(asked.flatten())))
-                    .await;
+            let every = EVERY.as_millis() as i64;
+            let mut due = inner.listening.now() + every;
+            loop {
+                let left = u64::try_from(due - inner.listening.now()).unwrap_or_default();
+                let asked = if left == 0 {
+                    None
+                } else {
+                    match turns
+                        .take_within(&inner.wake, Duration::from_millis(left))
+                        .await
+                    {
+                        Ok(asked) => asked.flatten(),
+                        Err(_) => return,
+                    }
+                };
+                let all = asked.is_none();
+                turns.round(Box::pin(inner.listen_once(asked))).await;
+                if all {
+                    due = inner.listening.now() + every;
+                }
             }
         });
     }
@@ -146,15 +171,21 @@ impl Changes {
 }
 
 impl Inner {
-    /// A turn: one task's changes where it asked, else all that is due, then the pull requests of the projects' repositories.
+    /// A turn: one task's changes where it asked, else all that is due, then what waits for one that merged and the
+    /// pull requests of the projects' repositories.
     async fn listen_once(&self, only: Option<String>) {
-        if let Err(error) = self.listening.turn(only.as_deref()).await {
+        let turn = contained(self.listening.turn(only.as_deref())).await;
+        if let Some(Err(error)) = turn {
             tracing::warn!(error = %error, "Could not listen to tasks’ pull requests");
         }
         if only.is_some() {
             return;
         }
-        if let Err(error) = self.following.tick().await {
+        let left = contained(self.listening.bring_in_left()).await;
+        if let Some(Err(error)) = left {
+            tracing::warn!(error = %error, "Could not read what waits for a merged change");
+        }
+        if let Some(Err(error)) = contained(self.following.tick()).await {
             tracing::warn!(error = %error, "Could not follow the projects’ pull requests");
         }
     }

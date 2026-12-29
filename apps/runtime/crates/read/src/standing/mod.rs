@@ -36,6 +36,7 @@ use crate::Reading;
 pub use branches::Folder;
 pub use checks::{FIX_ROUNDS, FixingOn, Hands, OTHERS_WAIT, STUCK_AFTER};
 pub use runs::{BeforeStart, before_start};
+pub use unshipped::{Shipping, commits_in};
 
 /// Whether a task without an open or merged pull request has nothing on any of its branches, nor changes not committed:
 /// asked of git, so through [`crate::Queries::read_cards`].
@@ -77,16 +78,16 @@ pub fn worktree_of(
     branches::worktree_of(&facts, task_id, url)
 }
 
-/// How many commits a task's branches have after a pull request of theirs that merged or closed: asked of git, as
-/// [`built_nothing`] is.
-pub fn commits_after(
+/// A task's worktrees that have had a pull request: how many commits they have after the last, once it merged or closed, is
+/// [`commits_in`]'s to say.
+pub fn shipped(
     connection: &Connection,
     reading: &Reading,
     task_id: &str,
-) -> Result<usize, ReadError> {
+) -> Result<Vec<Shipping>, ReadError> {
     let now = reading.clock.now_millis();
     let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
-    branches::commits_after(&facts, task_id)
+    branches::shipped(&facts, task_id)
 }
 
 /// Whether a task's checks are in Althar's hands, and where those that failed stand on each open pull request it listens to,

@@ -354,6 +354,18 @@ impl FakeService {
         });
     }
 
+    /// Someone points a change at another branch on the host itself.
+    pub fn point_by_hand(&self, number: u64, target: &str) {
+        self.lock()
+            .update(number, |change| change.target = target.to_owned());
+    }
+
+    /// A change's repository is renamed: its page is at another address from here, and it is found by the old path still.
+    pub fn move_by_hand(&self, number: u64, url: &str) {
+        self.lock()
+            .update(number, |change| change.url = url.to_owned());
+    }
+
     /// The account may push to the branch of a change from a fork (an outside author's, which allows it), or no longer: by
     /// default it may not.
     pub fn allow_fork_push(&self, number: u64, allow: bool) {

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use althar_connectors::dates::date_parse;
 use althar_connectors::errors::Reason;
 use althar_git::Git;
-use althar_kit::background::KeyedLock;
+use althar_kit::background::{Background, KeyedLock, Scope, contained};
 use althar_kit::clock::SharedClock;
 use althar_record::rusqlite::Connection;
 use althar_record::{Cause, Ledger};
@@ -41,17 +41,31 @@ struct Pace {
     /// By its link, as the rest: when it was last asked.
     polled_at: HashMap<String, f64>,
     /// How long one that couldn't be asked waits.
-    wait_until: HashMap<String, f64>,
+    wait_until: HashMap<String, Wait>,
     /// Those whose host hasn't worked out yet whether they conflict, by how many turns running.
     unknown_for: HashMap<String, u32>,
 }
 
+/// How long one that couldn't be asked waits.
+#[derive(Clone, Copy)]
+struct Wait {
+    until: f64,
+    /// Its service said so: it isn't asked before, not even as the person looks at its task.
+    limited: bool,
+}
+
 impl Pace {
+    /// Whether its service lets it be asked now.
+    fn is_let(&self, link: &Link, now: f64) -> bool {
+        let wait = self.wait_until.get(&link.id);
+        !wait.is_some_and(|wait| wait.limited && wait.until > now)
+    }
+
     fn is_due(&mut self, link: &Link, now: f64, every: f64) -> bool {
         if self
             .wait_until
             .get(&link.id)
-            .is_some_and(|until| *until > now)
+            .is_some_and(|wait| wait.until > now)
         {
             return false;
         }
@@ -92,6 +106,8 @@ pub(super) struct Listening {
     pub follow_ups: FollowUps,
     pub going: Arc<dyn Going>,
     pub lead: Arc<dyn Lead>,
+    pub background: Background,
+    pub scope: Scope,
     pub outside: Outside,
     /// How long a turn is, in milliseconds.
     pub every: f64,
@@ -162,7 +178,7 @@ impl Listening {
             .await
     }
 
-    /// A turn: one task's pull requests, asked now, where it is named, else all that are due.
+    /// A turn: one task's pull requests, asked now, where it is named and their service lets it, else all that are due.
     pub async fn turn(&self, only: Option<&str>) -> Result<(), ReadError> {
         let task = only.map(str::to_owned);
         let links = self
@@ -172,12 +188,22 @@ impl Listening {
         for link in &links {
             {
                 let mut pace = self.pace.now();
-                if only.is_none() && !pace.is_due(link, now, self.every) {
+                let due = match only {
+                    Some(_) => pace.is_let(link, now),
+                    None => pace.is_due(link, now, self.every),
+                };
+                if !due {
                     continue;
                 }
                 pace.polled_at.insert(link.id.clone(), now);
             }
-            Box::pin(self.listen_to(link, now)).await;
+            // One whose look can't be made at all keeps none of the others from theirs.
+            if contained(Box::pin(self.listen_to(link, now)))
+                .await
+                .is_none()
+            {
+                self.wait(link, now, (None, false));
+            }
         }
         if only.is_none() {
             self.pace.now().only(&links);
@@ -208,17 +234,25 @@ impl Listening {
             }
             Err(error) => error,
         };
+        let limited =
+            matches!(&error, Failed::Host(failed) if failed.reason == Reason::RateLimited);
         let until = match &error {
-            Failed::Host(failed) if failed.reason == Reason::RateLimited => {
-                failed.retry_at.as_deref().and_then(date_parse)
-            }
+            Failed::Host(failed) if limited => failed.retry_at.as_deref().and_then(date_parse),
             _ => None,
         };
-        let until = until.map_or(now + self.every * TURNS_AFTER_FAILURE, |until| until as f64);
-        self.pace.now().wait_until.insert(link.id.clone(), until);
+        self.wait(link, now, (until, limited));
         if !matches!(&error, Failed::Host(failed) if failed.reason != Reason::InvalidResponse) {
             tracing::warn!(error = %error, "Could not listen to a pull request");
         }
+    }
+
+    /// One that couldn't be asked waits until its service says, or a few turns.
+    fn wait(&self, link: &Link, now: f64, (until, limited): (Option<i64>, bool)) {
+        let wait = Wait {
+            until: until.map_or(now + self.every * TURNS_AFTER_FAILURE, |until| until as f64),
+            limited,
+        };
+        self.pace.now().wait_until.insert(link.id.clone(), wait);
     }
 
     /// Listens to a task's change at `url` no more, as the person says: once what is under way on the task is done.

@@ -17,7 +17,7 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::heard::{Heard, News, hear, hear_anew, show};
-use super::keeping::{keep_closed, keep_seen, nothing_else};
+use super::keeping::{keep_closed, keep_seen, moved};
 use super::look::Look;
 use super::records::{Link, Snapshot, json_of};
 use super::said::{AllSaid, ForLead, Hearing};
@@ -71,28 +71,24 @@ impl Look<'_> {
             its.queue(&mut lead)?;
             its.state(&mut lead)?;
             let (before, after) = (&seen.before, &seen.after);
+            let with = moved(writing, &link, before, after)?;
+            if before.url() != after.url() {
+                asked_moved(writing, &link.task_id, (before.url(), after.url()))?;
+            }
             let closes = before.is_open() && after.state() == ChangeState::Closed;
             let owed: Option<Owed> = if closes {
                 let kept = (&link, after);
-                keep_closed(
-                    writing,
-                    &follow_ups,
-                    &system_id,
-                    kept.0,
-                    kept.1,
-                    BY,
-                    nothing_else(),
-                )?
+                keep_closed(writing, &follow_ups, &system_id, kept.0, kept.1, BY, with)?
             } else {
-                keep_seen(writing, &system_id, &link, after, BY, nothing_else())?;
+                keep_seen(writing, &system_id, &link, after, BY, with)?;
                 None
             };
             // Merged or closed, it takes no more pushes: what the lead asked to push to it is closed.
             if !after.is_open() {
-                settle_asked(writing, &link.task_id, before.url(), "closed")?;
+                settle_asked(writing, &link.task_id, after.url(), "closed")?;
             }
             if after.state() == ChangeState::Merged && before.state() != ChangeState::Merged {
-                stamp_merged(writing, &link, before)?;
+                stamp_merged(writing, &link, after)?;
             }
             Ok::<_, ActError>((lead, owed))
         };
@@ -255,14 +251,13 @@ impl Keeping<'_, '_> {
     }
 }
 
-/// The pushes the lead asked for on a pull request that still wait for the person, settled: pushed, asked for again, or its
-/// pull request closed. Oldest first.
-pub fn settle_asked(
+/// The pushes the lead asked for on a pull request that still wait for the person, oldest first: each by its id and its
+/// project's.
+fn open_asked(
     writing: &Writing<'_>,
     task_id: &str,
     url: &str,
-    state: &'static str,
-) -> Result<(), ActError> {
+) -> Result<Vec<(String, String, Content)>, ActError> {
     let asked: Vec<(String, String, String)> = writing.read(|connection| {
         let open = rows(
             connection,
@@ -275,10 +270,34 @@ pub fn settle_asked(
         );
         open.map_err(ActError::from)
     })?;
-    for (id, project_id, kept) in asked {
-        let Some(mut content) = Content::read(ThreadItemKind::PushRequest, &kept) else {
-            continue;
-        };
+    let read = asked.into_iter().filter_map(|(id, project_id, kept)| {
+        let content = Content::read(ThreadItemKind::PushRequest, &kept)?;
+        Some((id, project_id, content))
+    });
+    Ok(read.collect())
+}
+
+/// They go with their pull request, whose page moved.
+fn asked_moved(
+    writing: &Writing<'_>,
+    task_id: &str,
+    (was, is): (&str, &str),
+) -> Result<(), ActError> {
+    for (id, project_id, mut content) in open_asked(writing, task_id, was)? {
+        content.set("url", is);
+        update_item(writing, &project_id, &id, &content)?;
+    }
+    Ok(())
+}
+
+/// They are settled: pushed, asked for again, or their pull request closed.
+pub fn settle_asked(
+    writing: &Writing<'_>,
+    task_id: &str,
+    url: &str,
+    state: &'static str,
+) -> Result<(), ActError> {
+    for (id, project_id, mut content) in open_asked(writing, task_id, url)? {
         content.set("state", state);
         content.set("settledAt", writing.timestamp()?);
         update_item(writing, &project_id, &id, &content)?;

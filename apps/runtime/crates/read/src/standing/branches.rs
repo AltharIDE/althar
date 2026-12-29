@@ -338,14 +338,11 @@ pub fn unshipped(facts: &Facts<'_>, task_id: &str) -> Result<Unshipped, ReadErro
     Ok(facts.asked.unshipped(found))
 }
 
-/// How many commits its branches have after a pull request that merged or closed: those of one with none yet aren't counted.
-pub fn commits_after(facts: &Facts<'_>, task_id: &str) -> Result<usize, ReadError> {
+/// The task's worktrees that have had a pull request, whose commits after the last count.
+pub fn shipped(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadError> {
     let mut found = shipping(facts, task_id)?;
     found.retain(|one| one.seen.is_some());
-    if found.is_empty() {
-        return Ok(0);
-    }
-    Ok(facts.asked.unshipped(found).commits)
+    Ok(found)
 }
 
 /// The task's worktrees that write, each with its last pull request.

@@ -1,13 +1,12 @@
 //! The checks on a task's pull request, as a look hears them (`pollThrough`'s part of them, packages/runtime/src/workflow/
 //! changes/listening.ts): how they ended, once each; run again where one may have failed by chance or for others it waits
-//! on; and whose what fails is.
+//! on (`reruns.rs` asks); and whose what fails is.
 
 use std::collections::HashSet;
 
 use althar_connectors::dates::date_parse;
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{ChangeRequest, ChangeState, Check, CheckState, RequiredChecks};
-use althar_kit::errors::ErrorCode;
 use althar_kit::time::span_of;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
@@ -20,15 +19,15 @@ use althar_rt_place::code_hosts::checks_words::{
 use althar_rt_read::standing::{FIX_ROUNDS, FixingOn, STUCK_AFTER};
 use althar_rt_store::items::Content;
 use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{ActError, ReadError, content};
+use althar_rt_store::{ReadError, content};
 
 use super::heard::{News, line};
 use super::look::{Look, Rules};
 use super::others::Agent;
 use super::records::{Snapshot, json_of};
+use super::reruns::Rerun;
 use crate::conflicts::rounds::taken;
 use crate::failed::Failed;
-use crate::outward::Action;
 
 /// How long a check run again may take to show it runs before a failure is taken as its result (ADR-041).
 const RERUN_SHOWS: i64 = 3 * 60_000;
@@ -136,7 +135,7 @@ pub fn after_others<'c>(
     if settled { behind } else { Vec::new() }
 }
 
-fn ended_at(check: &Check) -> Option<&str> {
+pub(super) fn ended_at(check: &Check) -> Option<&str> {
     check.completed_at.as_ref()?.as_deref()
 }
 
@@ -268,6 +267,8 @@ struct Reading<'c> {
     counted: CheckFailures,
     required: Option<Vec<String>>,
     each: &'c [Check],
+    /// Where Althar has the pull request: its page as last kept, which its host may have moved since.
+    url: &'c str,
     reran: Option<RanAgain>,
 }
 
@@ -314,6 +315,7 @@ impl Look<'_> {
         rules: &mut Option<Rules>,
     ) -> Result<ChecksRead, Failed> {
         let mut read = ChecksRead::as_before(before);
+        self.take_up_reruns().await?;
         let each = match self.host.checks(self.repository, head, false).await {
             Ok(each) => each,
             Err(error) if matches!(error.reason, Reason::Forbidden | Reason::NotFound) => {
@@ -351,6 +353,7 @@ impl Look<'_> {
             counted,
             required,
             each: &each,
+            url: before.url(),
             reran,
         };
         // Checks still running keep the pull request worth asking about; too long, while Althar sees them through, and the
@@ -472,44 +475,6 @@ impl Look<'_> {
         .await
     }
 
-    /// Asks the host to run a commit's checks again, one after another; whether it began any. Each is asked once for the time
-    /// it ended so. One asked as Althar stopped may be running: it is taken for one that is, and seen failed still where it
-    /// never shows so.
-    async fn run_again(&self, sha: &str, checks: &[&Check]) -> Result<bool, Failed> {
-        let mut any = false;
-        for check in checks {
-            let ended = ended_at(check).unwrap_or_default();
-            let action = Action {
-                project_id: self.link.project_id.clone(),
-                subject: ("external_link", self.link.id.clone()),
-                target: format!("{}:{}", self.link.product, self.repository.path.join("/")),
-                operation: "rerun_check",
-                key: format!("rerun:{}:{sha}:{}:{ended}", self.link.id, check.id),
-                request: fields! { "sha" => sha, "check" => check.name.as_str() },
-                retryable: false,
-            };
-            let asked = self.host.rerun(self.repository, check);
-            any |= match self.of.outside.act(action, None, |_| true, asked).await {
-                Ok(began) => began,
-                Err(Failed::Host(_)) => false,
-                Err(Failed::Act(ActError::Refused(code)))
-                    if *code == ErrorCode::OutwardUncertain =>
-                {
-                    true
-                }
-                Err(error) => return Err(error),
-            };
-        }
-        Ok(any)
-    }
-
-    /// Keeps that checks run again, with the line saying which.
-    async fn runs_again(&self, id: String, payload: Json, said: String) -> Result<(), Failed> {
-        self.hear("checks_rerun", id, payload, Some(line(said)))
-            .await?;
-        Ok(())
-    }
-
     /// A check that failed for others it waits on, as a gate on a workflow's run, still fails once they pass on a rerun: its
     /// failure was theirs, so it runs again, once for each attempt that failed so ([`after_others`]), and how it ends is what
     /// is heard of them.
@@ -530,7 +495,7 @@ impl Look<'_> {
             .read(move |connection| troubled_on(connection, &link, &of, kept.as_ref()))
             .await?;
         let candidates = after_others(&its.counted_in(CheckState::Failed), its.each, &troubled);
-        if candidates.is_empty() || self.resolving(Some(&now.url)).await? {
+        if candidates.is_empty() || self.resolving(Some(its.url)).await? {
             return Ok(());
         }
         let mut behind = Vec::new();
@@ -543,10 +508,6 @@ impl Look<'_> {
                 behind.push(check);
             }
         }
-        if !self.run_again(sha, &behind).await? {
-            return Ok(());
-        }
-        (read.happened, read.rerunning) = (true, true);
         let ran = behind.iter().map(|check| {
             let ended = ended_at(check).unwrap_or_default();
             format!("{}@{ended}", check.name)
@@ -563,13 +524,15 @@ impl Look<'_> {
                 self.name
             ),
         };
-        let payload = fields! { "sha" => sha.as_str(), "after" => true };
-        self.runs_again(
-            format!("rerun:{sha}:after:{}", ran.join(",")),
-            payload,
+        let again = Rerun {
+            id: format!("rerun:{sha}:after:{}", ran.join(",")),
+            payload: fields! { "sha" => sha.as_str(), "after" => true },
             said,
-        )
-        .await
+        };
+        if self.rerun(sha, &behind, again).await? {
+            (read.happened, read.rerunning) = (true, true);
+        }
+        Ok(())
     }
 
     /// How they ended, heard once, with its thread's arrival; and what is done about it.
@@ -650,20 +613,22 @@ impl Look<'_> {
         let (sha, failing) = (&its.sum.sha, &its.own.failing);
         let fixing = self.fixing().await?;
         let open = fixing.as_ref().is_some_and(|fixing| fixing.open);
-        if open
-            && its.reran.is_none()
-            && now.conflicts != Some(true)
-            && !self.resolving(Some(&now.url)).await?
-            && self.run_again(sha, failed).await?
-        {
-            read.rerunning = true;
+        // Merged or closed, how they end next is nobody's to hear.
+        let runs = open && now.state == ChangeState::Open && its.reran.is_none();
+        if runs && now.conflicts != Some(true) && !self.resolving(Some(its.url)).await? {
             let which = match failing.len() {
                 1 => "a failed check".to_owned(),
                 several => format!("{several} failed checks"),
             };
-            let said = format!("Running {which} on {} again.", self.name);
-            let payload = fields! { "sha" => sha.as_str() };
-            return self.runs_again(format!("rerun:{sha}"), payload, said).await;
+            let again = Rerun {
+                id: format!("rerun:{sha}"),
+                payload: fields! { "sha" => sha.as_str() },
+                said: format!("Running {which} on {} again.", self.name),
+            };
+            if self.rerun(sha, failed, again).await? {
+                read.rerunning = true;
+                return Ok(());
+            }
         }
         let logs: Vec<String> = logs.iter().map(log_for_lead).collect();
         // Its lead sees them through alone, whether or not the person has looked, started again if it must be, and its fix
@@ -677,7 +642,7 @@ impl Look<'_> {
             }
             read.alone = true;
             let text = self
-                .tell_alone(now, sha, its.again(), failing, &logs, fixing)
+                .tell_alone((now, its.url), sha, its.again(), failing, &logs, fixing)
                 .await?;
             read.for_lead.push(Part::of_checks(text));
             read.told_alone = true;
@@ -711,17 +676,17 @@ impl Look<'_> {
     }
 
     /// Keeps that its lead is told its checks failed, as its to see through, and where its branch was then: commits on it not
-    /// pushed yet are the person's to push, a fix or not. What it is told.
+    /// pushed yet are the person's to push, a fix or not. What it is told. `url` is where Althar has the pull request.
     pub(super) async fn tell_alone(
         &self,
-        now: &ChangeRequest,
+        (now, url): (&ChangeRequest, &str),
         sha: &str,
         again: &str,
         failing: &[String],
         logs: &[String],
         fixing: &FixingOn,
     ) -> Result<String, Failed> {
-        let folder = self.of.worktree_of(&self.link.task_id, &now.url).await;
+        let folder = self.of.worktree_of(&self.link.task_id, url).await;
         let branch = match folder.ok().flatten() {
             Some(folder) => self.of.git.commit_of(&folder.path, "HEAD").await.ok(),
             None => None,
@@ -743,21 +708,25 @@ impl Look<'_> {
         its: &Reading<'_>,
         read: &mut ChecksRead,
     ) -> Result<(), Failed> {
-        if its.reran.is_some() || self.resolving(Some(&now.url)).await? {
+        // Merged or closed, its checks hold nothing up any more.
+        if now.state != ChangeState::Open || its.reran.is_some() {
             return Ok(());
         }
         let cancelled = its.counted_in(CheckState::Cancelled);
-        let sha = &its.sum.sha;
-        if !self.run_again(sha, &cancelled).await? {
+        if cancelled.is_empty() || self.resolving(Some(its.url)).await? {
             return Ok(());
         }
-        read.rerunning = true;
+        let sha = &its.sum.sha;
         let which = match cancelled.len() {
             1 => "a cancelled check".to_owned(),
             several => format!("{several} cancelled checks"),
         };
-        let said = format!("Running {which} on {} again.", self.name);
-        let payload = fields! { "sha" => sha.as_str(), "cancelled" => true };
-        self.runs_again(format!("rerun:{sha}"), payload, said).await
+        let again = Rerun {
+            id: format!("rerun:{sha}"),
+            payload: fields! { "sha" => sha.as_str(), "cancelled" => true },
+            said: format!("Running {which} on {} again.", self.name),
+        };
+        read.rerunning = self.rerun(sha, &cancelled, again).await?;
+        Ok(())
     }
 }

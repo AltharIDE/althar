@@ -273,30 +273,74 @@ async fn a_lead_told_as_althar_stopped_is_told_no_second_time_by_the_look_that_t
     assert_eq!(stage.one::<i64>(sent), 1);
 }
 
+/// As it stood had Althar stopped as its host was asked to run the check again, `left` as its receipt was.
+fn stopped_as_asked(stage: &Stage, left: &str) {
+    stage.run(&format!(
+        "UPDATE mutation_receipts SET state = '{left}' WHERE operation = 'rerun_check';
+         INSERT INTO observations (id, project_id, subject_type, subject_id, kind, payload, source, observed_at)
+           SELECT 'obs_' || lower(hex(randomblob(16))), project_id, subject_type, subject_id, 'checks_rerun_asked',
+             json_object('rerun', json_object('sha', payload ->> '$.sha'), 'said', '{AGAIN}', 'id', payload ->> '$.id'), source,
+             observed_at FROM observations WHERE kind = 'checks_rerun';
+         DELETE FROM observations WHERE kind = 'checks_rerun';
+         DELETE FROM thread_items WHERE instr(content, '{AGAIN}') > 0;
+         UPDATE external_links SET polled_at = NULL, snapshot = json_set(snapshot, '$.checks', NULL);"
+    ));
+}
+
+const RERUNS: &str = "SELECT count(*) FROM observations WHERE kind = 'checks_rerun'";
+const ASKING: &str = "SELECT count(*) FROM observations WHERE kind = 'checks_rerun_asked'";
+
 #[tokio::test]
-async fn a_check_asked_to_run_again_as_althar_stopped_is_asked_no_second_time() {
-    let stage = Stage::new().await;
-    stage.look().await;
-    let failed = FakeCheck {
+async fn a_check_asked_to_run_again_as_althar_stopped_is_asked_no_second_time_and_its_end_is_heard()
+{
+    let failed = || FakeCheck {
         completed_at: Some(Some("2026-11-02T08:30:00.000Z".to_owned())),
         ..check(CheckState::Failed)
     };
-    stage.host.set_checks(1, std::slice::from_ref(&failed));
-    stage.look().await;
-    assert_eq!(stage.host.reruns().len(), 1);
-    // As it stood had Althar stopped once its host was asked, before it heard what it said.
     for left in ["intended", "confirmed"] {
-        stage.run(&format!(
-            "UPDATE mutation_receipts SET state = '{left}' WHERE operation = 'rerun_check';
-             DELETE FROM observations WHERE kind IN ('checks_rerun', 'checks');
-             UPDATE external_links SET polled_at = NULL, snapshot = json_set(snapshot, '$.checks', NULL);"
-        ));
-        stage.host.set_checks(1, std::slice::from_ref(&failed));
-        // Its host shows the last time's start first.
-        stage.looks(2).await;
+        let stage = Stage::new().await;
+        stage.look().await;
+        stage.host.set_checks(1, &[failed()]);
+        stage.look().await;
+        assert_eq!(stage.host.reruns().len(), 1);
+        assert_eq!(stage.one::<i64>(ASKING), 0);
+        stopped_as_asked(&stage, left);
+        stage.host.set_checks(1, &[failed()]);
+        // Its host shows it running, then how it ended.
+        stage.looks(4).await;
         assert_eq!(stage.host.reruns().len(), 1, "{left}");
-        let heard = "SELECT count(*) FROM observations WHERE kind = 'checks_rerun'";
-        assert_eq!(stage.one::<i64>(heard), 1, "{left}");
+        assert_eq!(stage.one::<i64>(RERUNS), 1, "{left}");
+        assert_eq!(stage.one::<i64>(ASKING), 0, "{left}");
+        assert_eq!(count(&stage.lines(), AGAIN), 1, "{left}");
+        assert_eq!(stage.told().len(), 1, "{left}");
     }
-    assert_eq!(stage.told(), []);
+}
+
+#[tokio::test]
+async fn a_check_its_host_won_t_run_again_is_kept_as_not_run_and_its_lead_told() {
+    let stage = Stage::new().await;
+    stage.look().await;
+    stage.host.set_checks(1, &[check(CheckState::Failed)]);
+    (stage.host).fail_next("rerun", Reason::Forbidden, FakeFailure::default());
+    stage.looks(2).await;
+    assert_eq!(stage.one::<i64>(RERUNS), 0);
+    assert_eq!(stage.one::<i64>(ASKING), 0);
+    assert_eq!(count(&stage.lines(), AGAIN), 0);
+    assert_eq!(stage.told().len(), 1);
+}
+
+#[tokio::test]
+async fn cancelled_checks_run_again_where_the_pull_request_is_open_alone() {
+    for (ends, runs) in [("open", 1), ("merged", 0), ("closed", 0)] {
+        let stage = Stage::new().await;
+        stage.look().await;
+        stage.host.set_checks(1, &[check(CheckState::Cancelled)]);
+        match ends {
+            "merged" => stage.host.merge_by_hand(1),
+            "closed" => stage.host.close(1),
+            _ => {}
+        }
+        stage.look().await;
+        assert_eq!(stage.host.reruns().len(), runs, "{ends}");
+    }
 }
