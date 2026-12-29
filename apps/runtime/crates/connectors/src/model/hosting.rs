@@ -214,6 +214,9 @@ pub struct Hosting {
     pub branch_checks: bool,
     /// A change's author may approve it, or ask for changes on it: not on GitHub, where they only comment.
     pub own_verdicts: bool,
+    /// Whether a connection's conversations take a picture Althar uploads, by its API's address and its pages': what its
+    /// `capabilities` say, read without making its adapter.
+    pub pictures: fn(api_url: &str, web_url: &str) -> bool,
     /// A description draws HTML's `<picture>`, with a source for the dark theme: GitHub's, where a review's seal shows.
     pub themed_pictures: bool,
     /// A merge can be held to the head the person saw: not Bitbucket Cloud's, whose API merges what the branch holds.

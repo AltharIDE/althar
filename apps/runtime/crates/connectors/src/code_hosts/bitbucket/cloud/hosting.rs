@@ -31,6 +31,7 @@ pub static BITBUCKET_CLOUD_HOSTING: Hosting = Hosting {
     teams: false,
     branch_checks: true,
     own_verdicts: true,
+    pictures: |_, _| false,
     themed_pictures: false,
     merges_at_head: false,
     auto_merges_at_head: false,
