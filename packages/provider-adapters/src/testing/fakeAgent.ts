@@ -132,6 +132,11 @@ export const scenarios = {
   antigravityMismatchAsk: 'antigravity-mismatch-ask',
   /** As `antigravityMcpAsk`, the request's title naming another tool than the call it follows and its own `_meta.mcp`. */
   antigravityRetitledAsk: 'antigravity-retitled-ask',
+  /**
+   * As `antigravityMcpAsk`, an update between giving the call another title and nothing else, and the request saying only the
+   * call's id.
+   */
+  antigravityRetitledThenBareAsk: 'antigravity-retitled-then-bare-ask',
   /** Asks for a tool of someone else's server, named only by its title, as a bridge that says nothing more does. */
   titledMcpAsk: 'titled-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
@@ -3030,6 +3035,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         }
         case scenarios.antigravityMcpAsk:
         case scenarios.antigravityRetitledAsk:
+        case scenarios.antigravityRetitledThenBareAsk:
         case scenarios.antigravityMismatchAsk: {
           const asked = {
             toolCallId: 'call-8',
@@ -3039,8 +3045,14 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             _meta: { mcp: { tool: 'report_review', server: 'althar' }, is_mcp_tool_call: true },
           }
           await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
+          const bare = scenario === scenarios.antigravityRetitledThenBareAsk
+          if (bare) await update({ sessionUpdate: 'tool_call_update', toolCallId: asked.toolCallId, title: 'althar_read_task' })
           const chosen = await ask(
-            scenario === scenarios.antigravityRetitledAsk ? { ...asked, title: 'althar_read_task' } : asked,
+            bare
+              ? { toolCallId: asked.toolCallId }
+              : scenario === scenarios.antigravityRetitledAsk
+                ? { ...asked, title: 'althar_read_task' }
+                : asked,
             permissionOptions(false),
           )
           await say(`chosen=${chosen}`)

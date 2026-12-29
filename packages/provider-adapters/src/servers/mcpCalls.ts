@@ -137,9 +137,9 @@ export const namedCall = (said: SaidOfCall, names: ToolNames | undefined): McpCa
 }
 
 /**
- * Whether what a request itself says of whose tool it asks for disagrees with the call it follows, `known`: a request that
- * says nothing of it asks about that call, and one that says another thing names none. `said` is the request's own words,
- * none filled in from the call.
+ * Whether what a request, or an update, itself says of whose tool a call is for disagrees with the call it follows, `known`:
+ * one that says nothing of it is about that call, and one that says another thing leaves it none. `said` is the message's own
+ * words, none filled in from the call.
  */
 export const disagrees = (
   said: {

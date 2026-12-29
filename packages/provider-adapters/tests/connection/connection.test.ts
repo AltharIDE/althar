@@ -652,6 +652,16 @@ describe('AgentConnection', () => {
       }),
     )
 
+    it.live("takes a request that says only its call's id for none of Althar's where an update contradicted how the call began", () =>
+      Effect.gen(function* () {
+        const { request, event, opened, takenBack } = yield* asked(scenarios.antigravityRetitledThenBareAsk, 'envelope')
+        assert.strictEqual(opened, 'report_review')
+        assert.isUndefined(request.althar)
+        assert.strictEqual(takenBack, 1)
+        assert.isUndefined(event?.althar)
+      }),
+    )
+
     it.live("says a call to someone else's server by the server's own name, as Claude Code's request gives it", () =>
       Effect.gen(function* () {
         const { request } = yield* asked(scenarios.claudeServerAsk, 'meta')

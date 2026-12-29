@@ -732,10 +732,14 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         shownAs.delete(key)
         return
       }
-      const known = calls.get(key) ?? {}
+      const { called: before, ...known } = calls.get(key) ?? {}
       // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
       const said = { title: update.title ?? '', kind: update.kind, meta: update._meta, input: update.rawInput }
-      const called = namedCall(said, names)
+      // An update that says nothing of it leaves that standing; one that says otherwise and names no other leaves the call with none.
+      const contradicted =
+        before !== undefined &&
+        disagrees({ title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput }, before, names)
+      const called = namedCall(said, names) ?? (contradicted ? undefined : before)
       const shown = update.sessionUpdate === 'tool_call' ? altharToolOf(said, names, offered) : undefined
       if (shown !== undefined) shownAs.set(key, shown)
       calls.set(key, {
