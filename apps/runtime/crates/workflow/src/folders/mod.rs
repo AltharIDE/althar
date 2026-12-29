@@ -568,6 +568,7 @@ impl Inner {
             removal::erase_reviews(first).await;
         }
         locked(&self.facts).remove(&now.task_id);
+        self.of.going.folders_gone(now.task_id.clone()).await;
         if here == Some(false) && !by_hand {
             return Ok(());
         }

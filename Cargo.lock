@@ -364,6 +364,7 @@ dependencies = [
  "althar-rt-store",
  "althar-wire",
  "base64 0.22.1",
+ "futures-util",
  "regex",
  "rusqlite",
  "serde",

@@ -26,7 +26,7 @@ pub mod vocabulary;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use althar_domain::AggregateType;
 use althar_git::Git;
@@ -52,7 +52,7 @@ pub struct Projects {
     /// One add of a parent remote at a time in a clone, so two asked at once add it once: the second finds it there.
     parent_adds: Arc<KeyedLock>,
     /// Each repository's folders at the head of its default branch, as last read.
-    trees: Arc<tokio::sync::Mutex<HashMap<String, contents::Tree>>>,
+    trees: Arc<Mutex<HashMap<String, contents::Tree>>>,
 }
 
 impl Projects {

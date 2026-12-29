@@ -180,6 +180,15 @@ async fn what_holds_secrets_is_never_in_a_first_commit() {
     assert_eq!(again.did, PreparedFolderDid::Nothing);
 }
 
+/// Where git can't start in a folder, what git said of it is said, as where any git command fails.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_folder_that_takes_no_git_says_what_git_said() {
+    let refused = prepare_folder(&git(), "/proc/self", "/nowhere").await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.starts_with("git init: "), "{refused}");
+}
+
 fn taken(refused: ActError) -> bool {
     let ActError::Refused(code) = refused else {
         return false;

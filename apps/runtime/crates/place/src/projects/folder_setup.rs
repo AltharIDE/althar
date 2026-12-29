@@ -193,6 +193,9 @@ impl Index {
     }
 }
 
+/// Starts git in a folder.
+const INIT: [&str; 3] = ["init", "--quiet", "--initial-branch=main"];
+
 /// What starting git in a folder made there, which goes again where it fails, or is cut short.
 struct Started {
     git: PathBuf,
@@ -202,20 +205,24 @@ struct Started {
 
 impl Started {
     /// Makes the `.git` git starts in: refused where one came since the folder was read, which is never touched.
-    async fn at(path: &str) -> Result<Self, ActError> {
-        let git = Path::new(path).join(".git");
-        let made = git.clone();
+    async fn at(git: &Git, path: &str) -> Result<Self, ActError> {
+        let at = Path::new(path).join(".git");
+        let made = at.clone();
         let made = on_disk(move || std::fs::create_dir(&made).map(|()| Making::new(&made))).await?;
         match made {
             Ok(making) => Ok(Self {
-                git,
+                git: at,
                 ignore: None,
                 undo: vec![making],
             }),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 Err(folder_refused(FolderRefusal::BrokenRepository, path))
             }
-            Err(error) => Err(ReadError::unreadable(path, error).into()),
+            // Git says why it can't start there, in the words it has for it; what it could after all is left as it made it.
+            Err(error) => Err(match git.git(Path::new(path), INIT).await {
+                Err(failed) => failed.into(),
+                Ok(_) => ReadError::unreadable(path, error).into(),
+            }),
         }
     }
 
@@ -257,8 +264,7 @@ async fn start(
     most: usize,
     started: &mut Started,
 ) -> Result<usize, ActError> {
-    let init = ["init", "--quiet", "--initial-branch=main"];
-    git.git(Path::new(path), init).await?;
+    git.git(Path::new(path), INIT).await?;
     if ignoring {
         started.ignoring(path).await?;
     }
@@ -323,7 +329,7 @@ pub async fn prepare(
     if broken {
         return Err(folder_refused(FolderRefusal::BrokenRepository, &path));
     }
-    let mut started = Started::at(&path).await?;
+    let mut started = Started::at(git, &path).await?;
     match start(git, &path, !ignored, most, &mut started).await {
         Ok(files) => {
             started.done();

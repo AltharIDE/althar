@@ -6,11 +6,12 @@
 #[path = "../../store/tests/support/mod.rs"]
 mod support;
 
+use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use althar_git::environment::Environment;
@@ -21,7 +22,7 @@ use althar_kit::files::Disk;
 use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::json::Json;
-use althar_rt_place::going::NothingGoes;
+use althar_rt_place::going::{Going, NothingGoes, Quiet};
 use althar_rt_place::worktrees::bring_back::{self, Folders, KEPT};
 use althar_rt_place::worktrees::review_copy::review_copy_of;
 use althar_rt_place::worktrees::room::Room;
@@ -30,6 +31,7 @@ use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_wire::generated::{FolderHeld, FolderHold, FolderWait};
 
+use futures_util::future::BoxFuture;
 use support::home::{Home, PERSON, PROJECT};
 
 const DEVICE: &str = "dev_00000000000000000000000000000001";
@@ -107,6 +109,11 @@ impl Yard {
     }
 
     fn on(disks: Disks) -> Self {
+        Self::with(disks, |_| Arc::new(NothingGoes))
+    }
+
+    /// As it is, with what goes on as `going` says, given where the worktrees are.
+    fn with(disks: Disks, going: impl FnOnce(&Path) -> Arc<dyn Going>) -> Self {
         let home = Home::of(&Json::Null);
         let root = fs::canonicalize(home.root()).unwrap();
         let (repo, trees) = (root.join("repo"), root.join("trees"));
@@ -168,7 +175,7 @@ impl Yard {
             instance,
             worktree_root: trees.clone(),
             folders: Arc::new(task_folders),
-            going: Arc::new(NothingGoes),
+            going: going(&trees),
             disks,
             background: home.background.clone(),
             scope: home.scope.child(),
@@ -252,6 +259,58 @@ impl Yard {
     }
 }
 
+/// What is told of folders gone, by task, with whether anything was at `at` still.
+struct Told {
+    at: PathBuf,
+    gone: Mutex<Vec<(String, bool)>>,
+}
+
+impl Told {
+    fn gone(&self) -> Vec<(String, bool)> {
+        self.gone.lock().unwrap().clone()
+    }
+}
+
+impl Going for Told {
+    fn project_removed(&self, project: String, threads: Vec<String>) -> BoxFuture<'static, ()> {
+        NothingGoes.project_removed(project, threads)
+    }
+
+    fn task_settled(&self, project: String, task: String, now: bool) -> BoxFuture<'static, ()> {
+        NothingGoes.task_settled(project, task, now)
+    }
+
+    fn at_work(&self) -> HashSet<String> {
+        NothingGoes.at_work()
+    }
+
+    fn at_turn(&self, thread: &str) -> bool {
+        NothingGoes.at_turn(thread)
+    }
+
+    fn moved(&self, thread: String) -> BoxFuture<'static, ()> {
+        NothingGoes.moved(thread)
+    }
+
+    fn runs_from(&self, task: &str, settled: &str) -> bool {
+        NothingGoes.runs_from(task, settled)
+    }
+
+    fn keep_quiet(&self, task: String) -> BoxFuture<'static, Option<Quiet>> {
+        NothingGoes.keep_quiet(task)
+    }
+
+    fn folders_go(&self, project: String, task: String) -> BoxFuture<'static, ()> {
+        NothingGoes.folders_go(project, task)
+    }
+
+    fn folders_gone(&self, task: String) -> BoxFuture<'static, ()> {
+        let there = self.at.exists();
+        self.gone.lock().unwrap().push((task, there));
+        NothingGoes.folders_gone(String::new())
+    }
+}
+
 /// Held by `why`, a folder stays as Althar cleans up, isn't removed for one not told of it, and is for one who was.
 async fn stays_until_told(yard: &Yard, number: u32, at: &Path, why: Option<FolderHeld>) {
     assert_eq!(yard.holds(number).await, why);
@@ -285,6 +344,41 @@ async fn a_finished_tasks_folder_goes_with_its_last_commit_kept_and_its_branch_t
     assert_eq!(yard.kept(1), Some(head.clone()));
     assert_eq!(git(&yard.repo, &["rev-parse", "althar/pay"]), head);
     assert!(!git(&yard.repo, &["worktree", "list"]).contains("pay"));
+}
+
+/// What its lead kept to run goes with a task's folder: told once it is gone, by hand too, and never of one that stays.
+#[tokio::test]
+async fn what_a_folder_was_kept_to_run_from_is_told_once_it_is_gone_and_only_then() {
+    let mut told = None;
+    let yard = Yard::with(Disks::default(), |trees| {
+        let at = trees.join("meridian/pay");
+        let made = Arc::new(Told {
+            at,
+            gone: Mutex::default(),
+        });
+        told = Some(made.clone());
+        made
+    });
+    let told = told.unwrap();
+    let at = yard.task(1, "pay");
+    write(&at.join("new.md"), "new\n");
+    assert_eq!(yard.cleans().await, 0);
+    yard.removes(1, None).await.unwrap_err();
+    fs::remove_file(at.join("new.md")).unwrap();
+    // Its last commit can't be kept, so it stays.
+    let taken = format!("{KEPT}{}/taken", id("ws", 1));
+    git(&yard.repo, &["update-ref", &taken, "HEAD"]);
+    assert_eq!(yard.cleans().await, 1);
+    assert!(at.exists() && told.gone().is_empty());
+    git(&yard.repo, &["update-ref", "-d", &taken]);
+    assert_eq!(yard.cleans().await, 0);
+    assert_eq!(told.gone(), [(id("task", 1), false)]);
+    // One gone by hand before is told as well.
+    let at = yard.task(2, "plain");
+    fs::remove_dir_all(&at).unwrap();
+    assert_eq!(yard.cleans().await, 0);
+    assert!(yard.cleaned(2));
+    assert_eq!(told.gone().len(), 2);
 }
 
 #[tokio::test]

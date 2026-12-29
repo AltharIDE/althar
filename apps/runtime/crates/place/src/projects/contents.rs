@@ -2,7 +2,9 @@
 //! an artifact could be saved (`folders`, packages/runtime/src/coordinator/canvases/canvasSaves.ts), and the scripts its
 //! package.json files say, as they are here (`scripts`, packages/runtime/src/workspace/launches/launches.ts).
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{MutexGuard, PoisonError};
 
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Instance, ReadError};
@@ -37,6 +39,10 @@ pub struct RepositoryScript {
 }
 
 impl Projects {
+    fn trees(&self) -> MutexGuard<'_, HashMap<String, Tree>> {
+        self.trees.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// A repository's folders at the head of its default branch, as its remote last said it is here: none where it has no
     /// clone on this device, or no remote.
     pub async fn folders(
@@ -71,11 +77,9 @@ impl Projects {
         let Ok(commit) = git.commit_of(at, &head).await else {
             return Ok(Folders::default());
         };
-        let mut trees = self.trees.lock().await;
-        if let Some(tree) = trees.get(repository_id)
-            && tree.commit == commit
-        {
-            return Ok(tree.folders.clone());
+        let read = self.trees().get(repository_id).cloned();
+        if let Some(tree) = read.filter(|tree| tree.commit == commit) {
+            return Ok(tree.folders);
         }
         let mut listed = git.folders_in(at, &commit, FOLDER_LIMIT).await?;
         let truncated = listed.len() > FOLDER_LIMIT;
@@ -88,7 +92,7 @@ impl Projects {
             commit,
             folders: folders.clone(),
         };
-        trees.insert(repository_id.to_owned(), tree);
+        self.trees().insert(repository_id.to_owned(), tree);
         Ok(folders)
     }
 

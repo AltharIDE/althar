@@ -43,6 +43,10 @@ pub trait Going: Send + Sync {
     /// A task's folders go now, looked at for the last time: what still runs from them stops, and the terminals open in them
     /// close.
     fn folders_go(&self, project_id: String, task_id: String) -> BoxFuture<'static, ()>;
+
+    /// A task's folders are gone, every one of them, and the record says so: what its lead kept to run from them goes with
+    /// them, as it ran what was on its branch (`dropCleanedUp`). What couldn't be dropped is logged.
+    fn folders_gone(&self, task_id: String) -> BoxFuture<'static, ()>;
 }
 
 /// A runtime that starts nothing has nothing to stop.
@@ -83,6 +87,10 @@ impl Going for NothingGoes {
     }
 
     fn folders_go(&self, _: String, _: String) -> BoxFuture<'static, ()> {
+        at_once(())
+    }
+
+    fn folders_gone(&self, _: String) -> BoxFuture<'static, ()> {
         at_once(())
     }
 }
