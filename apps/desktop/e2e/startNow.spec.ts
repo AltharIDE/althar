@@ -8,16 +8,18 @@ import { expect, test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { COUNTDOWN, launch, openFirstProject, planCard, planTask, startPlan } from './support'
 
-/** The plan of the task titled `title`, as the store has it: when it starts by itself, until it has, and when it started. */
-const planOf = (home: string, title: string) => {
+/** Who started the plan of the task titled `title`, as the store records it: the person, or Althar once its countdown ended. */
+const startedBy = (home: string, title: string) => {
   const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
   try {
     return store
       .prepare(
-        `SELECT p.state, p.starts_at AS startsAt, p.decided_at AS startedAt
-        FROM task_plans p JOIN tasks k ON k.id = p.task_id WHERE k.title = ?`,
+        `SELECT a.kind FROM record_events e JOIN actors a ON a.id = e.actor_id
+        JOIN task_plans p ON p.id = e.aggregate_id JOIN tasks k ON k.id = p.task_id
+        WHERE e.type = 'task_plan.accepted' AND k.title = ?`,
       )
-      .get(title)
+      .all(title)
+      .map(({ kind }) => kind)
   } finally {
     store.close()
   }
@@ -28,7 +30,7 @@ const planOf = (home: string, title: string) => {
  * ring and bar start a new easing each second until the plan starts by itself, so a press that waited for the window to
  * be still went through only in a frame between two of them, or never. Here the ring and the bar are kept moving with no
  * such frame, past the countdown's end, so a press that waits for them never comes, on any machine. That the press is what
- * started the plan is read from the store, as the countdown would start it too, only later.
+ * started the plan is read from the store, as the countdown would start it too.
  */
 test('Start now is pressed at once on a plan whose countdown already ticks', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -64,14 +66,11 @@ test('Start now is pressed at once on a plan whose countdown already ticks', asy
       )
       return noted
     }, COUNTDOWN)
-    const startsAt = String(planOf(home, title)?.startsAt)
-    expect(Date.parse(startsAt)).toBeGreaterThan(Date.now())
     await startPlan(page, title)
     expect(await press.evaluate((noted) => noted.moving)).toBe(2)
     await expect(plan.getByRole('button', { name: 'Start now', exact: true })).toHaveCount(0)
-    // The press started it: its countdown starts it no earlier than its time.
-    await expect.poll(() => planOf(home, title)?.state).toBe('accepted')
-    expect(Date.parse(String(planOf(home, title)?.startedAt))).toBeLessThan(Date.parse(startsAt))
+    // The press started it, not its countdown.
+    await expect.poll(() => startedBy(home, title)).toEqual(['person'])
   } finally {
     await electronApp.close()
   }
