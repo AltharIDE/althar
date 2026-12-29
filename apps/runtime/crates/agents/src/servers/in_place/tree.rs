@@ -54,6 +54,12 @@ fn after_trivia(scanner: &mut Scanner) -> Token {
     }
 }
 
+/// Where the comma after a place in a text ends, if one is next.
+pub(super) fn comma_after(text: &str, at: usize) -> Option<usize> {
+    let next = after_trivia(&mut Scanner::new(text.get(at..)?));
+    (next.kind == Kind::Comma).then_some(at + next.to)
+}
+
 /// How deep a value may be within others: what `serde_json` reads, so nothing deeper is met.
 const DEEPEST: usize = 128;
 

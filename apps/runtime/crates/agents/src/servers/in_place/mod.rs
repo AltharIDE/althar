@@ -65,15 +65,19 @@ fn laid_out(text: &str, edit: &Edit) -> String {
     made
 }
 
-/// The edit that takes a field out of an object: with the comma before it, or, for the first, the one after.
-fn taking_out(parent: &Node, fields: &[tree::Field], at: usize) -> Option<Edit> {
+/// The edit that takes a field out of an object: with the comma before it, or, for the first, the one after. The one after an
+/// only field goes too, which `jsonc-parser` leaves alone in the object: a file its agent can't read any more.
+fn taking_out(text: &str, parent: &Node, fields: &[tree::Field], at: usize) -> Option<Edit> {
     let field = fields.get(at)?;
     let before = at.checked_sub(1).and_then(|at| fields.get(at));
     let (from, to) = match before {
         Some(before) => (before.to, field.to),
         None => (
             parent.from + 1,
-            fields.get(1).map_or(field.to, |next| next.from),
+            fields.get(1).map_or_else(
+                || tree::comma_after(text, field.to).unwrap_or(field.to),
+                |next| next.from,
+            ),
         ),
     };
     Some(Edit {
@@ -84,14 +88,19 @@ fn taking_out(parent: &Node, fields: &[tree::Field], at: usize) -> Option<Edit> 
 }
 
 /// The edit that sets a field of an object, or takes it out: none where there is nothing to take out.
-fn setting(parent: &Node, name: &str, value: Option<&str>) -> Result<Option<Edit>, NotWritten> {
+fn setting(
+    text: &str,
+    parent: &Node,
+    name: &str,
+    value: Option<&str>,
+) -> Result<Option<Edit>, NotWritten> {
     let fields = match &parent.what {
         What::Object(fields) => fields,
         What::Other(what) => return Err(NotWritten::InTheWay(what)),
     };
     let there = fields.iter().position(|field| field.name == name);
     let Some(value) = value else {
-        return Ok(there.and_then(|at| taking_out(parent, fields, at)));
+        return Ok(there.and_then(|at| taking_out(text, parent, fields, at)));
     };
     if let Some(field) = there.and_then(|at| fields.get(at)) {
         return Ok(Some(Edit {
@@ -124,10 +133,10 @@ fn edited(
         return Ok(None);
     };
     let edit = match (root.field(under), value) {
-        (Some(parent), value) => setting(parent, name, value)?,
+        (Some(parent), value) => setting(text, parent, name, value)?,
         (None, Some(value)) => {
             let whole = format!("{{{}:{value}}}", stringify(&name.into()));
-            setting(&root, under, Some(&whole))?
+            setting(text, &root, under, Some(&whole))?
         }
         (None, None) => return Err(NotWritten::Nothing),
     };
@@ -246,4 +255,26 @@ fn edit(
         fs::create_dir_all(folder)?;
     }
     Ok(put(path, &now)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::files::parse_jsonc;
+    use super::edited;
+
+    /// The TypeScript leaves `{ , }` of these, which no agent reads.
+    #[test]
+    fn an_only_entry_goes_with_the_comma_after_it() -> Result<(), super::NotWritten> {
+        for text in [
+            "{ \"mcp\": { \"a\": 1, }, }",
+            "{\n  // Kept.\n  \"mcp\": {\n    \"a\": { \"b\": [1,], }, // theirs\n  },\n}\n",
+            "{\"mcp\":{\"a\":1 /* one */ ,\n// two\n}}",
+        ] {
+            let left = edited(text, "mcp", "a", None)?.unwrap_or_default();
+            let read = parse_jsonc(&left);
+            assert_eq!(read, Some(serde_json::json!({ "mcp": {} })), "{left}");
+            assert_eq!(left.contains("// theirs"), text.contains("// theirs"));
+        }
+        Ok(())
+    }
 }
