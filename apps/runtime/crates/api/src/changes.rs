@@ -1,15 +1,16 @@
 //! Tasks' changes on their code hosts, of the `changes` area (packages/runtime/src/api/changes.ts).
 
 use althar_wire::generated::{
-    ClosePullRequestPayload, ClosePullRequestSuccess, MarkReadyPayload, MergeHerePayload,
-    MergeNotePayload, MergeNoteSuccess, MergePayload, OpenChangePayload, PushBranchPayload,
-    PushHerePayload, PushPayload, RefreshTaskPayload, ReplacePullRequestPayload,
-    StopListeningPayload,
+    ClosePullRequestPayload, ClosePullRequestSuccess, LeaveMergeLinePayload, MarkReadyPayload,
+    MergeHerePayload, MergeNotePayload, MergeNoteSuccess, MergePayload, MergeWhenGreenPayload,
+    OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload, RefreshTaskPayload,
+    ReplacePullRequestPayload, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
 use althar_kit::errors::{ChangeRefusedWhy, ErrorCode};
 use althar_rt_store::ActError;
+use althar_rt_workflow::line::Pressed;
 
 use crate::commanded::Commanded;
 use crate::errors::change_failed;
@@ -136,6 +137,49 @@ pub async fn merge(asked: Commanded<MergePayload>) -> Answered<()> {
     let changes = &asked.services.changes;
     let merged = changes.merge(cause, given.task_id, (given.head, given.url), without_queue);
     merged.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `MergeWhenGreen`: the pull request waits in line at the head the person saw, and merges once its checks pass.
+pub async fn merge_when_green(asked: Commanded<MergeWhenGreenPayload>) -> Answered<()> {
+    let failed = change_failed(asked.caller.rules.tag);
+    let (line, given) = (&asked.services.merge_line, asked.payload);
+    let project = line.project_of(&given.task_id).await;
+    let Some(project_id) = project.map_err(|error| failed(ActError::from(error).into()))? else {
+        let gone = ErrorCode::ChangeRefused {
+            why: ChangeRefusedWhy::TaskGone,
+            name: None,
+            repository: None,
+            repositories: None,
+            branch: None,
+            count: None,
+            most: None,
+        };
+        return Err(failed(ActError::from(gone).into()));
+    };
+    let pressed = Pressed {
+        project_id,
+        task_id: given.task_id,
+        url: given.url,
+        press_id: given.press,
+    };
+    line.press(pressed, given.head).await.map_err(failed)
+}
+
+/// `LeaveMergeLine`: Don't merge. A task that is gone has nothing waiting.
+pub async fn leave_merge_line(asked: Commanded<LeaveMergeLinePayload>) -> Answered<()> {
+    let failed = change_failed(asked.caller.rules.tag);
+    let (line, given) = (&asked.services.merge_line, asked.payload);
+    let project = line.project_of(&given.task_id).await;
+    let Some(project_id) = project.map_err(|error| failed(ActError::from(error).into()))? else {
+        return Ok(());
+    };
+    let pressed = Pressed {
+        project_id,
+        task_id: given.task_id,
+        url: given.url,
+        press_id: given.press,
+    };
+    (line.unpress(pressed, given.errand).await).map_err(failed)
 }
 
 /// `ClosePullRequest`.

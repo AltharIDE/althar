@@ -69,6 +69,7 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
+use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
 use futures_util::future::BoxFuture;
@@ -134,6 +135,8 @@ pub struct Services {
     pub cleanup: Cleanup,
     /// The tasks' changes on their code hosts, listened to.
     pub changes: Changes,
+    /// Merges the person asked for, each waiting for its checks and its turn.
+    pub merge_line: MergeLine,
     /// The person's connections to code hosts and trackers.
     pub connections: Connections,
     /// The folders granted this launch.

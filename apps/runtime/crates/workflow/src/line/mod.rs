@@ -84,6 +84,8 @@ struct Line {
     background: Background,
     scope: Scope,
     after_open: AfterOpen,
+    /// When this launch's line began: a press since is on its way, not one a stop cut short.
+    began: i64,
     /// The line moves one step at a time, by project. Taken before a task's own lock, never after.
     locks: KeyedLock,
     poke: Queue<()>,
@@ -103,6 +105,7 @@ impl MergeLine {
             ),
             reads: Reads::new(parts.ledger.store().clone()),
             ledger: parts.ledger,
+            began: parts.clock.now_millis(),
             instance: parts.instance,
             connections: parts.connections,
             git: parts.git,

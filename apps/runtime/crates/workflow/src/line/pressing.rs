@@ -92,6 +92,17 @@ fn waiting_on(
 }
 
 impl MergeLine {
+    /// The project of a task whose merge is pressed, if it is there still.
+    pub async fn project_of(&self, task_id: &str) -> Result<Option<String>, ReadError> {
+        let (its, task_id) = (
+            "SELECT project_id FROM tasks WHERE id = ?1",
+            task_id.to_owned(),
+        );
+        let read =
+            move |connection: &Connection| first(connection, its, [&task_id], |row| row.get(0));
+        self.0.read(read).await
+    }
+
     /// The person's Merge when checks pass, on their task's pull request at the head they saw: an errand of the line's, kept from
     /// the press in the task's thread, which the line takes step by step and merges once green. What would step it out of line
     /// (its checks failing, a push, a conflict) sends it back instead, saying why.
@@ -190,7 +201,10 @@ struct CutShort {
 
 /// The presses a stop cut short: a Merge when checks pass lately whose errand was never kept, and a Don't merge whose host
 /// wasn't seen to let go.
-fn cut_short(connection: &Connection, now: i64) -> Result<Vec<CutShort>, ReadError> {
+fn cut_short(
+    connection: &Connection,
+    (now, began): (i64, i64),
+) -> Result<Vec<CutShort>, ReadError> {
     let subjects: Vec<(String, String)> = rows(
         connection,
         "SELECT DISTINCT project_id, subject_id FROM observations WHERE subject_type = 'merge_line' AND kind = 'press'",
@@ -206,6 +220,10 @@ fn cut_short(connection: &Connection, now: i64) -> Result<Vec<CutShort>, ReadErr
         let Some(press_id) = last.text("press").map(str::to_owned) else {
             continue;
         };
+        // Pressed since this launch began: it is on its way.
+        if last.age(began).is_none_or(|age| age <= 0) {
+            continue;
+        }
         let recent = last.is_within(now, LET_GO_WITHIN);
         let errand = last.text("errand").map(str::to_owned);
         let asked = last.text("state") == Some("asked");
@@ -524,11 +542,8 @@ impl Line {
     /// At launch: a Merge when checks pass whose errand a stop left unkept comes back, saying so, and a Don't merge whose host
     /// wasn't seen to let go is done again, or, longer after, said to be so.
     pub(super) async fn take_up(self: &Arc<Self>) {
-        let now = self.now();
-        let left = match self
-            .read(move |connection| cut_short(connection, now))
-            .await
-        {
+        let at = (self.now(), self.began);
+        let left = match self.read(move |connection| cut_short(connection, at)).await {
             Ok(left) => left,
             Err(error) => {
                 tracing::warn!(%error, "Could not read the presses a stop cut short");
