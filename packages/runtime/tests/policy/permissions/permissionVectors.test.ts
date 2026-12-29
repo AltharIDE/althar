@@ -838,7 +838,7 @@ const play = ({ rules, steps }: Case) =>
         case 'set aside':
           return permissions.setAside(call(step.of))
         case 'written aside':
-          return sql.unsafe(WRITTEN_ASIDE)
+          return Effect.asVoid(sql.unsafe(WRITTEN_ASIDE))
         case 'forget allowed':
           return permissions.forgetAllowed({ taskId: step.task ?? TASK, threadId: THREAD })
         case 'reached':
