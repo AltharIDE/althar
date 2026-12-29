@@ -90,6 +90,17 @@ pub fn shipped(
     branches::shipped(&facts, task_id)
 }
 
+/// Every worktree of the task's that writes, one that has had no pull request among them: its commits are all in none.
+pub fn shipping(
+    connection: &Connection,
+    reading: &Reading,
+    task_id: &str,
+) -> Result<Vec<Shipping>, ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    branches::shipping(&facts, task_id)
+}
+
 /// Whether a task's checks are in Althar's hands, and where those that failed stand on each open pull request it listens to,
 /// from the record alone.
 pub fn checks_on(

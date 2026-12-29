@@ -50,11 +50,13 @@ const nameOf = (step: Step) =>
       ? 'watch'
       : 'byHand' in step
         ? 'by hand'
-        : 'host' in step
-          ? 'on the host'
-          : 'beside' in step
-            ? 'beside'
-            : step.do
+        : 'commitAt' in step
+          ? 'its commit'
+          : 'host' in step
+            ? 'on the host'
+            : 'beside' in step
+              ? 'beside'
+              : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -177,6 +179,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             for (const one of resolved(step.byHand, kept) as ReadonlyArray<ByHand>) yield* Effect.sync(() => home.byHand(one))
             return { answer: null }
           }
+          if ('commitAt' in step) return { answer: home.commitAt(resolved(step.commitAt, kept) as string) }
           if ('host' in step) {
             yield* Effect.sync(() => home.onHost(resolved(step.host, kept) as ReadonlyArray<HostAct>))
             return { answer: null }

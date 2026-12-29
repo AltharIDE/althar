@@ -1,9 +1,14 @@
 //! Tasks' changes on their code hosts, of the `changes` area (packages/runtime/src/api/changes.ts).
 
-use althar_wire::generated::{RefreshTaskPayload, StopListeningPayload};
+use althar_wire::generated::{
+    ClosePullRequestPayload, ClosePullRequestSuccess, MarkReadyPayload, MergeNotePayload,
+    MergeNoteSuccess, PushBranchPayload, PushPayload, RefreshTaskPayload,
+    ReplacePullRequestPayload, StopListeningPayload,
+};
 use althar_wire::server::Answered;
 
 use crate::commanded::Commanded;
+use crate::errors::change_failed;
 
 /// `RefreshTask`.
 pub async fn refresh_task(asked: Commanded<RefreshTaskPayload>) -> Answered<()> {
@@ -17,4 +22,75 @@ pub async fn stop_listening(asked: Commanded<StopListeningPayload>) -> Answered<
     let changes = &asked.services.changes;
     let stopped = changes.stop_listening(asked.cause(), &given.task_id, &given.url);
     stopped.await.map_err(asked.failed())
+}
+
+/// `MarkReady`.
+pub async fn mark_ready(asked: Commanded<MarkReadyPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let MarkReadyPayload { task_id, url, .. } = asked.payload;
+    let marked = asked.services.changes.mark_ready(cause, task_id, url);
+    marked.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `Push`.
+pub async fn push(asked: Commanded<PushPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let given = asked.payload;
+    let changes = &asked.services.changes;
+    let pushed = changes.push(cause, given.task_id, given.head, given.url);
+    pushed.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `ReplacePullRequest`.
+pub async fn replace_pull_request(asked: Commanded<ReplacePullRequestPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let given = asked.payload;
+    let changes = &asked.services.changes;
+    let replaced = changes.replace(
+        cause,
+        given.task_id,
+        (given.head, given.replaces),
+        given.url,
+    );
+    replaced
+        .await
+        .map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `MergeNote`.
+pub async fn merge_note(asked: Commanded<MergeNotePayload>) -> Answered<MergeNoteSuccess> {
+    let cause = asked.cause();
+    let MergeNotePayload { task_id, url, .. } = asked.payload;
+    let note = asked.services.changes.merge_note(cause, task_id, url);
+    let note = note.await.map_err(change_failed(asked.caller.rules.tag))?;
+    Ok(MergeNoteSuccess {
+        note,
+        ..Default::default()
+    })
+}
+
+/// `PushBranch`.
+pub async fn push_branch(asked: Commanded<PushBranchPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let PushBranchPayload { task_id, heads, .. } = asked.payload;
+    let heads = heads.into_iter().map(|one| (one.repository, one.head));
+    let pushed = (asked.services.changes).push_branch(cause, task_id, heads.collect());
+    pushed.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `ClosePullRequest`.
+pub async fn close_pull_request(
+    asked: Commanded<ClosePullRequestPayload>,
+) -> Answered<ClosePullRequestSuccess> {
+    let cause = asked.cause();
+    let given = asked.payload;
+    let changes = &asked.services.changes;
+    let closed = changes.close(cause, given.task_id, given.url, given.delete_branch);
+    let branch = closed
+        .await
+        .map_err(change_failed(asked.caller.rules.tag))?;
+    Ok(ClosePullRequestSuccess {
+        branch,
+        ..Default::default()
+    })
 }

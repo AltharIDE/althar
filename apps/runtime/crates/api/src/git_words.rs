@@ -8,7 +8,7 @@ use althar_kit::js::trim;
 use althar_rt_place::code_hosts::push_failure::{ended_of, seconds_of};
 
 /// Words as a sentence: with a full stop, unless they end in one.
-fn sentence(words: String) -> String {
+pub(crate) fn sentence(words: String) -> String {
     if words.ends_with(['.', '!', '?', '…']) {
         words
     } else {

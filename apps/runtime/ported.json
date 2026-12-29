@@ -1811,6 +1811,25 @@
     "packages/runtime/tests/connections/codeHosts/creditVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"]
+    },
+    "packages/runtime/tests/workflow/conflicts/baseOnly.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/base_only.rs"]
+    },
+    "packages/runtime/tests/workflow/changes/changeWordVectors.test.ts": {
+      "rust": ["apps/runtime/crates/api/src/change_words.rs"],
+      "vectors": ["apps/runtime/crates/api/tests/vectors/changeWords.json"]
+    },
+    "packages/runtime/tests/workflow/changes/changesPushes.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/tests/changes/pushing.rs",
+        "apps/runtime/crates/workflow/tests/changes/outward.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
+      "owed": "What a lead asks the person to push comes with its tools, and what goes up by itself as its turn ends with sessions."
+    },
+    "packages/runtime/tests/workflow/changes/changeHostEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/pushing.rs"],
+      "owed": "Editing a pull request and pushing a tag come with the tools of leads and releases."
     }
   }
 }

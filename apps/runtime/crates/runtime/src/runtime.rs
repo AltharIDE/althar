@@ -208,6 +208,7 @@ impl Runtime {
         };
         let agents = agents::begin(environment, standing, background, scope).await;
         let agents = agents.map_err(StartError::Agents)?;
+        let credited = agents.services.base.agents.clone();
         let given = &environment.connections;
         let connections = given.begin(over, agents.outside, background, scope).await;
         let permissions = Permissions::new(permissions::Parts {
@@ -299,6 +300,7 @@ impl Runtime {
             // No session of this runtime's leads yet: what is said on a pull request waits for one that does.
             lead: Arc::new(NobodyLeads),
             launch_id: launch.id.clone(),
+            agents: credited,
             background: background.clone(),
             scope: scope.child(),
         });

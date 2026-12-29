@@ -13,6 +13,7 @@ use futures_util::StreamExt;
 
 use super::on_git::{
     Against, Ahead, AskedAgainst, AskedAhead, AskedOfTrees, OnTrees, against, ahead, on_trees,
+    there,
 };
 use super::unshipped::{Building, Shipping, Unshipped, nothing_built, unshipped};
 use crate::thread::runnables::runs;
@@ -310,19 +311,25 @@ async fn toward(git: &Git, repository: &Repository) -> (String, Vec<String>) {
     (base, branches)
 }
 
-/// Whether where a worktree and the branch beneath it met is past what was last sent of that branch.
+/// Whether where a worktree and the branch beneath it met is past what was last sent of that branch. Where git can't say it
+/// does: nothing that may wait for Ship goes up on a read that failed.
 async fn carries(git: &Git, path: &Path, branch: &str, sent: Option<&str>) -> bool {
+    if !there(path).await {
+        return false;
+    }
     let beneath = format!("refs/heads/{branch}");
-    let met = git.git(path, &["merge-base", "HEAD", &beneath]).await;
-    let met = met.unwrap_or_default();
-    let met = met.trim();
+    let met = match git.git(path, &["merge-base", "HEAD", &beneath]).await {
+        Ok(met) => met,
+        // Two histories that never met; one git can't walk whole is no answer, which it says.
+        Err(failed) if failed.code == Some(1) && failed.stderr.is_empty() => return false,
+        Err(_) => return true,
+    };
     match sent {
-        _ if met.is_empty() => false,
         None => true,
         Some(sent) => git
-            .commits_ahead(path, sent, met)
+            .commits_ahead(path, sent, met.trim())
             .await
-            .is_ok_and(|ahead| ahead > 0),
+            .map_or(true, |ahead| ahead > 0),
     }
 }
 

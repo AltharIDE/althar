@@ -49,7 +49,7 @@ pub fn json_of(value: &impl Serialize) -> Json {
     Json::parse(&text).unwrap_or(Json::Null)
 }
 
-const fn word_of(state: ChangeState) -> &'static str {
+pub const fn word_of(state: ChangeState) -> &'static str {
     match state {
         ChangeState::Open => "open",
         ChangeState::Merged => "merged",

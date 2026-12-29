@@ -1,0 +1,269 @@
+//! What a task's branches hold for Ship (packages/runtime/src/workflow/changes/shipping.ts, `turnHeadsOf`, `holdAfterTurn`,
+//! `holdBeforePush`, `holdsOf`): what turns the person's words began committed stays on the branch, and nothing pushes it but
+//! Ship, which reviews it first (a task is a conversation plus parts, "A tweak waits for Ship").
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use althar_domain::AggregateType;
+use althar_record::rusqlite::Connection;
+use althar_record::{Fact, Writing, fields, set};
+use althar_rt_place::task_kinds::quick_in;
+use althar_rt_read::standing::{commits_in, shipping};
+use althar_rt_store::cards::touch_card;
+use althar_rt_store::reads::{first, rows};
+use althar_rt_store::{Lane, ReadError};
+
+use super::ahead::Standing;
+use super::heard::thread_of;
+use super::pushed::sent_to;
+use super::records::links_of;
+use super::turns::Listening;
+use crate::conflicts::base_only::only_base;
+use crate::failed::Failed;
+
+/// Each of the task's worktrees' head, by folder, as the first turn the person's words began after its last run ended found it,
+/// or since its last hold was let go, whichever is later; one under way counts as any. None while a run is under way, whose
+/// steps push as they did, or where no such turn is.
+fn turn_heads_of(
+    connection: &Connection,
+    task_id: &str,
+    thread_id: &str,
+) -> Result<Option<HashMap<String, String>>, ReadError> {
+    let heads: Option<String> = first(
+        connection,
+        "SELECT d.heads FROM turn_deliveries d
+            WHERE d.thread_id = ?1 AND d.heads IS NOT NULL AND d.state <> 'pending'
+              AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = ?2 AND r.state = 'running' AND json_type(r.parameters, '$.ships') IS NULL)
+              AND (d.state = 'delivered' OR coalesce(d.ended_at, d.delivered_at) >= max(
+                coalesce((SELECT max(r.ended_at) FROM runs r WHERE r.task_id = ?2), ''),
+                coalesce((SELECT max(e.occurred_at) FROM record_events e JOIN folders w ON w.id = e.aggregate_id
+                  WHERE e.aggregate_type = 'folder' AND w.task_id = ?2
+                    AND e.type IN ('folder.shipped', 'folder.hold_left')), '')))
+            ORDER BY d.delivered_at, d.rowid LIMIT 1",
+        [thread_id, task_id],
+        |row| row.get(0),
+    )?;
+    let Some(heads) = heads else {
+        return Ok(None);
+    };
+    // What a turn began on isn't guessed: a push past what it committed would go.
+    let read = serde_json::from_str(&heads);
+    let unread = |error: serde_json::Error| {
+        let of = format!("what a turn of {task_id} began on");
+        ReadError::unreadable(of, error.to_string())
+    };
+    read.map(Some).map_err(unread)
+}
+
+/// A worktree of the task's that may be held.
+struct Holdable {
+    id: String,
+    project_id: String,
+    path: PathBuf,
+    base_ref: Option<String>,
+    default_base: Option<String>,
+}
+
+/// Those held already, gone, or with no branch yet are left as they are. A quick task's work stays on this computer until the
+/// person makes it a change: nothing of it ships, so nothing is held.
+fn holdable(
+    connection: &Connection,
+    device_id: &str,
+    task_id: &str,
+) -> Result<Vec<Holdable>, ReadError> {
+    let quick = quick_in("k");
+    let sql = format!(
+        "SELECT w.id, w.project_id, w.path, w.base_ref, coalesce(w.toward, b.default_base_ref)
+            FROM folders w JOIN tasks k ON k.id = w.task_id LEFT JOIN repository_bindings b ON b.id = w.binding_id
+            WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write' AND w.state <> 'cleaned'
+              AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT {quick}"
+    );
+    rows(connection, &sql, [task_id, device_id], |row| {
+        Ok(Holdable {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            path: row.get::<_, String>(2)?.into(),
+            base_ref: row.get(3)?,
+            default_base: row.get(4)?,
+        })
+    })
+}
+
+/// Whether the task's plan keeps its pull request as it is, open, as changing its ending to its branch from a pull request marks
+/// it (`keptOpenOf`, changePublishing.ts).
+pub(super) fn kept_open(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+    let kept: Option<Option<bool>> = first(
+        connection,
+        "SELECT json_extract(parameters, '$.keptOpen') = 1 FROM task_plans
+            WHERE task_id = ?1 AND state IN ('proposed', 'accepted') ORDER BY proposed_at DESC LIMIT 1",
+        [task_id],
+        |row| row.get(0),
+    )?;
+    Ok(kept.flatten().unwrap_or_default())
+}
+
+/// Whether any of the task's worktrees here is held for Ship.
+pub(super) fn is_held(
+    connection: &Connection,
+    device_id: &str,
+    task_id: &str,
+) -> Result<bool, ReadError> {
+    let held: Option<i64> = first(
+        connection,
+        "SELECT 1 FROM folders WHERE task_id = ?1 AND device_id = ?2 AND held_at IS NOT NULL LIMIT 1",
+        [task_id, device_id],
+        |row| row.get(0),
+    )?;
+    Ok(held.is_some())
+}
+
+impl Listening {
+    /// Holds for Ship what the person's turns committed so far, the one under way included: what a turn commits is held from the
+    /// start, not only once it ends, so nothing pushes it first.
+    pub(super) async fn hold_before_push(&self, task_id: &str) -> Result<(), Failed> {
+        let task = task_id.to_owned();
+        let heads = self
+            .read(move |connection| match thread_of(connection, &task)? {
+                Some(thread) => turn_heads_of(connection, &task, &thread),
+                None => Ok(None),
+            })
+            .await?;
+        match heads {
+            Some(heads) => self.hold_after_turn(task_id, &heads).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Holds for Ship each of the task's worktrees whose branch a turn the person's words began moved: `heads`, each worktree's
+    /// head as that turn began, by folder.
+    async fn hold_after_turn(
+        &self,
+        task_id: &str,
+        heads: &HashMap<String, String>,
+    ) -> Result<(), Failed> {
+        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
+        let holdable = self
+            .read(move |connection| holdable(connection, &device, &task))
+            .await?;
+        // Only where something waits to go up: a turn that pushed what it made already holds nothing.
+        if holdable.is_empty() || !self.waits_to_go(task_id).await? {
+            return Ok(());
+        }
+        let mut held = Vec::new();
+        for one in holdable {
+            let Some(before) = heads.get(&one.id).filter(|_| one.path.exists()) else {
+                continue;
+            };
+            let now = self.git.commit_of(&one.path, "HEAD").await?;
+            if now == *before {
+                continue;
+            }
+            // A merge of its base that settled no conflict is none of the task's work: it goes up as it is, with no Ship to wait
+            // for.
+            let refs = self.base_refs_of(&one).await;
+            if !only_base(&self.git, &one.path, before, &now, &refs).await {
+                held.push((one, before.clone(), now));
+            }
+        }
+        if held.is_empty() {
+            return Ok(());
+        }
+        let (task, system) = (task_id.to_owned(), self.instance.system_id.clone());
+        let holding = move |writing: &Writing<'_>| {
+            for (one, before, now) in &held {
+                let set = set!("folders"; "held_at" => writing.timestamp()?);
+                let revision = writing.change(&one.id, &set)?;
+                writing.record(&Fact {
+                    project_id: Some(&one.project_id),
+                    aggregate_type: AggregateType::Folder,
+                    aggregate_id: &one.id,
+                    revision,
+                    kind: "folder.held_for_ship",
+                    payload: fields! { "from" => before.as_str(), "head" => now.as_str() },
+                    actor_id: &system,
+                    command_id: None,
+                })?;
+            }
+            touch_card(writing, &task)
+        };
+        Ok(self.ledger.write(None, holding).await?)
+    }
+
+    /// Whether the task's branches have commits its pull requests don't: past an open one's, or in none yet.
+    async fn waits_to_go(&self, task_id: &str) -> Result<bool, Failed> {
+        let task = task_id.to_owned();
+        let links = self
+            .read(move |connection| {
+                let links = links_of(connection, &task)?.into_iter();
+                let links = links.filter(|link| link.listening).map(|link| {
+                    let seen = link.seen()?;
+                    let sent = sent_to(connection, &link.project_id, seen.url())?;
+                    Ok((seen, sent))
+                });
+                links.collect::<Result<Vec<_>, ReadError>>()
+            })
+            .await?;
+        for (seen, sent) in links.into_iter().filter(|(seen, _)| seen.is_open()) {
+            let Some(folder) = self.worktree_of(task_id, seen.url()).await? else {
+                continue;
+            };
+            if !folder.path.exists() {
+                continue;
+            }
+            let known = [sent.as_deref(), seen.head_sha()];
+            let ahead = self.ahead_of(&folder.path, None, &known).await?;
+            if matches!(ahead.standing, Standing::Ahead { count, .. } if count > 0) {
+                return Ok(true);
+            }
+        }
+        let task = task_id.to_owned();
+        let shipping = self
+            .queries
+            .read(Lane::Interactive, move |connection, reading| {
+                shipping(connection, reading, &task)
+            });
+        Ok(commits_in(&self.git, &shipping.await?).await? > 0)
+    }
+
+    /// A worktree's base branch's refs: as Althar fetched it, as the worktree started, and its own; and each remote's branch of
+    /// its name, as a lead fetches and merges `origin/main`.
+    async fn base_refs_of(&self, one: &Holdable) -> Vec<String> {
+        let some = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+        let (base_ref, default) = (some(&one.base_ref), some(&one.default_base));
+        let target = base_ref
+            .as_deref()
+            .map(|base| base.strip_prefix("origin/").unwrap_or(base))
+            .filter(|base| !base.is_empty())
+            .or(default.as_deref());
+        let mut refs = Vec::new();
+        refs.extend(target.map(|target| format!("refs/althar/base/{target}")));
+        refs.extend(base_ref.clone());
+        refs.extend(
+            default
+                .as_ref()
+                .map(|default| format!("refs/heads/{default}")),
+        );
+        if let Some(target) = target {
+            let named = self.remotes_of_name(&one.path, target).await;
+            refs.extend(
+                named
+                    .into_iter()
+                    .filter(|one| !refs.contains(one))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        refs
+    }
+
+    async fn remotes_of_name(&self, path: &Path, target: &str) -> Vec<String> {
+        let args = ["for-each-ref", "--format=%(refname)", "refs/remotes/"];
+        let remotes = self.git.outcome(path, args).await;
+        // refs/remotes/<remote>/<branch>
+        let named = remotes.stdout.split('\n').filter(|one| {
+            let branch = one.splitn(4, '/').nth(3);
+            branch == Some(target)
+        });
+        named.map(str::to_owned).collect()
+    }
+}

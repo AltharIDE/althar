@@ -11,6 +11,8 @@ use althar_kit::background::{Background, KeyedLock, Scope, contained};
 use althar_kit::clock::SharedClock;
 use althar_record::rusqlite::Connection;
 use althar_record::{Cause, Ledger};
+use althar_rt_place::agents::Agents;
+use althar_rt_place::code_hosts::credit_branch::Memory;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
@@ -109,6 +111,9 @@ pub(super) struct Listening {
     pub background: Background,
     pub scope: Scope,
     pub outside: Outside,
+    /// What crediting a branch before it is sent stands on: the agents' names, and what it made of commits before.
+    pub agents: Agents,
+    pub memory: Memory,
     /// How long a turn is, in milliseconds.
     pub every: f64,
     /// One thing at a time on a task's pull requests.

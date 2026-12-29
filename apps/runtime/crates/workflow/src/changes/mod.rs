@@ -3,8 +3,12 @@
 //! publishes, pushes or merges comes with those commands, as do a merge's issue, the review owed after it, and the conflicts
 //! looked for with what a pull request goes into.
 
+mod ahead;
+mod branches;
 pub mod checks;
+mod closing;
 pub(crate) mod heard;
+mod holding;
 pub mod keeping;
 mod kept;
 pub mod lead;
@@ -13,6 +17,8 @@ mod merged;
 pub mod others;
 pub mod pace;
 pub mod pushed;
+mod pushing;
+mod reaching;
 pub mod records;
 mod reruns;
 mod said;
@@ -27,7 +33,10 @@ use std::time::Duration;
 use althar_git::Git;
 use althar_kit::background::{Background, KeyedLock, Queue, Scope, contained};
 use althar_kit::clock::SharedClock;
+use althar_kit::errors::{CommandRefusedWhy, ErrorCode};
 use althar_record::{Cause, Ledger};
+use althar_rt_place::agents::Agents;
+use althar_rt_place::code_hosts::credit_branch::Memory;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::revisions::Policies;
@@ -37,6 +46,7 @@ use althar_rt_store::{ActError, Instance, Reads};
 
 use self::lead::Lead;
 use self::turns::{Listening, PaceKept};
+use crate::failed::Failed;
 use crate::outward::Outside;
 use crate::pull_requests::follow::{self, Following};
 
@@ -60,6 +70,8 @@ pub struct Parts {
     pub scope: Scope,
     /// This launch, for what is done outside Althar.
     pub launch_id: String,
+    /// The agents Althar runs, whose credit a commit sent has none of.
+    pub agents: Agents,
 }
 
 /// Tasks' changes on their code hosts. Cloning it shares it.
@@ -89,6 +101,8 @@ impl Changes {
             system_id: parts.instance.system_id.clone(),
         };
         let listening = Listening {
+            memory: Memory::new(parts.ledger.clone()),
+            agents: parts.agents,
             reads: Reads::new(parts.ledger.store().clone()),
             ledger: parts.ledger,
             instance: parts.instance,
@@ -168,6 +182,154 @@ impl Changes {
     ) -> Result<(), ActError> {
         self.0.listening.stop(cause, task_id, url).await
     }
+
+    /// Pushes the task's branch to its pull request, up to the commit the person saw.
+    pub async fn push(
+        &self,
+        cause: Cause,
+        task_id: String,
+        head: String,
+        url: Option<String>,
+    ) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Changes.push",
+            task_id,
+            move |of, task_id| async move {
+                let pushing = of.listening.push(&task_id, &head, url.as_deref());
+                pushing.await?;
+                of.wake.offer(Some(task_id));
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    /// Replaces what the task's pull request has with its branch here, as the person confirmed.
+    pub async fn replace(
+        &self,
+        cause: Cause,
+        task_id: String,
+        (head, replaces): (String, String),
+        url: Option<String>,
+    ) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Changes.replace",
+            task_id,
+            move |of, task_id| async move {
+                let replacing = of
+                    .listening
+                    .replace(&task_id, &head, &replaces, url.as_deref());
+                replacing.await?;
+                of.wake.offer(Some(task_id));
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    /// What the lead is told so its branch takes its pull request's commits in.
+    pub async fn merge_note(
+        &self,
+        cause: Cause,
+        task_id: String,
+        url: Option<String>,
+    ) -> Result<String, Failed> {
+        self.asked(cause, "Changes.mergeNote", task_id, move |of, task_id| async move {
+            of.listening.merge_note(&task_id, url.as_deref()).await
+        })
+        .await
+    }
+
+    /// Pushes the task's branches with no pull request, each up to the commit the person saw, by its repository's slug.
+    pub async fn push_branch(
+        &self,
+        cause: Cause,
+        task_id: String,
+        heads: Vec<(String, String)>,
+    ) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Changes.pushBranch",
+            task_id,
+            move |of, task_id| async move { of.listening.push_branch(&task_id, &heads).await },
+        )
+        .await
+    }
+
+    /// Marks the task's draft ready for review.
+    pub async fn mark_ready(
+        &self,
+        cause: Cause,
+        task_id: String,
+        url: Option<String>,
+    ) -> Result<(), Failed> {
+        self.asked(cause, "Changes.markReady", task_id, move |of, task_id| async move {
+            of.listening.mark_ready(&task_id, url.as_deref()).await
+        })
+        .await
+    }
+
+    /// Closes the task's pull request unmerged, and deletes its branch there where asked: what its host said to that, where it
+    /// didn't.
+    pub async fn close(
+        &self,
+        cause: Cause,
+        task_id: String,
+        url: String,
+        delete_branch: bool,
+    ) -> Result<Option<String>, Failed> {
+        self.asked(cause, "Changes.close", task_id, move |of, task_id| async move {
+            of.listening.close(&task_id, &url, delete_branch).await
+        })
+        .await
+    }
+
+    /// Does what the person asked on a task's changes, once what is under way on them is done. Once begun it is seen through, a stop or not, so what went to a host is in the record too; one whose turn comes as
+    /// the runtime closes isn't begun.
+    async fn asked<T, F>(
+        &self,
+        cause: Cause,
+        name: &str,
+        task_id: String,
+        act: impl FnOnce(Arc<Inner>, String) -> F + Send + 'static,
+    ) -> Result<T, Failed>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, Failed>> + Send + 'static,
+    {
+        let inner = self.0.clone();
+        let listening = &self.0.listening;
+        let acting = async move {
+            let listening = &inner.listening;
+            let task = task_id.clone();
+            let its = inner.clone();
+            let acting = async {
+                if listening.scope.is_closed() {
+                    return Err(cut_short());
+                }
+                Box::pin(cause.over(act(its, task))).await
+            };
+            listening.locks.with_lock(&task_id, acting).await
+        };
+        let acting = listening.background.finish(name, &listening.scope, acting);
+        acting
+            .join()
+            .await
+            .done()
+            .unwrap_or_else(|| Err(cut_short()))
+    }
+}
+
+/// What it was cut short in, nobody can tell.
+fn cut_short() -> Failed {
+    let why = CommandRefusedWhy::OutcomeUnknown;
+    ActError::Called {
+        reason: "CommandOutcomeUnknown",
+        code: Box::new(ErrorCode::CommandRefused { why }),
+    }
+    .into()
 }
 
 impl Inner {
