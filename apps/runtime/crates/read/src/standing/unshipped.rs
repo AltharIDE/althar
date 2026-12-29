@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_git::{Git, Outcome};
@@ -30,6 +31,8 @@ pub struct Seen {
 pub struct Shipping {
     pub folder_id: String,
     pub path: PathBuf,
+    /// Its repository's own folder, where this device has it.
+    pub root: Option<PathBuf>,
     pub branch: String,
     pub base_commit: Option<String>,
     pub base_ref: Option<String>,
@@ -70,48 +73,93 @@ pub async fn unshipped(git: &Git, kept: &Trees, worktrees: &[Shipping]) -> Unshi
     all
 }
 
-/// How many commits every worktree has together, for what is done by it: read afresh, and none are taken from what git
-/// couldn't read.
+/// How many commits every worktree has together, for what is done by it (`unshippedWhole`): read afresh, and none are taken
+/// from what git couldn't read. A worktree that isn't there, or is on something else, is read by its branch, which its
+/// repository has.
 pub async fn commits_in(git: &Git, worktrees: &[Shipping]) -> Result<usize, ReadError> {
     let mut commits = 0;
     for worktree in worktrees {
-        let cwd = worktree.path.as_path();
-        if !git.notes().there(cwd).await {
+        let hosted = worktree.seen.is_some() || on_a_known_host(git, worktree).await;
+        // No pull request, and nowhere to open one: nothing need be read.
+        if !hosted {
             continue;
         }
-        let hosted = worktree.seen.is_some() || on_a_known_host(git, worktree).await;
-        let asking = Asking::of(git, cwd);
-        let one = unshipped_in(&asking, worktree, hosted).await;
-        if asking.is_unsure() {
-            let of = format!("what is unshipped in {}", cwd.display());
-            return Err(ReadError::unreadable(of, "git couldn’t say"));
+        let of = format!("what is unshipped in {}", worktree.path.display());
+        let unread = || ReadError::unreadable(of.clone(), "git couldn’t say");
+        let mut one = None;
+        let here = git.notes().there(&worktree.path).await;
+        if here {
+            let asking = Asking::of(git, &worktree.path, HEAD);
+            one = unshipped_in(&asking, worktree, hosted).await;
+            if asking.is_unsure() {
+                return Err(unread());
+            }
+        }
+        if one.is_none() {
+            one = on_its_branch(git, worktree, here)
+                .await
+                .ok_or_else(unread)?;
         }
         commits += one.map_or(0, |one| one.commits);
     }
     Ok(commits)
 }
 
+/// As [`unshipped_in`], by the branch a worktree is recorded on where its folder isn't on it, or isn't there: nothing where
+/// the branch isn't either, and none where git can't say.
+async fn on_its_branch(git: &Git, worktree: &Shipping, here: bool) -> Option<Option<Unshipped>> {
+    let at = if here {
+        &worktree.path
+    } else {
+        worktree.root.as_ref()?
+    };
+    if !here && !git.notes().there(at).await {
+        return None;
+    }
+    let branch = format!("refs/heads/{}", worktree.branch);
+    let asking = Asking::of(git, at, &branch);
+    let mut said = None;
+    if !(here && asking.is_on(&worktree.branch).await)
+        && asking.commit_named(&branch).await.is_some()
+    {
+        said = unshipped_in(&asking, worktree, true).await;
+    }
+    (!asking.is_unsure()).then_some(said)
+}
+
 /// One worktree's, kept with all it follows from: the store's row, whether Althar knows a code host for it, and the commits
-/// its head, what the person left out and its default branch's refs name, which one git process reads. What git couldn't
-/// answer in full is worked out again the next time, as is any read where those commits didn't read: a worktree always
-/// has a head.
+/// its head, its branch, what the person left out and its default branch's refs name, which one git process reads; one whose
+/// branch was written again after it went up follows from its remotes' default branch and what went up too
+/// (`Trees::written_again`). The first moves with every fetch, so no other is kept by it. What git couldn't answer in full is
+/// worked out again the next time, as is any read where those commits didn't read: a worktree always has a head.
 async fn kept_in(git: &Git, kept: &Trees, worktree: &Shipping) -> Option<Unshipped> {
     let cwd = worktree.path.as_path();
     let hosted = worktree.seen.is_some() || on_a_known_host(git, worktree).await;
+    let known = kept.written_again(cwd);
     let mut revisions = vec![
-        "HEAD".to_owned(),
+        HEAD.to_owned(),
         format!("{LEFT_OUT}{}", worktree.folder_id),
+        format!("refs/heads/{}", worktree.branch),
     ];
     revisions.extend(defaults_of(worktree));
+    revisions.extend(known.iter().cloned());
     let revisions: Vec<&str> = revisions.iter().map(String::as_str).collect();
     let commits = git.commits_of(cwd, &revisions).await;
     let headless = commits[0].is_none();
     let key = format!("{hosted} {commits:?} {worktree:?}");
     let work = async |git: &Git| {
-        let asking = Asking::of(git, cwd);
+        let asking = Asking::of(git, cwd, HEAD);
         let said = unshipped_in(&asking, worktree, hosted).await;
+        let again = asking
+            .again
+            .lock()
+            .map(|mut again| std::mem::take(&mut *again));
+        let again = again.unwrap_or_default();
+        // Found to be written again just now, its key said nothing of what more it follows from: the next read keeps it.
+        let is_new = again.iter().any(|one| !known.contains(one));
+        kept.now_written_again(cwd, again);
         // Kept only where git answered all of it.
-        if headless || asking.is_unsure() {
+        if headless || is_new || asking.is_unsure() {
             Err(said)
         } else {
             Ok(said)
@@ -127,15 +175,24 @@ async fn kept_in(git: &Git, kept: &Trees, worktree: &Shipping) -> Option<Unshipp
 struct Asking<'a> {
     git: &'a Git,
     cwd: &'a Path,
+    /// What is read: what its folder is on, or a branch of its repository.
+    at: &'a str,
     unsure: AtomicBool,
+    /// Where its branch was written again after it went up, what more its answer follows from than one that wasn't.
+    again: Mutex<Vec<String>>,
 }
 
+/// What a worktree's folder is on.
+const HEAD: &str = "HEAD";
+
 impl<'a> Asking<'a> {
-    fn of(git: &'a Git, cwd: &'a Path) -> Self {
+    fn of(git: &'a Git, cwd: &'a Path, at: &'a str) -> Self {
         Self {
             git,
             cwd,
+            at,
             unsure: AtomicBool::new(false),
+            again: Mutex::default(),
         }
     }
 
@@ -146,6 +203,10 @@ impl<'a> Asking<'a> {
     /// A command whose exit says no by 1 (a ref or commit git doesn't have, a commit not behind another, a diff), and fails
     /// by more.
     async fn outcome<const N: usize>(&self, args: [&str; N]) -> Outcome {
+        self.outcome_of(args.to_vec()).await
+    }
+
+    async fn outcome_of(&self, args: Vec<&str>) -> Outcome {
         let outcome = self.git.outcome(self.cwd, args).await;
         if outcome.code > 1 {
             self.failed();
@@ -185,23 +246,57 @@ impl<'a> Asking<'a> {
         }
     }
 
-    /// Whether a commit is here and on the worktree's head.
+    /// The commits these refs name, each once.
+    async fn tips_of(&self, refs: &[String]) -> Vec<String> {
+        let mut tips: Vec<String> = Vec::new();
+        for name in refs {
+            if let Some(tip) = self.commit_named(name).await
+                && !tips.contains(&tip)
+            {
+                tips.push(tip);
+            }
+        }
+        tips
+    }
+
+    /// Whether the folder is on this branch, rather than detached or on another.
+    async fn is_on(&self, branch: &str) -> bool {
+        let on = self.outcome(["symbolic-ref", "-q", HEAD]).await;
+        on.stdout.strip_prefix("refs/heads/") == Some(branch)
+    }
+
+    /// Whether a commit is here and on what is read.
     async fn on_head_here(&self, commit: &str) -> bool {
         match self.commit_named(commit).await {
-            Some(commit) => self.is_ancestor(&commit, "HEAD").await,
+            Some(commit) => self.is_ancestor(&commit, self.at).await,
             None => false,
         }
     }
+}
+
+/// The branch a worktree's work goes into, by its own name.
+fn target_of(worktree: &Shipping) -> Option<&str> {
+    let base_ref = worktree.base_ref.as_deref().unwrap_or_default();
+    Some(base_ref.strip_prefix("origin/").unwrap_or(base_ref))
+        .filter(|target| !target.is_empty())
+        .or(worktree.default_base.as_deref())
+        .filter(|target| !target.is_empty())
+}
+
+/// The default branch as its remotes had it when this device last fetched them, which a lead rebases onto.
+fn remote_defaults_of(worktree: &Shipping) -> impl Iterator<Item = String> {
+    let remotes = target_of(worktree).map(|target| {
+        let of = |remote| format!("refs/remotes/{remote}/{target}");
+        ["origin", "upstream"].map(of)
+    });
+    remotes.into_iter().flatten()
 }
 
 /// The default branch's refs a worktree is read against: as Althar fetched it, as the worktree started, and its own.
 fn defaults_of(worktree: &Shipping) -> Vec<String> {
     let base_ref = worktree.base_ref.as_deref().unwrap_or_default();
     let default = worktree.default_base.as_deref();
-    let target = Some(base_ref.strip_prefix("origin/").unwrap_or(base_ref))
-        .filter(|target| !target.is_empty())
-        .or(default)
-        .filter(|target| !target.is_empty());
+    let target = target_of(worktree);
     let mut refs: Vec<String> = Vec::new();
     refs.extend(target.map(|target| format!("refs/althar/base/{target}")));
     refs.extend(
@@ -213,8 +308,82 @@ fn defaults_of(worktree: &Shipping) -> Vec<String> {
     refs
 }
 
+/// What a branch written again after it went up, amended or rebased, is counted from.
+struct Again {
+    /// Where it left the default branch.
+    from: String,
+    /// The commits whose own it isn't counted for: the heads that went up from it, and the default branch as every ref of it
+    /// says.
+    before: Vec<String>,
+}
+
+/// A worktree's branch that has neither head of its pull request any more: what it has that they didn't counts, from where
+/// it left the default branch. None where it can't be told, or where all of it is in what went up or in the default branch.
+async fn written_again(git: &Asking<'_>, worktree: &Shipping, seen: &Seen) -> Option<Again> {
+    if git.at == HEAD && !git.is_on(&worktree.branch).await {
+        return None;
+    }
+    let went = [&seen.head, &worktree.sent];
+    let went: Vec<String> = went.into_iter().flatten().cloned().collect();
+    if let Ok(mut again) = git.again.lock() {
+        *again = remote_defaults_of(worktree).chain(went.clone()).collect();
+    }
+    let mut before = git.tips_of(&went).await;
+    // Neither is here, as where others push to it: what the branch has can't be told from what they have.
+    if before.is_empty() {
+        return None;
+    }
+    let mut refs = defaults_of(worktree);
+    refs.extend(remote_defaults_of(worktree));
+    let tips = git.tips_of(&refs).await;
+    if taken_in(git, &before, &tips).await {
+        return None;
+    }
+    let mut args = vec!["merge-base", git.at];
+    args.extend(tips.iter().map(String::as_str));
+    let from = if tips.is_empty() {
+        String::new()
+    } else {
+        git.outcome_of(args).await.stdout
+    };
+    if from.is_empty() {
+        git.failed();
+        return None;
+    }
+    before.extend(tips);
+    Some(Again { from, before })
+}
+
+/// Whether all a branch written again has is in what `went` up from it, or in the default branch at one of `defaults`: its
+/// files as one of the heads that went up has them, as where commits were made one, or a merge of it changing nothing there,
+/// as after its pull request was squashed. Told by the files alone, since no commit is the same one.
+async fn taken_in(git: &Asking<'_>, went: &[String], defaults: &[String]) -> bool {
+    for head in went {
+        if git.outcome(["diff", "--quiet", head, git.at]).await.is_ok() {
+            return true;
+        }
+    }
+    for tip in defaults {
+        // One that conflicts isn't in as it is; nor can a git too old to merge without a working tree say so.
+        let args = ["merge-tree", "--write-tree", "--no-messages", tip, git.at];
+        let merged = git.git.outcome(git.cwd, args).await;
+        let tree = format!("{tip}^{{tree}}");
+        if merged.is_ok()
+            && merged.stdout
+                == git
+                    .outcome(["rev-parse", "--verify", "-q", &tree])
+                    .await
+                    .stdout
+        {
+            return true;
+        }
+    }
+    false
+}
+
 async fn unshipped_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Option<Unshipped> {
     let moved = worktree.change_branch.as_deref() != Some(worktree.branch.as_str());
+    let mut before = Vec::new();
     let head = match &worktree.seen {
         // Open, it takes the branch's pushes: unless the change moved to a branch of its own since, pointed at another to
         // work toward, and Althar follows it no more, whose work goes in a new one.
@@ -240,6 +409,12 @@ async fn unshipped_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Op
                     break;
                 }
             }
+            if found.is_none()
+                && let Some(again) = written_again(git, worktree, seen).await
+            {
+                before = again.before;
+                found = Some(again.from);
+            }
             found
         }
     };
@@ -254,7 +429,7 @@ async fn unshipped_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Op
     {
         head = left;
     }
-    let range = format!("{head}..HEAD");
+    let range = format!("{head}..{}", git.at);
     let listed = git
         .read(vec!["rev-list", "--reverse", "--no-merges", &range])
         .await;
@@ -262,21 +437,21 @@ async fn unshipped_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Op
     if all.is_empty() {
         return None;
     }
-    let commits = not_on_default(git, worktree, &head, &all).await;
+    let commits = not_on_default(git, worktree, &head, &all, &before).await;
     // Some of them in the default branch already, the diff from that head has its changes too: theirs are counted alone.
     let whole = commits.len() == all.len();
     // Commits that change nothing, all together, have nothing to ship.
     if commits.is_empty()
         || (whole
             && git
-                .outcome(["diff", "--quiet", &head, "HEAD"])
+                .outcome(["diff", "--quiet", &head, git.at])
                 .await
                 .is_ok())
     {
         return None;
     }
     let mut args = if whole {
-        vec!["diff", "--numstat", &head, "HEAD"]
+        vec!["diff", "--numstat", &head, git.at]
     } else {
         vec!["show", "--numstat", "--format="]
     };
@@ -315,24 +490,18 @@ async fn on_a_known_host(git: &Git, worktree: &Shipping) -> bool {
 /// Of commits on a worktree's branch after `head`, those its default branch doesn't have: neither the commits
 /// themselves, nor their change, as one cherry-picked into another pull request that merged has it under another hash.
 /// Each ref of the default branch is read on its own, since any may be behind the rest: a commit counts only where none
-/// has it. All of them, where git can't say.
+/// has it, nor any of `also`, the same way. All of them, where git can't say.
 async fn not_on_default<'c>(
     git: &Asking<'_>,
     worktree: &Shipping,
     head: &str,
     commits: &[&'c str],
+    also: &[String],
 ) -> Vec<&'c str> {
-    let mut tips: Vec<String> = Vec::new();
-    for name in defaults_of(worktree) {
-        if let Some(tip) = git.commit_named(&name).await
-            && !tips.contains(&tip)
-        {
-            tips.push(tip);
-        }
-    }
+    let tips = git.tips_of(&defaults_of(worktree)).await;
     let mut kept = commits.to_vec();
-    for tip in tips {
-        let (range, not) = (format!("{tip}...HEAD"), format!("^{head}"));
+    for tip in tips.iter().chain(also) {
+        let (range, not) = (format!("{tip}...{}", git.at), format!("^{head}"));
         let args = [
             "rev-list",
             "--no-merges",

@@ -352,7 +352,8 @@ pub fn shipping(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadE
         facts.connection,
         "SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.remote_fingerprints AS remotes,
               coalesce(w.toward, b.default_base_ref) AS default_base, c.head_commit AS sent, c.branch AS change_branch,
-              l.snapshot, l.listening, w.project_id
+              l.snapshot, l.listening, w.project_id,
+              (SELECT r.path FROM repository_locations r WHERE r.binding_id = b.id AND r.device_id = ?2) AS root
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             LEFT JOIN repository_changes c ON c.id = (SELECT id FROM repository_changes WHERE folder_id = w.id
               AND pull_request_url IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1)
@@ -376,6 +377,7 @@ pub fn shipping(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadE
             Ok(Shipping {
                 folder_id: row.get(0)?,
                 path: row.get::<_, String>(1)?.into(),
+                root: row.get::<_, Option<String>>(12)?.map(PathBuf::from),
                 branch: row.get(2)?,
                 base_commit: row.get(3)?,
                 base_ref: row.get(4)?,
