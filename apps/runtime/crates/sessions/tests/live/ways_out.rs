@@ -268,6 +268,8 @@ async fn no_sign_in_reaches_an_agent_that_reviews_a_strangers_change() {
         "GLAB_TOKEN",
         "SSH_AUTH_SOCK",
         "GIT_ASKPASS",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
         "GH_CONFIG_DIR",
         "GLAB_CONFIG_DIR",
     ];
