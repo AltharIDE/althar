@@ -4,6 +4,8 @@
 
 use std::collections::HashSet;
 
+use althar_record::rusqlite::Connection;
+use althar_rt_store::reads::{ReadError, rows};
 use futures_util::future::BoxFuture;
 
 /// Held while nothing may start for a task: let go of, its agents may start again.
@@ -93,4 +95,14 @@ impl Going for NothingGoes {
     fn folders_gone(&self, _: String) -> BoxFuture<'static, ()> {
         at_once(())
     }
+}
+
+/// The tasks with an agent the record has going. Nothing here stops an agent yet, or knows one by itself, so where the
+/// record has one, a task's folders and its checkout stay as they are: what answers [`Going::at_work`] and
+/// [`Going::keep_quiet`] by the sessions themselves takes this one's place.
+pub fn agents_on_record(connection: &Connection) -> Result<HashSet<String>, ReadError> {
+    let sql = "SELECT DISTINCT t.task_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
+        WHERE s.state IN ('starting', 'active', 'waiting_approval', 'cancelling') AND t.task_id IS NOT NULL";
+    let tasks: Vec<String> = rows(connection, sql, [], |row| row.get(0))?;
+    Ok(tasks.into_iter().collect())
 }

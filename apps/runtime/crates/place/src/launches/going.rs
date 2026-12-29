@@ -3,10 +3,11 @@
 
 use std::collections::HashSet;
 
+use althar_rt_store::Lane;
 use futures_util::future::BoxFuture;
 
 use super::Launches;
-use crate::going::{Going, NothingGoes, Quiet};
+use crate::going::{Going, NothingGoes, Quiet, agents_on_record};
 
 /// The runs, as what a project's, a task's or a folder's going stops.
 pub struct LaunchesGo(pub Launches);
@@ -39,7 +40,18 @@ impl Going for LaunchesGo {
     }
 
     fn keep_quiet(&self, task_id: String) -> BoxFuture<'static, Option<Quiet>> {
-        NothingGoes.keep_quiet(task_id)
+        let reads = self.0.0.parts.reads.clone();
+        Box::pin(async move {
+            // No agent is stopped here, so one on record is taken to be at work, and so is one that can't be told.
+            match reads.run(Lane::Background, agents_on_record).await {
+                Ok(tasks) if !tasks.contains(&task_id) => NothingGoes.keep_quiet(task_id).await,
+                Ok(_) => None,
+                Err(error) => {
+                    tracing::warn!(error = %error, "Could not read whether an agent is at work");
+                    None
+                }
+            }
+        })
     }
 
     /// Without waiting for one that starts, as its removal holds the task's folders, which a start waits for with its place

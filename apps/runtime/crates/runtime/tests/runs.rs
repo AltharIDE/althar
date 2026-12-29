@@ -409,3 +409,34 @@ fn a_link_at_the_copies_name_is_never_followed() {
     assert!(theirs.join("work.txt").exists());
     assert!(linked.join(".runs").exists());
 }
+
+/// Nothing here stops an agent yet, so one the record has going keeps its task's folder, asked for by hand too.
+#[test]
+fn a_finished_tasks_folder_stays_while_the_record_has_an_agent_on_it() {
+    let project = Project::running("exec sleep 600\n");
+    let mut window = project.open();
+    let made = json!({ "projectId": ones("proj"), "title": "Round it" });
+    let task = window.call("CreateTask", made).unwrap();
+    let folder = project.root.join("worktrees/checkout/round-it/repo");
+    assert!(folder.exists());
+    window
+        .call("AbandonTask", json!({ "taskId": task["id"] }))
+        .unwrap();
+    let session = format!(
+        "INSERT INTO provider_sessions (id, project_id, thread_id, agent_id, state, started_at)
+         VALUES ('{}', '{}', '{}', 'codex', 'active', '{AT}')",
+        ones("sess"),
+        ones("proj"),
+        task["threadId"].as_str().unwrap(),
+    );
+    store(&project.root).execute_batch(&session).unwrap();
+    let gone = json!({ "taskId": task["id"], "seen": null });
+    let refused = window.call("RemoveTaskFolder", gone.clone()).unwrap_err();
+    assert_eq!(refused["code"]["why"], "folder_in_use", "{refused}");
+    assert!(folder.exists());
+    let over = "UPDATE provider_sessions SET state = 'completed'";
+    store(&project.root).execute_batch(over).unwrap();
+    window.call("RemoveTaskFolder", gone).unwrap();
+    assert!(!folder.exists());
+    window.stop();
+}
