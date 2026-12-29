@@ -516,7 +516,9 @@ impl Runtime {
             let id = self.home.beside.query_row(open, [], |row| row.get(0));
             id.ok()
         };
-        until("a request waits", || open().is_some()).await;
+        // The clock moves on meanwhile: what was said may count its quiet from after it was moved past.
+        let waits = until("a request waits", || open().is_some());
+        self.as_time_goes(waits).await;
         self.settled().await;
         open().unwrap()
     }
