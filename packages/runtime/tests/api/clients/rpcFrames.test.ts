@@ -181,6 +181,8 @@ const record = (steps: ReadonlyArray<unknown>) =>
       }
       return posted.splice(0)
     })
+    // It says it is ready first, however long this computer takes to start it.
+    while (posted.length === 0) yield* Effect.sleep('10 millis')
     const ready = yield* said
     const recorded: Array<Step> = []
     for (const send of steps) {
