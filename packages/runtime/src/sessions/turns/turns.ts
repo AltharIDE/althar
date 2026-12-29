@@ -415,14 +415,19 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   /**
    * A brief as its turn is made: a chat's carried on is written here, from the thread as it stands after the queue was read,
    * so what the turn says itself is never in the thread so far too, and what its session was given goes after it. Any other
-   * is written already.
+   * is written already. An aside made a task while its session waited is briefed as the task it is now, with what its sandbox
+   * lets through (`asWork`): `workBrief` has nothing left to tell it.
    */
-  const asItStands = (thread: ThreadContext, { carriesOn, ...brief }: Brief): Effect.Effect<Brief, SqlError.SqlError, Store> =>
-    carriesOn === undefined || thread.role !== 'task'
-      ? Effect.succeed(brief)
-      : dependencies
-          .taskBrief(thread, carriesOn)
-          .pipe(Effect.map((text) => ({ ...brief, text: [text, ...(brief.given ?? [])].join('\n\n') })))
+  const asItStands = (running: Running, thread: ThreadContext, { carriesOn, ...brief }: Brief) =>
+    Effect.gen(function* () {
+      if (carriesOn === undefined || thread.role !== 'task') return { brief, asWork: false }
+      const told = running.aside
+      const asWork = told !== undefined && !(yield* dependencies.asideState(thread.taskId)).aside
+      const reread = asWork ? yield* loadThread(thread.threadId).pipe(Effect.orElseSucceed(() => thread)) : thread
+      const text = yield* dependencies.taskBrief(reread.role === 'task' ? reread : thread, carriesOn)
+      const sandbox = asWork && told.sandbox !== null ? [told.sandbox] : []
+      return { brief: { ...brief, text: [text, ...sandbox, ...(brief.given ?? [])].join('\n\n') }, asWork }
+    })
 
   /**
    * A brief that couldn't be written as its turn was made: no turn goes out without it. What waits stays queued and the brief
@@ -623,7 +628,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       })
       // A compaction says nothing of the brief: that is read with the next turn.
       const written = yield* Effect.exit(
-        compacting || running.brief === undefined ? Effect.succeed(undefined) : asItStands(thread, running.brief),
+        compacting || running.brief === undefined ? Effect.succeed(undefined) : asItStands(running, thread, running.brief),
       )
       if (Exit.isFailure(written)) {
         if (Cause.hasInterruptsOnly(written.cause)) return yield* Effect.failCause(written.cause)
@@ -632,7 +637,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }
       running.briefFailed = undefined
       running.briefFailedSaid = undefined
-      const briefOf = written.value
+      const briefOf = written.value?.brief
       // Its copies of the repositories are fresh for each turn: made so as its last turn ended, while the person read and wrote,
       // or now, where they weren't; offline, it reads what it has.
       const copying = yield* Clock.currentTimeMillis
@@ -830,6 +835,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep where the person’s turn began', cause)))
       if (!compacting) {
         running.brief = undefined
+        // Told with its brief that it is work: only once that goes out, as a turn taken back writes it again.
+        if (written.value?.asWork === true) running.aside = undefined
         running.waitsForWords = undefined
         running.adoptedLead = undefined
         if (knowsTime && (brief !== undefined || timeNews !== null)) running.timeTold = { at: timeNow, zone }

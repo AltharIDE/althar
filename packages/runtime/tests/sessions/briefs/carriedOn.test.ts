@@ -270,6 +270,13 @@ const given = (agent: Script, count: number) =>
     (turns) => turns === count,
   )
 
+/** Waits until the thread has had this many turns, each over, whatever became of its step. */
+const turnsOver = ({ sql }: Connected, threadId: string, count: number) =>
+  until(
+    sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`),
+    (rows) => rows.length === count && rows.every((row) => row.state !== 'pending' && row.state !== 'delivered'),
+  )
+
 /** A new chat's brief: light, with no history to speak of. */
 const isNew = (prompt: string | undefined, { of }: Chat) => {
   assert.match(prompt ?? '', new RegExp(`^You are ${of}`))
@@ -1320,6 +1327,50 @@ describe('a fresh session on a chat', () => {
         assert.lengthOf(prompt.split('Your sandbox reaches any host without asking'), 2)
         assert.lengthOf(prompt.split(SKILLS), 2)
         carriesOn(prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    )
+  })
+
+  it.live.each([
+    { session: 'the session that carries it on', talkedBefore: true },
+    { session: 'its first session', talkedBefore: false },
+  ])('briefs an aside once as the task it was made before the first turn of $session', ({ talkedBefore }) => {
+    const [, kind] = CHATS
+    const agent = script({
+      lead: [...(talkedBefore ? [[{ say: 'Basil likes the sun.' }]] : []), [{ say: 'Mint prefers shade.' }], [{ say: 'Thyme too.' }]],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent, { skills: yield* gardening })
+        const { client } = runtime
+        const { chat } = yield* opening(runtime, kind, 'claude-code')
+        const { id: taskId, threadId } = chat
+        const before = talkedBefore ? 1 : 0
+        if (talkedBefore) {
+          yield* runtime.say(threadId, 'Which herb goes on the sill?')
+          yield* runtime.answered(threadId, 1)
+          yield* client.StopSession({ commandId: commandId(), threadId })
+          yield* client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        }
+        yield* runtime.settled
+        assert.lengthOf(agent.given, before, 'its agent waits')
+        yield* client.ShelveTask({ commandId: commandId(), taskId, shelf: null })
+        yield* client.RenameTask({ commandId: commandId(), taskId, title: 'Plant the mint' })
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* given(agent, before + 1)
+        yield* turnsOver(runtime, threadId, before + 1)
+        yield* runtime.say(threadId, 'And the thyme?')
+        yield* given(agent, before + 2)
+        const [first = '', second = ''] = agent.given.slice(before).map(({ prompt }) => prompt)
+        assert.lengthOf(first.split('gather evidence'), 2)
+        assert.include(first, 'Task: Plant the mint', 'as the task stands now')
+        assert.lengthOf(first.split('Your sandbox reaches any host without asking'), 2)
+        assert.lengthOf(first.split(SKILLS), 2)
+        if (talkedBefore) assert.lengthOf(first.split('Basil likes the sun.'), 2)
+        assert.isTrue(first.endsWith('And the mint?'))
+        assert.notInclude(second, 'gather evidence')
+        assert.notInclude(second, 'This aside is a task now')
+        assert.isTrue(second.endsWith('And the thyme?'))
       }),
     )
   })
