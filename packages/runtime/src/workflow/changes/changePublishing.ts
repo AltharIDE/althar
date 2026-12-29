@@ -11,6 +11,7 @@ import { withFolder } from '../../workspace/worktrees/bringBack'
 import { holdingCheckoutsOf, leftIn } from '../../workspace/worktrees/local'
 import { offScratch, touchCard } from '../../store/threads/cards'
 import { withContributorGit } from './changeHost'
+import { onItsBranch } from './itsBranch'
 import {
   type AttachInput,
   type Attached,
@@ -343,15 +344,18 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       yield* findBasesAgain({ deviceId: instance.deviceId, taskId: input.taskId }, instance.systemId)
       // Its repositories' remotes as their clones have them now: one added since the repository was, too.
       yield* refreshRemotes(instance.deviceId, { taskId: input.taskId })
-      const tasks = yield* sql<PublishRow>`
+      const folders = yield* sql<PublishRow & { readonly state: string }>`
             SELECT k.title, b.display_name AS name, b.slug, t.id AS thread_id, w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.id AS binding_id,
               w.branched_at IS NOT NULL AS branched, b.remote_fingerprints AS remotes, coalesce(w.toward, b.default_base_ref) AS default_base, b.change_target,
-              w.toward, w.held_at
+              w.toward, w.held_at, w.state
             FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             JOIN folders w ON w.task_id = k.id AND w.device_id = ${instance.deviceId} AND w.access = 'write'
             JOIN repository_bindings b ON b.id = w.binding_id
             WHERE k.id = ${input.taskId} ORDER BY b.created_at, b.rowid`
-      if (tasks.length === 0) return yield* new NotFound({ kind: 'task', id: input.taskId })
+      if (folders.length === 0) return yield* new NotFound({ kind: 'task', id: input.taskId })
+      // One whose folder was switched to another change's branch is where that one is: it has nothing to send of its own.
+      const tasks = folders.filter((folder) => folder.state === 'ready')
+      if (tasks.length === 0) return yield* new NoChangeToOpen({ taskId: input.taskId, why: 'nothing' })
       // Held for Ship, a worktree goes up only with Ship, after its review: nothing else publishes past the person's commits.
       // A change stacked on one held is held too, where it carries what waits there.
       if (input.ships !== true)
@@ -769,6 +773,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       // In the middle of a rebase, a merge or a cherry-pick, its head is neither what it was nor what it is to be.
       if (pinned === undefined && (yield* there(given.path)) && (yield* midwayOf(given.path)) !== null)
         return yield* new NoChangeToOpen({ taskId: input.taskId, why: 'working' })
+      if (pinned === undefined) yield* onItsBranch(input.taskId, given)
       let task = pinned === undefined ? given : { ...given, acceptedHead: yield* acceptedHead(input.taskId, given.path, pinned) }
       // A fork's branch goes to the fork, whatever else its clone's remotes name, unless the project sends it to the repository
       // it was forked from; its pull request, where the project says.

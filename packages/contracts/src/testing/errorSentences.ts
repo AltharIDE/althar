@@ -90,6 +90,18 @@ const OPEN_FILES = {
     'It conflicts with the default branch, in a.ts, b.ts. Ask the lead to merge the default branch in, then open the pull request again.',
 } as const
 
+/** A folder on another branch than its change's, or on none. */
+const OPEN_ELSEWHERE = [
+  {
+    code: { _tag: 'NoChangeToOpen', why: 'elsewhere', branch: 'althar/retry', on: 'fix-login' },
+    said: 'The folder of althar/retry is on fix-login, so nothing was pushed. Put it back on althar/retry, then try again.',
+  },
+  {
+    code: { _tag: 'NoChangeToOpen', why: 'elsewhere', branch: 'althar/retry' },
+    said: 'The folder of althar/retry is on no branch, so nothing was pushed. Put it back on althar/retry, then try again.',
+  },
+] satisfies ReadonlyArray<PinnedSentence>
+
 /** The same, with none named. */
 const OPEN_BARE = {
   ...OPEN_FILES,
@@ -1264,6 +1276,7 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
     code: { _tag: 'NoChangeToOpen', why: 'uncommitted', paths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts'] },
     said: 'The lead left changes it didn’t commit, in a.ts, b.ts, c.ts, d.ts, e.ts and 1 more. Ask it to commit them, then open the pull request again.',
   },
+  ...OPEN_ELSEWHERE,
   { code: { _tag: 'ChangedSinceSeen' }, said: 'The pull request changed since you looked. Look again, then accept it.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'branch' }, said: 'The branch changed since you looked. Look again, then push.' },
   { code: { _tag: 'ChangedSinceSeen', what: 'folder' }, said: 'The task’s folder changed since you looked. Look again, then remove it.' },

@@ -22,6 +22,7 @@ import {
   gitSaidOf,
   sourceOf,
 } from './changeRecords'
+import { isOnItsBranch } from './itsBranch'
 import type { Connections } from '../../connections/connections'
 import { ChangedSinceSeen, GitFailed, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
@@ -800,6 +801,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (seen.state !== 'open') return
       const folder = yield* worktreeOf(taskId, seen.url)
       if (folder === undefined || !existsSync(folder.path)) return
+      // Its lead left it on another branch: what is there isn't this pull request's, and `followBranches` says whose it is.
+      if (!(yield* isOnItsBranch(folder))) return
       // On a worker, what its lead did is read from there first, into the workspace's copy, publishing nothing: what goes up is
       // decided below on its real head, as for a task here. Where it can't be read, nothing goes, and its card says why.
       if ((yield* fromWorker(taskId)) !== null) return

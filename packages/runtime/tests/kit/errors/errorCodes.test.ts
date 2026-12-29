@@ -199,6 +199,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
           why: code.why,
           ...(code.files === undefined ? {} : { detail: code.files }),
           ...(code.paths === undefined ? {} : { files: code.paths }),
+          ...(code.branch === undefined ? {} : { branch: code.branch }),
+          ...(code.on === undefined ? {} : { on: code.on }),
         }),
       ]
     case 'ChangedSinceSeen':

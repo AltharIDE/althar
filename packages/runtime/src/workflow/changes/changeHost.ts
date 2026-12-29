@@ -37,6 +37,7 @@ import {
   sourceOf,
   refusalOf,
 } from './changeRecords'
+import { onItsBranch } from './itsBranch'
 import { hostName } from '../../connections/codeHosts/checkLogs'
 import type { Conflict, FailedChecks } from '../conflicts/conflicts'
 import type { Connections } from '../../connections/connections'
@@ -313,8 +314,12 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         .map((one) => one.link)
     })
 
-  /** The worktree of the repository a pull request is from, with its default branch and the task's thread; the task's first, where the record doesn't say. */
-  const worktreeOf = (taskId: string, url: string) =>
+  /**
+   * The worktree of the repository a pull request is from, with its default branch and the task's thread; the task's first,
+   * where the record doesn't say. None where its folder was switched to another change's branch: what is in it is that one's.
+   * With `left`, that folder all the same.
+   */
+  const worktreeOf = (taskId: string, url: string, left = false) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [folder] = yield* sql<{
@@ -333,6 +338,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
                 AND s.id <> w.id AND s.reviewing IS NULL) AS stacked
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
+              AND (${left ? 1 : 0} = 1 OR NOT EXISTS (SELECT 1 FROM folders a WHERE a.task_id = w.task_id AND a.state = 'away'
+                AND (a.id = w.id OR a.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${url} LIMIT 1))))
             ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${url} LIMIT 1) DESC,
               b.created_at, b.rowid
             LIMIT 1`
@@ -586,8 +593,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const pushingTo = (taskId: string, url?: string) =>
     Effect.gen(function* () {
       const { link, snapshot, host, repository } = yield* current(taskId, url)
-      const folder = yield* worktreeOf(taskId, snapshot.url)
+      const folder = yield* worktreeOf(taskId, snapshot.url, true)
       if (folder === undefined) return yield* new NotFound({ kind: 'task’s worktree', id: taskId })
+      yield* onItsBranch(taskId, folder)
       // A pull request from a fork into the repository it was forked from takes its commits on the fork.
       const own = yield* branchRepositoryOf(taskId, host, repository, folder.path, {
         ...snapshot,
@@ -1551,8 +1559,12 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.branched_at IS NOT NULL
+              AND w.state = 'ready'
               AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL)
             ORDER BY b.created_at, b.rowid`
+      for (const repository of repositories)
+        if (heads.some((seen) => seen.repository === repository.slug))
+          yield* onItsBranch(taskId, { path: repository.worktree, branch: repository.branch })
       const pushed: Array<{ branch: string; remote: string }> = []
       for (const repository of repositories) {
         const head = heads.find((seen) => seen.repository === repository.slug)?.head

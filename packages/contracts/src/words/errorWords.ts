@@ -95,6 +95,7 @@ export const codeWords = (code: ErrorCode): string | undefined => {
     case 'NotInWorkspace':
       return code.why === 'unknown' ? undefined : general.notInWorkspace[code.why](code.name, asSaid(code.said))
     case 'NoChangeToOpen':
+      if (code.why === 'elsewhere') return general.noChangeToOpen.elsewhere(code.branch ?? '', code.on ?? '')
       return code.why === 'unknown'
         ? undefined
         : general.noChangeToOpen[code.why](code.paths === undefined ? (code.files ?? '') : general.fiveOf(code.paths))

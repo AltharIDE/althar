@@ -79,6 +79,8 @@ const refusals = [
     new NoChangeToOpen({ taskId, why }),
     new NoChangeToOpen({ taskId, why, detail: 'a.ts and 6 more', files: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }),
   ]),
+  new NoChangeToOpen({ taskId, why: 'elsewhere', branch: 'althar/retry', on: 'fix-login' }),
+  new NoChangeToOpen({ taskId, why: 'elsewhere', branch: 'althar/retry' }),
   new ChangedSinceSeen({ taskId }),
   new ChangedSinceSeen({ taskId, what: 'branch' }),
   new ChangedSinceSeen({ taskId, what: 'folder' }),
