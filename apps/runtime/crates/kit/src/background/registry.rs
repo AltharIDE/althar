@@ -200,7 +200,8 @@ struct Entry {
     tick: Arc<Latch>,
     /// The ticks waiting for their round: each told as it ends, or as the work ends before it.
     waiting: Vec<(u64, oneshot::Sender<Result<(), TickError>>)>,
-    /// Its task has begun: until then, what it was started for is under way, though it hasn't reached a round.
+    /// Its task has begun and run to its first wait: until then, what it was started for is under way, though it hasn't
+    /// reached a round.
     started: bool,
     /// The queues it takes its work from (`take`, `listen`, `stream`, `claim`): what waits in one is its work.
     queues: Vec<Arc<dyn Waiting>>,
@@ -475,11 +476,17 @@ impl Background {
             id,
         };
         let begun = looping.clone();
-        let work = Box::pin(work(looping));
-        let work = Box::pin(async move {
-            begun.begin();
-            work.await
-        });
+        let mut work = Box::pin(work(looping));
+        let mut begun = Some(begun);
+        // Begun once its first step is over, not before it: that step says what wakes it (its queue, its sleep, its round), and
+        // on another thread `settled` could look in between and find nothing of it under way.
+        let work = Box::pin(std::future::poll_fn(move |context| {
+            let step = work.as_mut().poll(context);
+            if let Some(begun) = begun.take() {
+                begun.begin();
+            }
+            step
+        }));
         self.spawn(id, scope, work, T::failure, None)
     }
 

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { MessageChannel } from 'node:worker_threads'
@@ -125,7 +125,11 @@ export const started = (
   const waiting = new Set<() => void>()
   const heard = () => [...waiting].forEach((look) => look())
   channels.control.listen((message) => {
-    said.push(message as (typeof said)[number])
+    const one = message as (typeof said)[number]
+    // A secret is sealed as it is, where the app's keychain would seal it.
+    if (one.type === 'seal' || one.type === 'open')
+      return void channels.control.post({ type: 'sealed', requestId: one.requestId, value: one.value })
+    said.push(one)
     heard()
   })
   const exited = new Promise<number | null>((resolve) =>
@@ -191,6 +195,19 @@ export interface Seeded {
 }
 
 /**
+ * The token of each connection the store has, kept where the Rust's keeps it: it asks a connection's real service, where the
+ * TypeScript here asks a fake that takes any, and finding no token it would say the connection needs signing in again.
+ */
+const signedIn = (profile: string) => {
+  const store = new DatabaseSync(join(profile, 'althar.sqlite'), { readOnly: true })
+  const kept = store.prepare('SELECT credential_ref AS name FROM connections').all() as Array<{ name: string }>
+  store.close()
+  mkdirSync(join(profile, 'secrets'), { recursive: true })
+  for (const { name } of kept)
+    writeFileSync(join(profile, 'secrets', name), JSON.stringify({ kind: 'token', token: 't', user: null, key: null }), { mode: 0o600 })
+}
+
+/**
  * Both runtimes over the store as the TypeScript leaves it: opened there first, which migrates it, says who the
  * workspace is, puts right what an earlier launch left and looks at each card its boards show, then copied page by page to
  * a profile of the Rust's own, with every card as written what it comes to now, so neither has one to say again. The two
@@ -208,6 +225,7 @@ export const both = (seeded: Seeded, behind: (database: string) => void = () => 
       from.close()
       const artifacts = artifactsOf(seeded.database)
       if (existsSync(artifacts)) cpSync(artifacts, artifactsOf(join(profile, 'althar.sqlite')), { recursive: true })
+      signedIn(profile)
       behind(join(profile, 'althar.sqlite'))
     })
     const { runtime, client } = yield* rust(profile, seeded.worktreeRoot)
