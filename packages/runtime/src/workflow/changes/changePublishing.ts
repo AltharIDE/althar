@@ -436,7 +436,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       return as
     })
 
-  const { moveOnto, onItsBranches, stillMoving, takeUp, takeUpIn } = makeBranchMoves(instance)
+  const { moveOnto, onItsBranches, stillMoving, takeUpAtStart, takeUpIn } = makeBranchMoves(instance)
 
   /**
    * Moves a repository's worktree onto a new branch for its next pull
@@ -2327,7 +2327,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     leaveWorktree,
     lineIn,
     publish,
-    takeUp,
+    takeUpAtStart,
     takeUpIn,
     onItsBranches,
     retarget,

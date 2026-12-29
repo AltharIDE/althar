@@ -1,205 +1,16 @@
-//! A worktree's move onto its next pull request's branch cut short before its record: put back, or finished, with nothing of
-//! either branch lost; and a change's folder on a branch that isn't its own, whose commits are never sent as the change's.
+//! A change's folder on a branch that isn't its own, whose commits are never sent as the change's, and what of a change waits
+//! or goes alone.
 
 use althar_kit::errors::{ErrorCode, MergeRefusal, OpenRefusal, ShipRefusal};
 use althar_rt_workflow::failed::Failed;
-use serde_json::json;
 
 use crate::merged::id;
-use crate::opening::{BRANCH, NEXT, ON, Ready};
+use crate::opening::{BRANCH, Ready};
 use crate::pushing::{Pushed, code, head};
 use crate::stage::{TASK, person};
 use crate::waiting::{commit, git};
 
 const AT: &str = "2026-11-02T08:00:00.000Z";
-
-impl Ready {
-    /// Its pull request merged, with commits after it: `files`, each with its words.
-    async fn merged_with(files: &[(&str, &str)]) -> Self {
-        let on = Self::new().await;
-        on.open().await.unwrap();
-        on.merges(2).await;
-        for (file, words) in files {
-            on.commits(file, words);
-        }
-        on
-    }
-
-    /// Althar stopped moving it onto its next branch before the record had it: as many of its commits picked as `picks` says.
-    fn stopped_moving(&self, picks: usize) {
-        let to = self.remote.to_str().unwrap();
-        git(
-            &self.work,
-            &["fetch", "-q", to, "+main:refs/althar/base/main"],
-        );
-        let [started, source] =
-            ["refs/althar/base/main", "HEAD"].map(|name| head(&self.work, name));
-        let after = self.there(BRANCH);
-        let follows = self.opened()[0].url.clone();
-        let commits = git(
-            &self.work,
-            &["rev-list", "--reverse", &format!("{after}..{source}")],
-        );
-        let commits: Vec<_> = commits.lines().collect();
-        let to = json!({
-            "started": started, "after": after, "base": started, "follows": follows, "commits": commits.len(),
-        });
-        let tree = format!("{started}^{{tree}}");
-        let words = to.to_string();
-        let mark = [
-            "commit-tree",
-            "-p",
-            &started,
-            "-p",
-            &source,
-            "-m",
-            &words,
-            &tree,
-        ];
-        let mark = git(&self.work, &mark);
-        let named = format!("refs/althar/moving/{}/{NEXT}", id("ws", 1));
-        git(&self.work, &["update-ref", &named, &mark]);
-        git(&self.work, &["checkout", "-q", "-b", NEXT, &started]);
-        for commit in &commits[..picks] {
-            git(&self.work, &["cherry-pick", commit]);
-        }
-    }
-
-    fn is_on(&self, branch: &str) {
-        assert_eq!(git(&self.work, &["branch", "--show-current"]), branch);
-        assert_eq!(self.stage.one::<String>(ON), branch);
-        assert_eq!(self.left_marked(), "");
-    }
-}
-
-#[tokio::test]
-async fn one_whose_record_fails_goes_back_at_once_and_is_made_again() {
-    let on = Ready::merged_with(&[("c.txt", "three")]).await;
-    let was = head(&on.work, "HEAD");
-    on.stops_at("UPDATE ON folders");
-    on.open().await.unwrap_err();
-    on.is_on(BRANCH);
-    assert_eq!(head(&on.work, "HEAD"), was);
-    assert_eq!(git(&on.work, &["branch", "--list", NEXT]), "");
-    on.goes_on();
-    on.open().await.unwrap();
-    on.is_on(NEXT);
-    assert_eq!(on.files_past_main(NEXT), ["c.txt"]);
-    assert_eq!(on.opened().len(), 2);
-}
-
-#[tokio::test]
-async fn one_with_nothing_but_its_picks_goes_back_as_althar_starts() {
-    let mut on = Ready::merged_with(&[("c.txt", "three"), ("d.txt", "four")]).await;
-    let was = head(&on.work, "HEAD");
-    on.stopped_moving(1);
-    on.stage.starts_again().await;
-    on.is_on(BRANCH);
-    assert_eq!(head(&on.work, "HEAD"), was);
-    assert_eq!(git(&on.work, &["branch", "--list", NEXT]), "");
-    on.open().await.unwrap();
-    assert_eq!(on.files_past_main(NEXT), ["c.txt", "d.txt"]);
-}
-
-#[tokio::test]
-async fn one_its_lead_went_on_in_is_finished_with_the_merge_it_made_and_nothing_of_either_lost() {
-    let mut on = Ready::merged_with(&[("c.txt", "three"), ("d.txt", "four")]).await;
-    on.stopped_moving(1);
-    // Someone changes main, and its lead merges that by hand, then goes on.
-    let theirs = on.root.path().join("theirs");
-    git(on.root.path(), &["clone", "-q", "remote.git", "theirs"]);
-    commit(&theirs, "c.txt", "theirs");
-    git(&theirs, &["push", "-q", "origin", "main"]);
-    let to = on.remote.to_str().unwrap();
-    git(&on.work, &["fetch", "-q", to, "main"]);
-    let merging = ["merge", "-q", "-X", "ours", "--no-commit", "FETCH_HEAD"];
-    git(&on.work, &merging);
-    std::fs::write(on.work.join("c.txt"), "both").unwrap();
-    git(&on.work, &["commit", "-qam", "Settled"]);
-    let settled = head(&on.work, "HEAD");
-    on.commits("e.txt", "five");
-    on.stage.starts_again().await;
-    on.is_on(NEXT);
-    let says = std::fs::read_to_string(on.work.join("c.txt")).unwrap();
-    assert_eq!(says, "both");
-    git(&on.work, &["merge-base", "--is-ancestor", &settled, "HEAD"]);
-    on.open().await.unwrap();
-    assert_eq!(on.files_past_main(NEXT), ["c.txt", "d.txt", "e.txt"]);
-    assert_eq!(on.opened().len(), 2);
-}
-
-#[tokio::test]
-async fn one_with_an_agent_at_work_or_someone_s_pick_or_on_their_branch_is_left_and_nothing_opens()
-{
-    let on = Ready::merged_with(&[("c.txt", "three"), ("d.txt", "four")]).await;
-    on.stopped_moving(1);
-    // Never half of it, with its lead on its way.
-    let waits = format!("UPDATE threads SET waits_for_place = '{AT}'");
-    on.stage.run(&waits);
-    assert_eq!(on.why().await, OpenRefusal::Working);
-    on.stage.run("UPDATE threads SET waits_for_place = NULL");
-    // Someone picks onto it meanwhile, and is halfway.
-    let theirs = ["commit-tree", "main^{tree}", "-p", "main", "-m", "theirs"];
-    let theirs = git(&on.work, &theirs);
-    git(&on.work, &["update-ref", "CHERRY_PICK_HEAD", &theirs]);
-    assert_eq!(on.why().await, OpenRefusal::Working);
-    assert_eq!(head(&on.work, "CHERRY_PICK_HEAD"), theirs);
-    git(&on.work, &["cherry-pick", "--quit"]);
-    // On a branch of the person's, nothing opens without what is on the other.
-    git(&on.work, &["switch", "-q", "-c", "mine"]);
-    assert_eq!(on.why().await, OpenRefusal::Working);
-    assert_ne!(on.left_marked(), "");
-    assert_eq!(on.opened().len(), 1);
-    git(&on.work, &["switch", "-q", NEXT]);
-    git(&on.work, &["branch", "-q", "-D", "mine"]);
-    on.open().await.unwrap();
-    on.is_on(NEXT);
-    assert_eq!(on.files_past_main(NEXT), ["c.txt", "d.txt"]);
-}
-
-#[tokio::test]
-async fn a_commit_git_can_t_make_again_is_never_dropped() {
-    let on = Ready::merged_with(&[("c.txt", "three"), ("d.txt", "four")]).await;
-    let was = head(&on.work, "HEAD");
-    // As where the person's signing key is locked.
-    let gone = on.root.path().join("no-such-program");
-    let gone = gone.to_str().unwrap();
-    for set in [
-        ["gpg.format", "openpgp"],
-        ["gpg.program", gone],
-        ["commit.gpgsign", "true"],
-    ] {
-        git(&on.work, &["config", set[0], set[1]]);
-    }
-    let refused = on.open().await.unwrap_err();
-    assert!(matches!(refused, Failed::Git(_)), "{refused:?}");
-    on.is_on(BRANCH);
-    assert_eq!(head(&on.work, "HEAD"), was);
-    assert_eq!(on.opened().len(), 1);
-    git(&on.work, &["config", "commit.gpgsign", "false"]);
-    on.open().await.unwrap();
-    assert_eq!(on.files_past_main(NEXT), ["c.txt", "d.txt"]);
-}
-
-#[tokio::test]
-async fn one_that_conflicts_after_a_pick_that_came_out_otherwise_goes_back() {
-    let on = Ready::new().await;
-    let list = |three: &str, five: &str| format!("1\n2\n{three}\n4\n{five}\n6\n7");
-    on.commits("list.txt", &list("3", "5"));
-    on.open().await.unwrap();
-    on.merges(2).await;
-    on.commits("list.txt", &list("3", "five"));
-    let was = on.commits("c.txt", "ours");
-    let theirs = on.root.path().join("theirs");
-    git(on.root.path(), &["clone", "-q", "remote.git", "theirs"]);
-    commit(&theirs, "list.txt", &list("three", "5"));
-    commit(&theirs, "c.txt", "theirs");
-    git(&theirs, &["push", "-q", "origin", "main"]);
-    assert_eq!(on.why().await, OpenRefusal::Conflicts);
-    on.is_on(BRANCH);
-    assert_eq!(head(&on.work, "HEAD"), was);
-    assert_eq!(git(&on.work, &["branch", "--list", NEXT]), "");
-}
 
 #[tokio::test]
 async fn a_base_git_no_longer_has_is_found_again_before_anything_counts_from_it() {
@@ -270,6 +81,21 @@ async fn changes_push(on: &Pushed, seen: &str) -> Result<(), Failed> {
     changes
         .push(person(), TASK.to_owned(), seen.to_owned(), None)
         .await
+}
+
+#[tokio::test]
+async fn a_folder_switched_as_its_pull_request_opens_sends_the_change_s_own_commit_alone() {
+    let on = Ready::new().await;
+    let work = on.work.clone();
+    *on.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        git(&work, &["switch", "-q", "-c", "fix-login", "main"]);
+        commit(&work, "theirs.txt", "theirs");
+    }));
+    let was = head(&on.work, "HEAD");
+    on.open().await.unwrap();
+    assert!(on.meanwhile.lock().unwrap().is_none());
+    assert_eq!(on.opened().len(), 1);
+    assert_eq!(on.there(BRANCH), was);
 }
 
 #[tokio::test]

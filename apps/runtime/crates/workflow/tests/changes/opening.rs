@@ -2,7 +2,7 @@
 //! the way, with the commits the lead made and the person wants in it, and nothing left on a branch nobody knows of.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{ChangeRequest, Product};
@@ -31,7 +31,11 @@ pub struct Ready {
     pub root: tempfile::TempDir,
     pub work: PathBuf,
     pub remote: PathBuf,
+    /// What happens as the host is next asked for the repository, once: as someone at work in the folder does meanwhile.
+    pub meanwhile: Arc<Mutex<Option<Meanwhile>>>,
 }
+
+type Meanwhile = Box<dyn FnOnce() + Send>;
 
 impl Ready {
     pub async fn new() -> Self {
@@ -52,6 +56,8 @@ impl Ready {
         commit(&work, "b.txt", "two");
         let at = remote.clone();
         let hosted = root.path().to_owned();
+        let meanwhile: Arc<Mutex<Option<Meanwhile>>> = Arc::default();
+        let next = meanwhile.clone();
         let stage = Stage::on(FakeServiceOptions {
             push_url: Some(Arc::new(move |path| {
                 let kept = match (path[0].as_str(), path[1].as_str()) {
@@ -65,6 +71,13 @@ impl Ready {
                 1 => Some("a".repeat(40)),
                 2 => Some(head(&at, BRANCH)),
                 n => Some(head(&at, &format!("{BRANCH}-{}", n - 1))),
+            })),
+            waits_for: Some(Arc::new(move |method| {
+                let does = (method == "repository").then(|| next.lock().unwrap().take());
+                if let Some(does) = does.flatten() {
+                    does();
+                }
+                Box::pin(std::future::ready(()))
             })),
             ..FakeServiceOptions::of(Product::GitHub)
         })
@@ -88,7 +101,19 @@ impl Ready {
             root,
             work,
             remote,
+            meanwhile,
         }
+    }
+
+    /// Its pull request merged, with commits after it: `files`, each with its words.
+    pub async fn merged_with(files: &[(&str, &str)]) -> Self {
+        let on = Self::new().await;
+        on.open().await.unwrap();
+        on.merges(2).await;
+        for (file, words) in files {
+            on.commits(file, words);
+        }
+        on
     }
 
     /// The host has another repository, with what the first has on main.
@@ -166,7 +191,10 @@ impl Ready {
 
     /// The host squashes the task's branch into main, and Althar sees it.
     pub async fn merges(&self, number: u64) {
-        let tree = format!("refs/heads/{BRANCH}^{{tree}}");
+        let tree = git(
+            &self.remote,
+            &["merge-tree", "--write-tree", "main", BRANCH],
+        );
         let squash = ["commit-tree", &tree, "-p", "main", "-m", "squashed"];
         let squash = git(&self.remote, &squash);
         git(&self.remote, &["update-ref", "refs/heads/main", &squash]);
@@ -180,7 +208,7 @@ impl Ready {
     }
 
     pub fn left_marked(&self) -> String {
-        git(&self.work, &["for-each-ref", "refs/althar/moving/"])
+        git(&self.work, &["for-each-ref", "refs/althar/switching/"])
     }
 
     /// Writes to a table fail, as a stop there leaves it.

@@ -857,7 +857,7 @@ export class Changes extends Context.Service<
         publish,
         retarget,
         stillMoving,
-        takeUp,
+        takeUpAtStart,
         takeUpIn,
         onItsBranches,
         askToward,
@@ -1480,7 +1480,8 @@ export class Changes extends Context.Service<
       // short by the stop ends with no event to hold it by, and nothing it committed may go up before Ship.
       // Before either, a worktree's move onto its next pull request's branch that the stop left unrecorded is taken up.
       const takeAllUp = Effect.gen(function* () {
-        for (const one of yield* stillMoving) yield* locked(one.taskId)(takeUp(one.id)).pipe(contained('Changes.sweep', () => undefined))
+        for (const one of yield* stillMoving)
+          yield* locked(one.taskId)(takeUpAtStart(one)).pipe(contained('Changes.sweep', () => undefined))
       }).pipe(contained('Changes.sweep', () => undefined))
       yield* Effect.forkScoped(afterOpen(provide(Effect.andThen(takeAllUp, Effect.andThen(holdAfterRestart, pushNow({}))))))
 

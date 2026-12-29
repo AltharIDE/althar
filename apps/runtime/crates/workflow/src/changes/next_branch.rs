@@ -1,9 +1,8 @@
 //! The branch a task's next pull request goes on, after its last one merged or closed with commits after it (ADR-034;
 //! `rebranch`, `nextBranch`, `pickOnto`, packages/runtime/src/workflow/changes/changePublishing.ts).
 //!
-//! The merged or closed branch isn't touched, here or on the host. What a move is doing is marked in the clone while it does
-//! it (`branch_moves.rs`): cut short between git's switch and the record of it, it is taken up, and nothing is left on a
-//! branch nobody knows of.
+//! The merged or closed branch isn't touched, here or on the host, nor the folder until the new one is there
+//! (`branch_moves.rs`).
 
 use std::path::Path;
 
@@ -13,7 +12,8 @@ use althar_kit::errors::{ErrorCode, OpenRefusal};
 use althar_rt_store::items::At;
 use althar_rt_store::reads::first;
 
-use super::branch_moves::{Move, Moving, When, lines};
+use super::aside::{Made, brought_in, lines, settled_by_hand};
+use super::branch_moves::{Move, Moving};
 use super::publishing::{After, Of, Row};
 use super::turns::Listening;
 use crate::failed::Failed;
@@ -82,25 +82,27 @@ impl Listening {
         }
     }
 
-    /// Commits of a branch, oldest first, merges left out.
+    /// Commits of a branch, oldest first, merges left out, and what `start` has already: a merge of an older default branch
+    /// brings some.
     async fn commits_after(
         &self,
         path: &Path,
-        after: &str,
-        tip: &str,
+        (after, tip): (&str, &str),
+        start: &str,
     ) -> Result<Vec<String>, Failed> {
-        let range = format!("{after}..{tip}");
-        let args = ["rev-list", "--reverse", "--no-merges", &range];
+        let (range, not) = (format!("{after}..{tip}"), format!("^{start}"));
+        let args = ["rev-list", "--reverse", "--no-merges", &range, &not];
         Ok(lines(&self.git.git(path, args).await?))
     }
 
     /// Moves a repository's worktree onto a new branch for its next pull request. After a merge, the branch starts from the
     /// default branch as the host has it now, and takes the commits after the merged head, cherry-picked, merges left out; where
-    /// the lead brought that default branch in already, it is the task's branch as it is. After a pull request closed unmerged,
-    /// nothing of it is in, so it is the task's branch as it is. What the lead changed and didn't commit would go with neither, so
-    /// it refuses; and where the commits conflict with the default branch, the worktree goes back to its branch, and it says which
-    /// files. Where the person left out commits after it, the new branch never has them: it starts from the default branch after
-    /// a merge, else from that pull request's head, and takes only the commits after where they left them out, cherry-picked.
+    /// the lead merged that default branch in since, with what merged, it is the task's branch as it is. After a pull request
+    /// closed unmerged, nothing of it is in, so it is the task's branch as it is. What the lead changed and didn't commit would
+    /// go with neither, so it refuses; and where the commits conflict with the default branch, or a merge left out settled
+    /// something by hand, the worktree stays as it is, and it says which files. Where the person left out commits after it, the
+    /// new branch never has them: it starts from the default branch after a merge, else from that pull request's head, and takes
+    /// only the commits after where they left them out, cherry-picked.
     pub(super) async fn rebranch(
         &self,
         of: &Of<'_>,
@@ -108,22 +110,7 @@ impl Listening {
         after: &After,
         onto: Onto<'_>,
     ) -> Result<(), Failed> {
-        let moved = self.move_onto_next(of, row, after, onto).await;
-        if moved.is_err() {
-            // One left marked is taken up again at the next try, or as Althar next starts.
-            let _ = self.take_up(&row.folder_id, When::Now).await;
-        }
-        moved
-    }
-
-    async fn move_onto_next(
-        &self,
-        of: &Of<'_>,
-        row: &mut Row,
-        after: &After,
-        onto: Onto<'_>,
-    ) -> Result<(), Failed> {
-        let (git, path) = (&self.git, row.path.as_path());
+        let (git, path, source) = (&self.git, row.path.as_path(), row.head.as_str());
         let left_out = after.head != after.shipped;
         let last = after.change.as_ref();
         // Its first pull request takes the branch as it is, unless the person left out commits on it.
@@ -150,51 +137,63 @@ impl Listening {
             let tip = git
                 .fetched_into(path, onto.base, onto.target, &into)
                 .await?;
-            let has_it = git.on_head(path, &tip).await;
-            start = (left_out || !has_it).then(|| tip.clone());
-            base = Some(tip);
+            let brought = match left_out {
+                true => None,
+                false => brought_in(git, path, (source, &tip), &after.shipped).await,
+            };
+            start = brought.is_none().then(|| tip.clone());
+            base = Some(brought.unwrap_or(tip));
         }
-        let source = git.commit_of(path, "HEAD").await?;
-        let commits = match &start {
-            Some(_) => self.commits_after(path, &after.head, &source).await?,
-            None => Vec::new(),
+        let made = match &start {
+            Some(start) => self.made_on(of, row, after, start).await?,
+            None => source.to_owned(),
         };
-        let from = start.as_ref().unwrap_or(&source);
         let moving = Moving {
             project_id: of.project_id.to_owned(),
             task_id: of.task_id.to_owned(),
-            thread_id: row.thread_id.clone(),
             folder_id: row.folder_id.clone(),
             path: row.path.clone(),
             branch: row.branch.clone(),
         };
         let to = Move {
-            started: from.clone(),
-            after: start.as_ref().map_or(&source, |_| &after.head).clone(),
+            source: source.to_owned(),
+            made,
             base,
             follows: last.map(|last| last.url().to_owned()),
             commits: after.commits.len() as i64,
         };
-        self.mark_move(&moving, &fresh, &source, &to).await?;
-        git.git(path, ["checkout", "-q", "-b", &fresh, from])
-            .await?;
-        if !commits.is_empty() {
-            let at = At::of(of.project_id, &row.thread_id);
-            let who = self.committer_in(path, &at).await?;
-            // The new branch goes as the move is taken up, with nothing on it but what was picked.
-            if let Some(files) = self.pick_onto(path, &commits, &who).await? {
-                return Err(no_change(OpenRefusal::Conflicts, files));
-            }
-        }
-        // One committed as it switched would be left on the old branch alone: it goes back to it, and says the lead is at work.
-        let old = format!("refs/heads/{}", row.branch);
-        if git.commit_of(path, &old).await.ok().as_ref() != Some(&source) {
-            return Err(no_change(OpenRefusal::Working, Vec::new()));
-        }
-        self.record_moved(&moving, &fresh, &to).await?;
-        self.unmark_move(&moving, &fresh).await;
+        self.move_onto(&moving, &fresh, &to).await?;
         row.branch = fresh;
         row.base_commit = to.base;
+        row.head = to.made;
         Ok(())
+    }
+
+    /// A branch's commits after its last pull request made again on `start`, off to the side: the last of them.
+    async fn made_on(
+        &self,
+        of: &Of<'_>,
+        row: &Row,
+        after: &After,
+        start: &str,
+    ) -> Result<String, Failed> {
+        let (path, source) = (row.path.as_path(), row.head.as_str());
+        // What a merge left out settled by hand would be left behind without a word: the lead merges the default branch in first.
+        let (range, not) = (format!("{}..{source}", after.head), format!("^{start}"));
+        if let Some(files) = settled_by_hand(&self.git, path, &[&range, &not]).await? {
+            return Err(no_change(OpenRefusal::Conflicts, files));
+        }
+        let commits = self.commits_after(path, (&after.head, source), start);
+        let commits = commits.await?;
+        if commits.is_empty() {
+            return Ok(start.to_owned());
+        }
+        let at = At::of(of.project_id, &row.thread_id);
+        let who = self.committer_in(path, &at).await?;
+        let folder = (row.folder_id.as_str(), path);
+        match self.picked_aside(folder, start, &commits, &who).await? {
+            Made::At(made) => Ok(made),
+            Made::Conflicts(files) => Err(no_change(OpenRefusal::Conflicts, files)),
+        }
     }
 }

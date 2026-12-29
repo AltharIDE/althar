@@ -171,12 +171,18 @@ impl Listening {
         });
         let is_done = task.state == TaskState::Done.as_str();
         let again = !task.opened.is_empty();
-        // What an earlier try left half moved is taken up first, so what is counted is on the branch the record has.
-        self.none_moving(task_id, at_work).await?;
+        // A move onto its next branch that a stop kept from the record is taken up first: what is counted is on the branch the
+        // record has.
+        self.take_up_in(task_id).await?;
         self.bases_found(task_id).await?;
         // By repository: one whose pull request is open takes pushes, one whose last merged or closed with commits after it a new
         // one.
         let has_more = again && !self.unshipped_of(task_id).await?.is_empty();
+        let open = task.opened.iter().any(Snapshot::is_open);
+        // With nothing more to open, a folder on another branch is why: its change's commits weren't what was counted.
+        if again && !has_more && !open {
+            self.on_its_branches(task_id).await?;
+        }
         if is_done && !has_more {
             return Err(refused(OpenRefusal::Settled));
         }
@@ -184,7 +190,6 @@ impl Listening {
             return Err(refused(OpenRefusal::Working));
         };
         if again && !has_more {
-            let open = task.opened.iter().any(Snapshot::is_open);
             return Err(refused(match open {
                 true => OpenRefusal::Opened,
                 false => OpenRefusal::Nothing,

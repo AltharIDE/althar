@@ -90,8 +90,11 @@ describe('a move onto the next pull request’s branch that doesn’t go through
       const { working, bare, github } = onGitHub()
       return Effect.gen(function* () {
         const task = yield* merged(working, bare, github)
+        const landed = git(task.path, 'diff', '--name-only', `main...${task.branch}`)
         commitIn(task.path, 'warmer.txt', 'Warmer')
         commitIn(task.path, 'slider.txt', 'Slider')
+        // Someone writes over what its first one brought, too.
+        mainMoves(bare, landed, 'Otherwise since')
         mainMoves(bare, 'slider.txt', 'Theirs')
         const was = standing(task.path)
         assert.deepInclude(yield* refused(task.taskId), { why: 'conflicts', detail: 'slider.txt' })
@@ -99,6 +102,7 @@ describe('a move onto the next pull request’s branch that doesn’t go through
         // As it says: the default branch merged in, then opened again.
         git(task.path, 'fetch', '-q', bare, 'main')
         assert.throws(() => git(task.path, 'merge', '-q', 'FETCH_HEAD'))
+        git(task.path, 'checkout', '-q', '--theirs', landed)
         writeFileSync(join(task.path, 'slider.txt'), 'Settled by hand\n')
         git(task.path, 'commit', '-q', '-a', '-m', 'Merge main')
         const head = git(task.path, 'rev-parse', 'HEAD')
@@ -171,6 +175,38 @@ describe('a move onto the next pull request’s branch that doesn’t go through
       assert.strictEqual(marks(task.path), '')
     }).pipe(Effect.provide(runtimeWith(github, QUIET)))
   })
+
+  // Not on Windows: what keeps the folder from going back is a shell script of a filter's.
+  it.live.skipIf(process.platform === 'win32')(
+    'stays marked where the record fails and it can’t go back, and the next press records it',
+    () => {
+      const { working, bare, github } = onGitHub()
+      return Effect.gen(function* () {
+        const task = yield* merged(working, bare, github)
+        commitIn(task.path, 'slider.txt', 'Slider')
+        const [readme] = git(task.path, 'ls-tree', '--name-only', 'main').split('\n')
+        const file = readme ?? assert.fail('nothing on main')
+        mainMoves(bare, file, 'Main’s own words')
+        // It writes main's of a file as the folder goes there, and never the old one again.
+        git(task.path, 'config', 'filter.once.smudge', `sh -c 'read -r all; echo "$all"; case "$all" in Main*) ;; *) exit 1 ;; esac'`)
+        git(task.path, 'config', 'filter.once.clean', 'cat')
+        git(task.path, 'config', 'filter.once.required', 'true')
+        const common = git(task.path, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        mkdirSync(join(common, 'info'), { recursive: true })
+        writeFileSync(join(common, 'info', 'attributes'), `${file} filter=once\n`)
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`CREATE TRIGGER stop BEFORE UPDATE OF branch ON folders BEGIN SELECT RAISE(ABORT, 'stopped here'); END`
+        yield* Effect.flip(opens(task.taskId))
+        assert.strictEqual(on(task.path), `${task.branch}-2`)
+        assert.notStrictEqual(marks(task.path), '')
+        yield* sql`DROP TRIGGER stop`
+        yield* opens(task.taskId)
+        assert.strictEqual(github.changes[1]?.source, `${task.branch}-2`)
+        assert.strictEqual(marks(task.path), '')
+        assert.strictEqual(git(bare, 'log', '--format=%s', `main..${task.branch}-2`), 'Slider')
+      }).pipe(Effect.provide(runtimeWith(github, QUIET)))
+    },
+  )
 
   it.live('says which files a merge settled by hand, which it would leave behind, and takes them once main is merged in', () => {
     const { working, bare, github } = onGitHub()

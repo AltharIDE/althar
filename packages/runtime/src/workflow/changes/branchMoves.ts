@@ -65,12 +65,11 @@ const clearAside = (path: string, at: string) =>
     yield* cleanUp(at, 'where a next branch was made')
   })
 
-/** Clears what a stop left off to the side in a clone. */
-export const clearAsides = (path: string) =>
+/** What a stop left off to the side in a clone, each by the worktree it was for. */
+const asidesIn = (path: string) =>
   Effect.gen(function* () {
     const aside = yield* asideIn(path)
-    const left = yield* Effect.promise(() => readdir(aside).catch((): string[] => []))
-    for (const one of left) yield* clearAside(path, join(aside, one))
+    return yield* Effect.promise(() => readdir(aside).catch((): string[] => []))
   })
 
 /**
@@ -94,6 +93,28 @@ export const madeAside = <A, E, R>(
     }).pipe(Effect.ensuring(clearAside(path, at)))
   })
 
+/** How many of the files a pull request changed the commit that landed it is looked for by: it changed at least one of them. */
+const LANDED_BY = 20
+
+/**
+ * Whether a commit of the default branch, or one before it there, has all of a pull request's head in it, however it was
+ * merged: the head itself, or a commit whose files that head changes nothing of.
+ */
+const hasLanded = (path: string, commit: string, shipped: string) =>
+  Effect.gen(function* () {
+    if (yield* isUnder(path, shipped, commit)) return true
+    const changed = yield* gitOutcome(path, 'diff', '--name-only', '-z', `${commit}...${shipped}`)
+    const files = changed.stdout.split('\0').filter((file) => file !== '')
+    const named = files.slice(0, LANDED_BY).map((file) => `:(top,literal)${file}`)
+    const since = yield* gitOutcome(path, 'rev-list', '--first-parent', '--reverse', `${shipped}..${commit}`, '--', ...named)
+    for (const one of lines(since.stdout)) {
+      const both = yield* gitOutcome(path, 'merge-tree', '--write-tree', '--no-messages', one, shipped)
+      const tree = yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${one}^{tree}`)
+      if (both.code === 0 && tree.code === 0 && both.stdout.split('\n')[0] === tree.stdout) return true
+    }
+    return false
+  })
+
 /**
  * The commit of the default branch (`tip`, as its host has it now) that a branch has merged in with what merged in it
  * (`shipped`, its last pull request's head); null where it has none, and its commits are to go on the default branch. One
@@ -104,9 +125,7 @@ export const broughtIn = (path: string, source: string, tip: string, shipped: st
     if (yield* isUnder(path, tip, source)) return tip
     const { stdout: met } = yield* gitOutcome(path, 'merge-base', tip, source)
     if (met === '' || (yield* isUnder(path, met, shipped))) return null
-    const both = yield* gitOutcome(path, 'merge-tree', '--write-tree', '--no-messages', met, shipped)
-    const tree = yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${met}^{tree}`)
-    return both.code === 0 && tree.code === 0 && both.stdout.split('\n')[0] === tree.stdout ? met : null
+    return (yield* hasLanded(path, met, shipped)) ? met : null
   })
 
 /**
@@ -293,28 +312,43 @@ export const makeBranchMoves = (instance: InstanceInfo) => {
   const onItsBranches = (taskId: string) =>
     Effect.flatMap(worktreesOf(taskId), (all) => Effect.forEach(all, (one) => onItsBranch(taskId, one), { discard: true }))
 
+  /** As Althar starts, takes up a worktree's move, with what was being made of it off to the side gone. */
+  const takeUpAtStart = (one: { readonly id: string; readonly clone: string }) =>
+    Effect.gen(function* () {
+      yield* Effect.ignore(Effect.flatMap(asideIn(one.clone), (aside) => clearAside(one.clone, join(aside, one.id))))
+      yield* takeUp(one.id)
+    })
+
   /**
-   * The worktrees a move was under way in as Althar stopped, each with its task: a clone's worktrees share its marks. What was
-   * being made off to the side goes, and so does the mark of a folder the record has no more, or as gone.
+   * The worktrees a move was under way in as Althar stopped, each with its task and its clone: a clone's worktrees share its
+   * marks. What is left of one whose folder the record has no more, or as gone, goes at once: its mark, and what was being made
+   * off to the side. The others' goes with their task's lock held, as a press may be making its next one there by now.
    */
   const stillMoving = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const clones = yield* sql<{ path: string }>`
           SELECT DISTINCT path FROM repository_locations WHERE device_id = ${instance.deviceId} AND state = 'ready'`
-    const moving = new Map<string, string>()
+    const moving = new Map<string, { id: string; taskId: string; clone: string }>()
     for (const { path } of clones) {
       if (!(yield* there(path))) continue
-      yield* Effect.ignore(clearAsides(path))
-      for (const one of lines((yield* gitOutcome(path, 'for-each-ref', '--format=%(refname)', SWITCHING)).stdout)) {
-        const id = one.slice(SWITCHING.length).split('/')[0] ?? ''
+      const marks = lines((yield* gitOutcome(path, 'for-each-ref', '--format=%(refname)', SWITCHING)).stdout)
+      const asides = yield* Effect.orElseSucceed(asidesIn(path), (): string[] => [])
+      const left = [
+        ...marks.map((mark) => ({
+          id: mark.slice(SWITCHING.length).split('/')[0] ?? '',
+          goes: gitOutcome(path, 'update-ref', '-d', mark),
+        })),
+        ...asides.map((id) => ({ id, goes: Effect.flatMap(asideIn(path), (aside) => clearAside(path, join(aside, id))) })),
+      ]
+      for (const { id, goes } of left) {
         const [folder] = yield* sql<{ taskId: string }>`
               SELECT task_id FROM folders WHERE id = ${id} AND state = 'ready' AND task_id IS NOT NULL`
-        if (folder === undefined) yield* gitOutcome(path, 'update-ref', '-d', one)
-        else moving.set(id, folder.taskId)
+        if (folder === undefined) yield* Effect.ignore(goes)
+        else moving.set(id, { id, taskId: folder.taskId, clone: path })
       }
     }
-    return [...moving].map(([id, taskId]) => ({ id, taskId }))
+    return [...moving.values()]
   })
 
-  return { moveOnto, onItsBranches, stillMoving, takeUp, takeUpIn }
+  return { moveOnto, onItsBranches, stillMoving, takeUpAtStart, takeUpIn }
 }

@@ -29,7 +29,7 @@ async fn tips_of(git: &Git, path: &Path, refs: &[String]) -> Vec<String> {
 }
 
 /// Whether a commit's tree is git's clean merge of two others.
-async fn is_clean_merge(git: &Git, path: &Path, commit: &str, of: [&str; 2]) -> bool {
+pub(crate) async fn is_clean_merge(git: &Git, path: &Path, commit: &str, of: [&str; 2]) -> bool {
     let [one, other] = of;
     let merging = ["merge-tree", "--write-tree", "--no-messages", one, other];
     let made = git.outcome(path, merging).await;

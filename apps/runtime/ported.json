@@ -1877,7 +1877,7 @@
       "owed": "A review read on a copy with uncommitted work, and one whose fixes nobody read, are held as words alone; the rounds themselves come with sessions."
     },
     "packages/runtime/tests/workflow/changes/nextPullRequest.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/moving.rs"],
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/next_branch.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
       "owed": "What Ship does of a next pull request, and what a read of what is after the last one keeps, come with Ship."
     },
@@ -1893,6 +1893,11 @@
     "packages/runtime/tests/workflow/changes/changesMergeNeeds.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/changes/merging.rs"],
       "owed": "Merging past a queue is held; what merging needs, read again only as something happens on it, reaching the board as one list, isn't yet."
+    },
+    "packages/runtime/tests/workflow/changes/nextBranch.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/next_branch.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
+      "owed": "What a lead's turn ending makes of a folder moved and not recorded, in `followBranches`, comes with sessions."
     }
   }
 }

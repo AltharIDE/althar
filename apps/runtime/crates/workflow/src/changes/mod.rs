@@ -4,6 +4,7 @@
 //! looked for with what a pull request goes into.
 
 mod ahead;
+mod aside;
 mod branch_moves;
 mod branches;
 pub mod checks;

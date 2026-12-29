@@ -55,6 +55,8 @@ pub(super) struct Row {
     pub folder_id: String,
     pub path: PathBuf,
     pub branch: String,
+    /// The commit its branch was on as publishing it began, which all of it is read from and sent up to.
+    pub head: String,
     pub base_commit: Option<String>,
     pub base_ref: Option<String>,
     pub binding_id: String,
@@ -68,6 +70,7 @@ pub(super) struct Row {
 }
 
 /// What a repository has after its last pull request, or in none yet.
+#[derive(Clone)]
 pub(super) struct After {
     pub folder_id: String,
     /// The last one, as last seen.
@@ -147,6 +150,7 @@ fn repositories_of(
                 folder_id: row.get(4)?,
                 path: row.get::<_, String>(5)?.into(),
                 branch: row.get(6)?,
+                head: String::new(),
                 base_commit: row.get(7)?,
                 base_ref: row.get(8)?,
                 binding_id: row.get(9)?,
@@ -399,6 +403,10 @@ impl Listening {
             return Err(no_change(OpenRefusal::Working, Vec::new()));
         }
         self.on_its_branch(&row.path, &row.branch).await?;
+        // One commit for all of it, read by the branch's name: its folder switched to another, or committed in, as it goes sends
+        // nothing of that.
+        let branch = format!("refs/heads/{}", row.branch);
+        row.head = git.commit_of(&row.path, &branch).await?;
         let named = git.named_remotes(&row.path, Which::Fetch).await;
         let named = named.unwrap_or_default();
         // A fork's branch goes to the fork, whatever else its clone's remotes name, unless the project sends it to the repository
@@ -441,6 +449,18 @@ impl Listening {
             None => going.to.clone(),
             Some(_) => git_target(going.found.host.push_target(&going.repository).await?),
         };
+        // The next pull request describes only what goes.
+        let mut next = next.cloned();
+        if let Some(next) = &mut next {
+            let mut commits = Vec::new();
+            for commit in std::mem::take(&mut next.commits) {
+                if git.is_under(&row.path, &commit, &row.head).await {
+                    commits.push(commit);
+                }
+            }
+            next.commits = commits;
+        }
+        let next = next.as_ref();
         // Its next pull request goes on a branch of its own, the merged or closed one left as it is.
         if let Some(next) = next {
             let onto = Onto {
@@ -457,7 +477,7 @@ impl Listening {
         let pictures = pictures.await?;
         let mut left = self.local.left_in(&row.folder_id, &row.path).await?;
         left.retain(|file| !handed_as(&pictures, &row.path, file));
-        let end = git.commit_of(&row.path, "HEAD").await?;
+        let end = row.head.clone();
         if !self.has_its_own(&row, &going, &into, &end).await? {
             return Ok(Went::Done(Did::Nothing, left));
         }
