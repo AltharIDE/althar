@@ -33,6 +33,7 @@ use althar_rt_place::settings;
 use althar_rt_place::worktrees::bring_back::{Folders, task_thread_of};
 use althar_rt_place::worktrees::local::tears_down;
 use althar_rt_place::worktrees::on_disk;
+use althar_rt_place::worktrees::removal::{Stayed, aside_of, erase, finish_asides};
 use althar_rt_read::Queries;
 use althar_rt_read::standing::has_unshipped;
 use althar_rt_store::evidence::kept_pictures;
@@ -46,7 +47,6 @@ use althar_wire::generated::{
 
 use finished::{Candidate, candidates, recorded};
 use held::{hold_of, lost_with, size_of_all};
-use removal::Stayed;
 use words::{Why, gone_words, wait_days};
 
 /// Below this share of the disk free, finished tasks' folders go whatever their wait, the oldest first, until there is
@@ -545,7 +545,7 @@ impl Inner {
     ) -> Result<(), CouldNot> {
         let paths: Vec<PathBuf> = now.folders.iter().map(|one| one.path.clone()).collect();
         // Gone already, as one deleted by hand: only marked so, with nothing said of Althar removing it.
-        let is_here = |path: &PathBuf| there(path) || there(&removal::aside_of(path));
+        let is_here = |path: &PathBuf| there(path) || there(&aside_of(path));
         let here = on_disk(move || paths.iter().any(is_here)).await;
         let by_hand = chosen.why == Why::Hand;
         for folder in &now.folders {
@@ -559,7 +559,7 @@ impl Inner {
         // which the person was told goes; by itself only once nothing is left in it but tools' state and placeholders.
         for own in &now.task_folders {
             if by_hand {
-                removal::erase(&own.path).await?;
+                erase(&own.path).await?;
             } else {
                 let path = own.path.clone();
                 on_disk(move || own_files::erase_empty(&path)).await;
@@ -635,6 +635,8 @@ impl Inner {
 
     async fn sweep(&self) -> Result<(), ActError> {
         let _one = self.one.lock().await;
+        // What was to go already, whatever the person chose of what goes by itself.
+        finish_asides(&self.of.worktree_root).await;
         let wait = self.wait().await?;
         if wait == FolderWait::Never {
             return Ok(());

@@ -1,18 +1,19 @@
-//! A worktree's removal where git or the system stops halfway (packages/runtime/tests/workspace/worktrees/
+//! A worktree's removal, whole or not at all (packages/runtime/tests/workspace/worktrees/
 //! worktreeRemoval.test.ts), and the room a folder needs.
 
 use std::fs;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use althar_git::Git;
 use althar_kit::errors::ErrorCode;
-use althar_rt_place::worktrees::removal::{NotRemoved, remove_worktree};
+use althar_rt_place::worktrees::removal::{Stayed, aside_of, finish_asides, remove_worktree};
 use althar_rt_place::worktrees::room::{KEPT_FREE, Room, files_of};
 
-use crate::stage::{Stage, althar, answering, ended, git, write};
+use crate::stage::{Stage, althar, answering, git, write};
 
 struct Made {
-    _stage: Stage,
+    stage: Stage,
     repo: PathBuf,
     copy: PathBuf,
 }
@@ -27,109 +28,111 @@ fn worktree() -> Made {
     git(&repo, &["commit", "-q", "-m", "Keep it"]);
     let at = copy.to_str().unwrap();
     git(&repo, &["worktree", "add", "-q", "-b", "task", at]);
-    Made {
-        _stage: stage,
-        repo,
-        copy,
-    }
-}
-
-/// Answers each removal asked of git with the next of these, none run, and what happens as the first is asked.
-fn refusing(says: &[&'static str], first: impl FnOnce() + Send + 'static) -> Git {
-    let says = says.iter().map(|stderr| ended(128, "", stderr)).collect();
-    answering(|args| args.contains(&"remove"), says, first)
+    Made { stage, repo, copy }
 }
 
 fn listed(made: &Made) -> String {
     git(&made.repo, &["worktree", "list", "--porcelain"])
 }
 
-fn stderr(failed: NotRemoved) -> String {
+fn stderr(failed: Stayed) -> String {
     match failed {
-        NotRemoved::Git(failed) => failed.stderr.clone(),
-        NotRemoved::Folder(failed) => panic!("{failed}"),
+        Stayed::Git(failed) => failed.stderr.clone(),
+        Stayed::Left(failed) => panic!("{failed}"),
     }
 }
 
+/// Git would delete what it can where the folder is, and forget the rest.
 #[tokio::test]
-async fn finishes_removing_a_busy_folder_git_had_found_to_be_the_worktree() {
-    for refusal in [
-        "Permission denied",
-        "Resource busy",
-        "Directory not empty",
-        "is not a working tree",
-    ] {
-        let made = worktree();
-        let asked = refusing(&["Permission denied", refusal], || {});
-        remove_worktree(&asked, &made.repo, &made.copy)
-            .await
-            .unwrap();
-        assert!(!made.copy.exists(), "{refusal}");
-        assert!(!listed(&made).contains("copy"), "{refusal}");
-        assert_eq!(
-            git(&made.repo, &["show", "task:kept.txt"]),
-            "Keep this work."
-        );
-        git(&made.repo, &["switch", "-q", "task"]);
-    }
-}
-
-#[tokio::test]
-async fn keeps_the_folder_of_one_locked_before_it_is_forced() {
+async fn git_is_asked_to_forget_one_only_once_its_folder_went() {
     let made = worktree();
-    let (repo, copy) = (made.repo.clone(), made.copy.clone());
-    let lock = move || {
-        let copy = copy.to_str().unwrap();
-        let args = [
-            "worktree",
-            "lock",
-            "--reason",
-            "Permission denied while in use",
-            copy,
-        ];
-        git(&repo, &args);
-    };
-    let asked = refusing(&["Permission denied"], lock);
-    let failed = remove_worktree(&asked, &made.repo, &made.copy)
-        .await
-        .unwrap_err();
-    assert!(stderr(failed).contains("locked working tree"));
-    assert!(made.copy.join("kept.txt").exists());
-    assert!(listed(&made).contains("locked Permission denied while in use"));
-}
-
-#[tokio::test]
-async fn keeps_the_folder_where_git_never_said_it_was_its_worktree() {
-    for refusal in [
-        "not a git repository",
-        "cannot remove a locked working tree: Permission denied",
-        "is not a working tree",
-    ] {
-        let made = worktree();
-        let asked = refusing(&[refusal, refusal], || {});
-        let failed = remove_worktree(&asked, &made.repo, &made.copy)
-            .await
-            .unwrap_err();
-        assert_eq!(stderr(failed), refusal);
-        assert!(made.copy.join("kept.txt").exists());
-    }
-}
-
-/// Another repository put in its place as git was asked: nothing the person could have meant to lose.
-#[tokio::test]
-async fn keeps_a_repository_of_its_own_at_the_place_of_a_worktree() {
-    let made = worktree();
+    write(&made.copy.join("generated.log"), "a build’s\n");
     let copy = made.copy.clone();
-    let swap = move || {
-        fs::rename(&copy, copy.with_extension("moved")).unwrap();
-        write(&copy.join("mine.txt"), "the person’s own\n");
-        git(&copy, &["init", "-q"]);
-    };
-    let asked = refusing(&["Permission denied", "is not a working tree"], swap);
-    let failed = remove_worktree(&asked, &made.repo, &made.copy)
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let saw = seen.clone();
+    let looking = answering(
+        move |args| {
+            if args.contains(&"remove") {
+                saw.lock().unwrap().push(copy.exists());
+            }
+            false
+        },
+        vec![],
+    );
+    remove_worktree(&looking, &made.repo, &made.copy)
         .await
-        .unwrap_err();
-    assert_eq!(stderr(failed), "is not a working tree");
+        .unwrap();
+    assert_eq!(*seen.lock().unwrap(), [false]);
+    assert!(!made.copy.exists() && !aside_of(&made.copy).exists());
+    assert!(!listed(&made).contains("copy"));
+    git(&made.repo, &["switch", "-q", "task"]);
+    assert_eq!(
+        git(&made.repo, &["show", "task:kept.txt"]),
+        "Keep this work."
+    );
+}
+
+/// Root deletes anything: held by a run as an ordinary user.
+#[tokio::test]
+async fn one_not_all_deleted_frees_its_branch_and_the_rest_goes_later() {
+    let made = worktree();
+    let (althar, _) = althar();
+    let task = made.stage.root.join("trees/project/task");
+    let tree = task.join("repo");
+    let at = tree.to_str().unwrap();
+    git(&made.repo, &["worktree", "add", "-q", "-b", "other", at]);
+    write(&tree.join("held/kept.txt"), "kept\n");
+    let writable = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    writable(&tree.join("held"), 0o555);
+    remove_worktree(&althar, &made.repo, &tree).await.unwrap();
+    assert!(!tree.exists());
+    git(&made.repo, &["switch", "-q", "other"]);
+    let aside = aside_of(&tree);
+    if aside.exists() {
+        writable(&aside.join("held"), 0o755);
+    } else {
+        write(&aside.join("held/kept.txt"), "kept\n");
+    }
+    // Nothing else beside it goes with it.
+    write(&task.join("report.md"), "theirs\n");
+    write(&task.join("notes.althar-removed/a.md"), "theirs\n");
+    finish_asides(&made.stage.root.join("trees")).await;
+    let left = fs::read_dir(&task).unwrap();
+    let mut left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    left.sort();
+    assert_eq!(left, ["notes.althar-removed", "report.md"]);
+}
+
+#[tokio::test]
+async fn keeps_a_locked_one() {
+    let made = worktree();
+    let (althar, _) = althar();
+    let copy = made.copy.to_str().unwrap();
+    let reason = "Permission denied; resource busy";
+    git(&made.repo, &["worktree", "lock", "--reason", reason, copy]);
+    let failed = remove_worktree(&althar, &made.repo, &made.copy).await;
+    assert!(stderr(failed.unwrap_err()).contains("locked working tree"));
+    assert!(made.copy.join("kept.txt").exists());
+    assert!(listed(&made).contains("locked Permission denied; resource busy"));
+}
+
+/// Another repository put in a worktree's place, and another repository's worktree: nothing the person could have meant to
+/// lose.
+#[tokio::test]
+async fn keeps_what_is_not_the_repositorys_worktree() {
+    let (made, other) = (worktree(), worktree());
+    let (althar, _) = althar();
+    let failed = remove_worktree(&althar, &made.repo, &other.copy).await;
+    assert!(stderr(failed.unwrap_err()).contains("is not a working tree"));
+    assert!(other.copy.join("kept.txt").exists());
+
+    fs::rename(&made.copy, made.copy.with_extension("moved")).unwrap();
+    write(&made.copy.join("mine.txt"), "the person’s own\n");
+    git(&made.copy, &["init", "-q"]);
+    let failed = remove_worktree(&althar, &made.repo, &made.copy).await;
+    stderr(failed.unwrap_err());
     assert!(made.copy.join("mine.txt").exists());
 }
 

@@ -16,8 +16,6 @@ use althar_rt_store::ReadError;
 use althar_rt_store::reads::rows;
 use althar_wire::generated::FolderKind;
 
-use super::removal::aside_of;
-
 /// A folder of a finished task's, still there as the record has it.
 #[derive(Clone, Debug)]
 pub struct Folder {
@@ -302,8 +300,7 @@ fn task_folder(places: &[Place], task: &Task, mine: &[Folder], path: &Path) -> O
     Some(TaskFolder {
         path: path.to_owned(),
         own: ready
-            .flat_map(|place| [place.path.clone(), aside_of(&place.path)])
-            .filter_map(|path| path.file_name().map(ToOwned::to_owned))
+            .filter_map(|place| place.path.file_name().map(ToOwned::to_owned))
             .collect(),
     })
 }

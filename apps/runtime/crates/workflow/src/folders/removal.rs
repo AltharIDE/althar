@@ -14,10 +14,8 @@
 //! delete what it can where the folder is, and forget the worktree all the same: what it left could be anyone's. A folder is
 //! marked removed only once nothing of it is left, there or aside.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
 
-use althar_agents::processes::remove_fully;
 use althar_domain::AggregateType;
 use althar_git::{Git, GitFailed};
 use althar_kit::files::there;
@@ -25,6 +23,7 @@ use althar_record::json::Json;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::worktrees::bring_back::KEPT;
 use althar_rt_place::worktrees::on_disk;
+use althar_rt_place::worktrees::removal::{Stayed, aside_of, erase, take};
 use althar_rt_place::worktrees::restored::{detached_gone, forget_gone};
 use althar_rt_place::worktrees::review_copy::review_copy_of;
 use althar_rt_store::ActError;
@@ -32,119 +31,6 @@ use althar_rt_store::ActError;
 use super::finished::Folder;
 use super::held::is_worktree_of;
 use super::words::Why;
-
-/// How often a folder that should have gone is looked at again, and how long apart: Windows keeps one removed while
-/// something has it open until that lets go, as a scanner does in a moment.
-const AGAIN: u32 = 15;
-const APART: Duration = Duration::from_millis(100);
-
-/// Where a folder is moved to be deleted: beside it, so the move is one step on one disk, and hidden.
-pub(super) fn aside_of(path: &Path) -> PathBuf {
-    let mut name = std::ffi::OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(".althar-removed");
-    path.with_file_name(name)
-}
-
-/// Why a folder stayed.
-#[derive(Debug, thiserror::Error)]
-pub(super) enum Stayed {
-    #[error(transparent)]
-    Git(#[from] GitFailed),
-    /// Something of it is there still.
-    #[error("{0}")]
-    Left(String),
-}
-
-/// What is left of a folder that should have gone, for the log to say.
-fn left_of(path: &Path) -> String {
-    match std::fs::read_dir(path) {
-        Ok(entries) => {
-            let names = entries.take(5).filter_map(Result::ok);
-            let names: Vec<_> = names
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect();
-            if names.is_empty() {
-                "it is there still, empty".to_owned()
-            } else {
-                format!("it still has {}", names.join(", "))
-            }
-        }
-        Err(error) => format!("it is there still, and can’t be read: {error}"),
-    }
-}
-
-/// Fails unless nothing of a folder is left, looked at again over a second and a half.
-async fn gone(path: &Path) -> Result<(), Stayed> {
-    let path = path.to_owned();
-    let looked = on_disk(move || {
-        for _ in 0..AGAIN {
-            if !there(&path) {
-                return Ok(());
-            }
-            std::thread::sleep(APART);
-        }
-        if there(&path) {
-            Err(left_of(&path))
-        } else {
-            Ok(())
-        }
-    });
-    let looked = looked.await;
-    looked
-        .unwrap_or_else(|| Err("it was stopped".to_owned()))
-        .map_err(Stayed::Left)
-}
-
-/// Deletes a folder, whatever is in it, where it is. Fails unless nothing of it is left.
-pub(super) async fn erase(path: &Path) -> Result<(), Stayed> {
-    let at = path.to_owned();
-    match on_disk(move || remove_fully(&at)).await {
-        Some(Ok(())) => gone(path).await,
-        Some(Err(failed)) => Err(Stayed::Left(failed.reason)),
-        None => Err(Stayed::Left("it was stopped".to_owned())),
-    }
-}
-
-/// Moves a folder aside, whole, or leaves it whole where it is: tried again over a second and a half, as Windows won't move
-/// one while something has a file in it open. One that isn't there is no failure.
-async fn set_aside(path: &Path) -> Result<(), Stayed> {
-    let path = path.to_owned();
-    let moved = on_disk(move || {
-        let aside = aside_of(&path);
-        let mut tried = 0;
-        loop {
-            match std::fs::rename(&path, &aside) {
-                Ok(()) => return Ok(()),
-                Err(_) if !there(&path) => return Ok(()),
-                Err(error) if tried == AGAIN => {
-                    return Err(format!("it couldn’t be moved aside: {error}"));
-                }
-                Err(_) => tried += 1,
-            }
-            std::thread::sleep(APART);
-        }
-    });
-    let moved = moved.await;
-    moved
-        .unwrap_or_else(|| Err("it was stopped".to_owned()))
-        .map_err(Stayed::Left)
-}
-
-/// Removes a folder: aside, then deleted there. Where it is a worktree of `repository`, git forgets it once it went from its
-/// place, locked or not. Fails unless nothing of it is left.
-async fn take(git: &Git, path: &Path, repository: Option<&Path>) -> Result<(), Stayed> {
-    set_aside(path).await?;
-    if let Some(repository) = repository {
-        let named = path.to_string_lossy();
-        let forced = ["worktree", "remove", "--force", "--force", &named];
-        // Git removes no folder by this: there is none, and one that came there since isn't this worktree. What it still
-        // knows after, `forget` sees to.
-        let _ = git.git(repository, forced).await;
-    }
-    erase(&aside_of(path)).await?;
-    gone(path).await
-}
 
 /// Keeps a checkout's last commit under `name`, in the repository it shares its refs with. Fails where it can't, unless it
 /// goes `anyway`.
