@@ -85,7 +85,7 @@ interface Case {
   readonly asks: ReadonlyArray<{ readonly item: number; readonly command: number }>
 }
 
-const LOOKED = ['README.md', 'src/total.ts', 'added.txt', 'later.txt', 'note.txt']
+const LOOKED = ['README.md', 'src/total.ts', 'added.txt', 'later.txt', 'note.txt', '.gitignore', '.env', 'out.txt']
 
 const said = (n: number, content: unknown = { text: `Words ${n}` }) => [
   inputRow(n, { state: 'delivered' }),
@@ -188,6 +188,84 @@ const CASES: Readonly<Record<string, Case>> = {
     rows: [
       row('turn_undo_recoveries', { command_id: idOf('cmd', 9), thread_id: THREAD, plans: '[]', state: 'prepared' }),
       row('turn_undo_recoveries', { command_id: idOf('cmd', 8), thread_id: OTHER_THREAD, plans: '[]', state: 'prepared' }),
+    ],
+  },
+
+  'what the turn took out of the ignore rules, which was there before': {
+    ...ONE,
+    turns: [
+      {
+        n: 1,
+        takes: [1],
+        before: [wrote('.gitignore', '.env\n'), ...committed('Ignores', {}), wrote('.env', 'The person’s own\n')],
+        edits: [wrote('.gitignore', ''), wrote('added.txt', 'Added\n')],
+      },
+    ],
+  },
+  'rules one turn wrote and a file they hid that another made': {
+    ...TWICE,
+    turns: [
+      {
+        n: 1,
+        takes: [1],
+        before: [wrote('.gitignore', 'out.txt\n'), ...committed('Ignores', {})],
+        edits: [wrote('.gitignore', '')],
+      },
+      { n: 2, takes: [2], edits: [wrote('out.txt', 'Made\n')] },
+    ],
+  },
+  'an interrupted one, its folder that can’t go back with the one that can, and only what was begun': {
+    ...ONE,
+    turns: [TOTAL],
+    // `one` can't go back, on a branch it isn't on; `two` was never begun; the last can.
+    rows: [
+      row('turn_undo_recoveries', {
+        command_id: idOf('cmd', 9),
+        thread_id: THREAD,
+        plans: JSON.stringify([]),
+        state: 'prepared',
+      }),
+      `UPDATE turn_undo_recoveries SET plans = (SELECT json_array(
+        json_object('cwd', c.value ->> 'path', 'before', json(c.value -> 'before'), 'recovery', json(c.value -> 'after'),
+          'paths', json('["src/total.ts"]'), 'begun', json('true')),
+        json_object('cwd', c.value ->> 'path', 'before', json(c.value -> 'before'),
+          'recovery', json_set(c.value -> 'after', '$.branch', 'refs/heads/gone'), 'paths', json('["added.txt"]'), 'begun', json('false')),
+        json_object('cwd', c.value ->> 'path', 'before', json(c.value -> 'before'),
+          'recovery', json_set(c.value -> 'after', '$.branch', 'refs/heads/gone'), 'paths', json('["added.txt"]')))
+        FROM turn_deliveries d, json_each(d.checkpoints) c)`,
+    ],
+    since: [wrote('src/total.ts', 'export const total = 1\n')],
+  },
+  'a call set aside by a session of the thread’s': {
+    ...ONE,
+    turns: [TOTAL],
+    rows: [
+      ...[2, 3].map((n) =>
+        row('provider_sessions', {
+          id: idOf('sess', n),
+          project_id: PROJECT,
+          thread_id: n === 2 ? THREAD : OTHER_THREAD,
+          agent_id: 'codex',
+          state: 'completed',
+          started_at: at(-5),
+        }),
+      ),
+      ...[2, 3].map((n) =>
+        row('permission_requests', {
+          id: idOf('perm', n),
+          project_id: PROJECT,
+          provider_session_id: idOf('sess', n),
+          tool_call_id: `call-${n}`,
+          tool_kind: 'execute',
+          title: 'Run it',
+          raw_input: '{}',
+          options: '[]',
+          action_digest: 'digest',
+          state: 'open',
+          received_at: at(-4),
+        }),
+      ),
+      ...[2, 3].map((n) => attentionRow(n, { kind: 'permission', permission_request_id: idOf('perm', n), payload: '{"setAside":true}' })),
     ],
   },
 
@@ -325,7 +403,15 @@ describe.skipIf(process.platform === 'win32')('turns undone, for the Rust', () =
             makeRepository(app, one.since ?? [])
             const answers: Array<unknown> = []
             for (const { item, command } of one.asks) {
-              yield* recoverTurnUndo(THREAD)
+              const recovered = yield* Effect.result(recoverTurnUndo(THREAD))
+              if (Result.isFailure(recovered)) {
+                answers.push(
+                  recovered.failure instanceof UndoRefused
+                    ? { why: recovered.failure.code?.why, files: recovered.failure.files }
+                    : { failed: (recovered.failure as { readonly _tag: string })._tag },
+                )
+                continue
+              }
               const asked = { envelope: envelope(item, command), itemId: idOf('item', item) }
               const answer = yield* Effect.result(undoConversation(asked))
               answers.push(

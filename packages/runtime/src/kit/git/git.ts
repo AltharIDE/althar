@@ -444,11 +444,16 @@ const runProcess = (
 /**
  * Of `paths`, those git leaves out of a worktree for its ignore rules (its own .gitignore files, its info/exclude, the
  * person's global ignores): a file it doesn't track that one of them matches. Asked on its input, never in its arguments.
+ * `env` is over Althar's own, as for another index and worktree than the folder's.
  */
-export const ignoredAmong = (cwd: string, paths: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<string>, GitFailed> => {
+export const ignoredAmong = (
+  cwd: string,
+  paths: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {},
+): Effect.Effect<ReadonlyArray<string>, GitFailed> => {
   if (paths.length === 0) return Effect.succeed([])
   const args = ['check-ignore', '-z', '--stdin']
-  return Effect.flatMap(runProcess(60_000, cwd, args, {}, paths.map((path) => path + '\0').join('')), (result) => {
+  return Effect.flatMap(runProcess(60_000, cwd, args, env, paths.map((path) => path + '\0').join('')), (result) => {
     const code = result.error === null ? 0 : typeof result.error.code === 'number' ? result.error.code : 128
     // 1: none of them is ignored.
     if (code === 1) return Effect.succeed([])
@@ -514,13 +519,20 @@ export const untouched = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>):
 /**
  * What a worktree holds, as a tree id: tracked and untracked files alike,
  * ignored ones aside, so any edit changes it. It stages into a copy of the
- * index, leaving the agent's own staging as it was.
+ * index, leaving the agent's own staging as it was. Files at `paths` are in it
+ * though they are ignored: each a file, or nothing there.
  */
-export const treeOf = (cwd: string): Effect.Effect<string, GitFailed> =>
+export const treeOf = (cwd: string, paths: ReadonlyArray<string> = []): Effect.Effect<string, GitFailed> =>
   Effect.acquireUseRelease(
     indexCopy(cwd, ['add', '-A']),
     (copy) =>
-      Effect.andThen(run(60_000, cwd, ['add', '-A'], { GIT_INDEX_FILE: copy }), run(60_000, cwd, ['write-tree'], { GIT_INDEX_FILE: copy })),
+      Effect.gen(function* () {
+        const env = { GIT_INDEX_FILE: copy }
+        yield* run(60_000, cwd, ['add', '-A'], env)
+        const asked = paths.map((path) => path + '\0').join('')
+        if (asked !== '') yield* run(60_000, cwd, ['update-index', '--add', '--remove', '-z', '--stdin'], env, false, asked)
+        return yield* run(60_000, cwd, ['write-tree'], env)
+      }),
     // The index's copy goes as best it can: a folder git still holds a moment after it exits leaves the tree as it was read.
     (copy) => cleanUp(dirname(copy), "where a worktree's tree was read"),
   )

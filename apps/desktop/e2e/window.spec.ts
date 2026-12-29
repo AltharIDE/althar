@@ -17,11 +17,6 @@ import { openFirstProject } from './driver/flows'
  * display has none of; the close really closes.
  */
 
-declare global {
-  // What the window's own buttons reached, in the main process.
-  var windowCalls: Array<string> | undefined
-}
-
 test('draws the window’s own chrome off a Mac, and its buttons reach the window', async () => {
   test.skip(process.platform === 'darwin', 'macOS keeps the system menu bar and traffic lights')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -57,11 +52,7 @@ test('draws the window’s own chrome off a Mac, and its buttons reach the windo
     await expect(app.window.getByRole('button', { name: 'Maximize the window' })).toBeVisible()
 
     // The close really closes: it is the last window, so the app goes with it.
-    const closed = app.window.closed()
-    const exited = app.ended()
-    await app.window.getByRole('button', { name: 'Close the window' }).click()
-    await closed
-    await exited
+    await app.pressClose()
   } finally {
     await app.close()
   }
@@ -112,16 +103,11 @@ test('closes from the first screen, before any project', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home)
   try {
-    // The close really closes: it is the last window and there is no project yet, so the app goes with it.
-    const closed = app.window.closed()
-    const exited = app.ended()
     // The launch's veil is decoration over the first screen until the launch has opened, then lets the pointer through.
     // Waiting for that is waiting for the window to be usable, as a person waits for the launch to open.
     await app.window.still()
-    // The window goes as it is clicked, so there is nothing after the click to wait for.
-    await app.window.getByRole('button', { name: 'Close the window' }).click()
-    await closed
-    await exited
+    // The close really closes: it is the last window and there is no project yet, so the app goes with it.
+    await app.pressClose()
   } finally {
     await app.close()
   }

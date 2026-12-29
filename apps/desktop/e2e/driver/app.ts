@@ -341,6 +341,8 @@ export interface App {
   /** Catches what the bar's buttons ask of the window, keeping whether it is maximized: a test's display has no window manager. */
   catchButtons(): Promise<void>
   buttons(): Promise<ReadonlyArray<'minimize' | 'maximize' | 'unmaximize'>>
+  /** Presses the window's own close, on its last window, until the window has gone and the app with it, as it means to. */
+  pressClose(): Promise<void>
   readonly attention: Attention
   readonly menu: AppMenu
   readonly tray: Tray

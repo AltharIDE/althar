@@ -2,7 +2,7 @@ import { UndoTurnResult, UserMessageItem } from '@althar/contracts'
 import type { CommandEnvelope, ProjectId } from '@althar/domain'
 import { resolve, sep } from 'node:path'
 import { Commands } from '@althar/persistence-sqlite'
-import { Effect, Schema } from 'effect'
+import { Effect, Result, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { UndoRefused } from '../../kit/errors/errors'
@@ -36,8 +36,16 @@ const RestorePlans = Schema.Array(
     before: TurnSnapshot,
     recovery: TurnSnapshot,
     paths: Schema.Array(Schema.String),
+    begun: Schema.optional(Schema.Boolean),
   }),
 )
+
+/** Keeps how far an undo has come: which of its folders it began to write. */
+const keepPlans = (commandId: string, plans: ReadonlyArray<RestorePlan>) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`UPDATE turn_undo_recoveries SET plans = ${JSON.stringify(plans)} WHERE command_id = ${commandId}`,
+  ).pipe(Effect.asVoid)
 
 /** Snapshot before delivery, rather than when a queued prompt was typed. */
 export const checkpointBeforeTurn = (threadId: string, deliveryId: string) =>
@@ -75,15 +83,32 @@ export const checkpointAfterTurn = (deliveryId: string) =>
     yield* sql`UPDATE turn_deliveries SET checkpoints = ${JSON.stringify(completed)} WHERE id = ${deliveryId}`
   })
 
-/** A prepared recovery is durable before any files move. A completed command and its receipt agree in one transaction. */
+/**
+ * A prepared recovery is durable before any files move. A completed command and its receipt agree in one transaction. Only
+ * what was begun goes back: a folder never written holds the person's work, whatever they did in it since. Each goes back
+ * though another can't, and once: where one is refused, the next try leaves the others as they are.
+ */
 export const recoverTurnUndo = (threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const rows = yield* sql<{ commandId: string; plans: string }>`
       SELECT command_id, plans FROM turn_undo_recoveries WHERE thread_id = ${threadId} AND state = 'prepared'`
     for (const row of rows) {
-      const plans = yield* Schema.decodeUnknownEffect(RestorePlans)(JSON.parse(row.plans))
-      for (const plan of plans.toReversed()) yield* rollBackRestore(plan)
+      let plans: ReadonlyArray<RestorePlan> = yield* Schema.decodeUnknownEffect(RestorePlans)(JSON.parse(row.plans))
+      const failures: Array<Effect.Error<ReturnType<typeof rollBackRestore>>> = []
+      for (const plan of plans.toReversed()) {
+        if (plan.begun === false) continue
+        const back = yield* Effect.result(rollBackRestore(plan))
+        if (Result.isFailure(back)) {
+          failures.push(back.failure)
+          continue
+        }
+        plans = plans.map((one) => (one === plan ? { ...plan, begun: false } : one))
+        yield* keepPlans(row.commandId, plans)
+      }
+      // The first is said: what it names is what the person looks at first.
+      const [first] = failures
+      if (first !== undefined) return yield* Effect.fail(first)
       yield* sql`UPDATE turn_undo_recoveries SET state = 'recovered' WHERE command_id = ${row.commandId}`
     }
   })
@@ -229,7 +254,14 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
     // No mutation before every folder and every returned attachment has been checked.
     yield* sql`INSERT OR REPLACE INTO turn_undo_recoveries ${sql.insert({ commandId: input.envelope.commandId, threadId: target.threadId, plans: JSON.stringify(plans), state: 'prepared' })}`
     return yield* Effect.gen(function* () {
-      for (const plan of plans) yield* applyRestore(plan)
+      for (const [n, plan] of plans.entries())
+        yield* applyRestore(
+          plan,
+          keepPlans(
+            input.envelope.commandId,
+            plans.map((one, at) => ({ ...one, begun: at <= n })),
+          ),
+        )
       return yield* commands.execute({
         envelope: input.envelope,
         projectId: target.projectId,
@@ -245,7 +277,9 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
               WHERE thread_id = ${target.threadId} AND undone_at = ${at} AND user_input_id IS NOT NULL)))`
           // Outstanding permission/question cards from the discarded suffix must not reach a new session.
           yield* sql`UPDATE attention_requests SET state = 'withdrawn' WHERE task_id = ${target.taskId} AND state = 'open'
-            AND (thread_id = ${target.threadId} OR id IN (
+            AND (thread_id = ${target.threadId} OR permission_request_id IN (
+              SELECT r.id FROM permission_requests r JOIN provider_sessions s ON s.id = r.provider_session_id
+              WHERE s.thread_id = ${target.threadId}) OR id IN (
               SELECT subject_id FROM thread_items
               WHERE thread_id = ${target.threadId} AND undone_at = ${at} AND kind = 'question'))`
           const [version] = yield* sql<{

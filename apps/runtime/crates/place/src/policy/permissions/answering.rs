@@ -153,6 +153,12 @@ impl Permissions {
             .await
     }
 
+    /// Forgets what the person allowed on a task while its agent went on without it, as its conversation is undone: the
+    /// call they answered is no longer in it, so one made afresh is asked about again.
+    pub fn forget_allowed(&self, task_id: &str, thread_id: &str) {
+        self.shared.state.forget_allowed(task_id, thread_id);
+    }
+
     /// Notes that a request waiting on the person reached a paired device, and when, so its card says where else it reached
     /// them: only the first device, and only while it waits. The turn isn't held by it.
     pub async fn reached(

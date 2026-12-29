@@ -44,6 +44,27 @@ const standing = ({ database, projects, tasks }: Busy) => {
     )
     .run(red)
   store.prepare(`INSERT INTO task_waits (task_id, on_task_id, created_at) VALUES (?, ?, ?)`).run(waits, asks, at)
+  // One that settled, and was shipped again after: that run came to nothing, and the task's time is still the one before's.
+  const again = store.prepare(`SELECT id FROM tasks WHERE state = 'done' AND slug = 'old-task-1'`).get() as { id: string } | undefined
+  if (again === undefined) return assert.fail('a settled task')
+  for (const [n, state, begun] of [
+    [1, 'succeeded', '2026-10-01T08:00:00.000Z'],
+    [2, 'cancelled', '2026-10-01T10:00:00.000Z'],
+  ] as const) {
+    const [run, one] = [`run_${String(n).padStart(32, '0')}`, `ratt_${String(n).padStart(32, '0')}`]
+    store
+      .prepare(
+        `INSERT INTO runs (id, project_id, task_id, workflow_version_id, policy_id, state, created_at)
+         SELECT ?, project_id, ?, workflow_version_id, policy_id, ?, ? FROM runs WHERE task_id = ? LIMIT 1`,
+      )
+      .run(run, again.id, state, begun, asks)
+    store
+      .prepare(
+        `INSERT INTO run_attempts (id, project_id, run_id, attempt_number, device_id, controller_instance_id, state, started_at)
+         SELECT ?, r.project_id, r.id, 1, a.device_id, a.controller_instance_id, a.state, ? FROM runs r, run_attempts a WHERE r.id = ? LIMIT 1`,
+      )
+      .run(one, begun, run)
+  }
   store.close()
 }
 
@@ -131,6 +152,8 @@ describe('a store whose cards are written behind its record', () => {
       const shown = yield* Effect.forEach(store.projects, (projectId) => runtimes.ts.GetBoard({ projectId }))
       const phases = new Set(shown.flatMap(({ tasks }) => tasks.map(({ phase }) => phase)))
       assert.includeMembers([...phases], ['ready', 'settled', 'stopped', 'waiting'])
+      const shipped = shown.flatMap(({ tasks }) => tasks).find(({ slug }) => slug === 'old-task-1')
+      assert.strictEqual(shipped?.startedAt, '2026-10-01T08:00:00.000Z')
       yield* comeToTheSame(runtimes, store)
     }).pipe(Effect.scoped),
   )

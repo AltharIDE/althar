@@ -66,6 +66,9 @@ pub struct RestorePlan {
     pub before: TurnSnapshot,
     pub recovery: TurnSnapshot,
     pub paths: Vec<String>,
+    /// Whether its first file may have been written: so taken unless an undo that keeps it says not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub begun: Option<bool>,
 }
 
 /// The names in git's output, each ended by a null.
@@ -91,10 +94,16 @@ async fn stands(git: &Git, cwd: &Path) -> Result<(String, String), GitFailed> {
     Ok((head, branch.await?))
 }
 
-/// Keeps what a folder holds under `at`: untracked files too, but not ignored output. It never moves HEAD.
-pub async fn take_snapshot(git: &Git, cwd: &Path, at: &str) -> Result<TurnSnapshot, GitFailed> {
+/// Keeps what a folder holds under `at`: untracked files too, but not ignored output, unless it is at one of `paths`. It
+/// never moves HEAD. Of a submodule it holds the commit alone: what a turn left uncommitted inside one stays as it is.
+pub async fn take_snapshot(
+    git: &Git,
+    cwd: &Path,
+    at: &str,
+    paths: &[String],
+) -> Result<TurnSnapshot, GitFailed> {
     let (head, branch) = stands(git, cwd).await?;
-    let tree = git.tree_of(cwd).await?;
+    let tree = git.tree_with(cwd, paths).await?;
     let commit = git.commit_tree(cwd, &tree, &head, "Althar chat checkpoint");
     let commit = commit.await?;
     git.git(cwd, ["update-ref", at, &commit]).await?;
@@ -172,9 +181,13 @@ fn at_path(path: &Path) -> Restored<Option<std::fs::FileType>> {
     }
 }
 
-/// That each path is a plain file as `expected` has it, or nothing where it has none: never a link out of the worktree,
-/// nor one in a folder above it.
-fn check_plain(cwd: &Path, paths: &[String], expected: &BTreeMap<String, String>) -> Restored<()> {
+/// That each path is a plain file as `expected` has it, or nothing where it has none, or either without it: never a link
+/// out of the worktree, nor one in a folder above it.
+fn check_plain(
+    cwd: &Path,
+    paths: &[String],
+    expected: Option<&BTreeMap<String, String>>,
+) -> Restored<()> {
     for path in paths {
         let refused = |why| Err(RestoreError::Refused(why, vec![path.clone()]));
         if !inside(path) {
@@ -187,9 +200,11 @@ fn check_plain(cwd: &Path, paths: &[String], expected: &BTreeMap<String, String>
             }
         }
         let found = at_path(&cwd.join(path))?;
-        let as_expected = match expected.get(path) {
-            Some(mode) => plain(mode) && found.is_none_or(|found| found.is_file()),
-            None => found.is_none(),
+        let file = found.is_none_or(|found| found.is_file());
+        let as_expected = match expected.map(|expected| expected.get(path)) {
+            Some(Some(mode)) => plain(mode) && file,
+            Some(None) => found.is_none(),
+            None => file,
         };
         if !as_expected {
             return refused(UndoRefusedWhy::FileChanged);
@@ -210,10 +225,10 @@ async fn on_disk(
 async fn plain_paths(
     cwd: &Path,
     paths: &[String],
-    expected: BTreeMap<String, String>,
+    expected: Option<BTreeMap<String, String>>,
 ) -> Restored<()> {
     let (cwd, paths) = (cwd.to_owned(), paths.to_vec());
-    let check = move || check_plain(&cwd, &paths, &expected);
+    let check = move || check_plain(&cwd, &paths, expected.as_ref());
     on_disk(UndoRefusedWhy::Unchecked, check).await
 }
 
@@ -223,8 +238,9 @@ async fn check(git: &Git, cwd: &Path, expected: &TurnSnapshot, paths: &[String])
         return Err(RestoreError::why(UndoRefusedWhy::BranchChanged));
     }
     let entries = entries(git, cwd, &expected.at, paths).await?;
-    plain_paths(cwd, paths, entries).await?;
-    let current = git.tree_of(cwd).await?;
+    plain_paths(cwd, paths, Some(entries)).await?;
+    // Whatever is ignored now: the turn, or another part of this undo, may have written the rules.
+    let current = git.tree_with(cwd, paths).await?;
     let conflicts = changed_paths(git, cwd, &expected.at, &current, Some(paths)).await?;
     if !conflicts.is_empty() {
         return Err(RestoreError::Refused(UndoRefusedWhy::Edited, conflicts));
@@ -248,27 +264,87 @@ pub async fn plan_restore(
     recovery: &str,
     affected: Option<&[String]>,
 ) -> Restored<RestorePlan> {
-    let paths = match affected {
+    let mut paths = match affected {
         Some(paths) => paths.to_vec(),
         None => changed_paths(git, cwd, &before.at, &after.at, None).await?,
     };
-    check(git, cwd, after, &paths).await?;
+    // A name that isn't UTF-8 reads as another, which nothing is at: it would count as put back and stay as it is.
+    let unread = paths
+        .iter()
+        .filter(|path| path.contains(char::REPLACEMENT_CHARACTER));
+    let unread: Vec<String> = unread.cloned().collect();
+    if !unread.is_empty() {
+        return Err(RestoreError::Refused(UndoRefusedWhy::Unchecked, unread));
+    }
     let original = entries(git, cwd, &before.at, &paths).await?;
+    // One the ignore rules left out as the turn began may have been there, a `.env` say, and comes up as new only because
+    // the turn took its line out of a `.gitignore`: it is nobody's turn's, so no undo removes it.
+    let new = paths.iter().filter(|path| !original.contains_key(*path));
+    let new: Vec<String> = new.cloned().collect();
+    let left_out = git.ignored_at(cwd, &before.at, &new).await?;
+    let left_out: HashSet<String> = left_out.into_iter().collect();
+    paths.retain(|path| !left_out.contains(path));
+    check(git, cwd, after, &paths).await?;
     if original.values().any(|mode| !plain(mode)) {
         return Err(RestoreError::Refused(UndoRefusedWhy::Link, paths));
     }
     Ok(RestorePlan {
         cwd: cwd.to_string_lossy().into_owned(),
         before: before.clone(),
-        recovery: take_snapshot(git, cwd, recovery).await?,
+        recovery: take_snapshot(git, cwd, recovery, &paths).await?,
         paths,
+        begun: None,
     })
+}
+
+/// Who may read and write each file now: git writes a file anew as anyone's to read.
+#[cfg(unix)]
+fn permissions(cwd: &Path, present: &BTreeMap<String, String>) -> Vec<(PathBuf, u32)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let kept = present.iter().filter_map(|(path, mode)| {
+        let path = cwd.join(path);
+        let now = std::fs::symlink_metadata(&path).ok()?.permissions().mode() & 0o666;
+        // Run by whoever may read it, where git has it run.
+        let runs = if mode == "100755" {
+            (now & 0o444) >> 2
+        } else {
+            0
+        };
+        Some((path, now | runs))
+    });
+    kept.collect()
+}
+
+#[cfg(unix)]
+fn permit(kept: Vec<(PathBuf, u32)>) -> Restored<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (path, mode) in kept {
+        if std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).is_err() {
+            return Err(RestoreError::why(UndoRefusedWhy::Unrestored));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn permissions(_: &Path, _: &BTreeMap<String, String>) -> Vec<(PathBuf, u32)> {
+    Vec::new()
+}
+
+#[cfg(not(unix))]
+fn permit(_: Vec<(PathBuf, u32)>) -> Restored<()> {
+    Ok(())
 }
 
 /// Writes a plan's paths as `snapshot` has them. They have all been checked before the first is written.
 async fn put_back(git: &Git, plan: &RestorePlan, snapshot: &TurnSnapshot) -> Restored<()> {
     let cwd = PathBuf::from(&plan.cwd);
     let present = entries(git, &cwd, &snapshot.at, &plan.paths).await?;
+    let allowed = {
+        let (cwd, present) = (cwd.clone(), present.clone());
+        let read = tokio::task::spawn_blocking(move || permissions(&cwd, &present)).await;
+        read.map_err(|_| RestoreError::why(UndoRefusedWhy::Unrestored))?
+    };
     let gone = plan
         .paths
         .iter()
@@ -302,13 +378,19 @@ async fn put_back(git: &Git, plan: &RestorePlan, snapshot: &TurnSnapshot) -> Res
         }
         Ok::<(), GitFailed>(())
     });
-    Ok(written.await??)
+    written.await??;
+    on_disk(UndoRefusedWhy::Unrestored, move || permit(allowed)).await
 }
 
-/// Puts a folder's files back, checked once more first.
-pub async fn apply_restore(git: &Git, plan: &RestorePlan) -> Restored<()> {
+/// Puts a folder's files back, checked once more first. `begins` is told before the first is written.
+pub async fn apply_restore<E: From<RestoreError>>(
+    git: &Git,
+    plan: &RestorePlan,
+    begins: impl Future<Output = Result<(), E>>,
+) -> Result<(), E> {
     check(git, Path::new(&plan.cwd), &plan.recovery, &plan.paths).await?;
-    put_back(git, plan, &plan.before).await
+    begins.await?;
+    Ok(put_back(git, plan, &plan.before).await?)
 }
 
 /// Puts a folder back as it was before a restore that was interrupted, or whose conversation wasn't kept: refused where
@@ -319,7 +401,8 @@ pub async fn roll_back_restore(git: &Git, plan: &RestorePlan) -> Restored<()> {
     if stands(git, cwd).await? != (recovery.head.clone(), recovery.branch.clone()) {
         return Err(RestoreError::why(UndoRefusedWhy::InterruptedBranch));
     }
-    let current = git.tree_of(cwd).await?;
+    plain_paths(cwd, &plan.paths, None).await?;
+    let current = git.tree_with(cwd, &plan.paths).await?;
     let from_before = changed_paths(git, cwd, &plan.before.at, &current, paths).await?;
     let from_before: HashSet<String> = from_before.into_iter().collect();
     let mut conflicts = changed_paths(git, cwd, &recovery.at, &current, paths).await?;
@@ -328,7 +411,5 @@ pub async fn roll_back_restore(git: &Git, plan: &RestorePlan) -> Restored<()> {
         let why = UndoRefusedWhy::InterruptedFiles;
         return Err(RestoreError::Refused(why, conflicts));
     }
-    let entries = entries(git, cwd, &current, &plan.paths).await?;
-    plain_paths(cwd, &plan.paths, entries).await?;
     put_back(git, plan, recovery).await
 }

@@ -24,6 +24,7 @@ pub mod push_guard;
 mod redact;
 pub mod ref_stamps;
 pub mod remotes;
+pub mod rules;
 mod runner;
 pub mod said;
 pub mod same_content;

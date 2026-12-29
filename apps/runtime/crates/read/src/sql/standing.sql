@@ -5,7 +5,11 @@ SELECT k.project_id, t.id AS thread_id, k.title, k.slug, k.state, k.settled_at, 
   p.id AS plan_id, p.state AS plan_state, p.parameters, p.starts_at, p.proposed_at,
   r.state AS run_state, r.created_at AS run_at, r.plan_id AS run_plan,
   -- Its latest attempt: carried on after a stop, the run is timed from there, not across the time it stood still.
-  (SELECT max(started_at) FROM run_attempts WHERE run_id = r.id) AS attempt_at,
+  -- Settled, it is timed to when it settled: from the last attempt before that, not one of a later run that came to nothing.
+  CASE WHEN k.settled_at IS NOT NULL AND r.state <> 'running' AND r.created_at > k.settled_at
+    THEN (SELECT max(ra.started_at) FROM run_attempts ra JOIN runs rr ON rr.id = ra.run_id
+      WHERE rr.task_id = k.id AND ra.started_at <= k.settled_at)
+    ELSE (SELECT max(started_at) FROM run_attempts WHERE run_id = r.id) END AS attempt_at,
   (SELECT n.node_key FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
     WHERE e.run_id = r.id AND a.state IN ('admitted', 'running', 'held') ORDER BY a.admitted_at DESC LIMIT 1) AS step,
   -- Its Ship's stop past its push, kept on its run as it gets there.
