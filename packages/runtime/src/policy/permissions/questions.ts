@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { type CommandEnvelope, Ids, newId, type ProjectId } from '@althar/domain'
-import { Commands, type Ledger } from '@althar/persistence-sqlite'
+import { canonicalJson, Commands, type Ledger, sha256Hex } from '@althar/persistence-sqlite'
 import {
   type FieldAnswer,
   type Question,
@@ -66,6 +66,14 @@ export interface QuestionPayload {
    * (workflow/busy/busy.ts). Gone once told.
    */
   readonly waitsForPlace?: string
+  /** The message its answer was put in the thread's queue as, where its agent had gone: while that waits, the queue says it. */
+  readonly toldAs?: string
+  /**
+   * What is owed of its telling (a work item, store/records/followUps.ts), kept with the answer: until that is over, the answer
+   * is on its way to the agent that asked, or to the queue, in this launch or the next. A replay leaves the answer to it
+   * (store/threads/threads.ts). An earlier release kept the launch that told it here, which owes nothing.
+   */
+  readonly telling?: string
   /** Withdrawn because the agent took it back or its turn was stopped. */
   readonly withdrawn?: 'turn'
   /** Whether to run an automation, which Althar asks: its answer is told to nobody. */
@@ -82,7 +90,7 @@ export type Answered =
       readonly taskId: string | null
       readonly projectId: ProjectId
       readonly body: string
-      /** A coordinator's: the telling, owed with the answer. Told, it is done with (`forgo`); let go of (`drop`), the next launch tells it. */
+      /** The telling, owed with the answer until it is over (`tellAnswer`); none where nobody is told, as of a question of Althar's own. */
       readonly owed?: Owed
     }
 
@@ -188,8 +196,8 @@ export const touchQuestion = (attentionId: string) =>
 export const answeredOnce = (attentionId: string) =>
   `cmd_${createHash('sha256').update(`answered\u0000${attentionId}`).digest('hex').slice(0, 32)}`
 
-/** The person's answer to a question of a coordinator that has gone, as it is told to the one on its thread next. */
-export const answerTold = (threadId: string, attentionId: string) =>
+/** The person's answer to a question whose agent has gone, as it is told to the one on its thread next. */
+export const answerEnvelope = (threadId: string, attentionId: string) =>
   Effect.flatMap(Instance, ({ personId }) =>
     envelope('thread.send', { threadId, answered: attentionId }, answeredOnce(attentionId), personId),
   )
@@ -201,6 +209,96 @@ export const earlierWords = (payload: QuestionPayload) =>
     ...answerWords(payload.fields, payload.answers ?? {}),
   ].join('\n')
 
+/** Keeps which message of the thread's queue tells an answer (`toldAs`), in the transaction that puts it there. */
+export const answerQueued = (attentionId: string, inputId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE id = ${attentionId} AND kind = 'question'`
+    if (row === undefined) return
+    const payload = JSON.parse(row.payload) as QuestionPayload
+    yield* change('attention_requests', attentionId, { payload: JSON.stringify({ ...payload, toldAs: inputId } satisfies QuestionPayload) })
+  })
+
+/**
+ * Tells an answer to the agent on its thread next, as `telling` does, ending what was owed of it once that is over. One that
+ * couldn't be put in the thread's queue is told again as what follows from the answer (workflow/tasks/situations.ts). Queued,
+ * with its agent not started, it stays owed for the next launch to start one, unless there is none to start; and so does one
+ * the runtime closed on.
+ */
+export const tellAnswer = <A, E, R>(
+  attentionId: string,
+  { owed }: Extract<Answered, { readonly told: false }>,
+  telling: Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    if (owed === undefined) return yield* Effect.asVoid(telling)
+    const followUps = yield* FollowUps
+    const queued = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const rows = yield* sql`
+        SELECT 1 FROM attention_requests WHERE id = ${attentionId} AND payload ->> '$.toldAs' IS NOT NULL`
+      return rows.length > 0
+    }).pipe(Effect.catchCause(() => Effect.succeed(false)))
+    yield* telling.pipe(
+      Effect.andThen(followUps.forgo(owed)),
+      Effect.tapError((error) =>
+        (error as { _tag?: string } | null)?._tag === 'CoordinatorUnavailable' ? followUps.forgo(owed) : Effect.void,
+      ),
+      Effect.onError((cause) =>
+        Cause.hasInterrupts(cause)
+          ? followUps.drop(owed)
+          : Effect.flatMap(queued, (kept) => (kept ? followUps.drop(owed) : followUps.release(owed))),
+      ),
+    )
+  })
+
+/** Where a store that had messages before keeps that its answers queued before `toldAs` have been given their questions. */
+const LINKED = 'questions.queued_answers_linked'
+
+/**
+ * Gives each answer an earlier release left in a thread's queue its question (`toldAs`), which that release didn't keep: once
+ * for a store, before any session starts; a new one, with no message yet, has none to give and keeps nothing. The command that
+ * queued it named the question, and its receipt keeps the digest of what it carried, so each question answered on the thread is
+ * tried against that, and only its own matches, whatever words others were answered in, and when. One still owed its telling
+ * is given what is owed (`telling`), which one release owed without keeping so.
+ */
+export const linkQueuedAnswers = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const done = yield* sql`SELECT 1 FROM settings WHERE key = ${LINKED}`
+  if (done.length > 0) return
+  const said = yield* sql`SELECT 1 FROM user_inputs LIMIT 1`
+  if (said.length === 0) return
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const waiting = yield* sql<{ id: string; threadId: string; payloadDigest: string }>`
+        SELECT u.id, u.thread_id, r.payload_digest FROM user_inputs u CROSS JOIN actors a
+        JOIN command_receipts r ON r.actor_id = a.id AND r.command_id = u.command_id
+        WHERE u.state IN ('queued', 'noted') AND u.sender_kind = 'internal' AND r.command_type = 'thread.send'`
+      for (const threadId of new Set(waiting.map((input) => input.threadId))) {
+        const told = new Map(waiting.flatMap((input) => (input.threadId === threadId ? [[input.payloadDigest, input.id] as const] : [])))
+        const asked = yield* sql<{ id: string }>`
+          SELECT id FROM attention_requests WHERE thread_id = ${threadId} AND kind = 'question' AND state = 'answered'`
+        for (const { id } of asked) {
+          // As `Commands.execute` makes a receipt's digest.
+          const carried = { commandType: 'thread.send', onBehalfOf: null, payload: { threadId, answered: id } }
+          const input = told.get(sha256Hex(canonicalJson(carried)))
+          if (input !== undefined) yield* answerQueued(id, input)
+        }
+      }
+      const owed = yield* sql<{ id: string; owed: string; payload: string }>`
+        SELECT q.id, w.id AS owed, q.payload FROM work_items w JOIN attention_requests q ON q.id = w.subject_id
+        WHERE w.kind = 'call_closed' AND w.state = 'claimed' AND q.kind = 'question' AND q.state = 'answered'`
+      for (const one of owed) {
+        const payload = JSON.parse(one.payload) as QuestionPayload
+        yield* change('attention_requests', one.id, {
+          payload: JSON.stringify({ ...payload, telling: one.owed } satisfies QuestionPayload),
+        })
+      }
+      yield* sql`INSERT INTO settings ${sql.insert({ key: LINKED, value: 'true', updatedAt: yield* timestamp })}`
+    }),
+  )
+}).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not give the answers queued before their questions', cause)))
+
 type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom | Instance | Live | FollowUps
 
 export class Questions extends Context.Service<
@@ -208,7 +306,10 @@ export class Questions extends Context.Service<
   {
     /** Asks the person: the adapter's `onQuestion`. */
     ask(context: AskContext, question: Question): Effect.Effect<QuestionAnswer>
-    /** The person's answer, field by field; its decision keeps the client it came over (`sender`) and the envelope's device. */
+    /**
+     * The person's answer, field by field; its decision keeps the client it came over (`sender`) and the envelope's device.
+     * Not told, as by `tell`, it is the caller's to queue (`Sessions.send`, `answers`), by `tellAnswer`.
+     */
     answer(input: {
       readonly envelope: CommandEnvelope
       readonly sender?: DecisionSender
@@ -232,6 +333,7 @@ export class Questions extends Context.Service<
       const followUps = yield* FollowUps
       const waiting = new Map<string, Waiting>()
       const run = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
+      yield* run(linkQueuedAnswers)
 
       /** Withdraws a question still open: the agent took it back, or its turn was stopped. Only the first call does anything. */
       const withdraw = (attentionId: string, waiter: Waiting) =>
@@ -358,7 +460,8 @@ export class Questions extends Context.Service<
           const answers: Record<string, FieldAnswer> = {}
           for (const field of payload.fields) {
             const said = input.answers[field.id]
-            const values = (said?.values ?? []).filter((value) => field.options.some((option) => option.value === value))
+            // Each option picked counts once, however often it was sent.
+            const values = [...new Set(said?.values)].filter((value) => field.options.some((option) => option.value === value))
             const written = takesWords(field) ? (said?.words?.trim() ?? '') : ''
             // A number asked for is a number: other words would reach the agent as nothing.
             const words = field.type === 'number' && !Number.isFinite(Number(written)) ? '' : written
@@ -368,9 +471,9 @@ export class Questions extends Context.Service<
             answers[field.id] = { values: picked, ...(words === '' ? {} : { words }) }
           }
           const words = answerWords(payload.fields, answers)
-          // The coordinator that asked may have gone: that the one on its thread next is told is owed with the answer, as
-          // nobody can give it again. A task's is told by its runs, and Althar's own question to nobody.
-          const tells = row.taskId === null && input.keep !== true && payload.automationId === undefined
+          // The agent that asked may have gone: that the one on its thread next is told is owed with the answer, as nobody can
+          // give it again. One kept is owed once it is told (`tell`), and Althar's own question is told to nobody.
+          const tells = input.keep !== true && payload.automationId === undefined
           let owed: Owed | undefined
           yield* commands
             .execute({
@@ -381,6 +484,7 @@ export class Questions extends Context.Service<
                 const [now] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${input.attentionId}`
                 if (now?.state !== 'open') return yield* new AttentionClosed({ attentionId: input.attentionId })
                 const at = yield* timestamp
+                if (tells) owed = yield* owes(row.projectId, payload.threadId, input.attentionId)
                 const revision = yield* moveAttention(input.attentionId, {
                   to: 'answered',
                   set: {
@@ -389,6 +493,7 @@ export class Questions extends Context.Service<
                       ...payload,
                       answers,
                       ...(input.keep === true ? { waitsForPlace: at } : {}),
+                      ...(owed === undefined ? {} : { telling: owed.id }),
                     } satisfies QuestionPayload),
                   },
                   by: 'Questions.answer',
@@ -426,23 +531,13 @@ export class Questions extends Context.Service<
                 })
                 yield* touchQuestion(input.attentionId)
                 yield* releaseSession(payload.sessionId)
-                if (tells)
-                  owed = yield* followUps.owe(row.projectId, {
-                    _tag: 'AttentionClosed',
-                    threadId: payload.threadId,
-                    attentionId: input.attentionId,
-                    outcome: 'answered',
-                  })
               }),
             })
             .pipe(Effect.onError(() => Effect.suspend(() => (owed === undefined ? Effect.void : followUps.drop(owed)))))
           yield* live.publish({ _tag: 'AttentionClosed', threadId: payload.threadId, attentionId: input.attentionId, outcome: 'answered' })
           // Kept, the agent waiting on it waits on, until there is a place for it to carry on.
           if (input.keep === true) return { told: true, kept: true } as const
-          const answered = yield* told(input.attentionId, { ...payload, answers }, row)
-          if (owed === undefined) return answered
-          if (answered.told) yield* followUps.forgo(owed)
-          return answered.told ? answered : { ...answered, owed }
+          return yield* told(input.attentionId, { ...payload, answers }, row, owed)
         }).pipe(
           Effect.catchTags({
             SqlError: Effect.die,
@@ -453,11 +548,16 @@ export class Questions extends Context.Service<
           }),
         )
 
+      /** An answer's telling, owed in the transaction that writes it. */
+      const owes = (projectId: ProjectId, threadId: string, attentionId: string) =>
+        followUps.owe(projectId, { _tag: 'AttentionClosed', threadId, attentionId, outcome: 'answered' })
+
       /** Tells the agent waiting on an answer, unless its session went meanwhile; then what its thread is told next. */
       const told = (
         attentionId: string,
         payload: QuestionPayload,
         row: { readonly taskId: string | null; readonly projectId: ProjectId },
+        owed: Owed | undefined,
       ) =>
         Effect.gen(function* () {
           const answers = payload.answers ?? {}
@@ -467,13 +567,17 @@ export class Questions extends Context.Service<
             waiter !== undefined &&
             !waiter.released &&
             (yield* Deferred.succeed(waiter.deferred, { action: 'accept', content: questionContent(waiter.question, answers) }))
-          if (reached) return { told: true } as const
+          if (reached) {
+            if (owed !== undefined) yield* followUps.forgo(owed)
+            return { told: true } as const
+          }
           return {
             told: false,
             threadId: payload.threadId,
             taskId: row.taskId,
             projectId: row.projectId,
             body: earlierWords(payload),
+            ...(owed === undefined ? {} : { owed }),
           } as const
         })
 
@@ -481,19 +585,25 @@ export class Questions extends Context.Service<
       const tell = (attentionId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const kept = yield* sql.withTransaction(
-            Effect.gen(function* () {
-              const [row] = yield* sql<{ projectId: ProjectId; taskId: string | null; payload: string; state: string }>`
+          let owed: Owed | undefined
+          const kept = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const [row] = yield* sql<{ projectId: ProjectId; taskId: string | null; payload: string; state: string }>`
                 SELECT project_id, task_id, payload, state FROM attention_requests WHERE id = ${attentionId} AND kind = 'question'`
-              if (row === undefined || row.state !== 'answered') return undefined
-              const { waitsForPlace, ...payload } = JSON.parse(row.payload) as QuestionPayload
-              if (waitsForPlace === undefined) return undefined
-              yield* change('attention_requests', attentionId, { payload: JSON.stringify(payload satisfies QuestionPayload) })
-              return { row, payload }
-            }),
-          )
+                if (row === undefined || row.state !== 'answered') return undefined
+                const { waitsForPlace, ...payload } = JSON.parse(row.payload) as QuestionPayload
+                if (waitsForPlace === undefined) return undefined
+                owed = yield* owes(row.projectId, payload.threadId, attentionId)
+                yield* change('attention_requests', attentionId, {
+                  payload: JSON.stringify({ ...payload, telling: owed.id } satisfies QuestionPayload),
+                })
+                return { row, payload }
+              }),
+            )
+            .pipe(Effect.onError(() => Effect.suspend(() => (owed === undefined ? Effect.void : followUps.drop(owed)))))
           if (kept === undefined) return { told: true } as const
-          return yield* told(attentionId, kept.payload, kept.row)
+          return yield* told(attentionId, kept.payload, kept.row, owed)
         })
 
       /** The session goes: what it asked waits on the thread, no longer on it, so it is at work until it ends. Nothing where it asked nothing. */

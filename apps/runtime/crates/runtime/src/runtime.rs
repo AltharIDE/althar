@@ -248,6 +248,7 @@ impl Runtime {
             background.clone(),
             scope.child(),
         );
+        questions.link_queued().await;
         let permissions = Permissions::new(permissions::Parts {
             ledger: ledger.clone(),
             reads: reads.clone(),

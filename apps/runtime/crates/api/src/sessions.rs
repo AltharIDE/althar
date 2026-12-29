@@ -264,19 +264,18 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
         keep: false,
     });
     let answered = answered.await.map_err(asked.failed())?;
-    let Question::ToTell(tell) = answered else {
+    let Question::ToTell(mut tell) = answered else {
         return Ok(());
     };
     if on.automation {
         return Ok(());
     }
-    // The coordinator that asked has gone: the answer is told to the one on its thread next. Where that fails, it stays owed
-    // with the answer, for the next launch.
+    // The coordinator that asked has gone: the answer is told to the one on its thread next.
     let coordinator = &services.coordinator;
-    let told = coordinator.tell_answer(&given.attention_id, &tell.thread_id, &tell.body);
-    let told = told.await;
-    if told.as_ref().err().is_none_or(is_unavailable) {
-        services.questions.has_told(*tell);
-    }
-    told.map_err(session_failed(services, asked.caller.rules.tag))
+    let (attention_id, thread_id) = (&given.attention_id, tell.thread_id.clone());
+    let body = std::mem::take(&mut tell.body);
+    let telling = coordinator.tell_answer(attention_id, &thread_id, &body);
+    let told = (services.questions).tells(attention_id, *tell, telling, is_unavailable);
+    told.await
+        .map_err(session_failed(services, asked.caller.rules.tag))
 }

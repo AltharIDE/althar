@@ -11,6 +11,7 @@ use althar_record::{Fact, Set, WriteError, Writing, fields, set};
 use althar_rt_place::agents::accounts::Account;
 use althar_rt_place::policy::permissions::move_session;
 use althar_rt_store::ActError;
+use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::{first, rows};
 
 use super::loading::in_live_project;
@@ -252,7 +253,8 @@ pub fn stop_said(stop: StopReport) -> Json {
 pub struct CutShort(pub bool);
 
 /// Ends the turns a session leaves open: one cut short by the agent going leaves no end of its own. One stopped before it
-/// went out was interrupted; any other failed with its agent. The input each was given stays as it was: what was dispatched
+/// went out was interrupted, and so was one the person interrupted whose agent never answered: stopped with its session, it
+/// is their stop all the same. Any other failed with its agent. The input each was given stays as it was: what was dispatched
 /// is never sent again by itself.
 pub fn end_turns(
     writing: &Writing<'_>,
@@ -283,14 +285,18 @@ pub fn end_turns(
         state == "failed" && class.as_deref() == Some("agent_exited")
     });
     let cut_short = !open.is_empty() || failed_with_it;
+    let interrupted = (running.now().turn.as_ref())
+        .filter(|turn| stopped && turn.stopped_by == Some(TurnStopper::Person))
+        .map(|turn| turn.id.clone());
     for (turn, state) in open {
-        let before_dispatch = state == "pending" && stopped;
-        let (to, kind) = if before_dispatch {
+        let by_person = interrupted.as_ref() == Some(&turn);
+        let cut_by_stop = by_person || (state == "pending" && stopped);
+        let (to, kind) = if cut_by_stop {
             (TurnDeliveryState::Interrupted, "turn_delivery.interrupted")
         } else {
             (TurnDeliveryState::Failed, "turn_delivery.failed")
         };
-        let error_class = (!before_dispatch).then_some("agent_exited");
+        let error_class = (!cut_by_stop).then_some("agent_exited");
         tracing::warn!(
             turn,
             thread = running.thread_id(),
@@ -314,7 +320,7 @@ pub fn end_turns(
             aggregate_id: &turn,
             revision,
             kind,
-            payload: Json::Fields(Vec::new()),
+            payload: fields! { "stoppedBy" if by_person.then_some(TurnStopper::Person.as_str()) },
             actor_id: &keeper.system_id,
             command_id: None,
         })?;

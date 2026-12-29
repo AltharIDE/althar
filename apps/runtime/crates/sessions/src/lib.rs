@@ -7,6 +7,7 @@ pub mod input;
 pub mod lead_choice;
 pub mod never_started;
 pub mod reading;
+pub mod retries;
 pub mod sessions;
 pub mod siblings;
 pub mod stalls;

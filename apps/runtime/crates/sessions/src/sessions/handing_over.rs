@@ -24,6 +24,7 @@ use super::loading::{Loaded, Loading};
 use super::ports::{Picking, Route, Routing};
 use super::running::{Running, StopReason, StopRequest};
 use super::starting::{Asked, Starts};
+use crate::briefs::opening::Replaced;
 use crate::lead_choice::LeadChoice;
 use crate::never_started::Unstarted;
 use crate::state::thread::{Brief, Starting, ThreadContext, Why};
@@ -119,7 +120,21 @@ impl Core {
         let loaded = self.load_thread(thread_id, Loading::Beside).await?;
         // Written first: the old session takes no more turns, so the record already holds everything it did.
         let agent_id = previous.agent.id.as_str();
-        let brief = self.write_brief(loaded.thread.clone(), Why::Handover { lost: true });
+        let replaced = {
+            let now = previous.now();
+            Replaced {
+                session_id: previous.session_id.clone(),
+                begins: now.brief.is_some() && !now.waits_to_be_asked(),
+                cut: None,
+            }
+        };
+        let left = async {
+            let left = self.briefs.left_undone(thread_id, Some(replaced)).await;
+            left.map_err(SessionError::from)
+        };
+        let goes_on = call.unless_off(agent_id, left).await?;
+        let why = Why::Handover { lost: true };
+        let brief = self.write_brief(loaded.thread.clone(), why, goes_on);
         let written = async {
             let written = brief.join().await.done();
             written
@@ -194,10 +209,9 @@ impl Core {
         };
         let taking = Taking {
             brief: Brief {
-                text: brief,
                 closing: closing.to_owned(),
                 starting: Some(Starting::Handover),
-                ..Brief::default()
+                ..Brief::from(brief)
             },
             blocked,
             next_lead,

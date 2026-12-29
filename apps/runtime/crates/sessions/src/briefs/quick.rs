@@ -4,7 +4,8 @@ use althar_agents::paths::dirname;
 use althar_agents::system::System;
 use althar_rt_store::device::this_device;
 
-use super::parts::{CANVAS_LOOK, afresh, listed, role, short};
+use super::opening::ChatWhy;
+use super::parts::{CANVAS_LOOK, listed, role, short};
 use crate::state::thread::{TaskThread, Why, canvases_folder_of};
 use crate::state::words::{STANDING_DICTATED, asked_for, sections};
 
@@ -17,6 +18,16 @@ pub(super) struct Quick {
     pub so_far: Vec<String>,
 }
 
+/// Why a chat's session was started afresh, in the words its brief carries it on with.
+fn afresh(why: &ChatWhy, otherwise: &'static str) -> &'static str {
+    match why {
+        ChatWhy::Resume => "because the session before ended",
+        ChatWhy::Of(Why::Handover { lost: true }) => "because the session before was lost",
+        ChatWhy::Of(Why::Handover { lost: false }) => "because its folder moved",
+        ChatWhy::Of(_) => otherwise,
+    }
+}
+
 /// An aside's brief (docs/decisions/tasks.md, "Asides"): light, as a quick word with the coordinator is. Who it is, that
 /// its reply is the answer with no step to report, where it reads, what it may do and the person's decisions; not a lead's
 /// whole brief, which it is told with its next turn once it becomes work and leaves Scratch. No thread replayed but its
@@ -25,19 +36,20 @@ pub(super) struct Quick {
 /// would.
 pub(super) fn aside_brief(
     thread: &TaskThread,
-    why: &Why,
+    why: &ChatWhy,
     errands: &[String],
     brought: bool,
     read: Quick,
 ) -> String {
     let opens = match why {
-        Why::Start | Why::Compaction => "You are an aside of this project's coordinator, in Althar: a quick chat the person opened beside \
+        ChatWhy::Of(Why::Start | Why::Compaction) => "You are an aside of this project's coordinator, in Althar: a quick chat the person opened beside \
             their conversation with the coordinator, off the board. Answer what they ask, in your reply, as \
             briefly as it allows; a greeting gets a greeting back. Your reply is the answer: there is no step \
             to finish, no report, and no finish_step or evidence to give.".to_owned(),
         why => format!("You are carrying on an aside of this project's coordinator, in Althar, a quick chat the person \
             opened beside their conversation with the coordinator: Althar started you afresh {}. Its thread \
-            so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.", afresh(why)),
+            so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.",
+            afresh(why, "to carry on the conversation")),
     };
     let place = match thread.repositories.as_slice() {
         [] => format!("Read and search {} to answer.", thread.cwd),
@@ -96,10 +108,10 @@ pub(super) fn aside_brief(
 /// A chat with no project's brief, on the person's own computer (workflow/tasks/computerChats.ts): lighter than an
 /// aside's, as it is of no project. Who it is, that its reply is the answer, where it starts and what of the computer it
 /// may do, and the person's own instructions; no coordinator, board or project to speak of.
-pub(super) fn chat_brief(thread: &TaskThread, why: &Why, read: Quick) -> String {
+pub(super) fn chat_brief(thread: &TaskThread, why: &ChatWhy, read: Quick) -> String {
     let device = this_device();
     let opens = match why {
-        Why::Start | Why::Compaction => format!(
+        ChatWhy::Of(Why::Start | Why::Compaction) => format!(
             "You are a quick chat in Althar, which the person opened from Althar's workspace, on their own \
             computer, {device}, about no project of theirs. Answer what they ask, in your reply, as briefly \
             as it allows; a greeting gets a greeting back. Your reply is the answer: there is no step to \
@@ -110,7 +122,7 @@ pub(super) fn chat_brief(thread: &TaskThread, why: &Why, read: Quick) -> String 
             their own computer, {device}, about no project of theirs: Althar started you afresh {}. Its \
             thread so far is below. Your reply is the answer: there is no step to finish and no finish_step \
             to call.",
-            afresh(why)
+            afresh(why, "to carry on the conversation")
         ),
     };
     let folder = thread
@@ -147,23 +159,20 @@ pub(super) struct Canvas {
 /// it draws a new one; never a task's, nor anything that waits on the person.
 pub(super) fn artifact_brief(
     thread: &TaskThread,
-    why: &Why,
+    why: &ChatWhy,
     canvas: Option<&Canvas>,
     read: Quick,
 ) -> String {
     let canvases = canvases_folder_of(thread);
     let opens = match why {
-        Why::Start => "You are an artifact's own chat in Althar: the person opened an artifact, a design, a diagram or a \
+        ChatWhy::Of(Why::Start) => "You are an artifact's own chat in Althar: the person opened an artifact, a design, a diagram or a \
             page the project's agents drew, and talks to it here, beside it, to ask about it or have it \
             changed. Answer in your reply, briefly. When they ask for a change, make it and publish the \
             artifact again: they see the new version beside the conversation as you publish it. There is no \
             step to finish, no report, no finish_step or evidence to give, and nothing waits on the person: \
             ask in your reply where you must.".to_owned(),
         why => {
-            let why = match why {
-                Why::Handover { lost: true } => "because the session before was lost",
-                _ => "to keep your context small",
-            };
+            let why = afresh(why, "to keep your context small");
             format!("You are carrying on an artifact's own chat in Althar: Althar started you afresh {why}. Its \
                 thread so far is below. Your reply is the answer; publishing a new version is how the \
                 artifact changes.")

@@ -115,6 +115,17 @@ pub struct Given {
     pub persons: bool,
 }
 
+/// A brief that couldn't be written as its turn was made: no turn goes out without it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BriefTrouble {
+    /// How many times running it couldn't: each waits longer before it is tried again.
+    pub failed: u32,
+    /// The session is to be woken for another try: one at a time, however many messages wake it before then.
+    pub retrying: bool,
+    /// The thread says its history can't be read: once, until it can be again.
+    pub said: bool,
+}
+
 /// The turn running: from the moment its input is its own until its agent's work on it is over.
 pub struct TurnNow {
     pub id: String,
@@ -179,6 +190,8 @@ pub struct Now {
     pub brief: Option<Brief>,
     /// A failed first turn with no input still has its brief to try again.
     pub retry_brief: Option<Brief>,
+    /// How writing its brief as its turn is made has gone, where it couldn't be.
+    pub brief_trouble: BriefTrouble,
     pub context: ContextKept,
     pub background: Vec<LeftRunning>,
     /// Tool calls it began outside a turn Althar sent, and hasn't finished.
@@ -395,6 +408,12 @@ impl Now {
         if matches!(self.held, Some(Held::Transient | Held::Recovery)) {
             self.held = None;
         }
+    }
+
+    /// Whether its brief starts no turn by itself: an aside's opened with + and a chat's started again wait for a message or
+    /// a goal.
+    pub fn waits_to_be_asked(&self) -> bool {
+        self.waits_for_words || (self.brief.as_ref()).is_some_and(|brief| brief.waits_for_words)
     }
 
     /// Whether an input is left aside until the person's own word.

@@ -124,11 +124,12 @@ fn read_or_none<T>(what: &str, read: Result<Option<T>, impl std::fmt::Display>) 
 }
 
 impl Core {
-    /// Makes a turn of what was chosen for it.
+    /// Makes a turn of what was chosen for it, with its `brief` where it gives one.
     pub(super) async fn ready(
         self: &Arc<Self>,
         running: &Arc<Running>,
         chosen: Chosen,
+        brief: Option<Brief>,
     ) -> Result<Ready, ActError> {
         let thread = &running.thread;
         let ids: Vec<String> = chosen.inputs.iter().map(|input| input.id.clone()).collect();
@@ -136,8 +137,6 @@ impl Core {
         let mut sent = self.images_for(&ids, takes).await?;
         let mut linked = self.files.for_turn(&ids).await?;
         let compacting = chosen.compacting;
-        // A compaction says nothing of the brief: that is read with the next turn.
-        let brief = running.now().brief.clone().filter(|_| !compacting);
         let copies = self.copies_for(thread, compacting).await;
         let became_work = self.became_work(running, compacting).await;
         let owed = running.now().context.owes_records();

@@ -335,6 +335,8 @@ impl Core {
             payload: fields! {
                 "stopReason" if stop_reason,
                 "errorClass" if outcome.error_class,
+                // Whose stop it was, which Try again reads.
+                "stoppedBy" if ending.end.stopped_by.clone(),
             },
             actor_id: &self.instance.system_id,
             command_id: None,
@@ -428,17 +430,21 @@ impl Core {
             // What the person said, out of reach, is held for them, on the input: only their own word lets it go, whatever
             // else starts or resumes the thread meanwhile.
             let called_off = outcome.calls_off(sequence);
-            let theirs = input.persons && (called_off || outcome.held == Some(Held::Transient));
+            // Called off, whoever's words they are, a turn's wait for the person's.
+            let held = match called_off {
+                true => !input.noted,
+                false => input.persons && outcome.held == Some(Held::Transient),
+            };
             let set = set!("user_inputs";
                 // A note goes back to being one: it still starts no turn of its own.
                 "state" => if input.noted { "noted" } else { "queued" }.to_owned(),
-                "held_for_person" if theirs.then_some(1),
+                "held_for_person" if held.then_some(1),
             );
             let revision = writing.change(&input.id, &set)?;
             let by = (self.instance.system_id.as_str(), None);
             let kind = "user_input.requeued";
             input_fact(writing, running.project_id(), &input.id, revision, kind, by)?;
-            if theirs || called_off {
+            if held || called_off {
                 held_theirs.push(input.id);
             }
         }

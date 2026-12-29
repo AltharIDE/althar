@@ -10,7 +10,7 @@ use althar_rt_place::task_kinds::{quick_in, started_at_once_in};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 
-use crate::briefs::aside_state;
+use crate::briefs::opening::{ChatWhy, LightChat, carried_on, light_chat};
 use crate::briefs::parts::{notes, thread_so_far};
 use crate::briefs::quick::{Canvas, Quick};
 use crate::siblings::{Sibling, siblings_of};
@@ -18,9 +18,10 @@ use crate::state::thread::{TaskThread, Why};
 
 /// Which brief a task's session gets, with what the store has for it.
 pub enum Kind {
-    Artifact(Option<Canvas>, Quick),
-    Chat(Quick),
+    Artifact(ChatWhy, Option<Canvas>, Quick),
+    Chat(ChatWhy, Quick),
     Aside {
+        why: ChatWhy,
         errands: Vec<String>,
         brought: bool,
         read: Quick,
@@ -126,45 +127,34 @@ pub fn kind_of(
     replayed: bool,
 ) -> Result<Kind, ReadError> {
     let (task_id, project_id) = (thread.task_id.as_str(), thread.project_id.as_str());
-    let task: Option<(bool, Option<String>, String)> = first(
-        connection,
-        "SELECT k.artifact_chat, k.artifact_canvas_id, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ?1",
-        [task_id],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
-    let (artifact, canvas_id, project_kind) = task.unwrap_or_default();
     let persons = || instructions::in_brief(connection, project_id);
-    // An artifact's own chat is about its artifact, never a task's work, nor an aside of the coordinator's.
-    if artifact {
-        let canvas = match &canvas_id {
+    let chat = light_chat(connection, task_id)?;
+    if let Some(LightChat::Artifact(canvas_id)) = &chat {
+        let why = carried_on(connection, thread, why)?;
+        let canvas = match canvas_id {
             None => None,
             Some(canvas_id) => canvas_of(connection, canvas_id)?,
         };
         let read = Quick {
             persons: persons()?,
             notes: notes(connection, project_id)?,
-            so_far: own_thread(connection, thread, *why != Why::Start)?,
+            so_far: own_thread(connection, thread, why != ChatWhy::Of(Why::Start))?,
         };
-        return Ok(Kind::Artifact(canvas, read));
+        return Ok(Kind::Artifact(why, canvas, read));
     }
-    // A chat with no project, on the person's own computer, is only ever a chat: it has no project to brief it on.
-    if project_kind == "computer" {
+    if let Some(LightChat::Computer) = chat {
+        let why = carried_on(connection, thread, why)?;
         let read = Quick {
             persons: persons()?,
             notes: None,
-            so_far: own_thread(
-                connection,
-                thread,
-                !matches!(why, Why::Start | Why::Compaction),
-            )?,
+            so_far: own_thread(connection, thread, why.goes_on())?,
         };
-        return Ok(Kind::Chat(read));
+        return Ok(Kind::Chat(why, read));
     }
-    // An aside the person started, still one, is briefed lightly: a quick word, not a task's work.
-    let aside = aside_state(connection, task_id)?;
-    if replayed && aside.aside {
-        let brought = *why == Why::Start && aside.brought;
-        let replayed = brought || !matches!(why, Why::Start | Why::Compaction);
+    if replayed && let Some(LightChat::Aside(aside)) = chat {
+        let why = carried_on(connection, thread, why)?;
+        let brought = why == ChatWhy::Of(Why::Start) && aside.brought;
+        let replayed = brought || why.goes_on();
         return Ok(Kind::Aside {
             errands: lines(
                 connection,
@@ -173,6 +163,7 @@ pub fn kind_of(
                     task: task_id,
                 },
             )?,
+            why,
             brought,
             read: Quick {
                 persons: persons()?,

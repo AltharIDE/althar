@@ -9,7 +9,15 @@ import type { LeftOut } from '../../../src/agents/tools/workerMcp'
 import { keepComments } from '../../../src/store/threads/canvasComments'
 import { type Ended, lastDone } from '../../../src/store/threads/lastDone'
 import { dropNote, editNote, keepNote, notesOf, sayNotes } from '../../../src/store/threads/notes'
-import { addItem, moveToEnd, sayMissingMcp, transcript, transcriptLines, updateItem } from '../../../src/store/threads/threads'
+import {
+  addItem,
+  moveToEnd,
+  sayMissingMcp,
+  transcript,
+  transcriptEnd,
+  transcriptLines,
+  updateItem,
+} from '../../../src/store/threads/threads'
 import {
   at,
   BASE,
@@ -47,7 +55,7 @@ const attention = (n: number, state: string, payload: unknown) =>
     created_at: at(-30),
   })
 
-const input = (n: number, state: string) =>
+const input = (n: number, state: string, more: Readonly<Record<string, string>> = {}) =>
   row('user_inputs', {
     id: idOf('input', n),
     project_id: PROJECT,
@@ -59,6 +67,7 @@ const input = (n: number, state: string) =>
     author_actor_id: PERSON,
     state,
     accepted_at: at(-30),
+    ...more,
   })
 
 const issueDraft = (n: number, state: string, more: Readonly<Record<string, string>> = {}) =>
@@ -242,6 +251,82 @@ const PARTS: ReadonlyArray<Part> = [
   { budget: 100_000, last: 0 },
   { budget: 100_000, before: 1_000, last: 2 },
   { budget: 0, last: 2 },
+]
+
+/**
+ * A long thread, whose end is read a page at a time: more items than a page holds, texts longer than is read of them, and
+ * answers that what waits tells itself, or did.
+ */
+const LONG: ReadonlyArray<string> = (() => {
+  const all: Array<string> = []
+  const item = (kind: ThreadItemKind, content: unknown, more: Readonly<Record<string, string | null>> = {}) =>
+    all.push(itemRow(all.length + 1, kind, content, { provider_session_id: SESSION, ...more }))
+  for (let n = 1; n <= 230; n += 1)
+    if (n % 9 === 4) item('agent_thought', { text: `Thinking of ${n}.` })
+    else item('agent_message', { text: `Step ${n}: ${'watered the basil. '.repeat(n % 7)}` })
+  const person = (n: number, text: string) => item('user_message', { text }, { user_input_id: idOf('input', n), provider_session_id: null })
+  person(1, `${'é🌿 '.repeat(400)}The mint is next.`)
+  person(2, 'Taken back')
+  person(3, 'Said again since')
+  person(4, 'Waiting still')
+  item(
+    'tool_call',
+    { title: 'npm test', status: 'failed', rawInput: 'x'.repeat(3_000), diagnostic: { text: 'broke\n'.repeat(200) } },
+    { tool_call_id: 'long' },
+  )
+  item('push_request', { count: 2, where: 'x'.repeat(5_000) })
+  const asked = [
+    field('one', 'Which one?', { multiple: true, wordsField: 'more' }),
+    { id: 'two', question: 'Why?', type: 'text', options: [], multiple: false, required: false },
+  ]
+  for (let n = 1; n <= 8; n += 1)
+    item('question', { attentionId: idOf('attn', n), message: 'Questions', fields: asked }, { subject_id: idOf('attn', n) })
+  item('question', { attentionId: idOf('attn', 9), message: 'x'.repeat(5_000), fields: asked }, { subject_id: idOf('attn', 9) })
+  item('notice', { source: 'runtime', severity: 'info', title: 'Note', description: 'More' })
+  const answers = { one: { values: ['b', 'a', 'b', 'zed'], words: ' mine ' }, two: { values: [], words: 'why not. '.repeat(40) } }
+  const telling = (n: number, state: string) =>
+    row('work_items', {
+      id: idOf('work', n),
+      project_id: PROJECT,
+      kind: 'call_closed',
+      subject_type: 'attention_request',
+      subject_id: idOf('attn', n),
+      state,
+      ...(state === 'claimed' ? { claimed_by_instance_id: idOf('rt', 1), lease_expires_at: at(30) } : {}),
+      available_at: at(-30),
+      updated_at: at(-30),
+      created_at: at(-30),
+    })
+  return [
+    ...all,
+    input(1, 'delivered'),
+    input(2, 'withdrawn'),
+    input(3, 'superseded', { superseded_by_input_id: idOf('input', 5) }),
+    input(4, 'queued'),
+    input(5, 'delivered'),
+    attention(1, 'answered', { answers }),
+    attention(2, 'answered', { answers, waitsForPlace: at(-20) }),
+    attention(3, 'answered', { answers, telling: idOf('work', 3) }),
+    attention(4, 'answered', { answers, telling: idOf('work', 4) }),
+    // As a release that named the launch there kept it.
+    attention(5, 'answered', { answers, telling: idOf('rt', 9) }),
+    attention(6, 'answered', { answers, telling: idOf('work', 3), toldAs: idOf('input', 4) }),
+    attention(7, 'answered', { answers, telling: idOf('work', 3), toldAs: idOf('input', 5) }),
+    attention(8, 'withdrawn', { answers }),
+    attention(9, 'answered', { answers }),
+    telling(3, 'claimed'),
+    telling(4, 'done'),
+  ]
+})()
+
+const ENDS: ReadonlyArray<Part> = [
+  { budget: 100_000 },
+  { budget: 100_000, agent: 'Codex', waiting: false },
+  { budget: 1_000, waiting: false },
+  { budget: 4_000 },
+  { budget: 8_000, waiting: false },
+  { budget: 90, waiting: false },
+  { budget: 0 },
 ]
 
 const attempt = (started: string | null) =>
@@ -504,6 +589,17 @@ describe.skipIf(process.platform === 'win32')('a thread as its store keeps it', 
       vector('transcript', input, output)
     }),
   )
+
+  for (const [name, said] of Object.entries({ 'of each kind': SAID, 'longer than a page': LONG }))
+    it.effect(`reads from its end: ${name}`, () =>
+      Effect.gen(function* () {
+        const input = { seed: [...BASE, ...said], ends: ENDS }
+        const output = yield* overStore(input, () =>
+          Effect.forEach(ENDS, ({ budget, ...options }) => transcriptEnd(THREAD, budget, options)),
+        )
+        vector(`its end: ${name}`, input, output)
+      }),
+    )
 
   for (const [name, { seed, turn = {} }] of Object.entries(WENT))
     it.effect(`says what its agent last did: ${name}`, () =>

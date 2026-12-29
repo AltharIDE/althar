@@ -9,6 +9,7 @@ use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Fact, Writing, fields, set};
+use althar_rt_place::policy::answers::answer_queued;
 use althar_rt_store::artifacts::{About, Put, Subject, record};
 use althar_rt_store::canvas_comments::{Sending, SentComment, keep_comments};
 use althar_rt_store::follow_ups::{End, PersonSaid};
@@ -100,6 +101,11 @@ pub struct Message {
     pub quiet: bool,
     /// Quiet words that wait for the agent's next turn, and start none.
     pub note: bool,
+    /// What the coordinator is told that starts one: told as its agent stops, another starts on it. The person's own words do.
+    pub wakes: bool,
+    /// The question whose answer it tells, by its call, where the agent that asked has gone: a replay leaves the answer to it
+    /// while it waits.
+    pub answers: Option<String>,
 }
 
 impl Message {
@@ -119,6 +125,8 @@ impl Message {
             news: false,
             quiet: false,
             note: false,
+            wakes: false,
+            answers: None,
         }
     }
 
@@ -244,6 +252,9 @@ impl Message {
             "state" => if self.note && self.quiet { "noted" } else { "queued" }.to_owned(),
             "accepted_at" => writing.timestamp()?,
         ))?;
+        if let Some(attention_id) = &self.answers {
+            answer_queued(writing, attention_id, &input_id)?;
+        }
         let pictures = self.keep_images(writing, project_id, &input_id)?;
         if !self.canvas_comments.is_empty() {
             let sending = Sending {
@@ -275,6 +286,7 @@ impl Message {
                 "sequence" => sequence,
                 "images" if (!digests.is_empty()).then_some(digests),
                 "files" if (!self.files.is_empty()).then_some(whole(self.files.len())),
+                "wakes" if (self.wakes && !self.is_the_persons()).then_some(true),
             },
             actor_id: &self.envelope.actor_id,
             command_id: Some(&self.envelope.command_id),
@@ -431,8 +443,7 @@ impl Core {
             return Err(ActError::not_found("thread", thread_id));
         };
         let theirs = message.is_the_persons();
-        // A note waits for the agent's next turn, and Althar's news is no reason to start one that was stopped.
-        let starts = !message.note && !message.news;
+        let starts = theirs || message.wakes;
         let (system_id, follow_ups) = (self.instance.system_id.clone(), self.follow_ups.clone());
         let kept = self.ledger.write(None, move |writing| {
             let mut newly = false;

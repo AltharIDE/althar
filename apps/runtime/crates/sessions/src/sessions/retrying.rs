@@ -7,7 +7,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use althar_kit::errors::ErrorCode;
-use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Cause, Writing, set};
 use althar_rt_store::reads::{first, rows};
@@ -20,50 +19,13 @@ use super::sending::{input_fact, release_held};
 use super::service::Sessions;
 use super::starting::{Starts, held_for_person};
 use super::{Asked, Core};
-
-/// The person's own words: said from their window, or from a paired device.
-const THEIRS: &str = "(a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device'))";
-
-/// A thread's last turn, as it was asked for.
-struct Last {
-    id: String,
-    state: String,
-}
+use crate::retries::{LastTurn, THEIRS, failed_start_of, last_turn, retries_nothing_of_theirs};
 
 /// What there is to try again on a thread.
 struct Retry {
-    last: Option<Last>,
+    last: Option<LastTurn>,
     /// The state of its last session, or, where none was ever recorded, what its first start failed on.
     session: Result<String, Option<Asked>>,
-}
-
-fn last_of(connection: &Connection, thread_id: &str) -> Result<Option<Last>, ReadError> {
-    let last = "SELECT id, state FROM turn_deliveries WHERE thread_id = ?1 ORDER BY requested_at DESC, rowid DESC LIMIT 1";
-    first(connection, last, [thread_id], |row| {
-        Ok(Last {
-            id: row.get(0)?,
-            state: row.get(1)?,
-        })
-    })
-}
-
-/// What the thread's last start that failed was started on, as its notice says.
-fn failed_start_of(connection: &Connection, thread_id: &str) -> Result<Option<Asked>, ReadError> {
-    let said = "SELECT json_extract(content, '$.startFailed') FROM thread_items
-        WHERE thread_id = ?1 AND kind = 'notice' AND json_extract(content, '$.startFailed') IS NOT NULL
-        ORDER BY sequence DESC LIMIT 1";
-    let said: Option<String> = first(connection, said, [thread_id], |row| row.get(0))?;
-    let Some(started) = said.and_then(|said| Json::parse(&said).ok()) else {
-        return Ok(None);
-    };
-    let of = |name: &str| started.text_of(name).map(str::to_owned);
-    Ok(of("agentId").map(|agent_id| Asked {
-        thread_id: thread_id.to_owned(),
-        agent_id,
-        model: of("model"),
-        effort: of("effort"),
-        account_id: None,
-    }))
 }
 
 impl Retry {
@@ -71,10 +33,19 @@ impl Retry {
         let session = "SELECT state FROM provider_sessions WHERE thread_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1";
         let session: Option<String> = first(connection, session, [thread_id], |row| row.get(0))?;
         Ok(Self {
-            last: last_of(connection, thread_id)?,
+            last: last_turn(connection, thread_id)?,
             session: match session {
                 Some(state) => Ok(state),
-                None => Err(failed_start_of(connection, thread_id)?),
+                None => {
+                    let started = failed_start_of(connection, thread_id)?;
+                    Err(started.map(|on| Asked {
+                        thread_id: thread_id.to_owned(),
+                        agent_id: on.agent_id,
+                        model: on.model,
+                        effort: on.effort,
+                        account_id: None,
+                    }))
+                }
             },
         })
     }
@@ -82,6 +53,14 @@ impl Retry {
     fn last_is(&self, states: &[&str]) -> bool {
         (self.last.as_ref()).is_some_and(|last| states.contains(&last.state.as_str()))
     }
+}
+
+/// What of a failed turn's went back in line.
+struct Requeued {
+    /// Whether any of it did.
+    any: bool,
+    /// What is held for the person, by id.
+    held: Vec<String>,
 }
 
 /// What a failed turn said, put back in line, but for what waits already or was taken back; what of it is held for the
@@ -92,9 +71,9 @@ fn requeue(
     failed: &str,
     person: &str,
     by_person: bool,
-) -> Result<Option<Vec<String>>, ActError> {
+) -> Result<Option<Requeued>, ActError> {
     let said: Option<Vec<(String, String, bool)>> = writing.read(|connection| {
-        let still = last_of(connection, thread_id)?
+        let still = last_turn(connection, thread_id)?
             .is_some_and(|last| last.id == failed && last.state == "failed");
         if !still {
             return Ok::<_, ActError>(None);
@@ -112,7 +91,7 @@ fn requeue(
     let Some(said) = said else {
         return Ok(None);
     };
-    let mut held = Vec::new();
+    let (any, mut held) = (!said.is_empty(), Vec::new());
     for (id, project_id, theirs) in said {
         let mut changed = set!("user_inputs"; "state" => "queued".to_owned());
         if theirs && !by_person {
@@ -123,7 +102,7 @@ fn requeue(
         let kind = "user_input.requeued";
         input_fact(writing, &project_id, &id, revision, kind, (person, None))?;
     }
-    Ok(Some(held))
+    Ok(Some(Requeued { any, held }))
 }
 
 impl Core {
@@ -175,6 +154,10 @@ impl Core {
         let set_aside = |ids: Vec<String>| {
             Some(ids.into_iter().collect::<HashSet<_>>()).filter(|ids| !ids.is_empty())
         };
+        // A stop with nothing to stop, before it, calls off no turn of it.
+        if let Some(running) = &running {
+            running.now().stop_next = None;
+        }
         if let Some(running) = running.filter(|on| on.now().held == Some(Held::Recovery)) {
             let mut now = running.now();
             now.blocked = set_aside(aside);
@@ -184,20 +167,25 @@ impl Core {
             running.wake.offer(());
             return Ok(true);
         }
-        // A lost session that did nothing: another starts, from the thread's record.
+        // A lost session that did nothing: another starts, from the thread's record. One cut short goes on; after one that was
+        // done, a chat waits for what is asked next.
+        let goes_on = retry.last.as_ref().is_some_and(LastTurn::goes_on);
         let Some(failed) = retry.last.filter(|last| last.state == "failed") else {
-            let last = self.start_last(thread_id, None, None, since);
+            let last = self.start_last(thread_id, None, None, goes_on, since);
             return last.boxed().await;
         };
         let (thread, person) = (thread_id.to_owned(), self.instance.person_id.clone());
         let requeued = self.ledger.write(None, move |writing| {
             requeue(writing, &thread, &failed.id, &person, by_person)
         });
-        let Some(held) = requeued.await? else {
+        let Some(Requeued { any, held }) = requeued.await? else {
             return Ok(false);
         };
+        // Back in the queue, it asks for itself, and for nothing if it is taken back from there: only a request that came with
+        // the brief is the brief's to ask again.
+        let brief_asks = goes_on && !any;
         let Some(running) = self.on(thread_id).filter(|on| !on.now().stopping) else {
-            let last = self.start_last(thread_id, None, None, since);
+            let last = self.start_last(thread_id, None, None, brief_asks, since);
             return last.boxed().await;
         };
         let mut now = running.now();
@@ -206,6 +194,10 @@ impl Core {
         now.broke_on = None;
         if now.retry_brief.is_some() {
             now.brief = now.retry_brief.clone();
+        }
+        // Asked to go on, as `start_last` is above: a chat's session that waited for the person's words waits no longer.
+        if let Some(brief) = now.brief.as_mut().filter(|_| brief_asks) {
+            brief.waits_for_words = false;
         }
         drop(now);
         running.wake.offer(());
@@ -234,18 +226,7 @@ impl Sessions {
     pub async fn retries_nothing_of_theirs(&self, thread_id: &str) -> Result<bool, ReadError> {
         let thread = thread_id.to_owned();
         let read = self.0.reads.run(Lane::Interactive, move |connection| {
-            let failed = last_of(connection, &thread)?.filter(|last| last.state == "failed");
-            let Some(last) = failed else {
-                return Ok(false);
-            };
-            let theirs = format!(
-                "SELECT 1 FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-                WHERE i.thread_id = ?1 AND {THEIRS} AND (i.state = 'queued'
-                  OR i.id IN (SELECT user_input_id FROM turn_delivery_inputs WHERE delivery_id = ?2)) LIMIT 1"
-            );
-            let theirs: Option<i64> =
-                first(connection, &theirs, [&thread, &last.id], |row| row.get(0))?;
-            Ok(theirs.is_none())
+            retries_nothing_of_theirs(connection, &thread)
         });
         read.await
     }
