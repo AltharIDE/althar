@@ -19,7 +19,7 @@ use althar_rt_place::worktrees::diffs::{
     unchanged_file_diff,
 };
 use althar_rt_place::worktrees::file_bytes::{HeldFiles, PieceAsked, blob_piece, disk_piece};
-use althar_rt_place::worktrees::removal::{NotRemoved, remove_worktree};
+use althar_rt_place::worktrees::removal::{Stayed, remove_worktree};
 use althar_rt_place::worktrees::review_copy::snapshot_for_review;
 use althar_rt_place::worktrees::room::{Room, files_of};
 use althar_rt_store::ReadError;
@@ -204,8 +204,8 @@ impl Functions {
             "switchRefused" => Ok(switch_refused(git, at, text(1)).await.into()),
             "removeWorktree" => match remove_worktree(git, at, Path::new(text(1))).await {
                 Ok(()) => Ok(Value::Null),
-                Err(NotRemoved::Git(failed)) => Err(git_failed(failed)),
-                Err(NotRemoved::Folder(failed)) => panic!("{failed}"),
+                Err(Stayed::Git(failed)) => Err(git_failed(failed)),
+                Err(Stayed::Left(failed)) => panic!("{failed}"),
             },
             "filesOf" => Ok(files_of(git, at, text(1)).await.into()),
             "baseOf" => Ok(base_of(git, at, maybe(1), text(2)).await.into()),

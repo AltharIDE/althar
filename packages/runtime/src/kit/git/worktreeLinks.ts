@@ -81,6 +81,28 @@ const commonDirOf = (root: string): string | null => {
   return common === null ? gitdir : resolve(gitdir, common)
 }
 
+/**
+ * Whether what is at a folder is a worktree of the repository checked out at
+ * `root`: another clone put in its place isn't, nor a folder whose `.git` is
+ * gone, which git answers for from a repository above it, where there is one,
+ * nor a link to a worktree somewhere else.
+ */
+export const isWorktreeOf = (folder: string, root: string): boolean => {
+  try {
+    if (!lstatSync(folder).isDirectory() || !lstatSync(join(folder, '.git')).isFile()) return false
+  } catch {
+    return false
+  }
+  const [own, its] = [commonDirOf(folder), commonDirOf(root)]
+  return own !== null && its !== null && same(own, its)
+}
+
+/** Whether somebody locked a worktree (`git worktree lock`): then it isn't Althar's to remove. */
+export const isLocked = (folder: string): boolean => {
+  const named = /^gitdir:\s*(.+?)\s*$/m.exec(read(join(folder, '.git')) ?? '')?.[1]
+  return named !== undefined && existsSync(join(resolve(folder, named), 'locked'))
+}
+
 /** The worktree a repository's record of one names, by its `gitdir` file: that worktree's `.git`. Null where it names none. */
 const namedBy = (record: string): string | null => {
   const back = read(join(record, 'gitdir'))

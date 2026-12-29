@@ -3,20 +3,20 @@
 //!
 //! What is asked of git is asked of the folder itself, and only where it is what the record says: a worktree of its own
 //! repository's, or a copy made to read. Where another checkout stands in its place, or git would answer for a folder above
-//! it, nothing git says of it is taken for its own: it is held as one that can't be read, and goes only by hand. The
-//! TypeScript takes such a one for clean where it has nothing uncommitted, and erases commits that are nowhere else.
+//! it, nothing git says of it is taken for its own: it is held as one that can't be read, and goes only by hand.
 
 use std::path::{Path, PathBuf};
 
 use althar_git::Git;
 use althar_git::environment::is_read_copy;
-use althar_kit::files::{owned_bytes, real_path};
+use althar_kit::files::{owned_bytes, real_path, there};
 use althar_rt_place::worktrees::on_disk;
+use althar_rt_place::worktrees::removal::aside_of;
 use althar_rt_place::worktrees::review_copy::review_copy_of;
 use althar_rt_store::evidence::{Handed, handed_as};
 use althar_wire::generated::{FolderHeld, FolderHold};
 
-use super::finished::{Candidate, Folder, there};
+use super::finished::{Candidate, Folder};
 use super::own_files::files_of_its_own;
 
 /// What would be lost with a folder, the gravest first: files not committed, then commits that are nowhere else, then what
@@ -67,9 +67,13 @@ async fn at_its_top(git: &Git, path: &Path) -> bool {
 /// one is git's to do.
 pub(super) async fn is_worktree_of(git: &Git, repository: &Path, path: &Path) -> bool {
     let at = path.to_owned();
-    // A worktree's `.git` is a file that says where its repository is; a repository's own is a folder.
-    let linked =
-        move || std::fs::symlink_metadata(at.join(".git")).is_ok_and(|found| found.is_file());
+    // A worktree's `.git` is a file that says where its repository is; a repository's own is a folder. A link to a worktree
+    // somewhere else isn't the folder that was made there.
+    let linked = move || {
+        let its = |path: &Path| std::fs::symlink_metadata(path);
+        its(&at).is_ok_and(|found| found.is_dir())
+            && its(&at.join(".git")).is_ok_and(|found| found.is_file())
+    };
     if on_disk(linked).await != Some(true) || !at_its_top(git, path).await {
         return false;
     }
@@ -217,9 +221,11 @@ pub(super) async fn size_of_all(candidate: &Candidate) -> Option<u64> {
         if !whole(folder) {
             paths.push(folder.path.clone());
         }
-        if folder.writes {
-            paths.push(review_copy_of(&folder.path));
-        }
+        let copy = folder.writes.then(|| review_copy_of(&folder.path));
+        // What a removal that stopped half way left of them goes with them.
+        let aside = (!whole(folder)).then(|| aside_of(&folder.path));
+        paths.extend(copy.iter().map(|copy| aside_of(copy)).chain(aside));
+        paths.extend(copy);
     }
     on_disk(move || {
         // An empty folder, as a task's own once its checkout was deleted by hand, frees nothing to speak of: not its block.

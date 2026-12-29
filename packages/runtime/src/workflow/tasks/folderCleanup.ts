@@ -6,8 +6,8 @@ import { basename, dirname, join, sep } from 'node:path'
 import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { cleanUp, removeFully } from '@althar/provider-adapters'
-import { Clock, Context, Duration, Effect, Layer, Schedule, Scope, Semaphore } from 'effect'
+import { cleanUp } from '@althar/provider-adapters'
+import { Clock, Context, Duration, Effect, Layer, Option, Scope, Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -15,11 +15,13 @@ import type { SqlError } from 'effect/sql/SqlError'
 import { Background } from '../../kit/background/background'
 import { Changes } from '../changes/changes'
 import { measure } from '../../kit/files/diskUsage'
+import { there } from '../../kit/files/there'
 import { RuntimeConfig } from '../../store/instance/config'
 import { ChangedSinceSeen, FolderStayed, NotInWorkspace, TaskRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
 import { KEPT, taskThreadOf, withFolder } from '../../workspace/worktrees/bringBack'
-import { git, uncommittedFiles } from '../../kit/git/git'
+import { forgetGone, git, isReadCopy, uncommittedFiles } from '../../kit/git/git'
+import { isWorktreeOf } from '../../kit/git/worktreeLinks'
 import { keptEvidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
 import { quickIn } from '../../workspace/tasks/kinds'
@@ -27,6 +29,7 @@ import { Launches } from '../../workspace/launches/launches'
 import { tearDown } from '../../workspace/launches/teardowns'
 import { Terminals } from '../../workspace/launches/terminals'
 import { change, fact, timestamp } from '../../store/records/records'
+import { asideOf, erase, finishAsides, isAside, take } from '../../workspace/worktrees/removal'
 import { reviewCopyOf } from '../../workspace/worktrees/reviewCopy'
 import { diskOf } from '../../workspace/worktrees/room'
 import { Sessions } from '../../sessions/sessions'
@@ -312,53 +315,19 @@ export const goneWords = (why: Why, days: number, bytes: number | null) => {
   }
 }
 
-/** What is left of a folder that should have gone, for the log to say. */
-const leftOf = (path: string) => {
-  try {
-    const names = readdirSync(path)
-    return names.length === 0 ? 'it is there still, empty' : `it still has ${names.slice(0, 5).join(', ')}`
-  } catch (error) {
-    return `it is there still, and can't be read: ${String(error)}`
-  }
-}
+/**
+ * Whether what is at a folder's path is what was made there: a worktree of its own repository, or, for its agents only to
+ * read, a copy of its own. Another clone put in its place isn't, though git reads it, and says there is nothing to commit.
+ */
+const asMade = (folder: Pick<Folder, 'path' | 'access' | 'repository'>) =>
+  isWorktreeOf(folder.path, folder.repository) ||
+  (folder.access !== 'write' && existsSync(join(folder.path, '.git')) && isReadCopy(folder.path))
 
 /**
- * Fails unless nothing of a folder is left, looked at again over a second and a half: Windows keeps one removed while
- * something has it open there until that lets go, as a scanner does in a moment.
+ * Whether a folder isn't there because the disk it was on isn't: neither it nor the place Althar keeps every project's
+ * folders in, `<place>/<project>/<task>/<repository>`. It is no folder deleted by hand, and comes back with its disk.
  */
-const gone = (path: string) =>
-  Effect.suspend(() => (existsSync(path) ? Effect.fail(new FolderStayed({ path, reason: leftOf(path) })) : Effect.void)).pipe(
-    Effect.retry({ times: 15, schedule: Schedule.spaced('100 millis') }),
-  )
-
-/**
- * Removes a folder that isn't a worktree, or one git won't remove: whatever is in it. Fails unless nothing of it is left.
- * Tried again over a second or so where Windows says it is busy (`removeFully`): a process that just ended, or a
- * scanner reading what was just written, still holds it a moment.
- */
-const erase = (path: string) =>
-  removeFully(path).pipe(
-    Effect.mapError(({ reason }) => new FolderStayed({ path, reason })),
-    Effect.andThen(gone(path)),
-  )
-
-/** Removes a worktree, or, where git won't, whatever is in its folder. Fails unless nothing of it is left. */
-const removeWorktree = (repository: string, path: string) =>
-  git(repository, 'worktree', 'remove', '--force', '--force', path).pipe(
-    Effect.andThen(gone(path)),
-    // Git can say it went and leave some of it, too.
-    Effect.catch((first) =>
-      erase(path).pipe(
-        Effect.mapError(
-          (stayed) =>
-            new FolderStayed({
-              path,
-              reason: `${stayed.reason ?? ''}; first, ${first._tag === 'FolderStayed' ? (first.reason ?? '') : first.stderr}`,
-            }),
-        ),
-      ),
-    ),
-  )
+const offWithItsDisk = (path: string) => !there(dirname(dirname(dirname(path)))) && !there(path)
 
 /** Keeps a checkout's last commit under `ref`, in the repository it shares its refs with. Fails where it can't. */
 const keep = (checkout: string, ref: string) =>
@@ -451,7 +420,8 @@ const filesOfItsOwn = (folder: string, own: ReadonlySet<string>) =>
     }
     let count = 0
     for (const name of names) {
-      if (own.has(name) || LEFT_BY_TOOLS.has(name)) continue
+      // Nor what a removal that stopped half way left there.
+      if (own.has(name) || LEFT_BY_TOOLS.has(name) || isAside(name)) continue
       const path = join(folder, name)
       if (!GUARDED.has(name) || (await hollow(path)) === null) count += await filesIn(path)
     }
@@ -479,6 +449,10 @@ const eraseEmpty = (path: string) =>
     for (const name of left) {
       if (LEFT_BY_TOOLS.has(name)) {
         yield* cleanUp(join(path, name), "what agents' tools kept in a finished task's folder")
+        continue
+      }
+      if (isAside(name)) {
+        yield* cleanUp(join(path, name), 'what a removal that stopped half way left')
         continue
       }
       // Only a placeholder at a name a sandbox guards: anything else that came meanwhile stays, and the folder with it.
@@ -623,6 +597,7 @@ export class FolderCleanup extends Context.Service<
               folder.taskId === task.taskId &&
               !places.some((place) => place.state !== 'cleaned' && place.path.startsWith(folder.path + sep)),
           )
+          if (mine.some((folder) => offWithItsDisk(folder.path))) return []
           const its = placesOf.get(task.taskId) ?? []
           const taskFolders = [
             ...new Set(
@@ -647,7 +622,12 @@ export class FolderCleanup extends Context.Service<
                 dirname(place.path) === path,
             )
             if (!alone) return []
-            return [{ path, own: new Set(near.filter((place) => place.state === 'ready').map((place) => basename(place.path))) }]
+            return [
+              {
+                path,
+                own: new Set(near.filter((place) => place.state === 'ready').map((place) => basename(place.path))),
+              },
+            ]
           })
           // Its worktrees and its own folder all gone already: nothing of it is here.
           if (mine.length === 0 && taskFolders.length === 0) return []
@@ -691,7 +671,8 @@ export class FolderCleanup extends Context.Service<
       /**
        * What of what is in a task's folders would be lost with them, the
        * gravest where several repositories differ: changes not committed, or
-       * what git can't read. A picture its lead handed as evidence, or showed
+       * what git can't read, or what isn't what was made there, whose
+       * commits may be nowhere else. A picture its lead handed as evidence, or showed
        * in its thread, that Althar keeps its own copy of isn't lost; one it
        * couldn't keep (too large, or of a kind it doesn't keep) is. A copy
        * its agents only read, as a review's, is asked the same: read-only to
@@ -702,8 +683,8 @@ export class FolderCleanup extends Context.Service<
           const found: Array<FolderHeld> = []
           const handed = yield* keptEvidencePaths(candidate.taskId).pipe(Effect.orElseSucceed(() => () => false))
           for (const folder of candidate.folders) {
-            if (!existsSync(folder.path)) continue
-            const changed = yield* uncommittedFiles(folder.path).pipe(Effect.option)
+            if (!there(folder.path)) continue
+            const changed = asMade(folder) ? yield* uncommittedFiles(folder.path).pipe(Effect.option) : Option.none()
             if (changed._tag === 'None') {
               found.push({ why: 'unreadable', count: null })
               continue
@@ -734,8 +715,11 @@ export class FolderCleanup extends Context.Service<
         const paths = [
           ...candidate.taskFolders.map((taskFolder) => taskFolder.path),
           ...candidate.folders.flatMap((folder) => [
-            ...(candidate.taskFolders.some((taskFolder) => taskFolder.path === dirname(folder.path)) ? [] : [folder.path]),
-            ...(folder.access === 'write' ? [reviewCopyOf(folder.path)] : []),
+            // What a removal that stopped half way left of them goes with them.
+            ...(candidate.taskFolders.some((taskFolder) => taskFolder.path === dirname(folder.path))
+              ? []
+              : [folder.path, asideOf(folder.path)]),
+            ...(folder.access === 'write' ? [reviewCopyOf(folder.path), asideOf(reviewCopyOf(folder.path))] : []),
           ]),
         ]
         // An empty folder, as a task's own once its checkout was deleted by hand, frees nothing to speak of: not its block.
@@ -841,28 +825,36 @@ export class FolderCleanup extends Context.Service<
        * marks each removed once nothing of it is left: a review copy beside
        * a worktree goes with it. Where the person removes one git can't read,
        * knowing whatever is in it goes, it goes though its commit can't be
-       * kept. Fails at the first that stays; those before it are removed.
+       * kept; one that isn't its repository's worktree goes no other way. Fails at the first that stays; those before it are removed.
        */
       const removeFolders = (candidate: Candidate, unreadable: boolean, why: Why, bytes: number | null, actorId: ActorId) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const kept = (checkout: string, ref: string) => (unreadable ? Effect.ignore(keep(checkout, ref)) : keep(checkout, ref))
           for (const folder of candidate.folders) {
+            const kept = (checkout: string, ref: string) => {
+              if (!isWorktreeOf(checkout, folder.repository))
+                return unreadable ? Effect.void : Effect.fail(new FolderStayed({ path: checkout }))
+              return unreadable ? Effect.ignore(keep(checkout, ref)) : keep(checkout, ref)
+            }
+            // What a removal that stopped half way left of it goes first.
+            yield* erase(asideOf(folder.path))
             if (folder.access === 'write') {
-              if (existsSync(folder.path)) {
+              const copy = reviewCopyOf(folder.path)
+              yield* erase(asideOf(copy))
+              if (there(folder.path)) {
                 // What its setup started outside it is undone first, in it, as its repository's teardown says; it goes all the same.
                 yield* tearDown(folder.id)
                 // Its last commit is kept, so its changes still read and it comes back from there; its branch stays.
                 yield* kept(folder.path, `${KEPT}${folder.id}`)
-                const copy = reviewCopyOf(folder.path)
-                if (existsSync(copy)) {
+                if (there(copy)) {
                   yield* kept(copy, `${KEPT}${folder.id}-review`)
-                  yield* removeWorktree(folder.repository, copy)
+                  yield* take(copy, isWorktreeOf(copy, folder.repository) ? folder.repository : null)
                 }
-                yield* removeWorktree(folder.repository, folder.path)
+                yield* take(folder.path, isWorktreeOf(folder.path, folder.repository) ? folder.repository : null)
               }
-              yield* git(folder.repository, 'worktree', 'prune').pipe(Effect.ignore)
-            } else yield* erase(folder.path)
+              // Where a folder was gone before its git knew.
+              for (const path of [copy, folder.path]) yield* Effect.ignore(forgetGone(folder.repository, path))
+            } else yield* take(folder.path, null)
             yield* sql.withTransaction(
               Effect.gen(function* () {
                 const at = yield* timestamp
@@ -929,7 +921,7 @@ export class FolderCleanup extends Context.Service<
               // Measured again, as it is now: what it holds may have changed since it was listed.
               const bytes = yield* sizeOfAll(now)
               // Gone already, as one deleted by hand: only marked so, with nothing said of Althar removing it.
-              const there = now.folders.some((folder) => existsSync(folder.path))
+              const was = now.folders.some((folder) => there(folder.path) || there(asideOf(folder.path)))
               yield* removeFolders(now, why === 'hand' && lost?.why === 'unreadable', why, bytes, actorId)
               facts.delete(now.taskId)
               // What its lead kept to run goes with its worktree: it ran what was on its branch.
@@ -937,7 +929,7 @@ export class FolderCleanup extends Context.Service<
                 .dropCleanedUp(now.taskId)
                 .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not drop what a finished task kept to run', cause)))
               const thread = yield* taskThreadOf(now.taskId)
-              if (thread !== null && (there || why === 'hand'))
+              if (thread !== null && (was || why === 'hand'))
                 yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {
                   source: 'runtime',
                   severity: 'info',
@@ -995,6 +987,8 @@ export class FolderCleanup extends Context.Service<
 
       const sweep = one.withPermits(1)(
         Effect.gen(function* () {
+          // What was to go already, whatever the person chose of what goes by itself.
+          yield* finishAsides(config.worktreeRoot)
           const chosen = yield* wait
           if (chosen === 'never') return
           const now = yield* Clock.currentTimeMillis

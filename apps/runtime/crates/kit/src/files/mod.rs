@@ -1,5 +1,5 @@
 //! Files as the workspace reads them (packages/runtime/src/kit/files, and what `store/artifacts/handed.ts` asks of a
-//! path): where a path really is, a file opened beneath a folder that others change, and the disk a folder is on. Each
+//! path): where a path really is, whether anything is there, a file opened beneath a folder that others change, and the disk a folder is on. Each
 //! waits on the disk: never on a thread that answers.
 
 mod beneath;
@@ -18,6 +18,14 @@ pub use owned::owned_bytes;
 /// before the paths it resolves, which git doesn't read.
 pub fn real_path(path: &Path) -> io::Result<PathBuf> {
     std::fs::canonicalize(path).map(unmarked)
+}
+
+/// Whether anything is at a path (`there`, packages/runtime/src/kit/files/there.ts), a link whose end isn't there too. One
+/// that can't be looked at, as under a folder that can't be read, is taken to be there: nothing is forgotten, or marked
+/// gone, for it.
+pub fn there(path: &Path) -> bool {
+    let gone = [io::ErrorKind::NotFound, io::ErrorKind::NotADirectory];
+    std::fs::symlink_metadata(path).map_or_else(|error| !gone.contains(&error.kind()), |_| true)
 }
 
 /// A path without Windows' `\\?\`.
@@ -51,6 +59,23 @@ fn is_name(piece: &OsStr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_the_system_says_is_not_there_is_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("file");
+        assert!(!there(&file));
+        std::fs::write(&file, "").unwrap();
+        assert!(there(&file) && !there(&file.join("under")));
+        #[cfg(unix)]
+        {
+            // A link to nothing is something; and nobody can look past one to itself, whoever they are.
+            let (loose, round) = (root.path().join("loose"), root.path().join("round"));
+            std::os::unix::fs::symlink(root.path().join("nowhere"), &loose).unwrap();
+            std::os::unix::fs::symlink(&round, &round).unwrap();
+            assert!(there(&loose) && there(&round.join("under")));
+        }
+    }
 
     #[test]
     fn a_name_is_never_a_way_elsewhere() {

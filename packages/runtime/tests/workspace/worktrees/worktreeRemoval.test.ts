@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,7 +8,9 @@ import { Effect } from 'effect'
 import { vi } from 'vitest'
 
 import * as spawner from '../../../src/kit/machine/spawner'
-import { removeWorktree } from '../../../src/workspace/worktrees/removal'
+import { asideOf, finishAsides, removeWorktree } from '../../../src/workspace/worktrees/removal'
+
+const windows = process.platform === 'win32'
 
 const worktree = () => {
   const root = mkdtempSync(join(tmpdir(), 'althar-worktree-removal-'))
@@ -47,64 +49,43 @@ describe('removing a worktree before its checkout takes the branch', () => {
     }),
   )
 
-  it.effect('preserves a worktree locked between the first removal and its forced retry', () =>
+  it.effect('never has git delete a folder where it is, which would leave half of one it can’t delete all of', () =>
     Effect.gen(function* () {
       const { root, path, git } = worktree()
       const spawn = spawner.startApart
-      let first = true
+      const there: Array<boolean> = []
       const mocked = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
         const [command] = args
-        if (first && command.command === 'git' && command.args.includes('remove') && command.args.includes(path)) {
-          first = false
-          git('worktree', 'lock', '--reason', 'Permission denied while in use', path)
-          return {
-            result: Promise.resolve({ code: 128, signal: null, error: null, over: false, stdout: '', stderr: 'Permission denied' }),
-            stop: () => undefined,
-          }
-        }
+        if (command.command === 'git' && command.args.includes('remove')) there.push(existsSync(path))
         return spawn(...args)
       })
-      const error = yield* Effect.flip(removeWorktree(root, path)).pipe(Effect.ensuring(Effect.sync(() => mocked.mockRestore())))
-      if (error._tag !== 'GitFailed') assert.fail(`Expected GitFailed, got ${error._tag}`)
-      assert.include(error.stderr, 'locked working tree')
-      assert.isTrue(existsSync(path))
-      assert.include(git('worktree', 'list', '--porcelain'), 'locked Permission denied while in use')
+      yield* removeWorktree(root, path).pipe(Effect.ensuring(Effect.sync(() => mocked.mockRestore())))
+      assert.deepStrictEqual(there, [false])
+      assert.isFalse(existsSync(asideOf(path)))
+      git('switch', 'task')
+      assert.strictEqual(readFileSync(join(root, 'kept.txt'), 'utf8'), 'Keep this work.\n')
     }),
   )
 
-  for (const refusal of ['Permission denied', 'Resource busy', 'Directory not empty', 'is not a working tree'])
-    it.effect(`finishes removing the folder after git reports ${refusal}`, () =>
-      Effect.gen(function* () {
-        const { root, path, git } = worktree()
-        const spawn = spawner.startApart
-        let attempts = 0
-        const mocked = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
-          const [command] = args
-          if (command.command === 'git' && command.args.includes('remove') && command.args.includes(path)) {
-            attempts++
-            return {
-              result: Promise.resolve({
-                code: 128,
-                signal: null,
-                error: null,
-                over: false,
-                stdout: '',
-                stderr: attempts === 1 ? 'Permission denied' : refusal,
-              }),
-              stop: () => undefined,
-            }
-          }
-          return spawn(...args)
-        })
-        yield* removeWorktree(root, path).pipe(Effect.ensuring(Effect.sync(() => mocked.mockRestore())))
-        assert.strictEqual(attempts, 2)
-        assert.isFalse(existsSync(path))
-        assert.notInclude(git('worktree', 'list', '--porcelain'), path.replaceAll('\\', '/'))
-        assert.strictEqual(git('show', 'task:kept.txt'), 'Keep this work.')
-        git('switch', 'task')
-        assert.strictEqual(readFileSync(join(root, 'kept.txt'), 'utf8'), 'Keep this work.\n')
-      }),
-    )
+  it.live.skipIf(windows || process.getuid?.() === 0)('frees the branch of one it can’t delete all of yet, and the rest goes later', () =>
+    Effect.gen(function* () {
+      const { root, git } = worktree()
+      const tasks = mkdtempSync(join(tmpdir(), 'althar-worktree-removal-'))
+      const path = join(tasks, 'project', 'task', 'repo')
+      git('worktree', 'add', '-b', 'other', path)
+      mkdirSync(join(path, 'locked'))
+      writeFileSync(join(path, 'locked', 'kept.txt'), 'kept\n')
+      chmodSync(join(path, 'locked'), 0o555)
+      yield* removeWorktree(root, path)
+      assert.isFalse(existsSync(path))
+      git('switch', 'other')
+      // Nothing else beside it goes with it.
+      writeFileSync(join(tasks, 'project', 'task', 'report.md'), 'theirs\n')
+      chmodSync(join(asideOf(path), 'locked'), 0o755)
+      yield* finishAsides(tasks)
+      assert.deepStrictEqual(readdirSync(join(tasks, 'project', 'task')), ['report.md'])
+    }),
+  )
 
   it.effect('preserves a locked worktree even when its reason mentions a busy filesystem', () =>
     Effect.gen(function* () {
@@ -118,25 +99,27 @@ describe('removing a worktree before its checkout takes the branch', () => {
     }),
   )
 
-  for (const refusal of ['not a git repository', 'cannot remove a locked working tree: Permission denied'])
-    it.effect(`keeps the folder when the forced removal says ${refusal}`, () =>
-      Effect.gen(function* () {
-        const { root, path } = worktree()
-        const spawn = spawner.startApart
-        const mocked = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
-          const [command] = args
-          if (command.command === 'git' && command.args.includes('remove') && command.args.includes(path))
-            return {
-              result: Promise.resolve({ code: 128, signal: null, error: null, over: false, stdout: '', stderr: refusal }),
-              stop: () => undefined,
-            }
-          return spawn(...args)
-        })
-        const error = yield* Effect.flip(removeWorktree(root, path)).pipe(Effect.ensuring(Effect.sync(() => mocked.mockRestore())))
-        if (error._tag !== 'GitFailed') assert.fail(`Expected GitFailed, got ${error._tag}`)
-        assert.strictEqual(error.stderr, refusal)
-        assert.isTrue(existsSync(path))
-        assert.strictEqual(readFileSync(join(path, 'kept.txt'), 'utf8'), 'Keep this work.\n')
-      }),
-    )
+  it.effect('keeps a folder with a repository of its own at a worktree’s place', () =>
+    Effect.gen(function* () {
+      const { root, path, git } = worktree()
+      renameSync(path, `${path}-moved`)
+      mkdirSync(path)
+      execFileSync('git', ['init', '-q'], { cwd: path })
+      writeFileSync(join(path, 'mine.txt'), 'theirs\n')
+      const error = yield* Effect.flip(removeWorktree(root, path))
+      assert.strictEqual(error._tag, 'GitFailed')
+      assert.strictEqual(readFileSync(join(path, 'mine.txt'), 'utf8'), 'theirs\n')
+      assert.include(git('worktree', 'list', '--porcelain'), path.replaceAll('\\', '/'))
+    }),
+  )
+
+  it.effect('keeps the folder of another repository’s worktree', () =>
+    Effect.gen(function* () {
+      const [one, other] = [worktree(), worktree()]
+      const error = yield* Effect.flip(removeWorktree(one.root, other.path))
+      if (error._tag !== 'GitFailed') assert.fail(`Expected GitFailed, got ${error._tag}`)
+      assert.include(error.stderr, 'is not a working tree')
+      assert.strictEqual(readFileSync(join(other.path, 'kept.txt'), 'utf8'), 'Keep this work.\n')
+    }),
+  )
 })

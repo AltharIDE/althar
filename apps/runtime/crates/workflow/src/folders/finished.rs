@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use althar_kit::files::there;
 use althar_kit::js::date_parse;
 use althar_record::rusqlite::Connection;
 use althar_rt_store::ReadError;
@@ -29,7 +30,8 @@ pub struct Folder {
     pub coming_back: bool,
 }
 
-/// A task's own folder, around its repositories' worktrees, and the names in it of those still there.
+/// A task's own folder, around its repositories' worktrees, and the names in it of those still there, and of what a removal
+/// that stopped half way left of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskFolder {
     pub path: PathBuf,
@@ -195,12 +197,6 @@ fn off_with_its_disk(folder: &Path) -> bool {
     place.is_some_and(|place| !there(place)) && !there(folder)
 }
 
-/// Whether anything is at a path, a link to nothing left out. One that can't be looked at is taken to be there, where the
-/// TypeScript (`existsSync`) takes it to be gone.
-pub(super) fn there(path: &Path) -> bool {
-    path.try_exists().unwrap_or(true)
-}
-
 fn kind_of(task: &Task) -> FolderKind {
     match (task.review, task.state.as_str(), task.quick) {
         (true, ..) => FolderKind::Review,
@@ -303,8 +299,8 @@ fn task_folder(places: &[Place], task: &Task, mine: &[Folder], path: &Path) -> O
     let ready = near.iter().filter(|place| place.state == "ready");
     Some(TaskFolder {
         path: path.to_owned(),
-        own: (ready.filter_map(|place| place.path.file_name()))
-            .map(ToOwned::to_owned)
+        own: ready
+            .filter_map(|place| place.path.file_name().map(ToOwned::to_owned))
             .collect(),
     })
 }

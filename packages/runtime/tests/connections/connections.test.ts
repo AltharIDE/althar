@@ -5,8 +5,9 @@ import { join } from 'node:path'
 
 import { type AccessLine, type Fetch, type Product, type ProductInfo, products } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
+import { childEnvironment, connect, type NativeProvider } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { SqlClient } from 'effect/sql'
 
@@ -1576,6 +1577,73 @@ describe('the agents', () => {
       assert.isUndefined(envOf('opencode', false).OPENCODE_DISABLE_PROJECT_CONFIG)
     }).pipe(Effect.provide(Layer.sync(Agents, () => Agents.fromRegistry()))),
   )
+
+  it.live('start a review’s lead with none of the person’s sign-ins, each agent, and Althar’s own in what it runs', () => {
+    const held = {
+      GH_TOKEN: 'made-up-for-a-test',
+      GH_ENTERPRISE_TOKEN: 'made-up-for-a-test',
+      GITHUB_TOKEN: 'made-up-for-a-test',
+      GITHUB_ENTERPRISE_TOKEN: 'made-up-for-a-test',
+      GLAB_TOKEN: 'made-up-for-a-test',
+      GITLAB_TOKEN: 'made-up-for-a-test',
+      GITLAB_ACCESS_TOKEN: 'made-up-for-a-test',
+      SSH_AUTH_SOCK: '/made/up/socket',
+      SSH_AGENT_PID: '4242',
+      SSH_ASKPASS: '/made/up/askpass',
+      GIT_ASKPASS: '/made/up/askpass',
+      GIT_SSH: '/made/up/ssh',
+      GIT_SSH_COMMAND: 'ssh -i /made/up/key',
+    }
+    const before = Object.fromEntries(Object.keys(held).map((name) => [name, process.env[name]]))
+    const names = Object.keys(held)
+    const kept = (env: Readonly<Record<string, string | undefined>>) => Object.entries(held).filter(([name, value]) => env[name] === value)
+    // What Althar's own agent is asked for: a command that says each, then the end of its turn.
+    const command =
+      process.platform === 'win32' ? names.map((name) => `echo ${name}=%${name}%`).join('&') : `env | grep -E '^(${names.join('|')})='`
+    let ran = ''
+    const provider: NativeProvider = {
+      models: async () => [{ id: 'model', name: 'Test model', context: 128_000, output: 4096, images: false }],
+      complete: async ({ messages }) => {
+        const last = messages.at(-1)
+        if (last?.role !== 'tool') return { text: '', tools: [{ id: 'run-1', name: 'run_command', input: { command } }] }
+        ran = JSON.stringify(last.content)
+        return { text: 'Done.', tools: [] }
+      },
+    }
+    return Effect.gen(function* () {
+      Object.assign(process.env, held)
+      const cwd = mkdtempSync(join(tmpdir(), 'althar-cwd-'))
+      const home = { CODEX_HOME: mkdtempSync(join(tmpdir(), 'althar-codex-home-')) }
+      for (const { definition, transport } of (yield* Agents).list) {
+        const reached = transport(cwd, home, { untrusted: true })
+        if (reached._tag === 'Process') {
+          const own = transport(cwd, home)
+          // The same agent on the team's own work has them (ADR-097).
+          assert.lengthOf(kept(own._tag === 'Process' ? childEnvironment(own.spec) : {}), names.length, definition.id)
+          const env = childEnvironment(reached.spec)
+          assert.deepStrictEqual(kept(env), [], definition.id)
+          assert.include(env.GIT_SSH_COMMAND, 'IdentityAgent=none', definition.id)
+          continue
+        }
+        const connection = yield* connect({ transport: reached, onPermission: () => Effect.succeed({ decision: 'allow' }) })
+        yield* Stream.runDrain((yield* connection.newSession({ cwd, mode: 'ask' })).prompt('Say them'))
+        assert.include(ran, 'GIT_SSH_COMMAND=ssh -F none')
+        for (const value of Object.values(held)) assert.notInclude(ran, value, definition.id)
+      }
+      assert.notStrictEqual(ran, '')
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          for (const [name, value] of Object.entries(before)) {
+            if (value === undefined) delete process.env[name]
+            else process.env[name] = value
+          }
+        }),
+      ),
+      Effect.provide(Layer.sync(Agents, () => Agents.fromRegistry(undefined, undefined, () => provider))),
+      Effect.scoped,
+    )
+  })
 
   it.effect('applies project web tools after review hardening, without changing coordinator defaults', () =>
     Effect.gen(function* () {

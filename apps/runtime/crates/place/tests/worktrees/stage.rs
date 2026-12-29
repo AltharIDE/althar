@@ -138,12 +138,14 @@ pub fn ended(code: i64, stdout: &str, stderr: &str) -> Ended {
     }
 }
 
-/// What a git asked of [`answering`]'s git is answered with, and what happens as the first is asked.
+/// Whether a git's arguments are ones [`answering`] answers.
+type Asked = dyn Fn(&[&str]) -> bool + Send + Sync;
+
+/// What a git asked of [`answering`]'s git is answered with.
 struct Answering {
     lanes: Lanes,
-    of: fn(&[&str]) -> bool,
+    of: Box<Asked>,
     says: Mutex<Vec<Ended>>,
-    first: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Spawner for Answering {
@@ -153,9 +155,6 @@ impl Spawner for Answering {
         if !(self.of)(&args) || says.is_empty() {
             return self.lanes.start(command);
         }
-        if let Some(first) = self.first.lock().expect("first").take() {
-            first();
-        }
         let (tell, ended) = oneshot::channel();
         let _ = tell.send(says.remove(0));
         Started::new(ended, || {})
@@ -163,17 +162,12 @@ impl Spawner for Answering {
 }
 
 /// Althar's git, where a command `of` these is answered with the next of `says`, none run.
-pub fn answering(
-    of: fn(&[&str]) -> bool,
-    says: Vec<Ended>,
-    first: impl FnOnce() + Send + 'static,
-) -> Git {
+pub fn answering(of: impl Fn(&[&str]) -> bool + Send + Sync + 'static, says: Vec<Ended>) -> Git {
     Git::new(Parts {
         spawner: Arc::new(Answering {
             lanes: Lanes::new(),
-            of,
+            of: Box::new(of),
             says: Mutex::new(says),
-            first: Mutex::new(Some(Box::new(first))),
         }),
         clock: Arc::new(SystemClock),
         opened: AfterOpen::immediate(),

@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { copyFile, mkdtemp, readFile, stat, utimes } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, posix, resolve, sep } from 'node:path'
+import { basename, dirname, join, posix, resolve, sep } from 'node:path'
 
 import type { ChangeTarget } from '@althar/domain'
 import { cleanUp } from '@althar/provider-adapters'
@@ -9,6 +9,7 @@ import { Cause, Context, Deferred, Duration, Effect } from 'effect'
 
 import { afterOpen, startup } from '../background/startup'
 import { GitFailed } from '../errors/errors'
+import { there } from '../files/there'
 import { refStamp, historyWhole } from './refStamps'
 import { noteLook, noteUnsure, timeAside, unnoted } from './standsOn'
 import { Foreground, reachesRemote, startApart } from '../machine/spawner'
@@ -1112,9 +1113,44 @@ export const addWorktree = (repository: string, path: string, branch: string, ba
 export const addDetachedWorktree = (repository: string, path: string, commit: string) =>
   git(repository, 'worktree', 'add', '--detach', path, commit)
 
+/** Where a path is on the disk, whether or not its own folder, or those it is in, are there still. */
+const placeOf = (path: string): string => {
+  const [around, name] = [dirname(path), basename(path)]
+  if (around === path) return path
+  try {
+    return join(realpathSync(around), name)
+  } catch {
+    return join(placeOf(around), name)
+  }
+}
+
+/**
+ * Has git forget the worktree at `path`, and the one on `branch` where one is named, where their folders are gone: their
+ * records alone, never what is on the disk. `git worktree prune` would forget every worktree whose folder isn't there now,
+ * one of the person's on a disk that isn't plugged in too, and with its record what only that holds: a detached head's
+ * commits, and what was staged. One that is locked stays, and git says so as a worktree is added in its place.
+ */
+export const forgetGone = (repository: string, path: string, branch: string | null = null) =>
+  Effect.flatMap(git(repository, 'worktree', 'list', '--porcelain'), (listed) => {
+    const at = placeOf(path)
+    // The first is the repository's own checkout.
+    const inTheWay = listed
+      .split('\n\n')
+      .slice(1)
+      .flatMap((entry) => {
+        const lines = entry.split('\n')
+        const place = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length)
+        if (place === undefined) return []
+        const its = placeOf(place) === at || (branch !== null && lines.includes(`branch refs/heads/${branch}`))
+        return its && !there(place) ? [place] : []
+      })
+    // Without `--force`: should a folder come back meanwhile, git removes it only with nothing uncommitted in it.
+    return Effect.forEach(inTheWay, (place) => Effect.ignore(git(repository, 'worktree', 'remove', place)), { discard: true })
+  })
+
 /** Puts back a worktree whose folder is gone, on the branch it had: git forgets the missing one first. */
 export const restoreWorktree = (repository: string, path: string, branch: string) =>
-  Effect.andThen(git(repository, 'worktree', 'prune'), git(repository, 'worktree', 'add', path, branch))
+  Effect.andThen(forgetGone(repository, path, branch), git(repository, 'worktree', 'add', path, branch))
 
 /**
  * Changes not committed in a checkout, its own files only: a submodule's
@@ -1130,7 +1166,7 @@ export const trackedStatus = (cwd: string, submodules: 'all' | 'dirty' = 'all'):
 
 /** Puts back a worktree whose folder is gone that never had a branch, detached where it started. */
 export const restoreDetachedWorktree = (repository: string, path: string, commit: string) =>
-  Effect.andThen(git(repository, 'worktree', 'prune'), addDetachedWorktree(repository, path, commit))
+  Effect.andThen(forgetGone(repository, path), addDetachedWorktree(repository, path, commit))
 
 /**
  * Makes a copy to read someone else's code in a new folder, `path`, checked
