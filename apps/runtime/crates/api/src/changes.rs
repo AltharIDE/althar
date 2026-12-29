@@ -1,9 +1,15 @@
 //! Tasks' changes on their code hosts, of the `changes` area (packages/runtime/src/api/changes.ts).
 
-use althar_wire::generated::StopListeningPayload;
+use althar_wire::generated::{RefreshTaskPayload, StopListeningPayload};
 use althar_wire::server::Answered;
 
 use crate::commanded::Commanded;
+
+/// `RefreshTask`.
+pub async fn refresh_task(asked: Commanded<RefreshTaskPayload>) -> Answered<()> {
+    asked.services.changes.refresh(&asked.payload.task_id);
+    Ok(())
+}
 
 /// `StopListening`.
 pub async fn stop_listening(asked: Commanded<StopListeningPayload>) -> Answered<()> {

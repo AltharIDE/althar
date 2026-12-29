@@ -1,21 +1,41 @@
 //! A task's change on its code host (docs/architecture/06; packages/runtime/src/workflow/changes): the pull request it ends
-//! with, and listening to it. So far its turns only follow the pull requests of a project's repositories
-//! (`pull_requests::follow`).
+//! with, and listening to it. So far it hears how one stands, and what its checks and its people say; what the person
+//! publishes, pushes or merges comes with those commands, as do a merge's issue, the review owed after it, and the conflicts
+//! looked for with what a pull request goes into.
 
+pub mod checks;
+pub(crate) mod heard;
 pub mod keeping;
+mod kept;
+pub mod lead;
+mod look;
+mod merged;
+pub mod others;
 pub mod pace;
+pub mod pushed;
 pub mod records;
+mod said;
+mod settling;
+mod turns;
+mod voices;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use althar_git::Git;
-use althar_kit::background::{Background, Queue, Scope};
+use althar_kit::background::{Background, KeyedLock, Queue, Scope};
 use althar_kit::clock::SharedClock;
 use althar_record::{Cause, Ledger};
 use althar_rt_place::connections::Connections;
+use althar_rt_place::going::Going;
+use althar_rt_place::policy::revisions::Policies;
+use althar_rt_read::Queries;
+use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::{ActError, Instance, Reads};
 
+use self::lead::Lead;
+use self::turns::{Listening, PaceKept};
+use crate::outward::Outside;
 use crate::pull_requests::follow::{self, Following};
 
 /// How often what Althar listens to is asked about.
@@ -28,6 +48,13 @@ pub struct Parts {
     pub connections: Connections,
     pub git: Git,
     pub clock: SharedClock,
+    pub queries: Queries,
+    pub policies: Policies,
+    pub follow_ups: FollowUps,
+    pub going: Arc<dyn Going>,
+    pub lead: Arc<dyn Lead>,
+    /// This launch, for what is done outside Althar.
+    pub launch_id: String,
 }
 
 /// Tasks' changes on their code hosts. Cloning it shares it.
@@ -35,29 +62,46 @@ pub struct Parts {
 pub struct Changes(Arc<Inner>);
 
 struct Inner {
-    ledger: Ledger,
-    reads: Reads,
-    instance: Instance,
-    git: Git,
+    listening: Listening,
     following: Following,
     wake: Queue<Option<String>>,
 }
 
 impl Changes {
     pub fn new(parts: Parts) -> Self {
+        let every = EVERY.as_millis() as f64;
         let following = Following::new(follow::Parts {
             ledger: parts.ledger.clone(),
             instance: parts.instance.clone(),
-            connections: parts.connections,
+            connections: parts.connections.clone(),
             git: parts.git.clone(),
-            clock: parts.clock,
-            every: EVERY.as_millis() as f64,
+            clock: parts.clock.clone(),
+            every,
         });
-        Self(Arc::new(Inner {
+        let outside = Outside {
+            ledger: parts.ledger.clone(),
+            launch_id: parts.launch_id,
+            system_id: parts.instance.system_id.clone(),
+        };
+        let listening = Listening {
             reads: Reads::new(parts.ledger.store().clone()),
             ledger: parts.ledger,
             instance: parts.instance,
             git: parts.git,
+            clock: parts.clock,
+            queries: parts.queries,
+            connections: parts.connections,
+            policies: parts.policies,
+            follow_ups: parts.follow_ups,
+            going: parts.going,
+            lead: parts.lead,
+            outside,
+            every,
+            locks: KeyedLock::default(),
+            pace: PaceKept::default(),
+        };
+        Self(Arc::new(Inner {
+            listening,
             following,
             wake: Queue::sliding(16),
         }))
@@ -76,6 +120,20 @@ impl Changes {
         });
     }
 
+    /// At launch: what an earlier one was doing outside Althar when it stopped is uncertain.
+    pub async fn reconcile(&self) {
+        if let Err(error) = self.0.listening.outside.reconcile().await {
+            tracing::warn!(error = %error, "Could not settle what was being done outside Althar as it stopped");
+        }
+    }
+
+    /// Asks about a task's pull requests now, and often for a while.
+    pub fn refresh(&self, task_id: &str) {
+        let listening = &self.0.listening;
+        listening.pace.news(task_id, listening.now() as f64);
+        self.0.wake.offer(Some(task_id.to_owned()));
+    }
+
     /// Listens to a task's change at `url` no more, as the person says.
     pub async fn stop_listening(
         &self,
@@ -83,15 +141,16 @@ impl Changes {
         task_id: &str,
         url: &str,
     ) -> Result<(), ActError> {
-        let of = &*self.0;
-        let on = (&of.reads, &of.git);
-        keeping::stop_listening(on, &of.ledger, &of.instance, cause, (task_id, url)).await
+        self.0.listening.stop(cause, task_id, url).await
     }
 }
 
 impl Inner {
-    /// A turn: one task's changes where it asked, else all that is due.
+    /// A turn: one task's changes where it asked, else all that is due, then the pull requests of the projects' repositories.
     async fn listen_once(&self, only: Option<String>) {
+        if let Err(error) = self.listening.turn(only.as_deref()).await {
+            tracing::warn!(error = %error, "Could not listen to tasks’ pull requests");
+        }
         if only.is_some() {
             return;
         }

@@ -1,0 +1,289 @@
+//! A task's end by its merges (`settleIfDone`, `mergeOf`, packages/runtime/src/workflow/changes/shipping.ts).
+
+use std::path::Path;
+
+use althar_connectors::model::ChangeState;
+use althar_domain::{AggregateType, TaskState};
+use althar_record::rusqlite::Connection;
+use althar_record::states::tasks::move_task_from;
+use althar_record::states::{Move, MoveFrom};
+use althar_record::{Fact, Writing, fields, set};
+use althar_rt_read::standing::commits_after;
+use althar_rt_store::cards::touch_card;
+use althar_rt_store::items::{At, add_item};
+use althar_rt_store::reads::{first, rows};
+use althar_rt_store::{ActError, Lane, ReadError};
+
+use super::heard::line;
+use super::records::{Snapshot, seen_of};
+use super::turns::Listening;
+use crate::failed::Failed;
+
+/// A task's pull requests by repository: the open one if there is one, otherwise the newest (ADR-034).
+pub fn latest_of(changes: &[Snapshot]) -> Vec<&Snapshot> {
+    let mut by_repository: Vec<(String, &Snapshot)> = Vec::new();
+    for change in changes {
+        let at = change.repository().join("/").to_lowercase();
+        match by_repository.iter_mut().find(|(known, _)| *known == at) {
+            Some((_, latest)) if latest.is_open() => {}
+            Some((_, latest)) => *latest = change,
+            None => by_repository.push((at, change)),
+        }
+    }
+    by_repository
+        .into_iter()
+        .map(|(_, latest)| latest)
+        .collect()
+}
+
+/// `1 commit`, `2 commits`.
+fn counted(count: usize, one: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        _ => format!("{count} {one}s"),
+    }
+}
+
+/// A repository of a task's: its name, the task's folder of it, the branch that goes into, the repository's own folder, and
+/// whether it has had a pull request.
+type Repository = (String, String, Option<String>, String, bool);
+
+fn repositories_of(
+    connection: &Connection,
+    device_id: &str,
+    task_id: &str,
+) -> Result<Vec<Repository>, ReadError> {
+    rows(
+        connection,
+        "SELECT b.display_name AS name, w.path, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root,
+              EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
+            FROM folders w
+            JOIN repository_bindings b ON b.id = w.binding_id
+            JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ?1
+            WHERE w.task_id = ?2 AND w.device_id = ?1
+              -- One kept together with another, or dropped, is the task's no more; a folder only removed still is.
+              AND NOT (w.state = 'cleaned' AND (SELECT e.type FROM record_events e WHERE e.aggregate_type = 'folder'
+                AND e.aggregate_id = w.id ORDER BY e.sequence DESC LIMIT 1) IN ('folder.joined', 'folder.dropped'))
+            ORDER BY b.created_at, b.rowid",
+        [device_id, task_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+    )
+}
+
+/// Whether a round of work is under way on a task, which settles it when it ends, by what it left (ADR-034).
+fn working(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+    let running = "SELECT 1 FROM runs WHERE task_id = ?1 AND state = 'running' LIMIT 1";
+    let run: Option<i64> = first(connection, running, [task_id], |row| row.get(0))?;
+    Ok(run.is_some())
+}
+
+/// What is still to go before a task is done, in the words its thread says it.
+#[derive(Default)]
+struct Left {
+    /// The latest pull requests not merged, by name; each with its repository, among several.
+    open: Vec<String>,
+    /// The repositories with none whose branch isn't in their default branch.
+    unmerged: Vec<String>,
+    /// The commits after a merged one, in none yet: a new one takes them.
+    after: usize,
+}
+
+impl Left {
+    fn line(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        match self.open.as_slice() {
+            [] => {}
+            [one] => parts.push(format!("{one} is still open")),
+            several => parts.push(format!("{} pull requests are still open", several.len())),
+        }
+        match self.unmerged.as_slice() {
+            [] => {}
+            [one] => parts.push(format!("{one} isn't merged")),
+            several => parts.push(format!(
+                "{} aren't merged",
+                counted(several.len(), "pull request")
+            )),
+        }
+        if self.after > 0 {
+            parts.push(format!(
+                "{} in no pull request",
+                counted(self.after, "commit")
+            ));
+        }
+        (!parts.is_empty()).then(|| format!("Not done yet: {}.", parts.join(", ")))
+    }
+}
+
+impl Listening {
+    async fn touch(&self, task_id: &str) -> Result<(), Failed> {
+        let task = task_id.to_owned();
+        let touching = move |writing: &Writing<'_>| touch_card(writing, &task);
+        Ok(self.ledger.write(None, touching).await?)
+    }
+
+    /// Where a task's change stands, by repository: what is left of it, and whether any of its pull requests merged. A
+    /// repository with none is merged where its branch's head is in its default branch, here or as its remote has it: one the
+    /// task changed nothing in, started from the remote's, is merged though this computer's own copy is behind.
+    async fn left_of(&self, task_id: &str) -> Result<(Left, bool), Failed> {
+        let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
+        let (repositories, seen) = self
+            .read(move |connection| {
+                let repositories = repositories_of(connection, &device, &task)?;
+                Ok((repositories, seen_of(connection, &task)?))
+            })
+            .await?;
+        // Each repository by its latest pull request, the open one else its newest: one closed before its next merged is history
+        // (ADR-034). Among several, each is said with its repository.
+        let open = latest_of(&seen).into_iter();
+        let open = open.filter(|one| one.state() != ChangeState::Merged);
+        let named = open.map(|one| match one.repository().last() {
+            Some(repository) if repositories.len() > 1 => format!("{} in {repository}", one.name()),
+            _ => one.name(),
+        });
+        let mut left = Left {
+            open: named.collect(),
+            ..Left::default()
+        };
+        for (name, path, base, root, opened) in repositories {
+            if opened {
+                continue;
+            }
+            let head = self.git.commit_of(Path::new(&path), "HEAD").await;
+            let base = base.unwrap_or_default();
+            let merged = match head {
+                Ok(head) => {
+                    let root = Path::new(&root);
+                    self.git.in_branch_or_its_remote(root, &head, &base).await
+                }
+                Err(_) => false,
+            };
+            if !merged {
+                left.unmerged.push(name);
+            }
+        }
+        if left.open.is_empty() {
+            let task = task_id.to_owned();
+            left.after = self
+                .queries
+                .read_cards(Lane::Background, move |connection, reading| {
+                    commits_after(connection, reading, &task)
+                })
+                .await?;
+        }
+        Ok((
+            left,
+            seen.iter().any(|one| one.state() == ChangeState::Merged),
+        ))
+    }
+
+    /// A task is done once each of its repositories is merged: its pull request merged, or, where it has none, its branch in
+    /// its default branch, here or on its remote. A pull request closed without merging keeps it open, for the person, and so do
+    /// commits after a merged one, which a new pull request takes (ADR-034). Not done yet, what is still open is said in the
+    /// thread.
+    pub(super) async fn settle_if_done(&self, task_id: &str) -> Result<(), Failed> {
+        let task = task_id.to_owned();
+        let standing: Option<(String, String, String, bool)> = self
+            .read(move |connection| {
+                let standing = first(
+                    connection,
+                    "SELECT k.state, k.project_id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+                        WHERE k.id = ?1",
+                    [&task],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+                let works = working(connection, &task)?;
+                Ok(standing.map(|(state, project, thread)| (state, project, thread, works)))
+            })
+            .await?;
+        // An abandoned task whose change merged on its host after all is done too: what it made is in, so it isn't reopened.
+        let Some((state, project_id, thread_id, works)) =
+            standing.filter(|(state, ..)| matches!(state.as_str(), "open" | "abandoned"))
+        else {
+            return Ok(());
+        };
+        if works {
+            return self.touch(task_id).await;
+        }
+        let (left, some_merged) = self.left_of(task_id).await?;
+        let Some(title) = left.line() else {
+            return self.settle(task_id, project_id).await;
+        };
+        // Abandoned, it is nobody's to finish: nothing is said. Nor where nothing of it merged yet, as when Ship opened another of
+        // its changes' pull requests: what is open is said where one merged and the rest are still to go.
+        if state == "abandoned" {
+            return Ok(());
+        }
+        let task = task_id.to_owned();
+        let saying = move |writing: &Writing<'_>| {
+            let notice = line(title);
+            // Each read of a merge comes here: what it says is said again only once it changed.
+            let last: Option<String> = writing.read(|connection| {
+                let last: Result<_, ReadError> = first(
+                    connection,
+                    "SELECT content FROM thread_items WHERE thread_id = ?1 AND kind = 'notice' AND undone_at IS NULL
+                        AND instr(content, '\"title\":\"Not done yet: ') > 0 ORDER BY sequence DESC LIMIT 1",
+                    [&thread_id],
+                    |row| row.get(0),
+                );
+                last.map_err(ActError::from)
+            })?;
+            if some_merged && last.as_deref() != Some(&notice.stored()) {
+                add_item(writing, &At::of(&project_id, &thread_id), &notice)?;
+            }
+            touch_card(writing, &task)
+        };
+        Ok(self.ledger.write(None, saying).await?)
+    }
+
+    /// Done, as all of it merged. Its agents, what they left running and its runs stop in the background: the merge never waits
+    /// on them.
+    async fn settle(&self, task_id: &str, project_id: String) -> Result<(), Failed> {
+        let (task, project) = (task_id.to_owned(), project_id.clone());
+        let system = self.instance.system_id.clone();
+        let done = move |writing: &Writing<'_>| {
+            // A round that opened while git looked settles it when it ends, as one under way before.
+            let works =
+                writing.read(|connection| Ok::<_, ActError>(working(connection, &task)?))?;
+            let mut done = false;
+            if !works {
+                // Done only from where this read it may be, before git's work: one reopened as a draft meanwhile is left a draft,
+                // and the next settle, as its run ends, reads it again; one abandoned meanwhile is done all the same, as what it
+                // made is in; one settled meanwhile is settled once.
+                let moved = move_task_from(
+                    writing,
+                    &task,
+                    MoveFrom {
+                        from: &[TaskState::Open, TaskState::Abandoned],
+                        edge: Move {
+                            to: TaskState::Done,
+                            set: set!("tasks"; "settled_at" => writing.timestamp()?),
+                            by: "changeShipping.settleIfDone",
+                        },
+                    },
+                )?;
+                if let Some(revision) = moved {
+                    writing.record(&Fact {
+                        project_id: Some(&project),
+                        aggregate_type: AggregateType::Task,
+                        aggregate_id: &task,
+                        revision,
+                        kind: "task.done",
+                        payload: fields! { "merged" => true },
+                        actor_id: &system,
+                        command_id: None,
+                    })?;
+                    done = true;
+                }
+            }
+            touch_card(writing, &task)?;
+            Ok::<_, ActError>(done)
+        };
+        if self.ledger.write(None, done).await? {
+            let going = self.going.clone();
+            going
+                .task_settled(project_id, task_id.to_owned(), false)
+                .await;
+        }
+        Ok(())
+    }
+}

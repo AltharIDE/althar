@@ -1757,6 +1757,13 @@
     "packages/runtime/tests/workflow/pullRequests/followVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/follow.rs"],
       "vectors": ["apps/runtime/crates/workflow/tests/vectors/follow.json"]
+    },
+    "packages/runtime/tests/workflow/changes/listeningVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/listening.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/listening.json"]
+    },
+    "packages/runtime/tests/store/records/outward.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/outward.rs"]
     }
   }
 }

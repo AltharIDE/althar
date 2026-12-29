@@ -1,7 +1,7 @@
 //! A round of its lead resolving a task's conflict, as the record keeps it (packages/runtime/src/workflow/conflicts/
 //! changeConflicts.ts).
 
-use althar_domain::AggregateType;
+use althar_domain::{AggregateType, kinds};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Set, Writing, fields, set};
@@ -10,6 +10,7 @@ use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
+use crate::changes::heard::heard_at;
 use crate::changes::records::seen_of;
 
 /// One, with the thread its lead is on.
@@ -66,6 +67,56 @@ pub fn under_way(
             })
         },
     )
+}
+
+/// Whether a round is under way on a task, or on the one of its pull requests at `url`: resolving, or seeing the checks on
+/// what it pushed through.
+pub fn is_under_way(
+    connection: &Connection,
+    task_id: &str,
+    url: Option<&str>,
+) -> Result<bool, ReadError> {
+    let round: Option<i64> = first(
+        connection,
+        "SELECT 1 FROM conflict_resolutions WHERE task_id = ?1 AND state IN ('resolving', 'checking')
+            AND (?2 IS NULL OR pull_request_url = ?2) LIMIT 1",
+        (task_id, url),
+        |row| row.get(0),
+    )?;
+    Ok(round.is_some())
+}
+
+/// A task's change is the person's from now: they stopped its lead, or pushed to it, or Althar can't see its checks through.
+/// It is no longer in Althar's hands (ADR-040): each of its pull requests says so, for the reads of them.
+pub fn taken(writing: &Writing<'_>, task_id: &str, how: &'static str) -> Result<(), ActError> {
+    let at = writing.timestamp()?;
+    let links: Vec<(String, String)> = writing.read(|connection| {
+        let of_task =
+            "SELECT id, project_id FROM external_links WHERE task_id = ?1 AND kind = 'change'";
+        let links: Result<_, ReadError> = rows(connection, of_task, [task_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        });
+        links.map_err(ActError::from)
+    })?;
+    for (link_id, project_id) in links {
+        let id = format!("taken:{at}");
+        let known = writing
+            .read(|connection| Ok::<_, ActError>(heard_at(connection, &link_id, "taken", &id)?))?;
+        if known.is_some() {
+            continue;
+        }
+        writing.insert(&set!("observations";
+            "id" => writing.id::<kinds::Observation>()?,
+            "project_id" => project_id,
+            "subject_type" => "external_link".to_owned(),
+            "subject_id" => link_id,
+            "kind" => "taken".to_owned(),
+            "payload" => fields! { "id" => id, "how" => how }.text(),
+            "source" => "althar".to_owned(),
+            "observed_at" => at.clone(),
+        ))?;
+    }
+    Ok(())
 }
 
 /// The task's worktree here of a repository, by its slug.

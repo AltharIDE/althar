@@ -371,6 +371,7 @@ dependencies = [
  "althar-rt-place",
  "althar-rt-read",
  "althar-rt-store",
+ "althar-web",
  "althar-wire",
  "base64 0.22.1",
  "futures-util",
