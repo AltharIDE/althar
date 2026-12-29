@@ -62,54 +62,87 @@ import { timestamp } from '../../store/records/records'
 const ROLES: ReadonlyArray<ToolRole> = ['lead', 'reviewer', 'coordinator']
 const KEY = 'agent_tools'
 
-/** Which roles get each server or skill, where the person changed it: for every project, and for a project of their choosing. */
-const Roles = Schema.Struct({
-  server: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      all: Schema.optional(Schema.Array(Schema.String)),
-      projects: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-    }),
-  ),
-  skill: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      all: Schema.optional(Schema.Array(Schema.String)),
-      projects: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-    }),
-  ),
+/** What the person chose of a server or a skill: the roles that get it in every project, and in each they chose for. */
+const Choice = Schema.Struct({
+  all: Schema.optional(Schema.Array(Schema.String)),
+  projects: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 })
-type Roles = typeof Roles.Type
+
+/** A choice that doesn't read: it gives no role, as who was kept from it isn't known, and is kept as it is among the others. */
+class Unread {
+  constructor(private readonly kept: unknown) {}
+  toJSON() {
+    return this.kept
+  }
+}
+
+type Choices = Readonly<Record<string, typeof Choice.Type | Unread>>
+/** Which roles get each server or skill, where the person changed it. */
+interface Roles {
+  readonly server: Choices
+  readonly skill: Choices
+}
 const NO_ROLES: Roles = { server: {}, skill: {} }
 
+const Kept = Schema.fromJsonString(
+  Schema.Struct({
+    server: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    skill: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  }),
+)
+const choicesOf = (kept: Readonly<Record<string, unknown>> = {}): Choices =>
+  Object.fromEntries(
+    Object.entries(kept).map(([name, choice]) => [
+      name,
+      Option.getOrElse(Schema.decodeUnknownOption(Choice)(choice), () => new Unread(choice)),
+    ]),
+  )
+
+/** The person's choices; undefined where they don't read, and then no role gets anything, as who was kept from what isn't known. */
 const readRoles = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const [row] = yield* sql<{ value: string }>`SELECT value FROM settings WHERE key = ${KEY}`
   if (row === undefined) return NO_ROLES
-  return Schema.decodeUnknownOption(Schema.fromJsonString(Roles))(row.value).pipe((found) =>
-    found._tag === 'Some' ? found.value : NO_ROLES,
-  )
+  const kept = Option.getOrUndefined(Schema.decodeUnknownOption(Kept)(row.value))
+  if (kept !== undefined) return { server: choicesOf(kept.server), skill: choicesOf(kept.skill) }
+  yield* Effect.logError('Which roles get what doesn’t read, so no role gets any server or skill')
+  return undefined
 })
+
+/** The choices to be changed: refused where they don't read, as the ones kept there would be lost. */
+const readableRoles = Effect.flatMap(readRoles, (roles) =>
+  roles === undefined
+    ? Effect.fail(new Error('Althar can’t read which roles get your servers and skills, so it changes none of it.'))
+    : Effect.succeed(roles),
+)
+
+/** One choice, to be read or changed: one that doesn't read is chosen afresh. */
+const choiceIn = (choices: Choices | undefined, name: string): typeof Choice.Type | undefined => {
+  const choice = choices?.[name]
+  return choice instanceof Unread ? undefined : choice
+}
 
 /**
  * Which roles get a server or skill here: a project's own choice, else the one for every project, else `fallback`
- * (every role for the person's own; none for a repository's own). A project pressed out keeps an empty list.
+ * (every role for the person's own; none for a repository's own). A project pressed out keeps an empty list. None where
+ * the choice doesn't read.
  */
 const rolesOf = (
-  roles: Roles,
+  roles: Roles | undefined,
   kind: 'server' | 'skill',
   name: string,
   projectId: string | null,
   fallback: ReadonlyArray<ToolRole> = ROLES,
 ): ReadonlyArray<ToolRole> => {
-  const kept = roles[kind][name]
+  if (roles === undefined || roles[kind][name] instanceof Unread) return []
+  const kept = choiceIn(roles[kind], name)
   const chosen = (projectId === null ? undefined : kept?.projects?.[projectId]) ?? kept?.all
   return chosen === undefined ? fallback : ROLES.filter((role) => chosen.includes(role))
 }
 
 /** The projects a server or skill is pressed out in: whose own choice is no role at all. */
-const offInOf = (roles: Roles, kind: 'server' | 'skill', name: string): Array<string> =>
-  Object.entries(roles[kind][name]?.projects ?? {}).flatMap(([projectId, chosen]) => (chosen.length === 0 ? [projectId] : []))
+const offInOf = (roles: Roles | undefined, kind: 'server' | 'skill', name: string): Array<string> =>
+  Object.entries(choiceIn(roles?.[kind], name)?.projects ?? {}).flatMap(([projectId, chosen]) => (chosen.length === 0 ? [projectId] : []))
 
 /** What the roles of a repository's own server are kept by: never the same as a person's server of the same name. */
 export const toolKey = (name: string, repository: string | null) => (repository === null ? name : `@${repository}/${name}`)
@@ -117,7 +150,7 @@ export const toolKey = (name: string, repository: string | null) => (repository 
 const writeRoles = (change: (roles: Roles) => Roles) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const next = change(yield* readRoles)
+    const next = change(yield* readableRoles)
     const at = yield* timestamp
     yield* sql`
       INSERT INTO settings ${sql.insert({ key: KEY, value: JSON.stringify(next), updatedAt: at })}
@@ -133,7 +166,7 @@ export const setToolRoles = (
 ) =>
   writeRoles((roles) => {
     const key = toolKey(name, repository)
-    const kept = roles[kind][key] ?? {}
+    const kept = choiceIn(roles[kind], key) ?? {}
     return {
       ...roles,
       [kind]: {
@@ -146,7 +179,9 @@ export const setToolRoles = (
 /** One project's mark pressed out (no role gets it there) or back in (its project's choice cleared, so the roles apply again). */
 export const setToolInProject = (kind: 'server' | 'skill', name: string, projectId: string, on: boolean) =>
   writeRoles((roles) => {
-    const kept = roles[kind][name] ?? {}
+    // One that doesn't read stays closed to every project.
+    if (roles[kind][name] instanceof Unread) return roles
+    const kept = choiceIn(roles[kind], name) ?? {}
     const projects = Object.fromEntries(Object.entries(kept.projects ?? {}).filter(([id]) => id !== projectId))
     return {
       ...roles,
@@ -560,10 +595,14 @@ const everyAgent = (here: ToolHere): ToolRow['here'] => eachSynced(() => here)
  * by the same name is one, the store's: that is the one a session is given. Which roles get each is the person's,
  * every role unless they changed it; one in the store is in none while it is off. `about` reads each `SKILL.md`.
  */
-export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, projectId: string | null, store: string | undefined) =>
+export const skillsFound = (
+  io: mcp.SyncIo & skills.SkillIo,
+  roles: Roles | undefined,
+  projectId: string | null,
+  store: string | undefined,
+) =>
   Effect.gen(function* () {
-    const record = skills.readSkillRecord(io)
-    const plan = skills.planSkills(io, record)
+    const { record, plan } = skills.skillState(io)
     const folders = skills.skillFolders(io)
     const person = (name: string, here: ToolRow['here'], sources: Array<ToolSource>, home: string, folder: string | undefined) => {
       const front = folder === undefined ? { about: '', called: undefined } : frontOf(folder)
@@ -742,6 +781,8 @@ export const setSkillRoles = (
   repository: string | null,
 ) =>
   Effect.gen(function* () {
+    // Before the store is changed, which would stay so.
+    yield* readableRoles
     const listed = repository !== null || store === undefined ? [] : yield* listInstalls(store.root)
     const install = listed.flatMap((one) => (one.ok && one.install.id === name ? [one.install] : []))[0]
     if (store === undefined || install === undefined || projectId !== null) {
@@ -754,15 +795,22 @@ export const setSkillRoles = (
     if (active) yield* setToolRoles('skill', name, chosen, null)
     else
       yield* writeRoles((roles) => {
-        const { all: _all, ...kept } = roles.skill[name] ?? {}
+        const { all: _all, ...kept } = choiceIn(roles.skill, name) ?? {}
         return { ...roles, skill: { ...roles.skill, [name]: kept } }
       })
     return changed === undefined ? undefined : { id: changed.id, active: changed.active, treeHash: changed.treeHash }
   })
 
-/** Takes what was kept of a skill's roles out, for one taken out of Althar's store, so no other takes them up by its name. */
+/**
+ * Takes what was kept of a skill's roles out, for one taken out of Althar's store, so no other takes them up by its name.
+ * Where the choices don't read there is none to take out.
+ */
 export const forgetSkillRoles = (name: string) =>
-  writeRoles((roles) => ({ ...roles, skill: Object.fromEntries(Object.entries(roles.skill).filter(([key]) => key !== name)) }))
+  Effect.flatMap(readRoles, (kept) =>
+    kept === undefined
+      ? Effect.void
+      : writeRoles((roles) => ({ ...roles, skill: Object.fromEntries(Object.entries(roles.skill).filter(([key]) => key !== name)) })),
+  )
 
 /**
  * Brings the person's agents in step where a switch is on: as Settings reads
@@ -771,8 +819,10 @@ export const forgetSkillRoles = (name: string) =>
  */
 export const refresh = (io: mcp.SyncIo & skills.SkillIo) =>
   Effect.promise(async () => {
-    if (mcp.readRecord(io).on) await mcp.reconcile(io)
-    if (skills.readSkillRecord(io).on) await mcp.serialized(io, () => skills.reconcileSkills(io))
+    // A write that Althar stopped part-way through is finished whether the switch is on or not.
+    const { record } = mcp.syncState(io)
+    if (record.on || (record.began ?? []).length > 0) await mcp.reconcile(io)
+    if (skills.skillState(io).record.on) await mcp.serialized(io, () => skills.reconcileSkills(io))
   })
 
 /** What Settings shows: the person's servers and skills, with the roles each gets here, and how sync stands. */
@@ -868,8 +918,7 @@ export const agentTools = (projectId: string | null) =>
       })),
       errors: [...(record.errors ?? [])],
     }
-    const skillRecord = skills.readSkillRecord(io)
-    const skillPlan = skills.planSkills(io, skillRecord)
+    const { record: skillRecord, plan: skillPlan } = skills.skillState(io)
     // What the last setup check found, as it kept it: nothing is walked or parsed here (`setupHealth.ts`).
     const parts = readSetup(io).parts ?? []
     const { rows: skillRows, unmatched } = withSkillFailures(

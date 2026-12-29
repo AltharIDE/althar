@@ -21,8 +21,8 @@ use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
     Services, accounts, connections, devices, folders, home, keeps, launches, marks, models, plans,
-    presets, projects, repositories, rules as project_rules, search, settings, task_folders, tasks,
-    threads, workspace,
+    presets, projects, repositories, rules as project_rules, search, settings, skills,
+    task_folders, tasks, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -231,8 +231,26 @@ served! {
     command DiscardIssueDraft => plans::discard_issue_draft;
     command DiscardIssueChanges => plans::discard_issue_changes;
     command LineOldestFirst => plans::line_oldest_first;
-    command SetToolRoles => settings::set_tool_roles;
     command SetToolInProject => settings::set_tool_in_project;
+    answer GetAgentTools => tools::get_agent_tools;
+    answer GetServerDetail => tools::get_server_detail;
+    command SetToolRoles => tools::set_tool_roles;
+    command AddServer => tools::add_server;
+    command RemoveServer => tools::remove_server;
+    command SetToolSync => tools::set_tool_sync;
+    command CheckServers => tools::check_servers;
+    command CheckSetup => tools::check_setup;
+    command SetToolKeptOut => tools::set_tool_kept_out;
+    command PickToolWay => tools::pick_tool_way;
+    command UndoToolSync => tools::undo_tool_sync;
+    command SignInToolServer => tools::sign_in_tool_server;
+    answer ListSkills => skills::list_skills;
+    answer FindSkills => skills::find_skills;
+    answer StageSkill => skills::stage_skill;
+    command ApproveSkill gives("id", "source", "description", "license", "repo", "subpath", "ref", "sha", "treeHash", "review", "active", "canRollBack") => skills::approve_skill;
+    answer CheckSkillUpdates => skills::check_skill_updates;
+    command RollBackSkill gives("id", "source", "description", "license", "repo", "subpath", "ref", "sha", "treeHash", "review", "active", "canRollBack") => skills::roll_back_skill;
+    command UninstallSkill => skills::uninstall_skill;
     answer FindAccounts => accounts::find_accounts;
     answer GetAccountSignIn => accounts::get_account_sign_in;
     answer GetPlanUsage => accounts::get_plan_usage;

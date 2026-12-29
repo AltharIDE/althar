@@ -6,7 +6,15 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { agentTools, commandEnv, runIn, serversFor, setToolRoles } from '../../../src/agents/tools/agentTools'
+import {
+  agentTools,
+  commandEnv,
+  forgetSkillRoles,
+  runIn,
+  serversFor,
+  setToolInProject,
+  setToolRoles,
+} from '../../../src/agents/tools/agentTools'
 import { turnOn } from '../../../src/agents/tools/mcpSync'
 import { checkSetup } from '../../../src/agents/tools/setupHealth'
 import { fakeAgents, homeWith } from '../../support/agentHome'
@@ -221,12 +229,39 @@ describe('what Settings reads', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
   })
 
-  it.live('reads every role as on where what was kept of them can’t be read', () => {
+  it.live('gives nothing to any role where which get what can’t be read, and changes none of it', () => {
     const home = homeWith({ claude: { mcpServers: { a: { command: 'a' } } } })
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       yield* sql`INSERT INTO settings (key, value, updated_at) VALUES ('agent_tools', 'not json', '2026-11-07T10:00:00.000Z')`
-      assert.deepStrictEqual((yield* agentTools(null)).servers[0]?.roles, ['lead', 'reviewer', 'coordinator'])
+      assert.deepStrictEqual((yield* agentTools(null)).servers[0]?.roles, [])
+      const refused = yield* Effect.flip(setToolRoles('server', 'a', ['lead'], null))
+      assert.strictEqual(String(refused), 'Error: Althar can’t read which roles get your servers and skills, so it changes none of it.')
+      const [kept] = yield* sql<{ value: string }>`SELECT value FROM settings WHERE key = 'agent_tools'`
+      assert.strictEqual(kept?.value, 'not json')
+      // A skill taken out of the store has none to forget.
+      yield* forgetSkillRoles('notes')
+    }).pipe(
+      Effect.provide(
+        runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: mkdtempSync(join(tmpdir(), 'althar-roles-')), env: {} } }),
+      ),
+    )
+  })
+
+  it.live('gives no role a server whose choice alone can’t be read, and keeps it as it is until it is chosen again', () => {
+    const home = homeWith({ claude: { mcpServers: { a: { command: 'a' }, b: { command: 'b' }, c: { command: 'c' } } } })
+    const kept = '{"server":{"a":{"all":[1]},"b":{"all":["lead"]}}}'
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const roles = Effect.map(agentTools(null), ({ servers }) => servers.map((server) => server.roles))
+      const setting = Effect.map(sql<{ value: string }>`SELECT value FROM settings WHERE key = 'agent_tools'`, ([row]) => row?.value)
+      yield* sql`INSERT INTO settings (key, value, updated_at) VALUES ('agent_tools', ${kept}, '2026-11-07T10:00:00.000Z')`
+      assert.deepStrictEqual(yield* roles, [[], ['lead'], ['lead', 'reviewer', 'coordinator']])
+      yield* setToolInProject('server', 'a', 'P1', false)
+      yield* setToolRoles('server', 'b', ['reviewer'], null)
+      assert.strictEqual(yield* setting, '{"server":{"a":{"all":[1]},"b":{"all":["reviewer"]}},"skill":{}}')
+      yield* setToolRoles('server', 'a', ['lead'], null)
+      assert.deepStrictEqual((yield* roles)[0], ['lead'])
     }).pipe(
       Effect.provide(
         runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: mkdtempSync(join(tmpdir(), 'althar-roles-')), env: {} } }),

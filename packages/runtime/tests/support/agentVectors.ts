@@ -35,7 +35,7 @@ const BASE = [
 export interface Ground {
   /** Statements run before the first step. */
   readonly seed?: ReadonlyArray<string>
-  /** Folders, files and links in the case's folder, by path: null for a folder, `-> path` for a link, else what it holds; one in `bin` can be run. */
+  /** Folders, files and links in the case's folder, by path: null for a folder, `-> path` for a link, else what it holds, `$FOLDER` in it the case's folder; one in `bin` can be run. */
   readonly files?: Readonly<Record<string, string | null>>
   /** The environment, `$FOLDER` in it the case's folder; its home is `$FOLDER/home` and its programs `$FOLDER/bin`. */
   readonly env?: Readonly<Record<string, string>>
@@ -90,7 +90,7 @@ export const overGround = <A, E, R>(
       mkdirSync(holds === null ? at : dirname(at), { recursive: true })
       if (holds === null) continue
       if (holds.startsWith('-> ')) symlinkSync(join(folder, holds.slice(3)), at)
-      else writeFileSync(at, holds)
+      else writeFileSync(at, holds.replaceAll('$FOLDER', folder))
       if (path.startsWith('bin/')) chmodSync(at, 0o755)
     }
     // The agents read the environment of the process itself, which is the case's while it runs.

@@ -184,7 +184,7 @@ describe('the person’s MCP servers, through the API', () => {
         assert.strictEqual(agentServers('codex', { homeDir: home }).servers.find((one) => one.name === 'twice')?.command, 'one')
 
         // The person takes a out of Codex by hand, then undoes it from Since.
-        writeFileSync(join(home, '.codex', 'config.toml'), '')
+        writeFileSync(join(home, '.codex', 'config.toml'), 'model = "o3"\n')
         const since = (yield* client.GetAgentTools({ projectId: null })).serverSync.since.find((one) => one.name === 'a')
         assert.strictEqual(since?.kind, 'tookOut')
         yield* client.UndoToolSync({ commandId: commandId(), id: since!.id })

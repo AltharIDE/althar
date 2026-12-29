@@ -9,6 +9,7 @@ mod probing;
 pub mod reaching;
 pub mod services;
 mod status;
+pub mod tools;
 
 use std::sync::{Arc, PoisonError, RwLock};
 

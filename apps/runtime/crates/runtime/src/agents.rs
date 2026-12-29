@@ -9,7 +9,7 @@ use std::sync::Arc;
 use althar_agents::processes::Processes;
 use althar_agents::registry::{Adapters, Agent, Registry};
 use althar_agents::sign_in::OpenPage;
-use althar_agents::system::Computer;
+use althar_agents::system::{Computer, Variables};
 use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::machine::spawner::{Command, Lanes, Spawner};
 use althar_protocol::pipe::Control;
@@ -20,6 +20,7 @@ use althar_rt_place::agents::accounts::usage::{Sources, UsageSources};
 use althar_rt_place::agents::installs::{Installs, InstallsOptions};
 use althar_rt_place::agents::models::facts::FactsFrom;
 use althar_rt_place::agents::services::{AgentServices, Given};
+use althar_rt_place::agents::tools::ToolsGiven;
 use althar_rt_place::agents::{Agents, Base, Roots};
 use althar_rt_place::secrets::{Sealed, Sealer, Secrets, SecretsUnavailable};
 use althar_rt_store::{Launch, ReadError, Reads};
@@ -44,6 +45,8 @@ pub struct AgentsGiven {
     pub packages: PathBuf,
     /// Althar's app at GitHub for Copilot, which is no secret: a developer's, else the one this build has.
     pub copilot_client_id: Option<String>,
+    /// Another home the person's agents' settings are read in, as a demo or a screenshot does, so their own aren't touched.
+    pub home: Option<String>,
     /// The harness's agents, in place of this computer's.
     #[cfg(feature = "testing")]
     pub fakes: Option<Fakes>,
@@ -72,6 +75,7 @@ impl AgentsGiven {
             node: text("ALTHAR_NODE").unwrap_or_else(|| "node".to_owned()),
             packages: set("ALTHAR_PACKAGES").map_or_else(beside, PathBuf::from),
             copilot_client_id: text("ALTHAR_COPILOT_CLIENT_ID").or(built.map(str::to_owned)),
+            home: text("ALTHAR_AGENT_HOME"),
             #[cfg(feature = "testing")]
             fakes: Fakes::read(&text),
         }
@@ -183,6 +187,11 @@ pub async fn begin(
         accounts: Some(within("accounts")),
         probe: computer.flatpak().map(|_| within("probe")),
     };
+    let tools = ToolsGiven {
+        theirs: given.settings_read_on(environment, &computer),
+        folder: environment.profile.join("agent-sync"),
+        skills: environment.profile.join("skills"),
+    };
     let base = Base {
         ledger: standing.ledger,
         reads: standing.reads,
@@ -204,6 +213,7 @@ pub async fn begin(
         copilot,
         processes,
         web,
+        tools,
         usage: theirs.usage,
         facts: real.then(|| FactsFrom {
             url: MODEL_LIST.to_owned(),
@@ -233,6 +243,21 @@ impl AgentsGiven {
     #[cfg(not(feature = "testing"))]
     fn are_real(&self) -> bool {
         true
+    }
+
+    /// This computer as the person's agents' settings are read on it: a harness's agents have a home of the profile's, and
+    /// none of the variables that say where the person's are.
+    fn settings_read_on(&self, environment: &Environment, computer: &Computer) -> Computer {
+        let mut theirs = computer.clone();
+        if !self.are_real() {
+            let home = environment.profile.join("agent-home");
+            theirs.home = home.to_string_lossy().into_owned();
+            theirs.env = Variables::default();
+        }
+        if let Some(home) = &self.home {
+            theirs.home.clone_from(home);
+        }
+        theirs
     }
 
     /// This computer's agents, or the harness's.

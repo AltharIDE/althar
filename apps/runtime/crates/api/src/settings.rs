@@ -9,11 +9,11 @@ use althar_rt_store::{ActError, ReadError};
 use althar_rt_workflow::folders::wait_kept;
 use althar_rt_workflow::places;
 use althar_wire::generated::{
-    AgentsAtOnce, AgentsAtOnceMachine, AppSettings, GetSettingChangesPayload,
-    PickToolWayPayloadKind, SetCoAuthorPayload, SetInstructionsPayload,
-    SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload, SetPostTeamReviewsPayload,
-    SetReviewSealPayload, SetReviewSealStylePayload, SetRunOutsidePayload, SetSendMidTurnPayload,
-    SetShipRoutePayload, SetToolInProjectPayload, SetToolRolesPayload, SettingChanged,
+    AgentsAtOnce, AgentsAtOnceMachine, AppSettings, GetSettingChangesPayload, SetCoAuthorPayload,
+    SetInstructionsPayload, SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload,
+    SetPostTeamReviewsPayload, SetReviewSealPayload, SetReviewSealStylePayload,
+    SetRunOutsidePayload, SetSendMidTurnPayload, SetShipRoutePayload, SetToolInProjectPayload,
+    SettingChanged,
 };
 use althar_wire::rpc::NoPayload;
 use althar_wire::server::Answered;
@@ -89,28 +89,6 @@ pub async fn set_tool_in_project(asked: Commanded<SetToolInProjectPayload>) -> A
         let given = &asked.payload;
         let kind = given.kind.as_str();
         tool_roles::set_in_project(writing, kind, &given.name, &given.project_id, given.on)
-    })
-    .await
-}
-
-/// `SetToolRoles`: a server's. A skill added from GitHub is turned on or off in its store as its roles change, which is its
-/// files: the skills' own.
-pub async fn set_tool_roles(asked: Commanded<SetToolRolesPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        let given = &asked.payload;
-        if given.kind != PickToolWayPayloadKind::Server {
-            return Err(ActError::owed("a skill's files, as its roles change"));
-        }
-        let roles = given.roles.iter().map(|role| role.as_str().to_owned());
-        let repository = given.repository.as_ref().and_then(Option::as_deref);
-        let project_id = given.project_id.as_deref();
-        tool_roles::set_server_roles(
-            writing,
-            &given.name,
-            roles.collect(),
-            project_id,
-            repository,
-        )
     })
     .await
 }
