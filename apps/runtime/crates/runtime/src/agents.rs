@@ -26,6 +26,7 @@ use althar_rt_store::{Launch, ReadError, Reads};
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
 
+use crate::agents_log::agents_log;
 use crate::connections;
 use crate::environment::Environment;
 use crate::sealing::{Seal, Sealing};
@@ -44,6 +45,8 @@ pub struct AgentsGiven {
     pub packages: PathBuf,
     /// Althar's app at GitHub for Copilot, which is no secret: a developer's, else the one this build has.
     pub copilot_client_id: Option<String>,
+    /// The folder the app keeps its logs in, which what agents write to their stderr goes to; none, and it goes nowhere.
+    pub logs: Option<PathBuf>,
     /// The harness's agents, in place of this computer's.
     #[cfg(feature = "testing")]
     pub fakes: Option<Fakes>,
@@ -72,6 +75,7 @@ impl AgentsGiven {
             node: text("ALTHAR_NODE").unwrap_or_else(|| "node".to_owned()),
             packages: set("ALTHAR_PACKAGES").map_or_else(beside, PathBuf::from),
             copilot_client_id: text("ALTHAR_COPILOT_CLIENT_ID").or(built.map(str::to_owned)),
+            logs: set("ALTHAR_LOGS").map(PathBuf::from),
             #[cfg(feature = "testing")]
             fakes: Fakes::read(&text),
         }
@@ -211,8 +215,7 @@ pub async fn begin(
         }),
         // Nothing of the person's opens while a harness drives the runtime.
         open_page: real.then(|| in_browser(background, &scope, spawner.clone())),
-        // What an agent's process writes to stderr goes to no log of its own yet.
-        stderr: None,
+        stderr: agents_log(given.logs.as_deref(), background, &scope),
     });
     let services = services.await?;
     Ok(Begun {

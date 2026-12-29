@@ -106,14 +106,17 @@ pub async fn set_model_blocked(asked: Commanded<SetModelBlockedPayload>) -> Answ
 /// reset to go where its work goes now, and takes a warning to sign in to it from the window's bar. No session runs in this
 /// runtime yet: once one does, turned off, each on it hands its thread on (`turn_agent_off`, crates/sessions).
 pub async fn set_agent_off(asked: Commanded<SetAgentOffPayload>) -> Answered<()> {
-    let plan_usage = asked.services.agents.plan_usage.clone();
+    let services = asked.services.clone();
+    let agent_id = asked.payload.agent_id.clone();
     prefer(
         asked,
         |given| &given.agent_id,
         |writing, given| preferences::set_agent_off(writing, &given.agent_id, given.off),
     )
     .await?;
-    plan_usage.retell().await;
+    services.agents.plan_usage.retell().await;
+    // What waits for one turned off goes to it once it is on again.
+    services.sessions.agent_turned(&agent_id);
     Ok(())
 }
 

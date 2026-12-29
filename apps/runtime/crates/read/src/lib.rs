@@ -110,6 +110,11 @@ impl Queries {
         }
     }
 
+    /// The store's readers, for what reads by itself.
+    pub fn reads(&self) -> &Reads {
+        &self.reads
+    }
+
     /// Runs a read on `lane`'s reader.
     pub async fn read<T: Send + 'static>(
         &self,

@@ -1,0 +1,117 @@
+//! The tools Althar gives its agents, as this runtime answers them (`Errands.toolsHost`, packages/runtime/src/connections/
+//! errands/errands.ts): what is read here is served, and each other is refused by its name, as not here yet
+//! (apps/runtime/owedTools.json).
+
+use std::convert::Infallible;
+
+use althar_kit::background::{Background, Scope};
+use althar_record::Ledger;
+use althar_record::json::Json;
+use althar_rt_read::tools::{handlers, session};
+use althar_rt_read::{Connection, Queries, Reading};
+use althar_rt_store::items::{AltharCall, keep_althar_call};
+use althar_rt_store::{ActError, Lane, ReadError};
+use althar_tools::access::{Access, Turn};
+use althar_tools::catalog::Catalog;
+use althar_tools::failure::{Failure, Fault};
+use althar_tools::guards::Situation;
+use althar_tools::json::written;
+use althar_tools::registry::{self, Registry};
+use althar_tools::server::{Called, Host, ToolServer};
+use futures_util::future::BoxFuture;
+
+/// What the tools ask of the runtime they are served in.
+struct Served {
+    queries: Queries,
+    ledger: Ledger,
+}
+
+impl Served {
+    async fn read<T: Send + 'static>(
+        &self,
+        access: &Access,
+        read: impl FnOnce(&Connection, &Reading, &Access) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, Failure> {
+        let access = access.clone();
+        let read = self
+            .queries
+            .read(Lane::Background, move |connection, reading| {
+                read(connection, reading, &access)
+            });
+        // It has no words but its own.
+        read.await
+            .map_err(|error| Failure::Failed(Fault::of("SqlError", &error.to_string())))
+    }
+}
+
+impl Host for Served {
+    /// No tool that does what the person asks for is here yet.
+    type Action = Infallible;
+
+    fn turn<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Turn, Failure>> {
+        Box::pin(self.read(access, |connection, _, access| {
+            session::turn(connection, access)
+        }))
+    }
+
+    fn situation<'a>(&'a self, access: &'a Access) -> BoxFuture<'a, Result<Situation, Failure>> {
+        Box::pin(self.read(access, session::situation))
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a Access,
+        action: Infallible,
+    ) -> BoxFuture<'a, Result<String, Failure>> {
+        match action {}
+    }
+
+    fn called<'a>(&'a self, called: &'a Called) -> BoxFuture<'a, ()> {
+        let called = called.clone();
+        let kept = self.ledger.write(None, move |writing| {
+            let access = &called.access;
+            // What an agent sent is JSON, so it reads as what the record keeps.
+            let input = Json::parse(&written(&called.input)).unwrap_or(Json::Null);
+            let call = AltharCall {
+                tool: &called.tool,
+                input: &input,
+                error: called.error.as_deref(),
+            };
+            keep_althar_call(
+                writing,
+                &access.project_id,
+                &access.thread_id,
+                &access.session_id,
+                call,
+            )
+        });
+        Box::pin(async move {
+            // The thread says a little less of the call, which is answered all the same.
+            let kept: Result<(), ActError> = kept.await;
+            if let Err(error) = kept {
+                tracing::debug!(%error, "A call to one of Althar's tools wasn't kept on its agent's own");
+            }
+        })
+    }
+}
+
+/// Why the tools couldn't be served.
+pub type NoTools = Box<dyn std::error::Error + Send + Sync>;
+
+/// Starts serving them, on a port of their own, until `scope` closes.
+pub async fn serve(
+    queries: &Queries,
+    ledger: &Ledger,
+    background: &Background,
+    scope: &Scope,
+) -> Result<ToolServer, NoTools> {
+    let owed = registry::owed()?;
+    let owed = owed.into_iter().flat_map(|area| area.tools).collect();
+    let tools = Registry::new(Catalog::althar()?, handlers(queries), &owed)?;
+    let host = Served {
+        queries: queries.clone(),
+        ledger: ledger.clone(),
+    };
+    Ok(ToolServer::start(background, scope, tools, host).await?)
+}

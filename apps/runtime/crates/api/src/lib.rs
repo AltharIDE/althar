@@ -26,6 +26,9 @@ mod repositories;
 pub mod router;
 mod rules;
 mod search;
+mod sending;
+mod session_words;
+mod sessions;
 mod settings;
 mod task_folders;
 mod tasks;
@@ -38,10 +41,12 @@ use std::sync::Arc;
 use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
 use althar_protocol::Caller;
 use althar_record::Ledger;
+use althar_rt_coordinator::saying::Coordinator;
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::permissions::Permissions;
+use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::found::HomeFolders;
@@ -50,6 +55,7 @@ use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_read::{Connection, Queries, Reading};
+use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
 use althar_rt_workflow::folders::Cleanup;
@@ -96,6 +102,12 @@ pub struct Services {
     pub commands: Arc<ApiCommands>,
     /// Every session's requests for leave, and what of them waits on the person.
     pub permissions: Permissions,
+    /// What agents ask the person.
+    pub questions: Questions,
+    /// The agents at work, and what is said to them.
+    pub sessions: Sessions,
+    /// The projects' coordinators, which start as they are spoken to.
+    pub coordinator: Coordinator,
     /// The projects' rules, as they stand.
     pub policies: Policies,
     /// The projects, as what they are made of is read with git and changed.

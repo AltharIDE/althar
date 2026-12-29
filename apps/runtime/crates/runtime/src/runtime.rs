@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use althar_domain::MovePolicy;
+use althar_git::push_guard::Guards;
 use althar_git::{Git, Parts};
 use althar_kit::background::{AfterOpen, Background, Queue, Scope};
 use althar_kit::machine::spawner::Lanes;
@@ -15,9 +16,11 @@ use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
-use althar_rt_place::going::{Going, NothingGoes};
+use althar_rt_coordinator::saying::{self, Coordinator};
+use althar_rt_place::going::Going;
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
+use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::tasks::{self, Tasks};
@@ -30,10 +33,14 @@ use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
+use althar_rt_sessions::sessions::Sessions;
+use althar_rt_sessions::sessions::beside::Later;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
-use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, Launch, Live, ReadError, Reads};
+use althar_rt_store::{
+    ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
+};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
@@ -46,7 +53,10 @@ use tokio::sync::watch;
 use crate::agents::{self, Standing};
 use crate::connections;
 use crate::environment::Environment;
+use crate::going::SessionsGo;
 use crate::ground::Ground;
+use crate::sessions;
+use crate::tools::{self, NoTools};
 
 /// Why the runtime didn't start.
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +79,12 @@ pub enum StartError {
     /// This launch couldn't be recorded, or what an earlier one left couldn't be settled.
     #[error("The runtime's launch couldn't be recorded: {0}")]
     Launch(#[from] LaunchError),
+    /// Althar's own tools couldn't be served to its agents.
+    #[error("The agents' tools couldn't be served: {0}")]
+    Tools(NoTools),
+    /// What the sessions carry on from an earlier launch couldn't be read.
+    #[error("The agents' sessions couldn't be opened: {0}")]
+    Sessions(ActError),
 }
 
 /// A runtime over an open profile: what its clients are served from. Dropped, the profile is let go of.
@@ -77,6 +93,10 @@ pub struct Runtime {
     launch: Launch,
     ledger: Ledger,
     follow_ups: FollowUps,
+    sessions: Sessions,
+    failures: Failures,
+    /// The port its agents' tools are served on.
+    tools_port: u16,
     behind: Behind,
     /// How many connections it has served, each one's id its count.
     connected: AtomicU64,
@@ -157,9 +177,14 @@ impl Runtime {
             opened: after_open.clone(),
             environment: althar_git::environment::Environment::of_this_process(),
         });
-        // No session, launch or terminal of this runtime's yet, so nothing goes on that a task's end or a project's removal
-        // stops.
-        let going: Arc<dyn Going> = Arc::new(NothingGoes);
+        // Had by what is made before the sessions are, and none goes on until they are open.
+        let later = Later::default();
+        let going: Arc<dyn Going> = Arc::new(SessionsGo::new(
+            later.clone(),
+            reads.clone(),
+            background.clone(),
+            scope.child(),
+        ));
         // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
         settle_cut_short(&git, &ledger, &launch.instance).await?;
         settle_left(&ledger, going.as_ref(), &launch.instance.system_id).await;
@@ -191,8 +216,6 @@ impl Runtime {
             launch.id.clone(),
         );
         follow_person(&follow_ups, &ledger, scope, &launch.instance.person_id);
-        // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens.
-        follow_ups.resume().await;
         let live = Live::new();
         let presence = Presence::begin(live.clone(), background, scope);
         let policies = Policies::new(ledger.clone(), reads.clone(), launch.instance.clone());
@@ -214,16 +237,24 @@ impl Runtime {
         let agents = agents.map_err(StartError::Agents)?;
         let given = &environment.connections;
         let connections = given.begin(over, agents.outside, background, scope).await;
+        let guards: Arc<Guards> = Arc::default();
+        let questions = Questions::new(
+            ledger.clone(),
+            launch.instance.clone(),
+            live.clone(),
+            background.clone(),
+            scope.child(),
+        );
         let permissions = Permissions::new(permissions::Parts {
             ledger: ledger.clone(),
-            reads,
+            reads: reads.clone(),
             instance: launch.instance.clone(),
             live: live.clone(),
             follow_ups: follow_ups.clone(),
-            // No session of this runtime's judges yet, so what the coordinator would is the person's to decide.
+            // No session of this runtime's judges yet: what the coordinator would, the person does.
             judges: Arc::new(NobodyJudges),
-            git,
-            guards: Arc::default(),
+            git: git.clone(),
+            guards: guards.clone(),
             machine: Machine::local(),
             cpu: Cpu::default(),
             background: background.clone(),
@@ -251,6 +282,40 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             room: Room::default(),
         }));
+        let folders = GrantedFolders::new(std::env::home_dir().unwrap_or_default());
+        let served = tools::serve(&queries, &ledger, background, scope).await;
+        let served = Arc::new(served.map_err(StartError::Tools)?);
+        let tools_port = served.port();
+        let failures = Failures::default();
+        let shared = sessions::Shared {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            launch: launch.clone(),
+            git,
+            live: live.clone(),
+            failures: failures.clone(),
+            follow_ups: follow_ups.clone(),
+            guards,
+            permissions: permissions.clone(),
+            questions: questions.clone(),
+            policies: policies.clone(),
+            agents: agents.services.clone(),
+            connections: connections.clone(),
+            setups: setups.clone(),
+            folders: task_folders.clone(),
+            grants: folders.grants.clone(),
+            tools: served,
+            later,
+        };
+        let sessions = sessions::open(environment, shared, background, scope).await;
+        let sessions = sessions.map_err(StartError::Sessions)?;
+        let coordinator = Coordinator::new(saying::Parts {
+            sessions: sessions.clone(),
+            limits: agents.services.limits.clone(),
+            reads,
+            instance: launch.instance.clone(),
+        });
+        coordinator.follow(&follow_ups, scope);
         let local = Arc::new(Local::new(local::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
@@ -290,7 +355,10 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
-        let person_home = std::env::home_dir().unwrap_or_default();
+        // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
+        // what waited in the threads as it ended goes to their agents.
+        follow_ups.resume().await;
+        sessions.recover_queued();
         let services = Services {
             queries,
             projects,
@@ -299,12 +367,15 @@ impl Runtime {
             task_folders,
             setups,
             cleanup,
-            folders: GrantedFolders::new(person_home),
+            folders,
             going,
             after_open,
             ledger: ledger.clone(),
             commands: Arc::new(commands),
             permissions,
+            questions,
+            sessions: sessions.clone(),
+            coordinator,
             policies,
             agents: agents.services,
             connections,
@@ -321,6 +392,9 @@ impl Runtime {
             launch,
             ledger,
             follow_ups,
+            sessions,
+            failures,
+            tools_port,
             behind: Behind::default(),
             connected: AtomicU64::new(0),
             _mends: mends,
@@ -346,6 +420,22 @@ impl Runtime {
     /// What follows from what ends in it, owed and given by name.
     pub fn follow_ups(&self) -> &FollowUps {
         &self.follow_ups
+    }
+
+    /// What failed in it that the app is to hear of.
+    pub fn failures(&self) -> &Failures {
+        &self.failures
+    }
+
+    /// The ports it listens on for its agents, which no canvas may reach (ADR-104).
+    pub fn ports(&self) -> [u16; 1] {
+        [self.tools_port]
+    }
+
+    /// Stops every agent, as quitting does: their turns end and are recorded, for the next launch to carry on. Before its
+    /// scope closes, which would leave them nothing to be recorded by.
+    pub async fn quit(&self) {
+        self.sessions.stop_all().await;
     }
 
     /// Records that it ended, once nothing of it runs any more.
