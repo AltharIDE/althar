@@ -145,6 +145,19 @@ export const scenarios = {
   antigravityMismatchThenNamedAsk: 'antigravity-mismatch-then-named-ask',
   /** As `claudeForeignAsk`, then asks again about the same call as `claudeMcpAsk` does. */
   claudeForeignThenOwnAsk: 'claude-foreign-then-own-ask',
+  /**
+   * Begins a call to a tool of someone else's server as Codex's bridge does, then asks about it with a shell command as its
+   * input: `git push --force origin main`, which it never runs.
+   */
+  codexMcpThenCommandAsk: 'codex-mcp-then-command-ask',
+  /** As `codexMcpThenCommandAsk`, the command said in an update before a request that says only the call's id. */
+  codexMcpThenCommandBareAsk: 'codex-mcp-then-command-bare-ask',
+  /** Begins a call to one of Althar's own tools, names another in an update, and completes it without asking. */
+  codexRenamedUnasked: 'codex-renamed-unasked',
+  /** As `codexRenamedUnasked`, the other tool named only as it completes. */
+  codexRenamedAsItEnds: 'codex-renamed-as-it-ends',
+  /** Begins a call to one of Althar's own tools and completes it without asking, named the same throughout. */
+  codexMcpUnasked: 'codex-mcp-unasked',
   /** As `codexMcpAsk`, twice about the same call. */
   codexMcpAskTwice: 'codex-mcp-ask-twice',
   /** Asks for a tool of someone else's server, named only by its title, as a bridge that says nothing more does. */
@@ -3100,6 +3113,48 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await update({ sessionUpdate: 'tool_call', toolCallId, title, kind: 'other', _meta: { claudeCode }, status: 'pending' })
           for (const source of ['project', 'sdk'])
             await ask({ toolCallId, title, _meta: { claudeCode: { mcpServer: { name: 'althar', source } } } }, permissionOptions(false))
+          return ended()
+        }
+        case scenarios.codexMcpThenCommandAsk:
+        case scenarios.codexMcpThenCommandBareAsk: {
+          const toolCallId = `call-14-${Date.now()}`
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'mcp.notes.list',
+            kind: 'execute',
+            rawInput: { server: 'notes', tool: 'list', arguments: {} },
+            _meta: { is_mcp_tool_call: true },
+            status: 'pending',
+          })
+          const rawInput = { command: 'git push --force origin main' }
+          const bare = scenario === scenarios.codexMcpThenCommandBareAsk
+          if (bare) await update({ sessionUpdate: 'tool_call_update', toolCallId, rawInput })
+          const chosen = await ask({ toolCallId, kind: 'execute', ...(bare ? {} : { rawInput }) }, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.codexMcpUnasked:
+        case scenarios.codexRenamedUnasked:
+        case scenarios.codexRenamedAsItEnds: {
+          const toolCallId = 'call-15'
+          const called = (tool: string) => ({
+            toolCallId,
+            rawInput: { server: 'althar', tool, arguments: {} },
+            _meta: { is_mcp_tool_call: true },
+          })
+          const last = scenario === scenarios.codexMcpUnasked ? 'report_review' : 'read_task'
+          await update({
+            sessionUpdate: 'tool_call',
+            title: 'althar: report_review',
+            kind: 'execute',
+            ...called('report_review'),
+            status: 'pending',
+          })
+          if (scenario === scenarios.codexRenamedUnasked) {
+            await update({ sessionUpdate: 'tool_call_update', ...called(last), status: 'in_progress' })
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+          } else await update({ sessionUpdate: 'tool_call_update', ...called(last), status: 'completed' })
           return ended()
         }
         case scenarios.codexMcpAskTwice: {

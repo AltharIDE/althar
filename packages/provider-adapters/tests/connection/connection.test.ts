@@ -688,6 +688,43 @@ describe('AgentConnection', () => {
       }),
     )
 
+    it.live('reads no call by the tool it began as once its request or an update says it is a command', () =>
+      Effect.gen(function* () {
+        for (const prompt of [scenarios.codexMcpThenCommandAsk, scenarios.codexMcpThenCommandBareAsk]) {
+          const { request } = yield* asked(prompt, 'input')
+          assert.deepStrictEqual({ mcp: request.mcp, kind: request.kind }, { mcp: undefined, kind: 'execute' }, prompt)
+        }
+      }),
+    )
+
+    it.live("takes back a call's label as an update disagrees, before it ends, though nothing asks permission", () =>
+      Effect.gen(function* () {
+        const said = (prompt: string) =>
+          withConnection(
+            { ...fake, offersTool: () => true, permissions: { ...stopsWhereOffered, names: 'input' } },
+            (connection) =>
+              Effect.gen(function* () {
+                const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
+                const events = yield* Stream.runCollect(session.prompt(prompt))
+                return events.flatMap((event) =>
+                  event._tag === 'ToolCall' || event._tag === 'ToolCallUpdate'
+                    ? [event.althar === undefined ? (event.status ?? '') : `label ${event.althar}`]
+                    : [],
+                )
+              }),
+            allow,
+          )
+        assert.deepStrictEqual(yield* said(scenarios.codexRenamedUnasked), [
+          'label report_review',
+          'label null',
+          'in_progress',
+          'completed',
+        ])
+        assert.deepStrictEqual(yield* said(scenarios.codexRenamedAsItEnds), ['label report_review', 'label null', 'completed'])
+        assert.deepStrictEqual(yield* said(scenarios.codexMcpUnasked), ['label report_review', 'completed'])
+      }),
+    )
+
     it.live("says a call to someone else's server by the server's own name, as Claude Code's request gives it", () =>
       Effect.gen(function* () {
         const { request } = yield* asked(scenarios.claudeServerAsk, 'meta')

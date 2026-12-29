@@ -223,6 +223,20 @@ describe('allow everything on a task (ADR-043)', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('asks before a command that can’t be undone, though its call began as a tool of an MCP server', () =>
+    Effect.gen(function* () {
+      const { task: created } = yield* working('ask')
+      yield* allow(created.taskId, true)
+      for (const scenario of [scenarios.codexMcpThenCommandAsk, scenarios.codexMcpThenCommandBareAsk]) {
+        yield* say(created.threadId, scenario)
+        const call = yield* waitingCall(created.threadId)
+        assert.include(JSON.stringify(call), 'git push --force origin main', scenario)
+        yield* (yield* Sessions).interrupt(created.threadId)
+        yield* until(calls(created.threadId), (open) => open.length === 0)
+      }
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('says a call is held where a kind the project always asks about keeps it, and lets it through once everything is', () =>
     Effect.gen(function* () {
       const { task: created } = yield* working('rules')
