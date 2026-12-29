@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agent_words;
+mod changes;
 mod commanded;
 pub mod commands;
 mod connection_words;
@@ -56,6 +57,7 @@ use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_store::{Lane, ReadError};
+use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
@@ -114,6 +116,8 @@ pub struct Services {
     pub setups: Setups,
     /// Finished tasks' folders, removed to free the disk.
     pub cleanup: Cleanup,
+    /// The tasks' changes on their code hosts, listened to.
+    pub changes: Changes,
     /// The person's connections to code hosts and trackers.
     pub connections: Connections,
     /// The folders granted this launch.

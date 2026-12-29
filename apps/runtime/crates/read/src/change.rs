@@ -88,22 +88,21 @@ pub fn change_of(value: &Value, product: &str, listening: bool) -> Option<Map<St
         "deletions": number(value, "deletions"),
         "changedFiles": number(value, "changedFiles"),
         "checks": checks,
+        "target": text_or_null(value, "target"),
+        "conflicts": value.get("conflicts").filter(|conflicts| conflicts.is_boolean()),
+        "queued": is_true(value, "queued").then_some(true),
         "head": text_or_null(value, "headSha"),
         "listening": listening,
         "localHead": null,
+        "maintainerEdit": is_true(value, "maintainerEdit").then_some(true),
         "unpushed": 0,
         "diverged": null,
     });
     let said = change.as_object_mut()?;
-    if let Some(target) = text_or_null(value, "target") {
-        said.insert("target".to_owned(), target.into());
-    }
-    if let Some(conflicts @ Value::Bool(_)) = value.get("conflicts") {
-        said.insert("conflicts".to_owned(), conflicts.clone());
-    }
-    for key in ["queued", "maintainerEdit"] {
-        if is_true(value, key) {
-            said.insert(key.to_owned(), true.into());
+    // Those its host, or Althar, said nothing of aren't on it.
+    for key in ["target", "conflicts", "queued", "maintainerEdit"] {
+        if said.get(key).is_some_and(Value::is_null) {
+            said.shift_remove(key);
         }
     }
     let mut said = std::mem::take(said);

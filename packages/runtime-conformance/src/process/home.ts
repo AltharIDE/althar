@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  appendFileSync,
   chmodSync,
   cpSync,
   existsSync,
@@ -15,6 +16,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
+
+import type { HostAct } from '@althar/connectors/testing'
 
 /*
  * A run's own folder, and in it all a runtime and its agents touch: the profile, a copy of the seed's; the home their
@@ -32,6 +35,8 @@ export interface Home {
   readonly folder: (name: string, made: Folder) => string
   /** What the person does on the disk themselves, done. */
   readonly byHand: (done: ByHand) => void
+  /** What other people do on the fake code host, for it to take before it next answers. */
+  readonly onHost: (acts: ReadonlyArray<HostAct>) => void
   readonly remove: () => void
 }
 
@@ -113,6 +118,8 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
     ALTHAR_WORKTREES: inside('worktrees'),
     ALTHAR_CHOSEN_WORKTREES: '',
     ALTHAR_LOGS: inside('logs'),
+    ALTHAR_FAKE_HOST_ACTS: inside('host-acts'),
+    ALTHAR_FAKE_NO_PICTURES: '1',
   }
   let repositories = 0
   return {
@@ -147,6 +154,7 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
       if (made.git !== undefined) workedOn(join(path, '.git'), clock, (repositories += 1))
       return path
     },
+    onHost: (acts) => appendFileSync(inside('host-acts'), acts.map((act) => `${JSON.stringify(act)}\n`).join('')),
     byHand: (done) => {
       if ('write' in done) written(dirname(done.write), { [basename(done.write)]: done.text })
       else if ('erase' in done) rmSync(done.erase, { recursive: true })

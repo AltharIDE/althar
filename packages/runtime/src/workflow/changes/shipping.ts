@@ -23,7 +23,7 @@ import {
   sourceOf,
 } from './changeRecords'
 import type { Connections } from '../../connections/connections'
-import { ChangedSinceSeen, type GitFailed, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
+import { ChangedSinceSeen, GitFailed, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
 import type { FollowUps } from '../../store/records/followUps'
 import { forkOf, workRemotes } from '../../kit/git/forks'
@@ -450,9 +450,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * commits that change nothing together have nothing to ship, and those
    * the person left out are history. One whose worktree doesn't have its
    * pull request's head can't tell, and has none. Screens read it `kept`
-   * (`keptIn`); what acts on it reads it afresh.
+   * (`keptIn`); what acts on it reads it afresh, and `answered` says whether git
+   * could tell all of it.
    */
-  const unshippedOf = (taskId: string, kept = false) =>
+  const unshippedOf = (taskId: string, kept = false, answered: { sure: boolean } = { sure: true }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const repositories = yield* sql<ShippingRow>`
@@ -470,7 +471,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const found: Array<Unshipped> = []
       for (const repository of repositories) {
         if (!(yield* there(repository.path))) continue
-        const one = yield* kept ? keptIn(repository) : unshippedIn(repository)
+        const one = yield* kept ? keptIn(repository) : unshippedIn(repository, answered)
         if (one !== undefined) found.push(one)
       }
       return found
@@ -528,13 +529,14 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * Where a task's change stands, by repository, as settling it reads it:
    * the pull requests still open or closed, each repository's latest,
    * and the repositories with none whose branch's head isn't in their
-   * default branch, here or on its remote.
+   * default branch, here or on its remote. A pull request kept that doesn't read fails it: what isn't known isn't merged.
    */
   const mergeOf = (taskId: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const repositories = yield* sql<{ name: string; path: string; base: string; root: string; opened: number }>`
+      const repositories = yield* sql<{ name: string; path: string; base: string; root: string; branch: string | null; opened: number }>`
             SELECT b.display_name AS name, w.path, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root,
+              CASE WHEN w.branched_at IS NOT NULL THEN w.branch END AS branch,
               EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
             FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
@@ -546,9 +548,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             ORDER BY b.created_at, b.rowid`
       // Each repository by its latest pull request, the open one else its newest: one closed before its next merged is history
       // (ADR-034). Among several, each is said with its repository.
-      const seen = (yield* Effect.forEach(yield* linksOf(taskId), (link) => Effect.option(decodeSnapshot(link.snapshot)))).flatMap((one) =>
-        Option.isSome(one) ? [one.value] : [],
-      )
+      const seen = yield* Effect.forEach(yield* linksOf(taskId), (link) => decodeSnapshot(link.snapshot))
       const latest = latestOf(seen)
       const open = latest.flatMap((one) =>
         one.state !== 'merged' ? [repositories.length > 1 ? `${nameOf(one)} in ${one.repository.at(-1) ?? ''}` : nameOf(one)] : [],
@@ -558,7 +558,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const unmerged: Array<string> = []
       for (const repository of repositories) {
         if (repository.opened === 1) continue
-        const head = yield* commitOf(repository.path, 'HEAD').pipe(Effect.orElseSucceed(() => ''))
+        // By its branch, not by what its folder is on, which may be another change's; one that has made none yet is where it is.
+        const head = yield* (
+          repository.branch === null ? commitOf(repository.path, 'HEAD') : commitOf(repository.root, `refs/heads/${repository.branch}`)
+        ).pipe(Effect.orElseSucceed(() => ''))
         if (head === '' || !(yield* inBranchOrItsRemote(repository.root, head, repository.base))) unmerged.push(repository.name)
       }
       return {
@@ -592,8 +595,12 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (yield* working) return yield* touchCard(taskId)
       const { open, unmerged, someMerged } = yield* mergeOf(taskId)
       // Commits after a merged pull request are in none yet: a new one takes them.
+      const answered = { sure: true }
       const after =
-        open.length > 0 ? [] : (yield* unshippedOf(taskId)).flatMap((one) => (one.change === null ? [] : [{ ...one, change: one.change }]))
+        open.length > 0
+          ? []
+          : (yield* unshippedOf(taskId, false, answered)).flatMap((one) => (one.change === null ? [] : [{ ...one, change: one.change }]))
+      if (!answered.sure) return yield* new GitFailed({ args: ['rev-list'], cwd: '', stderr: 'What is unshipped could not be read.' })
       if (open.length > 0 || unmerged.length > 0 || after.length > 0) {
         // Abandoned, it is nobody's to finish: nothing is said. Nor where nothing of it merged yet, as when Ship opened another
         // of its changes' pull requests: what is open is said where one merged and the rest are still to go.

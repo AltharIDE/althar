@@ -1,16 +1,19 @@
 //! The harness's code host, in place of every service (apps/desktop/src/runtime/fakeConnectors.ts): GitHub, answered by the
 //! connectors' fake service in the runtime's own process, on an instance at <https://github.test>, which no network reaches.
 //! Its one repository is kestrel/api, with one issue. A pasted token connects it, and so does gh's sign-in, which is signed
-//! in to it. What the desktop's end-to-end tests set of it besides (`ALTHAR_FAKE_REMOTE` and the like) isn't read here yet.
+//! in to it. What other people do on it as a scenario goes is what the file `ALTHAR_FAKE_HOST_ACTS` names says; where
+//! `ALTHAR_FAKE_NO_PICTURES` is set, it takes none in its conversations. What the desktop's end-to-end tests set of it
+//! besides (`ALTHAR_FAKE_REMOTE` and the like) isn't read here yet.
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock, Weak};
 
 use althar_connectors::checks::access::AccessInput;
 use althar_connectors::code_hosts::branch_copy::{CopyMerge, CopyMerged, MergeInCopy};
 use althar_connectors::http::{Fetch, NoReply, Request, Response};
 use althar_connectors::model::Product;
 use althar_connectors::products::{Hosted, ProductInfo, info_of};
-use althar_connectors::testing::{FakeIssue, FakeService, FakeServiceOptions};
+use althar_connectors::testing::{FakeIssue, FakeService, FakeServiceOptions, HostActs, WaitsFor};
 use althar_rt_place::connections::{
     Apps, Checks, CliTokens, CliTool, CliUnanswered, Connectors, Makes, Offered,
 };
@@ -23,23 +26,45 @@ const HOST: &str = "https://github.test";
 const API: &str = "https://github.test/api/v3";
 
 /// The harness's code host, where its environment asks for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FakeCodeHost;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FakeCodeHost {
+    /// The file that says what other people do on it, where a test says.
+    acts: Option<PathBuf>,
+    /// It takes pictures in its conversations, as GitHub's own does.
+    pictures: bool,
+}
 
 impl FakeCodeHost {
     /// It, where the harness starts the runtime with fakes, or with it alone.
     pub fn read(text: &impl Fn(&str) -> Option<String>) -> Option<Self> {
         let is = |name: &str, value: &str| text(name).as_deref() == Some(value);
         let asked = is("ALTHAR_FAKE_AGENTS", "1") || is("ALTHAR_FAKE_CONNECTORS", "github");
-        asked.then_some(Self)
+        asked.then(|| Self {
+            acts: text("ALTHAR_FAKE_HOST_ACTS").map(PathBuf::from),
+            pictures: text("ALTHAR_FAKE_NO_PICTURES").is_none(),
+        })
     }
 
     /// It alone, as what there is to connect to.
-    pub fn connectors(self) -> Connectors {
+    pub fn connectors(&self) -> Connectors {
+        let itself: Arc<OnceLock<Weak<FakeService>>> = Arc::default();
+        let waits_for = self.acts.clone().map(|path| {
+            let (acts, itself) = (HostActs::from(path), itself.clone());
+            let waits: WaitsFor = Arc::new(move |_| {
+                if let Some(host) = itself.get().and_then(Weak::upgrade) {
+                    acts.take(&host);
+                }
+                Box::pin(async {})
+            });
+            waits
+        });
         let github = Arc::new(FakeService::new(FakeServiceOptions {
             web_url: Some(HOST.to_owned()),
+            waits_for,
+            pictures: Some(self.pictures),
             ..FakeServiceOptions::of(Product::GitHub)
         }));
+        let _ = itself.set(Arc::downgrade(&github));
         github.add_repository(&["kestrel", "api"]);
         github.add_issue(FakeIssue {
             body: "It should retry.".to_owned(),

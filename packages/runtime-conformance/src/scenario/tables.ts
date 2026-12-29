@@ -22,6 +22,33 @@ const opened = <A>(profile: string, read: (db: DatabaseSync) => A): A | undefine
   }
 }
 
+/** A row put into a table of a store: text, numbers and nulls as they are, what is made of others as JSON. */
+export interface Put {
+  readonly into: string
+  readonly row: Readonly<Record<string, unknown>>
+}
+
+/**
+ * Puts rows into a profile's store beside the runtime that has it, all or none: what an agent or a tool would have left
+ * there, where no scenario can have one do it on both runtimes yet.
+ */
+export const putBeside = (profile: string, rows: ReadonlyArray<Put>): void => {
+  const db = new DatabaseSync(join(profile, 'althar.sqlite'), { timeout: 5_000 })
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    for (const { into, row } of rows) {
+      const keys = Object.keys(row)
+      const values = Object.values(row).map((value) =>
+        typeof value === 'object' && value !== null ? JSON.stringify(value) : (value as string | number | null),
+      )
+      db.prepare(`INSERT INTO "${into}" (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...values)
+    }
+    db.exec('COMMIT')
+  } finally {
+    db.close()
+  }
+}
+
 /** What FTS5 names an index's own tables. */
 const SHADOWS = ['data', 'idx', 'content', 'docsize', 'config']
 

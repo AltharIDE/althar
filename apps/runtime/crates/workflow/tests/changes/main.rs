@@ -1,0 +1,15 @@
+//! Tasks' pull requests listened to and what is done outside Althar, on a code host in memory. What a look writes where no
+//! agent leads is held to the TypeScript's by the harness's scenarios (packages/runtime-conformance/scenarios/pullRequests.ts);
+//! here is what its lead is told, and what a look or an action cut short leaves.
+
+#[path = "../../../store/tests/support/mod.rs"]
+mod support;
+
+mod listening;
+mod merged;
+mod moved;
+mod outward;
+mod settling;
+mod stage;
+mod turns;
+mod waiting;

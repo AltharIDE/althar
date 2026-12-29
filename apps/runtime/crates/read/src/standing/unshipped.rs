@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_git::{Git, Outcome};
 
+use althar_rt_store::ReadError;
 use althar_rt_store::evidence::{Handed, handed_as};
 
 use super::keeping::{Owner, Trees};
@@ -53,7 +54,7 @@ pub struct Unshipped {
     pub del: i64,
 }
 
-/// Every worktree's together.
+/// Every worktree's together, as a screen shows them: of one git couldn't read whole, what it could.
 pub async fn unshipped(git: &Git, kept: &Trees, worktrees: &[Shipping]) -> Unshipped {
     let mut all = Unshipped::default();
     for worktree in worktrees {
@@ -67,6 +68,27 @@ pub async fn unshipped(git: &Git, kept: &Trees, worktrees: &[Shipping]) -> Unshi
         }
     }
     all
+}
+
+/// How many commits every worktree has together, for what is done by it: read afresh, and none are taken from what git
+/// couldn't read.
+pub async fn commits_in(git: &Git, worktrees: &[Shipping]) -> Result<usize, ReadError> {
+    let mut commits = 0;
+    for worktree in worktrees {
+        let cwd = worktree.path.as_path();
+        if !git.notes().there(cwd).await {
+            continue;
+        }
+        let hosted = worktree.seen.is_some() || on_a_known_host(git, worktree).await;
+        let asking = Asking::of(git, cwd);
+        let one = unshipped_in(&asking, worktree, hosted).await;
+        if asking.is_unsure() {
+            let of = format!("what is unshipped in {}", cwd.display());
+            return Err(ReadError::unreadable(of, "git couldn’t say"));
+        }
+        commits += one.map_or(0, |one| one.commits);
+    }
+    Ok(commits)
 }
 
 /// One worktree's, kept with all it follows from: the store's row, whether Althar knows a code host for it, and the commits
@@ -86,14 +108,10 @@ async fn kept_in(git: &Git, kept: &Trees, worktree: &Shipping) -> Option<Unshipp
     let headless = commits[0].is_none();
     let key = format!("{hosted} {commits:?} {worktree:?}");
     let work = async |git: &Git| {
-        let asking = Asking {
-            git,
-            cwd,
-            unsure: AtomicBool::new(headless),
-        };
+        let asking = Asking::of(git, cwd);
         let said = unshipped_in(&asking, worktree, hosted).await;
         // Kept only where git answered all of it.
-        if asking.unsure.load(Ordering::Relaxed) {
+        if headless || asking.is_unsure() {
             Err(said)
         } else {
             Ok(said)
@@ -112,7 +130,19 @@ struct Asking<'a> {
     unsure: AtomicBool,
 }
 
-impl Asking<'_> {
+impl<'a> Asking<'a> {
+    fn of(git: &'a Git, cwd: &'a Path) -> Self {
+        Self {
+            git,
+            cwd,
+            unsure: AtomicBool::new(false),
+        }
+    }
+
+    fn is_unsure(&self) -> bool {
+        self.unsure.load(Ordering::Relaxed)
+    }
+
     /// A command whose exit says no by 1 (a ref or commit git doesn't have, a commit not behind another, a diff), and fails
     /// by more.
     async fn outcome<const N: usize>(&self, args: [&str; N]) -> Outcome {
@@ -142,9 +172,17 @@ impl Asking<'_> {
     }
 
     async fn is_ancestor(&self, commit: &str, of: &str) -> bool {
-        self.outcome(["merge-base", "--is-ancestor", commit, of])
-            .await
-            .is_ok()
+        let args = ["merge-base", "--is-ancestor", commit, of];
+        match self.git.git(self.cwd, args).await {
+            Ok(_) => true,
+            Err(failed) => {
+                // A history it can't walk whole is no answer either, which it says while it answers no.
+                if failed.code != Some(1) || !failed.stderr.is_empty() {
+                    self.failed();
+                }
+                false
+            }
+        }
     }
 
     /// Whether a commit is here and on the worktree's head.

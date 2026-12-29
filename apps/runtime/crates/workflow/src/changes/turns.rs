@@ -1,0 +1,265 @@
+//! Althar's turns of listening to tasks' pull requests (`listenOnce`, `listenTo`, packages/runtime/src/workflow/changes/
+//! changes.ts): one whose last news is a while past is asked about less often, and one that can't be asked waits.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use althar_connectors::dates::date_parse;
+use althar_connectors::errors::Reason;
+use althar_git::Git;
+use althar_kit::background::{Background, KeyedLock, Scope, contained};
+use althar_kit::clock::SharedClock;
+use althar_record::rusqlite::Connection;
+use althar_record::{Cause, Ledger};
+use althar_rt_place::connections::Connections;
+use althar_rt_place::going::Going;
+use althar_rt_place::policy::revisions::Policies;
+use althar_rt_read::Queries;
+use althar_rt_read::standing::{Folder, worktree_of};
+use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::reads::rows;
+use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
+
+use super::keeping;
+use super::lead::Lead;
+use super::pace::{Listened, listen_due};
+use super::records::{Link, links_of};
+use crate::failed::Failed;
+use crate::outward::Outside;
+
+/// How many turns running a pull request whose host hasn't worked out whether it conflicts is asked again each turn.
+const UNKNOWN_TURNS: u32 = 5;
+
+/// How many turns one that couldn't be asked waits, where its service doesn't say.
+const TURNS_AFTER_FAILURE: f64 = 4.0;
+
+/// When each pull request listened to was last asked and had news, in milliseconds.
+#[derive(Default)]
+struct Pace {
+    /// By its task: when it last had news.
+    news_at: HashMap<String, f64>,
+    /// By its link, as the rest: when it was last asked.
+    polled_at: HashMap<String, f64>,
+    /// How long one that couldn't be asked waits.
+    wait_until: HashMap<String, Wait>,
+    /// Those whose host hasn't worked out yet whether they conflict, by how many turns running.
+    unknown_for: HashMap<String, u32>,
+}
+
+/// How long one that couldn't be asked waits.
+#[derive(Clone, Copy)]
+struct Wait {
+    until: f64,
+    /// Its service said so: it isn't asked before, not even as the person looks at its task.
+    limited: bool,
+}
+
+impl Pace {
+    /// Whether its service lets it be asked now.
+    fn is_let(&self, link: &Link, now: f64) -> bool {
+        let wait = self.wait_until.get(&link.id);
+        !wait.is_some_and(|wait| wait.limited && wait.until > now)
+    }
+
+    fn is_due(&mut self, link: &Link, now: f64, every: f64) -> bool {
+        if self
+            .wait_until
+            .get(&link.id)
+            .is_some_and(|wait| wait.until > now)
+        {
+            return false;
+        }
+        // A pull request first seen this launch counts as busy until it has been quiet a while.
+        let news_at = *self.news_at.entry(link.task_id.clone()).or_insert(now);
+        let unknown = self.unknown_for.get(&link.id).copied().unwrap_or_default();
+        let listened = Listened {
+            now,
+            polled_at: self.polled_at.get(&link.id).copied(),
+            news_at,
+            every,
+        };
+        listen_due(&listened) || (1..=UNKNOWN_TURNS).contains(&unknown)
+    }
+
+    /// A change no longer listened to, merged, closed, its task or project gone, is forgotten: these would keep one for each
+    /// forever.
+    fn only(&mut self, listened: &[Link]) {
+        let links: HashSet<&str> = listened.iter().map(|link| link.id.as_str()).collect();
+        let tasks: HashSet<&str> = listened.iter().map(|link| link.task_id.as_str()).collect();
+        self.polled_at.retain(|id, _| links.contains(id.as_str()));
+        self.wait_until.retain(|id, _| links.contains(id.as_str()));
+        self.unknown_for.retain(|id, _| links.contains(id.as_str()));
+        self.news_at.retain(|id, _| tasks.contains(id.as_str()));
+    }
+}
+
+/// Listening to tasks' pull requests.
+pub(super) struct Listening {
+    pub ledger: Ledger,
+    pub reads: Reads,
+    pub instance: Instance,
+    pub git: Git,
+    pub clock: SharedClock,
+    pub queries: Queries,
+    pub connections: Connections,
+    pub policies: Policies,
+    pub follow_ups: FollowUps,
+    pub going: Arc<dyn Going>,
+    pub lead: Arc<dyn Lead>,
+    pub background: Background,
+    pub scope: Scope,
+    pub outside: Outside,
+    /// How long a turn is, in milliseconds.
+    pub every: f64,
+    /// One thing at a time on a task's pull requests.
+    pub locks: KeyedLock,
+    pub pace: PaceKept,
+}
+
+/// The pace of listening, shared by its turns.
+#[derive(Default)]
+pub(super) struct PaceKept(Mutex<Pace>);
+
+impl PaceKept {
+    fn now(&self) -> MutexGuard<'_, Pace> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Not worked out yet by its host, whether it conflicts is asked again next turn, a few turns running, not taken for a no.
+    pub fn unknown(&self, link_id: &str, unknown: bool) {
+        let mut pace = self.now();
+        if unknown {
+            *pace.unknown_for.entry(link_id.to_owned()).or_default() += 1;
+        } else {
+            pace.unknown_for.remove(link_id);
+        }
+    }
+
+    /// Something happened on a task's pull request: it is asked about often from now.
+    pub fn news(&self, task_id: &str, now: f64) {
+        self.now().news_at.insert(task_id.to_owned(), now);
+    }
+}
+
+/// The pull requests listened to in projects not archived; of one task's, where it is named.
+fn listened(connection: &Connection, task_id: Option<&str>) -> Result<Vec<Link>, ReadError> {
+    let columns = Link::COLUMNS;
+    let listened = format!(
+        "SELECT {columns} FROM external_links WHERE kind = 'change' AND listening = 1
+            AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL) AND (?1 IS NULL OR task_id = ?1)"
+    );
+    rows(connection, &listened, [task_id], Link::from)
+}
+
+impl Listening {
+    pub(super) fn now(&self) -> i64 {
+        self.clock.now_millis()
+    }
+
+    /// Reads the store.
+    pub(super) async fn read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Connection) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, ReadError> {
+        self.reads.run(Lane::Background, read).await
+    }
+
+    /// The task's folder a pull request is from.
+    pub(super) async fn worktree_of(
+        &self,
+        task_id: &str,
+        url: &str,
+    ) -> Result<Option<Folder>, ReadError> {
+        let (task, url) = (task_id.to_owned(), url.to_owned());
+        self.queries
+            .read_cards(Lane::Background, move |connection, reading| {
+                worktree_of(connection, reading, &task, &url)
+            })
+            .await
+    }
+
+    /// A turn: one task's pull requests, asked now, where it is named and their service lets it, else all that are due.
+    pub async fn turn(&self, only: Option<&str>) -> Result<(), ReadError> {
+        let task = only.map(str::to_owned);
+        let links = self
+            .read(move |connection| listened(connection, task.as_deref()))
+            .await?;
+        let now = self.now() as f64;
+        for link in &links {
+            {
+                let mut pace = self.pace.now();
+                let due = match only {
+                    Some(_) => pace.is_let(link, now),
+                    None => pace.is_due(link, now, self.every),
+                };
+                if !due {
+                    continue;
+                }
+                pace.polled_at.insert(link.id.clone(), now);
+            }
+            // One whose look can't be made at all keeps none of the others from theirs.
+            if contained(Box::pin(self.listen_to(link, now)))
+                .await
+                .is_none()
+            {
+                self.wait(link, now, (None, false));
+            }
+        }
+        if only.is_none() {
+            self.pace.now().only(&links);
+        }
+        Ok(())
+    }
+
+    /// Asks the host about one listened change now; one that can't be asked waits, as long as its service says or a while.
+    async fn listen_to(&self, link: &Link, now: f64) {
+        let looking = async {
+            // A stop may have held the lock while this turn chose its links. Honour it before asking the host.
+            let task = link.task_id.clone();
+            let links = self
+                .read(move |connection| links_of(connection, &task))
+                .await?;
+            let still = links.iter().find(|one| one.id == link.id && one.listening);
+            match still {
+                Some(link) => self.look(link).await,
+                None => Ok(false),
+            }
+        };
+        let error = match self.locks.with_lock(&link.task_id, looking).await {
+            Ok(happened) => {
+                if happened {
+                    self.pace.news(&link.task_id, self.now() as f64);
+                }
+                return;
+            }
+            Err(error) => error,
+        };
+        let limited =
+            matches!(&error, Failed::Host(failed) if failed.reason == Reason::RateLimited);
+        let until = match &error {
+            Failed::Host(failed) if limited => failed.retry_at.as_deref().and_then(date_parse),
+            _ => None,
+        };
+        self.wait(link, now, (until, limited));
+        if !matches!(&error, Failed::Host(failed) if failed.reason != Reason::InvalidResponse) {
+            tracing::warn!(error = %error, "Could not listen to a pull request");
+        }
+    }
+
+    /// One that couldn't be asked waits until its service says, or a few turns.
+    fn wait(&self, link: &Link, now: f64, (until, limited): (Option<i64>, bool)) {
+        let wait = Wait {
+            until: until.map_or(now + self.every * TURNS_AFTER_FAILURE, |until| until as f64),
+            limited,
+        };
+        self.pace.now().wait_until.insert(link.id.clone(), wait);
+    }
+
+    /// Listens to a task's change at `url` no more, as the person says: once what is under way on the task is done.
+    pub async fn stop(&self, cause: Cause, task_id: &str, url: &str) -> Result<(), ActError> {
+        let on = (&self.reads, &self.git);
+        let stopping =
+            keeping::stop_listening(on, &self.ledger, &self.instance, cause, (task_id, url));
+        self.locks.with_lock(task_id, stopping).await
+    }
+}

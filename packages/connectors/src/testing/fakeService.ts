@@ -409,7 +409,7 @@ export interface FakeControls {
   /** Someone pushes to the change's branch on the host, so it is at a commit the caller hasn't read. */
   pushByHand(number: number): void
   /** Someone changes a change's title or description on the host itself. */
-  editByHand(number: number, set: { readonly title?: string; readonly body?: string }): void
+  editByHand(number: number, set: { readonly title?: string; readonly body?: string; readonly target?: string }): void
   /** The account may push to the branch of a change from a fork (an outside author's, which allows it): by default it may not. */
   allowForkPush(number: number, allow?: boolean): void
   /** Every branch brought up to date, in order, by the number of the change and the commit it is at after. */

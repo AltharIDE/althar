@@ -760,7 +760,9 @@
       "owed": "A pull request's words come with changes (R4)."
     },
     "packages/runtime/tests/store/words/pushFailure.test.ts": {
-      "owed": "A push's words come with changes (R4)."
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"],
+      "owed": "Why a push failed is held; what the thread says of it comes with pushing (R4)."
     },
     "packages/runtime/tests/store/words/errorWords.test.ts": {
       "owed": "An error's words are @althar/words', which each client says by its code; what the runtime says itself comes with sessions (R3)."
@@ -1282,8 +1284,8 @@
       "owed": "Where a review's change starts is held; what its lead and reviewer are told comes with briefs (R4)."
     },
     "packages/runtime/tests/read/queries/keptCards.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/looked.rs"],
-      "owed": "A card worked out from the record and git is held by apps/runtime/compare/cards.test.ts, and looked at again once it is shown and a while old. The Rust keeps none but as it is written, so what this says of the keeping has no part there; an agent at work moving a card comes with sessions (R3)."
+      "rust": ["apps/runtime/crates/read/src/looked.rs", "apps/runtime/crates/read/tests/kept_cards.rs"],
+      "owed": "A card worked out from the record and git is held by apps/runtime/compare/cards.test.ts, and looked at again once it is shown and a while old. The Rust keeps none but as it is written, so what this says of the keeping has no part there, and a card and its task’s row are read in one transaction; an agent at work moving a card comes with sessions (R3)."
     },
     "packages/runtime/tests/read/queries/boardKeepsUp.test.ts": {
       "rust": ["apps/runtime/crates/read/src/looked.rs"],
@@ -1769,6 +1771,37 @@
       "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs"],
       "owed": "The transfer to a worker comes with workers."
     },
+    "packages/runtime/tests/connections/codeHosts/wordVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/checkLogs.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/checksWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/queueChecks.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/reviewerBots.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/workflow/pullRequests/followVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/follow.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/follow.json"]
+    },
+    "packages/runtime/tests/workflow/changes/listeningVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/listening.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/listening.json"]
+    },
+    "packages/runtime/tests/store/records/outward.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/outward.rs"]
+    },
     "packages/runtime/tests/read/queries/checksWent.test.ts": {
       "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/checksWent.json"]
@@ -1805,6 +1838,14 @@
       "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/shipRoutes.json"],
       "owed": "The route a thread offers and the stop a Ship is at are held; shipping comes with it (R4)."
+    },
+    "packages/runtime/tests/connections/codeHosts/credit.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/creditVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"]
     }
   }
 }

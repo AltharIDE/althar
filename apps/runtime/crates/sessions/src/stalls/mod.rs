@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use althar_kit::background::{Background, First, Scope};
+use althar_kit::time::span_of;
 use althar_record::Ledger;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::live::{Live, LiveEvent, TurnStopper};
@@ -28,7 +29,7 @@ use althar_rt_store::{ActError, Lane, ReadError, Reads, content};
 use futures_util::future::BoxFuture;
 
 use crate::lead_choice::LeadChoice;
-use watch::{GaveUp, GiveUp, RunningTool, StallAction, StallWatch, Tried, span_of};
+use watch::{GaveUp, GiveUp, RunningTool, StallAction, StallWatch, Tried};
 
 /// What the stalls need of the sessions: which run, and how one is told, stopped and started afresh. What fails says why,
 /// in words.

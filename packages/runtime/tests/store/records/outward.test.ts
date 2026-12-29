@@ -97,4 +97,22 @@ describe('an outward action’s record', () => {
       assert.strictEqual(calls, 0)
     }).pipe(Effect.provide(runtime())),
   )
+
+  it.live('takes one cut short as it was asked for uncertain, and asks it no second time', () =>
+    Effect.gen(function* () {
+      const projectId = yield* opened
+      let calls = 0
+      const called = Effect.sync(() => (calls += 1))
+      for (const [key, cut] of [
+        ['stopped', Effect.interrupt],
+        ['fault', Effect.die(new TypeError('no such field'))],
+      ] as const) {
+        calls = 0
+        yield* Effect.exit(act(projectId, key, Effect.andThen(called, cut)))
+        assert.deepStrictEqual(yield* recordOf(key), { receipt: 'uncertain', response: null, item: 'uncertain', lastError: null })
+        assert.instanceOf(yield* Effect.flip(act(projectId, key, called)), OutwardUncertain)
+        assert.strictEqual(calls, 1)
+      }
+    }).pipe(Effect.provide(runtime())),
+  )
 })
