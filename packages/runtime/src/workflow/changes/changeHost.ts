@@ -925,7 +925,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         if (snapshot.queued !== true) yield* dependencies.sayOn(link, queuedNote(nameOf(snapshot), snapshot.target))
       } else if (read.state === 'open') {
         if (read.headSha !== head) return yield* new ChangedSinceSeen({ taskId })
-        if (read.draft) yield* markReady(taskId)
+        if (read.draft) yield* markReady(taskId, snapshot.url)
         const merged = yield* outward({
           projectId: link.projectId,
           subject: { type: 'external_link', id: link.id },
