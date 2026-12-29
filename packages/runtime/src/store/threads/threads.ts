@@ -1337,17 +1337,16 @@ const answersIn = (sql: SqlClient.SqlClient, between: string) => sql`(
   FROM json_each(i.content, '$.fields') f WHERE f.type = 'object')`
 
 /**
- * Whether what waits tells a question's answer: kept for a place, on its way to the queue in this launch, or in the queue. One
- * queued by a release that didn't keep which message tells it is known by its words.
+ * Whether what waits tells a question's answer: kept for a place, on its way to the queue in this launch, or in the queue,
+ * where a message is known by its words to tell it, whichever release put it there.
  */
 const toldByWhatWaits = (sql: SqlClient.SqlClient) => sql`(
   a.payload ->> '$.waitsForPlace' IS NOT NULL
   OR a.payload ->> '$.telling' = (SELECT id FROM runtime_instances ORDER BY started_at DESC, rowid DESC LIMIT 1)
-  OR EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = a.payload ->> '$.toldAs' AND u.state IN ('queued', 'noted'))
-  OR (a.payload ->> '$.toldAs' IS NULL AND EXISTS (SELECT 1 FROM user_inputs u
+  OR EXISTS (SELECT 1 FROM user_inputs u
     WHERE u.thread_id = i.thread_id AND u.state IN ('queued', 'noted') AND u.sender_kind = 'internal'
       AND CASE WHEN substr(u.body, 1, ${ANSWERED_EARLIER.length}) = ${ANSWERED_EARLIER}
-        THEN u.body = ${`${ANSWERED_EARLIER}\n`} || ${answersIn(sql, '\n')} ELSE 0 END)))`
+        THEN u.body = ${`${ANSWERED_EARLIER}\n`} || ${answersIn(sql, '\n')} ELSE 0 END))`
 
 /**
  * The thread's items as `saidIn` reads them, without what was undone or no agent will read; `read` is what is read of each

@@ -14,7 +14,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { Instance } from '../../../src/store/instance/instance'
-import { addItem, endPage, transcript, transcriptEnd } from '../../../src/store/threads/threads'
+import { addItem, ANSWERED_EARLIER, endPage, transcript, transcriptEnd } from '../../../src/store/threads/threads'
 import { runtime, task, turns, until } from '../../support/support'
 
 /*
@@ -300,6 +300,73 @@ describe('a task’s course, where there is nothing to do', () => {
       assert.strictEqual(text.length, 5_000)
       assert.isTrue(text.startsWith('[person answered] […] '))
       assert.isTrue(text.endsWith('Basil, Mint'))
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('leaves an answer to what waits to tell it, and says it again once nothing does', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const { project, task: created } = yield* task()
+      const at = { projectId: project.projectId as ProjectId, threadId: created.threadId }
+      const fields = [field('database', 'Which database?'), { ...field('why', 'Why?'), options: [] }]
+      const answers = { database: { values: ['redis'], words: 'or both' }, why: { values: [], words: 'It is quick.\n\nAnd ours.' } }
+      const attentionId = `attn_${'1'.repeat(32)}`
+      yield* addItem(at, 'question', { attentionId, message: 'Two things.', fields } as never)
+      yield* sql`INSERT INTO attention_requests ${sql.insert({
+        id: attentionId,
+        projectId: at.projectId,
+        kind: 'question',
+        payload: '{}',
+        state: 'answered',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        answeredAt: '2026-01-01T00:00:00.000Z',
+      })}`
+      const marked = (marks: Record<string, string>) =>
+        sql`UPDATE attention_requests SET payload = ${JSON.stringify({ fields, answers, ...marks })} WHERE id = ${attentionId}`
+      const said = Effect.gen(function* () {
+        const { text } = yield* transcriptEnd(at.threadId, 60_000, { waiting: false })
+        assert.include(text, 'asked the person] Which database? / Why?')
+        return text.includes('[person answered] Which database? Redis, or both / Why? It is quick.\n\nAnd ours.')
+      })
+
+      yield* marked({ waitsForPlace: '2026-01-01T00:00:00.000Z' })
+      assert.isFalse(yield* said, 'kept for a place')
+      yield* marked({ telling: instance.id })
+      assert.isFalse(yield* said, 'on its way in this launch')
+      yield* marked({ telling: `rt_${'9'.repeat(32)}` })
+      assert.isTrue(yield* said, 'on its way in a launch that ended')
+      yield* marked({})
+      assert.isTrue(yield* said, 'told')
+
+      const inputId = `input_${'1'.repeat(32)}`
+      yield* sql`INSERT INTO user_inputs ${sql.insert({
+        id: inputId,
+        projectId: at.projectId,
+        threadId: at.threadId,
+        sequence: 1_000,
+        commandId: `cmd_${'1'.repeat(32)}`,
+        disposition: 'after_current',
+        body: [ANSWERED_EARLIER, ...answerWords(fields, answers)].join('\n'),
+        authorActorId: instance.systemId,
+        state: 'queued',
+        acceptedAt: '2026-01-01T00:00:00.000Z',
+      })}`
+      const states = [
+        { state: 'queued', says: false },
+        { state: 'delivered', says: true },
+        // Its turn failed, and it is tried again.
+        { state: 'queued', says: false },
+        { state: 'noted', says: false },
+        { state: 'withdrawn', says: true },
+      ]
+      for (const { state, says } of states) {
+        yield* sql`UPDATE user_inputs SET state = ${state} WHERE id = ${inputId}`
+        assert.strictEqual(yield* said, says, state)
+      }
+      // Another answer waits: this one is the thread's to say.
+      yield* sql`UPDATE user_inputs SET state = 'queued', body = body || ' Always.' WHERE id = ${inputId}`
+      assert.isTrue(yield* said, 'another answer')
     }).pipe(Effect.provide(runtime())),
   )
 

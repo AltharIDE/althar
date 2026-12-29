@@ -180,7 +180,6 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
                         body: answered.body,
                         disposition: 'after_current',
                         quiet: true,
-                        answers: attentionId,
                       })
                       .pipe(Effect.ensuring(answerTold(attentionId)))
                   })

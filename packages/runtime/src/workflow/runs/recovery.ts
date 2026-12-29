@@ -953,22 +953,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
      * carries on, its lead started as a stuck step's is when told what to do;
      * otherwise the agent last on the thread starts again.
      */
-    const answered = (input: {
-      readonly envelope: CommandEnvelope
-      readonly threadId: string
-      readonly body: string
-      readonly answers?: string
-    }) =>
+    const answered = (input: { readonly envelope: CommandEnvelope; readonly threadId: string; readonly body: string }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         // Queued first, so the agent that starts reads it in its first turn.
-        yield* sessions.send({
-          envelope: input.envelope,
-          threadId: input.threadId,
-          body: input.body,
-          quiet: true,
-          ...(input.answers === undefined ? {} : { answers: input.answers }),
-        })
+        yield* sessions.send({ envelope: input.envelope, threadId: input.threadId, body: input.body, quiet: true })
         if (Option.isSome(yield* sessions.running(input.threadId))) return
         const [step] = yield* sql<{ taskId: string; attemptId: string }>`
             SELECT r.task_id, a.id AS attempt_id FROM threads t
@@ -1059,7 +1048,6 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 threadId: told.threadId,
                 body: told.body,
                 quiet: true,
-                answers: kept.id,
               })
               .pipe(Effect.ensuring(answerTold(kept.id)))
         }

@@ -17,7 +17,7 @@ import { SqlClient } from 'effect/sql'
 import { connection, services } from '../../../src/api/api'
 import { Secrets } from '../../../src/connections/secrets'
 import { Background } from '../../../src/kit/background/background'
-import { Questions } from '../../../src/policy/permissions/questions'
+import { answerTold, Questions } from '../../../src/policy/permissions/questions'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { PROMPT_BUDGET } from '../../../src/sessions/state'
@@ -995,12 +995,13 @@ describe('a fresh session on a chat', () => {
         yield* runtime.store(
           Effect.gen(function* () {
             const runs = yield* Runs
-            yield* runs.answered({
-              envelope: yield* Runtime.envelope('thread.send', {}),
-              threadId,
-              body: told.body,
-              answers: attentionId,
-            })
+            yield* runs
+              .answered({
+                envelope: yield* Runtime.envelope('thread.send', {}),
+                threadId,
+                body: told.body,
+              })
+              .pipe(Effect.ensuring(answerTold(attentionId)))
           }),
         )
         yield* runtime.answered(threadId, 3)
@@ -1011,6 +1012,32 @@ describe('a fresh session on a chat', () => {
         yield* runtime.answered(threadId, 4)
         played(agent)
         carriesOn(agent.given[3]?.prompt, kind, ['[person answered] Where does the thyme go? By the south window', 'And the sage?'])
+      }),
+    )
+  })
+
+  it.live('gives an answer once where the turn it began fails, and is tried again', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ fail: 'signed-out' }], [{ say: 'The sill it is.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const on = yield* talked(runtime, kind)
+        const { threadId } = on
+        const attentionId = yield* asked(runtime, on)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.AnswerQuestion({ commandId: commandId(), attentionId, answers: ANSWER })
+        yield* turnIs(runtime, threadId, 'failed')
+        yield* runtime.settled
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+        yield* given(agent, 3)
+        yield* runtime.settled
+        played(agent)
+        for (const { prompt } of agent.given.slice(1)) {
+          carriesOn(prompt, kind, ['Basil likes the sun.', 'By the south window'])
+          assert.notInclude(prompt, '[person answered]')
+        }
       }),
     )
   })
@@ -1031,9 +1058,9 @@ describe('a fresh session on a chat', () => {
           yield* runtime.client.StopSession({ commandId: commandId(), threadId: on.threadId })
           const told = yield* answeredOnly(runtime, attentionId)
           if (queued) {
-            // The release before kept neither that an answer is on its way nor which message tells it.
+            // The release before didn't keep that an answer is on its way.
             yield* runtime.sql(
-              (sql) => sql`UPDATE attention_requests SET payload = json_remove(payload, '$.telling', '$.toldAs') WHERE id = ${attentionId}`,
+              (sql) => sql`UPDATE attention_requests SET payload = json_remove(payload, '$.telling') WHERE id = ${attentionId}`,
             )
             yield* runtime.store(
               Effect.gen(function* () {
