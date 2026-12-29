@@ -308,11 +308,20 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             return ''
           }),
         )
-      // Whether a commit is here and on the worktree's head; one git doesn't have isn't, `merge-base` failing on it.
+      const isAncestor = (commit: string, of: string) =>
+        Effect.match(git(repository.path, 'merge-base', '--is-ancestor', commit, of), {
+          onFailure: (failed) => {
+            // A history it can't walk whole is no answer either, which it says while it answers no.
+            if (failed.code !== 1 || failed.stderr.trim() !== '') answered.sure = false
+            return false
+          },
+          onSuccess: () => true,
+        })
+      // Whether a commit is here and on the worktree's head; one git doesn't have isn't.
       const onHeadHere = (commit: string) =>
         Effect.gen(function* () {
           const found = yield* outcome('rev-parse', '--verify', '-q', `${commit}^{commit}`)
-          return found.code === 0 && (yield* outcome('merge-base', '--is-ancestor', found.stdout, 'HEAD')).code === 0
+          return found.code === 0 && (yield* isAncestor(found.stdout, 'HEAD'))
         })
       const seen =
         repository.snapshot === null ? undefined : Option.getOrUndefined(yield* Effect.option(decodeSnapshot(repository.snapshot)))
@@ -338,13 +347,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const shipped = head
       // What the person left out after it stays out: the count starts where they did, while the branch still has it.
       const left = (yield* outcome('rev-parse', '--verify', '-q', `${LEFT_OUT}${repository.folderId}^{commit}`)).stdout
-      if (
-        left !== '' &&
-        left !== head &&
-        (yield* onHeadHere(left)) &&
-        (yield* outcome('merge-base', '--is-ancestor', head, left)).code === 0
-      )
-        head = left
+      if (left !== '' && left !== head && (yield* onHeadHere(left)) && (yield* isAncestor(head, left))) head = left
       const listed = yield* read('rev-list', '--reverse', '--no-merges', `${head}..HEAD`)
       const all = listed.split('\n').filter((line) => line !== '')
       if (all.length === 0) return undefined
@@ -477,6 +480,15 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       return found
     })
 
+  /** `unshippedOf`, read afresh for what is done by it: failing where git couldn't tell all of it, rather than giving less than there is. */
+  const unshippedWhole = (taskId: string) =>
+    Effect.gen(function* () {
+      const answered = { sure: true }
+      const after = yield* unshippedOf(taskId, false, answered)
+      if (!answered.sure) return yield* new GitFailed({ args: ['rev-list'], cwd: '', stderr: 'What is unshipped could not be read.' })
+      return after
+    })
+
   const nothingBuiltOf = (taskId: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -595,12 +607,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (yield* working) return yield* touchCard(taskId)
       const { open, unmerged, someMerged } = yield* mergeOf(taskId)
       // Commits after a merged pull request are in none yet: a new one takes them.
-      const answered = { sure: true }
       const after =
         open.length > 0
           ? []
-          : (yield* unshippedOf(taskId, false, answered)).flatMap((one) => (one.change === null ? [] : [{ ...one, change: one.change }]))
-      if (!answered.sure) return yield* new GitFailed({ args: ['rev-list'], cwd: '', stderr: 'What is unshipped could not be read.' })
+          : (yield* unshippedWhole(taskId)).flatMap((one) => (one.change === null ? [] : [{ ...one, change: one.change }]))
       if (open.length > 0 || unmerged.length > 0 || after.length > 0) {
         // Abandoned, it is nobody's to finish: nothing is said. Nor where nothing of it merged yet, as when Ship opened another
         // of its changes' pull requests: what is open is said where one merged and the rest are still to go.
@@ -1669,6 +1679,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     settleIfDone,
     shipToOpen,
     unshippedOf,
+    unshippedWhole,
     waitingChanges,
     waitsForShip,
   }
