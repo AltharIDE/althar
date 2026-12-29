@@ -107,7 +107,9 @@ impl Undoing {
             rows(
                 connection,
                 "SELECT id FROM attention_requests WHERE task_id = ?1 AND state = 'open'
-                  AND (thread_id = ?2 OR id IN (
+                  AND (thread_id = ?2 OR permission_request_id IN (
+                    SELECT r.id FROM permission_requests r JOIN provider_sessions s ON s.id = r.provider_session_id
+                    WHERE s.thread_id = ?2) OR id IN (
                     SELECT subject_id FROM thread_items WHERE thread_id = ?2 AND undone_at = ?3 AND kind = 'question'))",
                 of,
                 |row| row.get(0),

@@ -103,7 +103,7 @@ impl Checkpoints {
         let mut points = Vec::new();
         for (id, path) in folders.await? {
             let at = ref_of(delivery_id, &id, "before");
-            let before = take_snapshot(&self.git, Path::new(&path), &at).await?;
+            let before = take_snapshot(&self.git, Path::new(&path), &at, &[]).await?;
             points.push(FolderCheckpoint {
                 id,
                 path,
@@ -136,7 +136,7 @@ impl Checkpoints {
         let mut points: Vec<FolderCheckpoint> = kept("a turn's checkpoints", &begun)?;
         for point in &mut points {
             let at = ref_of(delivery_id, &point.id, "after");
-            let after = take_snapshot(&self.git, Path::new(&point.path), &at).await?;
+            let after = take_snapshot(&self.git, Path::new(&point.path), &at, &[]).await?;
             point.after = Some(after);
         }
         self.keep(delivery_id, &points).await
@@ -155,9 +155,22 @@ impl Checkpoints {
             )
         });
         for (command_id, plans) in prepared.await? {
-            let plans: Vec<RestorePlan> = kept("an undo's plans", &plans)?;
-            for plan in plans.iter().rev() {
-                roll_back_restore(&self.git, plan).await?;
+            let mut plans: Vec<RestorePlan> = kept("an undo's plans", &plans)?;
+            // The first refusal is the one said.
+            let mut refused = None;
+            for at in (0..plans.len()).rev() {
+                let Some(plan) = plans.get_mut(at).filter(|plan| plan.begun != Some(false)) else {
+                    continue;
+                };
+                if let Err(error) = roll_back_restore(&self.git, plan).await {
+                    refused.get_or_insert(error);
+                    continue;
+                }
+                plan.begun = Some(false);
+                self.keep_plans(&command_id, &plans).await?;
+            }
+            if let Some(error) = refused {
+                return Err(error.into());
             }
             let recovered = self.ledger.write(None, move |writing| {
                 let statement = sql!(
@@ -168,5 +181,20 @@ impl Checkpoints {
             recovered.await?;
         }
         Ok(())
+    }
+
+    /// Keeps how far an undo has come: which of its folders it began to write.
+    pub(super) async fn keep_plans(
+        &self,
+        command_id: &str,
+        plans: &[RestorePlan],
+    ) -> Result<(), UndoError> {
+        let (id, kept) = (command_id.to_owned(), to_keep("an undo's plans", &plans)?);
+        let written = self.ledger.write(None, move |writing| {
+            let statement =
+                sql!("UPDATE turn_undo_recoveries SET plans = ?1 WHERE command_id = ?2");
+            writing.run(statement, [kept, id]).map(drop)
+        });
+        Ok(written.await?)
     }
 }

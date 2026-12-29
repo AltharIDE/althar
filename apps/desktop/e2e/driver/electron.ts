@@ -24,6 +24,7 @@ import {
 } from '../support'
 import { aloudInPage } from './aloud'
 import { movedInPage } from './moved'
+import { pressClose } from './pressClose'
 import { keepsMotion, keepsSteps, step } from './steps'
 import type {
   App,
@@ -672,6 +673,7 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
         BrowserWindow.prototype.isMaximized = () => maximized
       }),
     buttons: () => electronApp.evaluate(() => globalThis.driven?.buttons ?? []),
+    pressClose: () => pressClose(electronApp, page),
     attention: attentionOf(electronApp),
     menu: menuOf(electronApp),
     tray,

@@ -10,8 +10,7 @@ use althar_git::Git;
 use althar_kit::errors::UndoRefusedWhy;
 use althar_record::json::Json;
 use althar_rt_sessions::turns::snapshots::{
-    RestoreError, RestorePlan, TurnSnapshot, apply_restore, plan_restore, roll_back_restore,
-    take_snapshot,
+    self, RestoreError, RestorePlan, TurnSnapshot, plan_restore, roll_back_restore, take_snapshot,
 };
 use tempfile::TempDir;
 
@@ -19,6 +18,10 @@ use common::place::git;
 use common::repositories::{make, run_git};
 
 const RECOVERY: &str = "refs/althar/test/recovery";
+
+async fn apply_restore(git: &Git, plan: &RestorePlan) -> Result<(), RestoreError> {
+    snapshots::apply_restore(git, plan, async { Ok(()) }).await
+}
 
 struct Repository {
     folder: TempDir,
@@ -56,7 +59,9 @@ impl Repository {
 
     async fn snapshot(&self, when: &str) -> TurnSnapshot {
         let at = format!("refs/althar/test/{when}");
-        take_snapshot(&self.git, self.cwd(), &at).await.unwrap()
+        take_snapshot(&self.git, self.cwd(), &at, &[])
+            .await
+            .unwrap()
     }
 
     async fn plan(
@@ -229,6 +234,96 @@ async fn keeps_an_ignored_file_that_came_back_after_the_turn_deleted_it() {
     refused(plan, UndoRefusedWhy::FileChanged);
     assert_eq!(on.read("local.txt"), "Manual contents after the turn");
     assert_eq!(on.read(".gitignore"), "local.txt\n");
+}
+
+#[tokio::test]
+async fn leaves_a_file_ignored_before_the_turn_though_the_turn_took_it_out_of_the_rules() {
+    let on = Repository::new();
+    fs::create_dir_all(on.at("app/cache")).unwrap();
+    on.write(".gitignore", ".env\n");
+    on.write("app/.gitignore", "cache/\n");
+    on.run(&["add", "."]);
+    on.run(&["commit", "-qm", "Ignores"]);
+    on.write(".env", "the person’s own");
+    on.write("app/cache/kept", "built before");
+    let before = on.snapshot("before").await;
+    on.write(".gitignore", "");
+    fs::remove_file(on.at("app/.gitignore")).unwrap();
+    on.write("new.txt", "new");
+    let after = on.snapshot("after").await;
+    let mut plan = on.plan(&before, &after, None).await.unwrap();
+    plan.paths.sort();
+    assert_eq!(plan.paths, [".gitignore", "app/.gitignore", "new.txt"]);
+    apply_restore(&on.git, &plan).await.unwrap();
+    assert_eq!(on.read(".env"), "the person’s own");
+    assert_eq!(on.read("app/cache/kept"), "built before");
+    assert_eq!(on.read(".gitignore"), ".env\n");
+    assert!(!on.at("new.txt").exists());
+}
+
+#[tokio::test]
+async fn a_file_that_rules_another_part_put_back_ignore_goes_back_and_forth_all_the_same() {
+    let on = Repository::new();
+    on.write(".gitignore", "out.txt\n");
+    on.run(&["add", "."]);
+    on.run(&["commit", "-qm", "Ignores"]);
+    let first = on.snapshot("first").await;
+    on.write(".gitignore", "");
+    let second = on.snapshot("second").await;
+    on.write("out.txt", "made by the second turn");
+    let third = on.snapshot("third").await;
+    let part = async |before: &TurnSnapshot, path: &str, n: usize| {
+        let (recovery, only) = (format!("{RECOVERY}/{n}"), [path.to_owned()]);
+        let between = (before, &third);
+        let plan = plan_restore(&on.git, on.cwd(), between, &recovery, Some(&only));
+        plan.await.unwrap()
+    };
+    let rules = part(&first, ".gitignore", 0).await;
+    let made = part(&second, "out.txt", 1).await;
+    apply_restore(&on.git, &rules).await.unwrap();
+    apply_restore(&on.git, &made).await.unwrap();
+    assert!(!on.at("out.txt").exists());
+    roll_back_restore(&on.git, &made).await.unwrap();
+    roll_back_restore(&on.git, &rules).await.unwrap();
+    assert_eq!(on.read("out.txt"), "made by the second turn");
+    assert_eq!(on.read(".gitignore"), "");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn keeps_who_may_read_a_file_it_writes() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let on = Repository::new();
+    for (path, mode) in [("private.txt", 0o600), ("run.sh", 0o750)] {
+        on.write(path, "before");
+        fs::set_permissions(on.at(path), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let before = on.snapshot("before").await;
+    on.write("private.txt", "after");
+    on.write("run.sh", "after");
+    let after = on.snapshot("after").await;
+    let plan = on.plan(&before, &after, None).await.unwrap();
+    apply_restore(&on.git, &plan).await.unwrap();
+    let mode = |path| fs::metadata(on.at(path)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(on.read("private.txt"), "before");
+    assert_eq!((mode("private.txt"), mode("run.sh")), (0o600, 0o750));
+}
+
+/// Only Linux keeps a name that isn't UTF-8 as it is.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn refuses_a_file_whose_name_it_cannot_read() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let on = Repository::new();
+    let before = on.snapshot("before").await;
+    let name = on.cwd().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    fs::write(&name, "Agent").unwrap();
+    let after = on.snapshot("after").await;
+    refused(
+        on.plan(&before, &after, None).await,
+        UndoRefusedWhy::Unchecked,
+    );
+    assert!(name.exists());
 }
 
 #[tokio::test]

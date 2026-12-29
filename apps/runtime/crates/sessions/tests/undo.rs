@@ -162,7 +162,10 @@ async fn a_turn_is_undone_as_the_typescript_undoes_it() {
         let case = Case::of(input).await;
         let mut answers = Vec::new();
         for ask in list(case.input.get("asks")) {
-            case.undo.recover(THREAD).await.unwrap();
+            if let Err(error) = case.undo.recover(THREAD).await {
+                answers.push(answer(Err(error)));
+                continue;
+            }
             let (envelope, item_id) = Case::asked(ask);
             answers.push(answer(case.undo.undo(envelope, &item_id).await));
         }

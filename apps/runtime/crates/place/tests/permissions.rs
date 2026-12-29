@@ -292,6 +292,16 @@ impl Case {
                 let aside = self.permissions.set_aside(&self.call(step)).await;
                 came_to(aside, Json::from)
             }
+            "written aside" => {
+                let aside = "UPDATE attention_requests SET payload = json_set(payload, '$.setAside', json('true'))";
+                self.home.beside.execute(aside, []).unwrap();
+                done(())
+            }
+            "forget allowed" => {
+                let task_id = step.text_of("task").unwrap_or(TASK);
+                self.permissions.forget_allowed(task_id, THREAD);
+                done(())
+            }
             "reached" => {
                 let device = step.text_of("device").unwrap();
                 let at = "2026-11-02T09:00:05.000Z";
