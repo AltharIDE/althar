@@ -20,7 +20,7 @@ pub use files::{
     opencode_servers_in, parse_jsonc, repository_servers, server_file,
 };
 pub use found_skills::{skills_found_in, skills_in};
-pub use in_place::{NotWritten, edit_in_place};
+pub use in_place::{NotWritten, edit_in_place, put_back_in_place};
 pub use setup_names::{CLAUDE_NAMES, ClaudeNames, toml_problem};
 pub(crate) use skills::air_of;
 pub use skills::{AgentCommand, SeenSkill, commands_among, skill_loaded_by, skills_among};

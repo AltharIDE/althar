@@ -397,25 +397,30 @@ describe('a network request’s record', () => {
   })
 })
 
-/** A ready connection to Linear on this device, as connecting one keeps it. */
+/** A ready connection to Linear on this device, as connecting one keeps it, and one a later Althar made to a product this one doesn't know. */
 const linear = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const instance = yield* Instance
   const now = new Date().toISOString()
-  yield* sql`INSERT INTO connections ${sql.insert({
-    id: yield* newId(Ids.connection),
-    deviceId: instance.deviceId,
-    product: 'linear',
-    webUrl: 'https://linear.app',
-    apiUrl: 'https://api.linear.app',
-    accountId: 'user-1',
-    accountLogin: 'ada',
-    auth: 'pkce',
-    credentialRef: 'linear:user-1',
-    state: 'ready',
-    createdAt: now,
-    updatedAt: now,
-  })}`
+  yield* sql`INSERT INTO vocab_connection_product (word) VALUES ('later')`
+  for (const [product, at] of [
+    ['later', 'later.test'],
+    ['linear', 'linear.app'],
+  ] as const)
+    yield* sql`INSERT INTO connections ${sql.insert({
+      id: yield* newId(Ids.connection),
+      deviceId: instance.deviceId,
+      product,
+      webUrl: `https://${at}`,
+      apiUrl: `https://api.${at}`,
+      accountId: 'user-1',
+      accountLogin: 'ada',
+      auth: 'pkce',
+      credentialRef: `${product}:user-1`,
+      state: 'ready',
+      createdAt: now,
+      updatedAt: now,
+    })}`
 })
 
 /** A task with Claude Code leading it and the given project rules; what its lead's session was started with. */

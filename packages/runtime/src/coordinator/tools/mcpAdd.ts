@@ -1,7 +1,7 @@
 import type { NewServer, ServerDetail, ToolFile } from '@althar/contracts'
 import {
-  agentServers,
   claudeLines,
+  eachSynced,
   keeperOf,
   runsOf,
   sameServer,
@@ -213,8 +213,6 @@ const notChanged = (failures: ReadonlyArray<{ readonly agent: SyncedAgent; reado
     failures.map(({ agent, why }) => `${keeperOf(agent).name} wasn’t changed: ${why.replace(/\.$/, '')}.`).join(' '),
   )
 
-const read = (io: mcp.SyncIo) => SYNCED_AGENTS.map((agent) => agentServers(agent, io.home))
-
 /**
  * A server as it is added, from how an agent's file keeps it: what's needed to add it again elsewhere. A token Codex
  * reads from a variable goes as the header it makes of it.
@@ -246,11 +244,11 @@ export const addServer = (io: mcp.SyncIo, server: NewServer, agents: ReadonlyArr
     const listed = SYNCED_AGENTS.filter((agent) => agents.includes(agent))
     const problem = problemOf(server, listed)
     if (problem !== undefined) throw ServerRefused.of(problem)
-    const before = read(io)
+    const { record: found, agents: before } = await mcp.settled(io)
     const taken = listed.filter((agent) => before.find((each) => each.agent === agent)?.servers.some((one) => one.name === server.name))
     if (taken.length > 0) throw ServerRefused.of({ why: 'taken', name: server.name, agents: taken.map((agent) => keeperOf(agent).name) })
     const spec = specOf(server)
-    let record = mcp.readRecord(io)
+    let record: mcp.SyncRecord = found
     const written: Array<SyncedAgent> = []
     const failures: Array<{ agent: SyncedAgent; why: string }> = []
     for (const agent of listed) {
@@ -283,7 +281,7 @@ export const addServer = (io: mcp.SyncIo, server: NewServer, agents: ReadonlyArr
         written.includes(agent) ? record.keptOut[agent].filter((name) => name !== spec.name) : record.keptOut[agent],
       ]),
     ) as mcp.SyncRecord['keptOut']
-    mcp.writeRecord(io, { ...record, keptOut, seen: mcp.seenNow(read(io), record.seen) })
+    mcp.keepSeen(io, { ...record, keptOut })
     if (failures.length > 0) throw notChanged(failures)
   })
 
@@ -293,8 +291,9 @@ export const addServer = (io: mcp.SyncIo, server: NewServer, agents: ReadonlyArr
  */
 export const removeServer = (io: mcp.SyncIo, name: string) =>
   mcp.serialized(io, async () => {
-    let record = mcp.readRecord(io)
-    const agents = read(io)
+    const looked = await mcp.settled(io)
+    const { agents } = looked
+    let record: mcp.SyncRecord = looked.record
     const having = agents.filter((each) => each.problem === undefined && each.servers.some((one) => one.name === name))
     const known =
       record.added.some((each) => each.spec.name === name) ||
@@ -317,6 +316,8 @@ export const removeServer = (io: mcp.SyncIo, name: string) =>
       }
     }
     const stillIn = failures.map((each) => each.agent)
+    // A file that can't be read may have it still: what Althar wrote there stays its own.
+    const unread = (agent: SyncedAgent) => agents.some((each) => each.agent === agent && each.problem !== undefined)
     const { [name]: _, ...picks } = record.picks
     const keptOut = Object.fromEntries(
       SYNCED_AGENTS.map((agent): readonly [SyncedAgent, ReadonlyArray<string>] => {
@@ -324,13 +325,16 @@ export const removeServer = (io: mcp.SyncIo, name: string) =>
         return [agent, stillIn.length > 0 && !stillIn.includes(agent) ? [...others, name] : others]
       }),
     ) as mcp.SyncRecord['keptOut']
-    mcp.writeRecord(io, {
+    const left = having.map((each) => each.agent).filter((agent) => !stillIn.includes(agent))
+    mcp.keepSeen(io, {
       ...record,
-      added: record.added.filter((each) => each.spec.name !== name || stillIn.includes(each.agent)),
+      // Taken out by Althar itself: a file left with nothing in it says no more than that.
+      seen: eachSynced((agent) => record.seen[agent].filter((one) => one !== name || !left.includes(agent))),
+      replaced: (record.replaced ?? []).filter((each) => each.before.spec.name !== name),
+      added: record.added.filter((each) => each.spec.name !== name || stillIn.includes(each.agent) || unread(each.agent)),
       keptOut,
       picks,
       signedIn: record.signedIn.filter((each) => !each.startsWith(`${name}:`)),
-      seen: mcp.seenNow(read(io), record.seen),
     })
     if (failures.length > 0) throw notChanged(failures)
   })

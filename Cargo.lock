@@ -221,6 +221,7 @@ dependencies = [
  "althar-rt-store",
  "althar-rt-workflow",
  "althar-rules",
+ "althar-skills",
  "althar-web",
  "althar-wire",
  "althar-words",
@@ -255,6 +256,7 @@ dependencies = [
  "althar-record",
  "althar-rt-store",
  "althar-rules",
+ "althar-skills",
  "althar-web",
  "althar-wire",
  "base64 0.22.1",
@@ -263,6 +265,7 @@ dependencies = [
  "jiff 1.1.1",
  "junction",
  "regex",
+ "regress",
  "reqwest",
  "rusqlite",
  "rustix",
@@ -428,6 +431,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-skills"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-web",
+ "getrandom 0.4.3",
+ "reqwest",
+ "ryu-js",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "althar-tools"
 version = "0.0.0"
 dependencies = [
@@ -528,6 +552,12 @@ name = "anyhow"
 version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+
+[[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
 name = "asn1-rs"
@@ -2240,6 +2270,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "regress"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "reqwest"
 version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2469,6 +2508,16 @@ name = "ryu-js"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
+
+[[package]]
+name = "saphyr-parser"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27fbff2b37a9ac0b496eff9046f702203a77d64c5364f7ada7191ed0d02d9b07"
+dependencies = [
+ "arraydeque",
+ "thiserror",
+]
 
 [[package]]
 name = "schannel"

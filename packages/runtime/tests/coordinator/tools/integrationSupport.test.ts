@@ -2,7 +2,8 @@ import { ConnectorFailed, type ApiRequest, makeServiceApi } from '@althar/connec
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { ensureSuccess, readyAccount } from '../../../src/coordinator/tools/integrationSupport'
+import { Connections } from '../../../src/connections/connections'
+import { connected, ensureSuccess, readyAccount } from '../../../src/coordinator/tools/integrationSupport'
 
 describe('integration responses and account checks', () => {
   it.effect('reports explicit failure from the service and preserves all kinds of successful replies', () =>
@@ -51,4 +52,27 @@ describe('integration responses and account checks', () => {
       ])
     }),
   )
+})
+
+describe('the connection a tool names', () => {
+  it.effect('passes over one of a product this Althar doesn’t know, and finds the others', () => {
+    const one = (id: string, product: string) => ({
+      id,
+      product,
+      name: product,
+      webUrl: `https://${id}.test`,
+      state: 'ready',
+      workspace: null,
+    })
+    const connections = {
+      list: Effect.succeed([one('newer', 'later'), one('ours', 'linear')]),
+      adapters: () => Effect.succeed({ api: {} }),
+    } as unknown as Connections['Service']
+    return Effect.gen(function* () {
+      for (const kind of ['tracker', 'linear', undefined] as const)
+        assert.strictEqual((yield* connected(undefined, kind)).connection.id, 'ours')
+      const refused = yield* Effect.flip(connected('newer'))
+      assert.include(String(refused), 'Name one connected service')
+    }).pipe(Effect.provideService(Connections, connections))
+  })
 })

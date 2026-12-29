@@ -1628,8 +1628,17 @@
       "owed": "Only the places with no agent at work and nothing waiting; the line comes with sessions (R3)."
     },
     "packages/runtime/tests/agents/tools/agentTools.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/presets.ts", "packages/runtime-conformance/scenarios/settings.ts"],
-      "owed": "Only a server's roles and a server pressed out of a project; servers and skills listed, added, synced and signed in come with the agents' settings."
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/tool_sync.rs",
+        "apps/runtime/crates/place/tests/agents/tool_reads.rs",
+        "apps/runtime/crates/place/tests/agents/tool_faults.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-sync.json", "apps/runtime/crates/place/tests/vectors/tool-reads.json"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/tools.ts",
+        "packages/runtime-conformance/scenarios/presets.ts",
+        "packages/runtime-conformance/scenarios/settings.ts"
+      ]
     },
     "packages/runtime/tests/coordinator/tools/settingsTools.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/settings.ts", "packages/runtime-conformance/scenarios/rules.ts"],
@@ -1638,6 +1647,92 @@
     "packages/runtime/tests/workflow/conflicts/conflicts.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
       "owed": "Only the task's own word on them where nothing is to be resolved now; resolving comes with runs and code hosts (R4)."
+    },
+    "packages/runtime/tests/agents/tools/syncVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_sync.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-sync.json"]
+    },
+    "packages/runtime/tests/agents/tools/toolReadsVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_reads.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-reads.json"]
+    },
+    "packages/runtime/tests/agents/tools/setupVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_setup.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-setup.json"]
+    },
+    "packages/runtime/tests/agents/tools/skillVectors.test.ts": {
+      "rust": ["apps/runtime/crates/skills/tests/skills.rs", "apps/runtime/crates/skills/tests/store.rs"],
+      "vectors": ["apps/runtime/crates/skills/tests/vectors/skills.json", "apps/runtime/crates/skills/tests/vectors/store.json"]
+    },
+    "packages/runtime/tests/agents/tools/mcpSync.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_sync.rs", "apps/runtime/crates/place/tests/agents/tool_faults.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-sync.json"]
+    },
+    "packages/runtime/tests/agents/tools/mcpSyncWays.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_sync.rs", "apps/runtime/crates/place/tests/agents/tool_faults.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-sync.json"]
+    },
+    "packages/runtime/tests/agents/tools/skillSync.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_sync.rs", "apps/runtime/crates/place/tests/agents/tool_faults.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-sync.json"]
+    },
+    "packages/runtime/tests/agents/tools/skills.test.ts": {
+      "rust": ["apps/runtime/crates/skills/tests/skills.rs", "apps/runtime/crates/skills/tests/store.rs"],
+      "vectors": ["apps/runtime/crates/skills/tests/vectors/skills.json", "apps/runtime/crates/skills/tests/vectors/store.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"],
+      "owed": "Skills sent to a worker come with workers."
+    },
+    "packages/runtime/tests/agents/tools/setupHealth.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_setup.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-setup.json"]
+    },
+    "packages/runtime/tests/agents/tools/mcpHealth.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_commands.rs", "apps/runtime/crates/place/tests/agents/tool_reads.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-reads.json"]
+    },
+    "packages/runtime/tests/agents/tools/mcpProbe.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_probe.rs"]
+    },
+    "packages/runtime/tests/agents/tools/setupConverse.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_commands.rs"]
+    },
+    "packages/runtime/tests/agents/tools/checkServers.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_commands.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"]
+    },
+    "packages/runtime/tests/agents/tools/agentCommandEnv.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_commands.rs"]
+    },
+    "packages/runtime/tests/agents/tools/agentToolsRead.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_reads.rs", "apps/runtime/crates/place/tests/agents/tool_commands.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-reads.json"]
+    },
+    "packages/runtime/tests/agents/tools/agentToolsServers.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_reads.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-reads.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"]
+    },
+    "packages/runtime/tests/agents/tools/skillHolding.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_reads.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-reads.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"],
+      "owed": "A lead’s brief and its composer come with sessions (R3)."
+    },
+    "packages/runtime/tests/agents/tools/personsServers.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/tool_reads.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/tool-reads.json"],
+      "owed": "The servers are worked out for a role; a session started with them comes with sessions (R3)."
+    },
+    "packages/runtime/tests/agents/tools/agentCommands.test.ts": {
+      "owed": "The person’s real agents are written to by the TypeScript’s test alone, where they are installed."
+    },
+    "packages/runtime/tests/agents/tools/workerMcp.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs"],
+      "owed": "The gateway a worker’s session reaches its servers through comes with workers."
+    },
+    "packages/runtime/tests/agents/tools/workerSkills.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs"],
+      "owed": "The transfer to a worker comes with workers."
     }
   }
 }

@@ -5,6 +5,7 @@
 pub mod pattern;
 
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use icu_collator::options::CollatorOptions;
@@ -97,6 +98,22 @@ pub fn by_language(a: &str, b: &str) -> Ordering {
         // Its data is compiled in, so there is always one; by their units otherwise.
         None => by_units(a, b),
     }
+}
+
+/// `encodeURIComponent(text)`.
+pub fn encode_uri_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => out.push(char::from(byte)),
+            b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                out.push(char::from(byte));
+            }
+            // Writing to a text can't fail.
+            _ => drop(write!(out, "%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// `Date.parse(text)` of a time as Althar writes them (`2026-11-01T10:00:00.000Z`), in milliseconds; none where it is

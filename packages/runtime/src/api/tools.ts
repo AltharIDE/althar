@@ -11,12 +11,14 @@ import * as mcpSync from '../agents/tools/mcpSync'
 import * as skillSync from '../agents/tools/skillSync'
 import type { ApiKit } from './kit'
 
+const failure = (error: unknown) => (error instanceof Error ? error : new Error(String(error)))
+
 /** Runs one of sync's steps against the person's agents' settings, where this runtime reads them; refused where it doesn't. */
 const withSync = (step: (io: mcpSync.SyncIo & skillSync.SkillIo) => Promise<unknown>) =>
   Effect.gen(function* () {
     const io = yield* syncIo
     if (io === undefined) return yield* Effect.fail(new Error('This Althar doesn’t read your agents’ settings.'))
-    yield* Effect.tryPromise({ try: () => step(io), catch: (error) => (error instanceof Error ? error : new Error(String(error))) })
+    yield* Effect.tryPromise({ try: () => step(io), catch: failure })
   })
 
 /**
@@ -100,7 +102,7 @@ export const toolsHandlers = ({ api, skillAct, settingLogged }: ApiKit) =>
         api(
           Effect.gen(function* () {
             const io = yield* syncIo
-            const line = io === undefined ? undefined : mcpSync.signIn(io, agent, name)
+            const line = io === undefined ? undefined : yield* Effect.try({ try: () => mcpSync.signIn(io, agent, name), catch: failure })
             if (line !== undefined && config.openTerminal !== undefined) yield* config.openTerminal(line)
           }),
         ).pipe(Effect.provideService(RuntimeConfig, config)),
