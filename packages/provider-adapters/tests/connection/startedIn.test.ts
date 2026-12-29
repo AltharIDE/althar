@@ -50,7 +50,7 @@ describe('a server started in a folder of its own', () => {
       const server = { command: './tools/serve', args: plain, env: { DOCS: 'kept' }, cwd: checkout }
       const from = holding('copy')
       expect(ran(server, from)).toEqual({ which: 'checkout', cwd: realpathSync.native(checkout), args: plain, docs: 'kept' })
-      expect(() => ran({ ...server, args: ['say "x"'] }, from)).toThrow('can’t be given')
+      expect(() => ran({ ...server, args: ['say "x"'] }, from)).toThrow('cannot be given')
     },
   )
 
