@@ -10,7 +10,7 @@ use althar_domain::AggregateType;
 use althar_kit::background::contained;
 use althar_kit::errors::OpenRefusal;
 use althar_record::rusqlite::Connection;
-use althar_record::{Fact, Writing, fields, set};
+use althar_record::{Fact, Writing, fields, set, sql};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::search_rows::index_task;
@@ -42,6 +42,17 @@ pub(super) struct Move {
     pub follows: Option<String>,
     /// How many commits it is for.
     pub commits: i64,
+    /// The Ship it is for, whose accepted commit it made again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ship: Option<Shipped>,
+}
+
+/// What a Ship's accepted commit became on a next pull request's branch: kept on its run with the move, so a retry, or the
+/// next launch, sends exactly the same.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Shipped {
+    pub run: String,
+    pub head: String,
 }
 
 /// A worktree under a move, as its record has it still.
@@ -136,8 +147,15 @@ impl Listening {
             "commits" => to.commits,
         };
         let set = set!("folders"; "branch" => fresh.to_owned(), "base_commit" => to.base.clone());
-        let moving = moving.clone();
+        let (moving, ship) = (moving.clone(), to.ship.clone());
         let keeping = move |writing: &Writing<'_>| {
+            if let Some(Shipped { run, head }) = &ship {
+                let at = format!("$.ships.heads.\"{}\"", moving.folder_id);
+                writing.run(
+                    sql!("UPDATE runs SET parameters = json_set(parameters, ?1, ?2), revision = revision + 1 WHERE id = ?3"),
+                    (at, head, run),
+                )?;
+            }
             let revision = writing.change(&moving.folder_id, &set)?;
             writing.record(&Fact {
                 project_id: Some(&moving.project_id),

@@ -406,6 +406,7 @@ async fn begin(
         background: home.background.clone(),
         scope: home.scope.child(),
         after_open: AfterOpen::immediate(),
+        says: Arc::new(|failed| failed.says()),
     });
     changes.reconcile().await;
     changes.begin();

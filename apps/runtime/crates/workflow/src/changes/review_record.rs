@@ -333,7 +333,7 @@ impl Listening {
     /// The commit that holds exactly what a review pass read, or none. A pass reads a copy of the worktree, uncommitted work
     /// and all, made as a commit on the head: that head, where nothing was left uncommitted; else the first commit after it,
     /// up to `end`, that the lead made of the same files, Althar's own folder aside.
-    async fn reviewed_commit(&self, path: &Path, snapshot: &str, end: &str) -> Option<String> {
+    pub(super) async fn reviewed_commit(&self, path: &Path, snapshot: &str, end: &str) -> Option<String> {
         let git = &self.git;
         let head = git.commit_of(path, &format!("{snapshot}^")).await.ok()?;
         let range = format!("{head}..{end}");

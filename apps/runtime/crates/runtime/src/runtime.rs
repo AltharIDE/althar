@@ -15,6 +15,7 @@ use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
+use althar_rt_api::errors::change_said;
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
@@ -411,6 +412,7 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
             after_open: after_open.clone(),
+            says: Arc::new(change_said),
         });
         changes.reconcile().await;
         changes.begin();
@@ -430,8 +432,9 @@ impl Runtime {
             after_open: after_open.clone(),
         });
         merge_line.begin();
-        // No runtime here carries a Ship's steps on yet: one that would go on is left for one that does.
+        // A Ship whose work is going up carries on here; one at an agent's step is left for a runtime that carries those on.
         mend_stranded_ships(&ledger, &launch.instance, false).await;
+        changes.carry_ships_on(launch.after_crash);
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;

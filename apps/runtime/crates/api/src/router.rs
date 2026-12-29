@@ -244,6 +244,9 @@ served! {
     command MarkReady => changes::mark_ready;
     command Push => changes::push;
     command ReplacePullRequest => changes::replace_pull_request;
+    command Ship => changes::ship;
+    command RouteShip => changes::route_ship;
+    command AnswerStuck => changes::answer_stuck;
     command Merge => changes::merge;
     command MergeHere => changes::merge_here;
     command MergeWhenGreen => changes::merge_when_green;

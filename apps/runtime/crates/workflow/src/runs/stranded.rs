@@ -3,13 +3,10 @@
 //! that isn't settled. An Althar before DEV-362 left a merged task done as its Ship began, so a review of it that had to wait
 //! was never started, nor ended.
 
-use althar_domain::{AggregateType, AttentionState, NodeAttemptState, RunState, TaskState};
+use althar_domain::{AggregateType, TaskState};
 use althar_record::json::Json;
-use althar_record::rusqlite::{Connection, Params, Row};
+use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
-use althar_record::states::attention::move_attention;
-use althar_record::states::node_attempts::move_attempt;
-use althar_record::states::runs::move_run;
 use althar_record::states::tasks::move_task;
 use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_read::standing::waiting;
@@ -17,6 +14,8 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, ReadError, content};
+
+use super::retiring::retire_run;
 
 const BY: &str = "strandedShips.mendStrandedShips";
 
@@ -166,7 +165,8 @@ impl Mending<'_> {
         match mend_of(&ship.task_state, &steps) {
             Mend::Nothing => return Ok(()),
             Mend::End => {
-                self.retire()?;
+                let of = (ship.run.as_str(), ship.task.as_str(), ship.project.as_str());
+                retire_run(self.writing, of, &fields! { "stranded" => true }, self.system, BY)?;
                 let said = match steps.is_empty() {
                     true => "A Ship cut short as Althar stopped has ended. Nothing went up.",
                     false => "A Ship left waiting on this task has ended. Nothing went up.",
@@ -176,7 +176,8 @@ impl Mending<'_> {
                     "Anything it was to send is still on the branch. Ship again if it should go up.",
                 )?;
             }
-            Mend::GoOn { .. } if !carries_on => return Ok(()),
+            // Its publishing carries on here (changes/ship); an agent's step doesn't yet.
+            Mend::GoOn { .. } if !carries_on && steps.last().is_none_or(|step| step.node_key != "publish") => return Ok(()),
             Mend::GoOn { kept } => {
                 if kept {
                     self.keep_here()?;
@@ -256,90 +257,4 @@ impl Mending<'_> {
         let of = (AggregateType::Task, task, revision);
         self.record(of, "task.reopened", fields! { "shipped" => true })
     }
-
-    /// Ends a run that goes no further, with its steps not over and what they asked the person (`retireRun`).
-    fn retire(&self) -> Result<(), ActError> {
-        let (writing, run) = (self.writing, self.ship.run.as_str());
-        let at = writing.timestamp()?;
-        let left: Vec<(String, String, Option<String>)> = self.listed(
-            "SELECT a.id, a.node_id, a.output FROM node_attempts a JOIN nodes n ON n.id = a.node_id
-      JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ?1
-        AND a.state NOT IN ('succeeded', 'failed', 'cancelled', 'superseded')",
-            [run],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?;
-        for (attempt, node, output) in left {
-            let cancel = Move {
-                to: NodeAttemptState::Cancelled,
-                set: set!("node_attempts";
-                    "hold_reason" => None::<String>,
-                    "output" => stranded_output(output.as_deref())?,
-                    "ended_at" => at.to_owned()),
-                by: BY,
-            };
-            let revision = move_attempt(writing, &attempt, cancel)?;
-            writing.change(&node, &set!("nodes"; "state" => "cancelled".to_owned()))?;
-            let of = (AggregateType::NodeAttempt, attempt.as_str(), revision);
-            let why = fields! { "stopped" => true, "stranded" => true };
-            self.record(of, "node_attempt.cancelled", why)?;
-        }
-        let calls: Vec<String> = self.listed(
-            "SELECT id FROM attention_requests WHERE task_id = ?1
-      AND state = 'open' AND node_attempt_id IN (SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
-        JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ?2)",
-            [&self.ship.task, run],
-            |row| row.get(0),
-        )?;
-        for call in calls {
-            let withdraw = Move {
-                to: AttentionState::Withdrawn,
-                set: set!("attention_requests";),
-                by: BY,
-            };
-            let revision = move_attention(writing, &call, withdraw)?;
-            let of = (AggregateType::AttentionRequest, call.as_str(), revision);
-            let why = fields! { "stranded" => true };
-            self.record(of, "attention_request.withdrawn", why)?;
-        }
-        let active = "SELECT id FROM run_attempts WHERE run_id = ?1 AND state = 'active'";
-        for one in self.listed(active, [run], |row| row.get::<_, String>(0))? {
-            let ended = set!("run_attempts"; "state" => "interrupted".to_owned(), "ended_at" => at.to_owned());
-            writing.change(&one, &ended)?;
-        }
-        let executions = "SELECT id FROM workflow_executions WHERE run_id = ?1";
-        for one in self.listed(executions, [run], |row| row.get::<_, String>(0))? {
-            let ended = set!("workflow_executions"; "state" => "cancelled".to_owned(), "ended_at" => at.to_owned());
-            writing.change(&one, &ended)?;
-        }
-        let cancel = Move {
-            to: RunState::Cancelled,
-            set: set!("runs"; "ended_at" => at.to_owned()),
-            by: BY,
-        };
-        let revision = move_run(writing, run, cancel)?;
-        let of = (AggregateType::Run, run, revision);
-        self.record(of, "run.cancelled", fields! { "stranded" => true })
-    }
-
-    fn listed<T>(
-        &self,
-        query: &'static str,
-        of: impl Params,
-        row: impl FnMut(&Row<'_>) -> althar_record::rusqlite::Result<T>,
-    ) -> Result<Vec<T>, ActError> {
-        self.writing
-            .read(|connection| rows(connection, query, of, row).map_err(ActError::from))
-    }
-}
-
-/// What a step kept of its output, with the marks that say why it ended.
-fn stranded_output(output: Option<&str>) -> Result<String, ActError> {
-    let unreadable = |error| ReadError::unreadable("a step’s output", error);
-    let mut kept = Json::parse(output.unwrap_or("{}")).map_err(unreadable)?;
-    if kept.fields().is_none() {
-        kept = Json::Fields(Vec::new());
-    }
-    kept.set_before("stopped", true, &[]);
-    kept.set_before("stranded", true, &[]);
-    Ok(kept.text())
 }

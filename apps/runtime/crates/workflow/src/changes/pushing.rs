@@ -183,7 +183,7 @@ impl Listening {
             .await?;
         // Stepped back into prototyping: its pull request stays as it is, whoever asks, until it is a change again.
         if kept_open {
-            return Err(Failed::Refused(KEPT_OPEN));
+            return Err(Failed::Refused(KEPT_OPEN.into()));
         }
         self.is_here(task_id).await?;
         if held {
@@ -205,17 +205,35 @@ impl Listening {
             }
             .into());
         }
+        self.push_up(task_id, &of, seen).await
+    }
+
+    /// Pushes a commit of the task's branch to one of its open pull requests as Ship does, past what holds it: taken out of its
+    /// merge queue first, which locks its branch.
+    pub(super) async fn push_shipped(
+        &self,
+        task_id: &str,
+        head: &str,
+        url: &str,
+    ) -> Result<(), Failed> {
+        self.out_of_queue(task_id, url).await?;
+        let of = self.pushing_to(task_id, Some(url)).await?;
+        self.push_up(task_id, &of, head).await
+    }
+
+    /// Sends what was seen of a branch, credited, to its pull request, as a plain push, and keeps that it went.
+    async fn push_up(&self, task_id: &str, of: &Pushing, seen: &str) -> Result<(), Failed> {
         let path = of.folder.path.as_path();
-        let tip = self.tip_before_push(&of).await?;
+        let tip = self.tip_before_push(of).await?;
         let (tip, [sent, last]) = (tip.as_deref(), of.known());
         let moved = self
-            .onto_pull_request(&of, seen, &[tip, last, sent])
+            .onto_pull_request(of, seen, &[tip, last, sent])
             .await?;
         let credited = self
             .credited(path, &of.folder.branch, &moved, &[last, sent, tip])
             .await?;
         // What Althar last pushed before what it last saw: a pull request read before that push is behind it.
-        self.still_on_head(task_id, &of, [&moved, &credited.head], tip, &of.known())
+        self.still_on_head(task_id, of, [&moved, &credited.head], tip, &of.known())
             .await?;
         // Refused, it says why in a sentence, not git's hint: the pull request has commits the branch doesn't.
         let push = Push {
@@ -234,7 +252,7 @@ impl Listening {
         }
         pushed.map_err(|failed| PushRefused::of(of.on.seen.name(), &failed, None))?;
         credited.settle().await;
-        self.pushed_to(task_id, &of, seen, &credited.head, None)
+        self.pushed_to(task_id, of, seen, &credited.head, None)
             .await
     }
 

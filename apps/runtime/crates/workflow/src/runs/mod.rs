@@ -3,7 +3,9 @@
 
 pub mod checkouts;
 mod person;
+mod retiring;
 mod stranded;
 
 pub use person::follow_person;
+pub(crate) use retiring::retire_run;
 pub use stranded::mend_stranded_ships;

@@ -41,6 +41,8 @@ mod review_record;
 pub mod review_shown;
 mod said;
 mod settling;
+pub mod ship;
+pub(crate) mod shipping;
 mod turns;
 mod voices;
 mod waiting;
@@ -66,6 +68,8 @@ use althar_rt_store::{ActError, Instance, Reads};
 use futures_util::future::BoxFuture;
 
 use self::lead::Lead;
+use self::merging::After;
+use self::ship::Ships;
 use self::turns::{Listening, PaceKept};
 use crate::failed::Failed;
 use crate::outward::Outside;
@@ -76,6 +80,9 @@ const EVERY: Duration = Duration::from_secs(30);
 
 /// The models each agent offers, as they are known now; none, where that can't be read.
 pub type Catalog = Arc<dyn Fn() -> BoxFuture<'static, Vec<AgentModels>> + Send + Sync>;
+
+/// What went wrong, in words for the person.
+pub type Says = Arc<dyn Fn(Failed) -> String + Send + Sync>;
 
 /// What tasks' changes stand on.
 pub struct Parts {
@@ -102,6 +109,8 @@ pub struct Parts {
     pub models: Catalog,
     /// Where tasks work, whose folders hold what a lead left uncommitted.
     pub local: Arc<Local>,
+    /// How a thread says why a step stopped, as the window would.
+    pub says: Says,
 }
 
 /// Tasks' changes on their code hosts. Cloning it shares it.
@@ -112,6 +121,8 @@ struct Inner {
     listening: Listening,
     following: Following,
     wake: Queue<Option<String>>,
+    says: Says,
+    ships: Ships,
 }
 
 impl Changes {
@@ -159,6 +170,8 @@ impl Changes {
             listening,
             following,
             wake: Queue::sliding(16),
+            says: parts.says,
+            ships: Ships::default(),
         }))
     }
 
@@ -352,11 +365,7 @@ impl Changes {
                 let merging =
                     listening.merge((&task_id, &head), url.as_deref(), without_queue, &mut after);
                 let merged = merging.await;
-                for one in after {
-                    let its = of.clone();
-                    let following = async move { its.listening.after_merge(one).await };
-                    (listening.background).fork("Changes.afterMerge", &listening.scope, following);
-                }
+                of.after_merges(after);
                 merged
             },
         )
@@ -467,6 +476,16 @@ fn cut_short() -> Failed {
 }
 
 impl Inner {
+    /// Has what follows each merge done, once the task is let go of.
+    fn after_merges(self: &Arc<Self>, after: Vec<After>) {
+        let listening = &self.listening;
+        for one in after {
+            let its = self.clone();
+            let following = async move { its.listening.after_merge(one).await };
+            (listening.background).fork("Changes.afterMerge", &listening.scope, following);
+        }
+    }
+
     /// A turn: one task's changes where it asked, else all that is due, then what waits for one that merged and the
     /// pull requests of the projects' repositories.
     async fn listen_once(&self, only: Option<String>) {

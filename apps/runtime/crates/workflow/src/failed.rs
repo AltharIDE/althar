@@ -1,5 +1,7 @@
 //! Why something a task's course does stopped: its code host's refusal, git's, or the runtime's own.
 
+use std::borrow::Cow;
+
 use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_connectors::model::Product;
 use althar_git::GitFailed;
@@ -83,7 +85,7 @@ pub enum Failed {
     Push(Box<PushRefused>),
     /// Refused as the tools agents have refuse it, in words.
     #[error("{0}")]
-    Refused(&'static str),
+    Refused(Cow<'static, str>),
     #[error(transparent)]
     Act(#[from] ActError),
 }
@@ -111,7 +113,7 @@ impl Failed {
     pub fn says(&self) -> String {
         match self {
             Self::Act(ActError::Said { words, .. }) => words.clone(),
-            Self::Refused(words) => (*words).to_owned(),
+            Self::Refused(words) => words.clone().into_owned(),
             Self::Host(failed) => match (failed.reason, &failed.scope) {
                 (Reason::NotFound, _) => {
                     "That is not there, or Althar’s sign-in can’t see it.".to_owned()
