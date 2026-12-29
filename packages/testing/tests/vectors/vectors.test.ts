@@ -34,7 +34,7 @@ describe('vectors', () => {
     writeFileSync(file, '[\n{"name":"one","input":1,"output":1}\n]\n')
     const checking = vectors(new URL(`file://${file}`), {})
     checking.vector('one', 1, 2)
-    expect(() => checking.kept()).toThrow(/isn't what the TypeScript answers now/)
+    expect(() => checking.kept()).toThrow(/isn't what the TypeScript answers now[^]*\n  was: .*"output":1}\n  now: .*"output":2}$/)
     expect(() => checking.vector('one', 1, 1)).toThrow(/Two vectors are named one/)
   })
 })

@@ -9,8 +9,11 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use althar_kit::background::{Background, Scope};
+use althar_git::environment::Environment;
+use althar_git::{Git, Parts};
+use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::clock::SystemClock;
+use althar_kit::machine::spawner::Lanes;
 use althar_record::{Options, Store};
 use althar_rt_read::tools::{handlers, session};
 use althar_rt_read::{Queries, Reading};
@@ -86,16 +89,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let profile = PathBuf::from(std::env::args_os().nth(1).ok_or("give a profile")?);
     let reads = Reads::new(Store::open(Options::file(profile.join("althar.sqlite")))?);
     let instance = reads.run(Lane::Interactive, Instance::read).await?;
-    let reading = Reading {
-        instance: Arc::new(instance),
-        config: Arc::new(Config {
-            worktree_root: profile.join("worktrees"),
-            artifacts: Artifacts::new(profile.join("artifacts")),
-            app_version: "0.0.0-test".to_owned(),
-        }),
-        clock: SystemClock::shared(),
+    let config = Config {
+        worktree_root: profile.join("worktrees"),
+        artifacts: Artifacts::new(profile.join("artifacts")),
+        app_version: "0.0.0-test".to_owned(),
     };
-    let queries = Queries::new(reading, reads);
+    let reading = Reading::new(instance, config, SystemClock::shared());
+    let git = Git::new(Parts {
+        spawner: Arc::new(Lanes::new()),
+        clock: SystemClock::shared(),
+        opened: AfterOpen::immediate(),
+        environment: Environment::of_this_process(),
+    });
+    let queries = Queries::new(reading, reads, git);
     let owed: BTreeSet<String> = owed()?.into_iter().flat_map(|area| area.tools).collect();
     let registry = Registry::new(Catalog::althar()?, handlers(&queries), &owed)
         .map_err(|wrong| format!("{wrong:?}"))?;

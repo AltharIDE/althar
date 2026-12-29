@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use althar_kit::background::{after_open, startup};
+use althar_kit::background::startup;
 use althar_kit::js;
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -189,12 +189,14 @@ impl ModelFacts {
             }
         }
         let (facts, asked) = (own.clone(), base.clone());
-        base.background.fork("ModelFacts.fetch", &base.scope, async move {
-            let fetch = startup(asked.clock(), "model-facts-fetch", facts.fetch(&asked, web.as_ref(), &from));
-            if let Err(error) = after_open(&asked.after_open, fetch).await {
+        let fetching = async move {
+            let fetch = facts.fetch(&asked, web.as_ref(), &from);
+            if let Err(error) = startup(asked.clock(), "model-facts-fetch", fetch).await {
                 tracing::warn!(%error, "Could not read the list of models; going on without it");
             }
-        });
+        };
+        let gate = base.after_open.clone();
+        (base.background).after_open("ModelFacts.fetch", &base.scope, gate, fetching);
         own
     }
 

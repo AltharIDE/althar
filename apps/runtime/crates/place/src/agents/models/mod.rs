@@ -480,10 +480,10 @@ impl Models {
         };
         let (own, agent, account) = (self.clone(), agent.clone(), account.clone());
         let base = self.base();
-        base.background
-            .fork("Models.probe", &base.scope, async move {
-                own.asked(&agent, &account, asking).await;
-            });
+        let probing = async move { own.asked(&agent, &account, asking).await };
+        // Its sign-in is checked first, which waits for the first screen.
+        let gate = base.after_open.clone();
+        (base.background).after_open("Models.probe", &base.scope, gate, probing);
     }
 
     async fn asked(&self, agent: &Arc<Agent>, account: &Account, asking: Asking) {

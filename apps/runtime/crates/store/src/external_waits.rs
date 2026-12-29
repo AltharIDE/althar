@@ -1,5 +1,5 @@
 //! What a step waits on outside Althar, as its held attempt keeps it
-//! (packages/runtime/src/workflow/runs/externalWaits.ts).
+//! (packages/runtime/src/workflow/runs/externalWaits.ts). It is here, below the workflow and the reads, which both read it.
 
 use althar_domain::Timestamp;
 use serde::{Deserialize, Deserializer};
@@ -71,24 +71,24 @@ enum Mode {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[expect(dead_code, reason = "read for its shape, as the TypeScript reads it")]
-pub(super) struct ExternalWait {
-    reason: String,
+pub struct ExternalWait {
+    pub reason: String,
     conditions: Vec<Condition>,
     mode: Mode,
     /// How many of the person's words the lead had read as it began to wait: words since then take the wait back.
     #[serde(default, deserialize_with = "said")]
-    pub(super) instruction_count: Option<i64>,
+    pub instruction_count: Option<i64>,
     #[serde(deserialize_with = "time")]
     since: Timestamp,
     #[serde(deserialize_with = "time")]
-    deadline: Timestamp,
+    pub deadline: Timestamp,
     #[serde(deserialize_with = "time")]
-    next_check: Timestamp,
+    pub next_check: Timestamp,
     #[serde(deserialize_with = "time_or_null")]
-    last_check: Option<Timestamp>,
+    pub last_check: Option<Timestamp>,
     failures: i64,
     #[serde(deserialize_with = "Option::deserialize")]
-    error: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -98,7 +98,7 @@ struct Held {
 }
 
 /// The wait an attempt's output keeps; none where it keeps no such thing.
-pub(super) fn external_wait_of(output: Option<&str>) -> Option<ExternalWait> {
+pub fn external_wait_of(output: Option<&str>) -> Option<ExternalWait> {
     let held: Held = serde_json::from_str(output?).ok()?;
     (1..=16)
         .contains(&held.external_wait.conditions.len())

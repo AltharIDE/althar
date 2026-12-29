@@ -5,6 +5,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use super::latch::Latch;
+use super::queue::Waiting;
 use super::registry::Outcome;
 use crate::clock::SharedClock;
 
@@ -48,6 +49,19 @@ impl AfterOpen {
         if let Some(opened) = &self.opened {
             opened.wait().await;
         }
+    }
+}
+
+/// The gate as the registry sees it, for work that starts as it opens: something waits there from that moment on.
+impl Waiting for AfterOpen {
+    fn waiting(&self) -> usize {
+        usize::from(self.opened.as_ref().is_none_or(|opened| opened.is_open()))
+    }
+
+    fn key(&self) -> usize {
+        self.opened
+            .as_ref()
+            .map_or(0, |opened| Arc::as_ptr(opened) as usize)
     }
 }
 

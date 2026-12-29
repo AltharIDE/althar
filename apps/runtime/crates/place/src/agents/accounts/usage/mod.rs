@@ -373,18 +373,20 @@ impl PlanUsage {
             return self.opened(work).await;
         }
         let (own, base) = (self.clone(), &self.0.base);
-        base.background
-            .fork("PlanUsage.open", &base.scope, async move {
-                let work = async {
-                    if own.read_all(Ask::All { again: false }).await? > 0 {
-                        own.retell().await;
-                    }
-                    Ok(())
-                };
-                if let Err(error) = own.opened(work).await {
-                    tracing::warn!(%error, "Could not read plan usage");
+        let reading = async move {
+            let work = async {
+                if own.read_all(Ask::All { again: false }).await? > 0 {
+                    own.retell().await;
                 }
-            });
+                Ok::<_, ActError>(())
+            };
+            let clock = own.0.base.clock();
+            if let Err(error) = startup(clock, "plan-usage-read", work).await {
+                tracing::warn!(%error, "Could not read plan usage");
+            }
+        };
+        let gate = base.after_open.clone();
+        (base.background).after_open("PlanUsage.open", &base.scope, gate, reading);
         self.view().await
     }
 

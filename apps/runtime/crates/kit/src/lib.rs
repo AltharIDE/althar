@@ -6,11 +6,13 @@
 //! - `machine`: processes started in lanes off the threads that answer, their groups and staged stop, and the reader.
 //! - `time`: an automation's slots, by the computer's zone of the moment.
 //! - `errors`: the codes of the errors the runtime tells a client of, generated from the TypeScript.
+//! - `files`: where a path really is, a file opened beneath a folder others change, and the disk a folder is on.
 //! - `js`: JavaScript's rules, where what the TypeScript kept or shows was made by them.
 
 pub mod background;
 pub mod clock;
 pub mod errors;
+pub mod files;
 pub mod js;
 pub mod machine;
 pub mod time;

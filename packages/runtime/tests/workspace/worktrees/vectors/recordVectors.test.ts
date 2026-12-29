@@ -1,0 +1,518 @@
+import { vectors } from '@althar/testing/vectors'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect } from 'effect'
+import { afterAll, vi } from 'vitest'
+
+import { findBasesAgain } from '../../../../src/workspace/worktrees/baseAgain'
+import { bringBack } from '../../../../src/workspace/worktrees/bringBack'
+import { branchOnFirstWrite, unbranched } from '../../../../src/workspace/worktrees/firstWrite'
+import { WorktreeRepair } from '../../../../src/workspace/worktrees/repair'
+import {
+  API,
+  API_TREE,
+  AT,
+  DEVICE,
+  OTHER,
+  OTHER_TREE,
+  ONE,
+  PAY,
+  PERSON,
+  PROJECT,
+  RECORD,
+  REPO,
+  TASK,
+  TREE,
+  TREES,
+  type Within,
+  binding,
+  commit,
+  detached,
+  folder,
+  functionsOn,
+  git,
+  id,
+  launched,
+  looked,
+  made,
+  onBranch,
+  relinked,
+  row,
+  step,
+  task,
+  thread,
+} from './recordStage'
+import { type Call, type Case, runCase, type Step } from './worktreeStage'
+
+/*
+ * What Althar does with a task's folders and keeps in the record at once, on real repositories and a profile's store, kept
+ * for the Rust to do the same (apps/runtime/crates/place/tests/worktrees): links repaired, folders brought back, a quick
+ * task's branch made as its lead first writes, and bases found again. The rows each leaves are read by the same queries.
+ */
+
+const asked = vi.hoisted((): Array<ReadonlyArray<string>> => [])
+
+vi.mock('../../../../src/kit/machine/spawner', async (original) => {
+  const spawner = await original<typeof import('../../../../src/kit/machine/spawner')>()
+  return {
+    ...spawner,
+    startApart: (command: Parameters<typeof spawner.startApart>[0]) => (asked.push(command.args), spawner.startApart(command)),
+  }
+})
+
+/** What these cases call. */
+const functions = (within: Within) => ({
+  sweep: () =>
+    within(
+      Effect.gen(function* () {
+        const done = yield* (yield* WorktreeRepair).sweep
+        // Git tells of a repository's worktrees in no order.
+        return done.map((one) => ({ ...one, words: one.words ?? null, said: one.said.includes('\n') ? null : one.said }))
+      }),
+    ),
+  mend: (folder: string) => within(Effect.flatMap(WorktreeRepair, (repair) => repair.mend(folder))),
+  bringBack: (task: string) => within(bringBack(task, PERSON as never)),
+  unbranched: (task: string) => within(unbranched(task)),
+  branchOnFirstWrite: (task: string, handed: ReadonlyArray<{ readonly worktree: string; readonly file: string }>, made: boolean) =>
+    within(branchOnFirstWrite(task, handed, made)),
+  findBasesAgain: (task: string | null, always: boolean) =>
+    within(findBasesAgain({ deviceId: DEVICE as never, ...(task === null ? {} : { taskId: task }) }, PERSON as never, { always })),
+})
+
+/* ——— Links repaired ——— */
+
+const REVIEWED = `${TREES}/meridian/.review/pay/repo`
+const NOWHERE = 'gitdir: /nowhere/profile/.git/worktrees/repo\n'
+
+const REPAIRS: Readonly<Record<string, Case>> = {
+  'links that are whole, and folders that aren’t there': {
+    steps: [...ONE, onBranch(TREE, 'althar/pay')],
+    calls: [
+      launched(...PAY, folder(1, TREE), task(OTHER, 'other'), folder(2, OTHER_TREE, { task_id: OTHER })),
+      ['sweep'],
+      ['mend', TREE],
+      ['mend', '/nowhere/at/all'],
+      ['mend', REPO],
+      ...RECORD,
+    ],
+  },
+  'a .git that names a place that isn’t there, mended as git fails': {
+    steps: [...ONE, onBranch(TREE, 'althar/pay'), ['write', `${TREE}/work.md`, 'not committed\n'], ...relinked(`${TREE}/.git`, NOWHERE)],
+    calls: [
+      launched(...PAY, folder(1, TREE)),
+      ['git', TREE, ['status', '--porcelain']],
+      ['git', TREE, ['rev-parse', '--abbrev-ref', 'HEAD']],
+      ...RECORD,
+      ...looked(TREE),
+    ],
+  },
+  'a folder inside a worktree, mended from there': {
+    steps: [...ONE, onBranch(TREE, 'althar/pay'), ['folder', `${TREE}/src/deep`], ...relinked(`${TREE}/.git`, NOWHERE)],
+    calls: [launched(...PAY, folder(1, TREE)), ['git', `${TREE}/src/deep`, ['rev-parse', '--show-prefix']], ...RECORD],
+  },
+  'a worktree and the copy its reviews read': {
+    steps: [
+      ...ONE,
+      onBranch(TREE, 'althar/pay'),
+      git(TREE, 'worktree', 'add', '-q', '--detach', REVIEWED),
+      ...relinked(`${REPO}/.git/worktrees/repo/gitdir`, '/nowhere/else/.git\n'),
+      ...relinked(`${REVIEWED}/.git`, NOWHERE.replace('/repo\n', '/copy\n')),
+    ],
+    calls: [launched(...PAY, folder(1, TREE)), ['sweep'], ['sweep'], ...RECORD, ...looked(TREE, REVIEWED)],
+  },
+  'a copy its reviews read, alone': {
+    steps: [
+      ...ONE,
+      onBranch(TREE, 'althar/pay'),
+      git(TREE, 'worktree', 'add', '-q', '--detach', REVIEWED),
+      ...relinked(`${REVIEWED}/.git`, NOWHERE),
+    ],
+    calls: [launched(...PAY, folder(1, TREE)), ['sweep'], ...RECORD],
+  },
+  'a repository moved, with every worktree of it': {
+    steps: [...ONE, onBranch(TREE, 'althar/pay'), onBranch(OTHER_TREE, 'althar/other'), ['move', REPO, '<root>/moved']],
+    calls: [
+      launched(
+        ...PAY,
+        `UPDATE repository_locations SET path = '<root>/moved'`,
+        task(OTHER, 'other'),
+        thread(2, OTHER),
+        folder(1, TREE),
+        folder(2, OTHER_TREE, { task_id: OTHER, branch: 'althar/other' }),
+      ),
+      ['git', OTHER_TREE, ['status', '--porcelain']],
+      ['git', TREE, ['status', '--porcelain']],
+      ...RECORD,
+      ...looked(TREE, OTHER_TREE),
+    ],
+  },
+  'one whose record in the repository is gone: git can’t repair it, said once': {
+    steps: [...ONE, onBranch(TREE, 'althar/pay'), ['write', `${TREE}/work.md`, 'not committed\n'], ['gone', `${REPO}/.git/worktrees/repo`]],
+    calls: [
+      launched(...PAY, folder(1, TREE)),
+      ['git', TREE, ['status']],
+      ['git', TREE, ['status']],
+      ['sweep'],
+      ...RECORD,
+      launched(),
+      ['sweep'],
+      ...RECORD,
+      ...looked(TREE),
+    ],
+  },
+  'one whose record another task’s worktree took': {
+    steps: [
+      ...ONE,
+      onBranch(TREE, 'althar/pay'),
+      onBranch(OTHER_TREE, 'althar/other'),
+      ['gone', `${REPO}/.git/worktrees/repo`],
+      ...relinked(`${TREE}/.git`, 'gitdir: /nowhere/old/.git/worktrees/repo1\n'),
+    ],
+    calls: [
+      launched(...PAY, task(OTHER, 'other'), folder(1, TREE), folder(2, OTHER_TREE, { task_id: OTHER, branch: 'althar/other' })),
+      ['git', TREE, ['status']],
+      ['sweep'],
+      ...RECORD,
+      ...looked(TREE, OTHER_TREE),
+    ],
+  },
+  'one whose record is of another branch': {
+    steps: [
+      ...ONE,
+      onBranch(TREE, 'althar/pay'),
+      git(REPO, 'branch', 'other'),
+      ['write', `${REPO}/.git/worktrees/repo/HEAD`, 'ref: refs/heads/other\n'],
+      ...relinked(`${TREE}/.git`, NOWHERE),
+    ],
+    calls: [launched(...PAY, folder(1, TREE)), ['sweep'], ...RECORD],
+  },
+  'the person’s own checkout, one cleaned, and one of no task here': {
+    steps: [
+      ...ONE,
+      onBranch(TREE, 'althar/pay'),
+      onBranch(OTHER_TREE, 'althar/other'),
+      ...relinked(`${TREE}/.git`, NOWHERE),
+      ...relinked(`${OTHER_TREE}/.git`, NOWHERE),
+    ],
+    calls: [
+      launched(
+        ...PAY,
+        folder(1, TREE, { state: 'cleaned', cleaned_at: AT }),
+        folder(2, OTHER_TREE, { branch: 'althar/other', kind: 'checkout' }),
+      ),
+      ['sweep'],
+      ['mend', TREE],
+      ['mend', OTHER_TREE],
+      ...RECORD,
+    ],
+  },
+}
+
+/* ——— Folders brought back ——— */
+
+const KEEPS = (tree: string, number: number, repo = REPO): ReadonlyArray<Step> => [
+  git(tree, 'update-ref', `refs/althar/kept/${id('ws', number)}`, 'HEAD'),
+  git(repo, 'worktree', 'remove', '--force', tree),
+]
+const CLEANED = { state: 'cleaned', cleaned_at: AT, setup: '{"state":"done"}' }
+
+const BACK: Readonly<Record<string, Case>> = {
+  'nothing removed, and a task with no folder': {
+    steps: [...ONE, onBranch(TREE, 'althar/pay')],
+    calls: [launched(...PAY, folder(1, TREE)), ['bringBack', TASK], ['bringBack', OTHER], ...RECORD],
+  },
+  'a change’s, on its branch': {
+    steps: [...ONE, onBranch(TREE, 'althar/pay'), ['write', `${TREE}/pay.md`, 'pay\n'], ...commit(TREE, 'Pay'), ...KEEPS(TREE, 1)],
+    calls: [launched(...PAY, folder(1, TREE, CLEANED)), ['bringBack', TASK], ['bringBack', TASK], ...RECORD, ...looked(TREE)],
+  },
+  'a change’s, its branch gone: detached at the commit kept': {
+    steps: [
+      ...ONE,
+      onBranch(TREE, 'althar/pay'),
+      ['write', `${TREE}/pay.md`, 'pay\n'],
+      ...commit(TREE, 'Pay'),
+      ...KEEPS(TREE, 1),
+      git(REPO, 'branch', '-q', '-D', 'althar/pay'),
+    ],
+    calls: [launched(...PAY, folder(1, TREE, CLEANED)), ['bringBack', TASK], ...RECORD, ...looked(TREE)],
+  },
+  'a quick task’s, detached where it was, with its scratch folder': {
+    steps: [...ONE, detached(TREE), ['write', `${TREE}/look.md`, 'look\n'], ...commit(TREE, 'Look'), ...KEEPS(TREE, 1)],
+    calls: [launched(...PAY, folder(1, TREE, { ...CLEANED, branched_at: null })), ['bringBack', TASK], ...RECORD, ...looked(TREE)],
+  },
+  'nothing kept: where it started, or refused': {
+    steps: [...ONE, ['keep', 'start', REPO, 'HEAD'], ['write', `${REPO}/more.md`, 'more\n'], ...commit(REPO, 'More')],
+    calls: [
+      launched(
+        ...PAY,
+        folder(1, TREE, { ...CLEANED, branched_at: null, base_commit: '<start>' }),
+        task(OTHER, 'other'),
+        folder(2, OTHER_TREE, { ...CLEANED, task_id: OTHER }),
+      ),
+      ['bringBack', TASK],
+      ['bringBack', OTHER],
+      ...RECORD,
+      ...looked(TREE, OTHER_TREE),
+    ],
+  },
+  'deleted by hand: from its branch, and refused with its branch gone': {
+    steps: [
+      ...ONE,
+      ['keep', 'start', REPO, 'HEAD'],
+      onBranch(TREE, 'althar/pay'),
+      ['write', `${TREE}/pay.md`, 'pay\n'],
+      ...commit(TREE, 'Pay'),
+      ['gone', TREE],
+    ],
+    calls: [
+      launched(...PAY, folder(1, TREE, { base_commit: '<start>' })),
+      ['bringBack', TASK],
+      ...looked(TREE),
+      step('gone', TREE),
+      step('git', REPO, 'worktree', 'prune'),
+      step('git', REPO, 'branch', '-q', '-D', 'althar/pay'),
+      ['bringBack', TASK],
+      ...RECORD,
+    ],
+  },
+  'put back by hand already, and something else in its place': {
+    steps: [...ONE, onBranch(TREE, 'althar/pay'), ['write', `${OTHER_TREE}/mine.md`, 'the person’s\n']],
+    calls: [
+      launched(...PAY, folder(1, TREE, CLEANED), task(OTHER, 'other'), folder(2, OTHER_TREE, { ...CLEANED, task_id: OTHER })),
+      ['bringBack', TASK],
+      ['bringBack', OTHER],
+      ...RECORD,
+      ...looked(TREE, OTHER_TREE),
+    ],
+  },
+  'one another tool made and removed, in a folder of Althar’s own': {
+    steps: [
+      ...ONE,
+      onBranch('<root>/conductor/pay', 'their-branch'),
+      ['write', '<root>/conductor/pay/pay.md', 'pay\n'],
+      ...commit('<root>/conductor/pay', 'Pay'),
+      ...KEEPS('<root>/conductor/pay', 1),
+    ],
+    calls: [
+      launched(...PAY, folder(1, '<root>/conductor/pay', { made_by: 'conductor', branch: 'their-branch' })),
+      ['bringBack', TASK],
+      ...RECORD,
+      ...looked(TREE, '<root>/conductor/pay'),
+    ],
+  },
+  'an aside brought in, made as it is first needed, with nothing said': {
+    steps: [...ONE, ['keep', 'start', REPO, 'HEAD']],
+    calls: [
+      launched(
+        ...PAY,
+        folder(1, TREE, { branched_at: null, base_commit: '<start>' }),
+        row('brought_in', { project_id: PROJECT, key: 'one', kind: 'conversation', tool: 'conductor', task_id: TASK, created_at: AT }),
+      ),
+      ['bringBack', TASK],
+      ...RECORD,
+      ...looked(TREE),
+    ],
+  },
+  'several repositories, one refused after the other came back': {
+    steps: [...ONE, ...made(API), onBranch(TREE, 'althar/pay'), ...KEEPS(TREE, 1)],
+    calls: [
+      launched(...PAY, ...binding(2, 'api', API), folder(1, TREE, CLEANED), folder(2, API_TREE, { ...CLEANED, binding_id: id('repo', 2) })),
+      ['bringBack', TASK],
+      ...RECORD,
+      ...looked(TREE, API_TREE),
+    ],
+  },
+  'the person’s own checkout never does': {
+    steps: ONE,
+    calls: [launched(...PAY, folder(1, '<root>/none', { kind: 'checkout' })), ['bringBack', TASK], ...RECORD],
+  },
+}
+
+/* ——— A quick task’s first write ——— */
+
+const QUICK = { branched_at: null, base_commit: '<start>' }
+const quick: ReadonlyArray<Step> = [...ONE, ['keep', 'start', REPO, 'HEAD'], detached(TREE)]
+const report = (number: number, content: unknown, kind = 'step_result') =>
+  row('thread_items', {
+    id: id('item', number),
+    project_id: PROJECT,
+    thread_id: id('thr', 1),
+    sequence: number,
+    kind,
+    content: JSON.stringify(content),
+    created_at: AT,
+  })
+const write = (taskId: string, handed: ReadonlyArray<unknown> = [], change = false): Call => ['branchOnFirstWrite', taskId, handed, change]
+
+const FIRST: Readonly<Record<string, Case>> = {
+  'nothing written, then a commit': {
+    steps: quick,
+    calls: [
+      launched(...PAY, folder(1, TREE, QUICK)),
+      ['unbranched', TASK],
+      write(TASK),
+      step('write', `${TREE}/.althar/scratch/.gitignore`, '*\n'),
+      step('write', `${TREE}/.althar/scratch/note.md`, 'a note\n'),
+      write(TASK),
+      step('write', `${TREE}/pay.md`, 'pay\n'),
+      step('git', TREE, 'add', '-A'),
+      step('git', TREE, 'commit', '-q', '-m', 'Pay'),
+      write(TASK),
+      ['unbranched', TASK],
+      write(TASK),
+      ...RECORD,
+      ...looked(TREE),
+    ],
+  },
+  'work not committed, its planned name taken twice': {
+    steps: [
+      ...quick,
+      git(REPO, 'branch', 'althar/pay'),
+      git(REPO, 'branch', 'althar/pay-2'),
+      ['write', `${TREE}/README.md`, 'changed\n'],
+      ['write', `${TREE}/new.md`, 'new\n'],
+    ],
+    calls: [launched(...PAY, folder(1, TREE, QUICK)), write(TASK), ...RECORD, ...looked(TREE)],
+  },
+  'evidence it handed isn’t work, before or now': {
+    steps: [...quick, ['write', `${TREE}/one.png`, 'one'], ['write', `${TREE}/two.png`, 'two'], ['write', `${TREE}/three.png`, 'three']],
+    calls: [
+      launched(
+        ...PAY,
+        folder(1, TREE, QUICK),
+        report(1, { step: 'work', evidence: [{ kind: 'screenshot', caption: 'One', path: 'one.png', worktree: TREE }] }),
+        report(2, { pictures: [{ caption: 'Two', path: 'two.png', worktree: null }] }, 'pictures'),
+      ),
+      write(TASK),
+      write(TASK, [{ worktree: '<root>/elsewhere', file: 'three.png' }]),
+      ...RECORD,
+    ],
+  },
+  'evidence it hands now isn’t either': {
+    steps: [...quick, ['write', `${TREE}/three.png`, 'three']],
+    calls: [launched(...PAY, folder(1, TREE, QUICK)), write(TASK, [{ worktree: TREE, file: 'three.png' }]), ...RECORD],
+  },
+  'made a change, whatever it holds': {
+    steps: quick,
+    calls: [launched(...PAY, folder(1, TREE, QUICK)), write(TASK, [], true), ...RECORD],
+  },
+  'a chat on Scratch moves to the board': {
+    steps: [...quick, ['write', `${TREE}/pay.md`, 'pay\n']],
+    calls: [launched(...PAY, folder(1, TREE, QUICK), `UPDATE tasks SET shelf = 'scratch'`), write(TASK), ...RECORD],
+  },
+  'several repositories, one git can’t switch, tried again later': {
+    steps: [
+      ...quick,
+      ...made(API),
+      detached(API_TREE, API),
+      ['write', `${TREE}/pay.md`, 'pay\n'],
+      // A branch of this name leaves no room for one under it.
+      git(API, 'branch', 'althar'),
+    ],
+    calls: [
+      launched(
+        ...PAY,
+        ...binding(2, 'api', API),
+        folder(1, TREE, QUICK),
+        folder(2, API_TREE, { branched_at: null, binding_id: id('repo', 2) }),
+      ),
+      write(TASK),
+      ...RECORD,
+      step('git', API, 'branch', '-m', 'althar', 'another'),
+      write(TASK),
+      ...RECORD,
+      ...looked(API_TREE),
+    ],
+  },
+  'a folder that is gone, one that isn’t ready, and a review’s copy': {
+    steps: [...ONE, detached(OTHER_TREE), ['write', `${OTHER_TREE}/pay.md`, 'pay\n']],
+    calls: [
+      launched(
+        ...PAY,
+        ...binding(2, 'api', API),
+        folder(1, TREE, { branched_at: null }),
+        folder(2, OTHER_TREE, { branched_at: null, state: 'preparing', branch: 'other', binding_id: id('repo', 2) }),
+        folder(3, OTHER_TREE, { branched_at: null, access: 'read', branch: 'third' }),
+      ),
+      write(TASK),
+      ['unbranched', TASK],
+      ...RECORD,
+    ],
+  },
+}
+
+/* ——— Bases found again ——— */
+
+const BASED: ReadonlyArray<Step> = [
+  ...ONE,
+  ['keep', 'start', REPO, 'HEAD'],
+  onBranch(TREE, 'althar/pay'),
+  ['write', `${TREE}/pay.md`, 'pay\n'],
+  ...commit(TREE, 'Pay'),
+]
+const GONE = 'b'.repeat(40)
+
+const BASES: Readonly<Record<string, Case>> = {
+  'a base that is gone, and one that stands': {
+    steps: BASED,
+    calls: [
+      launched(...PAY, folder(1, TREE, { base_commit: GONE })),
+      ['findBasesAgain', OTHER, false],
+      ['findBasesAgain', TASK, false],
+      ['findBasesAgain', TASK, false],
+      ['findBasesAgain', null, true],
+      ...RECORD,
+    ],
+  },
+  'on the person’s word, where its branch meets elsewhere now': {
+    steps: [
+      ...BASED,
+      ['write', `${REPO}/more.md`, 'more\n'],
+      ...commit(REPO, 'More'),
+      ['keep', 'more', REPO, 'HEAD'],
+      git(TREE, 'merge', '-q', '--no-edit', 'main'),
+    ],
+    calls: [
+      launched(...PAY, folder(1, TREE, { base_commit: '<start>' })),
+      ['findBasesAgain', TASK, false],
+      ['findBasesAgain', TASK, true],
+      ...RECORD,
+    ],
+  },
+  'every one on this computer, of several repositories, and those that aren’t asked': {
+    steps: [...BASED, ...made(API), onBranch(API_TREE, 'althar/pay', API), onBranch(OTHER_TREE, 'althar/other')],
+    calls: [
+      launched(
+        ...PAY,
+        ...binding(2, 'api', API),
+        task(OTHER, 'other'),
+        folder(1, TREE, { base_commit: GONE }),
+        folder(2, API_TREE, { base_commit: GONE, binding_id: id('repo', 2) }),
+        folder(3, OTHER_TREE, { base_commit: GONE, task_id: OTHER, branch: 'althar/other' }),
+        folder(4, '<root>/none', { base_commit: GONE, task_id: OTHER, branch: 'gone' }),
+        folder(5, OTHER_TREE, { base_commit: GONE, task_id: OTHER, branch: 'quick', branched_at: null }),
+      ),
+      ['findBasesAgain', null, false],
+      ...RECORD,
+    ],
+  },
+}
+
+// The disk these cases are made on is Unix's: its modes and its links.
+describe.skipIf(process.platform === 'win32')('a task’s folders and the record at once, held for the Rust', () => {
+  const kept = vectors(new URL('../../../../../../apps/runtime/crates/place/tests/vectors/records.json', import.meta.url))
+  afterAll(() => kept.kept())
+  const cases = Object.entries({ ...REPAIRS, ...BACK, ...FIRST, ...BASES })
+
+  it('names every function', () => {
+    const named = new Set(cases.flatMap(([, one]) => one.calls.map(([fn]) => fn)))
+    for (const fn of Object.keys(functionsOn(functions).functions)) assert.isTrue(named.has(fn), fn)
+  })
+
+  for (const [name, one] of cases)
+    it(name, async () => {
+      const on = functionsOn(functions)
+      const ran = await runCase(one, asked, on.functions, on.ended)
+      assert.deepStrictEqual(on.failed, [])
+      kept.vector(name, one, ran)
+    })
+})

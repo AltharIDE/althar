@@ -61,6 +61,17 @@ pub const SECRET_PLACES: [&str; 29] = [
     ".codex/auth.json",
 ];
 
+/// The code hosts' own tools' folders, which an agent's sandboxed commands read, as those tools start with the person's
+/// sign-in (`CLI_SIGN_INS`): a command or a read that names one is still refused by the rules.
+pub const CLI_SIGN_INS: [&str; 3] = [".config/gh", ".config/glab-cli", ".config/hub"];
+
+/// Where keys and sign-ins are kept that an agent's sandboxed commands don't read: all but the code hosts' tools' own
+/// (`SANDBOX_SECRETS`).
+pub fn sandbox_secrets() -> impl Iterator<Item = &'static str> {
+    let places = SECRET_PLACES.into_iter();
+    places.filter(|place| !CLI_SIGN_INS.contains(place))
+}
+
 patterns! {
     /// What of `security` reads no secret, and changes nothing: the identities a build signs with (`find-identity`),
     /// certificates, which are public, which keychains there are, and decoding a signed file (`cms -D`, a provisioning

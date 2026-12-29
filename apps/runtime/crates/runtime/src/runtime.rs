@@ -6,12 +6,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use althar_domain::MovePolicy;
+use althar_git::{Git, Parts};
 use althar_kit::background::{AfterOpen, Background, Queue, Scope};
+use althar_kit::machine::spawner::Lanes;
 use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, Services};
+use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_store::follow_ups::FollowUps;
@@ -51,6 +54,8 @@ pub struct Runtime {
     ledger: Ledger,
     follow_ups: FollowUps,
     behind: Behind,
+    /// Worktrees whose link to their repository broke, mended while it runs.
+    _mends: Mends,
 }
 
 impl Runtime {
@@ -103,11 +108,7 @@ impl Runtime {
             artifacts: Artifacts::new(environment.artifacts()),
             app_version: environment.app_version.clone(),
         };
-        let reading = Reading {
-            instance: Arc::new(launch.instance.clone()),
-            config: Arc::new(config),
-            clock,
-        };
+        let reading = Reading::new(launch.instance.clone(), config, clock);
         finder::index(background, scope, reads.clone(), ledger.clone());
         let commands = ApiCommands::begin(
             ledger.clone(),
@@ -117,7 +118,21 @@ impl Runtime {
         )
         .await
         .map_err(LaunchError::from)?;
-        let queries = Queries::new(reading, reads);
+        let git = Git::new(Parts {
+            spawner: Arc::new(Lanes::new()),
+            clock: reading.clock.clone(),
+            opened: after_open.clone(),
+            environment: althar_git::environment::Environment::of_this_process(),
+        });
+        let repair = WorktreeRepair::new(repair::Parts {
+            git: git.clone(),
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            worktree_root: environment.worktrees.clone(),
+            clock: reading.clock.clone(),
+        });
+        let mends = repair.begin(background, scope, after_open.clone());
+        let queries = Queries::new(reading, reads, git);
         let stands = queries
             .read(Lane::Interactive, |connection, _| feed::cursor(connection))
             .await
@@ -152,6 +167,7 @@ impl Runtime {
             ledger,
             follow_ups,
             behind: Behind::default(),
+            _mends: mends,
         })
     }
 

@@ -36,8 +36,17 @@ fn held(cases: &[Value], made: impl Iterator<Item = Value>) {
     );
 }
 
+/// What the TypeScript does with a prune, which forgets worktrees of the person's too: done another way, and held where it is
+/// (place/tests/worktrees/work_kept.rs).
+const ANOTHER_WAY: [&str; 2] = ["restoreWorktree", "restoreDetachedWorktree"];
+
 fn cases(file: &str) -> Vec<Value> {
-    serde_json::from_str(file).expect("the vectors are JSON")
+    let mut cases: Vec<Value> = serde_json::from_str(file).expect("the vectors are JSON");
+    cases.retain(|case| {
+        let of = case["input"]["fn"].as_str();
+        of.is_none_or(|of| !ANOTHER_WAY.contains(&of))
+    });
+    cases
 }
 
 #[cfg(unix)]

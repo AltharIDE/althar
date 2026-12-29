@@ -1,0 +1,456 @@
+//! What git says of a task's worktrees for its card: what it changed, and what of it merges here (`gitOf`,
+//! packages/runtime/src/read/queries/worktrees.ts), and how a branch stands against its pull request
+//! (`againstPullRequest` there, `aheadOf` in workflow/changes/changeHost.ts).
+
+use std::path::{Path, PathBuf};
+
+use althar_domain::ChangeTarget;
+use althar_git::address::parse_remote;
+use althar_git::remotes::Which;
+use althar_git::{Git, GitFailed};
+use althar_kit::js::patterns;
+use althar_rt_place::worktrees::diffs::{changed_between, changed_files};
+use althar_rt_store::ReadError;
+use althar_rt_store::evidence::{Handed, handed_as};
+use althar_wire::generated::{ChangedFile, ChangedFileStatus};
+use serde_json::{Value, json};
+
+use super::pull_page::new_pull_request_link;
+use crate::worktrees::{Worktree, fork_of, removed};
+
+/// Where Althar keeps the commit it last pushed of a branch with no connection.
+const PUSHED: &str = "refs/althar/pushed/";
+/// Where publishing keeps a head it found wholly in the branch it goes into, as its host had it.
+pub const IN_TARGET: &str = "refs/althar/in-target/";
+
+patterns! {
+    /// A commit's whole id.
+    WHOLE_ID = new(r"^[0-9a-f]{40,64}$");
+}
+
+/// Whether a commit is in a branch's history; an error where git can't tell.
+pub async fn in_history(git: &Git, cwd: &Path, commit: &str, tip: &str) -> Result<bool, GitFailed> {
+    let args = ["merge-base", "--is-ancestor", commit, tip];
+    match git.outcome(cwd, args).await.code {
+        0 => Ok(true),
+        1 => Ok(false),
+        code => Err(GitFailed::telling(&args, cwd, format!("exit {code}"))),
+    }
+}
+
+/// A task's worktree as what git says of it is read.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Tree {
+    pub slug: String,
+    pub name: String,
+    pub default_branch: String,
+    pub path: PathBuf,
+    pub branch: String,
+    pub base_ref: Option<String>,
+    pub base_commit: Option<String>,
+    pub branched: bool,
+    pub root: Option<PathBuf>,
+    pub opened: bool,
+    pub folder_id: String,
+    pub state: String,
+    pub change_target: Option<ChangeTarget>,
+}
+
+/// What git is asked of a task's worktrees.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AskedOfTrees {
+    pub trees: Vec<Tree>,
+    pub pictures: Vec<Handed>,
+    /// What it changed is wanted; and what merges here.
+    pub changed: bool,
+    pub here: bool,
+}
+
+/// What git said of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OnTrees {
+    pub files: usize,
+    pub add: i64,
+    pub del: i64,
+    pub commits: u64,
+    /// Its repositories that merge here, as the contract has each.
+    pub here: Vec<Value>,
+}
+
+/// What a task changed in its worktrees, committed or not, and in how many commits, from where its change starts; and
+/// those with no pull request whose branch isn't in their default branch yet. A plain task's worktree with no branch yet
+/// has nothing of its own.
+pub async fn on_trees(git: &Git, asked: &AskedOfTrees) -> OnTrees {
+    let each = (asked.trees.iter().filter(|tree| tree.branched))
+        .map(|tree| on_tree(git, tree, asked))
+        .collect::<Vec<_>>();
+    let mut all = OnTrees::default();
+    for (tree, (files, commits, here)) in (asked.trees.iter().filter(|tree| tree.branched))
+        .zip(futures_util::future::join_all(each).await)
+    {
+        // A screenshot the lead handed as evidence, left uncommitted, isn't part of what it changed.
+        let shown = files.iter().filter(|file| {
+            !(file.uncommitted
+                && file.status == ChangedFileStatus::Added
+                && handed_as(&asked.pictures, &tree.path, &file.path))
+        });
+        for file in shown {
+            all.files += 1;
+            all.add += file.add.get() as i64;
+            all.del += file.del.get() as i64;
+        }
+        all.commits += commits;
+        all.here.extend(here);
+    }
+    all
+}
+
+async fn on_tree(
+    git: &Git,
+    tree: &Tree,
+    asked: &AskedOfTrees,
+) -> (Vec<ChangedFile>, u64, Option<Value>) {
+    let nothing = (Vec::new(), 0);
+    if !there(&tree.path).await {
+        // Its folder removed once it finished, what it changed is read in its repository, from the commit kept as it went.
+        let gone = tree.state == "cleaned";
+        let (files, commits) = if gone && asked.changed {
+            of_removed(git, tree).await.unwrap_or_else(|error| {
+                // Read as nothing changed, which the window shows until a later read: said, so a failure isn't hidden.
+                tracing::warn!(error = %error, "Could not read what a task whose folder was removed changed");
+                nothing.clone()
+            })
+        } else {
+            nothing
+        };
+        // No head to read, whatever merges here says so without one.
+        let here = (!gone && asked.here && !tree.opened).then(|| merges_here(tree, None, None));
+        return (files, commits, here);
+    }
+    let branch = format!("refs/heads/{}", tree.default_branch);
+    let in_target = format!("{IN_TARGET}{}", tree.branch);
+    let base_ref = tree.base_ref.as_deref().unwrap_or_default();
+    let revisions = ["HEAD", base_ref, &branch, &in_target];
+    let mut found = git.commits_of(&tree.path, &revisions).await.into_iter();
+    let mut next = || found.next().flatten();
+    let (head, base, tip, in_target) = (next(), next(), next(), next());
+    let merges = asked.here && !tree.opened;
+    // The default branch as its remote has it, as last fetched, where the task started from it (`origin/main`): where a
+    // task's work is merged is the remote's to say, not this computer's copy, behind whenever the person hasn't pulled.
+    let theirs = (tree.base_ref.as_deref())
+        .filter(|from| {
+            *from != tree.default_branch && from.ends_with(&format!("/{}", tree.default_branch))
+        })
+        .and(base.as_deref());
+    let (files, commits) = match (&head, &tree.base_commit) {
+        (Some(head), Some(started)) if asked.changed => {
+            // A head publishing found wholly in the branch it goes into, as its host had it, changed nothing of its own.
+            let base = if in_target.as_ref() == Some(head) {
+                Some(head.as_str())
+            } else {
+                base.as_deref()
+            };
+            let said = changed_in(git, &tree.path, head, base, started).await;
+            said.unwrap_or(nothing)
+        }
+        _ => nothing,
+    };
+    if !merges {
+        return (files, commits, None);
+    }
+    let landed = match (&head, &tip, &tree.root) {
+        (Some(head), Some(tip), Some(root)) => landed_in(git, root, head, tip, theirs)
+            .await
+            .unwrap_or(false),
+        _ => false,
+    };
+    if landed {
+        return (files, commits, None);
+    }
+    let remote = match (&head, &tree.root) {
+        (Some(head), Some(root)) => branch_remote_of(git, root, tree, head).await,
+        _ => None,
+    };
+    let here = merges_here(tree, head.as_deref(), remote);
+    (files, commits, Some(here))
+}
+
+fn merges_here(tree: &Tree, head: Option<&str>, remote: Option<Value>) -> Value {
+    json!({
+        "repository": &tree.slug,
+        "name": &tree.name,
+        "branch": &tree.default_branch,
+        "head": head,
+        "remote": remote,
+    })
+}
+
+async fn changed_in(
+    git: &Git,
+    cwd: &Path,
+    head: &str,
+    base: Option<&str>,
+    started: &str,
+) -> Result<(Vec<ChangedFile>, u64), ReadError> {
+    let fork = fork_of(git, cwd, head, base, started).await?;
+    let commits = git.commits_ahead(cwd, &fork, head).await?;
+    Ok((changed_files(git, cwd, &fork).await?, commits))
+}
+
+async fn of_removed(git: &Git, tree: &Tree) -> Result<(Vec<ChangedFile>, u64), ReadError> {
+    let worktree = Worktree {
+        slug: tree.slug.clone(),
+        name: tree.name.clone(),
+        path: tree.path.clone(),
+        branch: tree.branch.clone(),
+        base_ref: tree.base_ref.clone(),
+        base_commit: tree.base_commit.clone(),
+        root: tree.root.clone(),
+        folder_id: tree.folder_id.clone(),
+        state: tree.state.clone(),
+    };
+    let (Some(started), Some(left)) = (&tree.base_commit, removed(git, &worktree).await) else {
+        return Ok((Vec::new(), 0));
+    };
+    let fork = left.fork(git, started).await?;
+    let files = changed_between(git, left.root, &fork, &left.head).await?;
+    let commits = git.commits_ahead(left.root, &fork, &left.head).await?;
+    Ok((files, commits))
+}
+
+/// Whether a head is in its default branch here, or in it as its remote has it: neither, it is still to merge.
+async fn landed_in(
+    git: &Git,
+    root: &Path,
+    head: &str,
+    tip: &str,
+    theirs: Option<&str>,
+) -> Result<bool, GitFailed> {
+    if in_history(git, root, head, tip).await? {
+        return Ok(true);
+    }
+    match theirs {
+        Some(theirs) if theirs != tip => in_history(git, root, head, theirs).await,
+        _ => Ok(false),
+    }
+}
+
+/// Where a task's branch stands on its repository's remote, for pushing it without a connection: the remote it goes to,
+/// whether that has the branch, how many commits of it it doesn't have, and the host's page for a new pull request from
+/// it. None without a remote. The remote isn't asked here, so what is known is only what git or Althar's own push noted,
+/// which can miss a push made elsewhere: a count above none isn't known then.
+async fn branch_remote_of(git: &Git, root: &Path, tree: &Tree, head: &str) -> Option<Value> {
+    let remote = git
+        .branch_remote_in(root, &tree.default_branch, tree.change_target)
+        .await?;
+    let on_remote = format!("refs/remotes/{remote}/{}", tree.branch);
+    let noted = format!("{PUSHED}{}", tree.branch);
+    let mut found = git
+        .commits_of(root, &[&on_remote, &noted])
+        .await
+        .into_iter();
+    let (there, pushed) = (found.next().flatten(), found.next().flatten());
+    let same = |commit: &Option<String>| commit.as_deref() == Some(head);
+    // Its own commits, since it started, on nothing the remote is known to have: what a default branch merged in brought,
+    // the remote has already.
+    let counted = if same(&there) || same(&pushed) {
+        Some(0)
+    } else {
+        let theirs = format!("--remotes={remote}");
+        let mut args = vec!["rev-list", "--count", head, "--not"];
+        args.extend(tree.base_commit.as_deref());
+        args.push(&theirs);
+        args.extend(pushed.as_deref());
+        let said = git.outcome(&tree.path, args).await;
+        said.is_ok()
+            .then(|| said.stdout.parse::<i64>().unwrap_or(0))
+    };
+    // Where the branch goes: the remote's push URL, which can be a fork of the one it fetches from.
+    let remotes = git
+        .named_remotes(root, Which::Push)
+        .await
+        .unwrap_or_default();
+    let url = remotes.into_iter().find(|one| one.name == remote);
+    let page = match url {
+        Some(one) => {
+            let reached = git
+                .reached_remote(&one.url, super::pull_page::is_hosted)
+                .await;
+            parse_remote(&reached).and_then(|at| {
+                new_pull_request_link(&reached, &at, &tree.branch, &tree.default_branch)
+            })
+        }
+        None => None,
+    };
+    Some(json!({
+        "name": remote,
+        "branch": &tree.branch,
+        "pushed": there.is_some() || pushed.is_some(),
+        "ahead": counted.filter(|counted| *counted == 0),
+        "newPullRequest": page,
+    }))
+}
+
+/// A worktree's head against its pull request's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Against {
+    pub local_head: Option<String>,
+    pub unpushed: u64,
+    /// How they parted, as the contract has it.
+    pub diverged: Option<Value>,
+}
+
+/// What is known of a pull request's head, to look at a worktree against.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AskedAgainst {
+    pub path: PathBuf,
+    /// Its head as its host has it, the commit Althar last pushed to it, and the branch it goes into.
+    pub head: Option<String>,
+    pub sent: Option<String>,
+    pub base: Option<String>,
+    /// What crediting made each of those commits from: a push sends the branch's commits made again, and the branch stays
+    /// on them as the lead made them where it couldn't be moved onto what went.
+    pub made_from: Vec<(String, String)>,
+}
+
+fn diverged(kind: &str, local: u64, on_pull_request: Option<u64>) -> Value {
+    json!({ "kind": kind, "local": local, "onPullRequest": on_pull_request })
+}
+
+/// How many commits on a worktree's head its pull request doesn't have, what is still the person's to push; or, where the
+/// branch no longer adds to it, how they parted. None where its folder isn't there.
+pub async fn against(git: &Git, asked: &AskedAgainst) -> Option<Against> {
+    if !there(&asked.path).await {
+        return None;
+    }
+    let cwd = asked.path.as_path();
+    let known = |commit: &Option<String>| commit.clone().unwrap_or_default();
+    let (head, sent, base) = (known(&asked.head), known(&asked.sent), known(&asked.base));
+    let mut found = (git.commits_of(cwd, &["HEAD", &head, &sent, &base]).await).into_iter();
+    let mut next = || found.next().flatten();
+    let (local, on_host, ours, tip) = (next(), next(), next(), next());
+    let Some(local) = local else {
+        return Some(Against::default());
+    };
+    let none = Against {
+        local_head: Some(local.clone()),
+        ..Against::default()
+    };
+    // Its head a commit unknown here, and not what Althar pushed: someone else pushed to it.
+    if WHOLE_ID.test(&head) && on_host.is_none() && head != sent {
+        return Some(Against {
+            diverged: Some(diverged("moved", 0, None)),
+            ..none
+        });
+    }
+    let Some(from) = on_host.or_else(|| ours.clone()) else {
+        return Some(none);
+    };
+    let said = counted_against(git, asked, &local, &from, &ours, tip.as_deref()).await;
+    Some(said.unwrap_or(none))
+}
+
+async fn counted_against(
+    git: &Git,
+    asked: &AskedAgainst,
+    local: &str,
+    from: &str,
+    ours: &Option<String>,
+    tip: Option<&str>,
+) -> Result<Against, GitFailed> {
+    let cwd = asked.path.as_path();
+    let ahead = |unpushed| Against {
+        local_head: Some(local.to_owned()),
+        unpushed,
+        diverged: None,
+    };
+    let made = (asked.made_from.iter())
+        .filter(|(credited, original)| credited == from && original != credited);
+    for counted in std::iter::once(from).chain(made.map(|(_, original)| original.as_str())) {
+        if in_history(git, cwd, counted, local).await? {
+            return Ok(ahead(git.commits_ahead(cwd, counted, local).await?));
+        }
+    }
+    let others: Vec<&str> = tip.into_iter().collect();
+    // The same work on another history, as a branch left on what a squash-merge replaced holds it: only what it adds is the
+    // person's to push, as a push makes it again on the pull request's head.
+    if let Some(onto) = git.made_onto(cwd, from, local, &others).await {
+        return Ok(ahead(onto.after.len() as u64));
+    }
+    let only = async |of: &str, not: &str| -> Result<u64, GitFailed> {
+        let mut args = vec!["rev-list", "--count", of, "--not", not];
+        args.extend(&others);
+        let said = git.git(cwd, args.clone()).await?;
+        (said.parse())
+            .map_err(|_| GitFailed::telling(&args, cwd, format!("a count git wrote: {said}")))
+    };
+    let kind = if ours.as_deref() == Some(from) {
+        "rewritten"
+    } else {
+        "moved"
+    };
+    Ok(Against {
+        diverged: Some(diverged(
+            kind,
+            only(local, from).await?,
+            Some(only(from, local).await?),
+        )),
+        ..ahead(0)
+    })
+}
+
+/// How a branch stands to what its pull request is known to have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ahead {
+    /// Its folder isn't there.
+    Gone,
+    /// The worktree knows none of it.
+    Unknown,
+    /// The branch no longer has it, so a push would need forcing.
+    Rewritten,
+    /// By so many commits.
+    By(u64),
+}
+
+/// `known`: the commits a pull request is known to have, the best word first, with what crediting made each from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AskedAhead {
+    pub path: PathBuf,
+    pub known: Vec<String>,
+    pub made_from: Vec<(String, String)>,
+}
+
+pub async fn ahead(git: &Git, asked: &AskedAhead) -> Result<Ahead, GitFailed> {
+    let cwd = asked.path.as_path();
+    if !there(cwd).await {
+        return Ok(Ahead::Gone);
+    }
+    let mut revisions = vec!["HEAD"];
+    revisions.extend(asked.known.iter().map(String::as_str));
+    let mut found = git.commits_of(cwd, &revisions).await.into_iter();
+    let head = match found.next().flatten() {
+        Some(head) => head,
+        None => git.commit_of(cwd, "HEAD").await?,
+    };
+    let Some(latest) = found.flatten().next() else {
+        return Ok(Ahead::Unknown);
+    };
+    let made = (asked.made_from.iter())
+        .filter(|(credited, original)| *credited == latest && *original != latest);
+    for commit in
+        std::iter::once(latest.as_str()).chain(made.map(|(_, original)| original.as_str()))
+    {
+        if git.is_under(cwd, commit, &head).await {
+            return Ok(Ahead::By(git.count_between(cwd, commit, &head).await?));
+        }
+    }
+    Ok(Ahead::Rewritten)
+}
+
+/// Whether a path is there.
+pub async fn there(path: &Path) -> bool {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || path.exists())
+        .await
+        .unwrap_or(false)
+}

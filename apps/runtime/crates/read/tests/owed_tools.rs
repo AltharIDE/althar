@@ -6,7 +6,11 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use althar_git::environment::Environment;
+use althar_git::{Git, Parts};
+use althar_kit::background::AfterOpen;
 use althar_kit::clock::SystemClock;
+use althar_kit::machine::spawner::Lanes;
 use althar_record::{Options, Store};
 use althar_rt_read::tools::handlers;
 use althar_rt_read::{Queries, Reading};
@@ -35,16 +39,19 @@ fn done() -> althar_tools::registry::Handlers<()> {
         system_id: String::new(),
         coordinator_id: String::new(),
     };
-    let reading = Reading {
-        instance: Arc::new(instance),
-        config: Arc::new(Config {
-            worktree_root: home.path().to_owned(),
-            artifacts: Artifacts::new(home.path().to_owned()),
-            app_version: String::new(),
-        }),
-        clock: SystemClock::shared(),
+    let config = Config {
+        worktree_root: home.path().to_owned(),
+        artifacts: Artifacts::new(home.path().to_owned()),
+        app_version: String::new(),
     };
-    handlers(&Queries::new(reading, Reads::new(store)))
+    let reading = Reading::new(instance, config, SystemClock::shared());
+    let git = Git::new(Parts {
+        spawner: Arc::new(Lanes::new()),
+        clock: SystemClock::shared(),
+        opened: AfterOpen::immediate(),
+        environment: Environment::of_this_process(),
+    });
+    handlers(&Queries::new(reading, Reads::new(store), git))
 }
 
 #[test]
