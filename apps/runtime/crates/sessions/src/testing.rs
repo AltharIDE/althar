@@ -15,6 +15,7 @@ use althar_kit::errors::ErrorCode;
 use althar_record::Ledger;
 use althar_record::rusqlite::{Connection, params};
 use althar_record::{Writing, set};
+use althar_rt_place::agents::accounts::{Account, USUAL};
 use althar_rt_place::agents::reaching::{Start, launch_in, without_sign_ins};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 use crate::lead_choice::LeadChoice;
 use crate::sessions::errors::SessionFailed;
 use crate::sessions::ports::{
-    Account, AgentsHere, Further, Gone, Named, Picking, Reaching, Route, Routing, SameModel,
+    AgentsHere, Further, Gone, Named, Picking, Route, Routing, SameModel,
 };
 use crate::stand_in::StandIn;
 
@@ -78,6 +79,7 @@ pub struct FakeAgents {
 /// The registry's entry of an agent, but for how it is started, asked and signed in.
 fn entry_of(real: &Entry, program: &Program, homes: &Path) -> Result<Entry, serde_json::Error> {
     let mut entry = serde_json::to_value(real)?;
+    let login = entry["signIn"]["login"].take();
     let Value::Object(fields) = &mut entry else {
         return serde_json::from_value(entry);
     };
@@ -103,6 +105,16 @@ fn entry_of(real: &Entry, program: &Program, homes: &Path) -> Result<Entry, serd
         (
             "options",
             json!({ "mode": "mode", "model": "model", "effort": "effort" }),
+        ),
+        // Signed in to a plan, as a scripted agent has nothing to ask.
+        (
+            "signIn",
+            json!({
+                "status": { "command": "true", "args": [] },
+                "read": { "always": true },
+                "paidBy": { "always": "plan" },
+                "login": login,
+            }),
         ),
         (
             "home",
@@ -162,9 +174,29 @@ impl FakeAgents {
         })
     }
 
+    /// Them, in their order.
+    pub fn agents(&self) -> Vec<Agent> {
+        let mut agents: Vec<_> = self.agents.values().map(|one| Agent::clone(one)).collect();
+        agents.sort_by(|one, other| one.id.cmp(&other.id));
+        agents
+    }
+
     /// Changes what is said of the agents from here on.
     pub fn says<T>(&self, change: impl FnOnce(&mut Says) -> T) -> T {
         change(&mut self.says.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// An account in its agent's usual folder.
+fn account(id: String, agent_id: &str, name: String) -> Account {
+    Account {
+        id,
+        agent_id: agent_id.to_owned(),
+        name,
+        home: None,
+        position: 0,
+        adopted_from: None,
+        sign_in_host: None,
     }
 }
 
@@ -182,22 +214,16 @@ fn account_in(
         ORDER BY id IS NOT ?3, position, created_at LIMIT 1",
         params![device_id, picking.agent_id, asked],
         |row| {
-            Ok(Account {
-                id: row.get(0)?,
-                agent_id: picking.agent_id.clone(),
-                name: row.get(1)?,
-            })
+            let (id, name) = (row.get(0)?, row.get(1)?);
+            Ok(account(id, &picking.agent_id, name))
         },
     )
 }
 
 /// Its usual one, made the first time the agent is asked for.
 fn usual(writing: &Writing<'_>, device_id: &str, agent_id: &str) -> Result<Account, ActError> {
-    let account = Account {
-        id: writing.id::<althar_domain::kinds::AgentAccount>()?,
-        agent_id: agent_id.to_owned(),
-        name: "main".to_owned(),
-    };
+    let id = writing.id::<althar_domain::kinds::AgentAccount>()?;
+    let account = account(id, agent_id, USUAL.to_owned());
     writing.insert(&set!("agent_accounts";
         "id" => account.id.clone(),
         "agent_id" => account.agent_id.clone(),
@@ -244,22 +270,17 @@ impl AgentsHere for FakeAgents {
         self.homes.join(&agent.id).to_string_lossy().into_owned()
     }
 
-    fn prepare<'a>(&'a self, _: &'a Account) -> BoxFuture<'a, Result<(), ActError>> {
+    fn prepare<'a>(&'a self, _: &'a Account) -> BoxFuture<'a, ()> {
         let held = self.says(|says| says.held.clone());
         async move {
             if let Some(held) = held {
                 held.wait().await;
             }
-            Ok(())
         }
         .boxed()
     }
 
-    fn reach(
-        &self,
-        agent: Arc<Agent>,
-        reaching: Reaching,
-    ) -> BoxFuture<'_, Result<Transport, NoLaunch>> {
+    fn reach(&self, agent: Arc<Agent>, start: Start) -> BoxFuture<'_, Result<Transport, NoLaunch>> {
         let (instead, panics) = self.says(|says| (says.instead.clone(), says.panics.clone()));
         if let Some(said) = panics {
             std::panic::panic_any(said);
@@ -267,12 +288,6 @@ impl AgentsHere for FakeAgents {
         // As the registry's are (`Reaching`), but for Althar's own agent, which there is none of here.
         let signed_out = self.homes.join("signed-out").to_string_lossy().into_owned();
         let reach = move || {
-            let start = Start {
-                cwd: reaching.cwd.clone(),
-                env: reaching.env,
-                options: reaching.options,
-                processes: None,
-            };
             let signed_out = (start.options.untrusted).then(|| without_sign_ins(&signed_out));
             let mut spec = launch_in(&agent, &start, signed_out.as_ref())?;
             if let Some((command, args)) = instead {
@@ -281,7 +296,7 @@ impl AgentsHere for FakeAgents {
             self.says(|says| says.reached.push(spec.clone()));
             Ok(Transport::Process {
                 spec: Box::new(spec),
-                cwd: PathBuf::from(reaching.cwd),
+                cwd: PathBuf::from(start.cwd),
                 expected_version: None,
                 capture: None,
                 stderr: None,
@@ -354,7 +369,7 @@ impl AgentsHere for FakeAgents {
         _: &'a Agent,
         _: &'a str,
         _: &'a [ConfigOption],
-    ) -> BoxFuture<'a, Result<Option<String>, SessionFailed>> {
+    ) -> BoxFuture<'a, Result<Option<String>, Box<SessionFailed>>> {
         ready(Ok(None))
     }
 

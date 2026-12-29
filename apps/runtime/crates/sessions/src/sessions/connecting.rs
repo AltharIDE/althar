@@ -14,6 +14,8 @@ use althar_agents::failures::{AgentError, AgentRequestFailed, AgentStartFailed, 
 use althar_agents::registry::{Agent, LaunchSpec, SkillsVia};
 use althar_agents::system::Variables;
 use althar_kit::background::{Latch, Listening};
+use althar_rt_place::agents::accounts::Account;
+use althar_rt_place::agents::reaching::Start;
 use althar_rt_place::policy::permissions::{Reach, RequestContext, Role};
 use althar_rt_place::policy::questions::AskContext;
 use althar_rt_store::ActError;
@@ -27,7 +29,7 @@ use super::keeping::{Launching, process_runs};
 use super::laid_skills::LaidSkills;
 use super::loading::Loaded;
 use super::outfitting::{FitFailed, Fitted, SkillsGiven};
-use super::ports::{Account, ForSession, Reaching};
+use super::ports::ForSession;
 use super::running::Holds;
 use super::{Core, locked};
 use crate::state::limits::SESSION_START_TIMEOUT;
@@ -209,7 +211,7 @@ impl Core {
         call: &StartCall,
     ) -> Result<Result<Connected, Failed>, SessionError> {
         let agent = &connecting.agent;
-        self.agents.prepare(&connecting.account).await?;
+        self.agents.prepare(&connecting.account).await;
         let given = self.skills_for(connecting).await;
         let laid = LaidSkills::of(self, given.skills.clone());
         let mut failed = Failed {
@@ -231,13 +233,13 @@ impl Core {
                 return Ok(Err(failed));
             }
         };
-        let reaching = Reaching {
+        let start = Start {
             cwd: connecting.thread().cwd().to_owned(),
             env: fitted.env.clone(),
             options: fitted.launch.clone(),
             processes: self.natives_of(connecting),
         };
-        let transport = match self.agents.reach(agent.clone(), reaching).await {
+        let transport = match self.agents.reach(agent.clone(), start).await {
             Ok(transport) => transport,
             Err(none) => {
                 laid.away().await;
@@ -460,10 +462,7 @@ impl Core {
                 let instead = self
                     .agents
                     .instead_of_switched_off(agent, project, &offered);
-                if let Some(instead) = instead
-                    .await
-                    .map_err(|off| Unstarted::SwitchedOff(Box::new(off)))?
-                {
+                if let Some(instead) = instead.await.map_err(Unstarted::SwitchedOff)? {
                     let id = &agent.options.model;
                     session.set_option(id, &instead).await?;
                 }

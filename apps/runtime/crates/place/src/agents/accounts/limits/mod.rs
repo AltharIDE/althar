@@ -25,7 +25,7 @@ use crate::agents::{Base, off_thread};
 
 pub use marks::{Marks, NEARLY_OUT, Out, Room, out_of};
 pub(crate) use ranking::named;
-pub use ranking::{Choice, Ranking, Takeover};
+pub use ranking::{Choice, ModelsNow, Ranking, Takeover};
 pub use routes::{Routed, Routing, Standing, Unable, Why, WorkStands};
 pub use ways::Pick;
 pub(crate) use ways::{on_plan_provider, through};

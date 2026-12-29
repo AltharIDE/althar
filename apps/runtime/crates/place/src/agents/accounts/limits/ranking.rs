@@ -5,6 +5,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use althar_agents::registry::Agent;
 use althar_record::Lane;
@@ -394,13 +395,31 @@ impl Limits {
         Ok(found)
     }
 
-    /// Whether two choices run the same model, whichever agents offer it, as the ranking reads it, against the agents'
-    /// models as they are now.
-    pub async fn same_model(&self, a: Choice<'_>, b: Choice<'_>) -> Result<bool, ActError> {
-        let catalog = self.0.parts.models.catalog().await?;
-        let facts = self.0.parts.facts.all();
-        let [a, b] = [a, b].map(|one| self.choice_keys(&catalog, &facts, Some(one)));
-        Ok(b.iter().any(|key| a.contains(key)))
+    /// The agents' models as they are now, to say whether choices run the same one.
+    pub async fn models_now(&self) -> Result<ModelsNow, ActError> {
+        Ok(ModelsNow {
+            catalog: self.0.parts.models.catalog().await?,
+            facts: self.0.parts.facts.all(),
+            limits: self.clone(),
+        })
+    }
+}
+
+/// The agents' models as they were read, for choices to be told apart by.
+pub struct ModelsNow {
+    limits: Limits,
+    catalog: Vec<AgentModels>,
+    facts: Arc<Facts>,
+}
+
+impl ModelsNow {
+    /// Whether two choices run the same model, whichever agents offer it, as the ranking reads it.
+    pub fn same(&self, a: Choice<'_>, b: Choice<'_>) -> bool {
+        let [a, b] = [a, b].map(|one| {
+            let limits = &self.limits;
+            limits.choice_keys(&self.catalog, &self.facts, Some(one))
+        });
+        b.iter().any(|key| a.contains(key))
     }
 }
 

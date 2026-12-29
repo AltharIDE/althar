@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use althar_agents::connection::{ConfigOption, McpServer, ServerNotice, Transport};
-use althar_agents::native::NativeProcesses;
-use althar_agents::registry::{Agent, HeldSkill, NoLaunch, SessionOptions};
+use althar_agents::registry::{Agent, HeldSkill, NoLaunch};
 use althar_agents::system::Variables;
 use althar_agents::usage::UsageWindow;
+use althar_rt_place::agents::accounts::Account;
+use althar_rt_place::agents::reaching::Start;
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_store::ActError;
 use futures_util::future::BoxFuture;
@@ -19,14 +20,6 @@ use super::errors::SessionFailed;
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::StandIn;
 use crate::state::thread::ToolRole;
-
-/// An account of an agent's, as a session runs on it (ADR-012).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Account {
-    pub id: String,
-    pub agent_id: String,
-    pub name: String,
-}
 
 /// What an account is picked for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,17 +32,6 @@ pub struct Picking {
     /// The one it ran on before it went to sleep, kept where it can be.
     pub prefer_account_id: Option<String>,
     pub model: Option<String>,
-}
-
-/// How an agent is reached for a session.
-pub struct Reaching {
-    /// The folder it works in.
-    pub cwd: String,
-    /// What the session adds to its environment, its account's home included.
-    pub env: Variables,
-    pub options: SessionOptions,
-    /// What records the processes Althar's own agent starts.
-    pub processes: Option<Arc<dyn NativeProcesses>>,
 }
 
 /// An agent and its model as a person knows them.
@@ -129,16 +111,12 @@ pub trait AgentsHere: Send + Sync {
     fn home(&self, agent: &Agent, account: &Account) -> String;
 
     /// Makes the account's home ready for a session.
-    fn prepare<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, Result<(), ActError>>;
+    fn prepare<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, ()>;
 
     /// The way to an agent. None is started yet, but for Althar's own. Its environment is what every agent's is, `reaching`'s
     /// over that beneath (`althar_rt_place::agents::reaching`): git as Althar has it, whose settings the lead's guard counts
     /// on from there, and signed out where it reads what a stranger wrote.
-    fn reach(
-        &self,
-        agent: Arc<Agent>,
-        reaching: Reaching,
-    ) -> BoxFuture<'_, Result<Transport, NoLaunch>>;
+    fn reach(&self, agent: Arc<Agent>, start: Start) -> BoxFuture<'_, Result<Transport, NoLaunch>>;
 
     /// Downloads its own program at its first use: whether it was brought, or why not.
     fn install<'a>(&'a self, agent: &'a Agent) -> BoxFuture<'a, Result<bool, String>>;
@@ -186,7 +164,7 @@ pub trait AgentsHere: Send + Sync {
         agent: &'a Agent,
         project_id: &'a str,
         options: &'a [ConfigOption],
-    ) -> BoxFuture<'a, Result<Option<String>, SessionFailed>>;
+    ) -> BoxFuture<'a, Result<Option<String>, Box<SessionFailed>>>;
 
     /// The person's default effort for a model.
     fn default_effort<'a>(

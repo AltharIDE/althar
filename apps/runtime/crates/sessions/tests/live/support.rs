@@ -18,6 +18,7 @@ use althar_kit::machine::spawner::Lanes;
 use althar_kit::time::Zone;
 use althar_record::Envelope;
 use althar_record::json::Json;
+use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{Answer, Permissions};
 use althar_rt_place::policy::revisions::Policies;
@@ -28,7 +29,10 @@ use althar_rt_sessions::briefs::{BriefNeeds, SessionBriefs};
 use althar_rt_sessions::input::batches::INPUT_QUIET;
 use althar_rt_sessions::input::files::SentFiles;
 use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
-use althar_rt_sessions::sessions::ports::{Alone, Bare, FoldersReady, Outfit, Times, Waits};
+use althar_rt_sessions::sessions::here::Here;
+use althar_rt_sessions::sessions::ports::{
+    AgentsHere, Alone, Bare, FoldersReady, Outfit, Times, Waits,
+};
 use althar_rt_sessions::sessions::sending::{Accepted, Message, Sender};
 use althar_rt_sessions::sessions::{Asked, Parts, Sessions};
 use althar_rt_sessions::testing::{FakeAgents, Program};
@@ -51,6 +55,7 @@ use crate::common::place::{asking, git};
 use crate::common::repositories::run_git;
 use crate::common::support::home::{Home, THREAD};
 use crate::script::Script;
+use crate::services;
 
 /// The person.
 pub const PERSON: &str = "act_00000000000000000000000000000001";
@@ -151,10 +156,20 @@ impl Host for Nothing {
     }
 }
 
+/// What each launch of a runtime's is given.
+#[derive(Clone)]
+struct Given {
+    outfit: Arc<dyn Outfit>,
+    /// The sessions have the agents' own services, over the scripted agents.
+    services: bool,
+}
+
 /// One launch of the runtime, as far as its sessions go.
 pub struct Launched {
     pub sessions: Sessions,
     pub agents: Arc<FakeAgents>,
+    /// The agents' services, where the sessions have them for their agents (`Here`).
+    pub services: Option<AgentServices>,
     pub said: Listening<LiveEvent>,
     pub launch: Launch,
     pub permissions: Permissions,
@@ -165,7 +180,7 @@ pub struct Runtime {
     pub home: Home,
     pub script: Script,
     pub now: Launched,
-    outfit: Arc<dyn Outfit>,
+    given: Given,
     /// The stores of the launches that crashed, whose folder it still works in.
     before: Vec<Home>,
 }
@@ -188,7 +203,7 @@ fn program(script: &Script) -> Program {
     }
 }
 
-async fn launched(home: &Home, script: &Script, outfit: &Arc<dyn Outfit>) -> Launched {
+async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
     let (background, ledger) = (&home.background, &home.ledger);
     let scope = Arc::new(home.scope.child());
     let scope = &scope;
@@ -215,6 +230,15 @@ async fn launched(home: &Home, script: &Script, outfit: &Arc<dyn Outfit>) -> Lau
         device_id.clone(),
     );
     let agents = Arc::new(agents.unwrap());
+    let services = if given.services {
+        Some(services::over(home, &launch, scope, agents.agents()).await)
+    } else {
+        None
+    };
+    let here: Arc<dyn AgentsHere> = match &services {
+        Some(services) => Arc::new(Here::new(services.clone())),
+        None => agents.clone(),
+    };
     let policies = Policies::new(ledger.clone(), reads.clone(), instance.clone());
     let worktree_root = home.root().join("worktrees");
     let catalog = Catalog::althar().unwrap();
@@ -264,8 +288,8 @@ async fn launched(home: &Home, script: &Script, outfit: &Arc<dyn Outfit>) -> Lau
         spawner: Arc::new(Lanes::new()),
         connector: Connector::new(&Processes::new(background, environment)),
         tools: Arc::new(tools.unwrap()),
-        agents: agents.clone(),
-        outfit: outfit.clone(),
+        agents: here,
+        outfit: given.outfit.clone(),
         folders: Arc::new(Nothing),
         around: Arc::new(Alone),
         undo: TurnUndo::over(checkpoints, background.clone(), scope.clone()),
@@ -294,6 +318,7 @@ async fn launched(home: &Home, script: &Script, outfit: &Arc<dyn Outfit>) -> Lau
         scope: scope.clone(),
         sessions: Sessions::open(parts).await.unwrap(),
         agents,
+        services,
         said,
         launch,
     }
@@ -307,6 +332,18 @@ impl Runtime {
 
     /// One whose sessions are given what `outfit` says.
     pub async fn with(outfit: Arc<dyn Outfit>) -> Self {
+        let services = false;
+        Self::given(Given { outfit, services }).await
+    }
+
+    /// One whose sessions have the agents by their own services.
+    pub async fn with_services() -> Self {
+        let outfit = Arc::new(Bare);
+        let services = true;
+        Self::given(Given { outfit, services }).await
+    }
+
+    async fn given(given: Given) -> Self {
         let home = Home::of(&Json::Fields(Vec::new()));
         let checkout = home.folder.join("checkout");
         std::fs::create_dir(&checkout).unwrap();
@@ -320,12 +357,12 @@ impl Runtime {
         let rows = ROWS.replace("$FOLDER", &home.folder.to_string_lossy());
         home.beside.execute_batch(&rows).unwrap();
         let script = Script::serve(home.root());
-        let now = launched(&home, &script, &outfit).await;
+        let now = launched(&home, &script, &given).await;
         Self {
             home,
             script,
             now,
-            outfit,
+            given,
             before: Vec::new(),
         }
     }
@@ -334,7 +371,7 @@ impl Runtime {
     pub async fn restart(mut self) -> Self {
         self.now.sessions.stop_all().await;
         self.now.launch.ended(&self.home.ledger).await.unwrap();
-        self.now = launched(&self.home, &self.script, &self.outfit).await;
+        self.now = launched(&self.home, &self.script, &self.given).await;
         self
     }
 
@@ -343,7 +380,7 @@ impl Runtime {
         let home = self.home.as_it_stands();
         let before = std::mem::replace(&mut self.home, home);
         self.now.scope.close().await;
-        self.now = launched(&self.home, &self.script, &self.outfit).await;
+        self.now = launched(&self.home, &self.script, &self.given).await;
         self.before.push(before);
         self
     }

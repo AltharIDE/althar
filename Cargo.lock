@@ -313,6 +313,7 @@ dependencies = [
  "althar-rt-store",
  "althar-rules",
  "althar-tools",
+ "althar-web",
  "althar-wire",
  "base64 0.22.1",
  "futures-util",

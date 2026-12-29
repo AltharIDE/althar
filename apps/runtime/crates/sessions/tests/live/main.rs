@@ -6,8 +6,10 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod here;
 mod life;
 mod script;
+mod services;
 mod support;
 mod turns;
 mod ways_out;

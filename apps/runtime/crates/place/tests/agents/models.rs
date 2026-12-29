@@ -510,7 +510,7 @@ impl Run {
             }
             "sameModel" => {
                 let (a, b) = (choice(given).unwrap(), choice(&step[2]).unwrap());
-                json!(limits.same_model(a, b).await?)
+                json!(limits.models_now().await?.same(a, b))
             }
             "named" => {
                 let agent = given[0].as_str().unwrap();
