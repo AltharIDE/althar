@@ -332,6 +332,35 @@ describe('a run that ends at once', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  // Not on Windows, whose shell names a command's variables another way.
+  it.live.skipIf(process.platform === 'win32')('keeps no secret a command line gives on record, though it runs with it', () =>
+    Effect.gen(function* () {
+      const launches = yield* Launches
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const sql = yield* SqlClient.SqlClient
+      const { projectId } = yield* open(repository())
+      const task = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId, title: 'Keyed' })
+      const checking = (name: string) => `${name}=made-up node -e "process.exit(process.env.${name} === 'made-up' ? 0 : 3)"`
+      const run = { command: checking('SHOP_API_KEY'), setup: checking('SHOP_PASSWORD') }
+      yield* launches.keep({ projectId, run, actorId: instance.personId })
+      const started = yield* launches.start({ projectId, taskId: task.taskId, threadId: null })
+      assert.strictEqual(started.command, run.command)
+      yield* until(launches.ofProject(projectId), (all) => all[0]?.ended?.code === 0)
+      const kept = yield* sql<{ purpose: string; args: string }>`
+        SELECT purpose, args_redacted AS args FROM processes WHERE purpose IN ('run', 'setup') ORDER BY purpose`
+      assert.deepStrictEqual(
+        kept.map(({ purpose, args }) => [purpose, (JSON.parse(args) as Array<string>).join(' ').match(/SHOP_\w+=\S+/g)]),
+        [
+          // Its setup goes first, in the same line.
+          ['run', ['SHOP_PASSWORD=[REDACTED]', 'SHOP_API_KEY=[REDACTED]']],
+          ['setup', ['SHOP_PASSWORD=[REDACTED]']],
+        ],
+      )
+      assert.notInclude(kept.map(({ args }) => args).join(), '=made-up')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('brings back a worktree deleted by hand, and runs in it', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient

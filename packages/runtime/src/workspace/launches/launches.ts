@@ -19,6 +19,7 @@ import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option,
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
+import { redact } from '../../store/artifacts/diagnostics'
 import { RuntimeConfig } from '../../store/instance/config'
 import { copyAt, freshCopy } from '../worktrees/coordinatorFolder'
 import { startOf } from '../projects/startsFrom'
@@ -922,7 +923,7 @@ export class Launches extends Context.Service<
                 runtimeInstanceId: instance.id,
                 purpose: 'run',
                 executable: spec.command,
-                argsRedacted: JSON.stringify(spec.args),
+                argsRedacted: JSON.stringify(spec.args.map(redact)),
                 controllerGeneration: 1,
                 state: 'launching',
                 launchedAt: yield* timestamp,

@@ -10,6 +10,7 @@ import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option,
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
+import { redact } from '../../store/artifacts/diagnostics'
 import { RuntimeConfig } from '../../store/instance/config'
 import { coordinatorFolderAt } from '../worktrees/coordinatorFolder'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
@@ -230,7 +231,7 @@ export const runLine = (input: {
         runtimeInstanceId: instance.id,
         purpose: 'setup',
         executable: spec.command,
-        argsRedacted: JSON.stringify(spec.args),
+        argsRedacted: JSON.stringify(spec.args.map(redact)),
         controllerGeneration: 1,
         state: 'launching',
         launchedAt: yield* timestamp,
