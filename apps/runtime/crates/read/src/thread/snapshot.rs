@@ -185,7 +185,7 @@ impl Opening<'_> {
             }),
             attention: call::waiting(connection, &head.task_id)?,
             conversation_version: Some(self.conversation_version(connection)?),
-            cursor: cursor.into(),
+            cursor,
             earlier: page.earlier,
             gallery: Some(made(|| self.of("the screenshots"), gallery.shown())?),
             host: made(|| self.of("the host"), host_for(&facts, &head.project_id)?)?,
