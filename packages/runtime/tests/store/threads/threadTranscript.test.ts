@@ -124,7 +124,7 @@ describe('a task’s course, where there is nothing to do', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
-  it.live('reads its end from the newest item, as the whole read gives it, and no more than the budget may hold', () =>
+  it.live('reads its end from the newest item, as the whole read gives it, filled up with the end of the line before, and no more', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { project, task: created } = yield* task()
@@ -144,14 +144,19 @@ describe('a task’s course, where there is nothing to do', () => {
       for (const budget of [2_000, 5_000, 60_000, 10_000_000]) {
         const whole = yield* transcript(created.threadId, budget)
         const end = yield* transcriptEnd(created.threadId, budget)
-        assert.strictEqual(end.text, whole.text)
-        assert.strictEqual(end.omitted === 0, whole.omitted === 0)
+        assert.isTrue(end.text.endsWith(whole.text))
+        assert.isAtMost(end.text.length, budget)
+        if (whole.omitted === 0) assert.deepStrictEqual(end, whole)
+        else {
+          assert.isAbove(end.omitted, 0)
+          assert.isAbove(end.text.length, budget - 200)
+        }
       }
       // What comes back to be decoded fills the budget, and no more than one item past it.
       const { items, first } = yield* endPage(created.threadId, Number.MAX_SAFE_INTEGER, 5_000, 5_000)
       assert.isFalse(first)
       assert.isBelow(
-        items.slice(0, -1).reduce((length, item) => length + item.content.length, 0),
+        items.slice(0, -1).reduce((length, item) => length + (item.content?.length ?? 0), 0),
         5_000,
       )
     }).pipe(Effect.provide(runtime())),
@@ -166,10 +171,74 @@ describe('a task’s course, where there is nothing to do', () => {
       yield* addItem(at, 'tool_call', kept as never, { toolCallId: 'call_1' })
       yield* addItem(at, 'agent_message', { text: 'Read the notes.' })
       const { items } = yield* endPage(created.threadId, Number.MAX_SAFE_INTEGER, 5_000, 5_000)
-      for (const item of items) assert.isAtMost(item.content.length, 5_000)
+      for (const item of items) assert.isAtMost(item.content?.length ?? 0, 5_100)
       const { text } = yield* transcriptEnd(created.threadId, 5_000)
       assert.isAtMost(text.length, 5_000)
       assert.isTrue(text.endsWith('The mint is next.\n[tool] Read sill.md (completed)\n[agent] Read the notes.'), text.slice(-200))
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('keeps the end of a long message that a long reply follows, in the room the reply leaves', () =>
+    Effect.gen(function* () {
+      const { project, task: created } = yield* task()
+      const at = { projectId: project.projectId as ProjectId, threadId: created.threadId }
+      yield* addItem(at, 'agent_message', { text: `${'watered the basil. '.repeat(3_500)}The mint is next.` })
+      const reply = `Then ${'the thyme, '.repeat(100)}done.`
+      yield* addItem(at, 'agent_message', { text: reply })
+      const { text } = yield* transcriptEnd(created.threadId, 60_000)
+      const [first, ...rest] = text.split('\n')
+      assert.isTrue(first?.startsWith('[agent] […] '))
+      assert.isTrue(first?.endsWith('The mint is next.'))
+      assert.deepStrictEqual(rest, [`[agent] ${reply}`])
+      assert.strictEqual(text.length, 60_000)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('reads no more of long answers, questions and fields nothing says than the budget asks for', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { project, task: created } = yield* task()
+      const at = { projectId: project.projectId as ProjectId, threadId: created.threadId }
+      const asks = (n: number, question: string, words: string) =>
+        Effect.gen(function* () {
+          const attentionId = `attn_${String(n).padStart(32, '0')}`
+          const fields = ['a', 'b'].map((id) => ({
+            id,
+            header: 'Herb',
+            question,
+            type: 'text',
+            options: [],
+            multiple: false,
+            required: true,
+          }))
+          yield* addItem(at, 'question', { attentionId, message: 'Two questions.', fields } as never)
+          yield* sql`INSERT INTO attention_requests ${sql.insert({
+            id: attentionId,
+            projectId: at.projectId,
+            kind: 'question',
+            payload: JSON.stringify({ answers: { a: { values: [], words }, b: { values: [], words: 'Thyme' } } }),
+            state: 'answered',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            answeredAt: '2026-01-01T00:00:00.000Z',
+          })}`
+        })
+      const size = (item: { readonly content: string | null; readonly asked: string | null }) =>
+        (item.content?.length ?? 0) + (item.asked?.length ?? 0)
+      const total = Effect.map(endPage(created.threadId, Number.MAX_SAFE_INTEGER, 5_000, 5_000), ({ items }) =>
+        items.reduce((length, item) => length + size(item), 0),
+      )
+      for (let n = 0; n < 20; n += 1) yield* asks(n, 'Which herb?', `${'basil, '.repeat(50_000)}and mint.`)
+      // What fits, and the item that crosses it, at most twice the budget with what holds its words.
+      assert.isBelow(yield* total, 5_000 * 3)
+      const { text } = yield* transcriptEnd(created.threadId, 5_000)
+      assert.isAtMost(text.length, 5_000)
+      assert.isTrue(text.endsWith('and mint. / Which herb? Thyme'), text.slice(-100))
+
+      yield* asks(20, `Which ${'of these '.repeat(20_000)}?`, 'Basil')
+      yield* addItem(at, 'agent_message', { text: 'Read these.', links: 'x'.repeat(200_000) } as never)
+      assert.isBelow(yield* total, 5_000 * 3)
+      const after = yield* transcriptEnd(created.threadId, 5_000)
+      assert.isTrue(after.text.endsWith('\n[note] Too long to repeat here: question.\n[agent] Read these.'), after.text.slice(-200))
     }).pipe(Effect.provide(runtime())),
   )
 

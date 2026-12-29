@@ -176,6 +176,7 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
                       body: answered.body,
                       disposition: 'after_current',
                       quiet: true,
+                      answers: attentionId,
                     })
                   })
                 : runs.answer({ envelope: said, sender: answersFrom, attentionId, answers })

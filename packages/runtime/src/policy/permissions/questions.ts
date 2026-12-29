@@ -63,6 +63,8 @@ export interface QuestionPayload {
    * (workflow/busy/busy.ts). Gone once told.
    */
   readonly waitsForPlace?: string
+  /** The message its answer was put in the thread's queue as, where its agent had gone: while that waits, the queue says it. */
+  readonly toldAs?: string
   /** Withdrawn because the agent took it back or its turn was stopped. */
   readonly withdrawn?: 'turn'
 }
@@ -175,6 +177,16 @@ export const touchQuestion = (attentionId: string) =>
       JOIN thread_items i ON i.subject_id = a.id AND i.kind = 'question'
       WHERE a.id = ${attentionId} AND a.kind = 'question'`
     if (row !== undefined) yield* updateItem(row.projectId, row.itemId, 'question', contentOf('question', row.content) ?? {})
+  })
+
+/** Keeps which message of the thread's queue tells an answer (`toldAs`), in the transaction that puts it there. */
+export const answerQueued = (attentionId: string, inputId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE id = ${attentionId} AND kind = 'question'`
+    if (row === undefined) return
+    const payload: QuestionPayload = { ...(JSON.parse(row.payload) as QuestionPayload), toldAs: inputId }
+    yield* change('attention_requests', attentionId, { payload: JSON.stringify(payload) })
   })
 
 type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom | Instance | Live

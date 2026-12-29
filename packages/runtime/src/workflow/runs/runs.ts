@@ -166,7 +166,13 @@ export class Runs extends Context.Service<
      */
     resume(input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }): Effect.Effect<void, unknown>
     /** Tells the person's answer to a question whose agent has gone since it asked: to the agent on its thread next, started for it. */
-    answered(input: { readonly envelope: CommandEnvelope; readonly threadId: string; readonly body: string }): Effect.Effect<void, unknown>
+    answered(input: {
+      readonly envelope: CommandEnvelope
+      readonly threadId: string
+      readonly body: string
+      /** The question it answers, by its call. */
+      readonly answers?: string
+    }): Effect.Effect<void, unknown>
     /**
      * The person's answer to a question a task's lead or reviewer asked:
      * told to it once it has a place among the agents at work on this
@@ -3457,6 +3463,7 @@ export class Runs extends Context.Service<
                 envelope: yield* envelope('thread.send', { threadId: told.threadId, answered: row.id }),
                 threadId: told.threadId,
                 body: told.body,
+                answers: row.id,
               })
             }),
           ),
@@ -3846,6 +3853,7 @@ export class Runs extends Context.Service<
                           envelope: yield* envelope('thread.send', { threadId: told.threadId, answered: input.attentionId }),
                           threadId: told.threadId,
                           body: told.body,
+                          answers: input.attentionId,
                         })
                       }),
                     )

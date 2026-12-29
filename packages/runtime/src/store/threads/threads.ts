@@ -1327,16 +1327,27 @@ interface SaidItem {
   readonly askedState: string | null
 }
 
-/** The thread's items as `saidIn` reads them, without what was undone or no agent will read; `content` is what is read of each one's. */
-const saidItems = (sql: SqlClient.SqlClient, threadId: string, options: Saying, content = sql`i.content`) => sql<SaidItem>`
-  SELECT i.sequence, i.kind, ${content} AS content, s.agent_id,
+/**
+ * The thread's items as `saidIn` reads them, without what was undone or no agent will read; `read` is what is read of each
+ * one's content, and of the call a question stands for. An answer still to be told, in the queue or kept for a place, is left
+ * out where what waits is: its turn tells it.
+ */
+const saidItems = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  options: Saying,
+  read = { content: sql`i.content`, asked: sql`a.payload` },
+) => sql<SaidItem>`
+  SELECT i.sequence, i.kind, ${read.content} AS content, s.agent_id,
     (SELECT k.slug || ': ' || k.title FROM tasks k WHERE i.kind = 'task' AND k.id = i.subject_id) AS task,
     (SELECT d.title || ' (' || d.state || CASE WHEN d.issue_key IS NULL THEN '' ELSE ', ' || d.issue_key || ' ' || d.issue_url END || ')'
       FROM issue_drafts d WHERE i.kind = 'issue_draft' AND d.id = i.subject_id) AS draft,
     (SELECT 'of #' || r.number || ', suggesting ' || r.suggested || ' (' || r.state || CASE WHEN r.review_url IS NULL THEN '' ELSE ', ' || r.review_url END || ')'
       FROM review_drafts r WHERE i.kind = 'review_draft' AND r.id = i.subject_id) AS review,
     (SELECT c.state FROM issue_changes c WHERE i.kind = 'issue_changes' AND c.id = i.subject_id) AS changes,
-    a.payload AS asked, a.state AS asked_state
+    CASE WHEN a.id IS NULL OR (${options.waiting === false ? 1 : 0} AND (a.payload ->> '$.waitsForPlace' IS NOT NULL
+      OR EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = a.payload ->> '$.toldAs' AND u.state IN ('queued', 'noted'))))
+      THEN NULL ELSE ${read.asked} END AS asked, a.state AS asked_state
   FROM thread_items i
   LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
   LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = i.subject_id
@@ -1524,51 +1535,82 @@ export const transcript = (
 /** At most so many items are read of a thread's end at a time. */
 const END_PAGE = 200
 
+/** An item of the thread's end: `content` is null where it is too long to be read at all, which its line says. */
+type EndItem = Omit<SaidItem, 'content'> & { readonly content: string | null }
+
 /**
- * A thread's items from its newest, before `before`: as many as may fill `room` by the length of their content, one at least,
- * and whether none come before them. Read on the store's readers, which work out there what is read of each: of a tool call
- * only what is said of it, and of a message longer than `budget` only its end, so what comes back to be decoded is bounded
- * however long the thread or a message in it is.
+ * A thread's items from its newest, before `before`: as many as may fill `room` by the length of what is read of them, one at
+ * least, and whether none come before them. Read on the store's readers, which work out there what is read of each: only what
+ * its lines say, each text and answer at most its last `budget` characters, and nothing of any other item more than twice as
+ * long. So what comes back to be decoded is bounded, however long the thread or an item in it is.
  */
 export const endPage = (threadId: string, before: number, room: number, budget: number, options: Saying = {}) =>
   Effect.gen(function* () {
     const sql = (yield* Database.ReadLane).client
-    const most = Math.max(1, budget - 200)
-    const content = sql`CASE
-      WHEN i.kind = 'tool_call' THEN json_object('title', i.content -> '$.title', 'status', i.content -> '$.status', 'diagnostic', i.content -> '$.diagnostic')
-      WHEN i.kind IN ('user_message', 'agent_message') AND length(i.content ->> '$.text') > ${most}
-        THEN json_set(json_remove(i.content, '$.links', '$.comments'), '$.text', ${GOES_ON} || substr(i.content ->> '$.text', ${-most}))
-      ELSE i.content END`
-    const items = yield* sql<SaidItem & { readonly found: number }>`
-      WITH page AS (${saidItems(sql, threadId, options, content)} AND i.kind NOT IN ${sql.in(SILENT)} AND i.sequence < ${before} ORDER BY i.sequence DESC LIMIT ${END_PAGE}),
-        sized AS (SELECT *, count(*) OVER () AS found, sum(length(content)) OVER (ORDER BY sequence DESC) - length(content) AS newer FROM page)
+    const end = (path: string) => sql`substr(i.content ->> ${path}, ${-budget})`
+    const tooLong = sql`length(i.content) > ${budget * 2}`
+    const content = sql`CASE i.kind
+      WHEN 'user_message' THEN json_object('text', ${end('$.text')},
+        'pictures', (SELECT json_group_array(0) FROM json_each(i.content, '$.pictures')),
+        'files', (SELECT json_group_array(json_object('path', f.value ->> '$.path')) FROM json_each(i.content, '$.files') f WHERE f.type = 'object'))
+      WHEN 'agent_message' THEN json_object('text', ${end('$.text')}, 'brought', i.content -> '$.brought')
+      WHEN 'tool_call' THEN json_object('title', ${end('$.title')}, 'status', i.content -> '$.status',
+        'diagnostic', json_object('text', ${end('$.diagnostic.text')}))
+      WHEN 'notice' THEN json_object('title', ${end('$.title')}, 'description', ${end('$.description')}, 'role', i.content -> '$.role')
+      WHEN 'step_result' THEN json_object('step', i.content -> '$.step', 'verdict', i.content -> '$.verdict', 'summary', ${end('$.summary')})
+      ELSE CASE WHEN ${tooLong} THEN NULL ELSE i.content END END`
+    // The options picked are the question's own, as long as it is; the words are the person's, who may paste anything.
+    const words = sql`(n.value ->> '$.words')`
+    const share = sql`(${budget} / (SELECT count(*) FROM json_each(a.payload, '$.answers')))`
+    const asked = sql`CASE WHEN ${tooLong} OR json_type(a.payload, '$.answers') IS NOT 'object' THEN '{}' ELSE json_object('answers',
+      (SELECT json_group_object(n.key, json_object('values', n.value -> '$.values', 'words',
+        CASE WHEN length(${words}) > ${share} THEN ${GOES_ON} || substr(${words}, -${share}) ELSE ${words} END))
+      FROM json_each(a.payload, '$.answers') n)) END`
+    const items = yield* sql<EndItem & { readonly found: number }>`
+      WITH page AS (${saidItems(sql, threadId, options, { content, asked })} AND i.kind NOT IN ${sql.in(SILENT)} AND i.sequence < ${before} ORDER BY i.sequence DESC LIMIT ${END_PAGE}),
+        measured AS (SELECT *, coalesce(length(content), 0) + coalesce(length(asked), 0) AS size FROM page),
+        sized AS (SELECT *, count(*) OVER () AS found, sum(size) OVER (ORDER BY sequence DESC) - size AS newer FROM measured)
       SELECT * FROM sized WHERE newer < ${room} OR newer = 0 ORDER BY sequence DESC`
     const found = items[0]?.found ?? 0
     return { items, first: found < END_PAGE && items.length === found }
   }).pipe(Effect.provideService(Database.ReadPriority, 'interactive'))
 
+/** The least room a line is cut to: in less, too little of it would be left to be worth reading. */
+const LEAST_ROOM = 200
+
+/** The end of a line that doesn't fit, after who says it, in the room left: nothing where there is too little. */
+const endOf = (line: string, room: number): string | undefined => {
+  const label = `${/^\[[^\]\n]*\] /.exec(line)?.[0] ?? ''}${GOES_ON}`
+  return room < LEAST_ROOM || room <= label.length ? undefined : `${label}${line.slice(label.length - room)}`
+}
+
 /**
- * The end of the thread as text, as `transcript` gives it, read from its newest item until the budget is full: what a session
- * that carries it on is told, which the person waits on. `omitted` counts the thread's items up to the last one left out.
+ * The end of the thread as text, read from its newest item until the budget is full: what a session that carries it on is
+ * told, which the person waits on. The line that no longer fits is cut to the room left, its end kept. `omitted` counts the
+ * thread's items up to the last one left out whole.
  */
 export const transcriptEnd = (threadId: string, budget: number, options: Saying = {}) =>
   Effect.gen(function* () {
     const kept: Array<string> = []
     let used = 0
     let before = Number.MAX_SAFE_INTEGER
+    const read = (omitted: number) => ({ text: kept.toReversed().join('\n'), omitted })
     for (;;) {
       const page = yield* endPage(threadId, before, budget - used, budget, options)
       for (const item of page.items) {
-        for (const line of saidIn(item, options)
-          .flatMap((text) => piecesOf(text, budget))
-          .toReversed()) {
-          if (used + line.length > budget) return { text: kept.toReversed().join('\n'), omitted: item.sequence }
-          kept.push(line)
+        const { content } = item
+        const lines =
+          content === null ? [`[note] Too long to repeat here: ${item.kind.replaceAll('_', ' ')}.`] : saidIn({ ...item, content }, options)
+        for (const [at, line] of lines.toReversed().entries()) {
+          const room = budget - used
+          const fits = line.length <= room ? line : endOf(line, room)
+          if (fits !== undefined) kept.push(fits)
+          if (fits !== line) return read(fits === undefined && at === 0 ? item.sequence : item.sequence - 1)
           used += line.length + 1
         }
         before = item.sequence
       }
-      if (page.first) return { text: kept.toReversed().join('\n'), omitted: 0 }
+      if (page.first) return read(0)
     }
   })
 

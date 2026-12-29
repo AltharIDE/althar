@@ -17,6 +17,7 @@ import { SqlClient } from 'effect/sql'
 import { connection, services } from '../../../src/api/api'
 import { Secrets } from '../../../src/connections/secrets'
 import { Background } from '../../../src/kit/background/background'
+import { Questions } from '../../../src/policy/permissions/questions'
 import { Sessions } from '../../../src/sessions/sessions'
 import { PROMPT_BUDGET } from '../../../src/sessions/state'
 import { addItem } from '../../../src/store/threads/threads'
@@ -171,7 +172,7 @@ const replays = (failing = 0) => {
       const span = new Tracer.NativeSpan(options)
       const attribute = span.attribute.bind(span)
       span.attribute = (key, value) => {
-        if (key === 'db.query.text' && String(value).includes('a.payload AS asked')) {
+        if (key === 'db.query.text' && String(value).includes('AS asked, a.state AS asked_state')) {
           count += 1
           if (count <= failing) throw new Error('The disk did not answer')
         }
@@ -859,6 +860,95 @@ describe('a fresh session on a chat', () => {
         yield* runtime.say(threadId, 'And the thyme?')
         yield* given(agent, 3)
         carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the thyme?'])
+      }),
+    )
+  })
+
+  it.live(
+    'waits for the person’s words where they undid a request that failed on the agent it was handed to as well, and try again',
+    () => {
+      const kind = CHATS[2]
+      const agent = script({
+        lead: [[{ say: 'Basil likes the sun.' }], [{ fail: 'signed-out' }], [{ fail: 'signed-out' }], [{ say: 'Thyme, then.' }]],
+      })
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(database(), agent)
+          const { threadId } = yield* talked(runtime, kind)
+          yield* runtime.say(threadId, 'And the mint?')
+          yield* turnIs(runtime, threadId, 'failed')
+          yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+          yield* given(agent, 3)
+          yield* until(
+            runtime.sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`),
+            (rows) => rows.filter((row) => row.state === 'failed').length === 2,
+          )
+          yield* runtime.settled
+          const [asked] = yield* runtime.sql(
+            (sql) => sql<{ id: string }>`
+            SELECT i.id FROM thread_items i JOIN user_inputs u ON u.id = i.user_input_id WHERE i.thread_id = ${threadId} AND u.body = 'And the mint?'`,
+          )
+          yield* runtime.client.UndoTurn({ commandId: commandId(), itemId: asked?.id ?? assert.fail('Not said') })
+          yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+          yield* runtime.settled
+          assert.lengthOf(agent.given, 3, 'nothing asked is left to try')
+          yield* runtime.say(threadId, 'And the thyme?')
+          yield* given(agent, 4)
+          carriesOn(agent.given[3]?.prompt, kind, ['Basil likes the sun.', 'And the thyme?'])
+          assert.notInclude(agent.given[3]?.prompt, 'And the mint?')
+        }),
+      )
+    },
+  )
+
+  it.live.each(CHATS)('gives the answer to a question once on $chat, where the agent that asked was stopped', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'The sill it is.' }], [{ say: 'Yes.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { projectId, taskId, threadId } = yield* talked(runtime, kind)
+        const [session] = yield* runtime.sessions(threadId)
+        const field = {
+          id: 'place',
+          header: 'Place',
+          question: 'Where does the thyme go?',
+          type: 'text',
+          options: [],
+          multiple: false,
+          required: true,
+        } as const
+        yield* Effect.forkChild(
+          runtime.store(
+            Effect.flatMap(Questions, (questions) =>
+              questions.ask({ projectId, threadId, taskId, sessionId: session?.id ?? '' }, {
+                message: 'One question.',
+                fields: [field],
+              } as never),
+            ),
+          ),
+        )
+        const [call] = yield* until(
+          runtime.sql((sql) => sql<{ id: string }>`SELECT id FROM attention_requests WHERE thread_id = ${threadId} AND state = 'open'`),
+          (rows) => rows.length === 1,
+        )
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.AnswerQuestion({
+          commandId: commandId(),
+          attentionId: call?.id ?? '',
+          answers: { place: { values: [], words: 'By the south window' } },
+        })
+        yield* runtime.answered(threadId, 2)
+        const first = agent.given[1]?.prompt
+        carriesOn(first, kind, ['Basil likes the sun.', 'By the south window'])
+        assert.include(first, 'asked the person] Where does the thyme go?')
+        assert.notInclude(first, '[person answered]')
+
+        // Told, it is the thread's own to say to the next.
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 3)
+        played(agent)
+        carriesOn(agent.given[2]?.prompt, kind, ['[person answered] Where does the thyme go? By the south window', 'And the mint?'])
       }),
     )
   })
