@@ -1,8 +1,10 @@
 {
-  "about": "Each difference let be between the TypeScript runtime and the Rust one as the scenarios compare them (packages/runtime-conformance): where it is (`at`, as the report says it, `*` for anything), in which scenario where only in one, and why.",
+  "about": "Each difference let be between the TypeScript runtime and the Rust one as the scenarios compare them (packages/runtime-conformance): where it is (`at`, as the report says it, `*` for anything), what each has there where only that is let be (`one`, `other`), in which scenario where only in one, and why.",
   "accepted": [
     {
       "at": "answers › * GetRepositories.answer.*.workToward",
+      "one": "null",
+      "other": "(nothing)",
       "reason": "A repository whose tasks work toward its default says so with null, and the wire's generated type leaves it out: a client reads the two alike."
     },
     {

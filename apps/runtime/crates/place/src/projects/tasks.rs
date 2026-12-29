@@ -82,8 +82,9 @@ pub struct NewTask {
     pub plain: bool,
     /// It works in the person's own checkouts, taken as its plan starts (ADR-091).
     pub local: bool,
-    /// The branch it works toward, where the person said one (ADR-093).
-    pub toward: Option<String>,
+    /// The branch it works toward (ADR-093), `Some(None)` for the default one: not said, each repository's own in the
+    /// project ("Work toward").
+    pub toward: Option<Option<String>>,
     /// The id the window made for it: refused where it is taken.
     pub task_id: Option<String>,
     pub shelf: Shelf,
@@ -134,6 +135,8 @@ struct Bound {
     base: Option<String>,
     repository: String,
     change_target: Option<ChangeTarget>,
+    /// The branch the project's work goes into here; none for the default one.
+    work_toward: Option<String>,
     /// The branch the task works toward here; none for the default one.
     toward: Option<String>,
 }
@@ -164,7 +167,8 @@ fn project(
     let mut of: Option<(String, bool)> = None;
     let repositories = rows(
         connection,
-        "SELECT p.slug, p.kind = 'computer', b.id, b.slug, b.display_name, b.default_base_ref, l.path, b.change_target
+        "SELECT p.slug, p.kind = 'computer', b.id, b.slug, b.display_name, b.default_base_ref, l.path, b.change_target,
+            b.work_toward
         FROM projects p
         JOIN repository_bindings b ON b.project_id = p.id AND b.detached_at IS NULL
         JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ?1
@@ -181,6 +185,7 @@ fn project(
                 base: row.get(5)?,
                 repository: row.get(6)?,
                 change_target: target.as_deref().and_then(ChangeTarget::from_word),
+                work_toward: row.get(8)?,
                 toward: None,
             })
         },
@@ -274,7 +279,7 @@ impl Tasks {
             return Err(ErrorCode::TaskRefused { why }.into());
         }
         let mut chosen = chosen(project.repositories, &task.repositories, aside)?;
-        self.set_toward(&mut chosen, task.toward.as_deref()).await?;
+        self.set_toward(&mut chosen, &task.toward).await?;
         let rule = project.rule;
         let made = {
             let (task, chosen, rule) = (task.clone(), chosen.clone(), rule.clone());
@@ -313,21 +318,25 @@ impl Tasks {
         })
     }
 
-    /// The branch each works toward (ADR-093): one asked for is on the remote it starts from, else the task isn't made.
-    async fn set_toward(&self, chosen: &mut [Bound], asked: Option<&str>) -> Result<(), ActError> {
+    /// The branch each works toward (ADR-093): the project's, where none is said. One asked for is on the remote it starts
+    /// from, else the task isn't made.
+    async fn set_toward(
+        &self,
+        chosen: &mut [Bound],
+        asked: &Option<Option<String>>,
+    ) -> Result<(), ActError> {
         let git = &self.parts.git;
-        let asked = asked.filter(|asked| !js::trim(asked).is_empty());
-        let Some(asked) = asked else {
-            return Ok(());
-        };
         for one in chosen.iter_mut() {
-            let (base, change_target) = (one.base.as_deref(), one.change_target);
             let binding = Binding {
                 repository: one.repository(),
-                base,
-                change_target,
+                base: one.base.as_deref(),
+                change_target: one.change_target,
             };
-            one.toward = toward_in(git, &binding, Some(asked)).await;
+            let toward = asked.as_ref().unwrap_or(&one.work_toward).as_deref();
+            one.toward = toward_in(git, &binding, toward).await;
+        }
+        if !matches!(asked, Some(Some(_))) {
+            return Ok(());
         }
         for one in chosen.iter() {
             let Some(toward) = one.toward.as_deref() else {

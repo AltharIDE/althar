@@ -172,7 +172,7 @@ async fn one_toward_another_branch_starts_there_and_is_not_made_where_there_is_n
     asked(&yard.repo, &["switch", "-q", "main"]);
     let toward = |branch: &str| {
         let branch = branch.to_owned();
-        move |task: &mut NewTask| task.toward = Some(branch)
+        move |task: &mut NewTask| task.toward = Some(Some(branch))
     };
     let refused = yard.make(1, toward("nowhere")).await.unwrap_err();
     assert!(
@@ -187,6 +187,38 @@ async fn one_toward_another_branch_starts_there_and_is_not_made_where_there_is_n
     );
     let kept = yard.folder(&made.task_id);
     assert_eq!(kept, r#"[["ready",null,"next","althar/pay",1]]"#);
+}
+
+/// The project's own Work toward is where a task that says nothing starts, and one said to work toward the default isn't.
+#[tokio::test]
+async fn one_that_says_nothing_works_toward_what_its_project_does() {
+    let yard = Yard::new();
+    asked(&yard.repo, &["switch", "-q", "next"]);
+    asked(&yard.repo, &["commit", "-q", "--allow-empty", "-m", "Next"]);
+    asked(&yard.repo, &["switch", "-q", "main"]);
+    let tip = |branch: &str| asked(&yard.repo, &["rev-parse", branch]);
+    let set = "UPDATE repository_bindings SET work_toward = 'next'";
+    yard.home.beside.execute_batch(set).unwrap();
+    let toward = |task: &CreatedTask| {
+        let read = "SELECT base_ref, toward, base_commit FROM folders WHERE task_id";
+        let kept = yard.home.read(&format!("{read} = '{}'", task.task_id));
+        (
+            kept.text(),
+            asked(Path::new(&task.worktree), &["rev-parse", "HEAD"]),
+        )
+    };
+    let next = tip("next");
+    let made = yard.make(1, |_| {}).await.unwrap();
+    assert_eq!(
+        toward(&made),
+        (format!(r#"[["next","next","{next}"]]"#), next)
+    );
+    let main = tip("main");
+    let made = yard.make(2, |task| task.toward = Some(None)).await.unwrap();
+    assert_eq!(
+        toward(&made),
+        (format!(r#"[["main",null,"{main}"]]"#), main)
+    );
 }
 
 #[tokio::test]

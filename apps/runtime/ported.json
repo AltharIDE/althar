@@ -1305,9 +1305,10 @@
       "owed": "The ids the app's own first screen has them by are its main process's."
     },
     "packages/runtime/tests/workspace/projects/workToward.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/tasks.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
-      "owed": "Which branch a task goes to, what it starts from and one pointed elsewhere before it starts are held; the project's setting, pull requests and release branches come with projects (R2) and changes (R4)."
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts", "packages/runtime-conformance/scenarios/made.ts"],
+      "owed": "The project's setting, a task made where it is set, which branch a task goes to, what it starts from and one pointed elsewhere before it starts are held; pull requests and release branches come with changes (R4)."
     },
     "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],

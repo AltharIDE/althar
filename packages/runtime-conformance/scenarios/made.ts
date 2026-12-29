@@ -69,6 +69,29 @@ export const made: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'tasks made where the project works toward another branch, and then its default',
+    seed: 'opened',
+    folders: pair,
+    steps: [
+      ...opened,
+      {
+        byHand: [
+          { git: ['switch', '-q', 'next'], at: '$made.books/reports' },
+          { write: '$made.books/reports/src/next.ts', text: 'next\n' },
+          { git: ['add', '-A'], at: '$made.books/reports' },
+          { git: ['commit', '-q', '-m', 'Next'], at: '$made.books/reports' },
+          { git: ['switch', '-q', '-'], at: '$made.books/reports' },
+        ],
+      },
+      { call: 'GetRepositories', with: { projectId: BOOKS }, keep: 'all' },
+      { call: 'SetRepository', with: { projectId: BOOKS, repositoryId: '$all.1.id', workToward: 'next' } },
+      { call: 'CreateTask', with: { projectId: BOOKS, title: 'Toward next', repositories: ['reports', 'ledger'] } },
+      { call: 'GetBoard', with: { projectId: BOOKS } },
+      { call: 'SetRepository', with: { projectId: BOOKS, repositoryId: '$all.1.id', workToward: null } },
+      { call: 'CreateTask', with: { projectId: BOOKS, title: 'Toward main', repositories: ['reports'] } },
+    ],
+  },
+  {
     name: 'tasks settled, opened again and put aside',
     seed: 'opened',
     folders: pair,

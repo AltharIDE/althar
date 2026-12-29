@@ -11,6 +11,9 @@ import { transcriptOf } from './transcript'
 export interface Accepted {
   readonly at: string
   readonly scenario?: string
+  /** What the first runtime has there and what the other, as the report shows each, where only that is let be. */
+  readonly one?: string
+  readonly other?: string
   readonly reason: string
 }
 
@@ -20,7 +23,7 @@ export const accepted = (): ReadonlyArray<Accepted> => {
   return (JSON.parse(readFileSync(file, 'utf8')) as { readonly accepted: ReadonlyArray<Accepted> }).accepted
 }
 
-const lets = ({ at, scenario }: Accepted, name: string) => {
+const lets = ({ at, scenario, one, other }: Accepted, name: string) => {
   const pattern = new RegExp(
     `^${at
       .split('*')
@@ -28,7 +31,11 @@ const lets = ({ at, scenario }: Accepted, name: string) => {
       .join('.*')}$`,
     's',
   )
-  return (difference: Difference) => (scenario === undefined || scenario === name) && pattern.test(difference.at)
+  return (difference: Difference) =>
+    (scenario === undefined || scenario === name) &&
+    pattern.test(difference.at) &&
+    (one === undefined || one === difference.one) &&
+    (other === undefined || other === difference.other)
 }
 
 /** Where two runs of a scenario differ, in what they answered, their feed, what their agents received, their stores and what they left on the disk. */
