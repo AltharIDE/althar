@@ -641,6 +641,30 @@ async fn settles_on_many_threads_only_once_every_offer_is_handled() {
     assert_eq!(background.running(), []);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settles_on_many_threads_only_once_a_loop_that_begins_has_said_what_wakes_it() {
+    let (background, _clock, scope) = registry();
+    let handled = counter();
+    let queue = Queue::unbounded();
+    queue.offer(());
+    let (begun, begins) = std::sync::mpsc::channel();
+    background.run("Slow to begin", &scope, {
+        let (queue, handled) = (queue.clone(), handled.clone());
+        move |looping| async move {
+            // Its thread held in its first step, before it says the queue is its own, while the test's settles.
+            begun.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            looping.stream(&queue, |()| count(&handled)()).await
+        }
+    });
+    tokio::task::spawn_blocking(move || begins.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    background.settled().await;
+    assert_eq!(read(&handled), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn finishes_what_has_begun_as_its_scope_closes_but_not_for_ever_and_begins_nothing_after() {
     let (background, _, scope) = registry();
