@@ -8,6 +8,7 @@ mod coordinator;
 mod helper;
 mod lead;
 pub mod news;
+pub mod opening;
 pub mod parts;
 mod quick;
 pub mod record;
@@ -228,7 +229,11 @@ impl SessionBriefs {
     }
 
     /// A task's session's brief: an artifact's own chat's, a chat's with no project, an aside's, or a lead's whole one.
-    async fn task_brief(&self, thread: &TaskThread, why: &Why) -> Result<String, ReadError> {
+    pub(crate) async fn task_brief(
+        &self,
+        thread: &TaskThread,
+        why: &Why,
+    ) -> Result<String, ReadError> {
         self.task_brief_of(thread, why, true).await
     }
 
@@ -254,13 +259,16 @@ impl SessionBriefs {
             .read(move |connection| kind_of(connection, &device_id, &of, &starting, replayed))
             .await?;
         Ok(match kind {
-            Kind::Artifact(canvas, read) => artifact_brief(thread, why, canvas.as_ref(), read),
-            Kind::Chat(read) => chat_brief(thread, why, read),
+            Kind::Artifact(why, canvas, read) => {
+                artifact_brief(thread, &why, canvas.as_ref(), read)
+            }
+            Kind::Chat(why, read) => chat_brief(thread, &why, read),
             Kind::Aside {
+                why,
                 errands,
                 brought,
                 read,
-            } => aside_brief(thread, why, &errands, brought, read),
+            } => aside_brief(thread, &why, &errands, brought, read),
             Kind::Lead(lead) => self.lead_brief(thread, why, *lead).await,
         })
     }

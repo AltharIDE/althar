@@ -146,6 +146,7 @@ jobs:
       # repositories the tests make (packages/runtime/tests/support/sessionSeeds.ts).
       - run: >-
           bunx vitest run tests/sessions/briefs/briefVectors.test.ts tests/sessions/briefs/newsVectors.test.ts
+          tests/sessions/briefs/openingVectors.test.ts
           tests/sessions/input/inputVectors.test.ts tests/sessions/leadVectors.test.ts tests/sessions/readingVectors.test.ts
           tests/sessions/turns/steeringVectors.test.ts tests/sessions/wordVectors.test.ts
           tests/sessions/turns/undoVectors.test.ts tests/sessions/goalVectors.test.ts tests/sessions/stateVectors.test.ts

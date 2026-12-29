@@ -223,7 +223,7 @@ impl Sessions {
         let (call, since) = self.0.calls.asked(thread_id);
         let starting = async move {
             let _call = call;
-            core.start_last(&thread, None, None, since).await
+            core.start_last(&thread, None, None, false, since).await
         };
         let starting = self
             .0
