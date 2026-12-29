@@ -21,7 +21,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, items, runtime, settle, until } from '../../support/support'
 
 /*
  * A pull request merges only into the branch its work is to go into, at a head the person saw, and once: one stacked on
@@ -123,6 +123,8 @@ const stacked = (working: string, github: FakeService) =>
       Effect.sync(() => github.changes.length),
       (count) => count === 2,
     )
+    // Both are read again once they are open, and what is read then is what the person sees.
+    yield* settle()
     return { ...task, above: path, url: github.changes[1]?.url ?? '' }
   })
 
