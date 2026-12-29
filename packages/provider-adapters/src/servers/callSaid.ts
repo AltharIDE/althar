@@ -241,8 +241,8 @@ export const replacesArguments = (shown: unknown, now: unknown, streamed: boolea
   if (now === undefined || now === null) return false
   const asked = shown ?? {}
   if (!isRecord(asked) || !isRecord(now)) return !isDeepStrictEqual(asked, now)
-  if (!streamed && Object.keys(asked).some((key) => !(key in now))) return true
-  return Object.entries(now).some(([key, value]) => !(key in asked) || !isDeepStrictEqual(asked[key], value))
+  if (!streamed && Object.keys(asked).some((key) => !Object.hasOwn(now, key))) return true
+  return Object.entries(now).some(([key, value]) => !Object.hasOwn(asked, key) || !isDeepStrictEqual(asked[key], value))
 }
 
 const pathsIn = (locations: CallSaid['locations'] | null): ReadonlyArray<string> => (locations ?? []).map(({ path }) => path)

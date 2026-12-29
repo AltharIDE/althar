@@ -346,6 +346,12 @@ describe('arguments other than a request was shown', () => {
       expect(replaces({ ...shown, force: true })).toBe(true)
       expect(replacesArguments(undefined, { number: 1 }, streamed)).toBe(true)
       expect(replaces('number=2')).toBe(true)
+      // By names every object answers to, left out or added.
+      for (const name of ['constructor', 'toString', '__proto__']) {
+        const given: unknown = JSON.parse(`{"${name}":"value"}`)
+        expect([name, replacesArguments(given, {}, streamed)]).toEqual([name, !streamed])
+        expect([name, replacesArguments({}, given, streamed)]).toEqual([name, true])
+      }
       // Claude Code's bridge may ask before it has sent on the parts its input came in, each whole fields of it.
       expect([replaces({}), replaces({ number: 1 })]).toEqual(streamed ? [false, false] : [true, true])
       expect(replaces({ number: 2 })).toBe(true)

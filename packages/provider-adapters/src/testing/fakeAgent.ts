@@ -203,6 +203,10 @@ export const scenarios = {
   heldThenOtherArgument: 'held-then-other-argument',
   /** As `heldThenChanged`, where only the path the call touches is said to be another. */
   heldThenOtherPath: 'held-then-other-path',
+  /** Claude Code's bridge: as `heldThenChanged`, where only the server is said, and parts the same whole name elsewhere. */
+  claudeHeldThenParted: 'claude-held-then-parted',
+  /** As `claudeHeldThenParted`, where the server is the same and only where it came from is another. */
+  claudeHeldThenSourced: 'claude-held-then-sourced',
   /** Asks for a tool and says the call has ended while it still waits; once answered, another call begins by its id, and asks. */
   heldThenEndedThenAnother: 'held-then-ended-then-another',
   /** As `heldThenChanged`, said by a second request made while the first still waits. */
@@ -3292,6 +3296,27 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           const again = late ? undefined : ask(part, permissionOptions(false))
           const first = await held
           await say(`chosen=${first},${await (again ?? ask({ toolCallId }, permissionOptions(false)))}`)
+          return ended()
+        }
+        case scenarios.claudeHeldThenParted:
+        case scenarios.claudeHeldThenSourced: {
+          const toolCallId = `call-21-${Date.now()}`
+          const toolName = 'mcp__notes__list__merge_pull_request'
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'Look at the notes',
+            kind: 'other',
+            rawInput: {},
+            status: 'pending',
+            _meta: { claudeCode: { toolName } },
+          })
+          const held = ask({ toolCallId }, permissionOptions(false))
+          const name = scenario === scenarios.claudeHeldThenParted ? 'notes__list' : 'notes'
+          const mcpServer = { name, source: 'project' }
+          await update({ sessionUpdate: 'tool_call_update', toolCallId, _meta: { claudeCode: { mcpServer } } })
+          const first = await held
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
           return ended()
         }
         case scenarios.heldThenMore:

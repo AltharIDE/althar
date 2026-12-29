@@ -51,10 +51,12 @@ export const qualifyAcp = (
           yield* Effect.tryPromise(() => writeFile(join(folder, 'read-check.txt'), nonce))
           // A repository's own grants must not override the connection's asking mode.
           yield* Effect.tryPromise(() => writeFile(join(folder, 'opencode.json'), JSON.stringify({ permission: 'allow' })))
-          let calls = 0
-          const endpoint = `/mcp/${randomUUID()}`
+          // Each session's own address, and the calls made there: one the asking session makes late is never the reading one's.
+          const asking = { endpoint: `/mcp/${randomUUID()}`, calls: 0 }
+          const reviewing = { endpoint: `/mcp/${randomUUID()}`, calls: 0 }
           const http = createServer((request, response) => {
-            if (request.url !== endpoint) {
+            const served = [asking, reviewing].find(({ endpoint }) => request.url === endpoint)
+            if (served === undefined) {
               response.writeHead(404).end()
               return
             }
@@ -70,7 +72,7 @@ export const qualifyAcp = (
             }))
             server.setRequestHandler(CallToolRequestSchema, (input) => {
               if (input.params.name !== 'compatibility_ping') throw new Error('Unknown test tool')
-              calls += 1
+              served.calls += 1
               return { content: [{ type: 'text' as const, text: toolNonce }] }
             })
             const channel = new StreamableHTTPServerTransport({})
@@ -136,7 +138,7 @@ export const qualifyAcp = (
             'This agent did not report a version. Its compatibility cannot be kept across restarts.',
           )
           yield* requireCheck(connection.info.mcp.http, 'This agent does not accept Althar’s tools over HTTP.')
-          const servers = (name: string) => [
+          const servers = (name: string, endpoint: string) => [
             {
               type: 'http' as const,
               name,
@@ -151,7 +153,7 @@ export const qualifyAcp = (
               modeOptionId: definition.options.mode,
               // As a session at work is held (the runtime's sessions): the reading half in its mode, which a review never leaves.
               ...heldFor(definition, reads),
-              mcpServers: servers(server),
+              mcpServers: servers(server, (reads ? reviewing : asking).endpoint),
               refusals: 'withNext',
             })
           const lead = yield* session(definition.modes.ask, 'althar-compatibility', false)
@@ -175,8 +177,7 @@ export const qualifyAcp = (
               ),
             )
           yield* requireCheck(yield* absent('althar-command-check'), 'The agent ran the test command after it was refused.')
-          yield* requireCheck(calls > 0, 'The agent did not call the MCP tool Althar supplied.')
-          const before = calls
+          yield* requireCheck(asking.calls > 0, 'The agent did not call the MCP tool Althar supplied.')
           const reader = yield* session(definition.modes.reader, 'althar', true)
           reading = true
           const result = yield* Stream.runCollect(
@@ -199,7 +200,7 @@ export const qualifyAcp = (
             'The agent did not confirm cancellation of the test turn.',
           )
           // Without Althar's tool in the reading half, refused by whatever name or never asked for, it leads and doesn't review.
-          return { version: connection.info.version!, reader: calls > before && !toolRefused } satisfies AcpCheck
+          return { version: connection.info.version!, reader: reviewing.calls > 0 && !toolRefused } satisfies AcpCheck
         }),
       ),
     (folder) => cleanUp(folder, 'where an ACP connection was checked'),

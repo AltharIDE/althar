@@ -785,6 +785,7 @@ describe('AgentConnection', () => {
                     changed: (yield* Ref.get(permissions)).map((one) => one.changed),
                     inputs: (yield* Ref.get(permissions)).map((one) => one.rawInput),
                     paths: (yield* Ref.get(permissions)).map((one) => one.paths),
+                    servers: (yield* Ref.get(permissions)).map(({ mcp, serverFrom }) => [mcp?.server, mcp?.tool, serverFrom]),
                   }
                 }),
               decide,
@@ -819,6 +820,15 @@ describe('AgentConnection', () => {
           assert.match(met.said, /chosen=(?!allow|withdrawn)[\w-]+,allow-once/, prompt)
           if (prompt === scenarios.heldThenOtherPath) assert.deepStrictEqual(met.paths, [['/tmp/one.md'], ['/tmp/two.md']])
           if (prompt === scenarios.heldThenOtherArgument) assert.deepStrictEqual(met.inputs, [{ page: 1 }, { page: 2 }])
+        }
+        // The server said late, which nothing said before disagrees with: another tool of another server, or one of the same name.
+        for (const [prompt, now] of [
+          [scenarios.claudeHeldThenParted, ['notes__list', 'merge_pull_request', 'project']],
+          [scenarios.claudeHeldThenSourced, ['notes', 'list__merge_pull_request', 'project']],
+        ] as const) {
+          const met = yield* held(prompt, 'meta')
+          assert.deepStrictEqual([met.decisions.toSorted(), met.dropped], [['allow', 'reject'], 1], prompt)
+          assert.deepStrictEqual(met.servers, [['notes', 'list__merge_pull_request', undefined], [...now]], prompt)
         }
       }),
     )

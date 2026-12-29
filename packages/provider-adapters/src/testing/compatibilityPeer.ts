@@ -23,6 +23,7 @@ export const compatibilityPeer = (
     | 'changes-kind'
     | 'changes-name'
     | 'leaves-reading'
+    | 'late-ping'
     | null,
 ) => {
   const sessions = new Map<
@@ -131,7 +132,9 @@ export const compatibilityPeer = (
         const mcp = new Client({ name: 'peer', version: '1' })
         try {
           if (allowed) {
-            await mcp.connect(new StreamableHTTPClientTransport(new URL(session.url)))
+            // Or the asking session's own ping arrives late, as the reading one works, which makes none.
+            const late = reads && bad === 'late-ping'
+            await mcp.connect(new StreamableHTTPClientTransport(new URL(late ? sessions.get('1')!.url : session.url)))
             await mcp.callTool({ name: 'compatibility_ping' })
           }
         } finally {

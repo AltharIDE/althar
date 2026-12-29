@@ -399,6 +399,20 @@ const SILENT_AFTER_REFUSAL =
 
 const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
 
+/** Whose tool a call is, as a request about it says: one of Althar's own, or a tool of the person's server and where that came from. */
+const whoseTool = (
+  heard: CallSaid,
+  names: ToolNames | undefined,
+  offered: (tool: string) => boolean,
+): Pick<PermissionRequest, 'althar' | 'mcp' | 'serverFrom'> => {
+  const own = heard.changed !== true && heard.named === true
+  const althar = own ? ownToolAsked(heard.call, { claudeCode: { mcpServer: heard.server } }, names, offered) : undefined
+  if (althar !== undefined) return { althar }
+  const mcp = personsCallOf(heard)
+  if (mcp === undefined) return {}
+  return { mcp, ...(typeof heard.server?.source === 'string' ? { serverFrom: heard.server.source } : {}) }
+}
+
 /**
  * A permission request as Althar reads it. Whose tool it asks for is what the agent's bridge itself says, where `names`
  * says it speaks: on the request, or on the tool call the request follows, as Claude Code's and Codex's bridges name a call
@@ -412,9 +426,6 @@ const permissionRequest = (
   offered: (tool: string) => boolean,
   heard: CallSaid,
 ): PermissionRequest => {
-  const own = heard.changed !== true && heard.named === true
-  const althar = own ? ownToolAsked(heard.call, { claudeCode: { mcpServer: heard.server } }, names, offered) : undefined
-  const mcp = althar === undefined ? personsCallOf(heard) : undefined
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
@@ -426,10 +437,8 @@ const permissionRequest = (
     ...(params.toolCall.rawInput === undefined ? {} : { rawInput: params.toolCall.rawInput }),
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
-    ...(mcp === undefined ? {} : { mcp }),
-    ...(mcp === undefined || typeof heard.server?.source !== 'string' ? {} : { serverFrom: heard.server.source }),
     ...(heard.changed === true ? { changed: true as const } : {}),
-    ...(althar === undefined ? {} : { althar }),
+    ...whoseTool(heard, names, offered),
   }
 }
 
@@ -546,14 +555,14 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       return found
     }
 
-    /** The requests about each call still being decided, by session and call: what each was shown of its arguments and paths, and how it is refused. */
+    /** The requests about each call still being decided, by session and call: what each was shown, and how it is refused. */
     const undecided = new Map<string, Set<{ readonly shown: PermissionRequest; readonly refuse: () => void }>>()
     /** The calls that ended while a request about them was still being decided: forgotten once the last of those is. */
     const endedUndecided = new Set<string>()
     /**
      * What is known of a call once a message has said its part. Where that makes it something else than was asked about, or
-     * the same tool given other arguments or paths, what is still being decided is refused at once, so no answer to what it was lets
-     * through what it became. A call that never was an MCP call is held to neither (`servers/callSaid.ts`).
+     * the same tool given other arguments or paths, or says whose tool it is otherwise than the request did, what is still
+     * being decided is refused at once, so no answer to what it was lets through what it became. A call that never was an MCP call is held to neither (`servers/callSaid.ts`).
      */
     const heardNow = (key: string, own: Said, asks: boolean): CallSaid => {
       const before = calls.get(key) ?? {}
@@ -561,8 +570,14 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       calls.set(key, heard)
       const overtaken = overtakes(before, heard)
       const streamed = !asks && streams(names)
-      const replaced = ({ rawInput, paths }: PermissionRequest) =>
-        replacesArguments(rawInput, own.input, streamed) || replacesPaths(paths, own.locations, streamed)
+      const whose = whoseTool(heard, names, offered)
+      const replaced = ({ rawInput, paths, althar, mcp, serverFrom }: PermissionRequest) =>
+        whose.althar !== althar ||
+        whose.serverFrom !== serverFrom ||
+        whose.mcp?.server !== mcp?.server ||
+        whose.mcp?.tool !== mcp?.tool ||
+        replacesArguments(rawInput, own.input, streamed) ||
+        replacesPaths(paths, own.locations, streamed)
       for (const { shown, refuse } of [...(undecided.get(key) ?? [])])
         if (overtaken || (heard.call !== undefined && replaced(shown))) refuse()
       return heard
