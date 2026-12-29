@@ -22,6 +22,7 @@ use serde_json::json;
 
 use crate::common::support::home::THREAD;
 use crate::support::{COORDINATOR, Runtime, asked, is_there, message, runs, until};
+use crate::turns::at_work;
 
 const SESSIONS: &str = "SELECT agent_id, state FROM provider_sessions ORDER BY rowid";
 const PROCESSES: &str =
@@ -304,8 +305,7 @@ async fn a_stop_waits_for_no_room_on_the_disk() {
     runtime.turns(1).await;
     runtime.script.then("lead", json!([{ "steered": "takes" }]));
     runtime.say("Fix it").await;
-    let begun = || runtime.rows("SELECT count(*) FROM turn_deliveries WHERE state = 'delivered'");
-    until("its turn is under way", || begun() == "[[1]]").await;
+    at_work(&runtime, 2).await;
     let pid = runtime.sessions().on(THREAD).unwrap().process.clone();
     runtime.now.said.clear();
     runtime.disk_full(true).await;

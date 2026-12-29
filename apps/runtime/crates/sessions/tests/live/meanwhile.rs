@@ -13,6 +13,7 @@ use serde_json::json;
 use crate::common::support::home::THREAD;
 use crate::going_wrong::{INPUTS, NOTICES, SESSIONS, beginning, led};
 use crate::support::{Runtime, message, until};
+use crate::turns::at_work;
 
 const TURNS: &str = "SELECT state FROM turn_deliveries ORDER BY rowid";
 const YOU: Option<TurnStopper> = Some(TurnStopper::Person);
@@ -31,8 +32,7 @@ async fn stopping_as(meanwhile: impl AsyncFnOnce(&Runtime)) -> Runtime {
     let runtime = led(&Arc::default()).await;
     runtime.script.then("lead", json!([{ "steered": "takes" }]));
     runtime.say("Fix it").await;
-    let at_work = || runtime.rows(TURNS) == r#"[["completed"],["delivered"]]"#;
-    until("its turn is under way", at_work).await;
+    at_work(&runtime, 2).await;
     let running = runtime.sessions().on(THREAD).unwrap();
     let pid = running.process.as_ref().unwrap().pid;
     signal(pid, "-STOP");
@@ -126,8 +126,7 @@ async fn what_waits_as_an_agent_goes_in_its_turn_waits_for_the_persons_way_on() 
     let runtime = led(&Arc::default()).await;
     runtime.script.then("lead", json!([{ "steered": "takes" }]));
     runtime.say("Fix it").await;
-    let at_work = || runtime.rows(TURNS) == r#"[["completed"],["delivered"]]"#;
-    until("its turn is under way", at_work).await;
+    at_work(&runtime, 2).await;
     runtime.sends(message(THREAD, "Then this")).await;
     let running = runtime.sessions().on(THREAD).unwrap();
     signal(running.process.as_ref().unwrap().pid, "-KILL");
