@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use althar_kit::background::Latch;
+use althar_rt_sessions::input::batches::INPUT_QUIET;
 use althar_rt_sessions::sessions::ports::{AroundTurns, PersonsTurn, Place, PlaceAsked, Route};
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::state::prompt::Disposition;
@@ -192,8 +193,11 @@ async fn an_agent_turned_off_is_given_nothing_until_it_is_on_again() {
         says.routes.insert("codex".to_owned(), refused);
     });
     runtime.say("Fix it").await;
+    let said = until("the thread says so", || runtime.rows(NOTICES).contains(why));
+    runtime.as_time_goes(said).await;
     runtime.settled().await;
     runtime.say("And this").await;
+    runtime.as_time_goes(tokio::time::sleep(INPUT_QUIET)).await;
     runtime.settled().await;
     assert_eq!(
         runtime.rows(INPUTS),
