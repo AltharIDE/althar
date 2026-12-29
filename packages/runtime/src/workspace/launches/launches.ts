@@ -704,10 +704,12 @@ export class Launches extends Context.Service<
             ? Effect.fail(launchRefused({ why: 'branch_in_worktree' }))
             : startRef({ ...input, ref: input.ref })
           : provide(
-              startLocks.withLock(
-                placeKey(input.projectId, input.taskId),
-                fromFolder(
-                  input.taskId,
+              // The folder first: its removal holds it as it waits for this place's starts (`stopAll`), so a start with its place
+              // held never waits for the folder.
+              fromFolder(
+                input.taskId,
+                startLocks.withLock(
+                  placeKey(input.projectId, input.taskId),
                   Effect.gen(function* () {
                     const sql = yield* SqlClient.SqlClient
                     // An aside's copy is never set up, so nothing of the project runs from it: running it makes it a task (store/threads/cards.ts).

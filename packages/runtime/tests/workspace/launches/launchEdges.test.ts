@@ -4,18 +4,19 @@ import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Launches } from '../../../src/workspace/launches/launches'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
+import { withFolder } from '../../../src/workspace/worktrees/bringBack'
 import { repository, runtime, until } from '../../support/support'
 
 /*
  * The project run by Althar itself, where launches.test.ts and
  * launchPlaces.test.ts don't go: a repository whose default branch Althar
- * doesn't know.
+ * doesn't know, and a folder replaced, or removed, under a run.
  */
 
 const git = (cwd: string, ...args: Array<string>) =>
@@ -45,6 +46,31 @@ describe('running the project', () => {
       yield* sql`UPDATE repository_bindings SET default_base_ref = NULL WHERE project_id = ${projectId as ProjectId}`
       const started = yield* launches.start({ projectId, taskId: null, threadId: null })
       assert.deepInclude(started, { taskId: null, where: 'main', ended: null })
+      yield* launches.stop(started.id)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('starts from a task’s folder once its removal lets go of it, which waits for no start', () =>
+    Effect.gen(function* () {
+      const launches = yield* Launches
+      const projects = yield* Projects
+      const { projectId } = yield* open(running('node -e "setInterval(() => {}, 1000)"'))
+      const { taskId } = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Add a retry' }),
+        projectId,
+        title: 'Add a retry',
+      })
+      // As clean-up removes it: the folder held, a run asked for meanwhile, and what runs from it stopped.
+      const starting = yield* withFolder(
+        taskId,
+        Effect.gen(function* () {
+          const start = yield* Effect.forkChild(launches.start({ projectId, taskId, threadId: null }), { startImmediately: true })
+          yield* launches.stopAll(projectId, taskId).pipe(Effect.timeout('5 seconds'))
+          return start
+        }),
+      )
+      const started = yield* Fiber.join(starting)
+      assert.deepInclude(started, { taskId, ended: null })
       yield* launches.stop(started.id)
     }).pipe(Effect.provide(runtime())),
   )
