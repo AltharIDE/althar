@@ -166,6 +166,34 @@ describe('useStickToBottom', () => {
     expect(el.scrollTop).toBe(1800)
   })
 
+  it('stays at its end as it gets shorter itself, and where you scrolled to', () => {
+    const o = observers()
+    render(<Scroller />)
+    const el = screen.getByTestId('scroller')
+    // The thread in it follows its own growth, and says nothing of the scroller's: only the scroller's own is on trial.
+    const unregister = registerVirtualThread(el, {
+      items: () => [],
+      stops: () => [],
+      bringItem: () => false,
+      followResize: () => {},
+      subscribe: () => () => {},
+    } as unknown as Parameters<typeof registerVirtualThread>[1])
+    try {
+      metrics(el, 1000, 400)
+      o.resize()
+      el.scrollTop = 600
+      metrics(el, 1000, 379)
+      o.resize()
+      expect(el.scrollTop).toBe(1000)
+      el.scrollTop = 550
+      metrics(el, 1000, 358)
+      o.resize()
+      expect(el.scrollTop).toBe(550)
+    } finally {
+      unregister()
+    }
+  })
+
   it('does nothing without a ResizeObserver', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     render(<Scroller />)

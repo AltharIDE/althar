@@ -67,10 +67,8 @@
   gap: 8px;
   padding-bottom: 6px;
 }
-/* As tall as what is in it, from two lines: sized by the browser, as measuring it by hand would move the page it is on. */
 .field {
-  field-sizing: content;
-  min-height: calc(2lh + 14px);
+  min-height: 0;
   resize: none;
   font-size: 13.5px;
   line-height: 1.5;

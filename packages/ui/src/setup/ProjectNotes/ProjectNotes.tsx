@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
+import { fitToWords } from '../../lib/dom/fitToWords'
 import { focusIsIdle } from '../../lib/dom/focusQuietly'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
@@ -196,6 +197,12 @@ function Editor({
     at.focus()
     at.setSelectionRange(at.value.length, at.value.length)
   }, [])
+  // As tall as what is in it.
+  useLayoutEffect(() => {
+    const at = field.current
+    if (at === null) return
+    fitToWords(at, (words) => words + 2)
+  }, [draft])
   const save = () => {
     if (kept !== '') onSave(kept)
   }

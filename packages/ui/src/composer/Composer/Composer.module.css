@@ -28,8 +28,6 @@
 .composer textarea {
   display: block;
   width: 100%;
-  /* as tall as its words, by the browser: measuring it by hand would shrink it for a moment, and move the thread over it */
-  field-sizing: content;
   min-height: 22px;
   max-height: 200px;
   resize: none;
@@ -75,6 +73,8 @@
   overflow-wrap: break-word;
   color: var(--t-3);
   pointer-events: none;
+  /* as tall as the words alone, never the row's height: the field under it is sized by it */
+  align-self: start;
 }
 
 /* a command picked, drawn over the field letter for letter, as the words arriving are: the field's own text goes clear under it */

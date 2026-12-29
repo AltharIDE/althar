@@ -1,8 +1,9 @@
-import { useId } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 
 import { type Words, words } from '@althar/words'
 
 import { cx } from '../../lib/dom/cx'
+import { fitToWords } from '../../lib/dom/fitToWords'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { FieldArea, FieldError } from '../../primitives/Field/Field'
@@ -56,10 +57,18 @@ export function Instructions({ value, changed, onChange, onSave, onCancel, limit
   const t = { ...instructionsText, ...text }
   const errorId = useId()
   const lengthId = useId()
+  const field = useRef<HTMLTextAreaElement>(null)
   const page = useInSettingsPage()
   const left = limit - value.length
+  // As tall as what is in it, from a few lines.
+  useLayoutEffect(() => {
+    const at = field.current
+    if (at === null) return
+    fitToWords(at, (words) => words + 2)
+  }, [value])
   const area = (
     <FieldArea
+      ref={field}
       aria-label={t.field}
       aria-describedby={error === undefined ? lengthId : `${lengthId} ${errorId}`}
       invalid={error !== undefined}

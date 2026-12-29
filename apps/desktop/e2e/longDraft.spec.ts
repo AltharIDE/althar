@@ -33,9 +33,11 @@ test('writing a long draft leaves the thread at its end, or where the person scr
   const home = mkdtempSync(join(tmpdir(), 'althar-long-draft-'))
   let app = await launch(home)
   await openFirstProject(app.electronApp, app.page, repository(home))
-  await say(app.page, 'Hello')
+  await say(app.page, 'Hello [answers-after:1s]')
   // Answered, so it is in the store.
-  await expect.poll(() => app.page.locator('section[data-arrivals] [data-item]').count()).toBeGreaterThan(1)
+  await expect(
+    app.page.getByRole('region', { name: 'Conversation' }).getByText('Looked into it: the payment call has no retry'),
+  ).toHaveCount(1)
   await app.electronApp.close()
   seedTurns(home, TURNS)
   app = await launch(home)

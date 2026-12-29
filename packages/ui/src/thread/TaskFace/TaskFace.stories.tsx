@@ -424,6 +424,57 @@ export const TypingALongDraft: Story = { render: () => <Drafting />, play: typin
 /** The same under a thread drawn in part. */
 export const TypingALongDraftInPart: Story = { render: () => <Drafting inPart />, play: typingInADraft }
 
+/* Dictating over a thread at its end: six lines still arriving, written into the empty draft in one go as it stops. */
+function Dictating() {
+  const [draft, setDraft] = useState('')
+  const dictation = {
+    elapsed: draft === '' ? '0:09' : null,
+    interim: draft === '' ? SIX_LINES : '',
+    kbd: '⌘⇧D',
+    inputs: [],
+    input: null,
+    onChooseInput: () => {},
+    onStart: () => {},
+    onStop: () => setDraft(SIX_LINES),
+  }
+  return (
+    <div style={{ height: 520, width: 640 }}>
+      <TaskFace
+        composer={<Composer value={draft} onChange={setDraft} onSubmit={() => {}} placeholder="Tell the lead" dictation={dictation} />}
+      >
+        <Thread label="Task 432">
+          <VirtualBlocks
+            count={80}
+            keyOf={(i) => `block-${i}`}
+            render={(i) => (
+              <Turn model={OPUS} at="12:01" copy="Said.">
+                <Prose>{`Checked batch ${i + 1} of the refunds: nothing to change.`}</Prose>
+              </Turn>
+            )}
+          />
+        </Thread>
+      </TaskFace>
+    </div>
+  )
+}
+
+/** Words dictated at the thread's end, written into the draft as it stops: the thread stays at its end. */
+export const DictatingALongDraft: Story = {
+  render: () => <Dictating />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await waitFor(() => expect(scrollerOf(canvasElement)).toBeTruthy())
+    const scroller = scrollerOf(canvasElement)!
+    const toEnd = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+    await waitFor(() => expect(toEnd()).toBeLessThan(1))
+    await userEvent.click(c.getByRole('button', { name: /^Stop dictating/ }))
+    await expect(c.getByRole('textbox', { name: 'Tell the lead' })).toHaveValue(SIX_LINES)
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    await expect(toEnd()).toBeLessThan(1)
+    await expect(c.queryByRole('button', { name: /latest/i })).toBeNull()
+  },
+}
+
 /*
  * A task with what it made open beside it, as a person sees it at work: the
  * page a lead drew, on the canvas; the page a task's run serves, in the
