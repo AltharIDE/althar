@@ -1728,6 +1728,30 @@
     "packages/runtime/tests/agents/tools/workerSkills.test.ts": {
       "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs"],
       "owed": "The transfer to a worker comes with workers."
+    },
+    "packages/runtime/tests/connections/codeHosts/wordVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/checkLogs.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/checksWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/queueChecks.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/reviewerBots.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/codeHosts.json"]
+    },
+    "packages/runtime/tests/workflow/pullRequests/followVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/follow.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/follow.json"]
     }
   }
 }

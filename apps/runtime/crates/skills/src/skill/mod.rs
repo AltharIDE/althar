@@ -10,4 +10,4 @@ pub use files::{Files, looks_executable, sha256};
 pub use frontmatter::{Frontmatter, parse_frontmatter};
 pub use validate::{Checked, Finding, LIMITS, Level, Limits, is_safe_path, validate_skill};
 pub(crate) use validate::{is_name, text_of};
-pub use yaml::Value;
+pub use yaml::{Value, load as load_yaml};

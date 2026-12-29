@@ -13,6 +13,11 @@ use icu_collator::{Collator, CollatorBorrowed};
 
 pub use pattern::{Pattern, patterns};
 
+patterns! {
+    /// A terminal's codes, as Node's `util` finds them: its colours, links and moves.
+    TERMINAL_CODES = new(r"[\u{1B}\u{9B}][[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d\/#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d\/#&.:=?%@~_]*)*)?(?:\u{7}|\u{1B}\u{5C}|\u{9C}))|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))");
+}
+
 /// How long JavaScript says a text is: in UTF-16 units.
 pub fn length(text: &str) -> usize {
     text.encode_utf16().count()
@@ -98,6 +103,11 @@ pub fn by_language(a: &str, b: &str) -> Ordering {
         // Its data is compiled in, so there is always one; by their units otherwise.
         None => by_units(a, b),
     }
+}
+
+/// `stripVTControlCharacters(text)`, Node's: a terminal's codes gone, and all else as it is.
+pub fn without_terminal_codes(text: &str) -> String {
+    TERMINAL_CODES.replace_all(text, "")
 }
 
 /// `encodeURIComponent(text)`.

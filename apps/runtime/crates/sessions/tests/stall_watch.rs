@@ -6,10 +6,11 @@ mod common;
 use std::sync::Arc;
 
 use althar_agents::connection::{CompactionStatus, SessionEvent};
+use althar_kit::time::span_of;
 use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_sessions::stalls::watch::{
-    GiveUp, RunningTool, StallAction, StallLimits, StallWatch, Tried, span_of,
+    GiveUp, RunningTool, StallAction, StallLimits, StallWatch, Tried,
 };
 use althar_rt_sessions::stalls::{Finished, carrying_on, redirecting, repeated};
 use althar_rt_store::follow_ups::{

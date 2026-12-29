@@ -1,4 +1,11 @@
-//! What Althar reads of a project's repositories on their code hosts (packages/runtime/src/connections/codeHosts).
+//! What Althar reads of a project's repositories on their code hosts, and what it says of them (packages/runtime/src/
+//! connections/codeHosts).
 
+pub mod check_logs;
 pub mod checks;
+pub mod checks_words;
+pub mod credit;
 pub mod pull_request_places;
+pub mod queue_tests;
+pub mod queue_words;
+pub mod said_words;

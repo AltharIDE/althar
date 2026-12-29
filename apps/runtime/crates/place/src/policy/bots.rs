@@ -2,7 +2,9 @@
 //! agents teams put in their pipelines, which Althar recognises by their accounts. The person trusts each one alone, in the
 //! project's settings; none is trusted unless they did.
 
-use althar_kit::js::trim;
+use althar_kit::js::{patterns, trim};
+
+use crate::code_hosts::credit::{AGENT_LOGINS, agent_bot};
 
 /// The review and triage agents Althar knows by their accounts, and what each is called.
 const KNOWN: [(&str, &str); 17] = [
@@ -24,6 +26,41 @@ const KNOWN: [(&str, &str); 17] = [
     ("bito-code-review[bot]", "Bito"),
     ("amazon-q-developer[bot]", "Amazon Q"),
 ];
+
+/// Bots named for an agent that aren't reviewers: coding agents that open pull requests of their own, whose comments say
+/// what they did.
+const NOT_REVIEWERS: [&str; 2] = ["copilot-swe-agent[bot]", "google-labs-jules[bot]"];
+
+patterns! {
+    /// Words a bot that only reports or deploys is named with: codecov, cloudflare-workers-and-pages, vercel.
+    REPORTERS = new(r"(^|[-_])(cov|codecov|coverage|coveralls|deploy|deployments?|preview|pages|vercel|netlify|cloudflare|render|railway|dependabot|renovate|changeset|release|stale|actions|mergify|sonar|snyk|socket|lint|lighthouse|percy|chromatic|storybook|size|bundle)([-_]|$)");
+}
+
+/// The accounts of the agents Althar knows, by which a person asks one on a pull request, mentioning it (DEV-206): the
+/// review and triage agents, the coding agents that open pull requests of their own, and agents' own accounts.
+pub fn known_agents() -> impl Iterator<Item = &'static str> {
+    let known = KNOWN.iter().map(|(login, _)| *login);
+    known.chain(NOT_REVIEWERS).chain(AGENT_LOGINS)
+}
+
+/// What the review or triage agent a bot's account is is called, where Althar recognises it as one: one it knows by name,
+/// or a bot named for an agent (`claude-review[bot]`) that isn't a coding agent or named for reporting or deploying. None
+/// for every other account.
+pub fn reviewer_bot(login: &str) -> Option<String> {
+    let said = bot_login(login);
+    if KNOWN.iter().any(|(known, _)| *known == said) {
+        return Some(bot_name(&said));
+    }
+    let bare = said.strip_suffix("[bot]")?;
+    let reviews = !NOT_REVIEWERS.contains(&said.as_str()) && !REPORTERS.test(bare);
+    (reviews && agent_bot(&said)).then(|| bot_name(&said))
+}
+
+/// Whether a project's trusted bots, as its rules keep them, have this one.
+pub fn trusts(trusted: &[String], login: &str) -> bool {
+    let login = bot_login(login);
+    trusted.iter().any(|each| bot_login(each) == login)
+}
 
 /// A bot's account as kept: in small letters.
 pub fn bot_login(login: &str) -> String {
