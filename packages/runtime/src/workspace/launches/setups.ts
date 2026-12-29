@@ -13,6 +13,7 @@ import { SqlClient } from 'effect/sql'
 import { redact } from '../../store/artifacts/diagnostics'
 import { RuntimeConfig } from '../../store/instance/config'
 import { coordinatorFolderAt } from '../worktrees/coordinatorFolder'
+import { Background } from '../../kit/background/background'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { Instance } from '../../store/instance/instance'
 import { clonePackages, copyInto } from './fromCheckout'
@@ -372,6 +373,7 @@ export class Setups extends Context.Service<
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const questions = yield* Questions
+      const background = yield* Background
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const instance = yield* Instance
       const options = (yield* RuntimeConfig).setups ?? {}
@@ -539,7 +541,7 @@ export class Setups extends Context.Service<
                 AND coalesce((SELECT k.shelf FROM tasks k WHERE k.id = w.task_id), '') <> 'scratch'
               ORDER BY b.created_at, b.rowid`
             // Each in a fiber of Althar's own, side by side: a lead that stops waiting doesn't stop its worktree's setup.
-            const fibers = yield* Effect.forEach(unset, (folder) => Effect.forkIn(settle(folder.id), setupsScope))
+            const fibers = yield* Effect.forEach(unset, (folder) => background.fork('Setups.settle', settle(folder.id), setupsScope))
             yield* Effect.forEach(fibers, Fiber.await, { discard: true })
           }),
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not set up a task’s worktrees', cause)))
@@ -873,7 +875,7 @@ export class Setups extends Context.Service<
       yield* (yield* ToolServer).serve([installTool, recordTool])
 
       return Setups.of({
-        begin: (taskId) => Effect.asVoid(Effect.forkIn(ready(taskId), setupsScope)),
+        begin: (taskId) => Effect.asVoid(background.fork('Setups.begin', ready(taskId), setupsScope)),
         ready,
         told,
         workerPlan: (taskId, folderId) =>
