@@ -17,7 +17,7 @@ use althar_connectors::credentials::sign_in::{SignIn, TokenSet};
 use althar_connectors::errors::{Ended, NotSignedIn};
 use althar_connectors::http::{Fetch, Headers, Request, Response};
 use althar_connectors::model::Product;
-use althar_kit::background::KeyedLock;
+use althar_kit::background::{Background, KeyedLock, Scope};
 use althar_kit::clock::SharedClock;
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
@@ -34,6 +34,8 @@ const USER_KEPT: usize = 1024 * 1024;
 
 const SIGN_IN_AGAIN: &str = "GitHub Copilot authentication required. Sign in again.";
 const UNREADABLE: &str = "This Copilot sign-in could not be read. Sign in again.";
+/// Althar closed before it was over.
+const NOT_RENEWED: &str = "This Copilot sign-in could not be renewed. Try again.";
 const EXPIRED: &str = "This sign-in code expired. Try again.";
 
 /// Why a sign-in stopped.
@@ -156,8 +158,10 @@ pub struct CopilotParts {
     pub clients: Clients,
     /// The Althar this is.
     pub app_version: String,
-    /// The time.
-    pub clock: SharedClock,
+    /// Starts background work, by name, and has the time.
+    pub background: Background,
+    /// Where that work runs.
+    pub scope: Arc<Scope>,
 }
 
 impl CopilotParts {
@@ -167,7 +171,8 @@ impl CopilotParts {
         secrets: Arc<dyn Secrets>,
         clients: Clients,
         app_version: &str,
-        clock: SharedClock,
+        background: &Background,
+        scope: &Arc<Scope>,
     ) -> Self {
         let (to, version) = (web.clone(), app_version.to_owned());
         Self {
@@ -178,7 +183,8 @@ impl CopilotParts {
             }),
             clients,
             app_version: app_version.to_owned(),
-            clock,
+            background: background.clone(),
+            scope: scope.clone(),
         }
     }
 }
@@ -221,6 +227,10 @@ impl CopilotAccounts {
         Self(Arc::new(Shared { parts, locks }))
     }
 
+    fn clock(&self) -> &SharedClock {
+        self.0.parts.background.clock()
+    }
+
     async fn kept(&self, account_id: &str) -> Result<Option<Kept>, NotSignedInHere> {
         let secret = self.0.parts.secrets.get(&key(account_id)).await;
         match secret.map_err(NotSignedInHere::Unkept)? {
@@ -242,41 +252,58 @@ impl CopilotAccounts {
         SignIn {
             product: Product::GitHub,
             fetch: self.0.parts.fetch.clone(),
-            clock: self.0.parts.clock.clone(),
+            clock: self.clock().clone(),
             client_id: client_id.to_owned(),
         }
     }
 
+    /// What is kept of an account that is signed in, and whether it is good for a while yet.
+    async fn signed_in(&self, account_id: &str) -> Result<(Kept, bool), NotSignedInHere> {
+        let kept = self.kept(account_id).await?;
+        let kept = kept.ok_or_else(|| failed(SIGN_IN_AGAIN))?;
+        // An end that isn't a time is one gone by, as the TypeScript takes it.
+        let good = kept.token.expires_at.as_deref().is_none_or(|ends_at| {
+            date_parse(ends_at).is_some_and(|at| at > self.clock().now_millis() + 60_000)
+        });
+        Ok((kept, good))
+    }
+
     /// An account's credential, good for a while yet: renewed where it is about to run out, one at a time.
     async fn current(&self, account_id: &str) -> Result<Credential, NotSignedInHere> {
-        let current = async {
-            let Some(mut kept) = self.kept(account_id).await? else {
-                return Err(failed(SIGN_IN_AGAIN));
-            };
-            let ends_at = kept.token.expires_at.as_deref();
-            // An end that isn't a time is one gone by, as the TypeScript takes it.
-            let good = ends_at.is_none_or(|ends_at| {
-                date_parse(ends_at).is_some_and(|at| at > self.0.parts.clock.now_millis() + 60_000)
-            });
-            if good {
-                return Ok(kept.credential());
-            }
-            let Some(renewing) = kept
-                .token
-                .refresh_token
-                .take()
-                .filter(|one| !one.is_empty())
-            else {
-                return Err(failed(SIGN_IN_AGAIN));
-            };
-            let at = format!("https://{}/login/oauth/access_token", kept.host);
-            let github = self.at_github(&kept.client_id);
-            let token = github.refresh_token(&at, &Secret::new(renewing)).await;
-            kept.token = token.map_err(|_| failed(SIGN_IN_AGAIN))?.into();
-            self.keep(account_id, &kept).await?;
-            Ok(kept.credential())
-        };
-        self.0.locks.with_lock(account_id, current).await
+        let locks = &self.0.locks;
+        let (kept, good) = locks
+            .with_lock(account_id, self.signed_in(account_id))
+            .await?;
+        if good {
+            return Ok(kept.credential());
+        }
+        // Work of its own: GitHub ends the old sign-in as it gives the new one, so whoever asked may let go (a turn is
+        // stopped) and the new one is kept all the same.
+        let (own, id) = (self.clone(), account_id.to_owned());
+        let renewing = async move { own.0.locks.with_lock(&id, own.renewed(&id)).await };
+        let CopilotParts {
+            background, scope, ..
+        } = &self.0.parts;
+        let work = background.fork("CopilotAccounts.renew", scope, renewing);
+        let renewed = work.join().await.done();
+        renewed.unwrap_or_else(|| Err(failed(NOT_RENEWED)))
+    }
+
+    /// An account's credential, renewed at GitHub and kept, unless another who waited on it renewed it before.
+    async fn renewed(&self, account_id: &str) -> Result<Credential, NotSignedInHere> {
+        let (mut kept, good) = self.signed_in(account_id).await?;
+        if good {
+            return Ok(kept.credential());
+        }
+        let renewing = kept.token.refresh_token.take();
+        let renewing = renewing.filter(|one| !one.is_empty());
+        let renewing = Secret::new(renewing.ok_or_else(|| failed(SIGN_IN_AGAIN))?);
+        let at = format!("https://{}/login/oauth/access_token", kept.host);
+        let github = self.at_github(&kept.client_id);
+        let token = github.refresh_token(&at, &renewing).await;
+        kept.token = token.map_err(|_| failed(SIGN_IN_AGAIN))?.into();
+        self.keep(account_id, &kept).await?;
+        Ok(kept.credential())
     }
 
     /// The models of an account and the way to ask one, for the agent Althar is there.
@@ -346,7 +373,7 @@ impl CopilotAccounts {
         host: &str,
         show: impl FnOnce(Challenge) + Send,
     ) -> Result<TokenSet, NotSignedInHere> {
-        let clock = &self.0.parts.clock;
+        let clock = self.clock();
         let code_url = format!("https://{host}/login/device/code");
         let start = github.start_device_flow(&code_url, Some("read:user"));
         let authorization = within(clock, ANSWERS_WITHIN, start).await;
@@ -424,7 +451,7 @@ impl CopilotAccounts {
             body: None,
             redirects: Default::default(),
         };
-        let answer = within(&parts.clock, ANSWERS_WITHIN, parts.fetch.fetch(request)).await;
+        let answer = within(self.clock(), ANSWERS_WITHIN, parts.fetch.fetch(request)).await;
         answer
             .ok_or_else(|| failed("GitHub Copilot did not answer in time. Try again."))?
             .map_err(|_| {
@@ -436,7 +463,7 @@ impl CopilotAccounts {
     async fn offers_models(&self, credential: Credential) -> Result<(), NotSignedInHere> {
         let parts = &self.0.parts;
         let copilot = Copilot::new((parts.sends)(Arc::new(AsGiven(credential))));
-        match within(&parts.clock, ANSWERS_WITHIN, copilot.models()).await {
+        match within(self.clock(), ANSWERS_WITHIN, copilot.models()).await {
             Some(Ok(_)) => Ok(()),
             Some(Err(_)) => Err(failed(
                 "Copilot offers no coding models for Althar on this account. Check your plan and your organization’s application policy.",

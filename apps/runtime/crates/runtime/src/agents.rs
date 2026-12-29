@@ -150,6 +150,7 @@ pub async fn begin(
         let folder = environment.profile.join("secrets");
         Sealed::new(folder, standing.sealer, background.clock().clone())
     })?;
+    let scope = Arc::new(scope.child());
     let clients = Clients {
         usual: (given.copilot_client_id.clone()).filter(|_| real),
         ..Clients::default()
@@ -159,7 +160,8 @@ pub async fn begin(
         theirs.secrets,
         clients,
         &environment.app_version,
-        background.clock().clone(),
+        background,
+        &scope,
     ));
     let roots = Roots {
         accounts: Some(within("accounts")),
@@ -175,7 +177,7 @@ pub async fn begin(
         roots: Arc::new(roots),
         spawner: spawner.clone(),
         background: background.clone(),
-        scope: Arc::new(scope.child()),
+        scope: scope.clone(),
         after_open: standing.after_open,
     };
     let services = AgentServices::begin(Given {
@@ -191,7 +193,7 @@ pub async fn begin(
             cache: Some(within("model-facts.json")),
         }),
         // Nothing of the person's opens while a harness drives the runtime.
-        open_page: real.then(|| in_browser(background, scope, spawner.clone())),
+        open_page: real.then(|| in_browser(background, &scope, spawner.clone())),
         // What an agent's process writes to stderr goes to no log of its own yet.
         stderr: None,
     });

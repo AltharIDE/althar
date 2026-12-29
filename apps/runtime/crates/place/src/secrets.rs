@@ -107,7 +107,16 @@ pub struct Sealed {
     folder: PathBuf,
     sealer: Arc<dyn Sealer>,
     clock: SharedClock,
-    names: Mutex<HashMap<String, Name>>,
+    names: Arc<Names>,
+}
+
+/// The names, and the disk under them.
+#[derive(Default)]
+struct Names {
+    known: Mutex<HashMap<String, Name>>,
+    /// Held while a secret is put in place or removed, so what is kept open is what is on disk. Only off the threads that
+    /// answer.
+    disk: Mutex<()>,
 }
 
 /// What is known of a name.
@@ -117,10 +126,50 @@ struct Name {
     open: Option<(Secret, i64)>,
     /// How many times it has changed, so an open that began before a change never keeps what it read.
     changes: u64,
+    /// The change the disk last followed.
+    landed: u64,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Names {
+    /// Says a name's secret changes: what was open is forgotten. Which change of it this is.
+    fn changed(&self, name: &str) -> u64 {
+        let mut known = held(&self.known);
+        let known = known.entry(name.to_owned()).or_default();
+        known.open = None;
+        known.changes += 1;
+        known.changes
+    }
+
+    /// Makes a change on disk and says so in the same breath, so it is said even where whoever asked has let go. It leaves
+    /// `open` kept open. One asked for before a change that is on disk already is over, and does nothing.
+    fn land<E>(
+        &self,
+        name: &str,
+        change: u64,
+        open: Option<(Secret, i64)>,
+        make: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        let _one = held(&self.disk);
+        if held(&self.known)
+            .get(name)
+            .is_some_and(|known| known.landed > change)
+        {
+            return Ok(());
+        }
+        let made = make();
+        self.changed(name);
+        if made.is_ok() {
+            let mut known = held(&self.known);
+            let known = known.entry(name.to_owned()).or_default();
+            known.landed = change;
+            known.open = open;
+        }
+        made
+    }
 }
 
 impl Sealed {
@@ -130,7 +179,7 @@ impl Sealed {
             folder,
             sealer,
             clock,
-            names: Mutex::default(),
+            names: Arc::default(),
         }
     }
 
@@ -141,22 +190,19 @@ impl Sealed {
             .ok_or_else(|| SecretsUnavailable::new(format!("Not a secret's name: {name}")))
     }
 
-    /// Says a name's secret changed: what was open is forgotten.
-    fn changed(&self, name: &str) -> u64 {
-        let mut names = held(&self.names);
-        let known = names.entry(name.to_owned()).or_default();
-        known.open = None;
-        known.changes += 1;
-        known.changes
+    /// A secret as it is kept open from now, and until when.
+    fn opened(&self, value: &Secret) -> (Secret, i64) {
+        let until = self.clock.now_millis() + KEPT_OPEN.as_millis() as i64;
+        (value.clone(), until)
     }
 
     /// Keeps one open for a while, unless it changed since `at`.
     fn keep(&self, name: &str, value: &Secret, at: u64) {
-        let until = self.clock.now_millis() + KEPT_OPEN.as_millis() as i64;
-        let mut names = held(&self.names);
+        let open = self.opened(value);
+        let mut names = held(&self.names.known);
         let known = names.entry(name.to_owned()).or_default();
         if known.changes == at {
-            known.open = Some((value.clone(), until));
+            known.open = Some(open);
         }
     }
 
@@ -166,17 +212,16 @@ impl Sealed {
         path: &Path,
         value: &Secret,
     ) -> Result<(), SecretsUnavailable> {
-        self.changed(name);
+        self.names.changed(name);
         let sealed = self.sealer.seal(value.clone()).await?;
         let (folder, path) = (self.folder.clone(), path.to_owned());
-        off_thread(move || replace(&folder, &path, &sealed))
+        let (names, of, open) = (self.names.clone(), name.to_owned(), self.opened(value));
+        // Its turn is taken here, as those who ask are answered in order; off the thread they may overtake each other.
+        let change = names.changed(name);
+        let make = move || replace(&folder, &path, &sealed);
+        off_thread(move || names.land(&of, change, Some(open), make))
             .await
-            .map_err(|error| {
-                SecretsUnavailable::new(format!("Couldn't keep the secret: {error}"))
-            })?;
-        let at = self.changed(name);
-        self.keep(name, value, at);
-        Ok(())
+            .map_err(|error| SecretsUnavailable::new(format!("Couldn't keep the secret: {error}")))
     }
 
     async fn get_once(
@@ -185,7 +230,7 @@ impl Sealed {
         path: &Path,
     ) -> Result<Option<Secret>, SecretsUnavailable> {
         let at = {
-            let mut names = held(&self.names);
+            let mut names = held(&self.names.known);
             let known = names.entry(name.to_owned()).or_default();
             if let Some((secret, until)) = &known.open
                 && *until > self.clock.now_millis()
@@ -281,11 +326,14 @@ impl Secrets for Sealed {
     fn remove<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<(), SecretsUnavailable>> {
         Box::pin(async move {
             let path = self.path_of(name)?;
-            self.changed(name);
-            let gone = off_thread(move || remove_fully(&path)).await;
-            // Once it is gone too: an open that read it meanwhile keeps nothing.
-            self.changed(name);
-            gone.map_err(|error| {
+            let (names, of, change) = (
+                self.names.clone(),
+                name.to_owned(),
+                self.names.changed(name),
+            );
+            // Said once it is gone too: an open that read it meanwhile keeps nothing.
+            let gone = off_thread(move || names.land(&of, change, None, || remove_fully(&path)));
+            gone.await.map_err(|error| {
                 SecretsUnavailable::new(format!("Couldn't remove the secret: {}", error.reason))
             })
         })
@@ -295,6 +343,7 @@ impl Secrets for Sealed {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
 
     use althar_kit::clock::SteppedClock;
 
@@ -413,6 +462,90 @@ mod tests {
         for lost in [refused(true, false), refused(false, true)] {
             assert_eq!(set(1, lost.clone()).await, Err(lost));
             assert_eq!(asked(), 1);
+        }
+    }
+
+    impl Home {
+        fn on_disk(&self) -> Option<String> {
+            std::fs::read_to_string(self.folder.path().join("secrets/one")).ok()
+        }
+
+        async fn told(&self) -> Option<String> {
+            let got = self.secrets.get("one").await.unwrap();
+            got.map(|secret| secret.told().to_owned())
+        }
+
+        /// Begins to keep one and lets go of it once it is sealed, its file being put in place.
+        async fn lets_go_of(&self, value: &str) {
+            let asked = self.sealer.asked.load(Ordering::Relaxed);
+            let mut setting = self.secrets.set("one", Secret::new(value));
+            let _ = futures_util::poll!(&mut setting);
+            assert_eq!(self.sealer.asked.load(Ordering::Relaxed), asked + 1);
+        }
+
+        async fn until(&self, holds: impl Fn() -> bool) {
+            for _ in 0..2_000 {
+                if holds() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("it never came");
+        }
+    }
+
+    #[tokio::test]
+    async fn says_a_change_whose_asker_let_go() {
+        let home = home();
+        home.secrets
+            .set("one", Secret::new("before"))
+            .await
+            .unwrap();
+        let names = home.secrets.names.clone();
+        let ((held_now, is_held), (free, freed)) = (mpsc::channel(), mpsc::channel::<()>());
+        let holding = std::thread::spawn(move || {
+            let _disk = held(&names.disk);
+            held_now.send(()).unwrap();
+            let _ = freed.recv();
+        });
+        is_held.recv().unwrap();
+        home.lets_go_of("after").await;
+        // Opened again while the change waits: it is what is there.
+        assert_eq!(home.told().await.as_deref(), Some("before"));
+        drop(free);
+        holding.join().unwrap();
+        home.until(|| home.on_disk().as_deref() == Some("retfa"))
+            .await;
+        // The disk is free again once the change was said.
+        drop(held(&home.secrets.names.disk));
+        assert_eq!(home.told().await.as_deref(), Some("after"));
+    }
+
+    #[tokio::test]
+    async fn never_brings_back_what_was_removed_after() {
+        for _ in 0..50 {
+            let home = home();
+            home.lets_go_of("made-up").await;
+            home.secrets.remove("one").await.unwrap();
+            // Whatever still waits for the disk is over once no work holds the names but the store itself.
+            home.until(|| Arc::strong_count(&home.secrets.names) == 1)
+                .await;
+            assert_eq!((home.on_disk(), home.told().await), (None, None));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn keeps_the_last_whole_where_several_are_kept_at_once() {
+        let home = home();
+        for round in 0..50 {
+            let each = ["a", "bb", "ccc", "dddd"].map(|one| one.repeat(20_000 + round));
+            let sets = each
+                .iter()
+                .map(|value| home.secrets.set("one", Secret::new(value.as_str())));
+            let done = futures_util::future::join_all(sets).await;
+            assert!(done.iter().all(Result::is_ok));
+            assert!(home.on_disk().as_ref() == each.last(), "round {round}");
+            assert!(home.told().await.as_ref() == each.last(), "round {round}");
         }
     }
 }

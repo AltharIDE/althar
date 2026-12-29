@@ -8,6 +8,7 @@ use althar_agents::native::{CopilotInput, CopilotResponse, CopilotSend, Failed, 
 use althar_agents::registry::PaidBy;
 use althar_agents::sign_in::SignInStatus;
 use althar_connectors::http::{Fetch, Headers, NoReply, Request, Response};
+use althar_kit::background::{Background, Latch, Scope};
 use althar_kit::clock::SteppedClock;
 use althar_rt_place::agents::accounts::copilot::{
     Clients, CopilotAccounts, CopilotParts, NotSignedInHere,
@@ -31,6 +32,8 @@ struct GitHub {
     says: Says,
     /// Each address asked, what it was sent, and who as.
     asked: Mutex<Vec<(String, String, Option<String>)>>,
+    /// What its answers wait for: open, but where a test holds them.
+    answers: Mutex<Arc<Latch>>,
 }
 
 impl GitHub {
@@ -50,7 +53,9 @@ impl Fetch for GitHub {
         let body = String::from_utf8_lossy(body).into_owned();
         let by = request.authorization.map(|by| by.told().to_owned());
         let answer = self.answer(&request.url, body, by);
+        let answers = self.answers.lock().unwrap().clone();
         Box::pin(async move {
+            answers.wait().await;
             match answer {
                 Some((status, body)) => Ok(Response::whole(status, Headers::default(), body)),
                 None => std::future::pending().await,
@@ -89,6 +94,7 @@ struct Stage {
     github: Arc<GitHub>,
     secrets: Arc<InMemory>,
     clock: SteppedClock,
+    background: Background,
     copilot: CopilotAccounts,
 }
 
@@ -124,8 +130,11 @@ fn stage(host: &'static str, part: &'static str, instead: Option<(u16, Value)>) 
     let github = Arc::new(GitHub {
         says: Box::new(says),
         asked: Mutex::default(),
+        answers: Mutex::default(),
     });
+    github.answers.lock().unwrap().open();
     let (secrets, clock) = (Arc::new(InMemory::default()), SteppedClock::at(STARTS));
+    let background = Background::new(clock.shared());
     let to = github.clone();
     let enterprise = ("company.ghe.com".to_owned(), "enterprise-app".to_owned());
     let copilot = CopilotAccounts::new(CopilotParts {
@@ -137,12 +146,14 @@ fn stage(host: &'static str, part: &'static str, instead: Option<(u16, Value)>) 
             enterprise: [enterprise].into_iter().collect(),
         },
         app_version: "test".to_owned(),
-        clock: clock.shared(),
+        background: background.clone(),
+        scope: Arc::new(Scope::new()),
     });
     Stage {
         github,
         secrets,
         clock,
+        background,
         copilot,
     }
 }
@@ -411,6 +422,41 @@ async fn renews_an_account_once_for_every_request_waiting_on_it() {
     assert_eq!(renewals.count(), 1);
     let kept: Value = serde_json::from_str(&stage.kept().await.unwrap()).unwrap();
     assert_eq!(kept["token"]["refreshToken"], "made-up-next");
+}
+
+#[tokio::test]
+async fn keeps_a_renewal_whose_asker_let_go() {
+    let renewed =
+        json!({ "access_token": TOKEN, "refresh_token": "made-up-next", "expires_in": 28800 });
+    let stage = stage(
+        "github.com",
+        "/login/oauth/access_token",
+        Some((200, renewed)),
+    );
+    stage.keep(&running_out()).await;
+    let answers = Arc::new(Latch::default());
+    *stage.github.answers.lock().unwrap() = answers.clone();
+    let asking = stage.refused();
+    // Stopped once GitHub was asked, as a turn is.
+    tokio::select! {
+        biased;
+        _ = asking => unreachable!(),
+        () = async {
+            while stage.github.asked().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    assert_eq!(stage.kept().await, Some(running_out()));
+    answers.open();
+    stage.background.settled().await;
+    let kept: Value = serde_json::from_str(&stage.kept().await.unwrap()).unwrap();
+    assert_eq!(kept["token"]["accessToken"], TOKEN);
+    assert_eq!(kept["token"]["refreshToken"], "made-up-next");
+    assert!(stage.copilot.provider("account-a").models().await.is_ok());
+    let asked = stage.github.asked();
+    let renewals = asked.iter().filter(|one| one.0.ends_with("access_token"));
+    assert_eq!(renewals.count(), 1);
 }
 
 #[tokio::test]

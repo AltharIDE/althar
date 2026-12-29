@@ -157,7 +157,8 @@ pub fn copilot(ground: &Ground) -> CopilotAccounts {
         Arc::new(InMemory::default()),
         Clients::default(),
         "test",
-        ground.clock.shared(),
+        &ground.base.background,
+        &ground.base.scope,
     ))
 }
 
