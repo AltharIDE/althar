@@ -131,6 +131,7 @@ pub struct Version {
 
 /// A skill with two versions, for the person to pick between.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename = "differs")]
 pub struct Differs {
     pub skill: String,
     pub versions: Vec<Version>,
