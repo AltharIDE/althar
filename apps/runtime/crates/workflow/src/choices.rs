@@ -1,19 +1,16 @@
 //! What the person says of one task over its project's rules: whether its lead resolves its pull requests' conflicts
-//! (packages/runtime/src/workflow/changes/changes.ts, `setResolveConflicts`), whether it is reviewed after it merges
-//! (workflow/reviews/mergeReviews.ts, `choose`), and a lead's move for a small change taken back (workflow/reviews/
-//! fastLane.ts).
+//! (packages/runtime/src/workflow/changes/changes.ts, `setResolveConflicts`), and whether it is reviewed after it merges
+//! (workflow/reviews/mergeReviews.ts, `choose`).
 
 use std::collections::HashSet;
 
-use althar_domain::{AggregateType, ThreadItemKind};
+use althar_domain::AggregateType;
 use althar_kit::errors::{ErrorCode, MergeReviewRefusedWhy};
-use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::{Envelope, Fact, Writing, fields, set, sql};
+use althar_record::{Envelope, Fact, Writing, fields, set};
 use althar_rt_place::policy::revisions::Reviser;
 use althar_rt_store::cards::{touch_card, touch_task};
-use althar_rt_store::items::{Content, update_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
@@ -196,36 +193,4 @@ pub fn review_after_merge(
         })?;
     }
     touch_task(writing, task_id)
-}
-
-/// Lets go of the model the person kept a task's lead on, from the line that said it moved: its next small change may move
-/// it again.
-pub fn undo_the_model_move(writing: &Writing<'_>, item_id: &str) -> Result<(), ActError> {
-    let kept: Option<(String, String)> = writing.read(|connection| {
-        first(
-            connection,
-            "SELECT project_id, content FROM thread_items WHERE id = ?1 AND kind = 'model_move'",
-            [item_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .map_err(ActError::from)
-    })?;
-    let line = kept.and_then(|(project_id, kept)| {
-        Content::read(ThreadItemKind::ModelMove, &kept).map(|line| (project_id, line))
-    });
-    let Some((project_id, mut line)) = line else {
-        return Err(ActError::Read(ReadError::Refused {
-            by: "FastLaneRefused",
-            words: "That line isn’t here any more.".to_owned(),
-        }));
-    };
-    if let Some(task_id) = line.text_of("taskId").filter(|id| js::length(id) > 0) {
-        writing.run(
-            sql!("DELETE FROM task_model_keeps WHERE task_id = ?1"),
-            [task_id],
-        )?;
-    }
-    line.set("kept", false);
-    update_item(writing, &project_id, item_id, &line)?;
-    Ok(())
 }

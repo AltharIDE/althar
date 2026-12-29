@@ -76,7 +76,7 @@ impl CheckServer {
     /// Starts it at an address no one can guess, in `scope`.
     pub(super) async fn start(
         background: &Background,
-        scope: &Arc<Scope>,
+        scope: &Scope,
         path: &str,
         nonce: &str,
     ) -> io::Result<Self> {
@@ -93,7 +93,8 @@ impl CheckServer {
         let sessions = Arc::new(NeverSessionManager::default());
         let service = StreamableHttpService::new(move || Ok(pings.clone()), sessions, config);
         let endpoint: Arc<str> = path.into();
-        let (here, connections) = (background.clone(), scope.clone());
+        // A scope inside this one, never this one: held by what runs in it, it would never be let go of.
+        let (here, connections) = (background.clone(), scope.child());
         let accepting = async move {
             while let Ok((socket, _)) = listener.accept().await {
                 let (service, endpoint) = (service.clone(), endpoint.clone());

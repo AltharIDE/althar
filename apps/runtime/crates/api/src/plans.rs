@@ -8,7 +8,7 @@ use althar_rt_workflow::{choices, drafts, places, plans};
 use althar_wire::generated::{
     DiscardIssueChangesPayload, DiscardIssueDraftPayload, DiscardReviewDraftPayload,
     HoldDraftPayload, HoldPlanPayload, LineOldestFirstPayload, Places, SetReviewAfterMergePayload,
-    SetTaskResolveConflictsPayload, UndoTheModelMovePayload,
+    SetTaskResolveConflictsPayload,
 };
 use althar_wire::rpc::NoPayload;
 use althar_wire::server::Answered;
@@ -92,14 +92,6 @@ pub async fn set_review_after_merge(asked: Commanded<SetReviewAfterMergePayload>
         let by = &asked.caller.identity.actor_id;
         let review = given.review.as_ref().map(|review| review.as_str());
         choices::review_after_merge(writing, by, &given.task_id, review)
-    })
-    .await
-}
-
-/// `UndoTheModelMove`.
-pub async fn undo_the_model_move(asked: Commanded<UndoTheModelMovePayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        choices::undo_the_model_move(writing, &asked.payload.item_id)
     })
     .await
 }

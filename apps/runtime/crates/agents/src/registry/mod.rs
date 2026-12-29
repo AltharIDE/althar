@@ -83,6 +83,7 @@ pub struct Agent {
     entry: Arc<Entry>,
     here: Arc<Here>,
     find: Option<Find>,
+    expects: Option<Arc<str>>,
 }
 
 impl std::fmt::Debug for Agent {
@@ -139,6 +140,7 @@ impl Registry {
                     entry: Arc::new(placed.at(place)?),
                     here: here.clone(),
                     find: None,
+                    expects: None,
                 })
             })
             .collect::<Result<_, serde_json::Error>>()?;
@@ -181,6 +183,7 @@ impl Registry {
             entry: Arc::new(entry),
             here: self.here.clone(),
             find: None,
+            expects: None,
         }
     }
 
@@ -295,6 +298,20 @@ impl Agent {
             find: Some(find),
             ..self.clone()
         }
+    }
+
+    /// The same agent, started only at this version: the one an agent the person connected passed its check at.
+    #[must_use]
+    pub fn expecting(&self, version: &str) -> Self {
+        Self {
+            expects: Some(version.into()),
+            ..self.clone()
+        }
+    }
+
+    /// The version it is started at alone, where it is held to one.
+    pub fn expected_version(&self) -> Option<&str> {
+        self.expects.as_deref()
     }
 
     /// Its entry.

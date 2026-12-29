@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 althar-domain = { path = "../domain" }
+althar-agents = { path = "../agents" }
 althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
 althar-protocol = { path = "../protocol" }

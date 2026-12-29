@@ -13,7 +13,8 @@ import {
   TaskAskItem,
 } from '@althar/contracts'
 import type { ThreadItemKind } from '@althar/domain'
-import { canonicalJson } from '@althar/persistence-sqlite'
+// By its own entry, so what reads these shapes without a store (`scripts/rustCards.ts`) opens no SQLite.
+import { canonicalJson } from '@althar/persistence-sqlite/canonicalJson'
 import { Effect, Option, Schema, SchemaTransformation } from 'effect'
 
 /*

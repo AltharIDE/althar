@@ -1,0 +1,196 @@
+//! Which agents and models there are to work with, of the `models` area (packages/runtime/src/api/models.ts): the models,
+//! with what the person prefers of them and the room each has; downloading an agent; the agents a person connects
+//! themselves; and how often each missed a report.
+
+use althar_kit::errors::ErrorCode;
+use althar_record::{WriteError, Writing};
+use althar_rt_place::agents::installs::catalog::{AgentCatalog, ConnectionRefused};
+use althar_rt_place::agents::models::missed::missed_reports;
+use althar_rt_place::agents::models::preferences;
+use althar_rt_place::agents::models::rooms::model_rooms;
+use althar_rt_store::ReadError;
+use althar_rt_workflow::model_moves;
+use althar_wire::generated::{
+    AcpCatalog, AcpConnection, AgentModels, ApiError, CheckAcpConnectionPayload,
+    GetAgentCatalogPayload, GetModelRoomsPayload, InstallAgentPayload, MissedReports, ModelRoom,
+    RemoveAcpConnectionPayload, SaveAcpConnectionPayload, SetAgentOffPayload,
+    SetDefaultEffortPayload, SetModelBlockedPayload, UndoTheModelMovePayload,
+};
+use althar_wire::rpc::NoPayload;
+use althar_wire::server::{Answered, Failure};
+use althar_wire::wire::Float;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::commanded::{Commanded, act};
+use crate::errors::{act_failed, coded_with, read_failed};
+use crate::{Asked, read};
+
+/// `GetModels`.
+pub async fn get_models((services, caller, _): Asked<NoPayload>) -> Answered<Vec<AgentModels>> {
+    let catalog = services.agents.models.catalog().await;
+    let catalog = catalog.map_err(act_failed(caller.rules.tag))?;
+    Ok(catalog.into_iter().map(Into::into).collect())
+}
+
+/// `GetModelRooms`.
+pub async fn get_model_rooms(
+    (services, caller, payload): Asked<GetModelRoomsPayload>,
+) -> Answered<Vec<ModelRoom>> {
+    let rooms = model_rooms(&services.agents.limits, payload.project_id.as_deref()).await;
+    let rooms = rooms.map_err(act_failed(caller.rules.tag))?;
+    Ok(rooms.into_iter().map(Into::into).collect())
+}
+
+/// `GetMissedReports`.
+pub async fn get_missed_reports(asked: Asked<NoPayload>) -> Answered<Vec<MissedReports>> {
+    read("GetMissedReports", asked, |connection, reading, _| {
+        let missed = missed_reports(connection, reading.clock.now_millis())?;
+        let one = missed.into_iter().map(|missed| MissedReports {
+            agent_id: missed.agent_id,
+            model: missed.model,
+            count: (missed.count as f64).into(),
+            extra: Default::default(),
+        });
+        Ok(one.collect())
+    })
+    .await
+}
+
+/// Writes what the person prefers of an agent there is, and tells the windows of it.
+async fn prefer<P: Send + 'static>(
+    asked: Commanded<P>,
+    agent_id: fn(&P) -> &str,
+    write: impl FnOnce(&Writing<'_>, &P) -> Result<(), WriteError> + Send + 'static,
+) -> Answered<()> {
+    let known = asked
+        .services
+        .agents
+        .base
+        .agents
+        .get(agent_id(&asked.payload));
+    known.map_err(asked.failed())?;
+    act(asked, move |writing, asked| {
+        let given = &asked.payload;
+        preferences::prefer(writing, agent_id(given), |writing| write(writing, given))?;
+        Ok(())
+    })
+    .await
+}
+
+/// `SetDefaultEffort`.
+pub async fn set_default_effort(asked: Commanded<SetDefaultEffortPayload>) -> Answered<()> {
+    prefer(
+        asked,
+        |given| &given.agent_id,
+        |writing, given| {
+            preferences::set_default_effort(writing, &given.agent_id, &given.model, &given.effort)
+        },
+    )
+    .await
+}
+
+/// `SetModelBlocked`.
+pub async fn set_model_blocked(asked: Commanded<SetModelBlockedPayload>) -> Answered<()> {
+    prefer(
+        asked,
+        |given| &given.agent_id,
+        |writing, given| {
+            preferences::set_model_blocked(writing, &given.agent_id, &given.model, given.blocked)
+        },
+    )
+    .await
+}
+
+/// `SetAgentOff`: the agent turned off as a whole, or on again. The plan's view is told again: that wakes what waits on its
+/// reset to go where its work goes now, and takes a warning to sign in to it from the window's bar. No session runs in this
+/// runtime yet: once one does, turned off, each on it hands its thread on (`turn_agent_off`, crates/sessions).
+pub async fn set_agent_off(asked: Commanded<SetAgentOffPayload>) -> Answered<()> {
+    let plan_usage = asked.services.agents.plan_usage.clone();
+    prefer(
+        asked,
+        |given| &given.agent_id,
+        |writing, given| preferences::set_agent_off(writing, &given.agent_id, given.off),
+    )
+    .await?;
+    plan_usage.retell().await;
+    Ok(())
+}
+
+/// `UndoTheModelMove`.
+pub async fn undo_the_model_move(asked: Commanded<UndoTheModelMovePayload>) -> Answered<()> {
+    act(asked, |writing, asked| {
+        model_moves::undo(writing, &asked.payload.item_id)
+    })
+    .await
+}
+
+/// `InstallAgent`: installed, it is asked its models again.
+pub async fn install_agent(asked: Commanded<InstallAgentPayload>) -> Answered<()> {
+    let agents = &asked.services.agents;
+    let agent_id = &asked.payload.agent_id;
+    let agent = agents.base.agents.get(agent_id).map_err(asked.failed())?;
+    if let Err(failed) = agents.installs.install(&agent, None).await {
+        tracing::warn!(
+            agent = failed.agent_id,
+            reason = failed.reason,
+            "An agent couldn't be downloaded"
+        );
+        return Err(ApiError::new("InstallFailed", &failed.summary).into());
+    }
+    agents.models.forget(agent_id);
+    Ok(())
+}
+
+/// One type as another whose JSON is the same: the catalog's own and the contract's.
+fn as_wire<T: DeserializeOwned>(tag: &'static str, own: &impl Serialize) -> Answered<T> {
+    let read = serde_json::to_value(own).and_then(serde_json::from_value);
+    read.map_err(|error| read_failed(tag)(ReadError::unreadable(tag, error)))
+}
+
+/// `GetAgentCatalog`.
+pub async fn get_agent_catalog(
+    (services, caller, payload): Asked<GetAgentCatalogPayload>,
+) -> Answered<AcpCatalog> {
+    let catalog = services.agents.catalog.read(payload.refresh == Some(true));
+    as_wire(caller.rules.tag, &catalog)
+}
+
+/// The agents a person connects as a command changes them: what it writes names who asked and the command.
+fn catalog<P>(asked: &Commanded<P>) -> AgentCatalog {
+    asked.services.agents.catalog.caused(asked.cause())
+}
+
+/// The revision a change of the connections is in, or why it wasn't made.
+fn changed(outcome: Result<i64, ConnectionRefused>) -> Answered<Float> {
+    match outcome {
+        Ok(revision) => Ok((revision as f64).into()),
+        Err(ConnectionRefused { why, said }) => {
+            let code = ErrorCode::AgentConnectionRefused { why };
+            Err(Failure::Fail(coded_with(
+                "AcpConnectionRefused",
+                &code,
+                said,
+            )))
+        }
+    }
+}
+
+/// `SaveAcpConnection`.
+pub async fn save_acp_connection(asked: Commanded<SaveAcpConnectionPayload>) -> Answered<Float> {
+    let connection: &AcpConnection = &asked.payload.connection;
+    let connection = as_wire(asked.caller.rules.tag, connection)?;
+    changed(catalog(&asked).save(connection).await)
+}
+
+/// `CheckAcpConnection`.
+pub async fn check_acp_connection(asked: Commanded<CheckAcpConnectionPayload>) -> Answered<Float> {
+    changed(catalog(&asked).check(&asked.payload.agent_id).await)
+}
+
+/// `RemoveAcpConnection`.
+pub async fn remove_acp_connection(
+    asked: Commanded<RemoveAcpConnectionPayload>,
+) -> Answered<Float> {
+    changed(catalog(&asked).remove(&asked.payload.agent_id).await)
+}

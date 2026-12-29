@@ -2,6 +2,8 @@
 //! serves, by area, each reading through the layers below ([`Services`]); the one place a failure becomes the contract's
 //! error ([`errors`]); and the router ([`router`]), which gives a call to its handler, or refuses one not served yet.
 
+mod accounts;
+mod agent_words;
 mod commanded;
 pub mod commands;
 mod devices;
@@ -12,6 +14,7 @@ mod home;
 mod keeps;
 mod launches;
 mod marks;
+mod models;
 mod plans;
 mod presets;
 mod projects;
@@ -32,6 +35,7 @@ use std::sync::Arc;
 use althar_kit::background::AfterOpen;
 use althar_protocol::Caller;
 use althar_record::Ledger;
+use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::policy::revisions::Policies;
@@ -46,6 +50,7 @@ use althar_rt_store::{Lane, ReadError};
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
+use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
 pub use commands::ApiCommands;
@@ -71,6 +76,9 @@ impl GrantedFolders {
         }
     }
 }
+
+/// Opens a terminal of the person's that runs a line, and says whether it did.
+pub type OpenTerminal = Arc<dyn Fn(String) -> BoxFuture<'static, bool> + Send + Sync>;
 
 /// What the handlers answer from. One a runtime, behind an `Arc`.
 pub struct Services {
@@ -101,6 +109,10 @@ pub struct Services {
     pub folders: GrantedFolders,
     /// What the person's work runs on this computer, told as what it runs for goes.
     pub going: Arc<dyn Going>,
+    /// The agents: their programs, the person's accounts of each, and the models they offer.
+    pub agents: AgentServices,
+    /// Where the app can open one here.
+    pub open_terminal: Option<OpenTerminal>,
     /// Moved each time the feed grows by what this runtime writes, so a watch reads it at once.
     pub grown: watch::Receiver<u64>,
 }

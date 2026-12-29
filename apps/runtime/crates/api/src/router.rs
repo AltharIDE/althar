@@ -11,7 +11,7 @@ use althar_wire::generated::calls::{self, CALLS};
 use althar_wire::rpc::{Call, CallKind, rules};
 use althar_wire::server::{Answered, Failure, Routed, Router, answer, decode, encode, stream};
 use althar_wire::validate::Validate;
-use futures_util::stream::{once, pending};
+use futures_util::stream::once;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -20,8 +20,8 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, devices, folders, home, keeps, launches, marks, plans, presets, projects,
-    repositories, rules as project_rules, search, settings, task_folders, tasks, threads,
+    Services, accounts, devices, folders, home, keeps, launches, marks, models, plans, presets,
+    projects, repositories, rules as project_rules, search, settings, task_folders, tasks, threads,
     workspace,
 };
 
@@ -29,7 +29,8 @@ use crate::{
 pub struct Api(pub Arc<Services>);
 
 /// A command, taken once whoever sends it again ([`crate::commands`]): refused by its rules, that is what its receipt
-/// says. One that gives something names its fields in the order the TypeScript's receipt has them.
+/// says. One that gives something names its fields in the order the TypeScript's receipt has them, and none where it is
+/// no object.
 fn command<C, F>(
     services: Arc<Services>,
     caller: Arc<Caller>,
@@ -76,11 +77,11 @@ where
 /// The calls served: each with whether it answers once, streams or is a command, with what that gives, and its handler,
 /// given what the services are, who asks and what the call takes.
 macro_rules! served {
-    (@ command($($field:literal),*) $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
-        command::<calls::$call, _>($services, $caller, $payload, {
-            let fields: &'static [&'static str] = &[$($field),*];
-            if fields.is_empty() { Gives::Plain } else { Gives::Fields(fields) }
-        }, $handler)
+    (@ command() $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
+        command::<calls::$call, _>($services, $caller, $payload, Gives::Plain, $handler)
+    };
+    (@ command([$($field:literal),*]) $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
+        command::<calls::$call, _>($services, $caller, $payload, Gives::Fields(&[$($field),*]), $handler)
     };
     (@ $kind:ident() $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
         $kind::<calls::$call, _>($payload, move |payload| $handler(($services, $caller, payload)))
@@ -93,7 +94,7 @@ macro_rules! served {
             let (services, caller) = (services.clone(), caller.clone());
             match tag {
                 $(stringify!($call) => Some(
-                    served!(@ $kind($($($field),*)?) $call $handler, services caller payload)
+                    served!(@ $kind($([$($field),*])?) $call $handler, services caller payload)
                 ),)*
                 _ => None,
             }
@@ -228,10 +229,35 @@ served! {
     command DiscardReviewDraft => plans::discard_review_draft;
     command DiscardIssueDraft => plans::discard_issue_draft;
     command DiscardIssueChanges => plans::discard_issue_changes;
-    command UndoTheModelMove => plans::undo_the_model_move;
     command LineOldestFirst => plans::line_oldest_first;
     command SetToolRoles => settings::set_tool_roles;
     command SetToolInProject => settings::set_tool_in_project;
+    answer FindAccounts => accounts::find_accounts;
+    answer GetAccountSignIn => accounts::get_account_sign_in;
+    answer GetPlanUsage => accounts::get_plan_usage;
+    command AddAccount gives("id", "name", "home", "signIn", "paidBy", "outUntil", "adoptedFrom", "signInHost", "endsAt", "endsSoon", "providers") => accounts::add_account;
+    command RenameAccount => accounts::rename_account;
+    command RemoveAccount => accounts::remove_account;
+    command OrderAccounts => accounts::order_accounts;
+    command SignInAccount gives("line", "opened") => accounts::sign_in_account;
+    command SignOutAccount => accounts::sign_out_account;
+    command StartAccountSignIn gives("flowId", "state") => accounts::start_account_sign_in;
+    command PasteAccountSignInCode => accounts::paste_account_sign_in_code;
+    command CancelAccountSignIn => accounts::cancel_account_sign_in;
+    command DismissSignInEnding => accounts::dismiss_sign_in_ending;
+    answer GetModels => models::get_models;
+    answer GetModelRooms => models::get_model_rooms;
+    answer GetMissedReports => models::get_missed_reports;
+    answer ListPresets => presets::list_presets;
+    command SetDefaultEffort => models::set_default_effort;
+    command SetModelBlocked => models::set_model_blocked;
+    command SetAgentOff => models::set_agent_off;
+    command UndoTheModelMove => models::undo_the_model_move;
+    answer GetAgentCatalog => models::get_agent_catalog;
+    command InstallAgent => models::install_agent;
+    command SaveAcpConnection gives() => models::save_acp_connection;
+    command CheckAcpConnection gives() => models::check_acp_connection;
+    command RemoveAcpConnection gives() => models::remove_acp_connection;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
     stream WatchLive => workspace::watch_live;
@@ -261,9 +287,4 @@ pub fn owed() -> Vec<&'static str> {
         .map(|rules| rules.tag)
         .filter(|tag| !SERVED.contains(tag))
         .collect()
-}
-
-/// A stream that says nothing, and goes on until its client stops it.
-pub(crate) fn silent<T>() -> impl futures_util::Stream<Item = T> {
-    pending()
 }

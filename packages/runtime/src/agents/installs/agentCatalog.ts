@@ -327,7 +327,20 @@ export class AgentCatalog extends Context.Service<
                       const result = Exit.isSuccess(exit)
                         ? { ...checking, state: 'ready' as const, version: exit.value }
                         : { ...checking, state: 'failed' as const, reason: failure(exit.cause) }
-                      yield* persist(result)
+                      // Never left checking: what the check found is gone, and the person may ask again.
+                      const unkept = {
+                        ...checking,
+                        state: 'unchecked' as const,
+                        reason: 'The result of the compatibility check could not be kept. Check again.',
+                      }
+                      yield* persist(result).pipe(
+                        Effect.onError(() =>
+                          Effect.sync(() => {
+                            saved.set(id, unkept)
+                            running.delete(id)
+                          }),
+                        ),
+                      )
                       if (result.state === 'ready' && result.version !== null) agents.register?.(entryOf(value.connection, result.version))
                       running.delete(id)
                     }),

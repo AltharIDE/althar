@@ -10,6 +10,7 @@ use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
 use serde_json::{Value, json};
 
+use crate::agents::AppSealer;
 use crate::environment::{Environment, last_opened_by};
 use crate::ground::Ground;
 use crate::runtime::{Runtime, StartError};
@@ -59,10 +60,15 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     let background = Background::new(ground.clock.clone());
     let scope = Scope::new();
     let (after_open, opener) = AfterOpen::gate();
+    let sealing = Arc::<Sealing>::default();
+    let sealer = Arc::new(AppSealer {
+        sealing: sealing.clone(),
+        control: control.clone(),
+    });
     let mut host = Host {
         control: control.clone(),
         opener,
-        sealing: Arc::default(),
+        sealing,
         told: Told::default(),
         runtime: None,
         #[cfg(feature = "testing")]
@@ -71,7 +77,14 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     };
 
     let ending = {
-        let starting = Runtime::start(&environment, ground, after_open, &background, &scope);
+        let starting = Runtime::start(
+            &environment,
+            ground,
+            sealer,
+            after_open,
+            &background,
+            &scope,
+        );
         tokio::pin!(starting);
         let mut started = false;
         loop {
@@ -123,7 +136,7 @@ enum Heard {
 struct Host {
     control: Control,
     opener: Opener,
-    /// Secrets the app is asked to seal or open: by the layers that keep them, as they come.
+    /// Secrets the app is asked to seal or open, by the layers that keep them.
     sealing: Arc<Sealing>,
     told: Told,
     runtime: Option<Arc<Runtime>>,
@@ -287,6 +300,8 @@ mod tests {
             profile: profile.path().to_owned(),
             worktrees: "/w".into(),
             app_version: "0.0.0".into(),
+            language: None,
+            agents: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }

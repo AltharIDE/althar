@@ -20,6 +20,7 @@ use althar_rt_place::policy::permissions::{self, Permissions};
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::tasks::{self, Tasks};
+use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
@@ -38,6 +39,7 @@ use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use tokio::sync::watch;
 
+use crate::agents::{self, Standing};
 use crate::environment::Environment;
 use crate::ground::Ground;
 
@@ -56,6 +58,9 @@ pub enum StartError {
     /// Where the feed stands couldn't be read.
     #[error("The change feed couldn't be read: {0}")]
     Feed(ReadError),
+    /// The agents, or those the person connected, couldn't be read.
+    #[error("The agents couldn't be read: {0}")]
+    Agents(ReadError),
     /// This launch couldn't be recorded, or what an earlier one left couldn't be settled.
     #[error("The runtime's launch couldn't be recorded: {0}")]
     Launch(#[from] LaunchError),
@@ -78,6 +83,7 @@ impl Runtime {
     pub async fn start(
         environment: &Environment,
         ground: Ground,
+        sealer: Arc<dyn Sealer>,
         after_open: AfterOpen,
         background: &Background,
         scope: &Scope,
@@ -175,6 +181,15 @@ impl Runtime {
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens.
         follow_ups.resume().await;
         let policies = Policies::new(ledger.clone(), reads.clone(), launch.instance.clone());
+        let standing = Standing {
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+            launch: launch.clone(),
+            after_open: after_open.clone(),
+            sealer,
+        };
+        let agents = agents::begin(environment, standing, background, scope).await;
+        let (agents, open_terminal) = agents.map_err(StartError::Agents)?;
         let permissions = Permissions::new(permissions::Parts {
             ledger: ledger.clone(),
             reads,
@@ -270,6 +285,8 @@ impl Runtime {
             commands: Arc::new(commands),
             permissions,
             policies,
+            agents,
+            open_terminal,
             grown: growing,
         };
         Ok(Self {

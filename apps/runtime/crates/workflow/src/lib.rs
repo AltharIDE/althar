@@ -5,6 +5,7 @@ pub mod choices;
 pub mod course;
 pub mod drafts;
 pub mod folders;
+pub mod model_moves;
 pub mod places;
 pub mod plans;
 pub mod runs;

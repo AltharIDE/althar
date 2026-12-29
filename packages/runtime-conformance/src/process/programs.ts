@@ -21,6 +21,9 @@ export interface Program {
 /** The fake agent as a program of Node's (provider-adapters' fakeAgentMain.ts). */
 export const FAKE_AGENT = join(HERE, 'dist/fakeAgent.js')
 
+/** Where the adapters' packages are found from, for a runtime that isn't among them: as the desktop's bundle finds them. */
+export const PACKAGES = DESKTOP
+
 const BUNDLE = join(DESKTOP, 'dist/runtime/runtime.js')
 
 const onNode = (name: string, bundle: string): Program => ({ name, command: process.execPath, args: ['--use-system-ca', bundle] })

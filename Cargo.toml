@@ -67,6 +67,8 @@ tonic-prost = "=0.14.9"
 webpki-roots = "=1.0.12"
 
 # The machine: processes, files, terminals.
+# A folder's link Windows makes without an administrator, as Node's `junction` is.
+junction = "=2.1.0"
 libc = "=0.2.191"
 rustix = "=1.1.6"
 windows-sys = "=0.61.2"
@@ -78,6 +80,9 @@ agent-client-protocol-schema = { version = "=1.26.1", default-features = false }
 rmcp = { version = "=3.17.0", default-features = false }
 # The events `rmcp`'s HTTP client reads, by the crate it names them from.
 sse-stream = "=0.2.6"
+
+# An agent's pinned archive, unpacked a file at a time (Antigravity's server), on the zlib written in Rust.
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"

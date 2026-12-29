@@ -71,7 +71,7 @@ const DROPPED: Readonly<Record<string, ReadonlyArray<Made>>> = {
   drop: [
     ['write', 'a.txt', 'hello'],
     ['write', 'more/a.txt', 'again'],
-    ['write', 'more/A.TXT', 'loud'],
+    ['write', 'loud/A.TXT', 'loud'],
     ['write', 'pictures/one.png', 'x'],
     ['write', 'pictures/deep/two.png', 'yy'],
     ['link', 'pictures/link', '$FOLDER/drop/a.txt'],
@@ -108,7 +108,7 @@ const CASES: Readonly<Record<string, Case>> = {
   'a file, for a task in one repository': { seed: ONE, files: dropped('a.txt') },
   'files of one name, a folder and others': {
     seed: ONE,
-    files: dropped('a.txt', 'more/a.txt', 'more/A.TXT', 'pictures', 'data.bin', 'none'),
+    files: dropped('a.txt', 'more/a.txt', 'loud/A.TXT', 'pictures', 'data.bin', 'none'),
   },
   'a file, for a task in several': {
     seed: TWO.map((one) => one.replace('$FOLDER/app', '$FOLDER/tree/app')),

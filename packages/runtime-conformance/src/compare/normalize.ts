@@ -107,7 +107,10 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
  */
 export const isApart = (field: string, value: unknown) => isOrder(field, value) || field === 'disk' || field === 'worked'
 
-/** A value as JSON has it, each text in it through `text`, its keys too; of a field `apart`, only that it holds something. */
+/**
+ * A value as JSON has it, each text in it through `text`, its keys too; of a field `apart`, only that it holds something. Its
+ * fields go in the order of their names, whichever order its runtime wrote them in, so the ids in it are named alike.
+ */
 export const alike = (
   value: unknown,
   text: (text: string) => string,
@@ -118,9 +121,11 @@ export const alike = (
   if (Array.isArray(value)) return value.map((one) => alike(one, text, apart))
   if (typeof value === 'object' && value !== null)
     return Object.fromEntries(
-      Object.entries(value).flatMap(([field, one]) =>
-        one === undefined ? [] : [[text(field), one !== null && apart(field, one) ? `<${field}>` : alike(one, text, apart)]],
-      ),
+      Object.entries(value)
+        .toSorted(([a], [b]) => (a < b ? -1 : 1))
+        .flatMap(([field, one]) =>
+          one === undefined ? [] : [[text(field), one !== null && apart(field, one) ? `<${field}>` : alike(one, text, apart)]],
+        ),
     )
   return value
 }

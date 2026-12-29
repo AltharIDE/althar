@@ -6,7 +6,7 @@ mod common;
 use althar_agents::connection::{SessionEvent, ToolCall, ToolCallUpdate};
 use althar_agents::registry::Commands;
 use althar_record::json::Json;
-use althar_rt_place::model_names::known_model_name;
+use althar_rt_place::agents::models::names::{Named as Model, known_model_name};
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_sessions::briefs::compact::{ContextUsed, context_full};
 use althar_rt_sessions::input::admission::{UnderWay, accepting_of};
@@ -297,7 +297,16 @@ fn answered(does: &str, given: &Json) -> Value {
                 (field(one, "id"), field(one, "name"))
             };
             let (agent, model) = (one("agent"), one("model"));
-            json!(known_model_name((&agent.0, &agent.1), (&model.0, &model.1)))
+            json!(known_model_name(
+                Model {
+                    id: &agent.0,
+                    name: &agent.1
+                },
+                Model {
+                    id: &model.0,
+                    name: &model.1
+                },
+            ))
         }
         other => panic!("no vector asks {other}"),
     }
