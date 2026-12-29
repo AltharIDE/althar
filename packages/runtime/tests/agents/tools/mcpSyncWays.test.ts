@@ -5,7 +5,17 @@ import { agentServers, type AgentServers, parseJsonc, type ServerSpec } from '@a
 import { describe, expect, it } from 'vitest'
 
 import { fakeAgents, homeWith } from '../../support/agentHome'
-import { emptyRecord, pickWay, planSync, readRecord, reconcile, signIn, turnOn, undoSince } from '../../../src/agents/tools/mcpSync'
+import {
+  emptyRecord,
+  pickWay,
+  planSync,
+  readRecord,
+  reconcile,
+  signIn,
+  type SyncIo,
+  turnOn,
+  undoSince,
+} from '../../../src/agents/tools/mcpSync'
 import { removeServer } from '../../../src/coordinator/tools/mcpAdd'
 
 /*
@@ -18,6 +28,12 @@ const names = (home: string, agent: 'claude' | 'codex' | 'opencode') =>
   agentServers(agent, { homeDir: home })
     .servers.map((server) => server.name)
     .sort()
+
+/** The agents' commands, which refuse what has `words` in it. */
+const refusingTo =
+  (io: SyncIo, words: string): SyncIo['run'] =>
+  async (command, args) =>
+    [command, ...args].join(' ').includes(words) ? { code: 1, output: 'no permission to write' } : await io.run(command, args)
 
 const agents = (claude: ReadonlyArray<ServerSpec>, codex: ReadonlyArray<ServerSpec> = []): ReadonlyArray<AgentServers> => [
   { agent: 'claude', file: '~/.claude.json', path: '/nowhere/.claude.json', servers: claude },
@@ -153,6 +169,52 @@ describe('the steps around sync', () => {
     const { errors } = await turnOn(failing)
     expect(errors).toEqual(['Codex: no permission to write'])
     expect(names(home, 'opencode')).toEqual(['a'])
+  })
+
+  it('puts the person’s own server back where the one they picked couldn’t be written over it', async () => {
+    const mine = { type: 'stdio', command: 'one', timeout: 7 }
+    const home = homeWith({
+      claude: { mcpServers: { twice: mine } },
+      opencode: JSON.stringify({ mcp: { twice: { type: 'local', command: ['two'] } } }),
+    })
+    const { io } = fakeAgents(home)
+    await turnOn(io)
+    const refusing = { ...io, run: refusingTo(io, '"two"') }
+    const { errors } = await pickWay(refusing, 'twice', 'opencode')
+    expect(errors).toEqual(['Claude Code: no permission to write'])
+    const claude = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')) as { mcpServers: Record<string, unknown> }
+    expect(claude.mcpServers).toEqual({ twice: mine })
+    expect(readRecord(io).added.map((each) => each.agent)).toEqual(['codex'])
+  })
+
+  it('puts back as much of the person’s own as Codex’s command writes, and says where the whole of it is', async () => {
+    const home = homeWith({
+      claude: { mcpServers: { twice: { command: 'one' } } },
+      codex: { mcp_servers: { twice: { command: 'two', startup_timeout_sec: 30 } } },
+    })
+    const { io } = fakeAgents(home)
+    await turnOn(io)
+    const refusing = { ...io, run: refusingTo(io, 'codex mcp add twice -- one') }
+    const { errors } = await pickWay(refusing, 'twice', 'claude')
+    expect(errors).toHaveLength(1)
+    const [, copy] = /^Codex: no permission to write Codex: Althar can’t write your own twice back as it was\. .*, (.*)\.$/.exec(
+      errors[0]!,
+    )!
+    expect(readFileSync(copy!, 'utf8')).toContain('startup_timeout_sec = 30')
+    expect(agentServers('codex', { homeDir: home }).servers).toEqual([{ name: 'twice', transport: 'stdio', command: 'two', args: [] }])
+  })
+
+  it('leaves a server of the person’s where it is in OpenCode’s file as the one they picked is written over it', async () => {
+    const own = '{ "mcp": { "twice": { "type": "local", "command": ["two"] }, "z": { "type": "local", "command": ["z"] } } }'
+    const home = homeWith({ claude: { mcpServers: { twice: { command: 'one' } } }, opencode: own })
+    const { io } = fakeAgents(home)
+    await turnOn(io)
+    await pickWay(io, 'twice', 'claude')
+    const { servers } = agentServers('opencode', { homeDir: home })
+    expect(servers.map((server) => [server.name, server.command])).toEqual([
+      ['twice', 'one'],
+      ['z', 'z'],
+    ])
   })
 
   it('says a failure that isn’t an error in its own words', async () => {
