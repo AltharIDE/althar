@@ -67,8 +67,11 @@ impl Core {
                     tracing::debug!(%error, "An agent couldn't be asked to end its turn");
                 }
             }
-            // The turn is recorded before the session is.
-            let _delivering = running.delivering.lock().await;
+            // The turn is recorded before the session is, unless that waits for room on the disk.
+            let _delivering = tokio::select! {
+                delivering = running.delivering.lock() => Some(delivering),
+                () = running.out_of_room() => None,
+            };
             running.ask_to_stop(intent.clone());
         };
         let ended = tokio::select! {

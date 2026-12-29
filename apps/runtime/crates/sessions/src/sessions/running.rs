@@ -18,11 +18,13 @@ use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::items::recorder::{BetweenTurns, ContextTrail, Recorder};
 use althar_rt_store::live::TurnStopper;
 use althar_tools::server::Granted;
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, watch};
 
 use super::Core;
+use super::laid_skills::LaidSkills;
 use super::left_running::{InHand, LeftRunning, still_busy};
-use super::ports::{Account, GivenSkills, Place, Times};
+use super::ports::{Account, Place, Times};
+use super::readings::Reading;
 use crate::lead_choice::LeadChoice;
 use crate::state::context::{ContextKept, LastUse, Occupied};
 use crate::state::limits::LEFT_STOPS_WITHIN;
@@ -227,6 +229,10 @@ pub struct Running {
     pub(super) delivering: tokio::sync::Mutex<()>,
     /// Held while a turn's end is recorded and said: its session's own end is recorded after.
     pub(super) finishing: Arc<tokio::sync::Mutex<()>>,
+    /// Whether a turn's end waits for room on the disk: nobody who stops the session waits for that.
+    pub(super) no_room: watch::Sender<bool>,
+    /// What its agent says of what it costs and of its account's plan, to be kept in the order it was said.
+    pub(super) readings: Queue<Reading>,
     pub(super) stop: Queue<StopRequest>,
     /// Open once the first stop intent's durable write has finished: a shutdown waits for it before it interrupts anything.
     pub(super) stop_recorded: Latch,
@@ -242,7 +248,7 @@ pub struct Running {
 /// What a session holds of the computer until it is let go of.
 pub(super) struct Holds {
     pub connection: Connection,
-    pub skills: Option<GivenSkills>,
+    pub skills: LaidSkills,
 }
 
 impl Running {
@@ -279,6 +285,12 @@ impl Running {
     /// Asks it to end so; the first asked counts.
     pub(super) fn ask_to_stop(&self, request: StopRequest) {
         self.stop.offer(request);
+    }
+
+    /// Over once a turn's end waits for room on the disk.
+    pub(super) async fn out_of_room(&self) {
+        // Its sender is the session's own, which is here as long as this is asked.
+        let _ = self.no_room.subscribe().wait_for(|full| *full).await;
     }
 
     /// Takes back Althar's tools from it.
@@ -339,12 +351,14 @@ impl Core {
     /// Lets go of all a session holds, once: its own work stops, then what it left running, then its agent with all it
     /// started, and its skills are thrown away. How stopping its process went. Whoever asks after the first waits for it.
     pub(super) async fn let_go(&self, running: &Arc<Running>) -> Option<StopReport> {
-        let (outfit, clock) = (self.outfit.clone(), self.background.clock().clone());
+        let clock = self.background.clock().clone();
         let going = running.clone();
         let work = async move {
             let all = going.let_go.get_or_init(|| async {
                 going.scope.close().await;
                 going.between.close().await;
+                // The last of them: what keeps them is over once it has them all.
+                going.readings.offer(Reading::Over);
                 // Windows keeps them in the agent's own job, which goes with it.
                 if let Some(pid) = going
                     .process
@@ -365,9 +379,7 @@ impl Core {
                 let Holds { connection, skills } = held?;
                 going.revoke_tools();
                 let report = connection.close().await;
-                if let Some(skills) = &skills {
-                    outfit.skills_over(skills).await;
-                }
+                skills.away().await;
                 report
             });
             *all.await

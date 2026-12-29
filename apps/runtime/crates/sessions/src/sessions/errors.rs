@@ -9,6 +9,18 @@ use althar_rt_store::reserve::OutOfRoom;
 /// What a start cut short by a stop says: no agent starts, and nothing is said as a start that failed.
 pub const STOPPED_STARTING: &str = "Stopped before it started.";
 
+/// What a start says that Althar itself broke down in: which of its parts did is for the log.
+const BROKE_DOWN: &str = "Something went wrong in Althar as it started the agent.";
+
+/// A start that panicked, which is a start that failed: never one a stop called off.
+pub(super) fn panicked_starting(agent_id: &str, panicked: &str) -> SessionFailed {
+    tracing::error!(agent = agent_id, panicked, "An agent's start panicked");
+    SessionFailed {
+        reason: format!("Its start panicked: {panicked}"),
+        ..SessionFailed::said(agent_id, BROKE_DOWN)
+    }
+}
+
 /// An agent that couldn't start, or whose start was called off.
 #[derive(Clone, Debug, Default, PartialEq, Eq, thiserror::Error)]
 #[error("{summary}")]
@@ -24,6 +36,8 @@ pub struct SessionFailed {
     pub model_refused: Option<String>,
     /// Its thread's stop ended it before it started: what asked for it was stopped, nothing failed of its own.
     pub stopped: bool,
+    /// Only Althar closing called it off: what it was for goes on in the next launch.
+    pub quit: bool,
 }
 
 impl SessionFailed {
@@ -62,6 +76,11 @@ impl SessionError {
     /// Whether a stop called it off.
     pub fn is_stopped(&self) -> bool {
         matches!(self, Self::Failed(failed) if failed.stopped)
+    }
+
+    /// Whether only Althar closing called it off, which leaves its session's row starting, for the next launch to take up.
+    pub fn is_quit(&self) -> bool {
+        matches!(self, Self::Failed(failed) if failed.quit)
     }
 }
 

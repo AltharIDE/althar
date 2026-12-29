@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use althar_agents::connection::{ConfigOption, Transport};
-use althar_agents::registry::{Adapters, Agent, Entry, NoLaunch, Registry, Sandbox};
+use althar_agents::registry::{Adapters, Agent, Entry, LaunchSpec, NoLaunch, Registry, Sandbox};
 use althar_agents::system::{Computer, Variables};
 use althar_agents::usage::UsageWindow;
 use althar_kit::background::Latch;
@@ -15,6 +15,7 @@ use althar_kit::errors::ErrorCode;
 use althar_record::Ledger;
 use althar_record::rusqlite::{Connection, params};
 use althar_record::{Writing, set};
+use althar_rt_place::agents::reaching::{Start, launch_in, without_sign_ins};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 use futures_util::future::{BoxFuture, FutureExt};
@@ -52,6 +53,10 @@ pub struct Says {
     pub gone: Vec<String>,
     /// What each start waits for before its agent's process is started.
     pub held: Option<Arc<Latch>>,
+    /// What each start breaks down with as its agent is reached.
+    pub panics: Option<String>,
+    /// What each agent was started with, in order.
+    pub reached: Vec<LaunchSpec>,
     /// A program started in the agent's place, with its arguments: one that isn't there, or that never answers.
     pub instead: Option<(String, Vec<String>)>,
     /// The agents turned off, by their ids.
@@ -255,13 +260,25 @@ impl AgentsHere for FakeAgents {
         agent: Arc<Agent>,
         reaching: Reaching,
     ) -> BoxFuture<'_, Result<Transport, NoLaunch>> {
-        let instead = self.says(|says| says.instead.clone());
+        let (instead, panics) = self.says(|says| (says.instead.clone(), says.panics.clone()));
+        if let Some(said) = panics {
+            std::panic::panic_any(said);
+        }
+        // As the registry's are (`Reaching`), but for Althar's own agent, which there is none of here.
+        let signed_out = self.homes.join("signed-out").to_string_lossy().into_owned();
         let reach = move || {
-            let mut spec = agent.launch()?;
+            let start = Start {
+                cwd: reaching.cwd.clone(),
+                env: reaching.env,
+                options: reaching.options,
+                processes: None,
+            };
+            let signed_out = (start.options.untrusted).then(|| without_sign_ins(&signed_out));
+            let mut spec = launch_in(&agent, &start, signed_out.as_ref())?;
             if let Some((command, args)) = instead {
                 (spec.command, spec.args) = (command, args);
             }
-            spec.env = spec.env.with(&reaching.env);
+            self.says(|says| says.reached.push(spec.clone()));
             Ok(Transport::Process {
                 spec: Box::new(spec),
                 cwd: PathBuf::from(reaching.cwd),

@@ -9,6 +9,7 @@ use althar_record::{Fact, Writing, fields, set};
 use althar_rt_store::follow_ups::{End, Owed, TurnEnd};
 use althar_rt_store::live::LiveEvent;
 use althar_rt_store::reads::{first, rows};
+use althar_rt_store::reserve::OutOfRoom as _;
 use althar_rt_store::{ActError, Lane};
 
 use super::super::Core;
@@ -179,13 +180,22 @@ impl Core {
         running: &Arc<Running>,
         ending: &Arc<Ending>,
     ) -> Result<Recorded, ActError> {
-        let recorded = self.reserve.kept(|| {
+        let write = || {
             let (core, running, ending) = (self.clone(), running.clone(), ending.clone());
             self.ledger.write(None, move |writing| {
                 core.writes_end(writing, &running, &ending)
             })
-        });
-        recorded.await
+        };
+        match self.reserve.written(write).await {
+            // Its session may end meanwhile, and whoever stops it waits for no room.
+            Err(error) if error.out_of_room() => {
+                running.no_room.send_replace(true);
+                let recorded = self.reserve.kept(write).await;
+                running.no_room.send_replace(false);
+                recorded
+            }
+            recorded => recorded,
+        }
     }
 
     fn writes_end(

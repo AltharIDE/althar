@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use althar_agents::connection::{Session, SessionEvent};
-use althar_agents::registry::{Agent, StartingAt};
+use althar_agents::registry::{Agent, LaunchSpec, StartingAt};
 use althar_agents::servers::skills_in;
+use althar_agents::system::Variables;
 use althar_domain::ProviderSessionState;
 use althar_kit::background::{Latch, Listening, Queue, Scope};
 use althar_kit::js::date_parse;
-use althar_kit::machine::groups::StopSignal;
 use althar_record::json::Json;
 use althar_record::{Writing, fields, set};
 use althar_rt_place::policy::permissions::{Reach, move_session};
@@ -29,8 +29,8 @@ use super::Core;
 use super::calls::StartCall;
 use super::connecting::{Connected, Connecting};
 use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
-use super::keeping::Keeper;
-use super::running::{Aside, Now, Running, Spent, StopReason, StopRequest};
+use super::keeping::{Keeper, process_gone};
+use super::running::{Aside, Now, Running, Spent, StopRequest};
 use crate::briefs::{AsideState, aside_state};
 use crate::lead_choice::LeadChoice;
 use crate::state::options::option_value;
@@ -64,7 +64,7 @@ impl Active {
         let session = &connected.session;
         let (options, mode) = (session.options(), session.mode());
         let on = |id| option_value(&options, id).map(str::to_owned);
-        let given = connected.holds.skills.as_ref();
+        let given = connected.holds.skills.given();
         Self {
             external_id: session.id().to_owned(),
             model: on(Some(agent.options.model.as_str())),
@@ -119,10 +119,10 @@ impl Core {
         call: StartCall,
     ) -> Result<Arc<Running>, SessionError> {
         let agent_id = connected.connecting.agent.id.clone();
-        let stopped = || SessionFailed::stopped(&agent_id, STOPPED_STARTING).into();
         if call.is_off() {
-            self.discard(connected, STOPPED_STARTING).await;
-            return Err(stopped());
+            self.discard(connected, STOPPED_STARTING, call.is_quit())
+                .await;
+            return Err(call.failure(&agent_id, STOPPED_STARTING).into());
         }
         let connecting = connected.connecting.clone();
         let session = connecting.session_id.clone();
@@ -130,7 +130,7 @@ impl Core {
         let before = match self.before_taking(&connecting).await {
             Ok(before) => before,
             Err(error) => {
-                self.discard(connected, &error.to_string()).await;
+                self.discard(connected, &error.to_string(), false).await;
                 return Err(error.into());
             }
         };
@@ -140,7 +140,7 @@ impl Core {
             active.keep(writing, &keeper, &project, &of)
         });
         if let Err(error) = kept.await {
-            self.discard(connected, &error.to_string()).await;
+            self.discard(connected, &error.to_string(), false).await;
             return Err(error.into());
         }
         let (running, events) = self.running_of(connected, taking, before);
@@ -149,6 +149,7 @@ impl Core {
             .insert(running.thread_id().to_owned(), running.clone());
         // Supervised from the moment its thread is its: whatever ends it from here is recorded by that.
         self.supervise(&running);
+        self.keep_readings(&running);
         self.hear(&running, events);
         self.deliveries(&running);
         self.see_skills(&running).await;
@@ -158,13 +159,12 @@ impl Core {
             agent_id: agent_id.clone(),
             model: self.on_model(&running),
         });
-        if call.is_off() {
-            self.stop_running(&running, StopRequest::Completed(StopReason::Stopped))
+        // From here its stop is no longer the start's: in one step with whether one came first.
+        if let Some(why) = call.over() {
+            self.stop_running(&running, StopRequest::Completed(why))
                 .await;
-            return Err(stopped());
+            return Err(SessionFailed::stopped(&agent_id, STOPPED_STARTING).into());
         }
-        // From here its stop is no longer the start's.
-        drop(call);
         running.wake.offer(());
         Ok(running)
     }
@@ -221,7 +221,8 @@ impl Core {
         let starting = taking.brief.starting.unwrap_or(Starting::Start);
         let given: Vec<String> = holds
             .skills
-            .iter()
+            .given()
+            .into_iter()
             .flat_map(|skills| &skills.given)
             .map(|one| one.id.clone())
             .collect();
@@ -273,6 +274,8 @@ impl Core {
             wake: Queue::sliding(1),
             delivering: tokio::sync::Mutex::default(),
             finishing: Arc::default(),
+            no_room: tokio::sync::watch::Sender::new(false),
+            readings: Queue::unbounded(),
             stop: Queue::unbounded(),
             stop_recorded: Latch::default(),
             ended: Latch::default(),
@@ -314,18 +317,12 @@ impl Core {
         if thread.review.is_some() || !agent.has_skill_folders() {
             return;
         }
-        // Out on the device as a Flatpak's workspace is the device's by path (ADR-027).
-        let on_device = agent.launch().is_ok_and(|spec| spec.on_device.is_some());
-        let at = StartingAt {
-            env: if on_device {
-                Default::default()
-            } else {
-                self.environment.clone()
-            },
-            home: self.machine.home.clone(),
-            cwd: thread.cwd.clone(),
-            in_sandbox: false,
-        };
+        let at = read_from(
+            agent.launch().ok().as_ref(),
+            &self.environment,
+            &self.machine.home,
+            &thread.cwd,
+        );
         let seen = on_disk(move || skills_in(&agent.skill_folders(&at))).await;
         let seen = SessionEvent::SkillsSeen {
             skills: seen.unwrap_or_default(),
@@ -336,8 +333,9 @@ impl Core {
     }
 
     /// Lets go of a session that started but never took over its thread, as when its brief couldn't be written: its process
-    /// stops, its tools are taken back, and it is recorded as ended, so it holds no place.
-    pub(super) async fn discard(&self, connected: Connected, why: &str) {
+    /// stops, its tools are taken back, and it is recorded as ended, so it holds no place. Let go of only as Althar closes,
+    /// `quit`, its session stays as one still starting, which the next launch takes up.
+    pub(super) async fn discard(&self, connected: Connected, why: &str, quit: bool) {
         let Connected {
             connecting,
             holds,
@@ -348,9 +346,7 @@ impl Core {
         drop::<Session>(session);
         drop(tools);
         let stop = holds.connection.close().await;
-        if let Some(skills) = &holds.skills {
-            self.outfit.skills_over(skills).await;
-        }
+        holds.skills.away().await;
         let (session, thread) = (connecting.session_id, connecting.loaded.thread);
         tracing::warn!(
             agent = connecting.agent.id,
@@ -361,13 +357,37 @@ impl Core {
         );
         let (keeper, project) = (self.keeper.clone(), thread.project_id().to_owned());
         let reason = why.to_owned();
-        let killed = stop.is_some_and(|stop| stop.signal != StopSignal::None);
         let kept = self.ledger.write(None, move |writing| {
-            keeper.never_took(writing, &project, &session, killed, &reason)
+            process_gone(writing, &session, stop, None)?;
+            if quit {
+                return Ok(());
+            }
+            keeper.never_took(writing, &project, &session, &reason)
         });
         if let Err(error) = kept.await {
             tracing::warn!(%error, "Could not let go of a session that never took over");
         }
+    }
+}
+
+/// Where an agent that doesn't say so itself reads its skills from: out on the device, as a Flatpak's workspace is the
+/// device's by path (ADR-027), or beside Althar, in its sandbox where it has one.
+fn read_from(
+    launched: Option<&LaunchSpec>,
+    environment: &Variables,
+    home: &str,
+    cwd: &str,
+) -> StartingAt {
+    let on_device = launched.is_some_and(|spec| spec.on_device.is_some());
+    StartingAt {
+        env: if on_device {
+            Variables::none()
+        } else {
+            environment.clone()
+        },
+        home: home.to_owned(),
+        cwd: cwd.to_owned(),
+        in_sandbox: !on_device && environment.get("FLATPAK_ID").is_some(),
     }
 }
 
@@ -410,5 +430,45 @@ fn briefed(brief: Brief, up_front: Option<&Reach>, aside: bool, given: &[String]
     Brief {
         text: text.join("\n\n"),
         ..brief
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_agents::registry::{Adapters, LaunchSpec, OutOnDevice, Registry, Sandbox};
+    use althar_agents::system::{Computer, Variables};
+
+    use super::read_from;
+
+    #[test]
+    fn an_agent_in_a_flatpaks_sandbox_reads_the_persons_own_skills_too() {
+        let adapters = Adapters::new("node", std::path::Path::new("/nowhere"));
+        let registry = Registry::with_sandbox(Computer::here(), adapters, Sandbox::found(false));
+        let registry = registry.unwrap();
+        let agent = registry.get("opencode").unwrap();
+        let outside = Variables::from_iter([("XDG_CONFIG_HOME", "/app/config")]);
+        let flatpak = outside
+            .clone()
+            .with(&Variables::from_iter([("FLATPAK_ID", "ide.althar")]));
+        let folders = |spec: &LaunchSpec, environment: &Variables| {
+            let at = read_from(Some(spec), environment, "/home/someone", "/work");
+            agent.skill_folders(&at)
+        };
+        let theirs = |folders: &[String]| {
+            let of = |one: &&String| {
+                one.replace('\\', "/")
+                    .ends_with("someone/.config/opencode/skills")
+            };
+            folders.iter().filter(of).count()
+        };
+        let inside = LaunchSpec::new("opencode", ["acp"]);
+        assert_eq!(theirs(&folders(&inside, &flatpak)), 1);
+        assert_eq!(theirs(&folders(&inside, &outside)), 0);
+        // Out on the device, it reads what an agent there does.
+        let out = LaunchSpec {
+            on_device: Some(OutOnDevice::new(|_| LaunchSpec::new("opencode", ["acp"]))),
+            ..inside
+        };
+        assert!(!read_from(Some(&out), &flatpak, "/home/someone", "/work").in_sandbox);
     }
 }

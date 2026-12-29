@@ -183,6 +183,7 @@ impl Working {
             permissions: serde_json::from_value::<PermissionMeanings>(meanings).expect("meanings"),
             fails_in_text: None,
             on_question: None,
+            on_spawn: None,
         });
         Self {
             connection: connecting.await.expect("it is connected to"),

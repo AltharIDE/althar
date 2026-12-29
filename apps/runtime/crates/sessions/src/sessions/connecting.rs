@@ -7,13 +7,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use althar_agents::connection::{
-    AgentInfo, ConnectOptions, Connection, Decides, McpServer, NewSessionOptions, ProcessInfo,
-    Refusals, Session, SessionEvent, Transport,
+    ConnectOptions, Connection, Decides, McpServer, NewSessionOptions, ProcessInfo, Refusals,
+    Session, SessionEvent, Spawned, Transport,
 };
 use althar_agents::failures::{AgentError, AgentRequestFailed, AgentStartFailed, Failure};
 use althar_agents::registry::{Agent, LaunchSpec, SkillsVia};
 use althar_agents::system::Variables;
-use althar_kit::background::Listening;
+use althar_kit::background::{Latch, Listening};
 use althar_rt_place::policy::permissions::{Reach, RequestContext, Role};
 use althar_rt_place::policy::questions::AskContext;
 use althar_rt_store::ActError;
@@ -21,14 +21,15 @@ use althar_tools::access::Access;
 use althar_tools::catalog;
 use althar_tools::server::Granted;
 
-use super::Core;
 use super::calls::StartCall;
 use super::errors::{SessionError, SessionFailed};
-use super::keeping::Launching;
+use super::keeping::{Launching, process_runs};
+use super::laid_skills::LaidSkills;
 use super::loading::Loaded;
 use super::outfitting::{FitFailed, Fitted, SkillsGiven};
-use super::ports::{Account, ForSession, GivenSkills, Reaching};
+use super::ports::{Account, ForSession, Reaching};
 use super::running::Holds;
+use super::{Core, locked};
 use crate::state::limits::SESSION_START_TIMEOUT;
 use crate::state::options::{held_for, option_value};
 use crate::state::thread::{ThreadContext, ToolRole};
@@ -114,18 +115,14 @@ fn launching_of(transport: &Transport) -> Option<Launching> {
     })
 }
 
-/// Skills laid out for a try, thrown away with it unless its session keeps them.
-struct Laid<'a> {
-    core: &'a Core,
-    skills: Option<GivenSkills>,
-}
-
-impl Laid<'_> {
-    async fn away(self) {
-        if let Some(skills) = &self.skills {
-            self.core.outfit.skills_over(skills).await;
-        }
-    }
+/// The process an agent is started as, from the moment it runs.
+#[derive(Default)]
+struct ItsProcess {
+    process: Mutex<Option<ProcessInfo>>,
+    /// Open once it is known, or there is none to know.
+    known: Latch,
+    /// Why it couldn't be recorded, where it couldn't.
+    unkept: Mutex<Option<ActError>>,
 }
 
 /// What its launch's environment holds of what an adapter reads of Althar's: `spec` over what it inherits.
@@ -205,7 +202,7 @@ impl Core {
         kept.await
     }
 
-    /// Starts the agent and its session once. The worker of a task on one is refused here, as no session runs on one yet.
+    /// Starts the agent and its session once.
     pub(super) async fn connect_once(
         &self,
         connecting: &Connecting,
@@ -214,10 +211,7 @@ impl Core {
         let agent = &connecting.agent;
         self.agents.prepare(&connecting.account).await?;
         let given = self.skills_for(connecting).await;
-        let mut laid = Laid {
-            core: self,
-            skills: given.skills.clone(),
-        };
+        let laid = LaidSkills::of(self, given.skills.clone());
         let mut failed = Failed {
             why: Unstarted::CalledOff,
             process_id: None,
@@ -277,7 +271,16 @@ impl Core {
         let decides = Late::of(self.permissions.decides(request.clone()));
         // The connection stays here while its session is set up, so a start cut short closes it before anything is said.
         let mut made = None;
+        let spawned = Arc::new(ItsProcess::default());
+        let on_spawn = failed.process_id.clone();
+        let on_spawn = on_spawn.map(|id| self.keeps_process(id, spawned.clone()));
+        if on_spawn.is_none() {
+            spawned.known.open();
+        }
         let setting_up = async {
+            if call.is_off() {
+                return Err(Unstarted::CalledOff);
+            }
             let tools = self
                 .grant(connecting)
                 .map_err(|error| start_failed(agent, error))?;
@@ -290,13 +293,20 @@ impl Core {
                 decides: &decides,
                 meta,
             };
-            let session = self.set_up(start, transport, &tools, &mut made).await?;
+            let session = self
+                .set_up(start, transport, on_spawn, &tools, &mut made)
+                .await?;
             Ok::<_, Unstarted>((session, tools))
         };
         let clock = self.background.clock();
+        // Cut only once its process is known, which it soon is: what it started is waited for as it stops.
+        let off = async {
+            call.off().await;
+            spawned.known.wait().await;
+        };
         let started = tokio::select! {
             biased;
-            () = call.off() => Err(Unstarted::CalledOff),
+            () = off => Err(Unstarted::CalledOff),
             started = setting_up => started,
             () = clock.sleep(SESSION_START_TIMEOUT) => Err(Unstarted::TimedOut),
         };
@@ -306,14 +316,33 @@ impl Core {
                 if let Some(connection) = connection {
                     connection.close().await;
                 }
+                // Cut off as it connected, it is closed behind.
+                let process = locked(&spawned.process).take();
+                if let Some(process) = process
+                    && let Some(stopped) = process.stopped().await
+                    && stopped.survivors
+                {
+                    // Something of it wouldn't stop: its record stays as one running, for the next launch to stop.
+                    failed.process_id = None;
+                }
                 laid.away().await;
-                failed.why = started.err().unwrap_or(Unstarted::CalledOff);
+                if let Some(error) = locked(&spawned.unkept).take() {
+                    return Err(error.into());
+                }
+                failed.why = match started {
+                    Err(why) if !call.is_off() => why,
+                    _ => Unstarted::CalledOff,
+                };
                 return Ok(Err(failed));
             }
         };
-        let running_as = failed.process_id.zip(connection.process().cloned());
-        let info = connection.info().clone();
-        self.now_running(connecting, &info, running_as).await?;
+        let info = connection.info();
+        tracing::info!(
+            agent = connecting.agent.id, session = connecting.session_id,
+            thread = connecting.thread().thread_id(), pid = connection.process().map(|process| process.pid),
+            adapter = %format!("{} {}", info.name, info.version.as_deref().unwrap_or("")).trim(),
+            "Agent started"
+        );
         self.know_its_places(connecting, &connection, &session, &mut request);
         // It asks nothing before its first turn, so the rules know all of this by then.
         decides.are(self.permissions.decides(request.clone()));
@@ -322,7 +351,7 @@ impl Core {
             connecting: connecting.clone(),
             holds: Holds {
                 connection,
-                skills: laid.skills.take(),
+                skills: laid,
             },
             session,
             events,
@@ -337,6 +366,7 @@ impl Core {
         &self,
         start: SettingUp<'_>,
         transport: Transport,
+        on_spawn: Option<Spawned>,
         tools: &Granted,
         made: &mut Option<Connection>,
     ) -> Result<(Session, Listening<SessionEvent>), Unstarted> {
@@ -369,6 +399,7 @@ impl Core {
             permissions: agent.permissions.clone(),
             fails_in_text: agent.fails_in_text.clone(),
             on_question: asks,
+            on_spawn,
         });
         let connection = &*made.insert(connecting_to.await?);
         // The person's own servers ticked for this role (ADR-097). A repository's own are given only where the repository
@@ -472,27 +503,25 @@ impl Core {
         }
     }
 
-    /// Records the process as running, as the system knows it.
-    async fn now_running(
-        &self,
-        connecting: &Connecting,
-        info: &AgentInfo,
-        running_as: Option<(String, ProcessInfo)>,
-    ) -> Result<(), ActError> {
-        let process = running_as.as_ref().map(|(_, process)| process);
-        tracing::info!(
-            agent = connecting.agent.id, session = connecting.session_id,
-            thread = connecting.thread().thread_id(), pid = process.map(|process| process.pid),
-            adapter = %format!("{} {}", info.name, info.version.as_deref().unwrap_or("")).trim(),
-            "Agent started"
-        );
-        if let Some((id, process)) = running_as {
-            let kept = self.ledger.write(None, move |writing| {
-                Ok::<_, ActError>(super::keeping::process_runs(writing, &id, &process)?)
-            });
-            kept.await?;
-        }
-        Ok(())
+    /// Records the process as running, as the system knows it, as soon as it is. Where it can't be, its
+    /// start fails, as an agent nobody knows of would outlive Althar.
+    fn keeps_process(&self, process_id: String, spawned: Arc<ItsProcess>) -> Spawned {
+        let ledger = self.ledger.clone();
+        Box::new(move |process| {
+            *locked(&spawned.process) = Some(process.clone());
+            spawned.known.open();
+            let keeping = async move {
+                let kept = ledger.write(None, move |writing| {
+                    Ok::<_, ActError>(process_runs(writing, &process_id, &process)?)
+                });
+                kept.await.map_err(|error| {
+                    let why = error.to_string();
+                    *locked(&spawned.unkept) = Some(error);
+                    why
+                })
+            };
+            Box::pin(keeping)
+        })
     }
 
     /// What the rules read of a session once it runs: its own temp folder, where its launch made it one, as `$TMPDIR` in its

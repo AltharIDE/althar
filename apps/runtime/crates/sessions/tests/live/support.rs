@@ -28,7 +28,7 @@ use althar_rt_sessions::briefs::{BriefNeeds, SessionBriefs};
 use althar_rt_sessions::input::batches::INPUT_QUIET;
 use althar_rt_sessions::input::files::SentFiles;
 use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
-use althar_rt_sessions::sessions::ports::{Alone, Bare, FoldersReady, Times, Waits};
+use althar_rt_sessions::sessions::ports::{Alone, Bare, FoldersReady, Outfit, Times, Waits};
 use althar_rt_sessions::sessions::sending::{Accepted, Message, Sender};
 use althar_rt_sessions::sessions::{Asked, Parts, Sessions};
 use althar_rt_sessions::testing::{FakeAgents, Program};
@@ -165,6 +165,7 @@ pub struct Runtime {
     pub home: Home,
     pub script: Script,
     pub now: Launched,
+    outfit: Arc<dyn Outfit>,
     /// The stores of the launches that crashed, whose folder it still works in.
     before: Vec<Home>,
 }
@@ -187,7 +188,7 @@ fn program(script: &Script) -> Program {
     }
 }
 
-async fn launched(home: &Home, script: &Script) -> Launched {
+async fn launched(home: &Home, script: &Script, outfit: &Arc<dyn Outfit>) -> Launched {
     let (background, ledger) = (&home.background, &home.ledger);
     let scope = Arc::new(home.scope.child());
     let scope = &scope;
@@ -264,7 +265,7 @@ async fn launched(home: &Home, script: &Script) -> Launched {
         connector: Connector::new(&Processes::new(background, environment)),
         tools: Arc::new(tools.unwrap()),
         agents: agents.clone(),
-        outfit: Arc::new(Bare),
+        outfit: outfit.clone(),
         folders: Arc::new(Nothing),
         around: Arc::new(Alone),
         undo: TurnUndo::over(checkpoints, background.clone(), scope.clone()),
@@ -301,6 +302,11 @@ async fn launched(home: &Home, script: &Script) -> Launched {
 impl Runtime {
     /// A runtime just started over a project with one task, its worktree made.
     pub async fn start() -> Self {
+        Self::with(Arc::new(Bare)).await
+    }
+
+    /// One whose sessions are given what `outfit` says.
+    pub async fn with(outfit: Arc<dyn Outfit>) -> Self {
         let home = Home::of(&Json::Fields(Vec::new()));
         let checkout = home.folder.join("checkout");
         std::fs::create_dir(&checkout).unwrap();
@@ -314,11 +320,12 @@ impl Runtime {
         let rows = ROWS.replace("$FOLDER", &home.folder.to_string_lossy());
         home.beside.execute_batch(&rows).unwrap();
         let script = Script::serve(home.root());
-        let now = launched(&home, &script).await;
+        let now = launched(&home, &script, &outfit).await;
         Self {
             home,
             script,
             now,
+            outfit,
             before: Vec::new(),
         }
     }
@@ -327,7 +334,7 @@ impl Runtime {
     pub async fn restart(mut self) -> Self {
         self.now.sessions.stop_all().await;
         self.now.launch.ended(&self.home.ledger).await.unwrap();
-        self.now = launched(&self.home, &self.script).await;
+        self.now = launched(&self.home, &self.script, &self.outfit).await;
         self
     }
 
@@ -336,7 +343,7 @@ impl Runtime {
         let home = self.home.as_it_stands();
         let before = std::mem::replace(&mut self.home, home);
         self.now.scope.close().await;
-        self.now = launched(&self.home, &self.script).await;
+        self.now = launched(&self.home, &self.script, &self.outfit).await;
         self.before.push(before);
         self
     }

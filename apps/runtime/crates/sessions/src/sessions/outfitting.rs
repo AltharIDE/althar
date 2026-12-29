@@ -11,6 +11,7 @@ use althar_agents::registry::{
 };
 use althar_agents::system::{System, Variables};
 use althar_kit::machine::work::{COMPOSE, WORK, WORKER, Work, compose_of};
+use althar_rt_place::agents::reaching::SIGNED_OUT_GIT_CONFIG;
 use althar_rt_place::policy::git_says::GitSays;
 use althar_rt_place::policy::permissions::{Reach, RequestContext, Role};
 use althar_rt_place::reviewing::Trust;
@@ -24,9 +25,6 @@ use super::Core;
 use super::connecting::Connecting;
 use super::ports::{ForSession, GivenSkills};
 use crate::state::thread::{TaskThread, ThreadContext, own_places_of};
-
-/// How many of git's settings an agent's environment gives already: that Althar's own sign-ins are kept out of it.
-const SIGNED_OUT_GIT_CONFIG: usize = 1;
 
 /// How a session is held, as its thread and the person's trust say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +77,27 @@ pub(super) struct Fitted {
     /// What it is launched by, before what its sandbox lets through is known.
     pub launch: SessionOptions,
     pub request: RequestContext,
+}
+
+/// The variables that sign the person in to a code host: a token, or a way to one.
+const SIGN_INS: [&str; 10] = [
+    "GH_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GLAB_TOKEN",
+    "GITLAB_TOKEN",
+    "GITLAB_ACCESS_TOKEN",
+    "SSH_AUTH_SOCK",
+    "SSH_ASKPASS",
+    "GIT_ASKPASS",
+];
+
+/// What the environment of an agent that reads what a stranger wrote adds to `reaching`'s, which takes the hosts' tools'
+/// folders and git's helpers away: every agent is given these of Althar's own environment (`child_environment`), and one
+/// that reviews a stranger's change is signed out of them all. Empty, each reads as not set to git, ssh and the hosts' tools.
+fn without_tokens() -> Variables {
+    SIGN_INS.into_iter().map(|name| (name, "")).collect()
 }
 
 /// A repository's branches a push to which always asks: its default, and what its work goes into.
@@ -199,6 +218,9 @@ impl Core {
         let session_id = connecting.session_id.as_str();
         let holding = Holding::of(thread);
         let mut env = self.agents.env(&connecting.account);
+        if holding.untrusted {
+            env = without_tokens().with(&env);
+        }
         // Whose work it is, in its environment, so all it starts is counted as that work's however it runs.
         let work = match thread {
             ThreadContext::Coordinator(coordinator) => Work::Coordinator(&coordinator.project_id),

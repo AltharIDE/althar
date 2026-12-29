@@ -131,7 +131,9 @@ pub trait AgentsHere: Send + Sync {
     /// Makes the account's home ready for a session.
     fn prepare<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, Result<(), ActError>>;
 
-    /// The way to an agent. None is started yet, but for Althar's own.
+    /// The way to an agent. None is started yet, but for Althar's own. Its environment is what every agent's is, `reaching`'s
+    /// over that beneath (`althar_rt_place::agents::reaching`): git as Althar has it, whose settings the lead's guard counts
+    /// on from there, and signed out where it reads what a stranger wrote.
     fn reach(
         &self,
         agent: Arc<Agent>,

@@ -10,3 +10,4 @@ mod life;
 mod script;
 mod support;
 mod turns;
+mod ways_out;

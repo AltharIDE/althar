@@ -15,11 +15,13 @@ pub mod fresh_copies;
 mod hearing;
 mod interrupting;
 pub mod keeping;
+mod laid_skills;
 pub mod left_running;
 pub mod loading;
 mod natives;
 mod outfitting;
 pub mod ports;
+mod readings;
 mod recovering;
 mod resuming;
 mod routing;
@@ -122,7 +124,7 @@ pub(crate) struct Core {
     locks: KeyedLock,
     calls: Calls,
     /// Where what a session holds is let go of: open until every session is.
-    closing: Scope,
+    closing: Arc<Scope>,
     never_started: NeverStarted,
     /// Those let go of as they rested, whose next word starts them again.
     retired: Mutex<HashSet<String>>,

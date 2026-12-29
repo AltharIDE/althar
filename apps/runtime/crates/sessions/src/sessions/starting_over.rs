@@ -11,6 +11,7 @@ use althar_agents::system::Variables;
 use althar_record::fields;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::items::{At, add_item};
+use althar_rt_store::reads::first;
 use althar_rt_store::redact::redact;
 use althar_rt_store::{ActError, content};
 
@@ -22,6 +23,7 @@ use super::keeping::{process_unknown, still_starting};
 use super::start_words::{
     SIGN_IN_ENDED, agent_said, folder_gone, model_gone, model_missing, starts_again,
 };
+use super::starting::Asked;
 use crate::state::limits::SESSION_START_TIMEOUT;
 
 /// How much of what an exited agent wrote goes with why it didn't start, in UTF-16 units.
@@ -231,7 +233,8 @@ impl Core {
             match self.attempt(connecting, which, call).await? {
                 // Stopped while that try started: it never takes the thread.
                 Ok(connected) if call.is_off() => {
-                    self.discard(connected, STOPPED_WAITING).await;
+                    self.discard(connected, STOPPED_WAITING, call.is_quit())
+                        .await;
                     break;
                 }
                 Ok(connected) => return Ok(connected),
@@ -246,6 +249,9 @@ impl Core {
                 }
             }
         }
+        if call.is_quit() {
+            return Err(call.failure(&agent.id, STOPPED_WAITING).into());
+        }
         // Stopped as it waited: no agent starts again, here or elsewhere, and its session ends as one that didn't start.
         let (keeper, session) = (self.keeper.clone(), connecting.session_id.clone());
         let project = connecting.thread().project_id().to_owned();
@@ -257,7 +263,7 @@ impl Core {
             Ok::<_, ActError>(())
         });
         kept.await?;
-        Err(SessionFailed::stopped(&agent.id, STOPPED_WAITING).into())
+        Err(call.failure(&agent.id, STOPPED_WAITING).into())
     }
 
     /// One try, and what follows where it failed.
@@ -269,7 +275,7 @@ impl Core {
     ) -> Result<Result<Connected, Next>, SessionError> {
         Ok(match self.connect_once(connecting, call).await? {
             Ok(connected) => Ok(connected),
-            Err(failed) => Err(self.failed(connecting, which, failed).await?),
+            Err(failed) => Err(self.failed(connecting, which, failed, call).await?),
         })
     }
 
@@ -279,10 +285,11 @@ impl Core {
         connecting: &Connecting,
         which: Try<'_>,
         failed: Failed,
+        call: &StartCall,
     ) -> Result<Next, SessionError> {
         let agent = connecting.agent.as_ref();
         let (session, thread) = (connecting.session_id.as_str(), connecting.thread());
-        // Called off by its thread's stop: it ends as a start that didn't happen, with nothing said as a failure.
+        // Called off: it ends as a start that didn't happen, with nothing said as a failure.
         if matches!(failed.why, Unstarted::CalledOff) {
             tracing::info!(
                 agent = agent.id,
@@ -290,12 +297,16 @@ impl Core {
                 thread = thread.thread_id(),
                 "A stop called off an agent’s start"
             );
-            let payload = fields! { "reason" => STOPPED_STARTING, "stopped" => true };
-            self.never_took(connecting, failed.process_id, payload)
-                .await?;
-            return Ok(Next::Over(
-                SessionFailed::stopped(&agent.id, STOPPED_STARTING).into(),
-            ));
+            let over = call.failure(&agent.id, STOPPED_STARTING);
+            if over.quit {
+                // It stays as one still starting, which the next launch takes up with what waits for it.
+                self.process_over(failed.process_id).await?;
+            } else {
+                let payload = fields! { "reason" => STOPPED_STARTING, "stopped" => true };
+                self.never_took(connecting, failed.process_id, payload)
+                    .await?;
+            }
+            return Ok(Next::Over(over.into()));
         }
         let first = matches!(which, Try::First);
         // An error's words may quote a command: no credential in them reaches the log or the record.
@@ -387,6 +398,7 @@ impl Core {
                 // Refused its model, whether Althar knew it listed lately or not: handing on goes past it.
                 model_refused: model.filter(|_| !signed_out && refused),
                 stopped: false,
+                quit: false,
             }
             .into(),
         ))
@@ -453,6 +465,45 @@ impl Core {
             Ok::<_, ActError>(())
         });
         kept.await
+    }
+
+    /// A start that failed before its session was recorded: said in the thread, in `words`, as a start that failed, with what it
+    /// was started on, so what waits for it shows as unsent and Try again starts it so again.
+    pub(super) async fn say_unstarted(&self, asked: &Asked, words: String) {
+        let agent = self.agents.agent(&asked.agent_id);
+        let name = agent.map_or_else(|_| asked.agent_id.clone(), |agent| agent.name.clone());
+        let content = content! { Notice;
+            "source" => "runtime",
+            "severity" => "error",
+            "title" => format!("{name} couldn't start."),
+            "description" if (!words.is_empty()).then_some(words),
+            "startFailed" => althar_record::fields! {
+                "agentId" => asked.agent_id.clone(),
+                "model" => asked.model.clone(),
+                "effort" => asked.effort.clone(),
+            },
+        };
+        let thread = asked.thread_id.clone();
+        let kept = self.ledger.write(None, move |writing| {
+            let project: Option<String> = writing.read(|connection| {
+                let project = "SELECT project_id FROM threads WHERE id = ?1";
+                Ok::<_, ActError>(first(connection, project, [&thread], |row| row.get(0))?)
+            })?;
+            let Some(project_id) = project else {
+                return Ok(());
+            };
+            let at = At {
+                project_id,
+                thread_id: thread,
+                session_id: None,
+                delivery_id: None,
+            };
+            add_item(writing, &at, &content).map(drop)
+        });
+        let kept: Result<(), ActError> = kept.await;
+        if let Err(error) = kept {
+            tracing::warn!(%error, "Could not say a start failed");
+        }
     }
 
     /// Says something of a start in its thread. One that couldn't be is only logged: the start goes on.

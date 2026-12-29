@@ -107,6 +107,8 @@ async fn a_lead_is_started_recorded_and_stopped() {
 async fn a_lead_whose_process_dies_is_lost_and_starts_again() {
     let runtime = Runtime::start().await;
     runtime.lead().await;
+    // Its first turn, which it is briefed in, is over: it dies at rest.
+    runtime.turns(1).await;
     let running = runtime.sessions().on(THREAD).unwrap();
     let pid = running.process.as_ref().unwrap().pid;
     let killed = std::process::Command::new("kill")
@@ -232,7 +234,7 @@ async fn quitting_ends_every_session_and_calls_off_every_start() {
     assert!(!runs(pid) && !is_there("98432"));
     assert_eq!(
         runtime.rows("SELECT agent_id, state FROM provider_sessions ORDER BY rowid"),
-        r#"[["codex","completed"],["claude-code","failed"]]"#
+        r#"[["codex","completed"],["claude-code","starting"]]"#
     );
     assert!(runtime.rows(FACTS).contains(r#"\"reason\":\"shutdown\""#));
     // Nothing starts from here on.

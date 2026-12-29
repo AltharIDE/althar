@@ -12,6 +12,7 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::follow_ups::{End, Owed, SessionEnd};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::live::LiveEvent;
+use althar_rt_store::reserve::OutOfRoom as _;
 use althar_rt_store::{ActError, content};
 
 use super::Core;
@@ -76,7 +77,12 @@ impl Core {
         // What it asked the person stays for them: the answer goes to the agent on the thread next.
         self.questions.release(&running.session_id).await;
         let stop = self.let_go(running).await;
-        let _finished = running.finishing.lock().await;
+        // Its last turn's end is recorded before its own, unless that waits for room on the disk.
+        let finished = tokio::select! {
+            biased;
+            finished = running.finishing.lock() => Some(finished),
+            () = running.out_of_room() => None,
+        };
         // A call it made as it went is withdrawn too, so none of them waits on a session that has ended.
         self.permissions.withdraw_all(&running.session_id).await;
         self.questions.release(&running.session_id).await;
@@ -88,14 +94,39 @@ impl Core {
             stop,
             exit,
         });
-        let recorded = self.record_end(running, &went).await;
+        let recorded = match finished {
+            None => None,
+            Some(_finished) => match self
+                .reserve
+                .written(|| self.record_end(running, &went))
+                .await
+            {
+                Err(error) if error.out_of_room() => None,
+                recorded => Some(recorded),
+            },
+        };
+        let told = recorded.is_none();
+        let recorded = match recorded {
+            Some(recorded) => recorded,
+            None => {
+                // The disk is full. It has ended all the same: whoever stops it, and whoever watches, is told now, and it is
+                // recorded, after its turn's end, as soon as there is room.
+                self.tell_ended(running, &went.request);
+                running.ended.open();
+                let _finished = running.finishing.lock().await;
+                self.reserve.kept(|| self.record_end(running, &went)).await
+            }
+        };
         let lost = went.request == StopRequest::Lost;
         let cut_short = recorded.as_ref().is_ok_and(|recorded| recorded.cut_short.0);
         if lost && cut_short {
             self.say_lost(running, went.exit.as_ref()).await;
         }
         self.log_end(running, &went, lost && cut_short);
-        self.tell_end(running, &went.request, recorded);
+        self.follow_end(running, &went.request, recorded);
+        if !told {
+            self.tell_ended(running, &went.request);
+        }
     }
 
     /// Records how the session and its process ended, the turns it leaves open, and what follows from it. Ended as the
@@ -107,25 +138,23 @@ impl Core {
     ) -> Result<Recorded, ActError> {
         let closing = went.request == StopRequest::Completed(StopReason::Shutdown);
         let end = end_of(running, &went.request);
-        let written = self.reserve.kept(|| {
-            let (running, went, end) = (running.clone(), went.clone(), end.clone());
-            let (keeper, follow_ups) = (self.keeper.clone(), self.follow_ups.clone());
-            self.ledger.write(None, move |writing| {
-                if running.process.is_some() {
-                    process_gone(writing, &running.session_id, went.stop, went.exit.as_ref())?;
-                }
-                let lost = went.request == StopRequest::Lost;
-                let cut_short = end_turns(writing, &keeper, &running, !lost)?;
-                session_ended(writing, &keeper, &running, &went.request, went.stop)?;
-                if lost {
-                    block_goal(writing, &running)?;
-                }
-                let owed = match closing {
-                    true => None,
-                    false => Some(follow_ups.owe(writing, running.project_id(), end)?),
-                };
-                Ok::<_, ActError>(Recorded { owed, cut_short })
-            })
+        let (running, went) = (running.clone(), went.clone());
+        let (keeper, follow_ups) = (self.keeper.clone(), self.follow_ups.clone());
+        let written = self.ledger.write(None, move |writing| {
+            if running.process.is_some() {
+                process_gone(writing, &running.session_id, went.stop, went.exit.as_ref())?;
+            }
+            let lost = went.request == StopRequest::Lost;
+            let cut_short = end_turns(writing, &keeper, &running, !lost)?;
+            session_ended(writing, &keeper, &running, &went.request, went.stop)?;
+            if lost {
+                block_goal(writing, &running)?;
+            }
+            let owed = match closing {
+                true => None,
+                false => Some(follow_ups.owe(writing, running.project_id(), end)?),
+            };
+            Ok::<_, ActError>(Recorded { owed, cut_short })
         });
         written.await
     }
@@ -194,9 +223,9 @@ impl Core {
         }
     }
 
-    /// Gives what follows as Live says it ended, in one step. Where the record failed, nothing is owed, and it is given all
-    /// the same.
-    fn tell_end(
+    /// Gives what follows from it, once it is recorded. Where the record failed, nothing is owed, and it is given all the
+    /// same.
+    fn follow_end(
         self: &Arc<Self>,
         running: &Running,
         request: &StopRequest,
@@ -216,12 +245,16 @@ impl Core {
                 }
             }
         }
-        if let End::SessionEnded(end) = end {
-            self.live.tell(LiveEvent::SessionEnded(end));
-        }
         // Its task is between agents a moment, under way: once that is over, its card is read again.
         if let Some(task) = running.thread.task_id().filter(|_| !closing) {
             self.touch_after(task.to_owned());
+        }
+    }
+
+    /// Says on Live that it ended.
+    fn tell_ended(&self, running: &Running, request: &StopRequest) {
+        if let End::SessionEnded(end) = end_of(running, request) {
+            self.live.tell(LiveEvent::SessionEnded(end));
         }
     }
 

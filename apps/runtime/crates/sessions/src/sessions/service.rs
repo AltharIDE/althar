@@ -3,17 +3,15 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use althar_kit::background::Scope;
+use althar_kit::background::{Exit, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::Envelope;
-use althar_rt_store::items::{At, add_item};
 use althar_rt_store::live::TurnStopper;
-use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Lane, content};
-use futures_util::future::join_all;
+use althar_rt_store::{ActError, Lane};
+use futures_util::future::{join, join_all};
 
 use super::calls::Calls;
-use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
+use super::errors::{STOPPED_STARTING, SessionError, SessionFailed, panicked_starting};
 use super::keeping::Keeper;
 use super::recovering::Recovery;
 use super::running::{Running, StopReason, StopRequest};
@@ -88,7 +86,7 @@ impl Sessions {
                 running: Default::default(),
                 locks: Default::default(),
                 calls: Calls::default(),
-                closing: Scope::new(),
+                closing: Arc::new(Scope::new()),
                 never_started,
                 retired: Default::default(),
                 batches,
@@ -170,19 +168,29 @@ impl Sessions {
     /// Starts a session on a thread: its id. By work of its own, so a caller that gives up never leaves it half started.
     pub async fn start(&self, asked: Asked) -> Result<String, NotStarted> {
         let agent_id = asked.agent_id.clone();
+        // Asked for here: a stop that comes before its work has begun calls it off too.
+        let (call, since) = self.0.calls.asked(&asked.thread_id);
         let starts = Starts {
             asked,
+            since,
             ..Starts::default()
         };
         let (core, recorded) = (self.0.clone(), starts.recorded.clone());
-        let starting = async move { core.start(starts).await };
+        let starting = async move {
+            let _call = call;
+            core.start(starts).await
+        };
         let starting = self
             .0
             .background
             .fork("Sessions.start", &self.0.closing, starting);
-        let started = starting.join().await.done();
-        let stopped = || Err(SessionFailed::stopped(&agent_id, STOPPED_STARTING).into());
-        started.unwrap_or_else(stopped).map_err(|error| NotStarted {
+        let started = match starting.join().await {
+            Exit::Done(started) => started,
+            // Cut off as the runtime closes.
+            Exit::Interrupted => Err(SessionFailed::stopped(&agent_id, STOPPED_STARTING).into()),
+            Exit::Panicked(said) => Err(panicked_starting(&agent_id, &said).into()),
+        };
+        started.map_err(|error| NotStarted {
             error,
             said: recorded.is_open(),
         })
@@ -191,62 +199,36 @@ impl Sessions {
     /// Starts the agent last on a thread again; false where none ever was.
     pub async fn start_last(&self, thread_id: &str) -> Result<bool, SessionError> {
         let (core, thread) = (self.0.clone(), thread_id.to_owned());
-        let starting = async move { core.start_last(&thread, None, None).await };
+        let (call, since) = self.0.calls.asked(thread_id);
+        let starting = async move {
+            let _call = call;
+            core.start_last(&thread, None, None, since).await
+        };
         let starting = self
             .0
             .background
             .fork("Sessions.startLast", &self.0.closing, starting);
-        starting.join().await.done().unwrap_or(Ok(false))
+        match starting.join().await {
+            Exit::Done(started) => started,
+            Exit::Interrupted => Ok(false),
+            Exit::Panicked(said) => Err(panicked_starting("", &said).into()),
+        }
     }
 
     /// The person's start that failed before its session was recorded, as where the model asked for isn't offered: said in the
-    /// thread, in `words`, as a start that failed, with what it was started on, so what waits for it shows as unsent and Try
-    /// again starts it so again.
+    /// thread, in `words`.
     pub async fn say_unstarted(&self, asked: &Asked, words: String) {
-        let agent = self.0.agents.agent(&asked.agent_id);
-        let name = agent.map_or_else(|_| asked.agent_id.clone(), |agent| agent.name.clone());
-        let content = content! { Notice;
-            "source" => "runtime",
-            "severity" => "error",
-            "title" => format!("{name} couldn't start."),
-            "description" if (!words.is_empty()).then_some(words),
-            "startFailed" => althar_record::fields! {
-                "agentId" => asked.agent_id.clone(),
-                "model" => asked.model.clone(),
-                "effort" => asked.effort.clone(),
-            },
-        };
-        let thread = asked.thread_id.clone();
-        let kept = self.0.ledger.write(None, move |writing| {
-            let project: Option<String> = writing.read(|connection| {
-                let project = "SELECT project_id FROM threads WHERE id = ?1";
-                Ok::<_, ActError>(first(connection, project, [&thread], |row| row.get(0))?)
-            })?;
-            let Some(project_id) = project else {
-                return Ok(());
-            };
-            let at = At {
-                project_id,
-                thread_id: thread,
-                session_id: None,
-                delivery_id: None,
-            };
-            add_item(writing, &at, &content).map(drop)
-        });
-        let kept: Result<(), ActError> = kept.await;
-        if let Err(error) = kept {
-            tracing::warn!(%error, "Could not say a start failed");
-        }
+        self.0.say_unstarted(asked, words).await;
     }
 
     /// Stops the session on a thread, or the one starting there: a start under way is called off, however far it got, and stops
     /// what it started itself, so this doesn't wait for it.
     pub async fn stop(&self, thread_id: &str) -> Result<(), ActError> {
         let core = &self.0;
-        core.calls.stop(thread_id);
+        let stopped = core.calls.stop(thread_id);
         // A stop also cancels a launch's recovery that hasn't taken the thread's lock yet.
         core.recovery.forget(thread_id);
-        if core.calls.holds(thread_id) {
+        if stopped.holds {
             return Ok(());
         }
         let (stopping, thread) = (core.clone(), thread_id.to_owned());
@@ -264,7 +246,7 @@ impl Sessions {
         };
         let stop = core.background.fork("Sessions.stop", &core.closing, stop);
         match stop.join().await.done() {
-            Some(false) => Err(ErrorCode::NoSession.into()),
+            Some(false) if !stopped.called_off => Err(ErrorCode::NoSession.into()),
             _ => Ok(()),
         }
     }
@@ -275,17 +257,19 @@ impl Sessions {
         let core = &self.0;
         core.reserve.leaving();
         let quit = async {
-            // Whatever holds a thread's lock lets go of it once it is called off, and what it started is stopped with the rest.
-            for thread in core.calls.close() {
-                core.locks.with_lock(&thread, async {}).await;
-            }
+            let starting = core.calls.close();
             let shutdown = || StopRequest::Completed(StopReason::Shutdown);
-            let all = self.all();
-            join_all(
-                all.iter()
-                    .map(|running| core.stop_running(running, shutdown())),
-            )
-            .await;
+            let running = self.all();
+            let running = running.iter().map(|on| core.stop_running(on, shutdown()));
+            // Whatever holds a thread's lock lets go of it once it is called off, however long that takes it: what runs is
+            // stopped beside the wait, and what a start handed its thread meanwhile once it lets go.
+            let starting = starting.iter().map(|thread| async move {
+                core.locks.with_lock(thread, async {}).await;
+                if let Some(running) = core.on(thread) {
+                    core.stop_running(&running, shutdown()).await;
+                }
+            });
+            join(join_all(running), join_all(starting)).await;
         };
         // The computer's time, whatever clock the sessions go by: quitting never waits on an agent for ever.
         if tokio::time::timeout(QUIT_WITHIN, quit).await.is_err() {

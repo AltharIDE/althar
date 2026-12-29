@@ -18,6 +18,8 @@ pub use lag::{
 pub use latch::Latch;
 pub use listeners::{Listeners, Listening};
 pub use queue::{Closed, Queue};
-pub use registry::{Background, Exit, First, Late, Loop, Outcome, TickError, Work, WorkInfo};
+pub use registry::{
+    Background, Exit, First, Late, Loop, Outcome, TickError, Work, WorkInfo, panic_said,
+};
 pub use scope::Scope;
 pub use startup::{AfterOpen, Opener, after_open, startup};

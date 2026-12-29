@@ -9,16 +9,16 @@ use althar_agents::connection::{BackgroundEnd, SessionEvent, ToolCallStatus};
 use althar_kit::background::{Loop, Queue};
 use althar_kit::clock::iso_of_millis;
 use althar_record::json::Json;
-use althar_record::sql;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_store::live::LiveEvent;
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_store::{Lane, ReadError};
 
 use super::Core;
 use super::left_running::{
     LeftEnded, LeftRunning, command_of_call, exit_code_in, printed_more, serving_at, tail_of,
 };
+use super::readings::Reading;
 use super::running::{Running, StopRequest};
 use crate::state::limits::{SERVING_EVERY, SERVING_TRIES};
 
@@ -72,7 +72,11 @@ impl Core {
                 cost, plan_windows, ..
             } => {
                 if let Some(cost) = cost {
-                    self.keep_cost(running, cost.amount, &cost.currency);
+                    let known = running.now().cost.replace(cost.amount) == Some(cost.amount);
+                    if cost.amount.is_finite() && cost.amount >= 0.0 && !known {
+                        let cost = Reading::Cost(cost.amount, cost.currency.clone());
+                        running.readings.offer(cost);
+                    }
                 }
                 plan_windows.as_ref()
             }
@@ -93,36 +97,9 @@ impl Core {
             }
             _ => None,
         };
-        let Some(windows) = windows.cloned() else {
-            return;
-        };
-        let (agents, account) = (self.agents.clone(), running.account.clone());
-        let heard = async move { agents.heard(&account, windows).await };
-        self.background
-            .fork("Sessions.heardPlan", &self.scope, heard);
-    }
-
-    fn keep_cost(&self, running: &Running, amount: f64, currency: &str) {
-        let known = running.now().cost.replace(amount) == Some(amount);
-        if !amount.is_finite() || amount < 0.0 || known {
-            return;
+        if let Some(windows) = windows {
+            running.readings.offer(Reading::Plan(windows.clone()));
         }
-        let (ledger, session) = (self.ledger.clone(), running.session_id.clone());
-        let currency = currency.to_owned();
-        let kept = async move {
-            let kept = ledger.write(None, move |writing| {
-                writing.run(
-                    sql!("UPDATE provider_sessions SET reported_cost = ?1, reported_currency = ?2 WHERE id = ?3"),
-                    (amount, currency, session),
-                )?;
-                Ok::<_, ActError>(())
-            });
-            if let Err(error) = kept.await {
-                tracing::warn!(%error, "Could not keep what a session cost");
-            }
-        };
-        self.background
-            .fork("Sessions.heardCost", &self.scope, kept);
     }
 
     /// Keeps that the agent is at work outside a turn Althar sent, from an event it streamed between turns: it speaks, or

@@ -115,25 +115,15 @@ impl Keeper {
         Ok(())
     }
 
-    /// Ends a session that started but never took over its thread, with its process: recorded as active already, it went;
-    /// still starting, it failed.
+    /// Ends a session that started but never took over its thread: recorded as active already, it went; still starting, it
+    /// failed.
     pub fn never_took(
         &self,
         writing: &Writing<'_>,
         project_id: &str,
         session_id: &str,
-        killed: bool,
         reason: &str,
     ) -> Result<(), ActError> {
-        if let Some(process) = newest_process(writing, session_id)? {
-            writing.change(
-                &process,
-                &set!("processes";
-                    "state" => if killed { "killed" } else { "exited" }.to_owned(),
-                    "ended_at" => writing.timestamp()?,
-                ),
-            )?;
-        }
         let payload = fields! { "reason" => reason.to_owned() };
         match state_of(writing, session_id)?.as_deref() {
             Some("starting") => self.failed(writing, project_id, session_id, payload),
@@ -218,13 +208,19 @@ pub fn process_unknown(writing: &Writing<'_>, process_id: &str) -> Result<(), Wr
     Ok(())
 }
 
-/// The session's own process has gone: how, as far as it was seen.
+/// The session's own process has gone: how, as far as it was seen. One that left something of its own that wouldn't stop
+/// stays as one running, as the record has no better word for it: the next launch looks for it, and stops it then
+/// (`store::launch`).
 pub fn process_gone(
     writing: &Writing<'_>,
     session_id: &str,
     stop: Option<StopReport>,
     exit: Option<&ProcessExit>,
 ) -> Result<(), ActError> {
+    if stop.is_some_and(|stop| stop.survivors) {
+        tracing::warn!(session_id, "What an agent started would not all stop");
+        return Ok(());
+    }
     let Some(process) = newest_process(writing, session_id)? else {
         return Ok(());
     };

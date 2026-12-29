@@ -145,7 +145,11 @@ impl Core {
         let recovering = async move {
             for one in core.recovery.threads() {
                 let session = Some(one.session_id.clone());
-                if let Err(error) = core.start_last(&one.thread_id, session, None).await {
+                // A stop from here calls it off, though it hasn't the thread yet; one before took what waited away.
+                let (call, since) = core.calls.asked(&one.thread_id);
+                let started = core.start_last(&one.thread_id, session, None, since).await;
+                drop(call);
+                if let Err(error) = started {
                     tracing::warn!(%error, thread = one.thread_id, "Could not resume queued input after restart");
                     if !error.is_stopped() {
                         core.say_waits(one).await;

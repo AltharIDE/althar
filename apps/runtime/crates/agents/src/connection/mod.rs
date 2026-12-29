@@ -31,7 +31,8 @@ pub use activity::{
 };
 pub use background::{Taken, take_background};
 pub use connect::{
-    AgentInfo, Closed, ConnectOptions, Connection, Connector, McpTransports, ProcessInfo, Transport,
+    AgentInfo, Closed, ConnectOptions, Connection, Connector, McpTransports, ProcessInfo, Spawned,
+    Transport,
 };
 pub use events::*;
 pub use normalize::{answer_of, change_of, handed_of, normalize, normalize_usage, terminal_of};

@@ -159,7 +159,7 @@ fn before(name: &str, ended: &Ended) -> TickError {
 }
 
 /// What a panic said.
-fn said_of(panic: &(dyn Any + Send)) -> String {
+pub fn panic_said(panic: &(dyn Any + Send)) -> String {
     if let Some(said) = panic.downcast_ref::<&str>() {
         (*said).to_owned()
     } else if let Some(said) = panic.downcast_ref::<String>() {
@@ -332,7 +332,7 @@ impl<T> Work<T> {
     pub async fn join(self) -> Exit<T> {
         match self.handle.await {
             Ok(exit) => exit,
-            Err(error) if error.is_panic() => Exit::Panicked(said_of(&*error.into_panic())),
+            Err(error) if error.is_panic() => Exit::Panicked(panic_said(&*error.into_panic())),
             Err(_) => Exit::Interrupted,
         }
     }
@@ -421,7 +421,7 @@ impl Background {
                 () = stop.cancelled() => Exit::Interrupted,
                 done = AssertUnwindSafe(work).catch_unwind() => match done {
                     Ok(value) => Exit::Done(value),
-                    Err(panic) => Exit::Panicked(said_of(&*panic)),
+                    Err(panic) => Exit::Panicked(panic_said(&*panic)),
                 },
             };
             gone.ended = Ended::of(&exit, failure);
@@ -699,7 +699,7 @@ impl Loop {
                 done
             }
             Err(panic) => {
-                round.ended = Ended::Died(said_of(&*panic));
+                round.ended = Ended::Died(panic_said(&*panic));
                 drop(round);
                 std::panic::resume_unwind(panic)
             }

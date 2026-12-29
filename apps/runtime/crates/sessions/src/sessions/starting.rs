@@ -3,9 +3,10 @@
 //! row is made before anything of it runs, and it is briefed whole (ADR-005) whichever session it is on the thread.
 
 use std::collections::HashSet;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
-use althar_kit::background::{Latch, Work};
+use althar_kit::background::{Latch, Work, panic_said};
 use althar_kit::errors::ErrorCode;
 use althar_record::rusqlite::Connection;
 use althar_rt_store::reads::{first, rows};
@@ -16,7 +17,7 @@ use futures_util::FutureExt as _;
 use super::activating::Taking;
 use super::calls::StartCall;
 use super::connecting::Connecting;
-use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
+use super::errors::{STOPPED_STARTING, SessionError, SessionFailed, panicked_starting};
 use super::keeping::Starting as Begins;
 use super::loading::{Loaded, Loading, in_live_project, not_abandoned};
 use super::ports::{Account, Picking};
@@ -25,6 +26,7 @@ use crate::goals::runnable_goal;
 use crate::never_started::Unstarted;
 use crate::stand_in::StandIn;
 use crate::state::thread::{Brief, ThreadContext, Why};
+use crate::thread_place::worker_of;
 
 /// A session asked for: on what, and of whom.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -46,13 +48,15 @@ pub(super) struct Starts {
     pub goal_revision: Option<i64>,
     /// Who it stands in for, as the session it starts again after did.
     pub stands_in: Option<StandIn>,
-    /// The thread's stops as it was asked for.
+    /// The thread's stops as it was asked for (`Calls::asked`): one counted since starts nothing.
     pub since: u64,
     /// Handed the work as another agent stopped listing its model: a stop counted since starts nothing.
     pub handed_on: bool,
-    /// Open once a session of it is recorded: a failure after says so itself in the thread.
+    /// Open once a session of it is recorded, or its thread says why none is: a failure is said there already.
     pub recorded: Arc<Latch>,
 }
+
+const ON_WORKER: &str = "This task runs on a worker, and Althar can't start its agents there yet.";
 
 const GOAL_CHANGED: &str = "The goal changed before the lead started.";
 
@@ -121,11 +125,6 @@ fn slept_on(
 impl Core {
     /// A session started where its model runs, the thread saying where that isn't where it was asked for: its id.
     pub(super) async fn start(self: &Arc<Self>, starts: Starts) -> Result<String, SessionError> {
-        let since = self.calls.stops(&starts.asked.thread_id);
-        self.start_since(Starts { since, ..starts }).await
-    }
-
-    async fn start_since(self: &Arc<Self>, starts: Starts) -> Result<String, SessionError> {
         let (asked, said) = self.routed(starts.asked.clone(), false).await?;
         let starts = Starts { asked, ..starts };
         let session = match self.start_locked(starts.clone()).await {
@@ -146,8 +145,14 @@ impl Core {
     async fn start_locked(self: &Arc<Self>, starts: Starts) -> Result<String, SessionError> {
         let starting = async {
             let mut made = None;
-            let started = self.starts(&starts, &mut made).await;
-            if let (Err(error), Some(unstarted)) = (&started, made) {
+            let started = AssertUnwindSafe(self.starts(&starts, &mut made)).catch_unwind();
+            let started = started.await.unwrap_or_else(|panicked| {
+                let failed = panicked_starting(&starts.asked.agent_id, &panic_said(&*panicked));
+                Err(failed.into())
+            });
+            if let (Err(error), Some(unstarted)) = (&started, made)
+                && !error.is_quit()
+            {
                 self.never_started.record(unstarted, error);
             }
             started
@@ -178,7 +183,7 @@ impl Core {
             };
         }
         // Under way from here: its stop calls it off, whatever it waits on, and answers without this lock.
-        let call = self.calls.start(thread_id, starts.since, true);
+        let call = self.calls.start(thread_id, starts.since);
         call.still_wanted(agent_id)?;
         if let Some(session) = &starts.recovering
             && !self.still_waits(thread_id, session).await?
@@ -192,6 +197,7 @@ impl Core {
             Ok::<_, ReadError>(not_abandoned(connection, &thread))
         });
         read.await??;
+        self.runs_here(starts).await?;
         let loaded = self.load_thread(thread_id, Loading::Start).await?;
         call.still_wanted(agent_id)?;
         let thread = thread_id.clone();
@@ -239,7 +245,8 @@ impl Core {
         let brief = match self.brief_to_take(starts, writing, &call).await {
             Ok(brief) => brief,
             Err(error) => {
-                self.discard(connected, &error.to_string()).await;
+                self.discard(connected, &error.to_string(), error.is_quit())
+                    .await;
                 return Err(error);
             }
         };
@@ -261,6 +268,32 @@ impl Core {
         *made = None;
         locked(&self.retired).remove(thread_id);
         Ok(running.session_id.clone())
+    }
+
+    /// Fails, and says why in the thread, where its task runs on a worker: none of its agents, a reviewer's either, may start
+    /// on this computer instead, and nothing starts them there yet.
+    async fn runs_here(&self, starts: &Starts) -> Result<(), SessionError> {
+        let Asked {
+            thread_id,
+            agent_id,
+            ..
+        } = &starts.asked;
+        let thread = thread_id.clone();
+        let read = self.reads.run(Lane::Interactive, move |connection| {
+            worker_of(connection, &thread)
+        });
+        let Some(worker) = read.await? else {
+            return Ok(());
+        };
+        tracing::warn!(
+            thread = thread_id,
+            worker = worker.worker_id,
+            "A task on a worker can't be started"
+        );
+        self.say_unstarted(&starts.asked, ON_WORKER.to_owned())
+            .await;
+        starts.recorded.open();
+        Err(SessionFailed::said(agent_id, ON_WORKER).into())
     }
 
     async fn brief_to_take(

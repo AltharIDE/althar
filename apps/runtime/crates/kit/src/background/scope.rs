@@ -1,7 +1,7 @@
 //! A scope work runs in (Effect's `Scope`, as the runtime forks into it): a launch's, a connection's, a session's, a
 //! turn's. Closing it interrupts what was started in it, and its children's, and waits until all of it has ended.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -10,8 +10,8 @@ use tokio_util::task::TaskTracker;
 pub struct Scope {
     pub(crate) token: CancellationToken,
     pub(crate) tracker: TaskTracker,
-    /// Its children's work, waited for as its own is.
-    children: Mutex<Vec<TaskTracker>>,
+    /// Its children's work, waited for as its own is, for as long as any of it may still run.
+    children: Mutex<Vec<(CancellationToken, TaskTracker)>>,
 }
 
 impl Default for Scope {
@@ -37,11 +37,15 @@ impl Scope {
     /// A scope inside this one: closed with it, or on its own before.
     pub fn child(&self) -> Scope {
         let child = Self::under(self.token.child_token());
-        self.children
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(child.tracker.clone());
+        let mut children = self.children();
+        // One closed, or let go of, with nothing left running in it, is over: a launch makes a child for every session.
+        children.retain(|(token, work)| !token.is_cancelled() || !work.is_empty());
+        children.push((child.token.clone(), child.tracker.clone()));
         child
+    }
+
+    fn children(&self) -> MutexGuard<'_, Vec<(CancellationToken, TaskTracker)>> {
+        self.children.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether it is closing or closed: what is started in it now is interrupted at once.
@@ -55,13 +59,8 @@ impl Scope {
         self.token.cancel();
         self.tracker.close();
         self.tracker.wait().await;
-        let children = std::mem::take(
-            &mut *self
-                .children
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        );
-        for child in children {
+        let children = std::mem::take(&mut *self.children());
+        for (_, child) in children {
             child.close();
             child.wait().await;
         }
@@ -72,5 +71,24 @@ impl Drop for Scope {
     /// A scope let go of without being closed still interrupts what runs in it, though nothing waits for it to end.
     fn drop(&mut self) {
         self.token.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Scope;
+
+    #[tokio::test]
+    async fn a_child_that_is_over_is_forgotten() {
+        let scope = Scope::new();
+        let open = scope.child();
+        for _ in 0..50 {
+            scope.child().close().await;
+            drop(scope.child());
+        }
+        drop(scope.child());
+        let last = scope.child();
+        assert_eq!(scope.children().len(), 2);
+        drop((open, last));
     }
 }

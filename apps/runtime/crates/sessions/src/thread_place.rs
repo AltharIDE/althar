@@ -111,3 +111,22 @@ pub fn lead_worker_of(
         })
     }))
 }
+
+/// The worker the task a thread belongs to runs on, whichever of its agents the thread is: a reviewer reads the folders its
+/// lead works in, which are there.
+pub fn worker_of(
+    connection: &Connection,
+    thread_id: &str,
+) -> Result<Option<LeadWorker>, ReadError> {
+    let lead: Option<String> = first(
+        connection,
+        "SELECT lead.id FROM threads t JOIN threads lead ON lead.task_id = t.task_id AND lead.kind = 'task'
+        WHERE t.id = ?1 ORDER BY lead.created_at, lead.rowid LIMIT 1",
+        [thread_id],
+        |row| row.get(0),
+    )?;
+    match lead {
+        Some(lead) => lead_worker_of(connection, &lead),
+        None => Ok(None),
+    }
+}
