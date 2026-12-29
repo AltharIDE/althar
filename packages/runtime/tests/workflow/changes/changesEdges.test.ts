@@ -286,7 +286,8 @@ describe('keeping a task’s changes together', () => {
             stop: () => undefined,
           }
         }
-        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path)) {
+        // Refused while the folder is there; once it's gone, git has only its record of it to forget.
+        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path) && existsSync(docs.path)) {
           refusals++
           return {
             result: Promise.resolve({ code: 128, signal: null, error: null, over: false, stdout: '', stderr: 'Permission denied' }),
@@ -326,7 +327,7 @@ describe('dropping one of a task’s changes', () => {
       let refusals = 0
       const refusing = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
         const [command] = args
-        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path)) {
+        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path) && existsSync(docs.path)) {
           refusals++
           return {
             result: Promise.resolve({
@@ -367,7 +368,7 @@ describe('dropping one of a task’s changes', () => {
       let refusals = 0
       const refusing = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
         const [command] = args
-        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path)) {
+        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path) && existsSync(docs.path)) {
           refusals++
           return {
             result: Promise.resolve({ code: 128, signal: null, error: null, over: false, stdout: '', stderr: 'Directory not empty' }),

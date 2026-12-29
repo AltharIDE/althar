@@ -30,6 +30,7 @@ import {
   changedFiles,
   commitOf,
   currentBranch,
+  forgetGone,
   git,
   gitOutcome,
   gitWith,
@@ -668,7 +669,7 @@ export const reopenedSpot = (spot: Spot, when = 'when it was settled') =>
     const folder = yield* taskFolderOf(spot)
     let worktree = join(folder, spot.bindingSlug)
     for (let n = 2; existsSync(worktree); n += 1) worktree = `${join(folder, spot.bindingSlug)}-${n}`
-    yield* git(spot.repository, 'worktree', 'prune')
+    yield* forgetGone(spot.repository, worktree, spot.branch)
     yield* git(spot.repository, 'worktree', 'add', worktree, spot.branch)
     yield* record(spot, { kind: null, path: worktree, returnsTo: null, returnedAt: null, setup: null }, 'folder.restored', {
       worksIn: 'worktree',
@@ -958,7 +959,7 @@ export const moveToWorktree = (taskId: string, change: string | null = null) =>
           const root = join(yield* taskFolderOf(spot), spot.bindingSlug)
           let worktree = spot.change === null ? root : `${root}-${spot.branch.replaceAll('/', '-')}`
           for (let n = 2; existsSync(worktree); n += 1) worktree = `${root}-${n}`
-          yield* git(spot.repository, 'worktree', 'prune')
+          yield* forgetGone(spot.repository, worktree, spot.branch)
           yield* git(spot.repository, 'worktree', 'add', worktree, spot.branch)
           yield* record(
             spot,

@@ -14,7 +14,7 @@ import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } 
 import { touchTask } from '../../store/threads/cards'
 import { envelope } from '../../store/records/envelope'
 import { FollowUps, type TurnEnd } from '../../store/records/followUps'
-import { git } from '../../kit/git/git'
+import { forgetGone, git } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { Live } from '../../store/instance/live'
@@ -593,7 +593,7 @@ export class MergeReviews extends Context.Service<
             yield* git(copy, 'checkout', '--detach', '--force', head)
             yield* git(copy, 'clean', '-fdq')
           } else {
-            yield* Effect.ignore(git(dir, 'worktree', 'prune'))
+            yield* Effect.ignore(forgetGone(dir, copy))
             yield* git(dir, 'worktree', 'add', '--detach', copy, head)
           }
           return copy

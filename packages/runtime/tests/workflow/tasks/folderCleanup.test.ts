@@ -683,6 +683,22 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('forgets the worktree it cleaned up and no other: one of the person’s is on a disk that isn’t plugged in', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      const theirs = join(realpathSync(mkdtempSync(join(tmpdir(), 'althar-disk-'))), 'app')
+      git(task.root, 'worktree', 'add', '-q', '--detach', theirs)
+      commit(theirs, 'only-here.ts', 'here\n')
+      renameSync(dirname(theirs), `${dirname(theirs)}-off`)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+      assert.notInclude(git(task.root, 'worktree', 'list', '--porcelain'), task.worktree)
+      renameSync(`${dirname(theirs)}-off`, dirname(theirs))
+      assert.strictEqual(git(theirs, 'log', '-1', '--format=%s'), 'Write only-here.ts')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('holds back a removed project’s finished folders from the sweep, but lists them, and Clean up takes them', () =>
     Effect.gen(function* () {
       const task = yield* finished('done', 30)

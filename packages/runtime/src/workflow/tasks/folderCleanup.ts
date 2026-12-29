@@ -20,7 +20,7 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { ChangedSinceSeen, FolderStayed, NotInWorkspace, TaskRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
 import { KEPT, taskThreadOf, withFolder } from '../../workspace/worktrees/bringBack'
-import { git, isReadCopy, uncommittedFiles } from '../../kit/git/git'
+import { forgetGone, git, isReadCopy, uncommittedFiles } from '../../kit/git/git'
 import { isWorktreeOf } from '../../kit/git/worktreeLinks'
 import { keptEvidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
@@ -883,7 +883,8 @@ export class FolderCleanup extends Context.Service<
                 }
                 yield* removeWorktree(folder.repository, folder.path)
               }
-              yield* git(folder.repository, 'worktree', 'prune').pipe(Effect.ignore)
+              // Where a folder was gone before its git knew.
+              for (const path of [reviewCopyOf(folder.path), folder.path]) yield* Effect.ignore(forgetGone(folder.repository, path))
             } else yield* erase(folder.path)
             yield* sql.withTransaction(
               Effect.gen(function* () {
