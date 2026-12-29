@@ -425,7 +425,7 @@ impl On<'_> {
         put("planId", course.plan_id.into());
         let runs = runnables(facts, &head.project_id, Some(task_id))?;
         put("runnables", runs.into());
-        // Nothing runs from here yet (packages/runtime/src/workspace/launches).
+        // What Althar runs in its worktrees isn't the record's: whoever answers with this says it.
         put("launches", json!([]));
         put("review", brief(connection, task_id)?);
         put("files", json!(on_trees.files));

@@ -1,0 +1,81 @@
+//! What Althar runs of a project for the person, with no agent, of the `launches` area
+//! (packages/runtime/src/api/launches.ts): started, stopped, cleared, read as it goes, and what else there is to run.
+
+use althar_rt_place::launches::{self, Ref, RefKind, wire_of};
+use althar_wire::generated::{
+    ClearLaunchPayload, GetRunnableRefsPayload, Launch, ListLaunchesPayload, OfferedRefs,
+    OutputText, ReadLaunchOutputPayload, RunProjectPayload, StopLaunchPayload,
+};
+use althar_wire::server::Answered;
+
+use crate::Asked;
+use crate::commanded::Commanded;
+use crate::errors::{act_failed, read_failed};
+
+/// `RunProject`.
+pub async fn run_project(asked: Commanded<RunProjectPayload>) -> Answered<Launch> {
+    let failed = asked.failed();
+    let RunProjectPayload {
+        project_id,
+        task_id,
+        thread_id,
+        runnable_id,
+        repository,
+        branch,
+        pull_request,
+        ..
+    } = asked.payload;
+    let of = |kind| move |which| Ref { kind, which };
+    let wanted = branch.map(of(RefKind::Branch));
+    let wanted = wanted.or_else(|| pull_request.map(of(RefKind::PullRequest)));
+    let started = asked.services.launches.start(launches::Asked {
+        project_id,
+        task_id,
+        thread_id,
+        runnable_id,
+        repository,
+        r#ref: wanted,
+    });
+    Ok(wire_of(&started.await.map_err(failed)?))
+}
+
+/// `StopLaunch`: over once nothing of it runs.
+pub async fn stop_launch(asked: Commanded<StopLaunchPayload>) -> Answered<()> {
+    asked.services.launches.stop(&asked.payload.id).await;
+    Ok(())
+}
+
+/// `ClearLaunch`.
+pub async fn clear_launch(asked: Commanded<ClearLaunchPayload>) -> Answered<()> {
+    asked.services.launches.clear(&asked.payload.id);
+    Ok(())
+}
+
+/// `ListLaunches`.
+pub async fn list_launches(
+    (services, _, payload): Asked<ListLaunchesPayload>,
+) -> Answered<Vec<Launch>> {
+    let runs = services.launches.of_project(&payload.project_id);
+    Ok(runs.iter().map(wire_of).collect())
+}
+
+/// `ReadLaunchOutput`: the end of what it printed, as much as is kept.
+pub async fn read_launch_output(
+    (services, _, payload): Asked<ReadLaunchOutputPayload>,
+) -> Answered<OutputText> {
+    let text = services.launches.output(&payload.id);
+    Ok(OutputText {
+        text: text.map_err(act_failed("ReadLaunchOutput"))?,
+        dropped: 0.0.into(),
+        extra: Default::default(),
+    })
+}
+
+/// `GetRunnableRefs`: the branches and pull requests there are to run, asked of each repository's remote now.
+pub async fn get_runnable_refs(
+    (services, _, payload): Asked<GetRunnableRefsPayload>,
+) -> Answered<Vec<OfferedRefs>> {
+    let fetches = &services.fetches;
+    let offered = fetches.offered(&payload.project_id, payload.text.as_deref());
+    offered.await.map_err(read_failed("GetRunnableRefs"))
+}

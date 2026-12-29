@@ -14,7 +14,9 @@ use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
+use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::{Going, NothingGoes};
+use althar_rt_place::launches::{self, Launches, LaunchesGo};
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
 use althar_rt_place::policy::revisions::Policies;
@@ -23,6 +25,7 @@ use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::{self, Folders};
+use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
@@ -153,12 +156,10 @@ impl Runtime {
             opened: after_open.clone(),
             environment: althar_git::environment::Environment::of_this_process(),
         });
-        // No session, launch or terminal of this runtime's yet, so nothing goes on that a task's end or a project's removal
-        // stops.
-        let going: Arc<dyn Going> = Arc::new(NothingGoes);
         // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
         settle_cut_short(&git, &ledger, &launch.instance).await?;
-        settle_left(&ledger, going.as_ref(), &launch.instance.system_id).await;
+        // Nothing of this runtime's goes on yet, so there is nothing for it to stop.
+        settle_left(&ledger, &NothingGoes, &launch.instance.system_id).await;
         let repair = WorktreeRepair::new(repair::Parts {
             git: git.clone(),
             ledger: ledger.clone(),
@@ -210,7 +211,7 @@ impl Runtime {
         let connections = given.begin(over, agents.outside, background, scope).await;
         let permissions = Permissions::new(permissions::Parts {
             ledger: ledger.clone(),
-            reads,
+            reads: reads.clone(),
             instance: launch.instance.clone(),
             live: Live::new(),
             follow_ups: follow_ups.clone(),
@@ -245,6 +246,30 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             room: Room::default(),
         }));
+        let fetches = Fetches::new(
+            connections.clone(),
+            queries.git.clone(),
+            reads.clone(),
+            &launch.instance,
+        );
+        let launches = Launches::begin(launches::Parts {
+            ledger: ledger.clone(),
+            reads,
+            instance: launch.instance.clone(),
+            launch: launch.id.as_str().into(),
+            git: queries.git.clone(),
+            worktree_root: environment.worktrees.clone(),
+            processes: agents.processes,
+            copies: Copies::new(queries.git.clone(), queries.reading.clock.clone()),
+            folders: task_folders.clone(),
+            setups: setups.clone(),
+            fetches: fetches.clone(),
+            after_open: after_open.clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        })
+        .await;
+        let going: Arc<dyn Going> = Arc::new(LaunchesGo(launches.clone()));
         let local = Arc::new(Local::new(local::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
@@ -295,6 +320,8 @@ impl Runtime {
             cleanup,
             folders: GrantedFolders::new(person_home),
             going,
+            launches,
+            fetches,
             after_open,
             ledger: ledger.clone(),
             commands: Arc::new(commands),

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use althar_record::Writing;
+use althar_rt_place::launches::wire_of;
 use althar_rt_place::worktrees::file_bytes::PieceAsked;
 use althar_rt_read::cards::Cards;
 use althar_rt_read::collections;
@@ -48,7 +49,13 @@ pub async fn get_thread(
     };
     let (thread_id, lane) = (payload.thread_id, lane(&caller));
     let opened = thread(&services.queries, lane, &beside, thread_id.clone(), asking).await;
-    let opened = opened.map_err(act_failed("GetThread"))?;
+    let mut opened = opened.map_err(act_failed("GetThread"))?;
+    let snapshot = &mut opened.snapshot;
+    let runs = services.launches.of_project(&snapshot.project.id);
+    let its = runs
+        .iter()
+        .filter(|run| run.task_id.as_ref() == Some(&snapshot.task.id));
+    snapshot.task.launches = its.map(wire_of).collect();
     if opened.gallery_behind {
         let write = move |writing: &Writing<'_>| gallery::keep(writing, &thread_id);
         // Read again from its reports as the thread is next opened, where it couldn't be kept.
