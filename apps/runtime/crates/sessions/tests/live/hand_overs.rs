@@ -316,8 +316,8 @@ async fn a_thread_whose_folder_moved_starts_afresh_there() {
     assert!(runtime.rows(NOTICES).contains("Started Codex afresh in its new folder."));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_lead_out_of_usage_is_stood_in_for_and_takes_its_thread_back() {
+/// Claude Code standing in for Codex, which is out of usage, once its first turn is over, with its session's id.
+async fn stood_in_for() -> (Runtime, String) {
     let runtime = led(&Arc::default()).await;
     let until_then = "2026-11-02T12:00:00.000Z".to_owned();
     (runtime.now.agents).says(|says| says.out.insert("codex".to_owned(), until_then));
@@ -329,6 +329,12 @@ async fn a_lead_out_of_usage_is_stood_in_for_and_takes_its_thread_back() {
     };
     let stand_in = runtime.sessions().switch_agent(switch).await.unwrap();
     runtime.turns(2).await;
+    (runtime, stand_in)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_out_of_usage_is_stood_in_for_and_takes_its_thread_back() {
+    let (runtime, stand_in) = stood_in_for().await;
     let kept = "SELECT json_extract(payload, '$.standsIn.agentId'), json_extract(payload, '$.standsIn.until')
         FROM record_events WHERE type = 'provider_session.starting' ORDER BY sequence DESC LIMIT 1";
     assert_eq!(runtime.rows(kept), r#"[["codex","2026-11-02T12:00:00.000Z"]]"#);
@@ -362,4 +368,66 @@ async fn what_waits_for_usage_goes_with_another_agent_picked() {
         r#"[["codex","superseded"],["claude-code","active"]]"#
     );
     assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_back_in_usage_leads_again_where_the_one_standing_in_was_stopped() {
+    // Whether it was queued to take its thread back before the stop, or not.
+    for queued in [false, true] {
+        let (runtime, stand_in) = stood_in_for().await;
+        let sessions = runtime.sessions();
+        if queued {
+            runtime.now.agents.says(|says| says.out.clear());
+            assert!(sessions.give_back(THREAD, &stand_in).await.unwrap());
+        }
+        sessions.stop(THREAD).await.unwrap();
+        runtime.now.agents.says(|says| says.out.clear());
+        assert!(sessions.start_last(THREAD).await.unwrap());
+        assert_eq!(
+            runtime.rows(SESSIONS),
+            r#"[["codex","superseded"],["claude-code","completed"],["codex","active"]]"#
+        );
+        assert!(runtime.rows(NOTICES).contains("codex leads again."));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_standing_in_carries_on_where_the_lead_back_in_usage_cannot_start() {
+    let (runtime, stand_in) = stood_in_for().await;
+    let sessions = runtime.sessions();
+    let nowhere = ("/nowhere/agent".to_owned(), Vec::new());
+    runtime.now.agents.says(|says| {
+        says.out.clear();
+        says.instead = Some(nowhere);
+    });
+    assert!(sessions.give_back(THREAD, &stand_in).await.unwrap());
+    runtime.say("Fix it").await;
+    runtime.turns(3).await;
+    let on = "SELECT s.agent_id FROM turn_deliveries d JOIN provider_sessions s ON s.id = d.provider_session_id
+        ORDER BY d.rowid DESC LIMIT 1";
+    assert_eq!(runtime.rows(on), r#"[["claude-code"]]"#);
+    assert!(runtime.rows(NOTICES).contains("Claude Code carries on: the agent it was changed to couldn’t start."));
+    // It stands in still: the next turn is the lead's, which starts now.
+    runtime.now.agents.says(|says| says.instead = None);
+    assert!(sessions.give_back(THREAD, &stand_in).await.unwrap());
+    runtime.say("And this").await;
+    runtime.turns(4).await;
+    assert_eq!(runtime.rows(on), r#"[["codex"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_is_never_given_back_over_what_the_person_picked_of_the_one_standing_in() {
+    let (runtime, stand_in) = stood_in_for().await;
+    let sessions = runtime.sessions();
+    runtime.now.agents.says(|says| says.out.clear());
+    let picked = pick(Some("claude-code"), Some("large"));
+    let _ = tokio::join!(sessions.give_back(THREAD, &stand_in), runtime.picks(picked));
+    runtime.settled().await;
+    assert!(!sessions.give_back(THREAD, &stand_in).await.unwrap());
+    runtime.say("Fix it").await;
+    runtime.turns(3).await;
+    assert_eq!(
+        runtime.rows(RUNS_ON),
+        r#"[["codex","superseded","small","medium"],["claude-code","active","large","medium"]]"#
+    );
 }
