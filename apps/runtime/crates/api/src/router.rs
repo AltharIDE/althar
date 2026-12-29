@@ -20,9 +20,9 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, connections, devices, folders, home, keeps, launches, marks, models, plans,
-    presets, projects, repositories, rules as project_rules, search, settings, task_folders, tasks,
-    threads, workspace,
+    Services, accounts, connections, devices, folders, home, keeps, launches, live_lane, marks,
+    models, plans, presets, projects, repositories, rules as project_rules, search, settings,
+    task_folders, tasks, threads, workspace,
 };
 
 /// The API, as far as it is served.
@@ -273,6 +273,7 @@ served! {
     answer ListRepositoryOwners => connections::list_repository_owners;
     answer ListContainers => connections::list_containers;
     answer ListIssues => connections::list_issues;
+    answer SayPresence => live_lane::say_presence;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
     stream WatchLive => workspace::watch_live;

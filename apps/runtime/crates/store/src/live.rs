@@ -8,6 +8,7 @@ use althar_agents::connection::SessionEvent;
 use althar_kit::background::{Listeners, Listening};
 
 use crate::follow_ups::{AsideMade, CallClosed, PersonSaid, SessionEnd, TurnEnd, TurnStart};
+use crate::presence::Present;
 
 /// Who stopped a turn that was interrupted, as whoever stopped it names itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +77,8 @@ pub enum LiveEvent {
         /// Each, in the order they were started.
         background: Arc<[LeftShown]>,
     },
+    /// Where a connection's person is looking now, or that it went ([`crate::presence`]).
+    Presence(Present),
     /// A session took a thread.
     SessionStarted {
         /// The thread.

@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use althar_domain::MovePolicy;
 use althar_git::{Git, Parts};
@@ -31,6 +32,7 @@ use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
+use althar_rt_store::presence::Presence;
 use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, Launch, Live, ReadError, Reads};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
@@ -76,6 +78,8 @@ pub struct Runtime {
     ledger: Ledger,
     follow_ups: FollowUps,
     behind: Behind,
+    /// How many connections it has served, each one's id its count.
+    connected: AtomicU64,
     /// Worktrees whose link to their repository broke, mended while it runs.
     _mends: Mends,
 }
@@ -189,6 +193,8 @@ impl Runtime {
         follow_person(&follow_ups, &ledger, scope, &launch.instance.person_id);
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens.
         follow_ups.resume().await;
+        let live = Live::new();
+        let presence = Presence::begin(live.clone(), background, scope);
         let policies = Policies::new(ledger.clone(), reads.clone(), launch.instance.clone());
         let over = connections::Ground {
             ledger: ledger.clone(),
@@ -212,7 +218,7 @@ impl Runtime {
             ledger: ledger.clone(),
             reads,
             instance: launch.instance.clone(),
-            live: Live::new(),
+            live: live.clone(),
             follow_ups: follow_ups.clone(),
             // No session of this runtime's judges yet, so what the coordinator would is the person's to decide.
             judges: Arc::new(NobodyJudges),
@@ -303,6 +309,11 @@ impl Runtime {
             agents: agents.services,
             connections,
             open_terminal: agents.open_terminal,
+            live,
+            presence,
+            saying_presence: Default::default(),
+            background: background.clone(),
+            watches: scope.child(),
             grown: growing,
         };
         Ok(Self {
@@ -311,6 +322,7 @@ impl Runtime {
             ledger,
             follow_ups,
             behind: Behind::default(),
+            connected: AtomicU64::new(0),
             _mends: mends,
         })
     }
@@ -365,7 +377,12 @@ impl Runtime {
         incoming: impl Incoming,
         outgoing: impl Outgoing,
     ) -> impl Future<Output = Ended> {
+        // Its own for this launch and no other, for what it says of where it is to go with it.
+        let count = self.connected.fetch_add(1, Ordering::Relaxed);
+        let id: Arc<str> = format!("{}:{count}", self.launch.id).into();
+        let here = self.api.0.presence.connected(id.clone());
         let connection = Connection {
+            id,
             identity,
             workspace: Workspace {
                 person_id: self.instance().person_id.clone(),
@@ -374,6 +391,10 @@ impl Runtime {
             admin_listener: true,
             behind: self.behind.clone(),
         };
-        serve_frames(incoming, outgoing, connection, self.api.clone())
+        let served = serve_frames(incoming, outgoing, connection, self.api.clone());
+        async move {
+            let _here = here;
+            served.await
+        }
     }
 }

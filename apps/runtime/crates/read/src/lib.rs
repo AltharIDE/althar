@@ -28,6 +28,7 @@ pub mod items;
 mod json;
 pub mod links;
 pub mod looked;
+pub mod looked_at;
 mod merge_needs;
 pub mod moved;
 mod nulls;

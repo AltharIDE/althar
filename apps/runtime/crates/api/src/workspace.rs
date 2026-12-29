@@ -5,21 +5,22 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use althar_protocol::Caller;
 use althar_rt_read::feed::{self, LogHead, ThreadChange, wire_log, wire_position};
 use althar_rt_read::sent::objects_for;
 use althar_rt_store::Lane;
 use althar_wire::API_VERSION;
 use althar_wire::generated::{
-    ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged, HeardEventPlanUsage,
+    ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged,
     HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent,
-    HeardLiveLaneEventPlanUsage, ObjectsWanted, PlanUsage, Status, StatusPayload, WatchFromPayload,
-    WatchLivePayload, WatchPayload,
+    ObjectsWanted, Status, StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
 };
 use althar_wire::server::{Answered, Failure};
 use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::watch;
 
 use crate::errors::{read_failed, snapshot_required};
+use crate::live_lane::{among_changes, live_lane};
 use crate::{Asked, Services};
 
 /// How often the change feed is read when nothing says it grew: a fallback, not the way changes arrive.
@@ -38,47 +39,25 @@ pub async fn status((services, _, payload): Asked<StatusPayload>) -> Answered<St
     })
 }
 
-/// The plans' usage each time it is told, from now on.
-fn plan_usage(services: &Services) -> impl Stream<Item = PlanUsage> + Send + 'static + use<> {
-    let told = services.agents.plan_usage.told();
-    stream::unfold(told, |told| async move {
-        let usage = told.take().await.ok()?;
-        Some(((*usage).clone(), told))
-    })
-}
-
-/// `WatchLive`: what is happening now, beside the record. No agent runs in this runtime, and no other client is looking,
-/// so it is what the plans have left.
+/// `WatchLive`: what is happening now, beside the record: its own request, so neither it nor the logs' watch waits for the
+/// client to take the other's batches.
 pub fn watch_live(
-    (services, _, _): Asked<WatchLivePayload>,
+    (services, caller, payload): Asked<WatchLivePayload>,
 ) -> impl Stream<Item = Answered<Vec<HeardLiveLaneEvent>>> + Send + 'static {
-    plan_usage(&services).map(|usage| {
-        Ok(vec![HeardLiveLaneEvent::PlanUsage(
-            HeardLiveLaneEventPlanUsage {
-                tag: Default::default(),
-                usage,
-                extra: Default::default(),
-            },
-        )])
-    })
+    live_lane(&services, &caller, payload.deltas == Some(true)).map(Ok)
 }
 
-/// A watch's changes, with what is happening now beside them unless its client asks for a stream of that alone
-/// (`withLive`).
+/// A watch's changes, with what is happening now beside them unless its client hears that apart (`withLive`).
 fn with_live(
-    live: Option<impl Stream<Item = PlanUsage> + Send + 'static>,
+    (services, caller): (&Arc<Services>, &Arc<Caller>),
+    (live, deltas): (Option<bool>, Option<bool>),
     changed: impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static,
-) -> impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static {
-    let Some(live) = live else {
+) -> stream::BoxStream<'static, Answered<Vec<HeardEvent>>> {
+    if live == Some(false) {
         return changed.boxed();
-    };
-    let live = live.map(|usage| {
-        Ok(vec![HeardEvent::PlanUsage(HeardEventPlanUsage {
-            tag: Default::default(),
-            usage,
-            extra: Default::default(),
-        })])
-    });
+    }
+    let live = live_lane(services, caller, deltas == Some(true));
+    let live = live.map(|events| Ok(events.into_iter().filter_map(among_changes).collect()));
     stream::select(changed, live).boxed()
 }
 
@@ -103,11 +82,11 @@ pub fn watch(
             })
         }
     };
-    let live = (payload.live != Some(false)).then(|| plan_usage(&services));
     with_live(
-        live,
+        (&services, &caller),
+        (payload.live, payload.deltas),
         changes(
-            services,
+            services.clone(),
             "Watch",
             (actor_id, payload.objects),
             grown,
@@ -146,11 +125,11 @@ pub fn watch_from(
                 .map_err(read_failed("WatchFrom"))
         }
     };
-    let live = (payload.live != Some(false)).then(|| plan_usage(&services));
     with_live(
-        live,
+        (&services, &caller),
+        (payload.live, payload.deltas),
         changes(
-            services,
+            services.clone(),
             "WatchFrom",
             (actor_id, objects),
             grown,
