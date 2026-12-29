@@ -24,7 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { type CallSaid, heardOf, overtakes, personsCallOf, replacesArguments, type Said } from '../servers/callSaid'
+import { type CallSaid, heardOf, overtakes, personsCallOf, replacesArguments, type Said, streams } from '../servers/callSaid'
 import { altharToolOf, type McpCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
@@ -555,13 +555,13 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
      * the same tool given other arguments, what is still being decided is refused at once, so no answer to what it was lets
      * through what it became. A call that never was an MCP call is held to neither (`servers/callSaid.ts`).
      */
-    const heardNow = (key: string, own: Said): CallSaid => {
+    const heardNow = (key: string, own: Said, asks: boolean): CallSaid => {
       const before = calls.get(key) ?? {}
-      const heard = heardOf(before, own, names)
+      const heard = heardOf(before, own, names, asks)
       calls.set(key, heard)
       const overtaken = overtakes(before, heard)
       for (const { shown, refuse } of [...(undecided.get(key) ?? [])])
-        if (overtaken || (heard.call !== undefined && replacesArguments(shown, own.input, names))) refuse()
+        if (overtaken || (heard.call !== undefined && replacesArguments(shown, own.input, !asks && streams(names)))) refuse()
       return heard
     }
 
@@ -765,7 +765,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const key = `${sessionId}\u0000${update.toolCallId}`
       // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
       const own = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput, locations: update.locations }
-      const heard = heardNow(key, own)
+      const heard = heardNow(key, own, false)
       // Said before the update itself, so a call that ends with it isn't taken to have gone through as Althar's.
       if (heard.changed === true) takeBack(sessionId, update.toolCallId, personsCallOf(heard))
       if (update.status === 'completed' || update.status === 'failed') {
@@ -804,7 +804,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const { toolCallId, title, kind, _meta: meta, rawInput: input, locations } = params.toolCall
       const key = `${params.sessionId}\u0000${toolCallId}`
       // Remembered as an update is: asked about again by its id alone, the call is what this request said of it.
-      const heard = heardNow(key, { title, kind, meta, input, locations })
+      const heard = heardNow(key, { title, kind, meta, input, locations }, true)
       return answerPermission(described(params), signal, heard)
     }
 

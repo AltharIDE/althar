@@ -145,6 +145,17 @@ describe('a call said to be something else', () => {
       ['meta', { title: 'althar: draft_task', kind: 'other', meta: foreign }],
       ['meta', { ...opening.meta('althar', 'report_review'), title: 'mcp__github__merge_pull_request' }],
       ['meta', { ...opening.meta('althar', 'report_review'), title: 'github: merge_pull_request' }],
+      // Another server and tool, though their names run together read the same.
+      ['meta', { ...opening.meta('althar', 'report_review'), title: 'mcp.althar_report.review' }],
+      ['meta', { ...opening.meta('althar', 'report_review'), title: 'mcp__althar_report__review' }],
+      ['meta', { ...opening.meta('althar', 'report_review'), title: 'althar_report: review' }],
+      [
+        'meta',
+        {
+          title: 'Look',
+          meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar_report', source: 'user' } } },
+        },
+      ],
       ['envelope', { ...opening.envelope('althar', 'report_review'), title: 'althar_read_task' }],
       ['envelope', { ...opening.envelope('althar', 'report_review'), kind: 'execute' }],
       ['input', { ...opening.input('notes', 'list'), title: 'git push' }],
@@ -300,18 +311,18 @@ describe('a call its agent only says more of', () => {
 describe('arguments other than a request was shown', () => {
   const shown = { number: 1, method: { squash: true }, dry_run: true }
   it('are any of another value, or added, and any left out but where a bridge streams them', () => {
-    for (const names of ['meta', 'input', 'own', 'envelope', undefined] as const) {
-      const replaces = (now: unknown) => replacesArguments(shown, now, names)
+    for (const streamed of [true, false]) {
+      const replaces = (now: unknown) => replacesArguments(shown, now, streamed)
       // The same, however its fields are ordered, and nothing said of them.
       expect(replaces({ dry_run: true, method: { squash: true }, number: 1 })).toBe(false)
-      expect([replaces(undefined), replaces(null), replacesArguments(undefined, {}, names)]).toEqual([false, false, false])
+      expect([replaces(undefined), replaces(null), replacesArguments(undefined, {}, streamed)]).toEqual([false, false, false])
       expect(replaces({ ...shown, number: 2 })).toBe(true)
       expect(replaces({ ...shown, method: { squash: false } })).toBe(true)
       expect(replaces({ ...shown, force: true })).toBe(true)
-      expect(replacesArguments(undefined, { number: 1 }, names)).toBe(true)
+      expect(replacesArguments(undefined, { number: 1 }, streamed)).toBe(true)
       expect(replaces('number=2')).toBe(true)
       // Claude Code's bridge may ask before it has sent on the parts its input came in, each whole fields of it.
-      expect([replaces({}), replaces({ number: 1 })]).toEqual(names === 'meta' ? [false, false] : [true, true])
+      expect([replaces({}), replaces({ number: 1 })]).toEqual(streamed ? [false, false] : [true, true])
       expect(replaces({ number: 2 })).toBe(true)
     }
   })

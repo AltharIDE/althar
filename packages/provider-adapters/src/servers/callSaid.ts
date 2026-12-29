@@ -53,6 +53,8 @@ export interface CallSaid {
   readonly tool?: string
   readonly server?: Served
   readonly changed?: true
+  /** Whether it has been asked about, as Claude Code's bridge does with the whole input, whatever parts of it come after. */
+  readonly asked?: true
 }
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -63,9 +65,17 @@ const givesCommand = (input: unknown): boolean => isRecord(input) && ('command' 
 
 const exactly = (one: McpCall, other: McpCall) => one.server === other.server && one.tool === other.tool
 
-/** A name as a tool's whole name may write it, which has a run of what it can't hold as one underscore. */
-const loosely = (name: string) => name.replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_|_$/g, '')
-const like = (one: McpCall, other: McpCall) => loosely(`${one.server}_${one.tool}`) === loosely(`${other.server}_${other.tool}`)
+/**
+ * A server's name as Claude Code writes it in a tool's whole name: each character it can't hold as an underscore, and for a
+ * server of the person's claude.ai account, runs of them as one, with none at either end.
+ */
+const written = (server: string) => {
+  const name = server.replace(/[^A-Za-z0-9_-]/g, '_')
+  return server.startsWith('claude.ai ') ? name.replace(/_+/g, '_').replace(/^_|_$/g, '') : name
+}
+/** A call as a tool's whole name writes it (`server__tool`): where the server ends is part of it, as `a_b` of `c` is not `a` of `b_c`. */
+const whole = ({ server, tool }: McpCall) => `${written(server)}__${tool}`
+const like = (one: McpCall, other: McpCall) => whole(one) === whole(other)
 
 const toolNameIn = (meta: unknown): string | undefined => {
   const claude = isRecord(meta) ? meta['claudeCode'] : undefined
@@ -86,9 +96,11 @@ const titles = (title: string, call: McpCall) => {
 }
 
 /** Whether a title, in a form agents title an MCP call by, names another than this one. Any other words only describe it. */
-const titlesAnother = (title: string, call: McpCall) =>
-  !titles(title, call) &&
-  (fromTitle(title) !== undefined || (/^[\w.-]+: [\w.-]+$/.test(title) && loosely(title) !== loosely(`${call.server}_${call.tool}`)))
+const titlesAnother = (title: string, call: McpCall) => {
+  const [, server, tool] = /^([\w.-]+): ([\w.-]+)$/.exec(title) ?? []
+  const named = fromTitle(title) ?? (server === undefined || tool === undefined ? undefined : { server, tool })
+  return named !== undefined && !titles(title, call) && !like(named, call)
+}
 
 /** Whether the server Claude Code says serves a call is another than the one it had, or than the one its tool's name says. */
 const servedElsewhere = (known: Served | undefined, served: Served, call: McpCall): boolean => {
@@ -97,7 +109,7 @@ const servedElsewhere = (known: Served | undefined, served: Served, call: McpCal
     return known.name !== served.name || (known.source !== undefined && served.source !== undefined && known.source !== served.source)
   if (call.server === ALTHAR && served.name === ALTHAR) return false
   if (served.name === ALTHAR) return true
-  return !loosely(`${call.server}_${call.tool}`).startsWith(`${loosely(served.name)}_`)
+  return !whole(call).startsWith(`${written(served.name)}__`)
 }
 
 /** What a message says of a call that disagrees with what is known of it, or with the rest of the message; undefined where it all agrees. */
@@ -150,9 +162,9 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
 /**
  * What is known of a call once a message has said its part, an update's or a request's alike: a request that says only the
  * call's id then asks about all that was said. Where the message disagrees, what the call does is read from that message
- * alone, never by what was said before it.
+ * alone, never by what was said before it. `asks` is whether the message is a request.
  */
-export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined): CallSaid => {
+export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined, asks = false): CallSaid => {
   const disagrees = disagreement(known, own, names)
   const kept: CallSaid = disagrees === 'call' ? (known.title === undefined ? {} : { title: known.title }) : known
   const bridge = stated(own, names)
@@ -172,10 +184,12 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     kept.byInput === true ||
     (kept.call === undefined && (named === undefined || names === 'input') && mcpCallInInput(own.input) !== undefined)
   const { title, kind, rawInput, locations } = kept
+  // A part of the input it was asked about with, sent late, takes nothing from it.
+  const late = !asks && kept.asked === true && rawInput !== undefined && streams(names) && !replacesArguments(rawInput, own.input, true)
   return {
     ...(own.title ? { title: own.title } : title === undefined ? {} : { title }),
     ...(own.kind != null ? { kind: own.kind } : kind === undefined ? {} : { kind }),
-    ...(own.input != null ? { rawInput: own.input } : rawInput === undefined ? {} : { rawInput }),
+    ...(own.input != null && !late ? { rawInput: own.input } : rawInput === undefined ? {} : { rawInput }),
     ...(own.locations != null ? { locations: own.locations } : locations === undefined ? {} : { locations }),
     ...(call === undefined ? {} : { call: server === undefined ? call : servedAs(call, { claudeCode: { mcpServer: server } }) }),
     ...(byBridge ? { named: true } : {}),
@@ -183,6 +197,7 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     ...(tool === undefined ? {} : { tool }),
     ...(server === undefined ? {} : { server }),
     ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
+    ...(asks || kept.asked === true ? { asked: true } : {}),
   }
 }
 
@@ -198,15 +213,20 @@ export const overtakes = (before: CallSaid, heard: CallSaid): boolean => {
 }
 
 /**
- * Whether a message gives a call other arguments than the request being decided showed: one of another value, or one it
- * didn't show. One left out counts too, but for Claude Code's bridge: it may ask, with the whole input, before it has sent
- * on the parts the input streamed in, each of them some of its fields whole.
+ * Whether a bridge's updates may bring parts of an input after the request that asked with the whole of it, each of them some
+ * of its fields whole: Claude Code's asks before it has sent on what streamed in.
  */
-export const replacesArguments = (shown: unknown, now: unknown, names: ToolNames | undefined): boolean => {
+export const streams = (names: ToolNames | undefined): boolean => names === 'meta'
+
+/**
+ * Whether a message gives a call other arguments than the request being decided showed: one of another value, or one it
+ * didn't show. One left out counts too, but in an update of a bridge that streams an input (`streams`).
+ */
+export const replacesArguments = (shown: unknown, now: unknown, streamed: boolean): boolean => {
   if (now === undefined || now === null) return false
   const asked = shown ?? {}
   if (!isRecord(asked) || !isRecord(now)) return !isDeepStrictEqual(asked, now)
-  if (names !== 'meta' && Object.keys(asked).some((key) => !(key in now))) return true
+  if (!streamed && Object.keys(asked).some((key) => !(key in now))) return true
   return Object.entries(now).some(([key, value]) => !(key in asked) || !isDeepStrictEqual(asked[key], value))
 }
 

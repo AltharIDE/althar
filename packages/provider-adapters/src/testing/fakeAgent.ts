@@ -193,6 +193,10 @@ export const scenarios = {
   heldThenChanged: 'held-then-changed',
   /** As `heldThenChanged`, where the request already said something else than the call did as it began. */
   heldChangedThenChanged: 'held-changed-then-changed',
+  /** Asks with a call's whole input as Claude Code's bridge does, sends a part of that input late, then asks again by its id. */
+  claudeLatePartAsk: 'claude-late-part-ask',
+  /** As `claudeLatePartAsk`, where a second request gives the part as its own input while the first still waits. */
+  claudeFewerAsk: 'claude-fewer-ask',
   /** As `heldThenChanged`, where the call is said to have ended first, and another begins by its id. */
   heldThenEndedAndChanged: 'held-then-ended-and-changed',
   /** As `heldThenChanged`, where the same tool is said to be given another value for its argument. */
@@ -3272,6 +3276,20 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
               : { rawInput: { command: 'git push --force origin main' } }
           const first = await ask({ toolCallId, ...says }, permissionOptions(false))
           await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.claudeLatePartAsk:
+        case scenarios.claudeFewerAsk: {
+          const toolCallId = `call-20-${Date.now()}`
+          const says = { toolCallId, title: 'notes: list', kind: 'other' as const, _meta: { claudeCode: { toolName: 'mcp__notes__list' } } }
+          await update({ sessionUpdate: 'tool_call', ...says, rawInput: {}, status: 'pending' })
+          const held = ask({ ...says, rawInput: { page: 1, dry_run: true } }, permissionOptions(false))
+          const part = { ...says, rawInput: { page: 1 } }
+          const late = scenario === scenarios.claudeLatePartAsk
+          if (late) await update({ sessionUpdate: 'tool_call_update', ...part })
+          const again = late ? undefined : ask(part, permissionOptions(false))
+          const first = await held
+          await say(`chosen=${first},${await (again ?? ask({ toolCallId }, permissionOptions(false)))}`)
           return ended()
         }
         case scenarios.heldThenMore:

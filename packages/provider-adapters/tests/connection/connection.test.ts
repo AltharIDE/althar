@@ -750,7 +750,7 @@ describe('AgentConnection', () => {
 
     it.live('refuses a request still being decided once its call is said to be something else, and never one only said more of', () =>
       Effect.gen(function* () {
-        const held = (prompt: string) =>
+        const held = (prompt: string, names?: ToolNames) =>
           Effect.gen(function* () {
             const answered = yield* Deferred.make<void>()
             const dropped = yield* Ref.make(0)
@@ -766,7 +766,7 @@ describe('AgentConnection', () => {
                   : Effect.succeed({ decision: 'allow' as const }),
               )
             return yield* withConnection(
-              fake,
+              names === undefined ? fake : { ...fake, permissions: { ...stopsWhereOffered, names } },
               (connection, permissions) =>
                 Effect.gen(function* () {
                   const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
@@ -789,6 +789,14 @@ describe('AgentConnection', () => {
               decide,
             )
           })
+        // A part of the input, sent late, leaves the request as it was asked, and so its retry; a request of its own doesn't.
+        const whole = { page: 1, dry_run: true }
+        const late = yield* held(scenarios.claudeLatePartAsk, 'meta')
+        assert.deepStrictEqual([late.decisions, late.dropped, late.changed], [['allow', 'allow'], 0, [undefined, undefined]])
+        assert.deepStrictEqual(late.inputs, [whole, whole])
+        const fewer = yield* held(scenarios.claudeFewerAsk, 'meta')
+        assert.deepStrictEqual([fewer.decisions.toSorted(), fewer.dropped], [['allow', 'reject'], 1])
+        assert.deepStrictEqual(fewer.inputs, [whole, { page: 1 }])
         const more = yield* held(scenarios.heldThenMore)
         assert.deepStrictEqual([more.decisions, more.dropped, more.changed], [['allow'], 0, [undefined]])
         assert.include(more.said, 'chosen=allow-once,none')
