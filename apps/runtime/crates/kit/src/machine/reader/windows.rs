@@ -14,11 +14,12 @@ use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
 use super::{Listed, Listing};
 use crate::clock::iso_of_millis;
 use crate::machine::os::windows::{Opened, millis_of_ticks, size_of_u32};
+use crate::machine::terminal::Named;
 
 /// Every process; one Windows won't open, as its own or another user's elevated ones, with no times, memory or start.
 pub(super) fn list() -> Option<Listing> {
     let mut processes = BTreeMap::new();
-    for (pid, parent) in snapshot()? {
+    for (pid, parent, _) in snapshot()? {
         let opened = Opened::pid(pid, PROCESS_QUERY_LIMITED_INFORMATION);
         let times = opened.as_ref().and_then(Opened::times);
         let memory = opened.as_ref().and_then(working_set).unwrap_or(0);
@@ -45,8 +46,23 @@ pub(super) fn started_at(pid: u32) -> Option<String> {
     Some(iso_of_millis(millis_of_ticks(created)))
 }
 
-/// Each process's pid and its parent's, as a snapshot sees them.
-fn snapshot() -> Option<Vec<(u32, u32)>> {
+/// Every process by name, with when it started where Windows says.
+pub(super) fn named() -> Option<Vec<Named>> {
+    let named = |(pid, parent, name)| {
+        let opened = Opened::pid(pid, PROCESS_QUERY_LIMITED_INFORMATION);
+        let times = opened.as_ref().and_then(Opened::times);
+        Named {
+            pid,
+            parent,
+            started: times.map_or(0, |(created, _, _)| created),
+            name,
+        }
+    };
+    Some(snapshot()?.into_iter().map(named).collect())
+}
+
+/// Each process's pid, its parent's and its program's name, as a snapshot sees them.
+fn snapshot() -> Option<Vec<(u32, u32, String)>> {
     // SAFETY: a snapshot of every process; the handle it gives is ours, closed below.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
@@ -60,7 +76,10 @@ fn snapshot() -> Option<Vec<(u32, u32)>> {
     // SAFETY: the snapshot is open, and `entry` is a PROCESSENTRY32W with its size set, living across each call.
     let mut more = unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0;
     while more {
-        listed.push((entry.th32ProcessID, entry.th32ParentProcessID));
+        let name = entry.szExeFile.iter().take_while(|&&letter| letter != 0);
+        let name: Vec<u16> = name.copied().collect();
+        let name = String::from_utf16_lossy(&name);
+        listed.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
         // SAFETY: as above.
         more = unsafe { Process32NextW(snapshot, &raw mut entry) } != 0;
     }

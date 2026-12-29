@@ -25,6 +25,46 @@ pub(crate) fn lead_session(command: &mut Command) {
     }
 }
 
+/// Starts the command in a session of its own whose terminal is its input, so keys typed there reach what runs in front of
+/// it, and it is told as the terminal goes.
+pub(crate) fn lead_terminal(command: &mut Command) {
+    // SAFETY: the closure runs in the child between fork and exec, its input in place; it calls only setsid and ioctl,
+    // which are system calls with no locks, and allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            rustix::process::setsid()?;
+            Ok(rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?)
+        });
+    }
+}
+
+/// The program a process runs, by name, as node-pty asks each system: on Linux as it was started, so a login shell's with
+/// its path; none where it can't be read.
+#[cfg(target_os = "linux")]
+pub(crate) fn program_of(pid: u32) -> Option<String> {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let name = line.split(|&byte| byte == 0).next()?;
+    (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
+}
+
+/// The program a process runs, by the name the system keeps, its first 16 letters.
+#[cfg(target_os = "macos")]
+pub(crate) fn program_of(pid: u32) -> Option<String> {
+    let info = zombies::info_of(pid)?;
+    let name: Vec<u8> = info
+        .pbi_comm
+        .iter()
+        .map(|&letter| letter.cast_unsigned())
+        .collect();
+    let name = name.split(|&byte| byte == 0).next()?;
+    (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn program_of(_pid: u32) -> Option<String> {
+    None
+}
+
 /// Lowers the command for background work before it runs, so everything it starts is lowered with it: niceness 10, and
 /// on a Mac the background policy `taskpolicy -b` sets (throttled disk and CPU while the computer is busy). Where the
 /// system won't, as a sandbox may forbid it, it runs as it would have.
@@ -184,6 +224,15 @@ mod zombies {
 
     /// Whether a process found runs; none where it can't be read.
     pub(super) fn runs(pid: u32) -> Option<bool> {
+        if let Some(info) = info_of(pid) {
+            return Some(info.pbi_status != ZOMBIE);
+        }
+        // Not among the kernel's processes, though a signal still found it: a zombie.
+        (std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)).then_some(false)
+    }
+
+    /// What the kernel keeps of a process; none where it can't be read, the system's last error saying why.
+    pub(super) fn info_of(pid: u32) -> Option<libc::proc_bsdinfo> {
         let pid = libc::pid_t::try_from(pid).ok()?;
         let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
         // SAFETY: an all-zero proc_bsdinfo is a valid value of it, filled in below.
@@ -192,11 +241,7 @@ mod zombies {
         let read = unsafe {
             libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
         };
-        if read == size {
-            return Some(info.pbi_status != ZOMBIE);
-        }
-        // Not among the kernel's processes, though a signal still found it: a zombie.
-        (std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)).then_some(false)
+        (read == size).then_some(info)
     }
 
     /// Whether any member of a group found runs; none where the group can't be listed.

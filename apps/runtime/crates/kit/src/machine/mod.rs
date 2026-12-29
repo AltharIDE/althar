@@ -10,6 +10,7 @@
 //!   written as the TypeScript writes it, so a process record one runtime wrote is recognised by the other.
 //! - `at_once`: how many tasks may be at work at once on it, by default.
 //! - `size`: how many cores and how much memory the computer has.
+//! - `terminal`: a shell in a pseudo-terminal, as an editor opens one.
 //! - `tree`: what is worked out from a listing: a process's descendants, their CPU time, whether a tree did work.
 //! - `work`: whose work a process is, as its environment says it.
 //!
@@ -22,6 +23,7 @@ pub mod reader;
 pub mod size;
 pub mod spawner;
 pub mod stopping;
+pub mod terminal;
 pub mod tree;
 pub mod work;
 
