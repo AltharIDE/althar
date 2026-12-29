@@ -2280,7 +2280,11 @@ pub struct ErrorCodeNoChangeToOpen {
     #[serde(rename = "_tag")]
     pub tag: Lit<{ lit::NO_CHANGE_TO_OPEN }>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paths: Option<Vec<String>>,
     pub why: ErrorCodeNoChangeToOpenWhy,
@@ -2298,6 +2302,7 @@ open_literals! {
         Nothing = "nothing",
         Uncommitted = "uncommitted",
         Conflicts = "conflicts",
+        Elsewhere = "elsewhere",
     }
 }
 

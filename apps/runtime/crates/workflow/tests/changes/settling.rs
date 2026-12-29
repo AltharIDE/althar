@@ -111,3 +111,140 @@ async fn a_task_isn_t_done_on_a_pull_request_or_a_history_that_can_t_be_read() {
         stage.lines()
     );
 }
+
+/// The task of #1, from a branch of two commits that went up, once `after` was done to that branch, or its folder, and the
+/// host merged #1 as one commit: its state, and what is said of it.
+async fn squashed(after: impl Fn(&Path)) -> (String, Vec<String>) {
+    let root = tempfile::tempdir().unwrap();
+    let work = cut(root.path(), "two", "three");
+    git(
+        &work,
+        &["switch", "-q", "-c", "althar/round-up", "origin/main"],
+    );
+    commit(&work, "retry.txt", "retry");
+    commit(&work, "backoff.txt", "backoff");
+    git(&work, &["branch", "-f", "went-up"]);
+    after(&work);
+    // Main has it as one commit, which the person's repository fetched.
+    let copy = root.path().join("copy");
+    git(root.path(), &["clone", "-q", "origin", "copy"]);
+    git(&copy, &["fetch", "-q", "../clone", "went-up"]);
+    git(&copy, &["merge", "-q", "--squash", "FETCH_HEAD"]);
+    git(&copy, &["commit", "-q", "-m", "Squashed"]);
+    let from = copy.to_str().unwrap();
+    git(
+        &work,
+        &["fetch", "-q", from, "+main:refs/remotes/origin/main"],
+    );
+    git(&work, &["branch", "-f", "althar/receipts", "origin/main"]);
+
+    let stage = beside(&work).await;
+    let folder = work.with_file_name("folder");
+    let head = git(&work, &["rev-parse", "went-up"]);
+    stage.run(&format!(
+        "UPDATE folders SET path = '{}', branched_at = '{AT}' WHERE branch = 'althar/round-up';
+         UPDATE repository_changes SET head_commit = '{head}';",
+        folder.display()
+    ));
+    stage.look().await;
+    stage.host.merge_by_hand(1);
+    stage.look().await;
+    (stage.one(STATE), stage.lines())
+}
+
+/// The task's folder, a worktree of its branch beside the person's own.
+fn folder_of(work: &Path) -> std::path::PathBuf {
+    let folder = work.with_file_name("folder");
+    git(work, &["switch", "-q", "--detach"]);
+    let at = folder.to_str().unwrap();
+    git(work, &["worktree", "add", "-q", at, "althar/round-up"]);
+    folder
+}
+
+/// Main moved on elsewhere, as the task's repository last fetched it.
+fn main_moves_on(work: &Path) {
+    let origin = work.with_file_name("origin");
+    commit(&origin, "elsewhere.txt", "elsewhere");
+    git(work, &["fetch", "-q", "origin"]);
+}
+
+const ONE: &str = "Not done yet: 1 commit in no pull request.";
+
+#[tokio::test]
+async fn a_branch_written_again_after_it_went_up_is_done_only_where_all_it_has_is_in() {
+    let is_open = async |after: fn(&Path)| {
+        let (state, lines) = squashed(after).await;
+        assert_eq!(state, "open", "{lines:?}");
+        assert!(lines.iter().any(|line| line == ONE), "{lines:?}");
+    };
+    is_open(|work| {
+        let folder = folder_of(work);
+        std::fs::write(folder.join("backoff.txt"), "backoff, with jitter").unwrap();
+        git(&folder, &["commit", "-q", "-a", "--amend", "-m", "Jitter"]);
+    })
+    .await;
+    is_open(|work| {
+        let folder = folder_of(work);
+        main_moves_on(work);
+        git(&folder, &["rebase", "-q", "origin/main"]);
+        commit(&folder, "jitter.txt", "jitter");
+    })
+    .await;
+
+    let is_done = async |after: fn(&Path)| {
+        let (state, lines) = squashed(after).await;
+        assert_eq!(state, "done", "{lines:?}");
+    };
+    // Its words alone; rebased as it was; its commits made one, as they were and on a main that moved on.
+    is_done(|work| {
+        let folder = folder_of(work);
+        git(&folder, &["commit", "-q", "--amend", "-m", "Back off"]);
+    })
+    .await;
+    is_done(|work| {
+        let folder = folder_of(work);
+        main_moves_on(work);
+        git(&folder, &["rebase", "-q", "origin/main"]);
+    })
+    .await;
+    let as_one = |folder: &Path| {
+        git(folder, &["reset", "-q", "--soft", "HEAD~2"]);
+        git(folder, &["commit", "-q", "-m", "A retry, with a backoff"]);
+    };
+    let (state, lines) = squashed(|work| as_one(&folder_of(work))).await;
+    assert_eq!(state, "done", "{lines:?}");
+    let (state, lines) = squashed(|work| {
+        let folder = folder_of(work);
+        as_one(&folder);
+        main_moves_on(work);
+        git(&folder, &["rebase", "-q", "origin/main"]);
+    })
+    .await;
+    assert_eq!(state, "done", "{lines:?}");
+}
+
+#[tokio::test]
+async fn a_folder_that_isn_t_there_or_on_its_branch_is_read_by_that_branch() {
+    let gone = |after: bool| {
+        move |work: &Path| {
+            let folder = folder_of(work);
+            if after {
+                commit(&folder, "jitter.txt", "jitter");
+            }
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+    };
+    let (state, lines) = squashed(gone(true)).await;
+    assert_eq!(state, "open", "{lines:?}");
+    assert!(lines.iter().any(|line| line == ONE), "{lines:?}");
+    let (state, lines) = squashed(gone(false)).await;
+    assert_eq!(state, "done", "{lines:?}");
+    let (state, lines) = squashed(|work| {
+        let folder = folder_of(work);
+        commit(&folder, "jitter.txt", "jitter");
+        git(&folder, &["switch", "-q", "--detach", "origin/main"]);
+    })
+    .await;
+    assert_eq!(state, "open", "{lines:?}");
+    assert!(lines.iter().any(|line| line == ONE), "{lines:?}");
+}

@@ -2,8 +2,8 @@
 //! connectors' fake service in the runtime's own process, on an instance at <https://github.test>, which no network reaches.
 //! Its one repository is kestrel/api, with one issue. A pasted token connects it, and so does gh's sign-in, which is signed
 //! in to it. What other people do on it as a scenario goes is what the file `ALTHAR_FAKE_HOST_ACTS` names says; where
-//! `ALTHAR_FAKE_NO_PICTURES` is set, it takes none in its conversations. What the desktop's end-to-end tests set of it
-//! besides (`ALTHAR_FAKE_REMOTE` and the like) isn't read here yet.
+//! `ALTHAR_FAKE_NO_PICTURES` is set, it takes none in its conversations; a push to it goes to `ALTHAR_FAKE_REMOTE`. What
+//! the desktop's end-to-end tests set of it besides isn't read here yet.
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
@@ -30,6 +30,8 @@ const API: &str = "https://github.test/api/v3";
 pub struct FakeCodeHost {
     /// The file that says what other people do on it, where a test says.
     acts: Option<PathBuf>,
+    /// Where a push to its repository goes, where a test says.
+    remote: Option<String>,
     /// It takes pictures in its conversations, as GitHub's own does.
     pictures: bool,
 }
@@ -41,6 +43,7 @@ impl FakeCodeHost {
         let asked = is("ALTHAR_FAKE_AGENTS", "1") || is("ALTHAR_FAKE_CONNECTORS", "github");
         asked.then(|| Self {
             acts: text("ALTHAR_FAKE_HOST_ACTS").map(PathBuf::from),
+            remote: text("ALTHAR_FAKE_REMOTE_API").or_else(|| text("ALTHAR_FAKE_REMOTE")),
             pictures: text("ALTHAR_FAKE_NO_PICTURES").is_none(),
         })
     }
@@ -58,7 +61,9 @@ impl FakeCodeHost {
             });
             waits
         });
+        let remote = self.remote.clone().unwrap_or_default();
         let github = Arc::new(FakeService::new(FakeServiceOptions {
+            push_url: Some(Arc::new(move |_| remote.clone())),
             web_url: Some(HOST.to_owned()),
             waits_for,
             pictures: Some(self.pictures),

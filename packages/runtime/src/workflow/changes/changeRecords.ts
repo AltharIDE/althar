@@ -255,6 +255,8 @@ export interface PublishRow {
   readonly changeTarget: ChangeTarget | null
   /** When it was held for Ship; null while nothing waits for it. */
   readonly heldAt: string | null
+  /** The commit its branch was on as publishing it began, which all of it is read from and sent up to. */
+  readonly head?: string | undefined
   /** A bounded Ship carries its accepted endpoint across a branch made for its next pull request. */
   readonly acceptedHead?: string | undefined
 }

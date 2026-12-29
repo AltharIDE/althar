@@ -89,6 +89,13 @@ pub enum ErrorCode {
         #[serde(default, deserialize_with = "present")]
         #[serde(skip_serializing_if = "Option::is_none")]
         paths: Option<Vec<String>>,
+        /// The change's branch, and the one its folder is on instead, where it is on one.
+        #[serde(default, deserialize_with = "present")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        #[serde(default, deserialize_with = "present")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
     },
     /// What the person saw moved on before their press: the task's branch, its folder, or, left out, its pull request.
     ChangedSinceSeen {
@@ -1002,6 +1009,7 @@ pub enum OpenRefusal {
     Nothing,
     Uncommitted,
     Conflicts,
+    Elsewhere,
     /// One a newer workspace says that this release doesn't know: read as `unknown`, and never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -1017,6 +1025,7 @@ impl OpenRefusal {
             Self::Nothing => "nothing",
             Self::Uncommitted => "uncommitted",
             Self::Conflicts => "conflicts",
+            Self::Elsewhere => "elsewhere",
             Self::Unknown => "unknown",
         }
     }

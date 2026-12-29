@@ -35,7 +35,7 @@ use althar_rt_place::worktrees::local::tears_down;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::removal::{Stayed, aside_of, erase, finish_asides};
 use althar_rt_read::Queries;
-use althar_rt_read::standing::has_unshipped;
+use althar_rt_read::standing::{commits_in, shipping};
 use althar_rt_store::evidence::kept_pictures;
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
@@ -46,7 +46,7 @@ use althar_wire::generated::{
 };
 
 use finished::{Candidate, candidates, recorded};
-use held::{hold_of, lost_with, size_of_all};
+use held::{held, hold_of, lost_with, size_of_all};
 use words::{Why, gone_words, wait_days};
 
 /// Below this share of the disk free, finished tasks' folders go whatever their wait, the oldest first, until there is
@@ -359,19 +359,29 @@ impl Inner {
         lost_with(&self.of.git, candidate, &handed.unwrap_or_default()).await
     }
 
-    /// A merged change with commits after its pull request: not finished after all.
-    async fn unshipped(&self, candidate: &Candidate) -> bool {
+    /// A merged change with commits after its pull request: not finished after all. None where git can't say, which is no word
+    /// that it is.
+    async fn unshipped(&self, candidate: &Candidate) -> Option<bool> {
         if candidate.kind != FolderKind::Merged {
-            return false;
+            return Some(false);
         }
         let task = candidate.task_id.clone();
         let read = self
             .of
             .queries
-            .read_afresh(Lane::Background, move |connection, reading| {
-                has_unshipped(connection, reading, &task)
+            .read(Lane::Background, move |connection, reading| {
+                shipping(connection, reading, &task)
             });
-        read.await.unwrap_or(false)
+        let commits = match read.await {
+            Ok(worktrees) => commits_in(&self.of.git, &worktrees).await,
+            Err(error) => Err(error),
+        };
+        commits
+            .inspect_err(|error| {
+                tracing::warn!(%error, "Could not tell whether a finished task has commits in no pull request");
+            })
+            .ok()
+            .map(|commits| commits > 0)
     }
 
     /// Whether a folder has more to it than can be done here yet: a teardown to run, or work on a worker.
@@ -434,10 +444,16 @@ impl Inner {
     }
 
     async fn measure(&self, candidate: &Candidate) {
+        let bytes = size_of_all(candidate).await;
+        let unshipped = self.unshipped(candidate).await;
+        // Where git can't say what its branch has more of, it is one git can't read.
+        let unread = unshipped
+            .is_none()
+            .then(|| held(FolderHold::Unreadable, None));
         let measured = Facts {
-            bytes: size_of_all(candidate).await,
-            lost: self.lost(candidate).await,
-            unshipped: self.unshipped(candidate).await,
+            bytes,
+            lost: self.lost(candidate).await.or(unread),
+            unshipped: unshipped == Some(true),
             at: self.now(),
         };
         locked(&self.facts).insert(candidate.task_id.clone(), measured);
@@ -448,7 +464,7 @@ impl Inner {
         self.running_from(candidate)
             || self.opened_lately(candidate)
             || self.lost(candidate).await.is_some()
-            || self.unshipped(candidate).await
+            || self.unshipped(candidate).await != Some(false)
     }
 
     /// Those of `all` nothing holds as things stand, chosen to go so; each is asked again as it goes.
@@ -506,7 +522,10 @@ impl Inner {
                     let what = Some(ChangedSinceSeenWhat::Folder);
                     return Ok(Went::Refused(ErrorCode::ChangedSinceSeen { what }.into()));
                 }
-            } else if lost.is_some() || self.opened_lately(&now) || self.unshipped(&now).await {
+            } else if lost.is_some()
+                || self.opened_lately(&now)
+                || self.unshipped(&now).await != Some(false)
+            {
                 return Ok(Went::Not);
             }
             if let Some(beyond) = self.beyond(&now).await? {

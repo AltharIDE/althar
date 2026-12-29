@@ -1,0 +1,321 @@
+//! The person merges a task's pull request at the head they saw (`merge`, `landing`, packages/runtime/src/workflow/changes/
+//! changeHost.ts; `merge`, `waitsForShip`, changes.ts and shipping.ts): asked of its host once, by a key of the pull request and
+//! that head. What the host's answer says is kept before anything is read back, as a read can still say open for a moment. A
+//! stop between the two leaves the merge uncertain, and the next look at the pull request hears whether it merged.
+
+use std::time::Duration;
+
+use althar_connectors::errors::{ConnectorFailed, Reason};
+use althar_connectors::model::{ChangeRequest, ChangeState};
+use althar_kit::errors::{ChangedSinceSeenWhat, ErrorCode, ShipRefusal};
+use althar_record::rusqlite::Connection;
+use althar_record::{Writing, fields};
+use althar_rt_place::code_hosts::queue_words::queued_note;
+use althar_rt_store::ReadError;
+use althar_rt_store::reads::first;
+
+use super::ahead::Standing;
+use super::heard::{line, show};
+use super::holding::kept_open;
+use super::lead::led;
+use super::pushed::sent_to;
+use super::reaching::Reached;
+use super::records::{Link, links_of};
+use super::turns::Listening;
+use crate::conflicts::rounds::is_under_way;
+use crate::failed::Failed;
+
+/// How often a merge its host took but hasn't landed is asked about, and how many times.
+pub const LANDING_EVERY: Duration = Duration::from_secs(2);
+const LANDING_TURNS: usize = 30;
+
+/// What is done once a merge is let go of the task, so what was said on it last is heard after it is settled, not before.
+pub(super) enum After {
+    /// Merged: its last words are listened to.
+    Merged(Link),
+    /// Taken by its host, but not landed yet.
+    Taken(Link),
+}
+
+fn moved() -> Failed {
+    ErrorCode::ChangedSinceSeen { what: None }.into()
+}
+
+/// The pull request beneath one in its stack, where that is open: the one from the branch its change goes into.
+fn beneath(connection: &Connection, task_id: &str, url: &str) -> Result<Option<String>, ReadError> {
+    first(
+        connection,
+        "SELECT l.url FROM repository_changes c JOIN folders w ON w.id = c.folder_id
+            JOIN folders a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
+            JOIN repository_changes ac ON ac.folder_id = a.id AND ac.pull_request_url = ?2
+            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ?1
+            WHERE w.task_id = ?1 AND l.state = 'open'
+            ORDER BY l.created_at DESC LIMIT 1",
+        [task_id, url],
+        |row| row.get(0),
+    )
+}
+
+impl Listening {
+    /// Merges the task's pull request at the head the person saw. Stacked on others of the task's, those merge first, from the
+    /// bottom, each at the head Althar showed them last, and this goes into what they went into. What follows is added to
+    /// `after`, for each that merged, though a later one didn't.
+    pub(super) async fn merge(
+        &self,
+        (task_id, head): (&str, &str),
+        url: Option<&str>,
+        without_queue: bool,
+        after: &mut Vec<After>,
+    ) -> Result<(), Failed> {
+        let on = self.current(task_id, url).await?;
+        if !on.seen.is_open() {
+            return Ok(());
+        }
+        self.is_here(task_id).await?;
+        // From the one asked for down: two that go into each other are read once.
+        let mut stack = vec![on.seen.url().to_owned()];
+        loop {
+            let (task, above) = (task_id.to_owned(), stack[stack.len() - 1].clone());
+            let below = self.read(move |connection| beneath(connection, &task, &above));
+            match below.await? {
+                Some(below) if !stack.contains(&below) => stack.push(below),
+                _ => break,
+            }
+        }
+        // Merged as it stands, any of them would leave out what waits for Ship, unreviewed.
+        self.hold_before_push(task_id).await?;
+        for url in &stack {
+            self.leaves_nothing(&self.current(task_id, Some(url)).await?)
+                .await?;
+        }
+        while stack.len() > 1 {
+            let Some(url) = stack.pop() else { break };
+            let below = self.current(task_id, Some(&url)).await?;
+            let Some(seen) = below.seen.head_sha().map(str::to_owned) else {
+                return Err(moved());
+            };
+            self.merge_one(&below, &seen, false, after).await?;
+            let below = self.current(task_id, Some(&url)).await?;
+            if below.seen.state() != ChangeState::Merged {
+                return self
+                    .say_waits(task_id, &below.seen.name(), stack.into_iter().rev())
+                    .await;
+            }
+        }
+        let on = self.current(task_id, Some(&stack[0])).await?;
+        if !on.seen.is_open() {
+            return Ok(());
+        }
+        self.merge_one(&on, head, without_queue, after).await
+    }
+
+    /// Refuses one with commits here that merging it as it stands would leave out: those that wait for Ship, which Ship alone
+    /// sends, and those the project's rules have Althar send, which its lead's turn left. Where the rules leave a push to the
+    /// person, their Merge is their word for it without them.
+    async fn leaves_nothing(&self, on: &Reached) -> Result<(), Failed> {
+        let (task_id, url) = (on.link.task_id.as_str(), on.seen.url());
+        let Some(folder) = self.worktree_of(task_id, url).await? else {
+            return Ok(());
+        };
+        if !folder.path.exists() {
+            return Ok(());
+        }
+        let (project, at) = (on.link.project_id.clone(), url.to_owned());
+        let sent = self
+            .read(move |connection| sent_to(connection, &project, &at))
+            .await?;
+        let known = [sent.as_deref(), on.seen.head_sha()];
+        let standing = self.ahead_of(&folder.path, None, &known).await?.standing;
+        let count = match standing {
+            Standing::Ahead { count, .. } => Some(count),
+            _ => None,
+        };
+        if folder.held_at.is_some() {
+            let why = ShipRefusal::Held;
+            return match count {
+                Some(0) => Ok(()),
+                _ => Err(ErrorCode::ShipRefused { why }.into()),
+            };
+        }
+        // One Althar can't send as it is waits for the person, as does what is on another branch in its folder.
+        if count.unwrap_or_default() == 0
+            || !on.link.listening
+            || self.branch_in(&folder.path).await?.as_deref() != Some(folder.branch.as_str())
+            || !self.sends(task_id, &on.link.project_id).await?
+        {
+            return Ok(());
+        }
+        let what = Some(ChangedSinceSeenWhat::Branch);
+        Err(ErrorCode::ChangedSinceSeen { what }.into())
+    }
+
+    /// Whether Althar would send what the task's lead left on its branch: its project's rules say so, and neither its lead, at a
+    /// turn, nor a conflict's round is to.
+    async fn sends(&self, task_id: &str, project_id: &str) -> Result<bool, Failed> {
+        let task = task_id.to_owned();
+        let read = self.read(move |connection| {
+            let waits = kept_open(connection, &task)? || is_under_way(connection, &task, None)?;
+            Ok((led(connection, &task)?, waits))
+        });
+        let (Some((thread_id, state)), false) = read.await? else {
+            return Ok(false);
+        };
+        if state != "open" || self.going.at_turn(&thread_id) {
+            return Ok(false);
+        }
+        let rules = self.policies.current(project_id).await?.rules;
+        Ok(rules.pushes_commits())
+    }
+
+    /// Each above one that didn't merge yet waits for the one below it, from the bottom, a line each.
+    async fn say_waits(
+        &self,
+        task_id: &str,
+        below: &str,
+        above: impl Iterator<Item = String>,
+    ) -> Result<(), Failed> {
+        let mut below = below.to_owned();
+        for url in above {
+            let on = self.current(task_id, Some(&url)).await?;
+            let name = on.seen.name();
+            let said = format!("{name} merges once {below} below it has: press Merge again then.");
+            self.ledger
+                .write(None, move |writing: &Writing<'_>| {
+                    show(writing, &on.link, &line(said))
+                })
+                .await?;
+            below = name;
+        }
+        Ok(())
+    }
+
+    /// Merges one at the head the person saw, a draft marked ready first. One that moved on since, by a push now or while its host
+    /// merges, isn't merged, and the person looks again. In its target's merge queue, it is kept so, and merges once the queue's
+    /// checks pass.
+    async fn merge_one(
+        &self,
+        on: &Reached,
+        head: &str,
+        without_queue: bool,
+        after: &mut Vec<After>,
+    ) -> Result<(), Failed> {
+        let (host, repository) = (on.host.as_ref(), &on.repository);
+        let read = host.change(repository, on.seen.number(), true).await?;
+        if read.state != ChangeState::Open {
+            return self.look(&on.link).await.map(|_| ());
+        }
+        // Put in its merge queue from outside Althar before a turn heard it, it isn't merged again.
+        if read.queued == Some(true) && !without_queue {
+            return self.queued(on, &read).await;
+        }
+        if read.head_sha.as_deref() != Some(head) {
+            return Err(moved());
+        }
+        let ready = match read.draft {
+            true => self.ready(on, read).await?,
+            false => read,
+        };
+        let seen = ChangeRequest {
+            head_sha: Some(head.to_owned()),
+            ..ready
+        };
+        // A merge at another head is another merge, as is one after the merge queue took it out.
+        let mut key = format!("merge:{}:{head}", on.link.id);
+        let left = on.seen.times("leftQueue");
+        if left > 0 {
+            key.push_str(&format!(":{left}"));
+        }
+        if without_queue {
+            key.push_str(":without_queue");
+        }
+        let number = on.seen.number().0;
+        let request = match without_queue {
+            true => fields! { "number" => number, "head" => head, "bypassQueue" => true },
+            false => fields! { "number" => number, "head" => head },
+        };
+        let mut merging = on.action("merge", key, request);
+        merging.retryable = false;
+        let asking = async {
+            if without_queue {
+                match host.merge_without_queue(repository, &seen) {
+                    Some(asked) => asked.await,
+                    None => Err(ConnectorFailed::new(
+                        host.product(),
+                        Reason::Rejected,
+                        "This host does not support merging without its queue.",
+                    )),
+                }
+            } else {
+                host.merge(repository, &seen, Default::default()).await
+            }
+        };
+        let merged = match self.outside.act(merging, None, |_| true, asking).await {
+            // Its head moved while its host merged.
+            Err(Failed::Host(failed)) if failed.status == Some(409) => return Err(moved()),
+            merged => merged?,
+        };
+        if merged.state == ChangeState::Merged {
+            self.seen_now(on, &merged, None).await?;
+            after.push(After::Merged(on.link.clone()));
+            return Ok(());
+        }
+        if merged.queued == Some(true) {
+            return self.queued(on, &merged).await;
+        }
+        if merged.state == ChangeState::Open {
+            after.push(After::Taken(on.link.clone()));
+        }
+        // Its host has taken the merge: a look that fails now is made again by the next turn, and says nothing against it.
+        if let Err(error) = self.look(&on.link).await {
+            tracing::warn!(%error, "Could not look at a pull request after its merge was asked for");
+        }
+        Ok(())
+    }
+
+    /// One in its merge queue, kept so and said once, in one piece.
+    async fn queued(&self, on: &Reached, read: &ChangeRequest) -> Result<(), Failed> {
+        let said = (!on.seen.is("queued")).then(|| queued_note(&on.seen.name(), on.seen.target()));
+        self.seen_now(on, read, said).await?;
+        if let Err(error) = self.look(&on.link).await {
+            tracing::warn!(%error, "Could not look at a pull request in its merge queue");
+        }
+        Ok(())
+    }
+
+    /// What follows a merge once the task is let go of.
+    pub(super) async fn after_merge(&self, after: After) {
+        match after {
+            After::Merged(link) => {
+                let looked = self.locks.with_lock(&link.task_id, self.look(&link)).await;
+                if let Err(error) = looked {
+                    tracing::warn!(%error, "Could not listen to a merged pull request");
+                }
+            }
+            After::Taken(link) => self.landing(&link).await,
+        }
+    }
+
+    /// Asked about every few seconds for a while, so its task settles once it has landed. A look that fails is made again next
+    /// time; past the minute, listening as ever hears it land.
+    async fn landing(&self, link: &Link) {
+        for _ in 0..LANDING_TURNS {
+            self.clock.sleep(LANDING_EVERY).await;
+            let looking = async {
+                let (task, id) = (link.task_id.clone(), link.id.clone());
+                let links = self
+                    .read(move |connection| links_of(connection, &task))
+                    .await?;
+                let now = links.into_iter().find(|one| one.id == id);
+                match now {
+                    Some(now) if now.seen()?.is_open() => self.look(&now).await.map(|_| true),
+                    _ => Ok(false),
+                }
+            };
+            match self.locks.with_lock(&link.task_id, looking).await {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => tracing::warn!(%error, "Could not hear whether a merge landed"),
+            }
+        }
+    }
+}

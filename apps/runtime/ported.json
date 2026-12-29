@@ -1658,10 +1658,10 @@
     },
     "packages/runtime/tests/workspace/launches/launchEdges.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
-      "owed": "A run stops once its folder is deleted; one whose default branch isn’t known isn’t held by a case of its own."
+      "owed": "A run stops once its folder is deleted, and one asked for while the last is stopping waits until that is over; one whose default branch isn’t known isn’t held by a case of its own."
     },
     "packages/runtime/tests/workspace/launches/branchRuns.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs"],
+      "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs", "apps/runtime/crates/runtime/tests/runs.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/runs.ts"],
       "owed": "What the person asks for is held; a lead’s fetch and branch, and the coordinator’s run, come with their tools (R3)."
     },
@@ -1887,6 +1887,9 @@
       "rust": ["apps/runtime/crates/workflow/tests/follow.rs"],
       "vectors": ["apps/runtime/crates/workflow/tests/vectors/follow.json"]
     },
+    "packages/runtime/tests/workflow/changes/unshippedWork.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/settling.rs", "apps/runtime/crates/workflow/tests/folders.rs"]
+    },
     "packages/runtime/tests/workflow/changes/listeningVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/listening.rs"],
       "vectors": ["apps/runtime/crates/workflow/tests/vectors/listening.json"]
@@ -1938,6 +1941,58 @@
     "packages/runtime/tests/connections/codeHosts/creditVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"]
+    },
+    "packages/runtime/tests/workflow/conflicts/baseOnly.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/base_only.rs"]
+    },
+    "packages/runtime/tests/workflow/changes/changeWordVectors.test.ts": {
+      "rust": ["apps/runtime/crates/api/src/change_words.rs"],
+      "vectors": ["apps/runtime/crates/api/tests/vectors/changeWords.json"]
+    },
+    "packages/runtime/tests/workflow/changes/changesPushes.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/pushing.rs", "apps/runtime/crates/workflow/tests/changes/outward.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
+      "owed": "What a lead asks the person to push comes with its tools, and what goes up by itself as its turn ends with sessions."
+    },
+    "packages/runtime/tests/workflow/changes/changeHostEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/pushing.rs"],
+      "owed": "Editing a pull request and pushing a tag come with the tools of leads and releases."
+    },
+    "packages/runtime/tests/workflow/changes/describingVectors.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/describing.json"]
+    },
+    "packages/runtime/tests/workflow/changes/followUpWords.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/describing.json"]
+    },
+    "packages/runtime/tests/workflow/changes/pullRequestReview.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/describing.rs", "apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "vectors": ["apps/runtime/crates/workflow/tests/vectors/describing.json"],
+      "owed": "A review read on a copy with uncommitted work, and one whose fixes nobody read, are held as words alone; the rounds themselves come with sessions."
+    },
+    "packages/runtime/tests/workflow/changes/nextPullRequest.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs", "apps/runtime/crates/workflow/tests/changes/next_branch.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
+      "owed": "What Ship does of a next pull request, and what a read of what is after the last one keeps, come with Ship."
+    },
+    "packages/runtime/tests/workflow/changes/forkTargets.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/opening.rs"],
+      "owed": "A fork's branch goes to the fork and its pull request where the project says; following one already open upstream comes with attaching."
+    },
+    "packages/runtime/tests/workflow/changes/otherBranches.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/moving.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
+      "owed": "Which branches a lead switched to become changes of their own as its turn ends, `followBranches`, comes with sessions."
+    },
+    "packages/runtime/tests/workflow/changes/changesMergeNeeds.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/merging.rs"],
+      "owed": "Merging past a queue is held; what merging needs, read again only as something happens on it, reaching the board as one list, isn't yet."
+    },
+    "packages/runtime/tests/workflow/changes/nextBranch.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/next_branch.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
+      "owed": "What a lead's turn ending makes of a folder moved and not recorded, in `followBranches`, comes with sessions."
     }
   }
 }

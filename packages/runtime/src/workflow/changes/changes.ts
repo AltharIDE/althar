@@ -131,8 +131,18 @@ export class Changes extends Context.Service<
      * nothing to open or merge, so it settles as Done, and no pull request is opened for it.
      */
     nothingBuilt(taskId: string): Effect.Effect<boolean, unknown>
-    /** The task's repositories whose last pull request merged or closed with commits after it: what a next pull request would have. */
-    unshipped(taskId: string, options?: { readonly kept?: boolean }): Effect.Effect<ReadonlyArray<Unshipped>, unknown>
+    /**
+     * The task's repositories whose last pull request merged or closed with commits after it: what a next pull request would
+     * have. Of one git couldn't read whole, what it could; `whole`, for what is lost where it says less than there is, it fails.
+     */
+    unshipped(
+      taskId: string,
+      options?: { readonly kept?: boolean; readonly whole?: boolean },
+    ): Effect.Effect<ReadonlyArray<Unshipped>, unknown>
+    /** Records each of the task's worktrees on its next pull request's branch that a stop kept from the record, before anything is read of them. */
+    takeUp(taskId: string): Effect.Effect<void, unknown>
+    /** Refuses where a folder of the task's is on another branch than its change's, so what is counted there isn't the change's. */
+    onItsBranches(taskId: string): Effect.Effect<void, unknown>
     /**
      * Whether the task's change is in Althar's hands (ADR-040), as `handsOf`
      * says: null where it isn't; else how often its checks failed, whether
@@ -852,6 +862,10 @@ export class Changes extends Context.Service<
         lineIn,
         publish,
         retarget,
+        stillMoving,
+        takeUpAtStart,
+        takeUpIn,
+        onItsBranches,
         askToward,
         checkToward,
         towardSettled,
@@ -873,6 +887,9 @@ export class Changes extends Context.Service<
           return editOnHost
         },
         follow,
+        get holdBeforePush(): ChangePublishingDependencies['holdBeforePush'] {
+          return holdBeforePush
+        },
         hostOfRemotes,
         instance,
         get issueKeyOf(): ChangePublishingDependencies['issueKeyOf'] {
@@ -1109,6 +1126,7 @@ export class Changes extends Context.Service<
         settleIfDone,
         shipToOpen,
         unshippedOf,
+        unshippedWhole,
         waitingChanges,
         waitsForShip,
       } = makeChangeShipping({
@@ -1144,6 +1162,7 @@ export class Changes extends Context.Service<
         scope,
         sentTo,
         sessions,
+        takeUpIn,
         worktreeOf,
       })
       const {
@@ -1466,7 +1485,12 @@ export class Changes extends Context.Service<
       // What a lead committed as an earlier launch ended goes up now, where its project's rules push it on its own (ADR-072).
       // What a turn the person began committed before Althar stopped is held for Ship first, as its end would have: a turn cut
       // short by the stop ends with no event to hold it by, and nothing it committed may go up before Ship.
-      yield* Effect.forkScoped(afterOpen(provide(Effect.andThen(holdAfterRestart, pushNow({})))))
+      // Before either, a worktree's move onto its next pull request's branch that the stop left unrecorded is taken up.
+      const takeAllUp = Effect.gen(function* () {
+        for (const one of yield* stillMoving)
+          yield* locked(one.taskId)(takeUpAtStart(one)).pipe(contained('Changes.sweep', () => undefined))
+      }).pipe(contained('Changes.sweep', () => undefined))
+      yield* Effect.forkScoped(afterOpen(provide(Effect.andThen(takeAllUp, Effect.andThen(holdAfterRestart, pushNow({}))))))
 
       /*
        * A settled task's pull request that Althar stopped listening to while
@@ -1842,7 +1866,10 @@ export class Changes extends Context.Service<
             ),
           ),
         nothingBuilt: (taskId) => provide(nothingBuiltOf(taskId)),
-        unshipped: (taskId, options) => provide(unshippedOf(taskId, options?.kept === true)),
+        unshipped: (taskId, options) =>
+          provide(options?.whole === true ? unshippedWhole(taskId) : unshippedOf(taskId, options?.kept === true)),
+        takeUp: (taskId) => provide(takeUpIn(taskId)),
+        onItsBranches: (taskId) => provide(onItsBranches(taskId)),
         inHands: (taskId) => provide(handsOf(taskId)),
         fixing: (taskId) =>
           provide(

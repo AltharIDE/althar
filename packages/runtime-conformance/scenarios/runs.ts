@@ -61,6 +61,14 @@ export const runs: ReadonlyArray<Scenario> = [
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, repository: 'ledger' }, keep: 'again' },
       { call: 'ReadLaunchOutput', with: { id: '$again.id' }, until: 'ready on' },
       { call: 'ListLaunches', with: { projectId: BOOKS }, until: 'localhost:4123' },
+      // One that ended is off the list as the next is asked for, which can’t start: its default branch says nothing of how.
+      { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, repository: 'reports' } },
+      { call: 'ListLaunches', with: { projectId: BOOKS }, until: '"code":3' },
+      { byHand: [{ git: ['rm', '-q', '--cached', 'Procfile'], at: '$made.books/reports' }] },
+      { byHand: [{ git: ['commit', '-q', '-m', 'Nothing to run'], at: '$made.books/reports' }] },
+      { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, repository: 'reports' }, refused: true },
+      { call: 'ListLaunches', with: { projectId: BOOKS } },
+      { call: 'StopLaunch', with: { id: '$again.id' } },
     ],
   },
   {
@@ -104,7 +112,8 @@ export const runs: ReadonlyArray<Scenario> = [
         with: {
           projectId: BOOKS,
           name: 'Words',
-          command: `echo "said $PWD" | sed "s|.*/||"; echo "at http://localhost:6006/words."; exec sleep 600`,
+          // What its process keeps on record says nothing of the key.
+          command: `SHOP_API_KEY=made-up; echo "said $PWD" | sed "s|.*/||"; echo "at http://localhost:6006/words."; exec sleep 600`,
           repository: 'words',
         },
         keep: 'words',

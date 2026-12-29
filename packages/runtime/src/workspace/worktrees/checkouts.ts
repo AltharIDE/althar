@@ -64,6 +64,10 @@ const midwayIn = (gitDir: string): Midway | null => {
   }
 }
 
+/** The step of git's under way in a checkout, if there is one. */
+export const midwayOf = (path: string): Effect.Effect<Midway | null, GitFailed> =>
+  Effect.map(git(path, 'rev-parse', '--absolute-git-dir'), midwayIn)
+
 /** Reads a checkout without changing anything. */
 export const readCheckout = (path: string): Effect.Effect<Checkout, GitFailed> =>
   Effect.gen(function* () {
@@ -71,8 +75,7 @@ export const readCheckout = (path: string): Effect.Effect<Checkout, GitFailed> =
     const branch = (yield* currentBranch(path)) ?? null
     const uncommitted = yield* changedFiles(path)
     const untracked = yield* untrackedFiles(path)
-    const gitDir = yield* git(path, 'rev-parse', '--absolute-git-dir')
-    const midway = midwayIn(gitDir)
+    const midway = yield* midwayOf(path)
     return { branch, head, uncommitted, untracked, midway }
   })
 

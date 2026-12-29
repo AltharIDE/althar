@@ -220,6 +220,39 @@ exit 3
 }
 
 #[test]
+fn each_screen_hears_that_a_run_that_ended_goes_as_another_is_asked_for() {
+    let project = Project::running("echo 'Error: no amounts'\nexit 3\n");
+    let mut window = project.open();
+    window.ask("WatchLive", json!({}));
+    window.call("RunProject", asked()).unwrap();
+    // The last it heard of what runs.
+    let last = |window: &mut Window| {
+        window.call("ListLaunches", asked()).unwrap();
+        let said = window.heard.iter().rfind(|one| one["_tag"] == "Launches");
+        said.map(|one| one["launches"].clone())
+    };
+    until("heard that it ended", || {
+        let ended = last(&mut window)?[0]["ended"]["code"] == 3;
+        ended.then_some(())
+    });
+    // The next can't start: the default branch, which it runs, says nothing of how, though the person's checkout does.
+    let git = |args: &[&str]| {
+        let named = ["-c", "user.name=Test", "-c", "user.email=test@althar.test"];
+        let mut git = Command::new("git");
+        let ended = git.args(named.iter().chain(args));
+        let ended = ended.current_dir(project.root.join("repo")).status();
+        assert!(ended.unwrap().success(), "git {args:?}");
+    };
+    git(&["rm", "-q", "--cached", "Procfile"]);
+    git(&["commit", "-q", "-m", "Nothing to run"]);
+    window.call("RunProject", asked()).unwrap_err();
+    until("heard that it is gone", || {
+        (last(&mut window) == Some(json!([]))).then_some(())
+    });
+    window.stop();
+}
+
+#[test]
 fn a_run_asked_for_twice_at_once_starts_once() {
     let project = Project::running("echo $$ >> $said/own\nexec sleep 600\n");
     let mut window = project.open();
@@ -230,6 +263,69 @@ fn a_run_asked_for_twice_at_once_starts_once() {
     assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
     project.pid("own");
     assert_eq!(project.states(), ["running"]);
+    window.stop();
+}
+
+#[test]
+fn a_run_asked_for_while_the_last_is_stopping_starts_once_that_is_over() {
+    // It takes a while to go, as a server that finishes what it is at.
+    let project = Project::running(
+        "trap 'sleep 1; exit 0' TERM
+echo $$ > $said/own
+while true; do sleep 0.1; done
+",
+    );
+    let mut window = project.open();
+    let first = window.call("RunProject", asked()).unwrap();
+    let own = project.pid("own");
+    let stopping = window.ask("StopLaunch", json!({ "id": first["id"] }));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(runs(own));
+    let second = window.call("RunProject", asked()).unwrap();
+    assert_ne!(second["id"], first["id"]);
+    assert!(!runs(own));
+    window.answer(&stopping).unwrap();
+    let listed = window.call("ListLaunches", json!({ "projectId": ones("proj") }));
+    let listed = listed.unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(
+        (&listed[0]["id"], &listed[0]["ended"]),
+        (&second["id"], &Value::Null)
+    );
+    window.stop();
+}
+
+#[test]
+fn a_pull_request_asked_for_at_once_by_its_number_and_with_a_hash_runs_once() {
+    let project = Project::running("exec sleep 600\n");
+    let repo = project.root.join("repo");
+    let git = |at: &Path, args: &[&str]| {
+        let mut git = Command::new("git");
+        let ended = git.args(args).current_dir(at).status();
+        assert!(ended.unwrap().success(), "git {args:?}");
+    };
+    git(&project.root, &["clone", "-q", "--bare", "repo", "origin"]);
+    git(
+        &project.root.join("origin"),
+        &["update-ref", "refs/pull/7/head", "main"],
+    );
+    let origin = project.root.join("origin");
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let mut window = project.open();
+    let of = |which: &str| {
+        let mut asked = asked();
+        asked["pullRequest"] = which.into();
+        asked
+    };
+    let all = ["7", "#7", "7"].map(|which| window.ask("RunProject", of(which)));
+    let ids = all.map(|id| window.answer(&id).unwrap()["id"].clone());
+    assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
+    assert_eq!(project.states(), ["running"]);
+    let copies = project.root.join("worktrees/checkout/.runs");
+    assert_eq!(std::fs::read_dir(copies).unwrap().count(), 1);
     window.stop();
 }
 

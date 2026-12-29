@@ -11,6 +11,7 @@ use althar_record::{WriteError, Writing, set};
 use althar_rt_store::ActError;
 use althar_rt_store::items::{At, Content, add_item, update_item};
 use althar_rt_store::reads::rows;
+use althar_rt_store::redact::redact;
 
 use super::Launches;
 use super::launch::{Launch, ended_card};
@@ -36,7 +37,10 @@ impl Launches {
         let (id, project_id) = (id.to_owned(), project_id.to_owned());
         let device = self.0.parts.instance.device_id.clone();
         let launch = self.0.parts.launch.to_string();
-        let args: Vec<Json> = spec.args.iter().map(Json::from).collect();
+        // A command line may give a key, `API_KEY=… bun dev`: what is kept of it says so and not the key.
+        let args: Vec<Json> = (spec.args.iter())
+            .map(|one| Json::from(redact(one)))
+            .collect();
         let (executable, args) = (spec.command.clone(), Json::from(args).text());
         let write = move |writing: &Writing<'_>| {
             writing.insert(&set!("processes";

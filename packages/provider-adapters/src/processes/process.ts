@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { setPriority, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
+import { StringDecoder } from 'node:string_decoder'
 
 import { Clock, Deferred, Duration, Effect, type Scope } from 'effect'
 
@@ -252,13 +253,19 @@ export const spawnOwned = (
         ownerPipe?.on('error', () => {}) // The watcher can go before the launcher closes its end.
         closeOwnerPipe = () => void ownerPipe?.destroy()
         let stderr = ''
-        child.stderr.on('data', (chunk: Buffer) => {
-          const text = chunk.toString()
+        const said = (text: string) => {
+          if (text === '') return
           stderr = (stderr + text).slice(-STDERR_KEPT)
           options.stderr?.(text, child.pid ?? 0)
-        })
+        }
+        // A chunk can end inside a character: its first bytes wait for the rest.
+        const decoder = new StringDecoder('utf8')
+        child.stderr.on('data', (chunk: Buffer) => said(decoder.write(chunk)))
         // Its stderr over: what it said last, with no newline after it, can go now.
-        child.stderr.once('end', () => options.stderr?.('', child.pid ?? 0, true))
+        child.stderr.once('end', () => {
+          said(decoder.end())
+          options.stderr?.('', child.pid ?? 0, true)
+        })
         // Taken hold of at once: a process that exits while its start is still being read would otherwise have what it
         // printed thrown away, as Node discards the output of a child that exited with no one reading it.
         let sequence = 0

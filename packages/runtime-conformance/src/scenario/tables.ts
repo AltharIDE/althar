@@ -22,6 +22,12 @@ const opened = <A>(profile: string, read: (db: DatabaseSync) => A): A | undefine
   }
 }
 
+/** The id of a table's last row, for a column that names one no call answers with. */
+export interface LastOf {
+  readonly lastOf: string
+}
+const isLastOf = (value: object): value is LastOf => 'lastOf' in value
+
 /** A row put into a table of a store: text, numbers and nulls as they are, what is made of others as JSON. */
 export interface Put {
   readonly into: string
@@ -38,9 +44,11 @@ export const putBeside = (profile: string, rows: ReadonlyArray<Put>): void => {
     db.exec('BEGIN IMMEDIATE')
     for (const { into, row } of rows) {
       const keys = Object.keys(row)
-      const values = Object.values(row).map((value) =>
-        typeof value === 'object' && value !== null ? JSON.stringify(value) : (value as string | number | null),
-      )
+      const values = Object.values(row).map((value) => {
+        if (typeof value !== 'object' || value === null) return value as string | number | null
+        if (!isLastOf(value)) return JSON.stringify(value)
+        return db.prepare(`SELECT id FROM "${value.lastOf}" ORDER BY rowid DESC LIMIT 1`).get()?.id ?? null
+      })
       db.prepare(`INSERT INTO "${into}" (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...values)
     }
     db.exec('COMMIT')

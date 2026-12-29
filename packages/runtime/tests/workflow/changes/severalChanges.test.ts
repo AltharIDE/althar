@@ -350,6 +350,38 @@ describe('a task with several changes', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('marks the draft the person merges ready, not another of the task’s', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Lane heights' })
+      const path = (yield* foldersOf(task.taskId))[1]?.path ?? ''
+      writeFileSync(join(path, 'lanes.txt'), 'taller\n')
+      git(path, 'add', 'lanes.txt')
+      git(path, 'commit', '-q', '-m', 'Taller lanes')
+      yield* (yield* Runs).ship({ envelope: yield* Runtime.envelope('task.ship', { taskId: task.taskId }), taskId: task.taskId })
+      yield* until(
+        Effect.sync(() => github.changes.length),
+        (count) => count === 2,
+      )
+      // As their hosts have them, both drafts, and Althar has seen them so.
+      const sql = yield* SqlClient.SqlClient
+      for (const number of [1, 2]) github.draftByHand(number)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(
+        sql<{ n: number }>`SELECT count(*) AS n FROM external_links WHERE kind = 'change' AND json_extract(snapshot, '$.draft') = 1`,
+        (rows) => rows[0]?.n === 2,
+      )
+      const [, second] = github.changes
+      yield* (yield* Changes).merge(task.taskId, second?.headSha ?? '', second?.url ?? '')
+      const stood = github.changes.map((change) => [change.number, change.state, change.draft])
+      assert.deepStrictEqual(stood, [
+        [1, 'open', true],
+        [2, 'merged', false],
+      ])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('merges a stack with one Merge, from the bottom up, the one above going into main once the one below has', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {

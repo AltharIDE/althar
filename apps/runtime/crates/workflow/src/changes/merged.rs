@@ -104,6 +104,7 @@ fn passes(error: &Failed) -> bool {
             Reason::Forbidden | Reason::NotFound | Reason::Rejected
         ),
         Failed::Git(_) => true,
+        Failed::Push(_) | Failed::Refused(_) => false,
         Failed::Act(error) => matches!(error, ActError::Read(_) | ActError::Write(_)),
     }
 }

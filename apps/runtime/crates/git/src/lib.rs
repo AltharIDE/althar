@@ -21,7 +21,7 @@ pub mod kept;
 pub mod mending;
 mod paths;
 pub mod push_guard;
-mod redact;
+pub mod redact;
 pub mod ref_stamps;
 pub mod remotes;
 pub mod rules;

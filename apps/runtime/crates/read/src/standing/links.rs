@@ -203,6 +203,9 @@ fn against(
                       ORDER BY c.updated_at DESC LIMIT 1) AS head_commit, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, w.project_id
                   FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
                   WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.state = 'ready'
+                    -- Switched to another change's branch, its folder says nothing of this one.
+                    AND NOT EXISTS (SELECT 1 FROM folders a WHERE a.state = 'away'
+                      AND a.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ?3 LIMIT 1))
                   ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ?3 LIMIT 1) DESC,
                     b.created_at, b.rowid
                   LIMIT 1",

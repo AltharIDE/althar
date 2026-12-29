@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use althar_domain::{AggregateType, AttentionState, kinds};
 use althar_kit::machine::groups::{ASKS, StopReport, StopSignal, Tree};
-use althar_kit::machine::reader::runs;
+use althar_kit::machine::reader::is_gone;
 use althar_record::json::Json;
 use althar_record::rusqlite::types::Value;
 use althar_record::states::Move;
@@ -116,7 +116,7 @@ impl Launch {
         if let Some(pid) = stale.pid {
             let tree = Tree::recorded(pid);
             let ours = match tree.started_at() {
-                None => ASKS && !runs(pid),
+                None => ASKS && is_gone(pid),
                 started => started == stale.started,
             };
             if ours {
