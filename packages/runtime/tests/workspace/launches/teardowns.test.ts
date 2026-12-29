@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { COMPOSE, composeOf } from '../../../src/kit/machine/machine'
@@ -41,6 +41,12 @@ const noted = (file: string) =>
 /** A command that adds a line to `file`, outside the task's folder: the folder it runs in and the stack it is given. */
 const tallied = (file: string) =>
   `node -e "require('fs').appendFileSync(${JSON.stringify(file).replaceAll('"', "'")}, process.cwd() + ' ' + (process.env.${COMPOSE} ?? '') + '\\n')"`
+
+/** A command that says it began, in `notes`, outside the task's folder, and ends once `go` is there. */
+const untilTold = (notes: string) => {
+  const at = (name: string) => JSON.stringify(join(notes, name)).replaceAll('"', "'")
+  return `node -e "const fs = require('fs'); fs.writeFileSync(${at('begun')}, ''); setInterval(() => { if (fs.existsSync(${at('go')})) process.exit(0) }, 50)"`
+}
 
 /** The lines `tallied` left, none where it never ran. */
 const tally = (file: string) =>
@@ -209,6 +215,27 @@ describe('a task’s folder going', () => {
       assert.deepInclude(refused, { _tag: 'ChangedSinceSeen', what: 'folder' })
       yield* cleanup.remove(task.taskId, { why: 'uncommitted', count: 1 }, personId)
       assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('goes as the person removes it while the sweep tears another down', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const slow = yield* taskWith({ copy: [], commands: [], teardown: [untilTold(notes)] })
+      const other = yield* taskWith({ copy: [], commands: [] })
+      const sweeping = yield* Effect.forkChild(finish(slow.task.taskId))
+      yield* until(
+        Effect.sync(() => [existsSync(join(notes, 'begun'))]),
+        ([begun]) => begun === true,
+      )
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE tasks SET state = 'done', settled_at = ${new Date().toISOString()} WHERE id = ${other.task.taskId}`
+      yield* (yield* FolderCleanup).remove(other.task.taskId, null, (yield* Instance).personId).pipe(Effect.timeout(Duration.seconds(20)))
+      assert.isFalse(existsSync(other.task.worktree))
+      assert.isTrue(existsSync(slow.task.worktree))
+      writeFileSync(join(notes, 'go'), '')
+      yield* Fiber.join(sweeping)
+      assert.isFalse(existsSync(slow.task.worktree))
     }).pipe(Effect.provide(withCleanup())),
   )
 })

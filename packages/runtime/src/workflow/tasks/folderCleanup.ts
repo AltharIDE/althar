@@ -1068,15 +1068,14 @@ export class FolderCleanup extends Context.Service<
           }),
         )
 
+      // Beside a sweep, whose teardowns of other tasks' folders have minutes each: its own task's lock keeps the two apart.
       const remove = (taskId: string, seen: FolderHeld | null, actorId: ActorId) =>
-        one.withPermits(1)(
-          Effect.gen(function* () {
-            const candidate = (yield* candidates).find((one) => one.taskId === taskId)
-            if (candidate === undefined) return { freed: 0, failed: 0 } satisfies FoldersFreed
-            const chosen = yield* wait
-            return yield* removeAll([{ candidate, why: 'hand', days: waitDays(chosen, candidate.kind), seen }], actorId)
-          }),
-        )
+        Effect.gen(function* () {
+          const candidate = (yield* candidates).find((one) => one.taskId === taskId)
+          if (candidate === undefined) return { freed: 0, failed: 0 } satisfies FoldersFreed
+          const chosen = yield* wait
+          return yield* removeAll([{ candidate, why: 'hand', days: waitDays(chosen, candidate.kind), seen }], actorId)
+        })
 
       const setWait = (next: FolderWait) =>
         Effect.gen(function* () {
