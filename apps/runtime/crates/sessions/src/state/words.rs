@@ -83,6 +83,16 @@ pub const STANDING_DICTATED: &str = "The person sometimes dictates by voice, and
 /// What the thread says once the person stopped an agent's turn.
 pub const INTERRUPTED: &str = "Interrupted by you.";
 
+/// What a thread says of an agent that no longer has its conversation.
+pub fn lost_words(agent: &str) -> String {
+    format!("{agent} had lost this conversation.")
+}
+
+/// The same, where Althar started the agent afresh on the thread for it.
+pub fn started_afresh_words(agent: &str) -> String {
+    format!("{agent} had lost this conversation. Started it afresh.")
+}
+
 /// How what the coordinator passes on to a lead starts.
 pub const PASSED_ON: &str = "The coordinator passes this on:\n\n";
 

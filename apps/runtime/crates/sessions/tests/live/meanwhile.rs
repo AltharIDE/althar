@@ -1,0 +1,335 @@
+//! What the person says or stops while something else is under way: an agent that stops, a turn made ready or refused, a
+//! crash between their words and an agent's start. What they said after a Stop goes, and what they said before it waits.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use althar_rt_sessions::input::batches::INPUT_QUIET;
+use althar_rt_sessions::sessions::sending::Message;
+use althar_rt_store::live::TurnStopper;
+use futures_util::poll;
+use serde_json::json;
+
+use crate::common::support::home::THREAD;
+use crate::going_wrong::{INPUTS, NOTICES, SESSIONS, beginning, led};
+use crate::support::{Runtime, message, until};
+use crate::turns::at_work;
+
+const TURNS: &str = "SELECT state FROM turn_deliveries ORDER BY rowid";
+const YOU: Option<TurnStopper> = Some(TurnStopper::Person);
+
+/// Has a process stand still, or go on.
+fn signal(pid: u32, signal: &str) {
+    let said = std::process::Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status();
+    assert!(said.unwrap().success());
+}
+
+/// The lead's agent stopped by the person in a turn, its process standing still so the turn can't end yet; `meanwhile` is
+/// what is done then, and the runtime is given back once the stop is over.
+async fn stopping_as(meanwhile: impl AsyncFnOnce(&Runtime)) -> Runtime {
+    let runtime = led(&Arc::default()).await;
+    runtime.script.then("lead", json!([{ "steered": "takes" }]));
+    runtime.say("Fix it").await;
+    at_work(&runtime, 2).await;
+    let running = runtime.sessions().on(THREAD).unwrap();
+    let pid = running.process.as_ref().unwrap().pid;
+    signal(pid, "-STOP");
+    let mut stop = Box::pin(runtime.sessions().stop(THREAD));
+    assert!(poll!(&mut stop).is_pending());
+    meanwhile(&runtime).await;
+    assert!(runtime.sessions().on(THREAD).is_some(), "it still stops");
+    signal(pid, "-CONT");
+    runtime.as_time_goes(stop).await.unwrap();
+    runtime
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_said_as_an_agent_stops_starts_another_on_it() {
+    let runtime = stopping_as(async |runtime| {
+        runtime.script.then("lead", json!([{ "say": "Here." }]));
+        runtime
+            .sessions()
+            .send(message(THREAD, "Go on"))
+            .await
+            .unwrap();
+    })
+    .await;
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "interrupted", "completed"]);
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["Go on","delivered",0]]"#
+    );
+    assert_eq!(
+        runtime.rows(SESSIONS),
+        r#"[["codex","completed"],["codex","active"]]"#
+    );
+    assert_eq!(runtime.script.played().prompts.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_after_what_is_said_as_an_agent_stops_starts_none() {
+    let runtime = stopping_as(async |runtime| {
+        runtime
+            .sessions()
+            .send(message(THREAD, "Go on"))
+            .await
+            .unwrap();
+        let mut again = Box::pin(runtime.sessions().stop(THREAD));
+        let _ = poll!(&mut again);
+    })
+    .await;
+    runtime.settled().await;
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["Go on","queued",0]]"#
+    );
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_note_as_an_agent_stops_starts_none() {
+    let runtime = stopping_as(async |runtime| {
+        let note = Message {
+            note: true,
+            ..message(THREAD, "By the way")
+        };
+        runtime.sessions().send(note).await.unwrap();
+    })
+    .await;
+    runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_said_as_an_idle_agent_goes_by_itself_starts_another_on_it() {
+    let runtime = led(&Arc::default()).await;
+    runtime.script.then("lead", json!([{ "say": "Here." }]));
+    // Its burst isn't over as the agent goes.
+    let said = message(THREAD, "Go on");
+    runtime.sessions().send(said).await.unwrap();
+    let running = runtime.sessions().on(THREAD).unwrap();
+    signal(running.process.as_ref().unwrap().pid, "-KILL");
+    let turns = runtime.turns(2).await;
+    assert_eq!(turns, ["completed", "completed"]);
+    assert_eq!(runtime.rows(INPUTS), r#"[["Go on","delivered",0]]"#);
+    assert_eq!(
+        runtime.rows(SESSIONS),
+        r#"[["codex","lost"],["codex","active"]]"#
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_waits_as_an_agent_goes_in_its_turn_waits_for_the_persons_way_on() {
+    let runtime = led(&Arc::default()).await;
+    runtime.script.then("lead", json!([{ "steered": "takes" }]));
+    runtime.say("Fix it").await;
+    at_work(&runtime, 2).await;
+    runtime.sends(message(THREAD, "Then this")).await;
+    let running = runtime.sessions().on(THREAD).unwrap();
+    signal(running.process.as_ref().unwrap().pid, "-KILL");
+    let lost = until("it is gone", || {
+        runtime.rows(SESSIONS) == r#"[["codex","lost"]]"#
+    });
+    runtime.as_time_goes(lost).await;
+    runtime.settled().await;
+    assert!(runtime.sessions().on(THREAD).is_none());
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["Then this","queued",0]]"#
+    );
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","lost"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_said_after_a_stop_is_carried_on_though_althar_crashed_before_its_agent_started() {
+    let runtime = led(&Arc::default()).await;
+    runtime.sessions().stop(THREAD).await.unwrap();
+    // Kept, and the runtime goes before the start it was said for has written anything.
+    runtime.sends(message(THREAD, "Go on")).await;
+    runtime.settled().await;
+    let runtime = runtime.crash().await;
+    assert_eq!(runtime.rows(INPUTS), r#"[["Go on","queued",0]]"#);
+    runtime.script.then("lead", json!([{ "say": "Here." }]));
+    runtime.sessions().recover_queued();
+    assert_eq!(runtime.turns(2).await, ["completed", "completed"]);
+    assert_eq!(runtime.rows(INPUTS), r#"[["Go on","delivered",0]]"#);
+    // Once: another launch finds nothing to carry on.
+    let runtime = runtime.crash().await;
+    runtime.sessions().recover_queued();
+    runtime.settled().await;
+    assert_eq!(runtime.script.played().prompts.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_said_before_a_stop_is_not_carried_on() {
+    let (runtime, around) = beginning("Fix it").await;
+    runtime.sends(message(THREAD, "And this")).await;
+    let stop = runtime.sessions().stop(THREAD);
+    around.go.open();
+    stop.await.unwrap();
+    runtime.settled().await;
+    let runtime = runtime.crash().await;
+    runtime.sessions().recover_queued();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
+    assert_eq!(runtime.script.played().prompts.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_as_a_turn_is_made_ready_calls_it_off() {
+    let runtime = led(&Arc::default()).await;
+    let sessions = runtime.sessions();
+    // Its burst isn't over, which its turn waits for as it is made ready.
+    sessions.send(message(THREAD, "Fix it")).await.unwrap();
+    sessions.wake(THREAD);
+    runtime.settled().await;
+    assert!(sessions.on(THREAD).unwrap().now().lead_held);
+    sessions.interrupt(THREAD, YOU, true).await.unwrap();
+    runtime.home.clock.advance(INPUT_QUIET).await;
+    assert_eq!(runtime.turns(2).await, ["completed", "interrupted"]);
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","queued",1]]"#);
+    assert_eq!(runtime.rows(NOTICES), r#"[["Interrupted by you.","info"]]"#);
+    sessions.wake(THREAD);
+    runtime.settled().await;
+    assert_eq!(runtime.script.played().prompts.len(), 1);
+    runtime.script.then("lead", json!([{ "say": "Both." }]));
+    runtime.say("Go on").await;
+    runtime.turns(3).await;
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["Go on","delivered",0]]"#
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_before_a_turn_holds_nothing_said_after_it() {
+    let runtime = led(&Arc::default()).await;
+    let sessions = runtime.sessions();
+    // Nothing waits: there is nothing to stop.
+    sessions.interrupt(THREAD, YOU, true).await.unwrap();
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    runtime.say("Fix it").await;
+    assert_eq!(runtime.turns(2).await, ["completed", "completed"]);
+    // Said before the turn that would give both is claimed, it goes with what was stopped.
+    sessions.send(message(THREAD, "And this")).await.unwrap();
+    sessions.interrupt(THREAD, YOU, true).await.unwrap();
+    runtime.script.then("lead", json!([{ "say": "Both." }]));
+    runtime.say("Go on").await;
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "completed", "completed"]);
+    let last = runtime.script.played().prompts.last().cloned().unwrap();
+    assert!(
+        last.contains("And this") && last.contains("Go on"),
+        "{last}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_said_before_a_stop_waits_with_what_it_called_off() {
+    let (runtime, around) = beginning("Fix it").await;
+    runtime.sends(message(THREAD, "And this")).await;
+    let sessions = runtime.sessions();
+    sessions.interrupt(THREAD, YOU, true).await.unwrap();
+    around.go.open();
+    assert_eq!(runtime.turns(2).await, ["completed", "interrupted"]);
+    sessions.wake(THREAD);
+    runtime.settled().await;
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","queued",1],["And this","queued",1]]"#
+    );
+    assert_eq!(runtime.script.played().prompts.len(), 1);
+    // Another launch lets none of it go either.
+    let runtime = runtime.restart().await;
+    runtime.sessions().recover_queued();
+    runtime.settled().await;
+    assert_eq!(runtime.script.played().prompts.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_said_after_a_stop_sends_what_it_called_off_too() {
+    let (runtime, around) = beginning("Fix it").await;
+    let sessions = runtime.sessions();
+    sessions.interrupt(THREAD, YOU, true).await.unwrap();
+    // Said while the turn it stopped has yet to end.
+    runtime.script.then("lead", json!([{ "say": "Both." }]));
+    runtime.sends(message(THREAD, "Go on")).await;
+    around.go.open();
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "interrupted", "completed"]);
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["Go on","delivered",0]]"#
+    );
+    assert_eq!(runtime.script.played().prompts.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_turn_the_person_stops_is_not_tried_again() {
+    let runtime = led(&Arc::default()).await;
+    // Its agent is at another prompt still, which Althar knows nothing of.
+    runtime.script.then("lead", json!([{ "steered": "takes" }]));
+    let running = runtime.sessions().on(THREAD).unwrap();
+    let other = running.session.prompt("Something else", &[]).unwrap();
+    until("the other prompt is there", || {
+        runtime.script.played().prompts.len() == 2
+    })
+    .await;
+    runtime.say("Fix it").await;
+    let refused = "SELECT count(*) FROM turn_deliveries WHERE error_class = 'turn_in_progress'";
+    let is_refused = || runtime.rows(refused) == "[[1]]";
+    until("it is refused", is_refused).await;
+    runtime.settled().await;
+    runtime
+        .sessions()
+        .interrupt(THREAD, YOU, true)
+        .await
+        .unwrap();
+    runtime.home.clock.advance(Duration::from_secs(1)).await;
+    let turns = runtime.turns(3).await;
+    assert_eq!(
+        turns,
+        ["completed", "failed:turn_in_progress", "interrupted"]
+    );
+    runtime.home.clock.advance(Duration::from_secs(5)).await;
+    runtime.settled().await;
+    assert_eq!(runtime.turns(3).await.len(), 3);
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","queued",1]]"#);
+    drop(other);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_whose_end_could_not_be_recorded_ends_as_soon_as_it_can_be() {
+    let runtime = led(&Arc::default()).await;
+    let beside = &runtime.home.beside;
+    let refuses =
+        "CREATE TRIGGER refuses BEFORE UPDATE ON turn_deliveries WHEN NEW.state = 'completed'
+        BEGIN SELECT RAISE(ABORT, 'It is not to be'); END;";
+    beside.execute_batch(refuses).unwrap();
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    runtime.say("Fix it").await;
+    let said = "SELECT count(*) FROM thread_items WHERE json_extract(content, '$.text') = 'Fixed.'";
+    let answered = until("it has answered", || runtime.rows(said) == "[[1]]");
+    runtime.as_time_goes(answered).await;
+    runtime.settled().await;
+    // What is said next waits for it: no turn begins while another reads as running.
+    runtime.script.then("lead", json!([{ "say": "Done." }]));
+    runtime.say("And this").await;
+    runtime.home.clock.advance(Duration::from_secs(5)).await;
+    runtime.settled().await;
+    assert_eq!(runtime.rows(TURNS), r#"[["completed"],["delivered"]]"#);
+    beside.execute_batch("DROP TRIGGER refuses").unwrap();
+    let ended = runtime.turns(3).await;
+    assert_eq!(ended, ["completed", "completed", "completed"]);
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["And this","delivered",0]]"#
+    );
+    // What follows from it was owed with its end, once.
+    let owed = "SELECT count(*) FROM work_items WHERE kind = 'turn_ended'";
+    assert_eq!(runtime.rows(owed), "[[3]]");
+    assert_eq!(runtime.script.played().prompts.len(), 3);
+}

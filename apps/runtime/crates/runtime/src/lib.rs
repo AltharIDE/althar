@@ -4,13 +4,19 @@
 //! and its log ([`log`]).
 
 pub mod agents;
+pub mod agents_log;
 pub mod connections;
 pub mod environment;
+pub mod going;
 pub mod ground;
 pub mod host;
 pub mod log;
+pub mod outfit;
 pub mod parent;
+pub mod running;
 pub mod runtime;
 pub mod sealing;
+pub mod sessions;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod tools;

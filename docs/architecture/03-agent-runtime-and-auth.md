@@ -423,7 +423,8 @@ a usage limit or a stall, starts the new agent with "carry on" as before.
 Starting a replacement fences the outgoing session from future input before
 the replacement connects. A failed startup returns that ownership to the same
 outgoing session, if it still owns the thread. Stop checks ownership again at
-prompt dispatch, so a turn stopped while preparing never reaches the agent.
+prompt dispatch, so a turn stopped while preparing never reaches the agent; one the
+person interrupts then is called off, and what they said waits for their word.
 The durable delivery record precedes dispatch; a separate prompt receipt is
 positive evidence, and a missing receipt never makes a dispatched turn safe
 to replay.
@@ -431,8 +432,10 @@ to replay.
 An explicit Stop records its intent before cancellation. Quitting records a
 different shutdown intent: on the next launch, never-dispatched queued input
 can resume on its previous agent, model and effort. Explicitly stopped,
-abandoned, archived and suspended work stays stopped. Workflow attempts own
-their recovery. A failed turn keeps all its input, including quiet news and
+abandoned, archived and suspended work stays stopped. What the person said
+after an explicit Stop is for an agent all the same: one starts on it as the
+stopped one ends, or at the next launch where Althar went before it could.
+Workflow attempts own their recovery. A failed turn keeps all its input, including quiet news and
 notes, for retry or the account's usage reset; that waiting input holds no
 place among the agents at work.
 

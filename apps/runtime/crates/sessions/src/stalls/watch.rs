@@ -422,6 +422,8 @@ impl StallWatch {
             LiveEvent::PersonSaid(said) => {
                 self.watch(&said.thread_id, now);
             }
+            // What it left running isn't the agent's own life, nor who looks on.
+            LiveEvent::Background { .. } | LiveEvent::Presence(_) => {}
             LiveEvent::AsideMade(made) => {
                 self.watch(&made.thread_id, now);
             }

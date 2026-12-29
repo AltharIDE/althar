@@ -7,7 +7,8 @@ import { Effect } from 'effect'
 
 /**
  * A script (`script({ … })`) served to a runtime's fake agents, each a process of its own whichever runtime started it,
- * until the scope closes: the socket they take it from, and what they received beside their turns.
+ * until the scope closes: the socket they take it from, what they received beside their turns, and how many of them now wait
+ * for words in one (`steered`).
  */
 export const scriptServer = (script: Script) =>
   Effect.gen(function* () {
@@ -21,5 +22,5 @@ export const scriptServer = (script: Script) =>
       Effect.promise(() => serveScript(script, path)),
       ({ close }) => Effect.promise(close),
     )
-    return { path, received: served.received }
+    return { path, received: served.received, waiting: served.waiting }
   })

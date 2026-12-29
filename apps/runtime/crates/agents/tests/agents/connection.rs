@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use althar_agents::connection::{
     ConnectOptions, Connection, Connector, Decided, NewSessionOptions, PermissionDecision,
-    SessionEvent, Transport,
+    SessionEvent, Spawned, Transport,
 };
 use althar_agents::failures::AgentError;
 use althar_agents::registry::{LaunchSpec, PermissionMeanings};
@@ -29,6 +29,14 @@ fn begins(more: &str) -> String {
 }
 
 async fn connected(connector: &Connector, script: &str) -> Result<Connection, AgentError> {
+    connected_as(connector, script, None).await
+}
+
+async fn connected_as(
+    connector: &Connector,
+    script: &str,
+    on_spawn: Option<Spawned>,
+) -> Result<Connection, AgentError> {
     let rejects = PermissionDecision {
         decision: Decided::Reject,
         reason: None,
@@ -50,6 +58,7 @@ async fn connected(connector: &Connector, script: &str) -> Result<Connection, Ag
         permissions: PermissionMeanings::default(),
         fails_in_text: None,
         on_question: None,
+        on_spawn,
     };
     connector.connect(options).await
 }
@@ -193,6 +202,25 @@ async fn one_turn_runs_at_a_time_and_what_is_read_no_more_reaches_no_other() {
 }
 
 #[tokio::test]
+async fn tells_of_the_process_before_it_answers_and_stops_it_where_that_fails() {
+    let connector = Connector::new(&processes());
+    let (told, hears) = tokio::sync::oneshot::channel();
+    let on_spawn: Spawned = Box::new(move |process| {
+        let _ = told.send(process.pid);
+        Box::pin(async { Err("made up for a test".to_owned()) })
+    });
+    // It never answers: what is told of it can't wait for that.
+    let connecting = connected_as(&connector, "exec sleep 98", Some(on_spawn));
+    let failed = connecting.await.err().expect("it couldn't be recorded");
+    assert!(
+        failed.to_string().contains("made up for a test"),
+        "{failed}"
+    );
+    let pid = hears.await.expect("it was told");
+    assert!(gone(pid).await);
+}
+
+#[tokio::test]
 async fn hears_the_protocol_as_it_crosses_and_no_error_or_log_says_it() {
     let heard = Arc::new(Mutex::new(Vec::new()));
     let kept = heard.clone();
@@ -212,6 +240,7 @@ async fn hears_the_protocol_as_it_crosses_and_no_error_or_log_says_it() {
         permissions: PermissionMeanings::default(),
         fails_in_text: None,
         on_question: None,
+        on_spawn: None,
     };
     let connector = Connector::new(&processes());
     let error = connector.connect(options).await.err().expect("it has gone");

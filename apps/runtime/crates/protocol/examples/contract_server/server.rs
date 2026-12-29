@@ -202,6 +202,7 @@ pub async fn main() {
                 return;
             };
             let connection = Connection {
+                id: "one".into(),
                 identity,
                 workspace: Workspace {
                     person_id: ACTOR.into(),

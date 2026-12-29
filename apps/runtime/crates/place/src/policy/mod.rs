@@ -3,6 +3,7 @@
 
 pub mod bots;
 pub mod conventions;
+pub mod git_says;
 pub mod names;
 pub mod permissions;
 pub mod questions;

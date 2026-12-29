@@ -1,0 +1,311 @@
+//! The sessions over this runtime's own services, as `runtimeLayer` puts the TypeScript's together (packages/runtime/src/
+//! runtime.ts): the agents, their folders and copies, Althar's hooks and tools, and what the person is asked, each the one
+//! the rest of the runtime has.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use althar_connectors::model::Product;
+use althar_connectors::products::info_of;
+use althar_git::Git;
+use althar_git::push_guard::Guards;
+use althar_git::sign_in::Target;
+use althar_kit::background::{Background, Scope};
+use althar_kit::files::disk_of;
+use althar_kit::machine::spawner::Lanes;
+use althar_kit::time::Zone;
+use althar_record::Ledger;
+use althar_rt_place::agents::services::AgentServices;
+use althar_rt_place::connections::{Connections, signed_remote};
+use althar_rt_place::policy::permissions::Permissions;
+use althar_rt_place::policy::questions::Questions;
+use althar_rt_place::policy::revisions::Policies;
+use althar_rt_place::projects::grants::Grants;
+use althar_rt_place::repository_instructions::Instructions;
+use althar_rt_place::setups::Setups;
+use althar_rt_place::worktrees::bring_back::Folders;
+use althar_rt_place::worktrees::coordinator_folder::coordinator_folder_at;
+use althar_rt_place::worktrees::copies::{Copies, NotSigned, SignIns};
+use althar_rt_read::Connection;
+use althar_rt_sessions::briefs::news::{AgentModels, ModelNames};
+use althar_rt_sessions::briefs::{BriefNeeds, SessionBriefs};
+use althar_rt_sessions::input::files::SentFiles;
+use althar_rt_sessions::sessions::beside::Later;
+use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
+use althar_rt_sessions::sessions::here::Here;
+use althar_rt_sessions::sessions::ports::{Alone, FoldersReady, Times};
+use althar_rt_sessions::sessions::{self, Sessions};
+use althar_rt_sessions::turns::checkpoints::Checkpoints;
+use althar_rt_sessions::turns::undo::TurnUndo;
+use althar_rt_store::follow_ups::FollowUps;
+use althar_rt_store::reads::first;
+use althar_rt_store::reserve::{Reserve, TRY_EVERY};
+use althar_rt_store::{ActError, Artifacts, Failures, Lane, Launch, Live, ReadError, Reads};
+use althar_rules::system::Machine;
+use althar_tools::server::ToolServer;
+use futures_util::future::BoxFuture;
+
+use crate::environment::Environment;
+use crate::outfit::Own;
+use crate::running::Coordinators;
+
+/// What the sessions share with the rest of the runtime.
+pub struct Shared {
+    pub ledger: Ledger,
+    pub reads: Reads,
+    pub launch: Launch,
+    pub git: Git,
+    pub live: Live,
+    pub failures: Failures,
+    pub follow_ups: FollowUps,
+    pub guards: Arc<Guards>,
+    pub permissions: Permissions,
+    pub questions: Questions,
+    pub policies: Policies,
+    pub agents: AgentServices,
+    pub connections: Connections,
+    pub setups: Setups,
+    pub folders: Arc<Folders>,
+    pub grants: Grants,
+    pub tools: Arc<ToolServer>,
+    /// What the services made before them have them by.
+    pub later: Later,
+}
+
+/// Althar's own sign-ins to the hosts the coordinators' copies are fetched from.
+struct Signed {
+    connections: Connections,
+    git: Git,
+}
+
+impl SignIns for Signed {
+    fn reaches<'a>(
+        &'a self,
+        repository: &'a Path,
+        remote: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Target>, NotSigned>> {
+        Box::pin(async move {
+            let found = signed_remote(&self.connections, &self.git, repository, remote).await?;
+            Ok(found.map(|target| Target {
+                url: target.url,
+                header: target.header.map(|header| header.told().to_owned()),
+            }))
+        })
+    }
+}
+
+/// What a brief needs beside the record.
+struct Needs {
+    later: Later,
+    agents: AgentServices,
+    copies: Arc<Copies>,
+}
+
+impl BriefNeeds for Needs {
+    fn working(&self, thread_id: &str) -> bool {
+        self.later.in_turn(thread_id)
+    }
+
+    fn models(&self) -> BoxFuture<'_, Result<ModelNames, String>> {
+        Box::pin(async move {
+            let offered = self.agents.models.catalog().await;
+            let offered = offered.map_err(|error| error.to_string())?;
+            let named = offered.into_iter().map(|one| {
+                let agent = self.agents.base.agents.find(&one.agent_id);
+                let models = one.models.into_iter();
+                AgentModels {
+                    name: agent.map_or_else(|| one.agent_id.clone(), |agent| agent.name.clone()),
+                    id: one.agent_id,
+                    models: models.map(|model| (model.id, model.name)).collect(),
+                }
+            });
+            Ok(ModelNames(named.collect()))
+        })
+    }
+
+    /// Its evidence is its reviews' to write, which aren't here: no reviewer runs either.
+    fn evidence<'a>(&'a self, _: &'a str, _: &'a str, _: bool) -> BoxFuture<'a, String> {
+        Box::pin(async { String::new() })
+    }
+
+    fn while_held<'a>(
+        &'a self,
+        root: &'a Path,
+        reading: BoxFuture<'a, Vec<Instructions>>,
+    ) -> BoxFuture<'a, Vec<Instructions>> {
+        Box::pin(self.copies.while_held(root, reading))
+    }
+}
+
+/// The tasks' folders, as their sessions find them.
+struct Ready {
+    reads: Reads,
+    folders: Arc<Folders>,
+    setups: Setups,
+    system_id: String,
+}
+
+impl FoldersReady for Ready {
+    fn bring_back<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Result<(), ActError>> {
+        Box::pin(async move {
+            let id = thread_id.to_owned();
+            let read = move |connection: &Connection| {
+                let sql = "SELECT task_id FROM threads WHERE id = ?1";
+                first(connection, sql, [id], |row| row.get::<_, Option<String>>(0))
+            };
+            let task: Result<_, ReadError> = self.reads.run(Lane::Interactive, read).await;
+            let Some(task_id) = task?.flatten() else {
+                return Ok(());
+            };
+            if self.folders.bring_back(&task_id, &self.system_id).await? {
+                self.setups.begin(&task_id);
+            }
+            Ok(())
+        })
+    }
+
+    fn set_up<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(self.setups.set_up(task_id))
+    }
+
+    /// Nothing: a setup that runs something is what runs programs for a task, a later wave's.
+    fn told<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+}
+
+/// How much of the disk a folder is on is free, in bytes.
+fn free(path: &Path) -> Option<u64> {
+    disk_of(path).map(|disk| disk.free)
+}
+
+/// A tracker's name as people know it, by its product; what it is kept as where there is none by it.
+fn tracker(product: &str) -> String {
+    let known = Product::from_text(product);
+    known.map_or_else(
+        || product.to_owned(),
+        |known| info_of(known).name.to_owned(),
+    )
+}
+
+/// The sessions, open, with nothing recovered yet.
+pub async fn open(
+    environment: &Environment,
+    shared: Shared,
+    background: &Background,
+    scope: &Scope,
+) -> Result<Sessions, ActError> {
+    let Shared {
+        ledger,
+        reads,
+        launch,
+        git,
+        live,
+        failures,
+        follow_ups,
+        guards,
+        permissions,
+        questions,
+        policies,
+        agents,
+        connections,
+        setups,
+        folders,
+        grants,
+        tools,
+        later,
+    } = shared;
+    let instance = launch.instance.clone();
+    let device_id = instance.device_id.clone();
+    let worktree_root = environment.worktrees.clone();
+    let computer = agents.base.computer.clone();
+    let copies = Copies::new(git.clone(), background.clock().clone());
+    let needs = Needs {
+        later: later.clone(),
+        agents: agents.clone(),
+        copies: copies.clone(),
+    };
+    let signed = Signed {
+        connections,
+        git: git.clone(),
+    };
+    let checkpoints = Checkpoints {
+        reads: reads.clone(),
+        ledger: ledger.clone(),
+        git: git.clone(),
+        device_id: device_id.clone(),
+    };
+    let ready = Ready {
+        reads: reads.clone(),
+        folders,
+        setups,
+        system_id: instance.system_id.clone(),
+    };
+    let coordinators = Coordinators(reads.clone());
+    let own = Own {
+        tools: agents.tools.clone(),
+        reads: reads.clone(),
+        instance: instance.clone(),
+        failures: failures.clone(),
+    };
+    let under = worktree_root.clone();
+    let database = environment.database();
+    let opened = Sessions::open(sessions::Parts {
+        artifacts: Artifacts::new(environment.artifacts()),
+        environment: computer.env.clone(),
+        programs: Some(environment.profile.join("agents")),
+        copies: FreshCopies::new(fresh_copies::Parts {
+            copies,
+            reads: reads.clone(),
+            device_id: device_id.clone(),
+            worktree_root: worktree_root.clone(),
+            signed_in: Some(Arc::new(signed)),
+            background: background.clone(),
+            scope: scope.child(),
+        }),
+        briefs: SessionBriefs::new(
+            instance,
+            reads.clone(),
+            policies.clone(),
+            git.clone(),
+            Arc::new(needs),
+        ),
+        reserve: Reserve::new(background.clone(), scope, Some(&database), free, TRY_EVERY),
+        machine: Machine::local(),
+        spawner: Arc::new(Lanes::new()),
+        connector: agents.connector.clone(),
+        agents: Arc::new(Here::new(agents)),
+        outfit: Arc::new(own),
+        folders: Arc::new(ready),
+        may_run: Arc::new(coordinators),
+        around: Arc::new(Alone),
+        undo: TurnUndo::over(checkpoints, background.clone(), Arc::new(scope.child())),
+        files: SentFiles {
+            reads: reads.clone(),
+            device_id,
+            coordinator_folder: Arc::new(move |slug| coordinator_folder_at(&under, slug)),
+            granted: Arc::new(move |grant| grants.path_blocking(grant)),
+        },
+        zone: Arc::new(Zone::local),
+        tracker: Arc::new(tracker),
+        times: Times::default(),
+        background: background.clone(),
+        scope: scope.child(),
+        ledger,
+        reads,
+        launch,
+        worktree_root,
+        live,
+        failures,
+        follow_ups,
+        permissions,
+        questions,
+        guards,
+        git,
+        policies,
+        tools,
+    });
+    let sessions = opened.await?;
+    sessions.are(&later);
+    Ok(sessions)
+}

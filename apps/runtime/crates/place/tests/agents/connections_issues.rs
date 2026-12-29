@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use althar_connectors::errors::Reason;
-use althar_connectors::model::{Account, Product, Workspace};
+use althar_connectors::model::{Account, NewChange, Product, Workspace};
 use althar_connectors::products::{Adapter, info_of};
 use althar_connectors::testing::{
     FakeFailure, FakeIssue, FakeService, FakeServiceOptions, by_token,
@@ -16,8 +16,10 @@ use althar_web::Secret;
 use serde_json::{Value, json};
 
 use crate::connections::{Case, by};
+use crate::support::PERSON;
 
 const PROJECT: &str = "proj_00000000000000000000000000000001";
+const THREAD: &str = "thr_00000000000000000000000000000001";
 
 /// GitHub's repository kestrel/api with an issue, and two workspaces of Linear's, each with its own.
 struct Services {
@@ -148,4 +150,81 @@ async fn are_none_of_a_code_hosts_other_repositories_for_a_project_on_no_code_ho
     connect(&case, Product::Linear, "made-up-meridian").await;
     assert_eq!(keys(&case, None).await, ["MER-231"]);
     assert!(!services.github.calls().contains(&"mine".to_owned()));
+}
+
+/// A message of the person's in the project's coordinator thread, and what it says beside it.
+fn message(n: u8, body: &str) -> Vec<String> {
+    let (id, content) = (
+        format!("{n:032}"),
+        json!({ "text": body, "sender": "window" }),
+    );
+    vec![
+        format!(
+            "INSERT INTO user_inputs (id, project_id, thread_id, sequence, author_actor_id, command_id, body, disposition, state, accepted_at)
+          VALUES ('input_{id}', '{PROJECT}', '{THREAD}', {n}, '{PERSON}', 'cmd_{id}', '{body}', 'after_current', 'queued', '2026-11-01T09:00:00.000Z')"
+        ),
+        format!(
+            "INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, content, user_input_id, created_at)
+          VALUES ('item_{id}', '{PROJECT}', '{THREAD}', {n}, 'user_message', '{content}', 'input_{id}', '2026-11-01T09:00:00.000Z')"
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn unfurl_where_their_link_was_pasted_and_so_does_a_change() {
+    let services = Services::new();
+    let mut given = project(json!([]));
+    let seed = given["seed"].as_array_mut().unwrap();
+    seed.push(json!(format!(
+        "INSERT INTO threads (id, project_id, kind, owner_actor_id, created_at)
+      VALUES ('{THREAD}', '{PROJECT}', 'coordinator', '{PERSON}', '2026-11-01T09:00:00.000Z')"
+    )));
+    let said = "Compare https://github.com/kestrel/api/pull/1 with https://github.com/kestrel/api/pull/9, and https://github.com/kestrel/api/issues/12, not https://example.com/x";
+    let messages = [
+        message(1, said),
+        message(2, "Only https://example.com/x here."),
+    ];
+    seed.extend(messages.concat().into_iter().map(Value::from));
+    let case = Case::with(&given, |all| services.offered(all)).await;
+    connect(&case, Product::GitHub, "made-up").await;
+    let host = services.github.adapter().host.unwrap();
+    let repository = host
+        .repository(&["kestrel".to_owned(), "api".to_owned()])
+        .await
+        .unwrap();
+    let change = NewChange {
+        title: "Draft one".to_owned(),
+        source: "a".to_owned(),
+        target: "main".to_owned(),
+        draft: true,
+        body: String::new(),
+        from: None,
+    };
+    host.open_change(&repository, &change).await.unwrap();
+    for n in 1..=3 {
+        case.connections.unfurl_input(&format!("cmd_{n:032}"));
+    }
+    case.ground.base.background.settled().await;
+    let kept = case
+        .ground
+        .rows("SELECT content FROM thread_items ORDER BY sequence")
+        .await;
+    let read = |row: &Value| serde_json::from_str(row[0].as_str().unwrap()).unwrap();
+    let kept: Vec<Value> = kept.as_array().unwrap().iter().map(read).collect();
+    assert_eq!(
+        kept[0],
+        json!({ "text": said, "sender": "window", "links": [
+            { "kind": "change", "product": "github", "key": "PR #1", "title": "Draft one",
+              "url": "https://github.com/kestrel/api/pull/1", "pasted": "https://github.com/kestrel/api/pull/1",
+              "state": "draft", "repository": "kestrel/api" },
+            { "kind": "issue", "product": "github", "key": "#12", "title": "kestrel/api#12", "url": kept[0]["links"][1]["url"],
+              "pasted": "https://github.com/kestrel/api/issues/12", "status": kept[0]["links"][1]["status"],
+              "priority": null, "container": kept[0]["links"][1]["container"] },
+        ] })
+    );
+    // Links nothing connected opens stay as they are.
+    assert_eq!(
+        kept[1],
+        json!({ "text": "Only https://example.com/x here.", "sender": "window" })
+    );
 }

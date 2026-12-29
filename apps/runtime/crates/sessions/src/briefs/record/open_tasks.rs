@@ -13,7 +13,8 @@ use althar_rt_store::plan_parameters::{PlanParameters, PlanStep, StepKey};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{Instance, ReadError};
 use althar_rules::tools::plain_title;
-use futures_util::{StreamExt, stream};
+use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, StreamExt, stream};
 use serde_json::Value;
 
 use super::cut;
@@ -354,11 +355,12 @@ pub async fn open_tasks_words(
     if tasks.is_empty() {
         return "The project has no open tasks.".to_owned();
     }
-    let lines: Vec<String> = stream::iter(tasks)
-        .map(|read| described(git, models, working(&read.task.thread_id), read))
-        .buffered(AT_ONCE)
-        .collect()
-        .await;
+    // Each boxed, as the stream's futures borrow what it goes over.
+    let each: Vec<BoxFuture<'_, String>> = tasks
+        .iter()
+        .map(|read| described(git, models, working(&read.task.thread_id), read).boxed())
+        .collect();
+    let lines: Vec<String> = stream::iter(each).buffered(AT_ONCE).collect().await;
     let past = if tasks.len() > TASKS_IN_FULL {
         format!(" (past the newest {TASKS_IN_FULL}, each in short: read_task has the rest)")
     } else {

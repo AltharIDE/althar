@@ -93,6 +93,7 @@ fn served() -> Client {
     let (client, server) = tokio::io::duplex(1 << 20);
     let (server_reader, server_writer) = tokio::io::split(server);
     let connection = Connection {
+        id: "one".into(),
         identity: serde_json::from_value(json!({
             "workspaceId": "home_test",
             "actorId": "act_person",

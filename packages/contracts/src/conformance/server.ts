@@ -36,7 +36,7 @@ export interface Server {
   /** The server's clock moves on by `duration`, and what it does as time passes is done: presence not said again goes. */
   readonly lapse: (duration: Duration.Input) => Effect.Effect<void, unknown>
   /**
-   * An agent the server starts on a task's thread (`StartSession`), and what it says each turn it is given: these
+   * An agent the server starts on a coordinator's thread (`StartSession`), and what it says each turn it is given: these
    * pieces, one after another, as one message. Together longer than the server saves of a message at once as it
    * streams, so it is saved more than once on the way; the first ends its first line, which is what a card shows of it.
    */

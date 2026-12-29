@@ -1,0 +1,306 @@
+//! The sessions as the rest of the runtime has them.
+
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use althar_kit::background::{Exit, Scope};
+use althar_kit::errors::ErrorCode;
+use althar_record::{Cause, Envelope};
+use althar_rt_store::live::TurnStopper;
+use althar_rt_store::{ActError, Lane};
+use futures_util::future::{join, join_all};
+
+use super::calls::Calls;
+use super::errors::{STOPPED_STARTING, SessionError, SessionFailed, panicked_starting};
+use super::keeping::Keeper;
+use super::recovering::Recovery;
+use super::running::{Running, StopReason, StopRequest, Summary};
+use super::sending::{Accepted, Message};
+use super::starting::{Asked, Starts};
+use super::{Core, Parts};
+use crate::input::batches::InputBatches;
+use crate::lead_choice::LeadChoice;
+use crate::never_started::NeverStarted;
+use crate::turns::steering::Steering;
+
+/// How long quitting waits for a session to end and be recorded, before the runtime goes all the same.
+const QUIT_WITHIN: Duration = Duration::from_secs(15);
+
+/// A start the person asked for that failed.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct NotStarted {
+    pub error: SessionError,
+    /// Its session was recorded: the thread says already that it didn't start.
+    pub said: bool,
+}
+
+/// The sessions, by thread. Cloning it shares it.
+#[derive(Clone)]
+pub struct Sessions(pub(super) Arc<Core>);
+
+impl Sessions {
+    /// The sessions of a launch: what an undo cut short left is put right first, and what waited in their threads is read
+    /// before a caller can add to it.
+    pub async fn open(parts: Parts) -> Result<Self, ActError> {
+        let instance = parts.launch.instance.clone();
+        let keeper = Keeper {
+            system_id: instance.system_id.clone(),
+            device_id: instance.device_id.clone(),
+            launch_id: parts.launch.id.clone(),
+        };
+        let recovery = parts.reads.run(Lane::Interactive, Recovery::read).await?;
+        let steering = Steering {
+            ledger: parts.ledger.clone(),
+            reads: parts.reads.clone(),
+            files: parts.files.clone(),
+            clock: parts.background.clock().clone(),
+            system_id: instance.system_id.clone(),
+        };
+        let core = Arc::new_cyclic(|this: &Weak<Core>| {
+            let bursts = parts.scope.child();
+            let of = this.clone();
+            let batches =
+                InputBatches::new(parts.background.clone(), bursts, move |thread: String| {
+                    let of = of.clone();
+                    async move {
+                        if let Some(core) = of.upgrade() {
+                            core.burst_over(&thread).await;
+                        }
+                    }
+                });
+            let this = this.clone();
+            let never_started = NeverStarted {
+                background: parts.background.clone(),
+                scope: Arc::new(parts.scope.child()),
+                ledger: parts.ledger.clone(),
+                reserve: parts.reserve.clone(),
+                system_id: instance.system_id.clone(),
+                holds: Arc::new(move |thread| {
+                    let on = this.upgrade()?.on(thread)?;
+                    Some(on.session_id.clone())
+                }),
+            };
+            Core {
+                instance,
+                keeper,
+                running: Default::default(),
+                locks: Default::default(),
+                calls: Calls::default(),
+                handings: Default::default(),
+                closing: Arc::new(Scope::new()),
+                never_started,
+                retired: Default::default(),
+                batches,
+                steering,
+                undoing: Default::default(),
+                recovery,
+                parts,
+            }
+        });
+        core.recover_undos().await?;
+        Ok(Self(core))
+    }
+
+    /// Carries on what waited as the launch before ended, once.
+    pub fn recover_queued(&self) {
+        self.0.recover_queued();
+    }
+
+    /// The session running on a thread.
+    pub fn on(&self, thread_id: &str) -> Option<Arc<Running>> {
+        self.0.on(thread_id)
+    }
+
+    /// Accepts a message, once: its place in its thread's line. By work of its own, so a caller that gives up never leaves one
+    /// accepted with nothing told of it.
+    pub async fn send(&self, message: Message) -> Result<Accepted, ActError> {
+        let core = self.0.clone();
+        let sending = Cause::carried(async move { core.send(message).await });
+        let sending = self
+            .0
+            .background
+            .fork("Sessions.send", &self.0.closing, sending);
+        let closed = || Err(ErrorCode::NoSession.into());
+        sending.join().await.done().unwrap_or_else(closed)
+    }
+
+    /// Accepts what `preparing` makes ready on a thread, in the order it was asked for, its burst held open meanwhile.
+    pub async fn accepting<F: Future>(&self, thread_id: &str, preparing: F) -> F::Output {
+        self.0.batches.accepting(thread_id, preparing).await
+    }
+
+    /// Takes a message back, by its thread's item, while it waits.
+    pub async fn take_back(&self, envelope: Envelope, item_id: &str) -> Result<(), ActError> {
+        self.0.take_back(envelope, item_id).await
+    }
+
+    /// What Althar said to a thread that waits starts no turn of its own any more. How many there were.
+    pub async fn note_queued(&self, thread_id: &str) -> Result<usize, ActError> {
+        self.0.note_queued(thread_id).await
+    }
+
+    /// Asks the agent on a thread to compact its context.
+    pub async fn compact(&self, envelope: Envelope, thread_id: &str) -> Result<(), ActError> {
+        self.0.compact(envelope, thread_id).await
+    }
+
+    /// Stops the turn running on a thread, if one is.
+    pub async fn interrupt(
+        &self,
+        thread_id: &str,
+        by: Option<TurnStopper>,
+        background: bool,
+    ) -> Result<(), ActError> {
+        self.0.interrupt(thread_id, by, background).await
+    }
+
+    /// Has a thread's deliveries look at what waits again, as when a place may be free.
+    pub fn wake(&self, thread_id: &str) {
+        if let Some(running) = self.0.on(thread_id) {
+            running.wake.offer(());
+        }
+    }
+
+    /// An agent turned on or off: what waits for one that was off is looked at again.
+    pub fn agent_turned(&self, agent_id: &str) {
+        for running in self.all() {
+            if running.agent.id == agent_id {
+                running.wake.offer(());
+            }
+        }
+    }
+
+    /// The session on a thread, as it stands now.
+    pub fn summary(&self, thread_id: &str) -> Option<Summary> {
+        Some(self.0.on(thread_id)?.summary())
+    }
+
+    /// Who takes a thread over, while a fresh session does.
+    pub fn handing_over(&self, thread_id: &str) -> Option<LeadChoice> {
+        self.0.handing_over(thread_id)
+    }
+
+    /// Every session running.
+    pub fn all(&self) -> Vec<Arc<Running>> {
+        self.0.running().values().cloned().collect()
+    }
+
+    /// Starts a session on a thread: its id. By work of its own, so a caller that gives up never leaves it half started.
+    pub async fn start(&self, asked: Asked) -> Result<String, NotStarted> {
+        let agent_id = asked.agent_id.clone();
+        // Asked for here: a stop that comes before its work has begun calls it off too.
+        let (call, since) = self.0.calls.asked(&asked.thread_id);
+        let starts = Starts {
+            asked,
+            since,
+            ..Starts::default()
+        };
+        let (core, recorded) = (self.0.clone(), starts.recorded.clone());
+        let starting = async move {
+            let _call = call;
+            core.start(starts).await
+        };
+        let starting = self
+            .0
+            .background
+            .fork("Sessions.start", &self.0.closing, starting);
+        let started = match starting.join().await {
+            Exit::Done(started) => started,
+            // Cut off as the runtime closes.
+            Exit::Interrupted => Err(SessionFailed::stopped(&agent_id, STOPPED_STARTING).into()),
+            Exit::Panicked(said) => Err(panicked_starting(&agent_id, &said).into()),
+        };
+        started.map_err(|error| NotStarted {
+            error,
+            said: recorded.is_open(),
+        })
+    }
+
+    /// Starts the agent last on a thread again; false where none ever was.
+    pub async fn start_last(&self, thread_id: &str) -> Result<bool, SessionError> {
+        let (core, thread) = (self.0.clone(), thread_id.to_owned());
+        let (call, since) = self.0.calls.asked(thread_id);
+        let starting = async move {
+            let _call = call;
+            core.start_last(&thread, None, None, since).await
+        };
+        let starting = self
+            .0
+            .background
+            .fork("Sessions.startLast", &self.0.closing, starting);
+        match starting.join().await {
+            Exit::Done(started) => started,
+            Exit::Interrupted => Ok(false),
+            Exit::Panicked(said) => Err(panicked_starting("", &said).into()),
+        }
+    }
+
+    /// The person's start that failed before its session was recorded, as where the model asked for isn't offered: said in the
+    /// thread, in `words`.
+    pub async fn say_unstarted(&self, asked: &Asked, words: String) {
+        self.0.say_unstarted(asked, words).await;
+    }
+
+    /// Stops the session on a thread, or the one starting there: a start under way is called off, however far it got, and stops
+    /// what it started itself, so this doesn't wait for it.
+    pub async fn stop(&self, thread_id: &str) -> Result<(), ActError> {
+        let core = &self.0;
+        let stopped = core.calls.stop(thread_id);
+        // A stop also cancels a launch's recovery that hasn't taken the thread's lock yet.
+        core.recovery.forget(thread_id);
+        // What is said from here is said after the stop, though the session has yet to hear of it.
+        if let Some(running) = core.on(thread_id) {
+            running.now().leaving = true;
+        }
+        if stopped.holds {
+            return Ok(());
+        }
+        let (stopping, thread) = (core.clone(), thread_id.to_owned());
+        let stop = async move {
+            let stop = async {
+                let Some(running) = stopping.on(&thread) else {
+                    return false;
+                };
+                stopping
+                    .stop_running(&running, StopRequest::Completed(StopReason::Stopped))
+                    .await;
+                true
+            };
+            stopping.locks.with_lock(&thread, stop).await
+        };
+        let stop = core.background.fork("Sessions.stop", &core.closing, stop);
+        match stop.join().await.done() {
+            Some(false) if !stopped.called_off => Err(ErrorCode::NoSession.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Stops every session as quitting does, the way `stop` does: each start is called off, each turn ends, each process
+    /// stops, and all of it is recorded, for the next launch to carry on. Nothing starts from here on.
+    pub async fn stop_all(&self) {
+        let core = &self.0;
+        core.reserve.leaving();
+        let quit = async {
+            let starting = core.calls.close();
+            let shutdown = || StopRequest::Completed(StopReason::Shutdown);
+            let running = self.all();
+            let running = running.iter().map(|on| core.stop_running(on, shutdown()));
+            // Whatever holds a thread's lock lets go of it once it is called off, however long that takes it: what runs is
+            // stopped beside the wait, and what a start handed its thread meanwhile once it lets go.
+            let starting = starting.iter().map(|thread| async move {
+                core.locks.with_lock(thread, async {}).await;
+                if let Some(running) = core.on(thread) {
+                    core.stop_running(&running, shutdown()).await;
+                }
+            });
+            join(join_all(running), join_all(starting)).await;
+        };
+        // The computer's time, whatever clock the sessions go by: quitting never waits on an agent for ever.
+        if tokio::time::timeout(QUIT_WITHIN, quit).await.is_err() {
+            tracing::warn!("Quit before every session had ended");
+        }
+        core.closing.close().await;
+        core.connector.close().await;
+    }
+}

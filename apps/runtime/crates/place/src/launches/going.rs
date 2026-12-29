@@ -1,5 +1,5 @@
 //! What the runs are told as what they run for goes ([`Going`]): they stop with their project and their task, and before the
-//! folders they run from do. Agents and terminals aren't started here yet, so nothing of theirs is stopped.
+//! folders they run from do. Agents and terminals are others' to stop.
 
 use std::collections::HashSet;
 

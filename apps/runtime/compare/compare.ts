@@ -208,6 +208,21 @@ const signedIn = (profile: string) => {
 }
 
 /**
+ * Finished tasks' folders are kept: the two share them, and each clears those due two minutes in, so one read a while in
+ * would find a folder there and the other the same one gone.
+ */
+const foldersStay = (database: string) => {
+  const store = new DatabaseSync(database)
+  store.exec('PRAGMA busy_timeout = 5000')
+  store
+    .prepare(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('folder_wait', 'never', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    )
+    .run(new Date().toISOString())
+  store.close()
+}
+
+/**
  * Both runtimes over the store as the TypeScript leaves it: opened there first, which migrates it, says who the
  * workspace is, puts right what an earlier launch left and looks at each card its boards show, then copied page by page to
  * a profile of the Rust's own, with every card as written what it comes to now, so neither has one to say again. The two
@@ -218,6 +233,7 @@ export const both = (seeded: Seeded, behind: (database: string) => void = () => 
     const { client: ts, settled } = yield* opened(seeded.database, seeded.worktreeRoot)
     for (const { id: projectId } of (yield* ts.ListProjects()).projects) yield* ts.GetBoard({ projectId, cached: true })
     yield* settled
+    yield* Effect.sync(() => foldersStay(seeded.database))
     const profile = folder('profile')
     yield* Effect.promise(async () => {
       const from = new DatabaseSync(seeded.database, { readOnly: true })
@@ -289,7 +305,14 @@ export const same = <A, E>(
   Effect.gen(function* () {
     const ts = yield* answer(ask(runtimes.ts))
     const rs = yield* answer(ask(runtimes.rs))
-    assert.deepStrictEqual(except(rs), but(except(ts), except(rs)), call)
+    yield* Effect.try({
+      try: () => assert.deepStrictEqual(except(rs), but(except(ts), except(rs)), call),
+      // With what the Rust last logged, which nothing else shows: as git not answering it, read as nothing there.
+      catch: (error) => {
+        console.error(`The Rust runtime's log ends so:\n${runtimes.runtime.log().slice(-6_000)}`)
+        return error
+      },
+    }).pipe(Effect.orDie)
     // Two refusals alike are said as that: a call asked wrongly is refused by both, and shows nothing of what it reads.
     const said = 'refused' in (ts as object) ? `${call} (refused)` : call
     runtimes.compared.set(said, (runtimes.compared.get(said) ?? 0) + 1)

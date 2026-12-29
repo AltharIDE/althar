@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, Duration, Effect, Layer, Option } from 'effect'
@@ -11,6 +9,7 @@ import { envelope } from '../../store/records/envelope'
 import { type CallClosed, FollowUps } from '../../store/records/followUps'
 import { Instance } from '../../store/instance/instance'
 import { Permissions } from '../../policy/permissions/permissions'
+import { answeredOnce, answerTold, earlierWords, type QuestionPayload } from '../../policy/permissions/questions'
 import { fact } from '../../store/records/records'
 import { Runs } from '../runs/runs'
 import { Sessions } from '../../sessions/sessions'
@@ -212,19 +211,42 @@ export class Situations extends Context.Service<
       }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at the work around a thread', cause)))
 
       /**
+       * The answer to a question of a coordinator that had gone, which the launch it was given to had no time to tell: the
+       * coordinator starts again to read it, as the person can't answer again.
+       */
+      const answerOwed = ({ threadId, attentionId }: CallClosed) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [question] = yield* sql<{ payload: string }>`
+            SELECT payload FROM attention_requests WHERE id = ${attentionId} AND kind = 'question' AND state = 'answered' AND task_id IS NULL`
+          if (question === undefined) return
+          const body = earlierWords(JSON.parse(question.payload) as QuestionPayload)
+          yield* sessions.send({
+            envelope: yield* answerTold(threadId, attentionId),
+            threadId,
+            body,
+            disposition: 'after_current',
+            quiet: true,
+          })
+          // One started meanwhile, as what else waited is carried on, reads it too.
+          if (Option.isNone(yield* sessions.running(threadId)))
+            yield* sessions.startLast(threadId).pipe(Effect.catchTag('SessionRunning', () => Effect.void))
+        })
+
+      /**
        * The lead of a call it went on without is told what the person answered, as what follows from the answer (store/records/followUps.ts):
        * once, as told again it is the same message, by the call. After a restart it only waits on the thread, for what carries
        * the lead on then to read: the restart's own carrying on, or the lead's next turn.
        */
       const answered = (event: CallClosed, afterRestart: boolean) =>
         Effect.gen(function* () {
-          if (event.setAside === undefined) return
+          if (event.setAside === undefined) return yield* answerOwed(event)
           const { title, decision } = event.setAside
           const body =
             decision === 'allow'
               ? `The person allowed what you set aside: ${title}. Make the call again; it goes through.`
               : `The person declined what you set aside: ${title}. Don't make it again; do it another way, or say in your report what it needed.`
-          const once = `cmd_${createHash('sha256').update(`answered\u0000${event.attentionId}`).digest('hex').slice(0, 32)}`
+          const once = answeredOnce(event.attentionId)
           const said = yield* envelope('thread.send', { threadId: event.threadId, body }, once, instance.systemId)
           // The lead's session may have ended since: a task still open has its lead started again to read it, in its place among
           // the agents at work (Runs.answered); a stopped or settled task is left as it is, the answer queued for when it goes on.

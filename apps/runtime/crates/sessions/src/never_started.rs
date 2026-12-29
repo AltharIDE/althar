@@ -10,9 +10,11 @@ use althar_kit::background::{Background, Scope, Work};
 use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_place::policy::permissions::move_session;
 use althar_rt_store::items::{At, add_item};
-use althar_rt_store::reads::first;
+use althar_rt_store::reads::{first, rows};
 use althar_rt_store::reserve::{OutOfRoom, Reserve, full_words};
 use althar_rt_store::{ActError, content};
+
+use crate::sessions::keeping::process_unknown;
 
 /// A session a start made, which hasn't taken its thread, and what it was asked to start on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +93,16 @@ impl NeverStarted {
         })?;
         if (self.holds)(&unstarted.thread_id).as_ref() == Some(session_id) {
             return Ok(());
+        }
+        // Nor what it was to run as, where that never ran as far as anyone knows. One known to run stays so: its connection
+        // stops it as it is let go of, and the next launch looks for it.
+        let unknown: Vec<String> = writing.read(|connection| {
+            let launching =
+                "SELECT id FROM processes WHERE provider_session_id = ?1 AND state = 'launching'";
+            Ok::<_, ActError>(rows(connection, launching, [session_id], |row| row.get(0))?)
+        })?;
+        for process in &unknown {
+            process_unknown(writing, process)?;
         }
         let (to, kind) = match state.as_deref() {
             Some("starting") => (ProviderSessionState::Failed, "provider_session.failed"),

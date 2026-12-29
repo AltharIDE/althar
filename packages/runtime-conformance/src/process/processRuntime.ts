@@ -33,8 +33,14 @@ export interface ProcessRuntime {
    * in, which the registry doesn't (turnsUnderWay.ts).
    */
   readonly settled: Effect.Effect<void, Error>
+  /** The same, but for turns that go on: over once as many agents wait for words in theirs (`steered`). */
+  readonly under: Effect.Effect<void, Error>
+  /** Where its clock stands. */
+  readonly now: () => string
   /** Shuts it down as the app does on Quit, and is over once it has exited, its store closed. */
   readonly stop: Effect.Effect<void, Error>
+  /** Ends it as a crash does, nothing of it told, and is over once it has gone. */
+  readonly crash: Effect.Effect<void>
 }
 
 export interface Starting {
@@ -43,6 +49,8 @@ export interface Starting {
   readonly start: TestStart
   /** The socket its agents take their script from (scriptServer.ts); they play from their markers without one. */
   readonly script?: string
+  /** How many of its agents wait for words in a turn now. */
+  readonly waiting?: () => number
 }
 
 /** How long a runtime has to stop, of the computer's time. */
@@ -71,7 +79,13 @@ const overheard = (port: PortLike, heard: (message: unknown) => void): PortLike 
 })
 
 /** Starts a runtime and waits until it is ready; the scope closing stops it, by force where it hasn't been asked. */
-export const processRuntime = ({ program, home, start, script }: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
+export const processRuntime = ({
+  program,
+  home,
+  start,
+  script,
+  waiting = () => 0,
+}: Starting): Effect.Effect<ProcessRuntime, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const output = tail()
     const child = yield* Effect.acquireRelease(
@@ -155,22 +169,30 @@ export const processRuntime = ({ program, home, start, script }: Starting): Effe
     yield* orGone(Deferred.await(ready))
     // The first screen drawn, as the app says once its window has it: what waits for that starts now, and settles.
     channels.control.post({ type: 'first-screen' })
-    const settled: ProcessRuntime['settled'] = Effect.gen(function* () {
-      for (;;) {
-        // The registry on both sides of a look that finds no turn: what the end of the last one set going is its work.
-        yield* ask({ do: 'settle' })
-        if (turnsUnderWay(home.profile, now) > 0) yield* Effect.sleep('10 millis')
-        else {
+    const settling = (goOn: () => number): ProcessRuntime['settled'] =>
+      Effect.gen(function* () {
+        for (;;) {
+          // The registry on both sides of a look that finds no turn: what the end of the last one set going is its work.
           yield* ask({ do: 'settle' })
-          if (turnsUnderWay(home.profile, now) === 0) return
+          if (turnsUnderWay(home.profile, now) > goOn()) yield* Effect.sleep('10 millis')
+          else {
+            yield* ask({ do: 'settle' })
+            if (turnsUnderWay(home.profile, now) <= goOn()) return
+          }
         }
-      }
-    })
+      })
+    const settled = settling(() => 0)
     yield* settled
     return {
       connect,
       ask,
       settled,
+      under: settling(waiting),
+      now: () => new Date(now).toISOString(),
+      crash: Effect.suspend(() => {
+        child.kill('SIGKILL')
+        return Effect.asVoid(Deferred.await(exited))
+      }),
       stop: Effect.suspend(() => {
         channels.control.post({ type: 'shutdown' })
         return Deferred.await(exited).pipe(
