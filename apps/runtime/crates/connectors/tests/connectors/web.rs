@@ -225,16 +225,21 @@ async fn a_call_let_go_of_leaves_the_connection() {
     let service = Server::new().await;
     let web = Web::new(Proxies::none());
     let url = format!("{}/slow", service.at);
-    let left = async {
+    let asked = async {
         let (mut stream, _) = service.listener.accept().await.expect("a connection");
         let mut said = [0; 4096];
         assert!(stream.read(&mut said).await.expect("a request") > 0);
-        // Nothing more comes, and the end is what says it was let go of.
-        stream.read(&mut said).await.unwrap_or_default()
+        stream
     };
-    let let_go = tokio::time::timeout(Duration::from_millis(300), web.fetch(asking(url)));
-    let (let_go, left) = tokio::join!(let_go, left);
-    assert!(let_go.is_err());
+    // Let go of once it has asked, however long this computer took to.
+    let mut stream = tokio::select! {
+        _ = web.fetch(asking(url)) => panic!("nothing answered it"),
+        stream = asked => stream,
+    };
+    // Nothing more comes, and the end is what says it was let go of.
+    let mut said = [0; 4096];
+    let end = tokio::time::timeout(Duration::from_secs(20), stream.read(&mut said));
+    let left = end.await.expect("the connection left").unwrap_or_default();
     assert_eq!(left, 0);
 }
 
