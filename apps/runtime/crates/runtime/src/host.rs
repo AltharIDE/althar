@@ -302,6 +302,7 @@ mod tests {
             app_version: "0.0.0".into(),
             language: None,
             agents: Default::default(),
+            connections: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)
     }

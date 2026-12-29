@@ -209,6 +209,7 @@ name = "althar-rt-api"
 version = "0.0.0"
 dependencies = [
  "althar-agents",
+ "althar-connectors",
  "althar-domain",
  "althar-git",
  "althar-kit",
@@ -219,6 +220,7 @@ dependencies = [
  "althar-rt-read",
  "althar-rt-store",
  "althar-rt-workflow",
+ "althar-web",
  "althar-wire",
  "althar-words",
  "futures-util",
@@ -385,6 +387,7 @@ name = "althar-runtime"
 version = "0.0.0"
 dependencies = [
  "althar-agents",
+ "althar-connectors",
  "althar-domain",
  "althar-git",
  "althar-kit",

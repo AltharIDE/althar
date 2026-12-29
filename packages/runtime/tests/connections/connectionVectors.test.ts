@@ -140,9 +140,7 @@ const case_ = (name: string, given: Case, steps: ReadonlyArray<Step>) =>
         }
         const secrets = new Map(Object.entries(given.keychain ?? {}))
         const here = <A>(work: () => A) =>
-          Effect.suspend(() =>
-            world.away === undefined ? Effect.sync(work) : Effect.fail(new SecretsUnavailable({ reason: world.away })),
-          )
+          Effect.suspend(() => (world.away === undefined ? Effect.sync(work) : Effect.fail(new SecretsUnavailable({ reason: world.away }))))
         const layer = Connections.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -198,7 +196,11 @@ const case_ = (name: string, given: Case, steps: ReadonlyArray<Step>) =>
                   return null
                 case 'token': {
                   const { again: at, do: _, ...rest } = step
-                  return yield* connections.connectToken({ ...(rest as never as { product: never; token: string }), ...(yield* again(at)), ...by })
+                  return yield* connections.connectToken({
+                    ...(rest as never as { product: never; token: string }),
+                    ...(yield* again(at)),
+                    ...by,
+                  })
                 }
                 case 'cli':
                   return yield* connections.connectCli({
@@ -216,7 +218,9 @@ const case_ = (name: string, given: Case, steps: ReadonlyArray<Step>) =>
                   })
                   flows.push(start.flowId)
                   yield* settle
-                  return start.kind === 'browser' ? { kind: start.kind, url: start.url.replace(/&(state|code_challenge|redirect_uri)=[^&]*/g, '') } : start
+                  return start.kind === 'browser'
+                    ? { kind: start.kind, url: start.url.replace(/&(state|code_challenge|redirect_uri)=[^&]*/g, '') }
+                    : start
                 }
                 case 'flow': {
                   let state = yield* connections.signIn(flows[step.flow] ?? 'none')
@@ -265,7 +269,12 @@ const case_ = (name: string, given: Case, steps: ReadonlyArray<Step>) =>
                   const found = yield* connections.resolve(step.of)
                   return found === null
                     ? null
-                    : { connectionId: found.connectionId, ref: found.ref, host: found.host !== undefined, tracker: found.tracker !== undefined }
+                    : {
+                        connectionId: found.connectionId,
+                        ref: found.ref,
+                        host: found.host !== undefined,
+                        tracker: found.tracker !== undefined,
+                      }
                 }
                 case 'keychain':
                   world.away = step.away
@@ -429,7 +438,11 @@ describe.skipIf(process.platform === 'win32')('connections, as vectors', () => {
     {
       ...GITHUB,
       seed: [SYSTEM],
-      routes: [device, { on: TOKENS, says: [waits, handsOver(1, 'repo, read:org'), handsOver(2)] }, ...knows({ 'made-up-access-1': [you], 'made-up-access-2': [you] })],
+      routes: [
+        device,
+        { on: TOKENS, says: [waits, handsOver(1, 'repo, read:org'), handsOver(2)] },
+        ...knows({ 'made-up-access-1': [you], 'made-up-access-2': [you] }),
+      ],
     },
     [
       { do: 'sign in', product: 'github' },
@@ -443,7 +456,13 @@ describe.skipIf(process.platform === 'win32')('connections, as vectors', () => {
       { do: 'check', connection: 0 },
       { do: 'advance', ms: HOURS_8 - 5 * 60 * 1000 + 1 },
       { do: 'flow', flow: 0 },
-      { do: 'together', steps: [{ do: 'account', connection: 0 }, { do: 'account', connection: 0 }] },
+      {
+        do: 'together',
+        steps: [
+          { do: 'account', connection: 0 },
+          { do: 'account', connection: 0 },
+        ],
+      },
       { do: 'check', connection: 0 },
     ],
   )
@@ -532,7 +551,14 @@ describe.skipIf(process.platform === 'win32')('connections, as vectors', () => {
       { do: 'account', connection: 0 },
       { do: 'account', connection: 0 },
       { do: 'routes', routes: knows({ 'made-up-first': [refused] }) },
-      { do: 'together', steps: [{ do: 'account', connection: 0 }, { do: 'account', connection: 0 }, { do: 'account', connection: 0 }] },
+      {
+        do: 'together',
+        steps: [
+          { do: 'account', connection: 0 },
+          { do: 'account', connection: 0 },
+          { do: 'account', connection: 0 },
+        ],
+      },
       { do: 'list' },
       { do: 'account', connection: 0 },
       { do: 'host of', remotes: ['git@github.com:meridian/api.git'] },
@@ -624,7 +650,11 @@ describe.skipIf(process.platform === 'win32')('connections, as vectors', () => {
     `UPDATE projects SET archived_at = '${AT}' WHERE id = '${id('proj', 4)}'`,
   ]
   const clones = {
-    ...clone('shop', { origin: 'git@github.com:Meridian/shop.git', mirror: 'https://gitlab.com/meridian/shop' }, '[user]\n\temail = you@example.org\n'),
+    ...clone(
+      'shop',
+      { origin: 'git@github.com:Meridian/shop.git', mirror: 'https://gitlab.com/meridian/shop' },
+      '[user]\n\temail = you@example.org\n',
+    ),
     ...clone('fork', { upstream: 'https://github.com/meridian/api', origin: 'https://github.com/you/api' }),
     'home/.gitconfig': '[user]\n\temail = home@example.org\n',
   }
@@ -677,7 +707,10 @@ describe.skipIf(process.platform === 'win32')('connections, as vectors', () => {
     'a browser sign-in that would lose what its connection reaches leaves it as it was',
     {
       ...GITHUB,
-      seed: [SYSTEM, ...project(1, 'Shop', ['https://github.com/meridian/shop', 'https://github.com/meridian/api', 'https://github.com/you/own'])],
+      seed: [
+        SYSTEM,
+        ...project(1, 'Shop', ['https://github.com/meridian/shop', 'https://github.com/meridian/api', 'https://github.com/you/own']),
+      ],
       routes: [
         device,
         { on: TOKENS, says: [handsOver(1), handsOver(2), handsOver(3)] },
@@ -696,7 +729,11 @@ describe.skipIf(process.platform === 'win32')('connections, as vectors', () => {
             },
           ],
         })),
-        ...knows({ 'made-up-first': [{ ...you, headers: { 'x-oauth-scopes': 'repo' } }], 'made-up-access-1': [you], 'made-up-access-2': [you] }),
+        ...knows({
+          'made-up-first': [{ ...you, headers: { 'x-oauth-scopes': 'repo' } }],
+          'made-up-access-1': [you],
+          'made-up-access-2': [you],
+        }),
       ],
     },
     [
@@ -729,7 +766,15 @@ describe.skipIf(process.platform === 'win32')('connections, as vectors', () => {
   case_(
     'a connection made again takes what one removed before it held, and no other’s',
     {
-      seed: [SYSTEM, ...task, removed(1, 'u1', null), removed(2, 'u2', 'fnt'), removed(3, 'u1', 'other'), removed(4, 'u2', null), ...[1, 2, 3, 4].map(link)],
+      seed: [
+        SYSTEM,
+        ...task,
+        removed(1, 'u1', null),
+        removed(2, 'u2', 'fnt'),
+        removed(3, 'u1', 'other'),
+        removed(4, 'u2', null),
+        ...[1, 2, 3, 4].map(link),
+      ],
       routes: [
         { on: 'POST https://api.linear.app/graphql', token: 'made-up-first', says: [linear('fnt')] },
         { on: 'POST https://api.linear.app/graphql', token: 'made-up-other', says: [linear('other')] },
@@ -766,7 +811,9 @@ describe.skipIf(process.platform === 'win32')('connections, as vectors', () => {
           VALUES ('${id('conn', 5)}', '${DEVICE}', 'linear', 'https://linear.app', 'https://api.linear.app', 'u1', 'mate', 'token', '${id('conn', 5)}', 'ready', '${AT}', '${AT}')`,
       ],
       keychain: { [id('conn', 5)]: '{"kind":"token","token":"made-up-first","user":null}' },
-      routes: [{ on: 'POST https://api.linear.app/graphql', says: [linear('fnt'), { json: { errors: [{ message: 'Down' }] } }, linear('fnt')] }],
+      routes: [
+        { on: 'POST https://api.linear.app/graphql', says: [linear('fnt'), { json: { errors: [{ message: 'Down' }] } }, linear('fnt')] },
+      ],
     },
     [{ do: 'list' }, { do: 'check', connection: 1 }, { do: 'account', connection: 1 }],
   )

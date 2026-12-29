@@ -5,6 +5,9 @@
 
 mod support;
 
+use std::path::{Path, PathBuf};
+
+use althar_wire::API_VERSION;
 use serde_json::{Value, json};
 use support::{App, profile, start, start_with, store};
 
@@ -119,6 +122,67 @@ fn trims_and_jumps_a_log_and_serves_a_connection_as_someone_else() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(places, [2]);
+}
+
+/// Every file under a folder.
+fn files(folder: &Path, all: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files(&path, all);
+        } else if path.is_file() {
+            all.push(path);
+        }
+    }
+}
+
+#[test]
+fn keeps_a_pasted_token_out_of_the_profile_its_log_and_its_answers() {
+    let token = "made-up-for-a-test-and-nowhere-else";
+    let profile = profile();
+    let fakes = [
+        ("ALTHAR_FAKE_AGENTS", "1"),
+        ("ALTHAR_FAKE_AGENT", "no-such"),
+    ];
+    let mut app = start_with(profile.path(), &[CONTROL, fakes[0], fakes[1]]);
+    app.ready();
+    app.post(0, json!({ "type": "open-window", "c": 1, "as": "device" }));
+    assert_eq!(app.next(), (1, json!([0])));
+    // Taken, sent again and refused: each keeps a receipt, or says no.
+    let connect = |n: u32, product: &str| {
+        let payload =
+            json!({ "commandId": format!("cmd_{n:032}"), "product": product, "token": token });
+        let headers = [["x-althar-api-version", &API_VERSION.to_string()]];
+        json!([0, { "_tag": "Request", "id": n, "tag": "ConnectToken", "payload": payload, "headers": headers }])
+    };
+    for (call, taken) in [
+        (connect(1, "github"), true),
+        (connect(1, "github"), true),
+        (connect(2, "linear"), false),
+    ] {
+        app.post(1, call);
+        let (_, said) = app.next();
+        let ended = if taken { "Success" } else { "Failure" };
+        assert_eq!(said[1]["exit"]["_tag"], ended, "{said}");
+        assert!(!said.to_string().contains(token), "{said}");
+    }
+    app.post(0, json!({ "type": "shutdown" }));
+    let (code, out, err) = app.ended();
+    assert_eq!(code, Some(0));
+    assert!(!out.contains(token) && !err.contains(token), "{out}{err}");
+    let made: i64 = store(profile.path())
+        .query_row("SELECT count(*) FROM connections", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(made, 1);
+    let mut kept = Vec::new();
+    files(profile.path(), &mut kept);
+    for file in kept {
+        let holds = std::fs::read(&file).unwrap();
+        let found = holds
+            .windows(token.len())
+            .any(|part| part == token.as_bytes());
+        assert!(!found, "{}", file.display());
+    }
 }
 
 #[test]

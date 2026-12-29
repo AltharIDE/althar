@@ -37,9 +37,38 @@ pub struct World {
     /// Told as a secret is put in the keychain.
     pub kept: tokio::sync::Notify,
     pub away: Mutex<Option<String>>,
+    /// What waits to be let on, by what it is of: a token on its way to its service, or to the keychain.
+    pub holds: Mutex<HashMap<&'static str, Arc<Held>>>,
+}
+
+/// Something held on its way, until it is let on.
+#[derive(Default)]
+pub struct Held {
+    pub came: tokio::sync::Notify,
+    pub on: tokio::sync::Notify,
 }
 
 impl World {
+    /// Holds the next that carries a token, as `sent <token>` to the network or `kept <token>` to the keychain.
+    pub fn hold(&self, what: &'static str) -> Arc<Held> {
+        let held = Arc::<Held>::default();
+        self.holds.lock().unwrap().insert(what, held.clone());
+        held
+    }
+
+    async fn passes(&self, way: &str, carries: &str) {
+        let held = {
+            let mut holds = self.holds.lock().unwrap();
+            let is = |of: &&str| of.strip_prefix(way).is_some_and(|of| carries.contains(of));
+            let of = holds.keys().copied().find(is);
+            of.and_then(|of| holds.remove(of))
+        };
+        if let Some(held) = held {
+            held.came.notify_one();
+            held.on.notified().await;
+        }
+    }
+
     /// The next of a list that is said in turn, the last from there on.
     fn next(&self, name: &str, says: &Value) -> Value {
         let all = says.as_array().unwrap();
@@ -104,9 +133,14 @@ struct Net(Arc<World>);
 
 impl Fetch for Net {
     fn fetch(&self, request: Request) -> BoxFuture<'_, Result<Response, NoReply>> {
+        let by = request
+            .authorization
+            .as_ref()
+            .map(|by| by.told().to_owned());
         let answer = self.0.answers(&request);
         Box::pin(async move {
             tokio::task::yield_now().await;
+            self.0.passes("sent ", &by.unwrap_or_default()).await;
             Ok(answer)
         })
     }
@@ -141,11 +175,13 @@ struct Kept(Arc<World>);
 
 impl Secrets for Kept {
     fn set<'a>(&'a self, name: &'a str, value: Secret) -> BoxFuture<'a, Keychain<()>> {
-        let set = self.0.here(|all| {
-            all.insert(name.to_owned(), value.told().to_owned());
-            self.0.kept.notify_one();
-        });
-        Box::pin(async move { set })
+        Box::pin(async move {
+            self.0.passes("kept ", value.told()).await;
+            self.0.here(|all| {
+                all.insert(name.to_owned(), value.told().to_owned());
+                self.0.kept.notify_one();
+            })
+        })
     }
 
     fn get<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Keychain<Option<Secret>>> {
@@ -268,6 +304,11 @@ pub async fn until(what: &str, mut done: impl FnMut() -> bool) {
 
 impl Case {
     pub async fn of(given: &Value) -> Self {
+        Self::with(given, |_| {}).await
+    }
+
+    /// One whose services are a test's own, as `theirs` puts them.
+    pub async fn with(given: &Value, theirs: impl FnOnce(&mut Connectors)) -> Self {
         let ground = Ground::of(given).await;
         let world = Arc::new(World::default());
         *world.routes.lock().unwrap() = given.get("routes").cloned().unwrap_or(json!([]));
@@ -289,10 +330,11 @@ impl Case {
         };
         let fetch = Arc::new(Net(world.clone()));
         let clis = Arc::new(Clis(world.clone()));
-        let connectors = Connectors {
+        let mut connectors = Connectors {
             callback_port: 0,
             ..Connectors::live(apps, fetch, clis, Arc::new(NoCopies))
         };
+        theirs(&mut connectors);
         let base = &ground.base;
         let variables = base.computer.env.iter();
         let variables = variables.map(|(name, value)| (name.to_owned(), value.to_owned()));

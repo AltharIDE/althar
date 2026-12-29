@@ -1,0 +1,151 @@
+//! The person's issues for a project, from every tracker it draws on (packages/runtime/tests/connections/issues/
+//! issues.test.ts and workspaces.test.ts, what each says of `mine`): newest first, a code host's for the project's own
+//! repository alone, and one tracker that can't answer leaving the others'.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use althar_connectors::errors::Reason;
+use althar_connectors::model::{Account, Product, Workspace};
+use althar_connectors::products::{Adapter, info_of};
+use althar_connectors::testing::{
+    FakeFailure, FakeIssue, FakeService, FakeServiceOptions, by_token,
+};
+use althar_rt_place::connections::{Connectors, Offered, Pasted};
+use althar_web::Secret;
+use serde_json::{Value, json};
+
+use crate::connections::{Case, by};
+
+const PROJECT: &str = "proj_00000000000000000000000000000001";
+
+/// GitHub's repository kestrel/api with an issue, and two workspaces of Linear's, each with its own.
+struct Services {
+    github: Arc<FakeService>,
+    linear: Arc<FakeService>,
+    fnt: Arc<FakeService>,
+}
+
+fn workspace(key: &str) -> FakeServiceOptions {
+    FakeServiceOptions {
+        account: Some(Account {
+            id: "u-1".to_owned(),
+            login: "you".to_owned(),
+            name: None,
+            workspace: Some(Workspace {
+                key: key.to_owned(),
+                name: key.to_owned(),
+            }),
+        }),
+        ..FakeServiceOptions::of(Product::Linear)
+    }
+}
+
+fn issue(service: &FakeService, reference: &str, updated: &str) {
+    service.add_issue_with(FakeIssue::new(reference, reference), |issue| {
+        issue.updated_at = updated.to_owned();
+    });
+}
+
+impl Services {
+    fn new() -> Self {
+        let fake = |options| Arc::new(FakeService::new(options));
+        let these = Self {
+            github: fake(FakeServiceOptions::of(Product::GitHub)),
+            linear: fake(workspace("meridian")),
+            fnt: fake(workspace("fnt")),
+        };
+        these.github.add_repository(&["kestrel", "api"]);
+        these.github.add_repository(&["kestrel", "web"]);
+        issue(&these.github, "kestrel/api#12", "2026-11-01T10:00:00.000Z");
+        issue(&these.github, "kestrel/web#1", "2026-11-01T18:00:00.000Z");
+        issue(&these.linear, "MER-231", "2026-11-01T11:00:00.000Z");
+        issue(&these.fnt, "FNT-12", "2026-11-01T12:00:00.000Z");
+        these
+    }
+
+    fn offered(&self, connectors: &mut Connectors) {
+        let github = self.github.clone();
+        let linear = by_token(
+            ("made-up-meridian", self.linear.clone()),
+            vec![("made-up-fnt", self.fnt.clone())],
+        );
+        let hosts = Offered {
+            make: Some(Arc::new(move |_| github.adapter())),
+            access: None,
+            ..Offered::from(info_of(Product::GitHub))
+        };
+        let tracks = Offered {
+            make: Some(Arc::new(move |options| Adapter {
+                host: None,
+                tracker: Some(Arc::new(linear.tracker(options.credentials))),
+            })),
+            access: None,
+            ..Offered::from(info_of(Product::Linear))
+        };
+        connectors.products = vec![hosts, tracks];
+    }
+}
+
+/// A project whose one repository has these remotes.
+fn project(remotes: Value) -> Value {
+    json!({ "seed": [
+        format!("INSERT INTO projects (id, name, slug, created_by_actor_id, created_at) VALUES ('{PROJECT}', 'Kestrel', 'kestrel', 'act_00000000000000000000000000000001', '2026-11-01T09:00:00.000Z')"),
+        format!("INSERT INTO repository_bindings (id, project_id, slug, role, display_name, remote_fingerprints, created_at)
+          VALUES ('repo_00000000000000000000000000000001', '{PROJECT}', 'api', 'main', 'api', '{remotes}', '2026-11-01T09:00:00.000Z')"),
+    ] })
+}
+
+/// Connects one, a moment after the one before.
+async fn connect(case: &Case, product: Product, token: &str) -> String {
+    case.ground.clock.advance(Duration::from_millis(1)).await;
+    let pasted = Pasted {
+        product,
+        web_url: None,
+        user: None,
+        key: None,
+        token: Secret::new(token),
+        connection_id: None,
+    };
+    let made = case.connections.connect_token(pasted, by()).await;
+    made.unwrap().id
+}
+
+async fn keys(case: &Case, bound: Option<&str>) -> Vec<String> {
+    let issues = case.connections.my_issues(PROJECT, bound).await.unwrap();
+    issues.into_iter().map(|(_, issue)| issue.key).collect()
+}
+
+#[tokio::test]
+async fn are_newest_first_from_every_tracker_and_the_projects_own_repository() {
+    let services = Services::new();
+    let given = project(json!(["git@github.com:kestrel/api.git"]));
+    let case = Case::with(&given, |all| services.offered(all)).await;
+    assert!(keys(&case, None).await.is_empty());
+    connect(&case, Product::GitHub, "made-up").await;
+    let linear = connect(&case, Product::Linear, "made-up-meridian").await;
+    connect(&case, Product::Linear, "made-up-fnt").await;
+    assert_eq!(keys(&case, None).await, ["FNT-12", "MER-231", "#12"]);
+    // Bound to one, it lists that one's, beside its own repository's.
+    assert_eq!(keys(&case, Some(&linear)).await, ["MER-231", "#12"]);
+    // Of two changed at once, the one listed later first.
+    issue(&services.fnt, "FNT-13", "2026-11-01T11:00:00.000Z");
+    let all = ["FNT-12", "FNT-13", "MER-231", "#12"];
+    assert_eq!(keys(&case, None).await, all);
+    // One that can't answer leaves the others' listed.
+    let failure = FakeFailure::default();
+    services
+        .linear
+        .fail_next("mine", Reason::Unreachable, failure);
+    assert_eq!(keys(&case, None).await, ["FNT-12", "FNT-13", "#12"]);
+}
+
+#[tokio::test]
+async fn are_none_of_a_code_hosts_other_repositories_for_a_project_on_no_code_host() {
+    let services = Services::new();
+    let case = Case::with(&project(json!([])), |all| services.offered(all)).await;
+    connect(&case, Product::GitHub, "made-up").await;
+    connect(&case, Product::Linear, "made-up-meridian").await;
+    assert_eq!(keys(&case, None).await, ["MER-231"]);
+    assert!(!services.github.calls().contains(&"mine".to_owned()));
+}

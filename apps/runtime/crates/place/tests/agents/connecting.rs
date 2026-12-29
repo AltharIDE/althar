@@ -1,7 +1,7 @@
 //! What a connection holds to beyond the steps the vectors do: a browser sign-in that comes back to this computer, gh and
 //! glab as they answer here, two sign-ins to one account at once, a removal that waits for what reads through it, and a
 //! token that is nowhere but in the keychain and on its way to its service (packages/runtime/tests/connections/
-//! connecting.test.ts, connectionLost.test.ts).
+//! connecting.test.ts, connections.test.ts and connectionLooks.test.ts).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,7 +9,7 @@ use std::time::Duration;
 use althar_connectors::model::Product;
 use althar_rt_place::connections::{
     CliTokens as _, CliTool, ClisHere, ConnectionError, Pasted, SignInAt, SignInStart, SignInState,
-    TakenFrom,
+    State, TakenFrom,
 };
 use althar_web::Secret;
 use serde_json::{Value, json};
@@ -266,6 +266,141 @@ async fn a_removal_waits_for_what_reads_through_it_and_nothing_reads_after() {
     assert_eq!(read.unwrap(), Some(1));
     assert!(all.list().await.unwrap().is_empty());
     assert_eq!(all.while_there(&made.id, async { 1 }).await.unwrap(), None);
+}
+
+/// GitHub, where the token `made-up-old` worked once and no more, and any other does.
+fn worked_once(then: usize) -> Value {
+    let refuses = json!({ "status": 401, "json": { "message": "Bad credentials" } });
+    let you = json!({ "json": { "id": 5, "login": "you" } });
+    let mut says = vec![you.clone(); then];
+    says.push(refuses);
+    let user = "GET https://api.github.com/user";
+    json!([
+        { "on": user, "token": "gho_made-up-old", "says": says },
+        { "on": user, "says": [you] },
+    ])
+}
+
+#[tokio::test]
+async fn one_signed_in_again_while_it_is_looked_at_stays_ready_and_the_call_goes_on_with_the_new_token()
+ {
+    let case = case(json!({ "routes": worked_once(1) })).await;
+    let all = &case.connections;
+    let made = all
+        .connect_token(pasted("gho_made-up-old"), by())
+        .await
+        .unwrap();
+    let host = all.adapters(&made.id).await.unwrap().1.host.unwrap();
+    // The call is refused, and the look that follows is held on its way.
+    let first = case.world.hold("sent gho_made-up-old");
+    let asking = host.account();
+    let person = async {
+        first.came.notified().await;
+        let look = case.world.hold("sent gho_made-up-old");
+        first.on.notify_one();
+        look.came.notified().await;
+        let again = Pasted {
+            connection_id: Some(made.id.clone()),
+            ..pasted("made-up-new")
+        };
+        all.connect_token(again, by()).await.unwrap();
+        look.on.notify_one();
+    };
+    let (account, ()) = tokio::join!(asking, person);
+    assert_eq!(account.unwrap().login, "you");
+    assert_eq!(all.list().await.unwrap()[0].state, State::Ready);
+    assert!(case.world.keychain.lock().unwrap()[&made.id].contains("made-up-new"));
+}
+
+/// gh's connection, whose copy of its token no longer works, being given gh's newer one: held on its way to the keychain
+/// while `meanwhile` is done.
+async fn while_ghs_is_kept(meanwhile: impl AsyncFnOnce(&Case, &str)) -> (Case, String) {
+    let case = case(json!({
+        "clis": { "gh github.com": ["gho_made-up-old"] },
+        "routes": worked_once(1),
+    }))
+    .await;
+    let from = TakenFrom {
+        product: Product::GitHub,
+        web_url: "https://github.com".to_owned(),
+        connection_id: None,
+    };
+    let made = case.connections.connect_cli(from, by()).await.unwrap();
+    *case.world.clis.lock().unwrap() = json!({ "gh github.com": ["gho_made-up-newer"] });
+    let host = case.connections.adapters(&made.id).await.unwrap().1.host;
+    let host = host.unwrap();
+    let held = case.world.hold("kept gho_made-up-newer");
+    let asking = async {
+        // Whatever comes of the call itself: it was made as the connection changed under it.
+        let _ = host.account().await;
+    };
+    let person = async {
+        held.came.notified().await;
+        let doing = meanwhile(&case, &made.id);
+        let letting = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            held.on.notify_one();
+        };
+        tokio::join!(doing, letting);
+    };
+    tokio::join!(asking, person);
+    case.ground.base.background.settled().await;
+    drop(host);
+    (case, made.id)
+}
+
+#[tokio::test]
+async fn the_token_its_person_signs_in_with_is_kept_over_ghs() {
+    let (case, id) = while_ghs_is_kept(async |case, id| {
+        let again = Pasted {
+            connection_id: Some(id.to_owned()),
+            ..pasted("made-up-by-its-person")
+        };
+        case.connections.connect_token(again, by()).await.unwrap();
+    })
+    .await;
+    let keychain = case.world.keychain.lock().unwrap().clone();
+    assert!(keychain[&id].contains("made-up-by-its-person"));
+    assert_eq!(keychain.len(), 1);
+}
+
+#[tokio::test]
+async fn one_removed_while_ghs_token_is_kept_stays_removed_with_no_token() {
+    let (case, _) = while_ghs_is_kept(async |case, id| {
+        case.connections.remove(id, by()).await.unwrap();
+    })
+    .await;
+    assert!(case.world.keychain.lock().unwrap().is_empty());
+    assert!(case.connections.list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn one_removed_while_it_is_looked_at_stays_removed_and_gh_takes_nothing_over() {
+    let case = case(json!({
+        "clis": { "gh github.com": ["gho_made-up-newer"] },
+        "routes": worked_once(1),
+    }))
+    .await;
+    let all = &case.connections;
+    let made = all
+        .connect_token(pasted("gho_made-up-old"), by())
+        .await
+        .unwrap();
+    let host = all.adapters(&made.id).await.unwrap().1.host.unwrap();
+    let first = case.world.hold("sent gho_made-up-old");
+    let person = async {
+        first.came.notified().await;
+        let look = case.world.hold("sent gho_made-up-old");
+        first.on.notify_one();
+        look.came.notified().await;
+        all.remove(&made.id, by()).await.unwrap();
+        look.on.notify_one();
+    };
+    let (account, ()) = tokio::join!(host.account(), person);
+    assert!(account.is_err());
+    case.ground.base.background.settled().await;
+    assert!(all.list().await.unwrap().is_empty());
+    assert!(case.world.keychain.lock().unwrap().is_empty());
 }
 
 /// What is logged, as it would be written.

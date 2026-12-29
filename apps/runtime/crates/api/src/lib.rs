@@ -6,6 +6,8 @@ mod accounts;
 mod agent_words;
 mod commanded;
 pub mod commands;
+mod connection_words;
+mod connections;
 mod devices;
 pub mod errors;
 mod git_words;
@@ -30,6 +32,7 @@ use althar_kit::background::AfterOpen;
 use althar_protocol::Caller;
 use althar_record::Ledger;
 use althar_rt_place::agents::services::AgentServices;
+use althar_rt_place::connections::Connections;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::projects::grants::Grants;
 use althar_rt_read::{Connection, Queries, Reading};
@@ -63,6 +66,8 @@ pub struct Services {
     pub permissions: Permissions,
     /// The agents: their programs, the person's accounts of each, and the models they offer.
     pub agents: AgentServices,
+    /// The person's connections to code hosts and trackers.
+    pub connections: Connections,
     /// The folders granted this launch.
     pub folders: GrantedFolders,
     /// Where the app can open one here.

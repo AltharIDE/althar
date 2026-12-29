@@ -901,6 +901,45 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
       "owed": "What the tools of a turn took is held; keeping a turn's times and reading them come with turns (R3) and the reads."
     },
+    "packages/runtime/tests/connections/connectionVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connections.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"]
+    },
+    "packages/runtime/tests/connections/connectionWordVectors.test.ts": {
+      "rust": ["apps/runtime/crates/api/src/connection_words.rs"],
+      "vectors": ["apps/runtime/crates/api/tests/vectors/connectionWords.json"]
+    },
+    "packages/runtime/tests/connections/connections.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/connections.rs",
+        "apps/runtime/crates/place/tests/agents/connecting.rs",
+        "apps/runtime/crates/runtime/src/connections.rs",
+        "apps/runtime/crates/runtime/tests/testing.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"],
+      "owed": "What an agent is started with comes with sessions (R3), publishing with it (R4), and a workspace's own sign-ins, by code alone, with workspaces."
+    },
+    "packages/runtime/tests/connections/connecting.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connections.rs", "apps/runtime/crates/place/tests/agents/connecting.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"]
+    },
+    "packages/runtime/tests/connections/connectionLooks.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connections.rs", "apps/runtime/crates/place/tests/agents/connecting.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"]
+    },
+    "packages/runtime/tests/connections/connectionsOffered.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connections.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"]
+    },
+    "packages/runtime/tests/connections/issues/issues.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connections_issues.rs"],
+      "owed": "The person's issues are listed; reading, attaching and changing them come with issues (R4)."
+    },
+    "packages/runtime/tests/connections/issues/workspaces.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/connections.rs", "apps/runtime/crates/place/tests/agents/connections_issues.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/connections.json"],
+      "owed": "Workspaces side by side and their issues are held; drafts and attached issues come with issues (R4)."
+    },
     "packages/runtime/tests/connections/errands/errandVectors.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/errands.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]

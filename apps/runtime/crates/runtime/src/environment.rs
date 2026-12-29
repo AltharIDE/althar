@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::agents::AgentsGiven;
+use crate::connections::ConnectionsGiven;
 
 /// The environment as the runtime read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub struct Environment {
     pub language: Option<String>,
     /// Where the agents run from.
     pub agents: AgentsGiven,
+    /// What the person can connect to.
+    pub connections: ConnectionsGiven,
 }
 
 /// A variable the runtime can't start without.
@@ -46,6 +49,7 @@ impl Environment {
                 .unwrap_or_else(|| "0.0.0".to_owned()),
             language: set("ALTHAR_LANGUAGE").and_then(|language| language.into_string().ok()),
             agents: AgentsGiven::read(&variable),
+            connections: ConnectionsGiven::read(&variable),
         })
     }
 

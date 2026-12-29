@@ -5,6 +5,7 @@
 //! started only where `ALTHAR_TEST_CONTROL` is set.
 
 pub mod agents;
+pub mod connectors;
 pub mod control;
 pub mod stand;
 

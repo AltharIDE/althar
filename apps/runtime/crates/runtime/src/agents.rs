@@ -26,6 +26,7 @@ use althar_rt_store::{Launch, ReadError, Reads};
 use althar_web::{Secret, Web};
 use futures_util::future::BoxFuture;
 
+use crate::connections;
 use crate::environment::Environment;
 use crate::sealing::{Seal, Sealing};
 #[cfg(feature = "testing")]
@@ -46,6 +47,15 @@ pub struct AgentsGiven {
     /// The harness's agents, in place of this computer's.
     #[cfg(feature = "testing")]
     pub fakes: Option<Fakes>,
+}
+
+/// The agents, and what else is made of what they stand on.
+pub struct Begun {
+    pub services: AgentServices,
+    /// What opens a line of theirs in the person's terminal, where that can be done here.
+    pub open_terminal: Option<OpenTerminal>,
+    /// The way out of the runtime they have, which the person's connections share: one keychain, one pool of connections.
+    pub outside: connections::Outside,
 }
 
 impl AgentsGiven {
@@ -117,13 +127,13 @@ struct Theirs {
     usage: Arc<dyn UsageSources>,
 }
 
-/// The agents, and what opens a line of theirs in the person's terminal, where that can be done here.
+/// The agents, on what the app gives them.
 pub async fn begin(
     environment: &Environment,
     standing: Standing,
     background: &Background,
     scope: &Scope,
-) -> Result<(AgentServices, Option<OpenTerminal>), ReadError> {
+) -> Result<Begun, ReadError> {
     let given = &environment.agents;
     let real = given.are_real();
     let within = |name: &str| (environment.profile.join(name).to_string_lossy()).into_owned();
@@ -154,6 +164,12 @@ pub async fn begin(
     let clients = Clients {
         usual: (given.copilot_client_id.clone()).filter(|_| real),
         ..Clients::default()
+    };
+    let outside = connections::Outside {
+        secrets: theirs.secrets.clone(),
+        web: web.clone(),
+        spawner: spawner.clone(),
+        env: computer.env.clone(),
     };
     let copilot = CopilotAccounts::new(CopilotParts::over(
         &web,
@@ -199,8 +215,11 @@ pub async fn begin(
         stderr: None,
     });
     let services = services.await?;
-    let terminal = (real && cfg!(target_os = "macos")).then(|| in_terminal(spawner));
-    Ok((services, terminal))
+    Ok(Begun {
+        services,
+        open_terminal: (real && cfg!(target_os = "macos")).then(|| in_terminal(spawner)),
+        outside,
+    })
 }
 
 impl AgentsGiven {
