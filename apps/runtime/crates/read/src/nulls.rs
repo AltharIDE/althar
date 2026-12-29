@@ -5,7 +5,7 @@
 
 use althar_wire::generated::{
     BoardTask, BoardTaskPlan, CanvasDetail, CanvasSummary, ChangeSummary, HeldForLimit, HomeTask,
-    SessionSummary, SmallChangeItemContent, TaskCard, ThreadSnapshotTask,
+    SessionSummary, SmallChangeItemContent, TaskCard, TaskRepositoryHere, ThreadSnapshotTask,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -63,7 +63,7 @@ const CARD: [&str; 13] = [
 ];
 
 macro_rules! cards {
-    ($($card:ident)*) => {$(
+    ($($card:ident $([$($list:ident)*])?)*) => {$(
         impl SaysNulls for $card {
             fn say_nulls(&mut self, said: &Value) {
                 keep(&mut self.extra, said, &CARD);
@@ -71,11 +71,18 @@ macro_rules! cards {
                 part(&mut self.change, said, "change");
                 part(&mut self.earlier, said, "earlier");
                 part(&mut self.waits, said, "waits");
+                $($(self.$list.say_nulls(&said[stringify!($list)]);)*)?
             }
         }
     )*};
 }
-cards! { BoardTask HomeTask TaskCard }
+cards! { BoardTask [here] HomeTask [here] TaskCard }
+
+impl SaysNulls for TaskRepositoryHere {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["remote"]);
+    }
+}
 
 impl SaysNulls for BoardTaskPlan {
     fn say_nulls(&mut self, said: &Value) {
@@ -115,7 +122,7 @@ impl SaysNulls for SessionSummary {
 
 impl SaysNulls for ThreadSnapshotTask {
     fn say_nulls(&mut self, said: &Value) {
-        const TASK: [&str; 11] = [
+        const TASK: [&str; 12] = [
             "checksBack",
             "conflictUnchecked",
             "conflictUnsent",
@@ -124,12 +131,14 @@ impl SaysNulls for ThreadSnapshotTask {
             "handedBack",
             "madeChangeAt",
             "notInWorkspace",
+            "placing",
             "review",
             "unshipped",
             "workerId",
         ];
         keep(&mut self.extra, said, &TASK);
         self.changes.say_nulls(&said["changes"]);
+        self.here.say_nulls(&said["here"]);
         part(&mut self.waits, said, "waits");
     }
 }
