@@ -1134,8 +1134,6 @@ describe('a fresh session on a chat', () => {
                 })
               }),
             )
-            // Nor has this one, which starts next, opened this store before.
-            yield* runtime.sql((sql) => sql`DELETE FROM settings WHERE key = 'questions.queued_answers_linked'`)
           }
           return on.threadId
         }),

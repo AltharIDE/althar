@@ -67,10 +67,13 @@ describe('answers an earlier release left in the queue', () => {
           SELECT id, payload ->> '$.toldAs' AS told_as FROM attention_requests WHERE kind = 'question' ORDER BY id`
         return Object.fromEntries(rows.map((row) => [row.id, row.toldAs]))
       })
-      const none = { [first]: null, [direct]: null, [third]: null, [delivered]: null }
-      assert.deepStrictEqual(yield* told, none, 'looked for already, as this store was first opened')
-      yield* sql`DELETE FROM settings WHERE key = 'questions.queued_answers_linked'`
-      assert.deepStrictEqual(yield* told, { ...none, [first]: one, [third]: three })
+      const kept = sql`SELECT key FROM settings WHERE key = 'questions.queued_answers_linked'`
+      assert.lengthOf(yield* kept, 0, 'a new store, with nothing to look for as it was opened')
+      assert.deepStrictEqual(yield* told, { [first]: one, [direct]: null, [third]: three, [delivered]: null })
+      assert.lengthOf(yield* kept, 1)
+      // Looked for once: a store opened again isn't read through again.
+      yield* sql`UPDATE attention_requests SET payload = json_remove(payload, '$.toldAs')`
+      assert.deepStrictEqual(yield* told, { [first]: null, [direct]: null, [third]: null, [delivered]: null })
     }).pipe(Effect.provide(runtime())),
   )
 })

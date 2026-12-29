@@ -194,12 +194,12 @@ export const answerQueued = (attentionId: string, inputId: string) =>
     yield* change('attention_requests', attentionId, { payload: JSON.stringify({ ...payload, toldAs: inputId } satisfies QuestionPayload) })
   })
 
-/** Where a store keeps that its answers queued before `toldAs` have been given their questions. */
+/** Where a store that had messages before keeps that its answers queued before `toldAs` have been given their questions. */
 const LINKED = 'questions.queued_answers_linked'
 
 /**
  * Gives each answer an earlier release left in a thread's queue its question (`toldAs`), which that release didn't keep: once
- * for a store, before any session starts. The command that queued it named the question, and its receipt keeps the digest of
+ * for a store, before any session starts; a new one, with no message yet, has none to give and keeps nothing. The command that queued it named the question, and its receipt keeps the digest of
  * what it carried, so each question answered on the thread is tried against that, and only its own matches, whatever words
  * others were answered in, and when.
  */
@@ -207,6 +207,8 @@ export const linkQueuedAnswers = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const done = yield* sql`SELECT 1 FROM settings WHERE key = ${LINKED}`
   if (done.length > 0) return
+  const said = yield* sql`SELECT 1 FROM user_inputs LIMIT 1`
+  if (said.length === 0) return
   yield* sql.withTransaction(
     Effect.gen(function* () {
       const waiting = yield* sql<{ id: string; threadId: string; payloadDigest: string }>`
