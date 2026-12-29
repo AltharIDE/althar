@@ -1,5 +1,19 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 
 import {
   agentServers,
@@ -8,6 +22,7 @@ import {
   isReference,
   keeperOf,
   asWritten,
+  parseJsonc,
   sameServer,
   type ServerCant,
   type ServerHome,
@@ -16,7 +31,7 @@ import {
   SYNCED_AGENTS,
   type SyncedAgent,
 } from '@althar/provider-adapters'
-import { applyEdits, modify } from 'jsonc-parser'
+import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser'
 
 import { mask } from './mcpLines'
 
@@ -230,9 +245,69 @@ const runsLine = (spec: ServerSpec) => {
   return shown.url ?? [shown.command ?? '', ...(shown.args ?? [])].join(' ').trim()
 }
 
+/** The file a path names once its links are followed, though it isn't there yet. */
+const followed = (path: string, links = 40): string => {
+  let to
+  try {
+    to = readlinkSync(path)
+  } catch {
+    return path
+  }
+  if (links === 0) throw new Error(`${path} is a link that goes round.`)
+  return followed(resolve(dirname(path), to), links - 1)
+}
+
+/** An agent's file as it is now, undefined where there is none: what isn't text can't be written back as it was. */
+const textIn = (path: string): string | undefined => {
+  if (!existsSync(path)) return undefined
+  if (!statSync(path).isFile()) throw new Error(`${path} isn’t a file.`)
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
+  } catch (error) {
+    if (error instanceof TypeError) throw unreadable(path)
+    throw error
+  }
+}
+
+const unreadable = (path: string) => new Error(`${path} isn’t JSON Althar can read, so it was left as it is.`)
+
+/** Whether a text is JSON, with comments or without, both as Althar reads the file and as it is edited. */
+const isJson = (text: string) => {
+  const errors: Array<ParseError> = []
+  parse(text, errors, { allowTrailingComma: true })
+  try {
+    parseJsonc(text)
+    return errors.length === 0
+  } catch {
+    return false
+  }
+}
+
+/** Puts a text in an agent's file whole or not at all: beside it first, then in its place, with the mode the file had. A link is written through. */
+const put = (path: string, text: string) => {
+  const file = followed(path)
+  const there = existsSync(file)
+  // One the person can't write is refused here, as it would be written in place.
+  if (there) accessSync(file, constants.W_OK)
+  const next = join(dirname(file), `.althar-${randomBytes(6).toString('hex')}`)
+  try {
+    writeFileSync(next, text, { flush: true, ...(there ? { mode: 0o600 } : {}) })
+    if (there) chmodSync(next, statSync(file).mode & 0o7777)
+    renameSync(next, file)
+  } catch (error) {
+    try {
+      unlinkSync(next)
+    } catch {
+      // Never written, or gone already.
+    }
+    throw error
+  }
+}
+
 /**
  * Writes into an agent's file in place, for one with no command for it (its keeper's `file`, OpenCode's), keeping its
- * comments and the rest as the person wrote it.
+ * comments and the rest as the person wrote it. The file is read again here, as it may have changed since it was looked
+ * at: one that isn't what the agent writes, half merged or cut short, is left as it is.
  */
 export const editInPlace = (
   path: string,
@@ -240,10 +315,13 @@ export const editInPlace = (
   name: string,
   value: Record<string, unknown> | undefined,
 ) => {
-  const text = existsSync(path) ? readFileSync(path, 'utf8') : keeps.fresh
-  const edits = modify(text, [keeps.under, name], value, { formattingOptions: { insertSpaces: true, tabSize: 2 } })
+  const was = textIn(path)
+  const text = was ?? keeps.fresh
+  if (!isJson(text)) throw unreadable(path)
+  const next = applyEdits(text, modify(text, [keeps.under, name], value, { formattingOptions: { insertSpaces: true, tabSize: 2 } }))
+  if (next === was) return
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, applyEdits(text, edits))
+  put(path, next)
 }
 
 /** Why an agent's command failed, in its own words, short. */
