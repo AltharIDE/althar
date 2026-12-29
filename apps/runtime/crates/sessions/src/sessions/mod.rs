@@ -40,6 +40,7 @@ pub mod running;
 pub mod sending;
 mod sent;
 mod service;
+mod stalling;
 pub mod start_words;
 mod starting;
 mod starting_over;

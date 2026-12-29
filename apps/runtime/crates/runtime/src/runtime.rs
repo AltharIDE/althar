@@ -39,6 +39,7 @@ use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::beside::Later;
+use althar_rt_sessions::stalls::{StallOptions, StallParts, Stalls};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
@@ -63,6 +64,7 @@ use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
 use crate::leads::Leads;
+use crate::running::NoSteps;
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -328,6 +330,16 @@ impl Runtime {
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
+        let watched = StallParts {
+            live: live.clone(),
+            reads: reads.clone(),
+            ledger: ledger.clone(),
+            background: background.clone(),
+            scope: Arc::new(scope.child()),
+            sessions: Arc::new(sessions.clone()),
+            steps: Arc::new(NoSteps),
+        };
+        Stalls::watch(watched, StallOptions::default());
         let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
             sessions: sessions.clone(),
             agents: agents.services.clone(),

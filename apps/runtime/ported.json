@@ -1112,12 +1112,12 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/stalls.json"]
     },
     "packages/runtime/tests/sessions/stalls/stalls.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
-      "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns, and a step's call for the person with the runs (R3)."
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs", "apps/runtime/crates/sessions/tests/live/stalls.rs"],
+      "owed": "A step's call for the person, and its budget, come with the runs (R3)."
     },
     "packages/runtime/tests/sessions/stalls/stallEdges.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
-      "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns (R3)."
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs", "apps/runtime/crates/sessions/tests/live/stalls.rs"],
+      "owed": "What a step's stall needs of the person comes with the runs (R3)."
     },
     "packages/connectors/tests/checks/access.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],

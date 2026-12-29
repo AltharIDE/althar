@@ -186,6 +186,7 @@ pub struct Launched {
     pub agents: Arc<FakeAgents>,
     /// The agents' services, where the sessions have them for their agents (`Here`).
     pub services: Option<AgentServices>,
+    pub live: Live,
     pub said: Listening<LiveEvent>,
     pub launch: Launch,
     #[allow(dead_code, reason = "the coordinator's tests use it")]
@@ -343,6 +344,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         sessions: Sessions::open(parts).await.unwrap(),
         agents,
         services,
+        live,
         said,
         launch,
         follow_ups: ends,

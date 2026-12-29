@@ -19,6 +19,7 @@ mod meanwhile;
 mod retrying;
 mod script;
 mod services;
+mod stalls;
 mod support;
 mod turns;
 mod undoing;

@@ -5,6 +5,9 @@
 
 use althar_rt_read::Connection;
 use althar_rt_sessions::sessions::ports::MayRun;
+use althar_rt_sessions::stalls::Steps;
+use althar_rt_sessions::stalls::watch::GiveUp;
+use althar_rt_store::live::LiveEvent;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, Reads};
 use futures_util::future::BoxFuture;
@@ -12,6 +15,19 @@ use futures_util::future::BoxFuture;
 /// Whether tasks' leads run here. Until they do, what is said on a pull request isn't heard: it is left for a runtime whose
 /// leads can be told it.
 pub const LEADS_RUN: bool = false;
+
+/// The steps of the runs' this runtime has: none, as no run goes on here yet. A thread that stalls is said to in its own words.
+pub struct NoSteps;
+
+impl Steps for NoSteps {
+    fn needs_person<'a>(&'a self, _: &'a GiveUp) -> BoxFuture<'a, bool> {
+        Box::pin(async { false })
+    }
+
+    fn heard<'a>(&'a self, _: &'a LiveEvent) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
 
 /// The coordinators.
 pub struct Coordinators(pub Reads);
