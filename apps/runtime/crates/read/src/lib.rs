@@ -53,6 +53,7 @@ use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, ReadError, Reads};
 
 use crate::looked::Looked;
 use crate::standing::asked::Asked;
+use crate::standing::keeping::Keeping;
 
 /// How many times a read's cards may ask git more: what a stack of changes carries is asked a change at a time.
 const ASKS: usize = 12;
@@ -71,6 +72,8 @@ pub struct Reading {
     pub looked: Arc<Looked>,
     /// What a read asks git of its cards: nothing, but in [`Queries::read_cards`].
     pub asked: Arc<Asked>,
+    /// What git said of tasks' worktrees, kept between reads.
+    pub keeping: Arc<Keeping>,
 }
 
 impl Reading {
@@ -81,6 +84,7 @@ impl Reading {
             clock,
             looked: Arc::default(),
             asked: Arc::new(Asked::nothing()),
+            keeping: Arc::default(),
         }
     }
 }
@@ -130,8 +134,42 @@ impl Queries {
         lane: Lane,
         read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
     ) -> Result<T, ReadError> {
+        let asked = Arc::new(Asked::kept(self.reading.keeping.clone()));
+        self.read_asking(lane, asked, read).await
+    }
+
+    /// The same, of a screen read again and again, known by `like`: what it asked the last time and is still kept is given it
+    /// at once, so where nothing moved it is read once.
+    pub async fn read_cards_like<T: Send + 'static>(
+        &self,
+        lane: Lane,
+        like: &str,
+        read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
+    ) -> Result<T, ReadError> {
+        let keeping = &self.reading.keeping;
+        let asked = Arc::new(Asked::kept(keeping.clone()));
+        asked.recall(&self.git, keeping.asked_by(like)).await;
+        let shown = self.read_asking(lane, asked.clone(), read).await?;
+        keeping.now_asks(like, asked.asked());
+        Ok(shown)
+    }
+
+    /// The same, for what acts on what it reads: git is asked all of it now, whatever is kept.
+    pub async fn read_afresh<T: Send + 'static>(
+        &self,
+        lane: Lane,
+        read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
+    ) -> Result<T, ReadError> {
+        self.read_asking(lane, Arc::default(), read).await
+    }
+
+    async fn read_asking<T: Send + 'static>(
+        &self,
+        lane: Lane,
+        asked: Arc<Asked>,
+        read: impl Fn(&Connection, &Reading) -> Result<T, ReadError> + Send + Sync + 'static,
+    ) -> Result<T, ReadError> {
         let read = Arc::new(read);
-        let asked = Arc::new(Asked::default());
         let mut left = ASKS;
         loop {
             let reading = Reading {

@@ -374,7 +374,7 @@ impl Listening {
         let (task, folder, path) = (task_id.to_owned(), row.folder_id.clone(), row.path.clone());
         let read = self
             .queries
-            .read_cards(Lane::Interactive, move |connection, reading| {
+            .read_afresh(Lane::Interactive, move |connection, reading| {
                 is_held_below(connection, reading, &task, (&folder, &path))
             });
         read.await

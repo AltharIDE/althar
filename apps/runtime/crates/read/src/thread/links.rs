@@ -11,7 +11,7 @@ use crate::change::PRODUCTS;
 use crate::json::{is_true, parse, text, text_or_null};
 use crate::merge_needs::Change;
 use crate::standing::facts::Facts;
-use crate::standing::links;
+use crate::standing::links::said;
 
 const CATEGORIES: [&str; 5] = ["triage", "backlog", "started", "done", "cancelled"];
 
@@ -78,9 +78,9 @@ pub fn links(
     facts: &Facts<'_>,
     task_id: &str,
     thread_id: &str,
+    changes: Vec<Change>,
 ) -> Result<Map<String, Value>, ReadError> {
     let issues = issues(facts, task_id)?;
-    let changes = links::links(facts, task_id)?.changes;
     let mut said = Map::new();
     let first = issues.first();
     let mut put = |key: &str, value: Value| said.insert(key.to_owned(), value);
@@ -177,7 +177,7 @@ fn with_checks_went(
         .filter(|(content, _)| review_asked(content));
     asked.extend(found.map(|(_, at)| at));
     for change in &mut changes {
-        let url = links::said(change, "url");
+        let url = said(change, "url");
         let Some(link) = opened.iter().find(|one| one.url == url) else {
             continue;
         };

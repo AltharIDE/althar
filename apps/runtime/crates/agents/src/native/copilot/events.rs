@@ -1,14 +1,13 @@
 //! What Copilot streams, one event at a time: server-sent events, whose bytes may come cut anywhere, with either end of
 //! line, comments, and a value over several lines. An answer that isn't streamed is one event.
 
-use althar_kit::js;
+use althar_kit::js::{self, Decoder};
 use futures_util::StreamExt as _;
 use futures_util::stream::BoxStream;
 use hyper::body::Bytes;
 use serde_json::Value;
 
 use super::super::Failed;
-use super::super::decoder::Decoder;
 use super::{CUT_OFF, CopilotResponse, UNREADABLE};
 use crate::json::parse;
 use althar_web::NoReply;

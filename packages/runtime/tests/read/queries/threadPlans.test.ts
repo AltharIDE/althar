@@ -9,6 +9,7 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
+import { type PlanStep, scansOf } from '../../support/plans'
 import { fakeConnectors, HOST, hosted, runtime, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
@@ -19,32 +20,6 @@ import { identify } from '@althar/testing'
  * a thread in a store with a long history. SQLite plans the same with a few
  * rows as with many, so a small store shows the plan a large one gets.
  */
-
-/** The tables that grow with every item of a thread: never read whole. */
-const PER_ITEM = [
-  'artifact_links',
-  'artifacts',
-  'attention_requests',
-  'change_log',
-  'command_receipts',
-  'decisions',
-  'permission_requests',
-  'record_events',
-  'thread_items',
-  'turn_deliveries',
-  'turn_delivery_inputs',
-  'user_inputs',
-]
-
-/*
- * Read whole for each task card today, with a few dozen rows in a store of
- * hundreds of tasks: one for each conflict settled, issue drafted or change a
- * task attached.
- */
-const FEW = ['conflict_resolutions', 'issue_drafts', 'repository_changes']
-
-/** Any other table grows with tasks and sessions: read whole once at most, never once for each row or each card. */
-const checked = (table: string) => !table.startsWith('vocab_') && !FEW.includes(table)
 
 /** The SQL a read runs, with how many times it ran each statement. */
 const statementsOf = <A, E, R>(read: Effect.Effect<A, E, R>) =>
@@ -62,39 +37,6 @@ const statementsOf = <A, E, R>(read: Effect.Effect<A, E, R>) =>
       }),
     )
     return seen
-  })
-
-/**
- * A step that reads its table whole: a scan, or an index SQLite builds for the
- * statement by reading it. Not `json_each` over one row's JSON, a virtual table.
- */
-const WHOLE = /^(?:SCAN (\w+)\b(?! VIRTUAL TABLE)|SEARCH (\w+) USING AUTOMATIC )/
-
-/** The steps of a statement's plan that read a growing table whole where it costs a store with a long history. */
-const scansOf = (text: string, params: ReadonlyArray<unknown>, times: number) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    const plan = yield* sql.unsafe<{ id: number; parent: number; detail: string }>(`EXPLAIN QUERY PLAN ${text}`, params)
-    // A plan names a table by its alias where the query gives one; an alias used twice may be either table.
-    const aliases = new Map<string, Set<string>>()
-    for (const [, table, alias] of text.matchAll(/\b(?:FROM|JOIN)\s+(\w+)\s+(?:AS\s+)?(\w+)/gi))
-      aliases.set(alias!, (aliases.get(alias!) ?? new Set()).add(table!))
-    const byId = new Map(plan.map((step) => [step.id, step]))
-    const loop = (detail: string) => /^(SCAN|SEARCH) /.test(detail)
-    // Run once for each row: within a correlated subquery, or a join's inner loop, after the first loop of its level.
-    const repeated = (step: { id: number; parent: number; detail: string }): boolean => {
-      if (loop(step.detail) && plan.find((other) => other.parent === step.parent && loop(other.detail))?.id !== step.id) return true
-      const parent = byId.get(step.parent)
-      return parent !== undefined && (parent.detail.startsWith('CORRELATED') || repeated(parent))
-    }
-    return plan.flatMap((step) => {
-      const match = WHOLE.exec(step.detail)
-      const name = match?.[1] ?? match?.[2]
-      if (name === undefined) return []
-      const tables = [...(aliases.get(name) ?? [name])]
-      const costly = tables.some((table) => PER_ITEM.includes(table) || (checked(table) && (times > 1 || repeated(step))))
-      return costly ? [`${tables.join(' or ')}: ${step.detail}`] : []
-    })
   })
 
 describe('opening a thread', () => {
@@ -159,7 +101,8 @@ describe('opening a thread', () => {
 
       const scans = []
       for (const [text, { params, times }] of reads) {
-        const found = yield* scansOf(text, params, times)
+        const plan = yield* sql.unsafe<PlanStep>(`EXPLAIN QUERY PLAN ${text}`, params)
+        const found = scansOf(text, plan, times)
         if (found.length > 0) scans.push({ scans: found, times, query: text.replace(/\s+/g, ' ').slice(0, 300) })
       }
       assert.deepStrictEqual(scans, [])

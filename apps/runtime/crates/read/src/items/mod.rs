@@ -25,6 +25,7 @@ use crate::automations;
 use crate::calls::question_of;
 use crate::change::{PRODUCTS, change_of};
 use crate::json::{decoded, is_true, parse, text, text_or_none, text_or_null};
+use crate::nulls::SaysNulls as _;
 pub use rows::{ItemRow, Where, item_rows};
 pub use shown::{item_shown, shown};
 
@@ -114,10 +115,14 @@ pub fn item_of(row: &ItemRow) -> Result<Option<ThreadItem>, ReadError> {
     let Some(content) = content else {
         return Ok(None);
     };
+    let run = (row.kind == "run").then(|| content.clone());
     let item = said_as(row, content);
-    serde_json::from_value(item)
-        .map(Some)
-        .map_err(|error| ReadError::unreadable(format!("the {} {}", row.kind, row.id), error))
+    let mut item: ThreadItem = serde_json::from_value(item)
+        .map_err(|error| ReadError::unreadable(format!("the {} {}", row.kind, row.id), error))?;
+    if let (Some(run), ThreadItem::RunItem(item)) = (run, &mut item) {
+        item.content.say_nulls(&run);
+    }
+    Ok(Some(item))
 }
 
 /// An item of a kind Althar writes whole, as the contract's card: read whole, or left out.

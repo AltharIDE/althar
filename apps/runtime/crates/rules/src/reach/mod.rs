@@ -13,7 +13,7 @@ mod scripts;
 
 pub use hosts::{hosts_of_remote, hosts_of_tracker};
 
-pub use running::{RunCommand, run_command_in};
+pub use running::{RunCommand, run_command_in, setup_in};
 pub use scripts::Script;
 
 use native::native_in;

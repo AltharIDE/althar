@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -6,9 +7,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { clientOver, program, started } from './compare'
+import { both, clientOver, program, started } from './compare'
 import { folder } from './folders'
-import { quiet } from './seeds'
+import { busy, quiet } from './seeds'
 
 /*
  * How long each runtime takes from its start to ready and to its first GetHome answered, and what it holds in memory at
@@ -101,6 +102,50 @@ describe.skipIf(RUNS === 0)('the two runtimes', () => {
         process.stderr.write(
           `Measured, median (least–most) of ${RUNS}, ${REST / 1000} s at rest, a store of ${(statSync(store).size / 1024 / 1024).toFixed(1)} MB\n${said('node')}\n${said('rust')}\n`,
         )
+      }).pipe(Effect.scoped),
+    30 * 60_000,
+  )
+})
+
+/*
+ * How long each takes to open a task's long thread, asked by a client of each over the same store: read again with nothing
+ * moved, as every move of a thread reads it, after its worktree changed, and read afresh. The TypeScript's is in this
+ * process, over a message channel.
+ */
+describe.skipIf(RUNS === 0)('a long thread', () => {
+  it.live(
+    'is measured',
+    () =>
+      Effect.gen(function* () {
+        const store = yield* busy({ items: 5000, turns: 100, old: 200 })
+        const { ts, rs } = yield* both(store)
+        const [long] = store.tasks
+        if (long === undefined) return assert.fail('no task')
+        const known = new DatabaseSync(store.database, { readOnly: true })
+        const { path } = known.prepare(`SELECT path FROM folders WHERE task_id = ? AND access = 'write'`).get(long.taskId) as {
+          path: string
+        }
+        known.close()
+        const lines: Array<string> = []
+        for (const how of ['nothing moved', 'its worktree staged', 'afresh'] as const) {
+          const took = { node: [] as Array<number>, rust: [] as Array<number> }
+          for (let index = 0; index < RUNS + 3; index += 1) {
+            if (how === 'its worktree staged') {
+              writeFileSync(join(path, `measured-${index}.ts`), 'export {}\n')
+              execFileSync('git', ['add', '-A'], { cwd: path })
+            }
+            for (const [name, client] of [
+              ['node', ts],
+              ['rust', rs],
+            ] as const) {
+              const from = performance.now()
+              yield* client.GetThread({ threadId: long.threadId, fresh: how === 'afresh' })
+              took[name].push(performance.now() - from)
+            }
+          }
+          lines.push(`${how}: node ${median(took.node.slice(3)).toFixed(1)} ms, rust ${median(took.rust.slice(3)).toFixed(1)} ms`)
+        }
+        process.stderr.write(`GetThread of 5,000 items, median of ${RUNS}\n${lines.join('\n')}\n`)
       }).pipe(Effect.scoped),
     30 * 60_000,
   )

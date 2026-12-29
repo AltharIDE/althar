@@ -3,7 +3,7 @@
 
 /// What is left of a character begun and not ended, between one piece and the next.
 #[derive(Default)]
-pub(super) struct Decoder {
+pub struct Decoder {
     held: Vec<u8>,
     /// Whether anything has been read: a mark of the byte order is dropped at the very start alone.
     begun: bool,

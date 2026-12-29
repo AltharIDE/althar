@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 
 import { Api, IsCommand } from '@althar/contracts'
 import { type Client, hearing, keptAfter, type Who } from '@althar/contracts/conformance'
@@ -42,6 +43,9 @@ export interface Ran {
   /** Where its store stood as each step had settled: what is past the last, stopping wrote. */
   readonly settles: ReadonlyArray<Places>
 }
+
+/** How long a call is asked again for what it is to say (`until`), in milliseconds. */
+const UNTIL = 60_000
 
 const nameOf = (step: Step) =>
   'call' in step
@@ -201,11 +205,24 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             .slice(0, 32)
           const payload = { ...(command ? { commandId: `cmd_${id}` } : {}), ...(resolved(step.with ?? {}, kept) as object) }
           const call = client[step.call] as unknown as (payload: unknown) => Effect.Effect<unknown, unknown>
-          // What the connection was told before is no answer to this call: one its client refuses would take it for its own.
-          said.answer()
-          const exit = yield* Effect.exit(call(payload))
-          // One its own client refused, as with a payload the contract doesn't take, never reached the runtime.
-          const given = said.answer() ?? (yield* Effect.flatMap(exit, () => Effect.die(new Error(`${step.call} was never answered`))))
+          const asked = Effect.gen(function* () {
+            // What the connection was told before is no answer to this call: one its client refuses would take it for its own.
+            said.answer()
+            const exit = yield* Effect.exit(call(payload))
+            // One its own client refused, as with a payload the contract doesn't take, never reached the runtime.
+            return said.answer() ?? (yield* Effect.flatMap(exit, () => Effect.die(new Error(`${step.call} was never answered`))))
+          })
+          let given = yield* asked
+          const { until } = step
+          const from = Date.now()
+          while (until !== undefined && 'answer' in given && !JSON.stringify(given.answer).includes(until)) {
+            if (Date.now() - from > UNTIL)
+              return yield* Effect.fail(
+                new Error(`${scenario.name}, step ${index + 1}: ${step.call} never said ${until}: ${JSON.stringify(given)}`),
+              )
+            yield* Effect.promise(() => setTimeout(20))
+            given = yield* asked
+          }
           if ('refused' in given !== (step.refused === true))
             return yield* Effect.fail(
               new Error(

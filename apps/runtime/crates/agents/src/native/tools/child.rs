@@ -5,13 +5,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use althar_kit::js::Decoder;
 use althar_kit::machine::groups::StopReport;
 use futures_util::future::BoxFuture;
 use tokio::io::AsyncReadExt as _;
 use tokio_util::sync::CancellationToken;
 
 use super::super::Failed;
-use super::super::decoder::Decoder;
 use super::{Bench, Output, Terminal, bounded};
 use crate::processes::{Owned, SpawnOptions};
 use crate::registry::LaunchSpec;

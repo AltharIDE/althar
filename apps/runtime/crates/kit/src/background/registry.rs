@@ -197,7 +197,8 @@ struct Entry {
     tick: Arc<Latch>,
     /// The ticks waiting for their round: each told as it ends, or as the work ends before it.
     waiting: Vec<(u64, oneshot::Sender<Result<(), TickError>>)>,
-    /// Its task has begun: until then, what it was started for is under way, though it hasn't reached a round.
+    /// Its task has begun and run to its first wait: until then, what it was started for is under way, though it hasn't
+    /// reached a round.
     started: bool,
     /// The queues it takes its work from (`take`, `listen`, `stream`, `claim`): what waits in one is its work.
     queues: Vec<Arc<dyn Waiting>>,
@@ -480,12 +481,44 @@ impl Background {
             id,
             scope,
             async move {
-                begun.begin();
-                work.await
+                let mut work = std::pin::pin!(work);
+                let mut begun = Some(begun);
+                // Begun once its first step is over, not before it: that step says what wakes it (its queue, its sleep, its
+                // round), and on another thread `settled` could look in between and find nothing of it under way.
+                std::future::poll_fn(move |context| {
+                    let step = work.as_mut().poll(context);
+                    if let Some(begun) = begun.take() {
+                        begun.begin();
+                    }
+                    step
+                })
+                .await
             },
             T::failure,
             None,
         )
+    }
+
+    /// Starts a loop as `run` does, that puts down what it holds before it goes: a scope that closes, or an interrupt, waits
+    /// for it, no longer than `FINISHES_WITHIN`. For a process Althar owns, asked to go before it is killed. The work hears
+    /// its scope close itself (`Scope::closing`); between its rounds nothing of it is under way, however long it holds on.
+    pub fn hold<F, Fut>(&self, name: &str, scope: &Scope, work: F) -> Work<()>
+    where
+        F: FnOnce(Loop) -> Fut,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let id = self.register(name, true);
+        let looping = Loop {
+            shared: self.shared.clone(),
+            id,
+        };
+        let begun = looping.clone();
+        let work = work(looping);
+        let held = async move {
+            begun.begin();
+            work.await;
+        };
+        self.spawn(id, scope, held, |()| None, Some(FINISHES_WITHIN))
     }
 
     /// Starts a loop by name that runs `round`, then sleeps `interval` on the clock, for as long as its scope lasts. Its

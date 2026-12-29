@@ -2,6 +2,7 @@
 //! measured in UTF-16, what `trim` takes as space, how a time reads and how two texts order. Each does what its
 //! JavaScript namesake does over what it is given here, as its comment bounds it, and no more.
 
+mod decoder;
 pub mod pattern;
 
 use std::cmp::Ordering;
@@ -11,6 +12,7 @@ use std::sync::LazyLock;
 use icu_collator::options::CollatorOptions;
 use icu_collator::{Collator, CollatorBorrowed};
 
+pub use decoder::Decoder;
 pub use pattern::{Pattern, patterns};
 
 patterns! {
