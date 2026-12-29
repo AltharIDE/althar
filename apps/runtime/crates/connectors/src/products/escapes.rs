@@ -1,22 +1,6 @@
 //! Escapes in an address, as JavaScript's `encodeURIComponent` and `decodeURIComponent` make and read them.
 
-use std::fmt::Write as _;
-
-/// `encodeURIComponent(text)`.
-pub fn encode_component(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => out.push(char::from(byte)),
-            b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
-                out.push(char::from(byte));
-            }
-            // Writing to a text can't fail.
-            _ => drop(write!(out, "%{byte:02X}")),
-        }
-    }
-    out
-}
+pub use althar_kit::js::encode_uri_component as encode_component;
 
 /// `decodeURIComponent(text)`: none for escapes that don't read.
 pub fn decode_component(text: &str) -> Option<String> {
