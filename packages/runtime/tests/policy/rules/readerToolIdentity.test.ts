@@ -99,4 +99,14 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
       'deny',
     )
   })
+
+  it('is refused, as any call is, once what was said of the call changed', () => {
+    for (const said of [
+      { kind: 'execute', title: 'git log' },
+      { kind: 'read', title: 'Read a file' },
+    ] as const) {
+      assert.strictEqual(decideReader(request(said)).verdict, 'allow', said.title)
+      assert.strictEqual(decideReader(request({ ...said, changed: true })).verdict, 'deny', said.title)
+    }
+  })
 })

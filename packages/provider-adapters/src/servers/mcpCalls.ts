@@ -223,21 +223,23 @@ const fromTitle = (title: string): McpCall | undefined => {
 }
 
 /**
- * Whether a message says the call it follows, begun as `call`, does something else now: by a kind of its own that the call
- * didn't have, or by a title that is neither what it was titled nor a name of that tool, as a command said by its title alone
+ * Whether a message says the call it follows, named or read as `call`, does something else now: by a kind of its own that the
+ * call didn't have, by an input that is another call where the call was read by its input alone, or by a title that is neither what it was titled nor a name of that tool, as a command said by its title alone
  * is. Claude Code's bridge may title a call as it likes where the same message names the tool again. No kind of its own
  * tells a command from Codex's calls: its bridge gives those `execute` too.
  */
 export const actsOtherwise = (
   said: SaidInPart,
-  known: { readonly title?: string | undefined; readonly kind?: string | undefined },
+  known: { readonly title?: string; readonly kind?: string; readonly rawInput?: unknown; readonly called?: McpCall },
   call: McpCall,
   names: ToolNames | undefined,
 ): boolean => {
-  if (said.kind != null && said.kind !== 'other' && said.kind !== (known.kind ?? 'other')) return true
+  const same = (other: McpCall | undefined) => other !== undefined && other.server === call.server && other.tool === call.tool
+  if (said.kind != null && said.kind !== 'other' && known.kind !== undefined && said.kind !== known.kind) return true
+  const byInput = known.called === undefined && mcpCallInInput(known.rawInput) !== undefined
+  if (byInput && said.input != null && !same(mcpCallInInput(said.input))) return true
   const title = said.title?.trim() ?? ''
   if (title === '' || title === known.title?.trim()) return false
-  const same = (other: McpCall | undefined) => other !== undefined && other.server === call.server && other.tool === call.tool
   if (names === 'meta' && same(namedCall({ ...said, title }, names))) return false
   return title !== `${call.server}: ${call.tool}` && title !== `${call.server}_${call.tool}` && !same(fromTitle(title))
 }

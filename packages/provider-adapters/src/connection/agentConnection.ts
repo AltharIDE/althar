@@ -25,9 +25,10 @@ import {
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
 import {
-  altharToolOf,
-  conflicts,
   actsOtherwise,
+  altharToolOf,
+  anyMcpCallOf,
+  conflicts,
   disagrees,
   type McpCall,
   mcpCallOf,
@@ -99,10 +100,10 @@ export interface PermissionRequest {
   /** The person's MCP server and tool it calls, where it is a call to one (`servers/mcpCalls.ts`). */
   readonly mcp?: McpCall
   /**
-   * The person's MCP server and tool the call began as, with its input, where something said of it since is about something
-   * else: it is read by what it says now, and what the rules keep for the person of how it began still asks.
+   * Whether the agent said this call was one MCP tool, and then something else of it. It is read by what was said last, but no
+   * telling which is true: no rule lets it through, whatever it says, and it waits for the person.
    */
-  readonly began?: { readonly call: McpCall; readonly input?: unknown }
+  readonly changed?: true
   /**
    * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one by everything the
    * agent's bridge itself says of the call (`ownToolAsked`), which a role that only reads may call. Never from its title
@@ -411,8 +412,8 @@ const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'sea
 /**
  * What is remembered of a tool call while it runs. `called` is whose tool it is, as its bridge last named it, or as the message
  * that disagreed with that reads; `conflicted`, that something said of whose tool it is, by an update or a request, disagreed
- * with the rest: it is then none of Althar's until it ends, whatever is said after; `began`, the call to one of the person's
- * servers it was before that.
+ * with the rest: it is then none of Althar's until it ends, whatever is said after; `reads`, the MCP call
+ * to any server it reads as where no bridge named it, which only shows what a later message changes; `changed`, that one did.
  */
 interface Remembered {
   readonly title?: string
@@ -421,7 +422,8 @@ interface Remembered {
   readonly locations?: ReadonlyArray<acp.ToolCallLocation>
   readonly called?: McpCall
   readonly conflicted?: true
-  readonly began?: PermissionRequest['began']
+  readonly reads?: McpCall
+  readonly changed?: true
 }
 
 /**
@@ -436,22 +438,27 @@ const heardOf = (
   names: ToolNames | undefined,
 ): Remembered => {
   const { called: before, title, kind, rawInput, locations } = known
+  const was = before ?? known.reads
   const said = { ...own, title: own.title ?? '' }
-  const acts = before !== undefined && actsOtherwise(own, known, before, names)
+  const acts = was !== undefined && actsOtherwise(own, known, was, names)
   const conflicted = known.conflicted === true || acts || conflicts(own, before, names)
-  const turned = before !== undefined && (acts || disagrees(own, before, names))
-  const began = known.began ?? (turned && before.server.toLowerCase() !== 'althar' ? { call: before, input: rawInput } : undefined)
+  const turned = acts || (before !== undefined && disagrees(own, before, names))
   const kept = turned ? undefined : before
   const isCommand = typeof own.input === 'object' && own.input !== null && 'command' in own.input
   const called = namedCall(said, names) ?? kept ?? (conflicted && !isCommand ? mcpCallOf(said, undefined) : undefined)
-  return {
+  const now = {
     ...(own.title ? { title: own.title } : title === undefined ? {} : { title }),
     ...(own.kind != null ? { kind: own.kind } : kind === undefined || turned ? {} : { kind }),
     ...(own.input != null ? { rawInput: own.input } : rawInput === undefined || turned ? {} : { rawInput }),
     ...(own.locations != null ? { locations: own.locations } : locations === undefined || turned ? {} : { locations }),
+  }
+  const reads = called ?? anyMcpCallOf({ title: now.title ?? '', input: now.rawInput }, undefined)
+  return {
+    ...now,
     ...(called === undefined ? {} : { called }),
     ...(conflicted ? { conflicted } : {}),
-    ...(began === undefined ? {} : { began }),
+    ...(reads === undefined ? {} : { reads }),
+    ...(turned || known.changed === true ? { changed: true as const } : {}),
   }
 }
 
@@ -486,7 +493,7 @@ const permissionRequest = (
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
     ...(mcp === undefined ? {} : { mcp }),
-    ...(heard.began === undefined ? {} : { began: heard.began }),
+    ...(heard.changed === true ? { changed: true as const } : {}),
     ...(althar === undefined ? {} : { althar }),
   }
 }

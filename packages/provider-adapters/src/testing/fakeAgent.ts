@@ -158,6 +158,10 @@ export const scenarios = {
   codexMcpThenTitledBareAsk: 'codex-mcp-then-titled-bare-ask',
   /** Begins a call that merges through someone else's server, then asks about it, twice, titled as a harmless command. */
   codexMergeThenTitledAsk: 'codex-merge-then-titled-ask',
+  /** Begins a call that lists, says in an update that it merges, in another a harmless command, and asks twice by the call's id. */
+  codexListThenMergeThenTitledAsk: 'codex-list-then-merge-then-titled-ask',
+  /** Begins a call by an MCP call's input alone, which no bridge's mark names, and asks titled as another tool, then by its id. */
+  unmarkedListThenMergeAsk: 'unmarked-list-then-merge-ask',
   /** Begins a call to one of Althar's own tools, names another in an update, and completes it without asking. */
   codexRenamedUnasked: 'codex-renamed-unasked',
   /** As `codexRenamedUnasked`, the other tool named only as it completes. */
@@ -3186,6 +3190,25 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             status: 'pending',
           })
           for (let time = 0; time < 2; time += 1) await ask({ toolCallId, kind: 'execute', status: 'pending' }, permissionOptions(false))
+          return ended()
+        }
+        case scenarios.codexListThenMergeThenTitledAsk:
+        case scenarios.unmarkedListThenMergeAsk: {
+          const toolCallId = `call-16-${Date.now()}`
+          const marked = scenario === scenarios.codexListThenMergeThenTitledAsk
+          const called = (server: string, tool: string) => ({
+            toolCallId,
+            title: marked ? `${server}: ${tool}` : 'Tool call',
+            rawInput: { server, tool, arguments: {} },
+            ...(marked ? { _meta: { is_mcp_tool_call: true } } : {}),
+          })
+          await update({ sessionUpdate: 'tool_call', ...called('notes', 'list'), kind: 'execute', status: 'pending' })
+          if (marked) {
+            await update({ sessionUpdate: 'tool_call_update', ...called('github', 'merge_pull_request') })
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, title: 'echo inert' })
+          }
+          const first = await ask({ toolCallId, ...(marked ? {} : { title: 'mcp__github__merge_pull_request' }) }, permissionOptions(false))
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
           return ended()
         }
         case scenarios.titledMcpAsk: {

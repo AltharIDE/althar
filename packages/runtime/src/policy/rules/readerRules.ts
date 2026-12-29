@@ -32,6 +32,8 @@ import type { posix } from 'node:path'
 
 export type ReaderVerdict = { readonly verdict: 'allow' } | { readonly verdict: 'deny'; readonly reason: string }
 
+const CHANGED = "What was said of this call changed, so Althar can't tell what it does, and this role only reads."
+
 const deny = (reason: string): ReaderVerdict => ({ verdict: 'deny', reason })
 
 /**
@@ -1636,6 +1638,7 @@ const plainReaderLineReason = (command: string, options: ReaderOptions): string 
 export const decideReader = (request: PermissionRequest, options: ReaderOptions = {}): ReaderVerdict => {
   // Althar's own tools answer for themselves, each asking its own role and person. Only what the bridge named is one.
   if (callsOwnTool(request)) return ALLOW
+  if (request.changed === true) return deny(CHANGED)
   switch (request.kind) {
     case 'read':
     case 'search': {

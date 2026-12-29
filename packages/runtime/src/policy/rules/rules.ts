@@ -1132,15 +1132,7 @@ const allowedBy = (
 const CHANGES: ReadonlyArray<PermissionRequest['kind']> = ['edit', 'delete', 'move']
 
 /** What the rules keep for the person in a request, whatever the project says of it: every kind it is, and why. */
-const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray<Kept> => [
-  ...keptNow(request, context),
-  ...keptAsBegun(request),
-]
-
-/** What they keep of the MCP call a request's began as, where it says something else now: neither takes from the other. */
-const keptAsBegun = ({ began }: PermissionRequest): ReadonlyArray<Kept> => (began === undefined ? [] : mcpKept(began.call, began.input))
-
-const keptNow = (request: PermissionRequest, context: RuleContext): ReadonlyArray<Kept> => {
+const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray<Kept> => {
   // A call to one of the person's MCP servers is read by its tool and arguments, not as a command (ADR-097).
   if (request.mcp !== undefined) return mcpKept(request.mcp, request.rawInput)
   if (request.kind === 'execute' || request.kind === 'other') {
@@ -1216,8 +1208,8 @@ const lastingOf = (request: PermissionRequest, context: RuleContext): Kept | und
     kinds.find((each) => each.irreversible === true && each.rule !== 'unclear' && each.blind !== true)
   if (request.mcp !== undefined || (request.kind !== 'execute' && request.kind !== 'other')) return lasting(keptOf(request, context))
   // A host is no command, so none of what a command could do that can't be undone.
-  if (networkHostOf(request) !== undefined) return lasting(keptAsBegun(request))
-  return lasting([...commandKinds(withoutQuotedHeredocs(commandOf(request), takesScript), context), ...keptAsBegun(request)])
+  if (networkHostOf(request) !== undefined) return undefined
+  return lasting(commandKinds(withoutQuotedHeredocs(commandOf(request), takesScript), context))
 }
 
 /** Kinds whose floor is only part of them, so a choice about the kind isn't one about what could lose work: writes outside are mostly harmless. */
@@ -1250,8 +1242,17 @@ const LOOKS: ReadonlyArray<PermissionRequest['kind']> = ['read', 'search', 'thin
  *   what the rules can't tell (ADR-019);
  * - the rest of that waits for the person;
  * - anything else is allowed.
+ * A call the agent has said two things of is never let through by any of it (`unlessChanged`).
  */
-export const decide = (request: PermissionRequest, context: RuleContext): Verdict => {
+export const decide = (request: PermissionRequest, context: RuleContext): Verdict => unlessChanged(request, decided(request, context))
+
+/** A verdict on what a request says last: where the agent said another thing of the same call before, only a refusal of it stands, or a question. */
+const unlessChanged = (request: PermissionRequest, verdict: Verdict): Verdict =>
+  request.changed === true && (verdict.verdict === 'allow' || verdict.verdict === 'judge')
+    ? ask("The agent changed what it says this call does, so Althar can't tell, and asks.", false)
+    : verdict
+
+const decided = (request: PermissionRequest, context: RuleContext): Verdict => {
   const project = context.project ?? MVP_RULES
   const system = systemOf(context)
   const network = networkHostOf(request)
@@ -1377,7 +1378,10 @@ export const runsInside = (request: PermissionRequest, hold: Hold): boolean => {
  * be undone still asks, sandbox or not (ADR-097). Approving the agent's own
  * work or widening access is refused. The rest runs.
  */
-export const decideInside = (request: PermissionRequest, context?: RuleContext): Verdict => {
+export const decideInside = (request: PermissionRequest, context?: RuleContext): Verdict =>
+  unlessChanged(request, decidedInside(request, context))
+
+const decidedInside = (request: PermissionRequest, context?: RuleContext): Verdict => {
   const system = systemOf(context)
   const command = commandOf(request)
   const credentials = lineReadings(command, system)

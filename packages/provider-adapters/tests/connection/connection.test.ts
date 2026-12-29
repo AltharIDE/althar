@@ -503,7 +503,7 @@ describe('AgentConnection', () => {
               each: requests.map((one) => one.althar),
               read: requests.map(({ mcp, kind, rawInput, paths }) => ({ mcp, kind, rawInput, paths })),
               titles: requests.map((one) => one.title),
-              began: requests.map((one) => one.began?.call),
+              changed: requests.map((one) => one.changed),
               opened: call?._tag === 'ToolCall' ? call.althar : undefined,
               takenBack: events.filter((event) => event._tag === 'ToolCallUpdate' && event.althar === null).length,
               // Whose it is by the time it was asked about: as it began, then as an update takes it back.
@@ -707,18 +707,43 @@ describe('AgentConnection', () => {
       }),
     )
 
-    it.live('reads no call by the tool it began as once its title alone says it is a command, and keeps what it began as', () =>
+    it.live('says a call changed once anything said of it is about something else, and reads it by what it said last', () =>
       Effect.gen(function* () {
-        for (const [prompt, title, call] of [
-          [scenarios.codexMcpThenTitledAsk, 'git push --force origin main', { server: 'notes', tool: 'list' }],
-          [scenarios.codexMcpThenTitledBareAsk, 'git push --force origin main', { server: 'notes', tool: 'list' }],
-          [scenarios.codexMergeThenTitledAsk, 'echo inert', { server: 'github', tool: 'merge_pull_request' }],
+        const command = (rawInput?: unknown) => ({ mcp: undefined, kind: 'execute' as const, rawInput, paths: ['inert.txt'] })
+        const merge = { mcp: { server: 'github', tool: 'merge_pull_request' }, kind: 'other' as const, rawInput: undefined, paths: [] }
+        for (const [prompt, names, title, last] of [
+          [scenarios.codexMcpThenTitledAsk, 'input', 'git push --force origin main', command()],
+          [scenarios.codexMcpThenTitledBareAsk, 'input', 'git push --force origin main', command()],
+          [scenarios.codexMergeThenTitledAsk, 'input', 'echo inert', command()],
+          // Another tool in between is lost from what it says last, never that it changed.
+          [scenarios.codexListThenMergeThenTitledAsk, 'input', 'echo inert', { ...command(), kind: 'other' as const, paths: [] }],
+          // An agent whose bridge names its tools nowhere Althar knows: its calls are read by their input and title alone.
+          [scenarios.unmarkedListThenMergeAsk, undefined, 'mcp__github__merge_pull_request', merge],
         ] as const) {
-          const { read, titles, began } = yield* asked(prompt, 'input')
-          const command = { mcp: undefined, kind: 'execute' as const, rawInput: undefined, paths: ['inert.txt'] }
-          assert.deepStrictEqual(read, [command, command], prompt)
+          const { read, titles, changed } = yield* asked(prompt, names)
+          assert.deepStrictEqual(read, [last, last], prompt)
           assert.deepStrictEqual(titles, [title, title], prompt)
-          assert.deepStrictEqual(began, [call, call], prompt)
+          assert.deepStrictEqual(changed, [true, true], prompt)
+        }
+      }),
+    )
+
+    it.live('says no call changed that every bridge names the same throughout', () =>
+      Effect.gen(function* () {
+        for (const [prompt, names] of [
+          [scenarios.claudeMcpAsk, 'meta'],
+          [scenarios.claudeServerAsk, 'meta'],
+          [scenarios.codexMcpAskTwice, 'input'],
+          [scenarios.antigravityMcpAsk, 'envelope'],
+          [scenarios.titledMcpAsk, undefined],
+          [`${scenarios.run}git status`, undefined],
+        ] as const) {
+          const { changed } = yield* asked(prompt, names)
+          assert.isNotEmpty(changed, prompt)
+          assert.isTrue(
+            changed.every((one) => one === undefined),
+            prompt,
+          )
         }
       }),
     )

@@ -235,6 +235,9 @@ describe('allow everything on a task (ADR-043)', () => {
         [scenarios.codexMcpThenTitledBareAsk, 'git push --force origin main'],
         // It began as a merge: what it is titled after takes nothing from what that asks.
         [scenarios.codexMergeThenTitledAsk, 'echo inert'],
+        [scenarios.codexListThenMergeThenTitledAsk, 'echo inert'],
+        // A call no bridge's mark names, asked about as another tool by its title alone.
+        [scenarios.unmarkedListThenMergeAsk, 'mcp__github__merge_pull_request'],
       ] as const) {
         yield* say(created.threadId, scenario)
         const call = yield* waitingCall(created.threadId)

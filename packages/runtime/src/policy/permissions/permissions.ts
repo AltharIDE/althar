@@ -652,16 +652,17 @@ export class Permissions extends Context.Service<
             // A role that only reads is answered at once: allowed, or refused with a reason it reads.
             if (requestContext.rules.role === 'reader') {
               const { offline, web, cwd, trusted, contained, reads } = requestContext.rules
-              const read = inside
-                ? decideInside(request)
-                : decideReader(request, {
-                    offline: offline === true,
-                    web: web === true,
-                    ...(cwd === undefined ? {} : { cwd }),
-                    ...(trusted === true ? { trusted } : {}),
-                    ...(contained === true ? { contained } : {}),
-                    ...(reads === undefined ? {} : { reads }),
-                  })
+              const read =
+                inside && request.changed !== true
+                  ? decideInside(request)
+                  : decideReader(request, {
+                      offline: offline === true,
+                      web: web === true,
+                      ...(cwd === undefined ? {} : { cwd }),
+                      ...(trusted === true ? { trusted } : {}),
+                      ...(contained === true ? { contained } : {}),
+                      ...(reads === undefined ? {} : { reads }),
+                    })
               const decision: PermissionDecision =
                 read.verdict === 'allow'
                   ? { decision: 'allow', reason: inside ? 'It runs inside the sandbox.' : 'This role may do this.' }

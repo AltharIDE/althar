@@ -65,11 +65,6 @@ const COMMANDS: Readonly<Record<Rule, (context: RuleContext) => Omit<Irreversibl
 
 /** The card's words for a request the rules read as what can't be undone; undefined for any other. */
 export const irreversibleOf = (request: PermissionRequest, context: RuleContext): Irreversible | undefined => {
-  // One that began as a call to an MCP server and says something else now: what it says, or else what it began as.
-  if (request.began !== undefined) {
-    const { began, ...now } = request
-    return irreversibleOf(now, context) ?? irreversibleOf({ ...now, mcp: began.call, rawInput: began.input }, context)
-  }
   const lasting = lastingKept(request, context)
   if (lasting === undefined) return undefined
   if (request.mcp !== undefined) {
