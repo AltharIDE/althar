@@ -3844,6 +3844,9 @@ export class Sessions extends Context.Service<
         ...threadMoves,
         interrupt: (threadId, by, background = false) =>
           Effect.gen(function* () {
+            // Who stops a turn running, before anything is waited for: a stop asked meanwhile isn't the first.
+            const now = threads.get(threadId)
+            if (now?.turnRunning === true) now.stoppedBy ??= by
             // Where the thread's line stands as the person stops it. Not known, all that comes counts as said before.
             const after =
               by !== 'person'
