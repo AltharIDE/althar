@@ -359,6 +359,24 @@ const CASES: Readonly<Record<string, Given>> = {
     answers: { 'claude mcp add-json --scope user a {"command":"one"}': { code: 1, output: 'claude can’t write' } },
     steps: [{ do: 'on' }, { do: 'pick', name: 'a', way: 'opencode' }, { do: 'off', takeBack: true }, { do: 'on' }],
   },
+  'what an agent’s command says as it fails is kept without the values it was given': {
+    files: opencode({
+      a: { type: 'local', command: ['a', '{'], environment: { KEY: 'made-up-for-a-test', N: '1' } },
+      b: { type: 'remote', url: 'https://b.example/mcp', headers: { 'X-Team': 'blue web' } },
+    }),
+    answers: {
+      'claude mcp add-json --scope user a {"type":"stdio","command":"a","args":["{"],"env":{"KEY":"made-up-for-a-test","N":"1"}}': {
+        code: 1,
+        output: 'trying\nno: KEY=made-up-for-a-test, N=1',
+      },
+      'claude mcp add-json --scope user b {"type":"http","url":"https://b.example/mcp","headers":{"X-Team":"blue web"}}': {
+        code: 1,
+        output: 'no blue web, and web alone, not webs',
+      },
+      'codex mcp add a --env KEY=made-up-for-a-test --env N=1 -- a {': { code: 1, output: 'made-up-for-a-test?' },
+    },
+    steps: [{ do: 'on' }],
+  },
   'what the person takes out that was written over their own is kept out, and where their own is, is said': {
     files: { ...claude({ a: { command: 'one' }, z: { command: 'z' } }), ...opencode({ a: { type: 'local', command: ['two'] } }) },
     steps: [

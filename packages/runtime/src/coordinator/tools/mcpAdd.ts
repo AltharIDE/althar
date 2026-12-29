@@ -201,7 +201,7 @@ const runFor = async (io: mcp.SyncIo, agent: SyncedAgent, args: ReadonlyArray<st
   const { code, output } = await io.run(program, args)
   if (code === 0) return undefined
   if (code === 127) return `its \`${program}\` command isn’t on this computer`
-  return output.trim().split('\n').at(-1) || 'its command failed'
+  return mcp.lastSaid(output, args) || 'its command failed'
 }
 
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error))

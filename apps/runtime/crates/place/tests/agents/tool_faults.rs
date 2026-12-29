@@ -24,7 +24,6 @@ const OPENCODE: &str = ".config/opencode/opencode.json";
 struct Agents {
     home: String,
     fails: Mutex<Vec<&'static str>>,
-    says: Mutex<Option<&'static str>>,
 }
 
 impl Agents {
@@ -74,10 +73,9 @@ impl Runs for Agents {
         } else if !fails {
             self.codex(&args);
         }
-        let says = self.says.lock().unwrap();
         let said = Said {
             code: fails.into(),
-            output: says.map_or(format!("{program} couldn't write"), str::to_owned),
+            output: format!("{program} couldn't write"),
         };
         Box::pin(async move { said })
     }
@@ -99,7 +97,6 @@ fn home(files: &Value) -> Home {
     let agents = Arc::new(Agents {
         home: at.clone(),
         fails: Mutex::default(),
-        says: Mutex::default(),
     });
     let io = Io {
         theirs: Arc::new(computer(&at)),
@@ -252,17 +249,6 @@ async fn a_name_a_command_would_take_for_an_option_is_never_passed_to_it() {
     );
     let line = sync::sign_in(&home.io, SyncedAgent::Claude, "--scope").await;
     assert_eq!(line.unwrap(), None);
-}
-
-#[tokio::test]
-async fn what_a_failing_command_says_is_kept_without_what_it_was_given() {
-    let entry = json!({ "type": "local", "command": ["a"], "environment": { "KEY": "made-up-for-a-test" } });
-    let files = json!({ OPENCODE: json!({ "mcp": { "a": entry } }).to_string() });
-    let home = home(&files);
-    home.fails(&["add"]);
-    *home.agents.says.lock().unwrap() = Some("no: KEY=made-up-for-a-test");
-    let errors = sync::turn_on(&home.io).await.unwrap().errors;
-    assert_eq!(errors, ["Claude Code: no: KEY=••••", "Codex: no: KEY=••••"]);
 }
 
 #[tokio::test]

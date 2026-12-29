@@ -11,7 +11,7 @@ use althar_agents::servers::{ServerStatus, SyncedAgent};
 use althar_agents::system::{Computer, System, Variables};
 use althar_rt_place::agents::tools::sync::{SyncRecord, Way};
 use althar_rt_place::agents::tools::{Io, Runs, Said, health, servers, skill_sync, sync};
-use althar_rt_store::ActError;
+use althar_rt_store::{ActError, ReadError};
 use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -136,10 +136,7 @@ fn refused(done: Result<(), ActError>) -> Value {
     let Err(error) = done else {
         return Value::Null;
     };
-    // The TypeScript gives no code where what Althar keeps can't be read.
-    if let ActError::Said { words, .. } = &error
-        && words.starts_with("Althar can’t read what it keeps")
-    {
+    if let ActError::Read(ReadError::Refused { by: "Error", words }) = &error {
         return json!({ "failed": words });
     }
     let mut said = json!({ "refused": refusal(&error) });

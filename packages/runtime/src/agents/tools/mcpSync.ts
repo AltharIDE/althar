@@ -396,24 +396,56 @@ const putEntryBack = (path: string, keeps: InPlace, name: string, entry: string)
     return `${made.slice(0, over.offset)}${entry}${made.slice(over.offset + over.length)}`
   })
 
+/** What is written out in the environment and headers of a server's entry, as Claude Code's command takes it. */
+const valuesIn = (entry: string): ReadonlyArray<string> => {
+  try {
+    const { env, headers } = JSON.parse(entry) as Readonly<Record<'env' | 'headers', object | undefined>>
+    return [...Object.values(env ?? {}), ...Object.values(headers ?? {})].filter((value) => typeof value === 'string')
+  } catch {
+    // An argument of the server's own that only begins as an entry does.
+    return []
+  }
+}
+
+/**
+ * The last line an agent's command said as it failed, without the values it was given for a server's environment (Codex's
+ * `--env`) and headers: it goes into an error, which is kept, and shown. One of three letters says nothing, and stands in many
+ * words.
+ */
+export const lastSaid = (output: string, args: ReadonlyArray<string>): string => {
+  const given = args.flatMap((arg, at) =>
+    args[at - 1] === '--env' ? [arg.slice(arg.indexOf('=') + 1)] : arg.startsWith('{') ? valuesIn(arg) : [],
+  )
+  return given
+    .flatMap((value) => [value, value.slice(value.lastIndexOf(' ') + 1)])
+    .filter((value) => value.length > 3 && !isReference(value))
+    .toSorted((one, other) => other.length - one.length)
+    .reduce((left, secret) => left.replaceAll(secret, '••••'), output)
+    .trim()
+    .split('\n')
+    .at(-1)!
+}
+
 /** Why an agent's command failed, in its own words, short. */
-const failed = (agent: SyncedAgent, output: string) =>
-  new Error(`${keeperOf(agent).name}: ${output.trim().split('\n').slice(-1)[0] ?? 'it failed'}`)
+const failed = (agent: SyncedAgent, output: string, args: ReadonlyArray<string>) =>
+  new Error(`${keeperOf(agent).name}: ${lastSaid(output, args)}`)
 
 /** Adds one server to one agent, through its own command, or into its file where it has none for it. */
 const write = async (io: SyncIo, agent: SyncedAgent, path: string, spec: ServerSpec) => {
   const { program, keeps } = keeperOf(agent)
   if (keeps.kind === 'file') return editInPlace(path, keeps, spec.name, keeps.entry(spec))
-  const { code, output } = await io.run(program, keeps.add(spec))
-  if (code !== 0) throw failed(agent, output)
+  const args = keeps.add(spec)
+  const { code, output } = await io.run(program, args)
+  if (code !== 0) throw failed(agent, output, args)
 }
 
 /** Takes one server out of one agent, through its own command, or out of its file where it has none for it. */
 const unwrite = async (io: SyncIo, agent: SyncedAgent, path: string, name: string) => {
   const { program, keeps } = keeperOf(agent)
   if (keeps.kind === 'file') return editInPlace(path, keeps, name, undefined)
-  const { code, output } = await io.run(program, keeps.remove(name))
-  if (code !== 0) throw failed(agent, output)
+  const args = keeps.remove(name)
+  const { code, output } = await io.run(program, args)
+  if (code !== 0) throw failed(agent, output, args)
 }
 
 /** A copy of an agent's file, named by when it is made, or one there already that holds the same: undefined where there is no file. */
@@ -459,8 +491,9 @@ const hasACopy = (agent: SyncedAgent, { spec, copy }: Before) =>
 const writeEntry = async (io: SyncIo, agent: SyncedAgent, path: string, name: string, entry: string) => {
   const { program, keeps } = keeperOf(agent)
   if (keeps.kind === 'file') return putEntryBack(path, keeps, name, entry)
-  const { code, output } = await io.run(program, keeps.again(name, entry))
-  if (code !== 0) throw failed(agent, output)
+  const args = keeps.again(name, entry)
+  const { code, output } = await io.run(program, args)
+  if (code !== 0) throw failed(agent, output, args)
 }
 
 /** A failure to give one of the person's back, after which nothing of it stands there: tried again at the next look. */

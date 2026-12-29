@@ -80,19 +80,17 @@ fn secrets_in(args: &[String]) -> Vec<String> {
         };
         for under in ["env", "headers"] {
             let values = entry.get(under).and_then(Value::as_object);
-            let values = values
-                .into_iter()
-                .flatten()
-                .filter_map(|(_, it)| it.as_str());
-            found.extend(values.flat_map(|value| {
-                let word = value.rsplit(' ').next().unwrap_or(value);
-                [value.to_owned(), word.to_owned()]
-            }));
+            let values = values.into_iter().flatten();
+            found.extend(values.filter_map(|(_, value)| value.as_str().map(str::to_owned)));
         }
     }
+    // A header's token, after its `Bearer`.
+    let words = found.iter().filter_map(|value| value.rsplit(' ').next());
+    let words: Vec<String> = words.map(str::to_owned).collect();
+    found.extend(words);
     // A word as short as these says nothing, and stands in many others.
-    found.retain(|value| value.len() > 3 && !is_reference(value));
-    found.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    found.retain(|value| js::length(value) > 3 && !is_reference(value));
+    found.sort_by_key(|value| std::cmp::Reverse(js::length(value)));
     found
 }
 
