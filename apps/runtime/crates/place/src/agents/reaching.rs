@@ -199,6 +199,7 @@ impl Reaches for Reaching {
                 return Ok(self.native(start, held.unwrap_or_default()));
             }
             let id = agent.id.clone();
+            let expected_version = agent.expected_version().map(str::to_owned);
             let cwd = PathBuf::from(&start.cwd);
             // Reads the agent's own settings.
             let making = move || launch_in(&agent, &start, signed_out.as_ref());
@@ -212,7 +213,7 @@ impl Reaches for Reaching {
             Ok(Transport::Process {
                 spec: Box::new(spec),
                 cwd,
-                expected_version: None,
+                expected_version,
                 capture: None,
                 stderr,
             })

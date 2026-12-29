@@ -3,6 +3,7 @@
 #![cfg(unix)]
 
 mod accounts;
+mod catalog;
 mod copilot;
 mod installs;
 mod model_names;

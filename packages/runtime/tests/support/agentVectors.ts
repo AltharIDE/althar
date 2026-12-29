@@ -10,7 +10,6 @@ import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { backgroundLayer } from '../../src/kit/background/background'
-import { UnknownAgent } from '../../src/kit/errors/errors'
 import { type AgentEntry, Agents, RuntimeConfig, WebCrypto } from '../../src/store/instance/config'
 import { Instance } from '../../src/store/instance/instance'
 
@@ -115,19 +114,10 @@ export const overGround = <A, E, R>(
     }))
     const store = Layer.mergeAll(
       Ledger.layer,
-      Layer.succeed(
-        Agents,
-        Agents.of({
-          list,
-          get: (id) => {
-            const entry = list.find((each) => each.definition.id === id)
-            return entry === undefined ? Effect.fail(new UnknownAgent({ agentId: id })) : Effect.succeed(entry)
-          },
-        }),
-      ),
+      Layer.succeed(Agents, Agents.from(list)),
       Layer.succeed(
         Instance,
-        fake({ workspaceId: one('ws'), deviceId: DEVICE, personId: PERSON, systemId: one('act', 2), coordinatorId: PERSON }),
+        fake({ id: one('rt'), workspaceId: one('ws'), deviceId: DEVICE, personId: PERSON, systemId: one('act', 2), coordinatorId: PERSON }),
       ),
     ).pipe(
       Layer.provideMerge(Database.layer({ filename: ':memory:' })),

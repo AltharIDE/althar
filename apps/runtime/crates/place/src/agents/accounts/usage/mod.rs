@@ -385,9 +385,11 @@ impl PlanUsage {
                 tracing::warn!(%error, "Could not read plan usage");
             }
         };
+        // Said before the reading starts, which would else change a view half put together.
+        let view = self.view().await;
         let gate = base.after_open.clone();
         (base.background).after_open("PlanUsage.open", &base.scope, gate, reading);
-        self.view().await
+        view
     }
 
     /// Asks the sources again for these accounts only and waits for the readings (at most once every few seconds each), for

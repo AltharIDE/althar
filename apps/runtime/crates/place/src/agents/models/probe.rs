@@ -13,15 +13,15 @@ use althar_agents::failures::{
 };
 use althar_agents::processes::clean_up;
 use althar_agents::registry::{Agent, NoLaunch, Role, SessionOptions};
-use althar_domain::kinds;
 use althar_kit::js::patterns;
-use althar_record::{WriteError, set};
+use althar_record::WriteError;
 
 use super::Models;
 use super::offered::{Offered, walk};
 use crate::agents::accounts::Account;
 use crate::agents::installs::downloads::within;
 use crate::agents::off_thread;
+use crate::agents::probing::{recorded, recorded_end, recorded_running};
 use crate::agents::reaching::Start;
 
 /// How long starting an agent to ask it its settings may take.
@@ -104,7 +104,7 @@ impl Models {
         let recorded = match &transport {
             Transport::Process { spec, .. } => {
                 let args = serde_json::to_string(&spec.args).unwrap_or_default();
-                Some(self.recorded(spec.command.clone(), args).await?)
+                Some(recorded(self.base(), spec.command.clone(), args).await?)
             }
             Transport::InProcess { .. } | Transport::Remote { .. } => None,
         };
@@ -119,39 +119,9 @@ impl Models {
         }
         if let Some(id) = recorded {
             // It was closed, so its agent has stopped; one that never started, or failed on the way, isn't known to have.
-            let state = if asked.is_ok() { "exited" } else { "unknown" };
-            let ended = self.base().ledger.write(None, move |writing| {
-                let ended = set!("processes";
-                    "state" => state.to_owned(),
-                    "ended_at" => writing.timestamp()?,
-                );
-                writing.change(&id, &ended).map(|_| ())
-            });
-            ended.await?;
+            recorded_end(self.base(), id, asked.is_ok()).await?;
         }
         asked
-    }
-
-    /// Its process, about to be started.
-    async fn recorded(&self, executable: String, args: String) -> Result<String, WriteError> {
-        let device = self.base().instance.device_id.clone();
-        let launch = self.base().launch.to_string();
-        let recording = self.base().ledger.write(None, move |writing| {
-            let id = writing.id::<kinds::Process>()?;
-            writing.insert(&set!("processes";
-                "id" => id.clone(),
-                "device_id" => device,
-                "runtime_instance_id" => launch,
-                "purpose" => "probe".to_owned(),
-                "executable" => executable,
-                "args_redacted" => args,
-                "controller_generation" => 1,
-                "state" => "launching".to_owned(),
-                "launched_at" => writing.timestamp()?,
-            ))?;
-            Ok::<_, WriteError>(id)
-        });
-        recording.await
     }
 
     /// One start of the asking: whatever it did, its adapter has stopped as it ends.
@@ -167,8 +137,8 @@ impl Models {
         let started = within(clock, STARTS_WITHIN, async {
             let connection = self.connect(agent, transport).await?;
             let connection = open.insert(connection);
-            if let Some(id) = recorded {
-                self.running(id, connection).await?;
+            if let (Some(id), Some(process)) = (recorded, connection.process()) {
+                recorded_running(self.base(), id, process.clone()).await?;
             }
             session_of(agent, connection, cwd).await
         })
@@ -207,26 +177,6 @@ impl Models {
             on_question: None,
         });
         Ok(connecting.await?)
-    }
-
-    async fn running(&self, id: &str, connection: &Connection) -> Result<(), WriteError> {
-        let Some(process) = connection.process() else {
-            return Ok(());
-        };
-        let (id, pid) = (id.to_owned(), i64::from(process.pid));
-        let started_at = process.os_started_at.clone();
-        let digest = process.environment_digest.clone();
-        let running = self.base().ledger.write(None, move |writing| {
-            let running = set!("processes";
-                "pid" => pid,
-                "process_group_id" => pid,
-                "os_started_at" => started_at,
-                "environment_digest" => digest,
-                "state" => "running".to_owned(),
-            );
-            writing.change(&id, &running).map(|_| ())
-        });
-        running.await
     }
 }
 

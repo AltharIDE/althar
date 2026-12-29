@@ -761,6 +761,15 @@
       "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
     },
+    "packages/runtime/tests/agents/installs/catalogVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/catalog.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/catalog.json"]
+    },
+    "packages/runtime/tests/agents/installs/agentCatalog.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/catalog.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/catalog.json"],
+      "owed": "the check that passes, a scenario once the runtime serves it"
+    },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     },

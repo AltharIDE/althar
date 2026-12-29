@@ -5,6 +5,7 @@
 //! `<root>/<agent>/<version>`, with `current` pointing at the one in use, and the version before stays until the new one is
 //! ready. Nothing is put on the person's PATH, and their own install, where they have one, is always the one that runs.
 
+pub mod catalog;
 pub mod downloads;
 mod fetching;
 pub mod install;
