@@ -809,15 +809,19 @@ mod tests {
         // The first installer puts a Bun in a new folder and says so, as the real one does.
         let installed = tempfile::tempdir()?;
         let release_of_worker = release(true, &[])?;
+        // The folder reaches both scripts in a file, never in their source: its path may hold any character.
+        fs::write(
+            release_of_worker.path().join("dist/folder"),
+            installed.path().as_os_str().as_encoded_bytes(),
+        )?;
         fs::write(
             release_of_worker.path().join("dist/althar-worker.js"),
-            format!(
-                "printf '#!/bin/sh\\necho installed-bun\\n' > '{folder}/bun'\n\
-                 /bin/chmod +x '{folder}/bun'\n\
-                 printf 'path\\t{folder}\\n'\n\
-                 echo \"${{0##*/}} $*\"\n",
-                folder = installed.path().display()
-            ),
+            r#"folder=$(/bin/cat "${0%/*}/folder")
+printf '#!/bin/sh\necho installed-bun\n' > "$folder/bun"
+/bin/chmod +x "$folder/bun"
+printf 'path\t%s\n' "$folder"
+echo "${0##*/} $*"
+"#,
         )?;
         let result = install_tools_of(release_of_worker.path(), &["bun@latest"], LIMIT).await;
         assert_eq!(
@@ -828,16 +832,17 @@ mod tests {
 
         // The project's setup then finds that Bun, ahead of any the person has.
         let project = tempfile::tempdir()?;
+        fs::write(
+            project.path().join("folder"),
+            installed.path().as_os_str().as_encoded_bytes(),
+        )?;
         let setup = WorkspaceSetup::new(
             project.path(),
             Path::new(""),
             // Only the fixture's Bun is run: a broken handoff must not reach the machine's own.
             vec![
-                format!(
-                    "found=$(command -v bun); echo \"$found\"; [ \"$found\" = '{}/bun' ] && bun install",
-                    installed.path().display()
-                )
-                .into(),
+                r#"found=$(command -v bun); echo "$found"; [ "$found" = "$(/bin/cat folder)/bun" ] && bun install"#
+                    .into(),
             ],
         )?;
         let result = run_workspace_setup(&setup, LIMIT).await;
