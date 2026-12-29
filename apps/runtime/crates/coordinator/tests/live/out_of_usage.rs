@@ -91,7 +91,8 @@ async fn a_coordinator_out_of_usage_is_stood_in_for_and_takes_its_thread_back() 
         r#"[["codex","superseded"],["claude-code","active"]]"#
     );
     let said = runtime.rows(NOTICES);
-    let taken = "Small on Codex ran out of usage. Claude Code takes over until Small on Codex is back.";
+    let taken =
+        "Small on Codex ran out of usage. Claude Code takes over until Small on Codex is back.";
     assert!(said.contains(taken), "{said}");
     // It has usage again: it leads from the next turn.
     an_hour_goes(&runtime).await;
@@ -106,7 +107,8 @@ async fn a_coordinator_out_of_usage_is_stood_in_for_and_takes_its_thread_back() 
     );
     // Nothing the turns' ends owed is left.
     runtime.settled().await;
-    let owed = "SELECT kind, state, payload FROM work_items WHERE kind = 'turn_ended' AND state <> 'done'";
+    let owed =
+        "SELECT kind, state, payload FROM work_items WHERE kind = 'turn_ended' AND state <> 'done'";
     assert_eq!(runtime.rows(owed), "[]");
 }
 

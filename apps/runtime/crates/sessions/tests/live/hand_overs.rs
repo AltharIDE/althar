@@ -19,7 +19,8 @@ use crate::support::{Runtime, asked, message, until};
 use crate::turns::at_work;
 
 const RUNS_ON: &str = "SELECT agent_id, state, model, effort FROM provider_sessions ORDER BY rowid";
-const CHOICES: &str = "SELECT json_extract(payload, '$.nextLead.agentId'), json_extract(payload, '$.nextLead.model'),
+const CHOICES: &str =
+    "SELECT json_extract(payload, '$.nextLead.agentId'), json_extract(payload, '$.nextLead.model'),
       json_extract(payload, '$.choice.agentId'), json_extract(payload, '$.resolved')
     FROM record_events WHERE type = 'provider_session.lead_choice_changed' ORDER BY sequence";
 
@@ -101,7 +102,11 @@ async fn a_switch_gives_the_thread_to_the_new_agent_with_what_was_said_and_what_
         runtime.rows(INPUTS),
         r#"[["Fix it","delivered",0],["Take it from here","delivered",0]]"#
     );
-    assert!(runtime.rows(NOTICES).contains("Switched from Codex to Claude Code."));
+    assert!(
+        runtime
+            .rows(NOTICES)
+            .contains("Switched from Codex to Claude Code.")
+    );
     // One turn: the brief of a thread taken over, then the person's words, each once.
     assert_eq!(runtime.script.played().prompts.len(), 3);
     assert_eq!(runtime.asked_with(2, "Take it from here"), 1);
@@ -121,9 +126,15 @@ async fn a_switch_that_fails_leaves_the_lead_working_with_what_was_picked_of_it(
         // Picked of the one that never starts, it goes with it; of the one that carries on, it is set on it.
         runtime.picks(pick(None, Some("large"))).await;
         let to = runtime.sessions().handing_over(THREAD).unwrap();
-        assert_eq!((to.agent_id.as_str(), to.model.as_deref()), ("claude-code", Some("large")));
+        assert_eq!(
+            (to.agent_id.as_str(), to.model.as_deref()),
+            ("claude-code", Some("large"))
+        );
         runtime.say("Fix it").await;
-        assert_eq!(runtime.picks(pick(Some("codex"), Some("large"))).await, Leads::Next);
+        assert_eq!(
+            runtime.picks(pick(Some("codex"), Some("large"))).await,
+            Leads::Next
+        );
         held.open();
     };
     let (switched, ()) = futures_util::join!(switching, meanwhile);
@@ -155,20 +166,28 @@ async fn a_stop_as_another_takes_over_stops_both() {
     runtime.settled().await;
     assert!(runtime.sessions().on(THREAD).is_none());
     let sessions = runtime.rows(SESSIONS);
-    assert!(sessions.starts_with(r#"[["codex","completed"],["claude-code","#), "{sessions}");
+    assert!(
+        sessions.starts_with(r#"[["codex","completed"],["claude-code","#),
+        "{sessions}"
+    );
     assert!(!sessions.contains("active"), "{sessions}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn another_lead_picked_takes_the_thread_with_what_is_said_next() {
     let runtime = led(&Arc::default()).await;
-    assert_eq!(runtime.picks(pick(Some("claude-code"), None)).await, Leads::Next);
+    assert_eq!(
+        runtime.picks(pick(Some("claude-code"), None)).await,
+        Leads::Next
+    );
     runtime.settled().await;
     // Nothing said yet: the one on the thread has it still, and picked back it keeps it.
     assert_eq!(runtime.rows(SESSIONS), r#"[["codex","active"]]"#);
     assert_eq!(runtime.picks(pick(Some("codex"), None)).await, Leads::Now);
     assert_eq!(runtime.sessions().summary(THREAD).unwrap().next_lead, None);
-    runtime.picks(pick(Some("claude-code"), Some("large"))).await;
+    runtime
+        .picks(pick(Some("claude-code"), Some("large")))
+        .await;
     runtime.script.then("lead", json!([{ "say": "Mine now." }]));
     runtime.say("Fix it").await;
     assert_eq!(runtime.turns(2).await, ["completed", "completed"]);
@@ -196,11 +215,17 @@ async fn a_model_picked_is_set_between_turns_and_the_thread_says_so() {
     at_work(&runtime, 2).await;
     runtime.picks(pick(None, Some("large"))).await;
     // It works still: what it is on is what it was.
-    assert_eq!(runtime.rows(RUNS_ON), r#"[["codex","active","small","medium"]]"#);
+    assert_eq!(
+        runtime.rows(RUNS_ON),
+        r#"[["codex","active","small","medium"]]"#
+    );
     let interrupted = runtime.sessions().interrupt(THREAD, None, true);
     interrupted.await.unwrap();
     runtime.turns(2).await;
-    assert_eq!(runtime.rows(RUNS_ON), r#"[["codex","active","large","medium"]]"#);
+    assert_eq!(
+        runtime.rows(RUNS_ON),
+        r#"[["codex","active","large","medium"]]"#
+    );
     assert!(runtime.rows(NOTICES).contains("Model changed to Large."));
     let harder = Pick {
         effort: Some("high".to_owned()),
@@ -208,12 +233,18 @@ async fn a_model_picked_is_set_between_turns_and_the_thread_says_so() {
     };
     runtime.picks(harder).await;
     runtime.settled().await;
-    assert_eq!(runtime.rows(RUNS_ON), r#"[["codex","active","large","high"]]"#);
+    assert_eq!(
+        runtime.rows(RUNS_ON),
+        r#"[["codex","active","large","high"]]"#
+    );
     assert!(runtime.rows(NOTICES).contains("Effort changed to high."));
     runtime.picks(pick(None, Some("nowhere"))).await;
     runtime.settled().await;
     let notices = runtime.rows(NOTICES);
-    assert!(notices.contains("Codex stays on its model as it is: "), "{notices}");
+    assert!(
+        notices.contains("Codex stays on its model as it is: "),
+        "{notices}"
+    );
     assert_eq!(runtime.sessions().summary(THREAD).unwrap().next_lead, None);
 }
 
@@ -227,8 +258,16 @@ async fn a_lead_picked_as_another_starts_leads_from_its_first_turn() {
         runtime.is_handing_over().await;
         assert_eq!(runtime.picks(pick(None, Some("large"))).await, Leads::Next);
         // Shown on the one going out, while it holds the thread.
-        let next = runtime.sessions().summary(THREAD).unwrap().next_lead.unwrap();
-        assert_eq!((next.agent_id.as_str(), next.model.as_deref()), ("claude-code", Some("large")));
+        let next = runtime
+            .sessions()
+            .summary(THREAD)
+            .unwrap()
+            .next_lead
+            .unwrap();
+        assert_eq!(
+            (next.agent_id.as_str(), next.model.as_deref()),
+            ("claude-code", Some("large"))
+        );
         held.open();
     };
     let (switched, ()) = futures_util::join!(switching, picking);
@@ -273,7 +312,11 @@ async fn an_agent_turned_off_hands_its_thread_on_from_its_next_turn() {
     });
     runtime.sessions().leave_agent("codex").await;
     assert_eq!(runtime.rows(SESSIONS), r#"[["codex","active"]]"#);
-    assert!(runtime.rows(NOTICES).contains("so Claude Code takes the work over."));
+    assert!(
+        runtime
+            .rows(NOTICES)
+            .contains("so Claude Code takes the work over.")
+    );
     runtime.say("Fix it").await;
     runtime.turns(2).await;
     assert_eq!(
@@ -314,7 +357,11 @@ async fn a_thread_whose_folder_moved_starts_afresh_there() {
         runtime.rows(INPUTS),
         r#"[["Fix it","delivered",0],["And this","delivered",0]]"#
     );
-    assert!(runtime.rows(NOTICES).contains("Started Codex afresh in its new folder."));
+    assert!(
+        runtime
+            .rows(NOTICES)
+            .contains("Started Codex afresh in its new folder.")
+    );
 }
 
 /// Claude Code standing in for Codex, which is out of usage, once its first turn is over, with its session's id.
@@ -338,11 +385,26 @@ async fn a_lead_out_of_usage_is_stood_in_for_and_takes_its_thread_back() {
     let (runtime, stand_in) = stood_in_for().await;
     let kept = "SELECT json_extract(payload, '$.standsIn.agentId'), json_extract(payload, '$.standsIn.until')
         FROM record_events WHERE type = 'provider_session.starting' ORDER BY sequence DESC LIMIT 1";
-    assert_eq!(runtime.rows(kept), r#"[["codex","2026-11-02T12:00:00.000Z"]]"#);
+    assert_eq!(
+        runtime.rows(kept),
+        r#"[["codex","2026-11-02T12:00:00.000Z"]]"#
+    );
     runtime.now.agents.says(|says| says.out.clear());
-    assert!(runtime.sessions().give_back(THREAD, &stand_in).await.unwrap());
+    assert!(
+        runtime
+            .sessions()
+            .give_back(THREAD, &stand_in)
+            .await
+            .unwrap()
+    );
     // A choice of the person's since stands: nothing is given back over it.
-    assert!(!runtime.sessions().give_back(THREAD, &stand_in).await.unwrap());
+    assert!(
+        !runtime
+            .sessions()
+            .give_back(THREAD, &stand_in)
+            .await
+            .unwrap()
+    );
     runtime.say("Fix it").await;
     runtime.turns(3).await;
     assert_eq!(
@@ -407,7 +469,11 @@ async fn one_standing_in_carries_on_where_the_lead_back_in_usage_cannot_start() 
     let on = "SELECT s.agent_id FROM turn_deliveries d JOIN provider_sessions s ON s.id = d.provider_session_id
         ORDER BY d.rowid DESC LIMIT 1";
     assert_eq!(runtime.rows(on), r#"[["claude-code"]]"#);
-    assert!(runtime.rows(NOTICES).contains("Claude Code carries on: the agent it was changed to couldn’t start."));
+    assert!(
+        runtime
+            .rows(NOTICES)
+            .contains("Claude Code carries on: the agent it was changed to couldn’t start.")
+    );
     // It stands in still: the next turn is the lead's, which starts now.
     runtime.now.agents.says(|says| says.instead = None);
     assert!(sessions.give_back(THREAD, &stand_in).await.unwrap());

@@ -5,9 +5,9 @@
 #![allow(clippy::disallowed_methods, reason = "a test's own server and waits")]
 
 mod chats;
+mod chats_switched;
 #[path = "../common/mod.rs"]
 mod common;
-mod chats_switched;
 mod going_wrong;
 mod hand_overs;
 mod here;

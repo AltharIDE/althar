@@ -156,11 +156,7 @@ struct Words<'a> {
 impl Words<'_> {
     /// The message it is, under a command of its own. Its images and files are read, checked and kept first, outside the
     /// command's transaction: one that can't be sent refuses the message.
-    async fn said<P>(
-        &self,
-        asked: &Commanded<P>,
-        command_id: String,
-    ) -> Result<Message, ActError> {
+    async fn said<P>(&self, asked: &Commanded<P>, command_id: String) -> Result<Message, ActError> {
         let (services, thread_id) = (&asked.services, self.thread_id);
         if self.comments > 0 {
             return Err(ActError::owed("comments on a task's diff"));
@@ -225,7 +221,9 @@ pub async fn switch_agent(asked: Commanded<SwitchAgentPayload>) -> Answered<Stri
             Some(said.map_err(asked.failed())?)
         }
     };
-    let said_by = message.as_ref().map(|said| said.envelope.command_id.clone());
+    let said_by = message
+        .as_ref()
+        .map(|said| said.envelope.command_id.clone());
     let switched = services.sessions.switch_agent(Switch {
         asked: Asked {
             thread_id: thread_id.to_owned(),

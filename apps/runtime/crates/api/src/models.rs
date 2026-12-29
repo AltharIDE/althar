@@ -17,8 +17,9 @@ use althar_rt_workflow::model_moves;
 use althar_wire::generated::{
     AcpCatalog, AcpConnection, AgentModels, ApiError, CheckAcpConnectionPayload,
     GetAgentCatalogPayload, GetModelRoomsPayload, InstallAgentPayload, MissedReports, ModelRoom,
-    RemoveAcpConnectionPayload, SaveAcpConnectionPayload, SetAgentOffPayload,
-    SetAgentPayload, SetDefaultEffortPayload, SetEffortPayload, SetModelBlockedPayload, SetModelPayload, UndoTheModelMovePayload,
+    RemoveAcpConnectionPayload, SaveAcpConnectionPayload, SetAgentOffPayload, SetAgentPayload,
+    SetDefaultEffortPayload, SetEffortPayload, SetModelBlockedPayload, SetModelPayload,
+    UndoTheModelMovePayload,
 };
 use althar_wire::rpc::NoPayload;
 use althar_wire::server::{Answered, Failure};

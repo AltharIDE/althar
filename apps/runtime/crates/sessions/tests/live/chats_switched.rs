@@ -120,7 +120,11 @@ async fn what_failed_is_asked_once_by_try_again_after_a_switch() {
     let sessions = runtime.sessions();
     sessions.start(asked("claude-code")).await.unwrap();
     runtime.switches(to("codex")).await;
-    assert_eq!(prompts(&runtime).len(), 2, "another agent picked asks for nothing");
+    assert_eq!(
+        prompts(&runtime).len(),
+        2,
+        "another agent picked asks for nothing"
+    );
     runtime.plays(json!([{ "say": "Mint prefers shade." }]));
     assert!(sessions.try_again(THREAD, true).await.unwrap());
     runtime.went_on(2).await;

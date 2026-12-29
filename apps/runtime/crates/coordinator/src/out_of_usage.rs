@@ -15,7 +15,6 @@ use althar_rt_place::agents::accounts::limits::words::{Now, Taker, Then, Waits, 
 use althar_rt_place::agents::accounts::limits::{Choice, Limits, Out, Pick, Ranking, Takeover};
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::policy::revisions::Policies;
-use althar_wire::generated::UsageLimit;
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::switching::{HandedOn, Switch};
 use althar_rt_sessions::sessions::{Asked, Sessions};
@@ -23,6 +22,7 @@ use althar_rt_store::follow_ups::{End, EndKind, FollowUps, TurnEnd};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError, Reads, content};
+use althar_wire::generated::UsageLimit;
 
 /// What it stands on.
 #[derive(Clone)]
@@ -299,7 +299,11 @@ impl OutOfUsage {
                     stands_in: !limits.same_model(taken, given).await?,
                     other_model: next.other_model && from.model.is_some(),
                 };
-                let said = self.words(&from.who().words(), resets_at.as_deref(), Then::Takes(taker));
+                let said = self.words(
+                    &from.who().words(),
+                    resets_at.as_deref(),
+                    Then::Takes(taker),
+                );
                 let switched = self.parts.sessions.switch_agent(Switch {
                     asked: Asked {
                         thread_id: thread_id.to_owned(),
@@ -344,9 +348,10 @@ impl OutOfUsage {
             "source" => "runtime", "severity" => "warning", "title" => title, "about" => "limit",
         };
         let at = At::of(project_id, thread_id);
-        let kept = self.parts.ledger.write(None, move |writing| {
-            add_item(writing, &at, &said).map(drop)
-        });
+        let kept = self
+            .parts
+            .ledger
+            .write(None, move |writing| add_item(writing, &at, &said).map(drop));
         let kept: Result<(), ActError> = kept.await;
         Ok(kept?)
     }
