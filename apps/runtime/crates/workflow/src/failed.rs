@@ -1,9 +1,9 @@
 //! Why something a task's course does stopped: its code host's refusal, git's, or the runtime's own.
 
-use althar_connectors::errors::ConnectorFailed;
+use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_connectors::model::Product;
 use althar_git::GitFailed;
-use althar_kit::errors::{ErrorCode, PushRefusal};
+use althar_kit::errors::{ChangeRefusedWhy, ErrorCode, PushRefusal};
 use althar_record::WriteError;
 use althar_rt_place::code_hosts::push_failure::{push_detail_of, push_failure_of};
 use althar_rt_store::{ActError, ReadError};
@@ -86,6 +86,45 @@ pub enum Failed {
     Refused(&'static str),
     #[error(transparent)]
     Act(#[from] ActError),
+}
+
+/// Refused in words only this workspace has, as a merge that can't wait in its line.
+pub fn refused(words: impl Into<String>) -> Failed {
+    let code = ErrorCode::ChangeRefused {
+        why: ChangeRefusedWhy::MergeLine,
+        name: None,
+        repository: None,
+        repositories: None,
+        branch: None,
+        count: None,
+        most: None,
+    };
+    let words = words.into();
+    Failed::Act(ActError::Said {
+        code: Box::new(code),
+        words,
+    })
+}
+
+impl Failed {
+    /// Why, in words for the person: its own where it has them, or what its code host said.
+    pub fn says(&self) -> String {
+        match self {
+            Self::Act(ActError::Said { words, .. }) => words.clone(),
+            Self::Refused(words) => (*words).to_owned(),
+            Self::Host(failed) => match (failed.reason, &failed.scope) {
+                (Reason::NotFound, _) => {
+                    "That is not there, or Althar’s sign-in can’t see it.".to_owned()
+                }
+                (Reason::Forbidden, Some(scope)) => format!(
+                    "The code host refused: {}. Althar’s connection lacks {scope}; the person gives it that in Settings.",
+                    failed.message
+                ),
+                _ => format!("The code host said: {}", failed.message),
+            },
+            _ => "Althar could not do that, and what it did is in its log. Try again.".to_owned(),
+        }
+    }
 }
 
 impl From<PushRefused> for Failed {

@@ -84,12 +84,9 @@ pub fn kept_steps(connection: &Connection, of: Of<'_>) -> Result<Vec<Errand>, Re
         };
         errand.stands = text_or_none(&stands, "state").map(str::to_owned);
         errand.why = (text_or_none(&stands, "why").filter(|_| about)).map(str::to_owned);
-        if errand
-            .waits
-            .iter()
-            .any(|wait| OF_A_TASK.contains(&text(wait, "kind")))
-        {
-            errand.due = Some(results_came(connection, &project_id, &errand.waits)?);
+        if awaits_a_task(&errand.waits) {
+            let waits = task_waits(connection, &project_id, &errand.waits)?;
+            errand.due = Some(waits == TaskWaits::Ready);
         }
         // After a step that isn't a merge on its way (a tag, an approval, a merge held or stuck), it isn't on its way either:
         // what holds its errand is said of that step, never as this one's. Nor is one held for another of its task's pull
@@ -105,28 +102,52 @@ pub fn kept_steps(connection: &Connection, of: Of<'_>) -> Result<Vec<Errand>, Re
     Ok(kept)
 }
 
-/// Whether each result of a task's these wait for is on record, those recorded before the errand was kept included.
-fn results_came(
+/// How the results of a task's that a step waits for stand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskWaits {
+    /// Each is on record.
+    Ready,
+    Waiting,
+    /// One can't come any more, and why.
+    Unreachable(String),
+}
+
+/// Whether any of these waits is for a task's results.
+pub fn awaits_a_task(waits: &[Value]) -> bool {
+    waits
+        .iter()
+        .any(|wait| OF_A_TASK.contains(&text(wait, "kind")))
+}
+
+/// How the task's results these wait for stand, those recorded before the errand was kept included; a wait of any other kind
+/// isn't asked.
+pub fn task_waits(
     connection: &Connection,
     project_id: &str,
     waits: &[Value],
-) -> Result<bool, ReadError> {
+) -> Result<TaskWaits, ReadError> {
+    let mut waiting = false;
     for wait in waits {
-        let kind = text(wait, "kind");
+        let (kind, target) = (text(wait, "kind"), text(wait, "target"));
         if !OF_A_TASK.contains(&kind) {
             continue;
         }
-        let task: Option<String> = first(
+        let task: Option<(String, String, String)> = first(
             connection,
-            "SELECT id FROM tasks WHERE project_id = ?1 AND (id = ?2 OR slug = ?2)",
-            (project_id, text(wait, "target")),
-            |row| row.get(0),
+            "SELECT id, slug, state FROM tasks WHERE project_id = ?1 AND (id = ?2 OR slug = ?2)",
+            (project_id, target),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        let Some(task) = task else {
-            return Ok(false);
+        let Some((task, slug, state)) = task else {
+            let why = format!("There is no task “{target}” in this project.");
+            return Ok(TaskWaits::Unreachable(why));
         };
+        let pulls = pulls_of(connection, &task)?;
         let met = match kind {
-            "checks_passed" => checks_passed(connection, &task)?,
+            "checks_passed" => {
+                let passed = |(_, state, passed): &Pull| state != "closed" && *passed;
+                !pulls.is_empty() && pulls.iter().all(passed)
+            }
             "lead_done" => {
                 is_there(connection, &format!("{REPORTED} AND i.step IN ('implement', 'settle') LIMIT 1"), &task)?
                     || is_there(connection, &format!("{FINISHED} AND n.node_key IN ('implement', 'settle') LIMIT 1"), &task)?
@@ -140,11 +161,31 @@ fn results_came(
         UNION ALL SELECT 1 FROM merge_reviews WHERE task_id = ?1 AND state = 'clear' LIMIT 1"), &task)?
             }
         };
-        if !met {
-            return Ok(false);
+        if met {
+            continue;
         }
+        let merged = !pulls.is_empty() && pulls.iter().all(|(_, state, _)| state == "merged");
+        let ended = match state.as_str() {
+            "abandoned" => "was discarded",
+            _ if merged => "merged",
+            "done" => "was settled",
+            _ => {
+                waiting = true;
+                continue;
+            }
+        };
+        let result = match kind {
+            "lead_done" => "a finished lead step",
+            "review_settled" => "a settled review",
+            _ => "passing checks",
+        };
+        let why = format!("Task “{slug}” {ended} without a record of {result}.");
+        return Ok(TaskWaits::Unreachable(why));
     }
-    Ok(true)
+    Ok(match waiting {
+        true => TaskWaits::Waiting,
+        false => TaskWaits::Ready,
+    })
 }
 
 const REPORTED: &str = "SELECT 1 FROM threads t JOIN thread_items i ON i.thread_id = t.id
@@ -157,9 +198,11 @@ fn is_there(connection: &Connection, sql: &str, task_id: &str) -> Result<bool, R
     Ok(first(connection, sql, [task_id], |_| Ok(()))?.is_some())
 }
 
-/// Whether a task has pull requests, and the checks passed on each, one a repository: the open one if there is one, else
-/// the newest (ADR-034).
-fn checks_passed(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+/// A repository's pull request of a task's: which, its state, and whether its checks passed.
+type Pull = (String, String, bool);
+
+/// A task's pull requests, one a repository: the open one if there is one, else the newest (ADR-034).
+fn pulls_of(connection: &Connection, task_id: &str) -> Result<Vec<Pull>, ReadError> {
     let found: Vec<(String, Option<bool>)> = rows(
         connection,
         "SELECT l.snapshot,
@@ -179,8 +222,7 @@ fn checks_passed(connection: &Connection, task_id: &str) -> Result<bool, ReadErr
         [task_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    // Each repository's: its state, and whether they passed.
-    let mut latest: Vec<(String, String, bool)> = Vec::new();
+    let mut latest: Vec<Pull> = Vec::new();
     for (snapshot, passed) in found {
         let pull = parse(&snapshot);
         let Some(state) = text_or_none(&pull, "state") else {
@@ -196,10 +238,7 @@ fn checks_passed(connection: &Connection, task_id: &str) -> Result<bool, ReadErr
             Some(_) => {}
         }
     }
-    Ok(!latest.is_empty()
-        && latest
-            .iter()
-            .all(|(_, state, passed)| state != "closed" && *passed))
+    Ok(latest)
 }
 
 /// The repository a pull request is in, as it is told from another; none where its snapshot doesn't say.
