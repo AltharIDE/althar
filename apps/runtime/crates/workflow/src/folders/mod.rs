@@ -112,7 +112,7 @@ struct Inner {
     /// What each task's folders take and what holds them, by task, as last measured.
     facts: Mutex<HashMap<String, Facts>>,
     measuring: AtomicBool,
-    /// One sweep, clean-up or removal at a time.
+    /// One sweep or clean-up at a time.
     one: tokio::sync::Mutex<()>,
 }
 
@@ -289,14 +289,14 @@ impl Cleanup {
     }
 
     /// Removes one finished task's folder by hand, though something of what is in it holds it: refused while something runs
-    /// from it, and where more would be lost with it than `seen`, what the person was told holds it.
+    /// from it, and where more would be lost with it than `seen`, what the person was told holds it. Beside a sweep, whose
+    /// teardowns of other tasks' folders have minutes each: its own task's lock keeps the two apart.
     pub async fn remove(
         &self,
         task_id: &str,
         seen: Option<FolderHeld>,
         actor_id: &str,
     ) -> Result<FoldersFreed, ActError> {
-        let _one = self.0.one.lock().await;
         let mut all = self.0.candidates().await?.into_iter();
         let Some(candidate) = all.find(|one| one.task_id == task_id) else {
             return Ok(freed(0, 0));

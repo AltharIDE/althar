@@ -460,6 +460,38 @@ async fn a_folder_is_torn_down_before_it_goes_and_stays_with_what_came_into_it_m
     assert_eq!(went.lines().count(), 3);
 }
 
+/// A sweep's teardowns have minutes each.
+#[tokio::test]
+async fn a_folder_goes_by_hand_while_a_sweep_tears_another_down() {
+    let yard = Yard::new();
+    let (slow, other) = (yard.task(1, "pay"), yard.task(2, "tidy"));
+    let notes = yard.home.root().to_owned();
+    let (begun, go) = (notes.join("begun"), notes.join("go"));
+    let waits = format!(
+        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
+        named(&begun),
+        named(&go)
+    );
+    yard.sql(&format!(
+        r#"UPDATE folders SET setup = '{{"command":"make"}}' WHERE id = '{}';
+        INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) VALUES ('{}', '{DEVICE}', 1, 'test', '{LONG_AGO}');
+        UPDATE repository_bindings SET recorded_setup = '{{"copy":[],"commands":[],"teardown":["{}"],"at":"{LONG_AGO}","taskId":null}}';"#,
+        id("ws", 1),
+        id("rt", 1),
+        waits.replace('\'', "''")
+    ));
+    let (_, ()) = tokio::join!(yard.cleans(), async {
+        while !begun.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let gone = tokio::time::timeout(Duration::from_secs(20), yard.removes(2, None));
+        gone.await.unwrap().unwrap();
+        assert!(!other.exists() && slow.exists());
+        fs::write(&go, "").unwrap();
+    });
+    assert!(yard.cleaned(1) && !slow.exists());
+}
+
 #[tokio::test]
 async fn a_merged_tasks_folder_stays_while_git_cannot_say_what_no_pull_request_has() {
     let yard = Yard::new();
