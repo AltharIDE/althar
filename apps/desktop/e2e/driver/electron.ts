@@ -9,6 +9,7 @@ import { type ElectronApplication, expect, type Locator, type Page } from '@play
 import { budget } from '@althar/testing/budget'
 import { canvasView, inCanvas, pressIn, shoot } from '../canvasViews'
 import {
+  COUNTDOWN,
   appEnv,
   chooseFolder,
   closeWindow,
@@ -253,7 +254,8 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   },
   emulate: (media) => page.emulateMedia(media),
   appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
-  still: () => still(page).then(() => {}),
+  // But for a plan's countdown, which moves until the plan starts by itself (#1493).
+  still: () => still(page, COUNTDOWN).then(() => {}),
   staleAfter: async (does) => {
     await does()
     return null
