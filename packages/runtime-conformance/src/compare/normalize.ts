@@ -104,28 +104,34 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
 /** Whether a field of an answer isn't compared but for being there: its place in that order, or how the computer's disk stands. */
 export const isApart = (field: string, value: unknown) => isOrder(field, value) || field === 'disk'
 
+type Fields = (value: object) => ReadonlyArray<[string, unknown]>
+
+const said =
+  (fields: Fields) =>
+  (value: unknown, text: (text: string) => string, apart: (field: string, value: unknown) => boolean = () => false): unknown => {
+    const each = (one: unknown): unknown => {
+      if (typeof one === 'string') return text(one)
+      if (one instanceof Uint8Array) return Buffer.from(one).toString('hex')
+      if (Array.isArray(one)) return one.map(each)
+      if (typeof one === 'object' && one !== null)
+        return Object.fromEntries(
+          fields(one).flatMap(([field, held]) =>
+            held === undefined ? [] : [[text(field), held !== null && apart(field, held) ? `<${field}>` : each(held)]],
+          ),
+        )
+      return one
+    }
+    return each(value)
+  }
+
 /**
  * A value as JSON has it, each text in it through `text`, its keys too; of a field `apart`, only that it holds something. Its
  * fields go in the order of their names, whichever order its runtime wrote them in, so the ids in it are named alike.
  */
-export const alike = (
-  value: unknown,
-  text: (text: string) => string,
-  apart: (field: string, value: unknown) => boolean = () => false,
-): unknown => {
-  if (typeof value === 'string') return text(value)
-  if (value instanceof Uint8Array) return Buffer.from(value).toString('hex')
-  if (Array.isArray(value)) return value.map((one) => alike(one, text, apart))
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(
-      Object.entries(value)
-        .toSorted(([a], [b]) => (a < b ? -1 : 1))
-        .flatMap(([field, one]) =>
-          one === undefined ? [] : [[text(field), one !== null && apart(field, one) ? `<${field}>` : alike(one, text, apart)]],
-        ),
-    )
-  return value
-}
+export const alike = said((value) => Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+
+/** As `alike`, of a table's row: its columns stay in their order, which the rows are put in order by. */
+export const rowAlike = said(Object.entries)
 
 /**
  * A value as text to put it in order by: each object's fields by their names, as two runtimes may write the same one's in
