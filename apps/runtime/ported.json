@@ -1732,7 +1732,8 @@
     },
     "packages/runtime/tests/agents/tools/workerSkills.test.ts": {
       "rust": ["apps/runtime/crates/place/src/agents/tools/worker.rs"],
-      "owed": "The transfer to a worker comes with workers.",
+      "owed": "The transfer to a worker comes with workers."
+    },
     "packages/runtime/tests/read/queries/checksWent.test.ts": {
       "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/checksWent.json"]
