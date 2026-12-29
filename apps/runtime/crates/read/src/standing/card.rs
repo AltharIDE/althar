@@ -366,7 +366,7 @@ pub fn card(
     let reads = !reviewing.is_null() && links.changes.is_empty();
     let made = reads && facts.details && {
         let said = on_git(facts, task_id, true, false)?;
-        said.commits > 0 || said.files > 0
+        said.commits > 0 || !said.files.is_empty()
     };
     let ends_in_change = ["draft", "ready", "none"].contains(&task.said("end"));
     let kind = if reads && !made {

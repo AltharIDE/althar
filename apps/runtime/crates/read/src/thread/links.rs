@@ -85,8 +85,6 @@ pub fn links(
     let first = issues.first();
     let mut put = |key: &str, value: Value| said.insert(key.to_owned(), value);
     put("issue", first.and_then(Issue::summary).unwrap_or_default());
-    let connection = first.and_then(|issue| issue.connection_id.clone());
-    put("issueConnection", connection.into());
     // It does only part of its issue: its merge comments rather than closing it.
     if first.is_some_and(|issue| issue.part_of) {
         put("issuePartOf", true.into());

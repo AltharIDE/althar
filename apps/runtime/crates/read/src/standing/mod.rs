@@ -3,7 +3,7 @@
 
 pub mod asked;
 pub(crate) mod branches;
-mod card;
+pub(crate) mod card;
 mod checks;
 mod conflict;
 mod errand_words;

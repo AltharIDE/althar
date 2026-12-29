@@ -15,6 +15,7 @@ use super::on_git::{
     Against, Ahead, AskedAgainst, AskedAhead, AskedOfTrees, OnTrees, against, ahead, on_trees,
 };
 use super::unshipped::{Building, Shipping, Unshipped, nothing_built, unshipped};
+use crate::thread::runnables::runs;
 use althar_rt_place::host_places::{Connected, Host, host_of};
 use althar_rt_place::worktrees::diffs::changed_files;
 use althar_rt_store::evidence::Handed;
@@ -42,6 +43,12 @@ pub enum Question {
         path: PathBuf,
         root: PathBuf,
         branch: String,
+    },
+    /// The command a repository runs by from a folder, or from another where that isn't there, in a folder of it.
+    Runs {
+        root: PathBuf,
+        instead: PathBuf,
+        within: Option<String>,
     },
     /// The branches a plan offers to work toward.
     Toward(Repository),
@@ -77,6 +84,7 @@ pub enum Answer {
     Hosts(Vec<Option<Host>>),
     /// Their paths, none where git failed.
     Changed(Vec<String>),
+    Runs(Option<String>),
     /// Its default branch, and those of its remote.
     Toward(String, Vec<String>),
     Checkout(String),
@@ -179,6 +187,18 @@ impl Asked {
         }
     }
 
+    pub fn runs(&self, root: PathBuf, instead: PathBuf, within: Option<String>) -> Option<String> {
+        let question = Question::Runs {
+            root,
+            instead,
+            within,
+        };
+        match self.of(question) {
+            Some(Answer::Runs(said)) => said,
+            _ => None,
+        }
+    }
+
     pub fn toward(&self, repository: Repository) -> (String, Vec<String>) {
         let default = repository.base.clone().unwrap_or_else(|| "main".to_owned());
         match self.of(Question::Toward(repository)) {
@@ -242,6 +262,15 @@ async fn answer(git: &Git, question: &Question) -> Answer {
             let head = git.commit_of(path, "HEAD").await.unwrap_or_default();
             let is_in = !head.is_empty() && git.in_branch_or_its_remote(root, &head, branch).await;
             Answer::Is(is_in)
+        }
+        Question::Runs {
+            root,
+            instead,
+            within,
+        } => {
+            let (root, instead, within) = (root.clone(), instead.clone(), within.clone());
+            let read = move || runs(&root, &instead, within.as_deref());
+            Answer::Runs(tokio::task::spawn_blocking(read).await.ok().flatten())
         }
         Question::Toward(repository) => {
             let (base, branches) = toward(git, repository).await;
