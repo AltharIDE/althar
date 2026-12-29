@@ -5,14 +5,13 @@ import {
   keeperOf,
   runsOf,
   sameServer,
-  setUpOf,
   type ServerSpec,
   SYNCED_AGENTS,
   type SyncedAgent,
 } from '@althar/provider-adapters'
 import { Duration, Effect, Option, Schema } from 'effect'
 
-import { expandedSpec, repositoryServerOn, repositoryServersOf, signInOf, syncIo } from '../../agents/tools/agentTools'
+import { expandedSpec, markOf, repositoryServerOn, repositoryServersOf, signInOf, syncIo } from '../../agents/tools/agentTools'
 import { readHealth } from '../../agents/tools/mcpHealth'
 import { mask } from '../../agents/tools/mcpLines'
 import { type Probed, probeServer } from '../../agents/tools/mcpProbe'
@@ -113,7 +112,7 @@ export const serverDetail = (
       return {
         name,
         runs: runsOf(mask(spec)),
-        setUp: setUpOf(spec),
+        setUp: yield* markOf(spec),
         files: [file],
         tools: probed.tools,
         toolsWhy: probed.tools === null ? probed.why : null,

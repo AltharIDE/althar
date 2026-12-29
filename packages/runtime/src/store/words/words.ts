@@ -108,6 +108,8 @@ const mcpWhy = (left: LeftOut, worker: string): string => {
       return `${worker} is still getting ${programName(left.program)} ready for ${left.name}.`
     case 'unreachable':
       return `${left.name} can’t be reached from ${worker}.`
+    case 'checkout':
+      return `${left.name} runs from the project’s own checkout, which ${worker} doesn’t have.`
   }
 }
 

@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -37,7 +38,7 @@ import {
 } from '@althar/provider-adapters'
 import { listInstalls, parseFrontmatter, setActive } from '@althar/skills'
 import { Effect, Option, Schema } from 'effect'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, type SqlError } from 'effect/sql'
 
 import { RuntimeConfig, type RuntimeOptions } from '../../store/instance/config'
 import { Installs } from '../installs/installs'
@@ -120,6 +121,23 @@ const offInOf = (roles: Roles, kind: 'server' | 'skill', name: string): Array<st
 /** What the roles of a repository's own server are kept by: never the same as a person's server of the same name. */
 export const toolKey = (name: string, repository: string | null) => (repository === null ? name : `@${repository}/${name}`)
 
+/** What the workspace keeps the key of its set-ups' marks by (`markOf`). */
+const MARK_KEY = 'mcp_set_up_key'
+
+/** The workspace's own key for its set-ups' marks, made as it is first needed. No client is given it. */
+const markKey = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const read = sql<{ value: string }>`SELECT value FROM settings WHERE key = ${MARK_KEY}`
+  const [kept] = yield* read
+  if (kept !== undefined) return kept.value
+  const made = { key: MARK_KEY, value: randomBytes(32).toString('hex'), updatedAt: yield* timestamp }
+  yield* sql`INSERT INTO settings ${sql.insert(made)} ON CONFLICT (key) DO NOTHING`
+  return (yield* read)[0]?.value ?? made.value
+})
+
+/** The mark of a repository's own server's set-up, as clients name it and the person's choice is kept with it (`setUpOf`). */
+export const markOf = (spec: ServerSpec) => Effect.map(markKey, (key) => setUpOf(spec, key))
+
 const writeRoles = (change: (roles: Roles) => Roles) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -130,12 +148,16 @@ const writeRoles = (change: (roles: Roles) => Roles) =>
       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
   })
 
+/** The latest choice under way for each server or skill, by its workspace's database. */
+const choices = new WeakMap<SqlClient.SqlClient, Map<string, symbol>>()
+
 /**
  * Which roles get a server or skill. A repository's own server is chosen as it is set up now: what its `.mcp.json`
  * says it runs is kept with the choice (`runs`), which holds only while it still says so (`repositoryRoles`). `seen` is
  * the set-up the person saw as they chose (a row's `setUp`): turned on as another than the file has now, or as none, it
  * is refused, and so is one the file doesn't have, each leaving what was chosen before as it was. Turning it off is always
- * taken.
+ * taken, and reads no file. `write` is how the choice is written, such as in a transaction that says it: the file is read
+ * before it, never within. Of two choices for one server, the later stands, whichever's file is read first.
  */
 export const setToolRoles = (
   kind: 'server' | 'skill',
@@ -144,28 +166,56 @@ export const setToolRoles = (
   projectId: string | null,
   repository: string | null = null,
   seen?: string,
+  write: <A, E, R>(choice: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError | Schema.SchemaError, R> = (choice) => choice,
 ) =>
   Effect.gen(function* () {
     const own = kind === 'server' && repository !== null
-    const spec = own ? (yield* repositoryServersOf(repository)).find((one) => one.name === name) : undefined
-    if (own && chosen.length > 0 && (spec === undefined || seen !== setUpOf(spec)))
-      return yield* Effect.fail(codedError({ _tag: 'ServerRefused', why: spec === undefined ? 'not_in_repository' : 'changed', name }))
-    yield* writeRoles((roles) => {
-      const key = toolKey(name, repository)
-      const { runs, ...before } = (roles[kind][key] ?? {}) as Roles['server'][string]
-      // What was chosen for another set-up goes with it: no role of an earlier choice takes this one's.
-      const kept = own && runs !== (spec === undefined ? undefined : setUpOf(spec)) ? {} : before
-      return {
-        ...roles,
-        [kind]: {
-          ...roles[kind],
-          [key]: {
-            ...(projectId === null ? { ...kept, all: [...chosen] } : { ...kept, projects: { ...kept.projects, [projectId]: [...chosen] } }),
-            ...(spec === undefined ? {} : { runs: setUpOf(spec) }),
-          },
-        },
+    const key = toolKey(name, repository)
+    const sql = yield* SqlClient.SqlClient
+    const latest = choices.get(sql) ?? new Map<string, symbol>()
+    choices.set(sql, latest)
+    const at = `${kind} ${key} ${projectId ?? ''}`
+    const mine = Symbol(at)
+    latest.set(at, mine)
+    const choose = Effect.gen(function* () {
+      let mark: string | undefined
+      if (own && chosen.length > 0) {
+        const spec = (yield* repositoryServersOf(repository)).find((one) => one.name === name)
+        mark = spec === undefined ? undefined : yield* markOf(spec)
+        if (mark === undefined || seen !== mark)
+          return yield* Effect.fail(codedError({ _tag: 'ServerRefused', why: mark === undefined ? 'not_in_repository' : 'changed', name }))
+        // Chosen again, or turned off, while its file was read: that is what the person wants now.
+        if (latest.get(at) !== mine) return
       }
+      yield* write(
+        writeRoles((roles) => {
+          const { runs, ...before } = (roles[kind][key] ?? {}) as Roles['server'][string]
+          // What was chosen for another set-up goes with it: no role of an earlier choice takes this one's. Turned off for
+          // every project, nothing of it is kept.
+          const kept = own && (chosen.length === 0 ? projectId === null : runs !== mark) ? {} : before
+          const held = mark ?? (projectId === null ? undefined : runs)
+          return {
+            ...roles,
+            [kind]: {
+              ...roles[kind],
+              [key]: {
+                ...(projectId === null
+                  ? { ...kept, all: [...chosen] }
+                  : { ...kept, projects: { ...kept.projects, [projectId]: [...chosen] } }),
+                ...(own && held !== undefined ? { runs: held } : {}),
+              },
+            },
+          }
+        }),
+      )
     })
+    yield* choose.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (latest.get(at) === mine) latest.delete(at)
+        }),
+      ),
+    )
   })
 
 /** One project's mark pressed out (no role gets it there) or back in (its project's choice cleared, so the roles apply again). */
@@ -179,8 +229,8 @@ export const setToolInProject = (kind: 'server' | 'skill', name: string, project
     }
   })
 
-/** The project's repositories' roots on this computer: the project's own checkouts, never a pull request's. */
-export const repositoryRoots = (projectId: string) =>
+/** Where the project's repositories are on this computer, whether or not each is there now. */
+const rootsKept = (projectId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const rows = yield* sql<{ path: string }>`
@@ -190,20 +240,23 @@ export const repositoryRoots = (projectId: string) =>
         AND l.device_id = (SELECT id FROM devices ORDER BY created_at, id LIMIT 1)
       WHERE b.project_id = ${projectId} AND b.detached_at IS NULL
       ORDER BY b.created_at, b.rowid`
-    return rows.map((row) => row.path).filter((path) => existsSync(path))
+    return rows.map((row) => row.path)
   })
+
+/** The project's repositories' roots on this computer: the project's own checkouts, never a pull request's. */
+export const repositoryRoots = (projectId: string) => Effect.map(rootsKept(projectId), (roots) => roots.filter((path) => existsSync(path)))
 
 /**
  * A repository's own servers, from its `.mcp.json`, the first of a name kept. Each runs a command the person hasn't
  * chosen, so it is in no role until they turn it on: ADR-097 leaves whether to trust it to the agent's own call, and
- * Althar gives it to no agent on its own.
+ * Althar gives it to no agent on its own. Each is started in the checkout its file is in (`cwd`).
  */
 export const repositoryServersOf = (projectId: string) =>
-  Effect.map(repositoryRoots(projectId), (roots) => {
+  Effect.gen(function* () {
+    const roots = yield* rootsKept(projectId)
+    const read = yield* Effect.promise(() => Promise.all(roots.map(repositoryServers)))
     const found: Array<ServerSpec> = []
-    for (const root of roots)
-      for (const spec of repositoryServers(root))
-        if (spec.name !== 'althar' && !found.some((one) => one.name === spec.name)) found.push(spec)
+    for (const spec of read.flat()) if (spec.name !== 'althar' && !found.some((one) => one.name === spec.name)) found.push(spec)
     return found
   })
 
@@ -212,9 +265,14 @@ export const repositoryServersOf = (projectId: string) =>
  * when they chose (`setUpOf`). Their choice is of what it ran then: one whose command, arguments, environment or address
  * changed since is in no role until they turn it on again, and so is one chosen before its set-up was kept.
  */
-const repositoryRoles = (roles: Roles, spec: ServerSpec, project: string, projectId: string | null): ReadonlyArray<ToolRole> => {
-  const key = toolKey(spec.name, project)
-  return roles.server[key]?.runs === setUpOf(spec) ? rolesOf(roles, 'server', key, projectId, []) : []
+const repositoryRoles = (
+  roles: Roles,
+  { name, mark }: { readonly name: string; readonly mark: string },
+  project: string,
+  projectId: string | null,
+): ReadonlyArray<ToolRole> => {
+  const key = toolKey(name, project)
+  return roles.server[key]?.runs === mark ? rolesOf(roles, 'server', key, projectId, []) : []
 }
 
 /**
@@ -223,7 +281,10 @@ const repositoryRoles = (roles: Roles, spec: ServerSpec, project: string, projec
  * set-up it would run (`coordinator/tools/mcpAdd.ts`).
  */
 export const repositoryServerOn = (spec: ServerSpec, projectId: string) =>
-  Effect.map(readRoles, (roles) => repositoryRoles(roles, spec, projectId, projectId).length > 0)
+  Effect.map(
+    Effect.all([readRoles, markOf(spec)]),
+    ([roles, mark]) => repositoryRoles(roles, { name: spec.name, mark }, projectId, projectId).length > 0,
+  )
 
 /**
  * A repository's own server the person turned on for a role, which its file no longer sets up as it did then: its name,
@@ -909,13 +970,14 @@ export const agentTools = (projectId: string | null) =>
           }>`SELECT id FROM projects WHERE archived_at IS NULL ORDER BY created_at, id`).map((row) => row.id)
         : [projectId]
     for (const project of projectIds)
-      for (const spec of yield* repositoryServersOf(project))
+      for (const spec of yield* repositoryServersOf(project)) {
+        const mark = yield* markOf(spec)
         servers.push({
           name: spec.name,
           about: runsOf(mask(spec)),
           sources: [{ from: 'repository', where: '.mcp.json' }],
-          roles: [...repositoryRoles(roles, spec, project, projectId)],
-          setUp: setUpOf(spec),
+          roles: [...repositoryRoles(roles, { name: spec.name, mark }, project, projectId)],
+          setUp: mark,
           // Sync never carries a repository's own: it is in none of the person's agents' files.
           here: eachSynced(() => 'missing'),
           offIn: [],
@@ -926,6 +988,7 @@ export const agentTools = (projectId: string | null) =>
           home: null,
           from: null,
         })
+      }
     const serverSync: SyncView = {
       on: record.on,
       settle: plan.settle.map(settleOf),
@@ -1016,7 +1079,14 @@ export const expanded = (values: Readonly<Record<string, string>> | undefined) =
 /** A server as a session takes it; none for one it can't call (an SSE server, which ACP gives no way to). */
 const sessionServer = (spec: ServerSpec): McpServer | undefined =>
   spec.transport === 'stdio'
-    ? { type: 'stdio', name: spec.name, command: spec.command ?? '', args: spec.args ?? [], env: expanded(spec.env) }
+    ? {
+        type: 'stdio',
+        name: spec.name,
+        command: spec.command ?? '',
+        args: spec.args ?? [],
+        env: expanded(spec.env),
+        ...(spec.cwd === undefined ? {} : { cwd: spec.cwd }),
+      }
     : spec.transport === 'http'
       ? {
           type: 'http',
@@ -1067,12 +1137,12 @@ export const sessionServers = (role: ToolRole, projectId: string, http: boolean,
     const given: Array<McpServer> = []
     const changed: Array<ChangedServer> = []
     // The programs of every server this project's sessions get, whatever the role, as they start them: what its workers
-    // look for ahead of a start.
+    // look for ahead of a start. A repository's own runs in its checkout, which no worker has.
     const programs: Array<string> = []
     const give = (spec: ServerSpec, its: ReadonlyArray<ToolRole>) => {
       if (its.length === 0) return
       const server = sessionServer(spec)
-      const program = server?.type === 'stdio' ? programOf(server.command) : undefined
+      const program = server?.type === 'stdio' && server.cwd === undefined ? programOf(server.command) : undefined
       if (program !== undefined) programs.push(program)
       if (server !== undefined && its.includes(role) && (server.type === 'stdio' || http)) given.push(server)
     }
@@ -1087,10 +1157,11 @@ export const sessionServers = (role: ToolRole, projectId: string, http: boolean,
         // One of the person's own of the same name is theirs: a session gets one server by a name.
         if (seen.has(spec.name)) continue
         seen.add(spec.name)
-        const its = repositoryRoles(roles, spec, projectId, projectId)
+        const mark = yield* markOf(spec)
+        const its = repositoryRoles(roles, { name: spec.name, mark }, projectId, projectId)
         give(spec, its)
         if (its.length === 0 && rolesOf(roles, 'server', toolKey(spec.name, projectId), projectId, []).includes(role))
-          changed.push({ name: spec.name, setUp: setUpOf(spec), runs: runsOf(mask(spec)) })
+          changed.push({ name: spec.name, setUp: mark, runs: runsOf(mask(spec)) })
       }
       // Those turned on that this read of the file no longer has.
       const prefix = toolKey('', projectId)

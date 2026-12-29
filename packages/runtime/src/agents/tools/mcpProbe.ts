@@ -123,7 +123,7 @@ const probeStdio = (spec: ServerSpec, limits: ProbeLimits, version: string): Pro
     let child: ChildProcess
     try {
       child = spawn(spec.command ?? '', [...(spec.args ?? [])], {
-        cwd: tmpdir(),
+        cwd: spec.cwd ?? tmpdir(),
         env: { ...commandEnv(homedir(), process.env), ...spec.env },
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',

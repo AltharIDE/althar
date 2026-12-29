@@ -507,7 +507,7 @@ export const noticeWords = (content: {
 
 /** An MCP server a lead started without on its worker, and why, as the runtime kept it on its line. */
 type LeftOut =
-  | { readonly name: string; readonly why: 'update' | 'unreachable' }
+  | { readonly name: string; readonly why: 'update' | 'unreachable' | 'checkout' }
   | { readonly name: string; readonly why: 'missing' | 'checking'; readonly program: string }
 
 /** Each MCP server a lead started without on its worker, as the runtime kept it on its line; none where it can't be read. */
@@ -520,7 +520,7 @@ const leftOutOf = (kept: string | undefined): ReadonlyArray<LeftOut> => {
       const { name, why, program } = server as Record<string, unknown>
       if (typeof name !== 'string' || name === '') return undefined
       if ((why === 'missing' || why === 'checking') && typeof program === 'string' && program !== '') return { name, why, program }
-      if (why === 'update' || why === 'unreachable') return { name, why }
+      if (why === 'update' || why === 'unreachable' || why === 'checkout') return { name, why }
       return undefined
     })
     // A why this window doesn't know, from a newer workspace: its English is what shows.

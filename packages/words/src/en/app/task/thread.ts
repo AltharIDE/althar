@@ -286,6 +286,8 @@ const notices = {
     checking: (server: string, worker: string, program: string) => `${worker} is still getting ${program} ready for ${server}.`,
     /** A server at an address the workspace couldn't pass on to the worker. */
     unreachable: (server: string, worker: string) => `${server} can’t be reached from ${worker}.`,
+    /** A repository's own server, which starts in the project's checkout on the workspace's computer. */
+    checkout: (server: string, worker: string) => `${server} runs from the project’s own checkout, which ${worker} doesn’t have.`,
   },
 }
 

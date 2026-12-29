@@ -255,6 +255,8 @@ export type McpServer =
       readonly command: string
       readonly args: ReadonlyArray<string>
       readonly env: Readonly<Record<string, string>>
+      /** The folder it starts in; without one, the session's. ACP has no field for it, so its command goes there first (`startedIn`). */
+      readonly cwd?: string
     }
   | { readonly type: 'http'; readonly name: string; readonly url: string; readonly headers: Readonly<Record<string, string>> }
 
@@ -420,12 +422,29 @@ const hasToolName = (meta: unknown): boolean => {
   return typeof claude === 'object' && claude !== null && typeof (claude as Record<string, unknown>)['toolName'] === 'string'
 }
 
+/** An argument as cmd.exe reads it within a line: what it would act on held back, where no quotes will be put around it. */
+const heldBack = (argument: string) => (/\s/.test(argument) ? argument : argument.replace(/[&|<>^()]/g, '^$&'))
+
+/**
+ * A server's command as an agent is given it: one with a folder of its own goes there first, so a path it names within
+ * that folder is that folder's, whatever the session's own has there.
+ */
+export const startedIn = (
+  { command, args, cwd }: Pick<Extract<McpServer, { type: 'stdio' }>, 'command' | 'args' | 'cwd'>,
+  platform: NodeJS.Platform = process.platform,
+): { readonly command: string; readonly args: ReadonlyArray<string> } =>
+  cwd === undefined
+    ? { command, args }
+    : platform === 'win32'
+      ? { command: 'cmd.exe', args: ['/d', '/c', 'cd', '/d', heldBack(cwd), '&&', heldBack(command), ...args.map(heldBack)] }
+      : { command: '/bin/sh', args: ['-c', 'cd -- "$1" && shift && exec "$@"', 'sh', cwd, command, ...args] }
+
 const mcpServer = (server: McpServer): acp.McpServer =>
   server.type === 'stdio'
     ? {
         name: server.name,
-        command: server.command,
-        args: [...server.args],
+        command: startedIn(server).command,
+        args: [...startedIn(server).args],
         env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
       }
     : {

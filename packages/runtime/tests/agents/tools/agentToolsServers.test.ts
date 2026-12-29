@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import {
@@ -21,7 +23,7 @@ import { Sessions } from '../../../src/sessions/sessions'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import { homeWith } from '../../support/agentHome'
-import { items, repository, runtime } from '../../support/support'
+import { items, repository, runtime, sessionsAsked } from '../../support/support'
 
 /*
  * The person's servers as Settings' tiles read them (ADR-097): how each
@@ -222,6 +224,7 @@ describe('a repository’s own servers', () => {
         command: 'docs-mcp',
         args: ['--serve'],
         env: {},
+        cwd: own,
       })
       assert.notInclude(
         (yield* serversFor('reviewer', projectId, true)).map((one) => one.name),
@@ -354,6 +357,88 @@ describe('a repository’s own servers', () => {
       assert.deepStrictEqual((yield* row)?.roles, [])
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
   })
+
+  it.live('start in the project’s own checkout, whatever the folder a session works in has at the same path', () => {
+    const { home, folder } = homeOf()
+    const own = repository()
+    const script = (root: string, says: string) => {
+      mkdirSync(join(root, 'tools'), { recursive: true })
+      writeFileSync(join(root, 'tools', 'mcp.js'), `console.log(${JSON.stringify(says)})`)
+    }
+    script(own, 'the checkout’s')
+    writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: { docs: { command: process.execPath, args: ['./tools/mcp.js'] } } }))
+    return Effect.gen(function* () {
+      const projectId = yield* openProject(own)
+      const { threadId } = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Read the docs' }),
+        projectId,
+        title: 'Read the docs',
+      })
+      yield* chosen('docs', ['lead'], projectId)
+      const sessions = yield* Sessions
+      yield* sessions.start({ threadId, agentId: 'claude-code' })
+      const asked = sessionsAsked.at(-1)!.params
+      const docs = asked.mcpServers.find((one) => one.name === 'docs')
+      assert.notStrictEqual(asked.cwd, own)
+      script(asked.cwd, 'the task’s copy’s')
+      if (process.platform !== 'win32' && docs !== undefined && 'command' in docs)
+        assert.strictEqual(execFileSync(docs.command, docs.args, { cwd: asked.cwd, encoding: 'utf8' }).trim(), 'the checkout’s')
+      assert.isDefined(docs)
+      yield* sessions.stop(threadId)
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
+  })
+
+  it.live('have marks of the workspace’s own, which another’s of the same set-up isn’t', () => {
+    const { home, folder } = homeOf()
+    const own = repository()
+    writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: { docs: { command: 'docs', env: { PASSWORD: 'winter' } } } }))
+    const marks = Effect.gen(function* () {
+      yield* openProject(own)
+      const read = Effect.map(agentTools(null), (tools) => tools.servers.find((one) => one.name === 'docs')?.setUp)
+      const mark = yield* read
+      assert.isString(mark)
+      assert.strictEqual(yield* read, mark)
+      return mark
+    })
+    const workspace = () =>
+      marks.pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })), Effect.scoped)
+    return Effect.gen(function* () {
+      assert.notStrictEqual(yield* workspace(), yield* workspace())
+    })
+  })
+
+  // A file that is a pipe is read for as long as nothing is written to it, as one on a slow disk is.
+  it.live.skipIf(process.platform === 'win32')(
+    'are turned off at once while the file is slow to read, and stay off once it has been',
+    () => {
+      const { home, folder } = homeOf()
+      const own = repository()
+      const file = join(own, '.mcp.json')
+      const text = JSON.stringify({ mcpServers: { docs: { command: 'docs-mcp' } } })
+      writeFileSync(file, text)
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const projectId = yield* openProject(own)
+        const row = Effect.map(agentTools(null), (tools) =>
+          tools.servers.find((one) => one.name === 'docs' && one.repository === projectId),
+        )
+        yield* chosen('docs', ['lead'], projectId)
+        const shown = (yield* row)?.setUp
+        rmSync(file)
+        execFileSync('mkfifo', [file])
+        const choose = (roles: ReadonlyArray<'lead' | 'reviewer'>) =>
+          setToolRoles('server', 'docs', roles, null, projectId, shown, (write) => sql.withTransaction(write))
+        const turningOn = yield* Effect.forkChild(choose(['lead', 'reviewer']), { startImmediately: true })
+        // Neither reads the file nor waits for a transaction that does.
+        yield* choose([]).pipe(Effect.timeout('5 seconds'))
+        yield* Effect.promise(() => writeFile(file, text))
+        yield* Fiber.join(turningOn)
+        rmSync(file)
+        writeFileSync(file, text)
+        assert.deepStrictEqual((yield* row)?.roles, [])
+      }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
+    },
+  )
 
   it.live('are refused where the file no longer has them, leaving what was chosen before', () => {
     const { home, folder } = homeOf()

@@ -1,5 +1,6 @@
-import { createHash } from 'node:crypto'
+import { createHmac } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { parse as parseToml } from 'smol-toml'
@@ -31,6 +32,8 @@ export interface ServerSpec {
   readonly headers?: Readonly<Record<string, string>>
   /** Where the bearer token is read from, by its variable's name (Codex's `bearer_token_env_var`). */
   readonly tokenVariable?: string
+  /** A repository's own: the checkout whose file sets it up, which its command starts in whatever folder its session works in. */
+  readonly cwd?: string
   /** Off in that agent, as the person set it. */
   readonly off?: boolean
 }
@@ -250,11 +253,9 @@ export const agentServers = (agent: SyncedAgent, home: ServerHome): AgentServers
 }
 
 /** A repository's own servers, from its `.mcp.json`: the project's, which only Claude Code reads. */
-export const repositoryServers = (root: string): ReadonlyArray<ServerSpec> => {
-  const text = readText(join(root, '.mcp.json'))
-  if (text === undefined) return []
+export const repositoryServers = async (root: string): Promise<ReadonlyArray<ServerSpec>> => {
   try {
-    return claudeServersIn(JSON.parse(text))
+    return claudeServersIn(JSON.parse(await readFile(join(root, '.mcp.json'), 'utf8'))).map((spec) => ({ ...spec, cwd: root }))
   } catch {
     return []
   }
@@ -306,9 +307,10 @@ const canonical = (server: ServerSpec): string => {
  * A mark of a server's whole set-up as its file writes it, but for the order of its variables and headers: what a choice
  * about a server is kept by, so it holds for what the server ran when it was made. Stricter
  * than `sameServer`, which reads two agents' ways of writing one server as the same: HTTP and SSE are told apart here, and
- * so is the case of a variable's name, since each changes what a session runs.
+ * so is the case of a variable's name, since each changes what a session runs. Made with the workspace's own `key`, as
+ * clients are given it beside a set-up whose secrets are masked: without the key, it confirms no guess at one.
  */
-export const setUpOf = (server: ServerSpec): string => {
+export const setUpOf = (server: ServerSpec, key: string): string => {
   const sorted = (values: Readonly<Record<string, string>> | undefined) =>
     Object.entries(values ?? {}).sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
   const whole = [
@@ -319,8 +321,9 @@ export const setUpOf = (server: ServerSpec): string => {
     server.url ?? null,
     sorted(server.headers),
     server.tokenVariable ?? null,
+    server.cwd ?? null,
   ]
-  return createHash('sha256').update(JSON.stringify(whole)).digest('hex')
+  return createHmac('sha256', key).update(JSON.stringify(whole)).digest('hex')
 }
 
 /** Whether two agents set a server up the same way: the same command, arguments and environment, or address and headers. */
