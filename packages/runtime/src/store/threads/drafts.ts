@@ -236,6 +236,12 @@ export const callEnded = (state: Drafts, callId: string, ok: boolean): Drafts =>
   )
 }
 
+/** The task a plan's call followed in `before` was planning, as its draft has it `now`, once the call has ended; null for any other call. */
+export const planTaskOf = (before: Drafts | undefined, callId: string, now: Drafts | undefined): string | null => {
+  const call = before?.calls.get(callId)
+  return call?.tool === 'propose_plan' ? (now?.drafts.find((draft) => draft.key === call.draft)?.taskId ?? null) : null
+}
+
 /**
  * draft_task made a task: the draft it was is that task now. It is the
  * draft of that title still waiting for its task, else the oldest waiting;

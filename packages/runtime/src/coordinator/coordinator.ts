@@ -133,6 +133,7 @@ import {
   drafted as draftMade,
   heldDraft,
   plannedAnyway,
+  planTaskOf,
   type Drafts,
   inputWritten,
   noDrafts,
@@ -1283,14 +1284,11 @@ export class Coordinator extends Context.Service<
           }
           const ok = endingOf(call)
           if (ok !== undefined) {
-            const ending = draftsBy.get(threadId)?.calls.get(call.toolCallId)
+            const before = draftsBy.get(threadId)
             yield* redraft(threadId, (drafts) => callEnded(drafts, call.toolCallId, ok))
             // A plan's call can fail after its plan was proposed (a preset that didn't apply): the plan is in, and its card.
             // Only a plan made says so: a task discarded before its call failed is no longer a draft, yet has none.
-            const taskId =
-              !ok && ending?.tool === 'propose_plan'
-                ? (draftsBy.get(threadId)?.drafts.find((draft) => draft.key === ending.draft)?.taskId ?? null)
-                : null
+            const taskId = ok ? null : planTaskOf(before, call.toolCallId, draftsBy.get(threadId))
             if (taskId !== null && (yield* planMade(taskId))) yield* redraft(threadId, (drafts) => plannedAnyway(drafts, taskId))
           }
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not follow a task as it was drafted', cause)))
