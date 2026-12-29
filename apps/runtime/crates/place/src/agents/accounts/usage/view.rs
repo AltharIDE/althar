@@ -41,15 +41,20 @@ fn read_at(held: &Held, now: i64) -> Option<String> {
         .or_else(|| held.observed_at.clone())
 }
 
+/// A window's kind, as the contract has it.
+pub(crate) fn window_kind(kind: WindowKind) -> UsageWindowKind {
+    match kind {
+        WindowKind::FiveHour => UsageWindowKind::FiveHour,
+        WindowKind::Weekly => UsageWindowKind::Weekly,
+        WindowKind::Monthly => UsageWindowKind::Monthly,
+        WindowKind::Other => UsageWindowKind::Other,
+    }
+}
+
 fn window_view(one: &Dated) -> UsageWindow {
     let window = &one.window;
     UsageWindow {
-        kind: match window.kind {
-            WindowKind::FiveHour => UsageWindowKind::FiveHour,
-            WindowKind::Weekly => UsageWindowKind::Weekly,
-            WindowKind::Monthly => UsageWindowKind::Monthly,
-            WindowKind::Other => UsageWindowKind::Other,
-        },
+        kind: window_kind(window.kind),
         label: window.label.clone(),
         used_percent: window.used_percent.into(),
         resets_at: window.resets_at.clone(),

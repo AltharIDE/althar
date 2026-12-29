@@ -1,16 +1,39 @@
 //! What the person changes of a project that is only its own rows (packages/runtime/src/workspace/projects/projects.ts):
 //! its name, its ink, the tracker it is bound to, and a repository left out of it. Each is one of the project's own
-//! facts, so every read of the project reads again.
+//! facts, so every read of the project reads again. The folders a project comes from are granted in [`grants`].
+
+pub mod grants;
+
+use std::path::Path;
 
 use althar_domain::AggregateType;
 use althar_kit::errors::{ErrorCode, ProjectRefusal};
+use althar_kit::files::real_path;
 use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::ledger::Table;
 use althar_record::{Fact, Writing, fields, set, sql};
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Instance};
+use althar_rt_store::{ActError, Instance, ReadError};
 use althar_wire::generated::{ProjectInk, ProjectTracker};
+
+/// Looks at the disk off the threads that answer.
+pub(crate) async fn on_disk<T: Send + 'static>(
+    look: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ReadError> {
+    let looked = tokio::task::spawn_blocking(look).await;
+    looked.map_err(|stopped| ReadError::unreadable("the disk", stopped))
+}
+
+/// The path as the disk has it, its links followed, as git names a repository's root; itself where it isn't there. It waits
+/// on the disk.
+pub(crate) fn real(path: &str) -> String {
+    let real = real_path(Path::new(path));
+    real.map_or_else(
+        |_| path.to_owned(),
+        |real| real.to_string_lossy().into_owned(),
+    )
+}
 
 /// Who changes a project, and by which command.
 pub struct By<'a> {

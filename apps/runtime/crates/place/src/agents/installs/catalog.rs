@@ -14,7 +14,7 @@ use althar_domain::AggregateType;
 use althar_kit::background::Work;
 use althar_kit::errors::AgentConnectionRefusedWhy as Why;
 use althar_kit::js::{patterns, trim};
-use althar_record::{Change, Lane, WriteError, Writing, sql};
+use althar_record::{Cause, Change, Lane, WriteError, Writing, sql};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::redact::redact;
@@ -150,7 +150,7 @@ pub struct CatalogParts {
 
 /// The agents a person connects. Cloning it shares it.
 #[derive(Clone)]
-pub struct AgentCatalog(Arc<Shared>);
+pub struct AgentCatalog(Arc<Shared>, Option<Cause>);
 
 struct Shared {
     parts: CatalogParts,
@@ -315,11 +315,14 @@ impl AgentCatalog {
                 }
             }
         }
-        let own = Self(Arc::new(Shared {
-            parts,
-            changing: tokio::sync::Mutex::default(),
-            held: Mutex::new(held),
-        }));
+        let own = Self(
+            Arc::new(Shared {
+                parts,
+                changing: tokio::sync::Mutex::default(),
+                held: Mutex::new(held),
+            }),
+            None,
+        );
         own.settle();
         Ok(own)
     }
@@ -353,6 +356,16 @@ impl AgentCatalog {
         }
     }
 
+    /// It as a command changes it: what it writes names who asked and the command. What goes on after the command, a check
+    /// or a refresh, names neither.
+    pub fn caused(&self, cause: Cause) -> Self {
+        Self(self.0.clone(), Some(cause))
+    }
+
+    fn uncaused(&self) -> Self {
+        Self(self.0.clone(), None)
+    }
+
     fn held(&self) -> MutexGuard<'_, Held> {
         self.0.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -383,7 +396,7 @@ impl AgentCatalog {
     ) -> Result<i64, WriteError> {
         let next = self.held().revision + 1;
         let device = self.device().to_owned();
-        let writing = self.base().ledger.write(None, move |writing| {
+        let writing = self.base().ledger.write(self.1.clone(), move |writing| {
             change(writing)?;
             upsert(writing, &format!("acp-revision:{device}"), next.to_string())?;
             writing.notify(&Change {
@@ -409,7 +422,7 @@ impl AgentCatalog {
     pub fn read(&self, refresh: bool) -> View {
         let mut held = self.held();
         if refresh && !std::mem::replace(&mut held.refreshing, true) {
-            let own = self.clone();
+            let own = self.uncaused();
             let base = self.base();
             let work = async move { own.refresh().await };
             (base.background).fork("AgentCatalog.refresh", &base.scope, work);
@@ -612,7 +625,7 @@ impl AgentCatalog {
             .map_err(|error| unsaved(&error))?;
         self.base().agents.remove(id);
         let agent = Arc::new(self.agent(&checking.connection));
-        let (own, base) = (self.clone(), self.base());
+        let (own, base) = (self.uncaused(), self.base());
         let mut held = self.held();
         held.marks += 1;
         let mark = held.marks;

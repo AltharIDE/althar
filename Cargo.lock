@@ -208,6 +208,7 @@ dependencies = [
 name = "althar-rt-api"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-domain",
  "althar-git",
  "althar-kit",
@@ -379,6 +380,7 @@ dependencies = [
 name = "althar-runtime"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-domain",
  "althar-git",
  "althar-kit",
@@ -390,8 +392,10 @@ dependencies = [
  "althar-rt-store",
  "althar-rt-workflow",
  "althar-rules",
+ "althar-web",
  "althar-wire",
  "base64 0.22.1",
+ "futures-util",
  "jiff 1.1.1",
  "ring",
  "rusqlite",

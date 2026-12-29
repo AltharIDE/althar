@@ -16,7 +16,8 @@ use rusqlite::Connection;
 
 use super::names::tail_of;
 use crate::preset_parts::built_in;
-use choice::{ModelPick, PresetModels};
+use choice::ModelPick;
+pub use choice::PresetModels;
 
 /// A preset the person has.
 #[derive(Clone, Debug, PartialEq)]

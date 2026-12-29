@@ -6,10 +6,12 @@
 use althar_agents::registry::PaidBy;
 use althar_agents::sign_in::SignInStatus;
 use althar_rt_store::ActError;
+use althar_wire::generated as wire;
 
 use super::names::{is_agent_default, known_model_name};
 use super::offered::takes_work;
 use crate::agents::accounts::limits::{Limits, Pick, Room, named, on_plan_provider, through};
+use crate::agents::accounts::usage::window_kind;
 
 /// A model's room, on the account work on it would start on.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +27,24 @@ pub struct ModelRoom {
     /// Marked out of usage by the one rule steering goes by, until when: the figure is its last read, which the picker
     /// mustn't pass for room.
     pub out_until: Option<String>,
+}
+
+impl From<ModelRoom> for wire::ModelRoom {
+    fn from(of: ModelRoom) -> Self {
+        Self {
+            agent_id: of.room.agent_id,
+            account_id: of.room.account_id,
+            account_name: of.account_name,
+            model: of.model,
+            several: of.several,
+            left_percent: of.room.left_percent.into(),
+            resets_at: of.room.resets_at,
+            kind: window_kind(of.room.kind),
+            label: of.room.label,
+            out_until: of.out_until,
+            extra: Default::default(),
+        }
+    }
 }
 
 /// The rooms of every model work can be given, in a project where one is named.

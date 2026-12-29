@@ -7,6 +7,8 @@ pub mod installs;
 pub mod models;
 mod probing;
 pub mod reaching;
+pub mod services;
+mod status;
 
 use std::sync::{Arc, PoisonError, RwLock};
 

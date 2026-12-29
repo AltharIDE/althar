@@ -2,6 +2,8 @@
 //! serves, by area, each reading through the layers below ([`Services`]); the one place a failure becomes the contract's
 //! error ([`errors`]); and the router ([`router`]), which gives a call to its handler, or refuses one not served yet.
 
+mod accounts;
+mod agent_words;
 mod commanded;
 pub mod commands;
 mod devices;
@@ -10,6 +12,7 @@ mod git_words;
 mod home;
 mod keeps;
 mod marks;
+mod models;
 mod presets;
 mod projects;
 mod receipts;
@@ -26,14 +29,26 @@ use std::sync::Arc;
 use althar_kit::background::AfterOpen;
 use althar_protocol::Caller;
 use althar_record::Ledger;
+use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::policy::permissions::Permissions;
+use althar_rt_place::projects::grants::Grants;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_store::{Lane, ReadError};
 use althar_wire::server::Answered;
+use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
 pub use commands::ApiCommands;
 pub use router::Api;
+
+/// The folders of this computer a call may name, each by the grant the person's choice of it made.
+#[derive(Default)]
+pub struct GrantedFolders {
+    pub grants: Grants,
+}
+
+/// Opens a terminal of the person's that runs a line, and says whether it did.
+pub type OpenTerminal = Arc<dyn Fn(String) -> BoxFuture<'static, bool> + Send + Sync>;
 
 /// What the handlers answer from. One a runtime, behind an `Arc`.
 pub struct Services {
@@ -46,6 +61,12 @@ pub struct Services {
     pub commands: Arc<ApiCommands>,
     /// Every session's requests for leave, and what of them waits on the person.
     pub permissions: Permissions,
+    /// The agents: their programs, the person's accounts of each, and the models they offer.
+    pub agents: AgentServices,
+    /// The folders granted this launch.
+    pub folders: GrantedFolders,
+    /// Where the app can open one here.
+    pub open_terminal: Option<OpenTerminal>,
     /// Moved each time the feed grows by what this runtime writes, so a watch reads it at once.
     pub grown: watch::Receiver<u64>,
 }

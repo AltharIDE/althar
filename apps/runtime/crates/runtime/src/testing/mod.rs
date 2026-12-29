@@ -4,6 +4,7 @@
 //! (packages/runtime/src/api/testing). Compiled only with the feature `testing`, which no build for people has, and
 //! started only where `ALTHAR_TEST_CONTROL` is set.
 
+pub mod agents;
 pub mod control;
 pub mod stand;
 

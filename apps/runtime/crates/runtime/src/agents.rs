@@ -1,0 +1,353 @@
+//! The agents as this computer has them, given to their services (apps/desktop/src/runtime/runtime.ts, `options`): the
+//! registry's, the network by the proxy the environment names, secrets the app seals, and what opens a page or a line in
+//! the person's own programs. Under test, a harness's agents stand in for them ([`crate::testing::agents`]).
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use althar_agents::processes::Processes;
+use althar_agents::registry::{Adapters, Agent, Registry};
+use althar_agents::sign_in::OpenPage;
+use althar_agents::system::Computer;
+use althar_kit::background::{AfterOpen, Background, Scope};
+use althar_kit::machine::spawner::{Command, Lanes, Spawner};
+use althar_protocol::pipe::Control;
+use althar_record::Ledger;
+use althar_rt_api::OpenTerminal;
+use althar_rt_place::agents::accounts::copilot::{Clients, CopilotAccounts, CopilotParts};
+use althar_rt_place::agents::accounts::usage::{Sources, UsageSources};
+use althar_rt_place::agents::installs::{Installs, InstallsOptions};
+use althar_rt_place::agents::models::facts::FactsFrom;
+use althar_rt_place::agents::services::{AgentServices, Given};
+use althar_rt_place::agents::{Agents, Base, Roots};
+use althar_rt_place::secrets::{Sealed, Sealer, Secrets, SecretsUnavailable};
+use althar_rt_store::{Launch, ReadError, Reads};
+use althar_web::{Secret, Web};
+use futures_util::future::BoxFuture;
+
+use crate::environment::Environment;
+use crate::sealing::{Seal, Sealing};
+#[cfg(feature = "testing")]
+use crate::testing::agents::{Fakes, NoEndpoint};
+
+/// What is known of models beside what their agents say (`MODEL_LIST`).
+const MODEL_LIST: &str = "https://openrouter.ai/api/v1/models";
+
+/// What the app's environment says of the agents.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentsGiven {
+    /// The Node the app ships, which the adapters run on.
+    pub node: String,
+    /// A folder the adapters' packages are found from: where the app says, else the program's own.
+    pub packages: PathBuf,
+    /// Althar's app at GitHub for Copilot, which is no secret: a developer's, else the one this build has.
+    pub copilot_client_id: Option<String>,
+    /// The harness's agents, in place of this computer's.
+    #[cfg(feature = "testing")]
+    pub fakes: Option<Fakes>,
+}
+
+impl AgentsGiven {
+    /// Reads it, through `variable`.
+    pub fn read(variable: impl Fn(&str) -> Option<OsString>) -> Self {
+        let set = |name: &str| variable(name).filter(|value| !value.is_empty());
+        let text = |name: &str| set(name).and_then(|value| value.into_string().ok());
+        let beside = || {
+            let program = std::env::current_exe().unwrap_or_default();
+            program.parent().map(PathBuf::from).unwrap_or_default()
+        };
+        let built = option_env!("ALTHAR_COPILOT_CLIENT_ID").filter(|id| !id.is_empty());
+        Self {
+            node: text("ALTHAR_NODE").unwrap_or_else(|| "node".to_owned()),
+            packages: set("ALTHAR_PACKAGES").map_or_else(beside, PathBuf::from),
+            copilot_client_id: text("ALTHAR_COPILOT_CLIENT_ID").or(built.map(str::to_owned)),
+            #[cfg(feature = "testing")]
+            fakes: Fakes::read(&text),
+        }
+    }
+}
+
+/// The app's keychain, asked over the control channel.
+pub struct AppSealer {
+    pub sealing: Arc<Sealing>,
+    pub control: Control,
+}
+
+impl AppSealer {
+    fn ask<'a>(
+        &'a self,
+        what: Seal,
+        value: String,
+    ) -> BoxFuture<'a, Result<String, SecretsUnavailable>> {
+        Box::pin(async move {
+            let answer = self.sealing.ask(&self.control, what, &value).await;
+            answer.map_err(|unavailable| SecretsUnavailable {
+                reason: unavailable.reason,
+                keyring: unavailable.keyring,
+                unreadable: unavailable.unreadable,
+            })
+        })
+    }
+}
+
+impl Sealer for AppSealer {
+    fn seal(&self, value: Secret) -> BoxFuture<'_, Result<String, SecretsUnavailable>> {
+        self.ask(Seal::Seal, value.told().to_owned())
+    }
+
+    fn open(&self, sealed: String) -> BoxFuture<'_, Result<Secret, SecretsUnavailable>> {
+        Box::pin(async move { Ok(Secret::new(self.ask(Seal::Open, sealed).await?)) })
+    }
+}
+
+/// What the agents' services are made on: what the runtime is over as it starts, and the app's keychain.
+pub struct Standing {
+    pub ledger: Ledger,
+    pub reads: Reads,
+    pub launch: Launch,
+    pub after_open: AfterOpen,
+    pub sealer: Arc<dyn Sealer>,
+}
+
+/// Which agents there are, and what of the person's they are asked with.
+struct Theirs {
+    agents: Vec<Agent>,
+    secrets: Arc<dyn Secrets>,
+    usage: Arc<dyn UsageSources>,
+}
+
+/// The agents, and what opens a line of theirs in the person's terminal, where that can be done here.
+pub async fn begin(
+    environment: &Environment,
+    standing: Standing,
+    background: &Background,
+    scope: &Scope,
+) -> Result<(AgentServices, Option<OpenTerminal>), ReadError> {
+    let given = &environment.agents;
+    let real = given.are_real();
+    let within = |name: &str| (environment.profile.join(name).to_string_lossy()).into_owned();
+    let computer = Arc::new(Computer::here());
+    let spawner: Arc<dyn Spawner> = Arc::new(Lanes::new());
+    let web = Web::new(computer.env.proxies());
+    let processes = Processes::new(background, computer.env.clone());
+    let adapters = Adapters::new(given.node.as_str(), given.packages.clone());
+    let registry = Registry::new((*computer).clone(), adapters);
+    let registry = Arc::new(registry.map_err(|error| ReadError::unreadable("the agents", error))?);
+    let installs = Installs::new(InstallsOptions {
+        root: Some(within("agents")),
+        computer: computer.clone(),
+        // The person's own only on the PATH a harness gives: not in the usual places outside it, which are this computer's.
+        dirs: (!real).then(Vec::new),
+        // Out of a Flatpak's sandbox isn't looked yet: an agent on the device alone reads as not here.
+        on_device: None,
+        downloads: Arc::new(web.clone()),
+        spawner: spawner.clone(),
+        clock: background.clock().clone(),
+    });
+    let sources = Sources::new(background, &web, &processes, spawner.clone());
+    let theirs = given.theirs(environment, &registry, &installs, sources, || {
+        let folder = environment.profile.join("secrets");
+        Sealed::new(folder, standing.sealer, background.clock().clone())
+    })?;
+    let clients = Clients {
+        usual: (given.copilot_client_id.clone()).filter(|_| real),
+        ..Clients::default()
+    };
+    let copilot = CopilotAccounts::new(CopilotParts::over(
+        &web,
+        theirs.secrets,
+        clients,
+        &environment.app_version,
+        background.clock().clone(),
+    ));
+    let roots = Roots {
+        accounts: Some(within("accounts")),
+        probe: computer.flatpak().map(|_| within("probe")),
+    };
+    let base = Base {
+        ledger: standing.ledger,
+        reads: standing.reads,
+        instance: Arc::new(standing.launch.instance),
+        launch: standing.launch.id.as_str().into(),
+        agents: Agents::new(theirs.agents),
+        computer,
+        roots: Arc::new(roots),
+        spawner: spawner.clone(),
+        background: background.clone(),
+        scope: Arc::new(scope.child()),
+        after_open: standing.after_open,
+    };
+    let services = AgentServices::begin(Given {
+        base,
+        registry,
+        installs,
+        copilot,
+        processes,
+        web,
+        usage: theirs.usage,
+        facts: real.then(|| FactsFrom {
+            url: MODEL_LIST.to_owned(),
+            cache: Some(within("model-facts.json")),
+        }),
+        // Nothing of the person's opens while a harness drives the runtime.
+        open_page: real.then(|| in_browser(background, scope, spawner.clone())),
+        // What an agent's process writes to stderr goes to no log of its own yet.
+        stderr: None,
+    });
+    let services = services.await?;
+    let terminal = (real && cfg!(target_os = "macos")).then(|| in_terminal(spawner));
+    Ok((services, terminal))
+}
+
+impl AgentsGiven {
+    /// Whether the agents are this computer's, and not a harness's.
+    #[cfg(feature = "testing")]
+    fn are_real(&self) -> bool {
+        self.fakes.is_none()
+    }
+
+    /// Whether the agents are this computer's: in this build they always are.
+    #[cfg(not(feature = "testing"))]
+    fn are_real(&self) -> bool {
+        true
+    }
+
+    /// This computer's agents, or the harness's.
+    #[cfg_attr(not(feature = "testing"), allow(unused_variables))]
+    fn theirs(
+        &self,
+        environment: &Environment,
+        registry: &Registry,
+        installs: &Installs,
+        sources: Sources,
+        sealed: impl FnOnce() -> Sealed,
+    ) -> Result<Theirs, ReadError> {
+        #[cfg(feature = "testing")]
+        if let Some(fakes) = &self.fakes {
+            return Ok(Theirs {
+                agents: fakes.agents(registry, &environment.profile)?,
+                secrets: Arc::<althar_rt_place::secrets::InMemory>::default(),
+                usage: Arc::new(NoEndpoint(sources)),
+            });
+        }
+        Ok(Theirs {
+            agents: here(registry, installs),
+            secrets: Arc::new(sealed()),
+            usage: Arc::new(sources),
+        })
+    }
+}
+
+/// The registry's agents, each where its program is found here.
+fn here(registry: &Registry, installs: &Installs) -> Vec<Agent> {
+    let located = |agent: &Agent| {
+        let (installs, of) = (installs.clone(), agent.clone());
+        agent.located(Arc::new(move || installs.locate(&of)))
+    };
+    registry.agents().iter().map(located).collect()
+}
+
+/// Whether a program of the person's took what it was given.
+async fn took(spawner: &dyn Spawner, command: Command) -> bool {
+    let ended = spawner
+        .start(command.with_env_of_this_process())
+        .ended()
+        .await;
+    ended.error.is_none() && ended.code == Some(0)
+}
+
+/// The command that opens a page (`browserCommand`): on Windows the shell's own handler for links, which takes the address
+/// as it is, with no command line to quote it for.
+fn browser_command(url: &str) -> Command {
+    if cfg!(target_os = "macos") {
+        Command::new("open").args([url])
+    } else if cfg!(windows) {
+        Command::new("rundll32").args(["url.dll,FileProtocolHandler", url])
+    } else {
+        Command::new("xdg-open").args([url])
+    }
+}
+
+/// Opens a page in the person's browser: an agent's sign-in that doesn't open one itself. Nothing but a page over HTTPS.
+fn in_browser(background: &Background, scope: &Scope, spawner: Arc<dyn Spawner>) -> OpenPage {
+    let (background, scope) = (background.clone(), scope.child());
+    Arc::new(move |url: &str| {
+        if !url.starts_with("https://") {
+            return;
+        }
+        let (command, spawner) = (browser_command(url), spawner.clone());
+        background.run("Host.openPage", &scope, move |looping| async move {
+            looping
+                .round(async move {
+                    if !took(spawner.as_ref(), command).await {
+                        tracing::warn!("A page couldn't be opened in the person's browser");
+                    }
+                })
+                .await;
+        });
+    })
+}
+
+/// Opens a line in a new Terminal window, for the person to run there: an agent's own sign-in for an account (ADR-012),
+/// which asks for a browser or a key. Only on macOS; elsewhere it isn't opened, and the window says the line to run.
+fn in_terminal(spawner: Arc<dyn Spawner>) -> OpenTerminal {
+    Arc::new(move |line: String| {
+        let spawner = spawner.clone();
+        Box::pin(async move {
+            let written = tokio::task::spawn_blocking(move || script_of(&line)).await;
+            match written.map_err(std::io::Error::other).flatten() {
+                Ok(script) => {
+                    let open = Command::new("open").args(["-a", "Terminal"]).args([script]);
+                    took(spawner.as_ref(), open).await
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "A sign-in's script couldn't be written");
+                    false
+                }
+            }
+        })
+    })
+}
+
+/// The line as a script Terminal runs, in a folder of its own that only the person reads.
+#[cfg(target_os = "macos")]
+fn script_of(line: &str) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = tempfile::Builder::new()
+        .prefix("althar-sign-in-")
+        .tempdir()?
+        .keep();
+    let script = folder.join("sign-in.command");
+    std::fs::write(&script, format!("#!/bin/sh\n{line}\n"))?;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+    Ok(script)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn script_of(_: &str) -> std::io::Result<PathBuf> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_where_the_agents_run_from() {
+        let read = AgentsGiven::read(|name| match name {
+            "ALTHAR_NODE" => Some("/app/node".into()),
+            "ALTHAR_PACKAGES" => Some("/app/lib".into()),
+            "ALTHAR_COPILOT_CLIENT_ID" => Some("a-developer's".into()),
+            _ => None,
+        });
+        assert_eq!(read.node, "/app/node");
+        assert_eq!(read.packages, PathBuf::from("/app/lib"));
+        assert_eq!(read.copilot_client_id.as_deref(), Some("a-developer's"));
+        let none = AgentsGiven::read(|_| None);
+        assert_eq!(none.node, "node");
+        // Beside the program itself, where nothing says.
+        assert!(!none.packages.as_os_str().is_empty());
+    }
+}

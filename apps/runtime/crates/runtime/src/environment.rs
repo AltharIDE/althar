@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::agents::AgentsGiven;
+
 /// The environment as the runtime read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Environment {
@@ -15,6 +17,8 @@ pub struct Environment {
     pub worktrees: PathBuf,
     /// The Althar the app is.
     pub app_version: String,
+    /// Where the agents run from.
+    pub agents: AgentsGiven,
 }
 
 /// A variable the runtime can't start without.
@@ -38,6 +42,7 @@ impl Environment {
             app_version: set("ALTHAR_APP_VERSION")
                 .and_then(|version| version.into_string().ok())
                 .unwrap_or_else(|| "0.0.0".to_owned()),
+            agents: AgentsGiven::read(&variable),
         })
     }
 

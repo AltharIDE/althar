@@ -42,6 +42,7 @@ pub(crate) use self::held::kept_windows;
 use self::held::{Held, dated, key_of};
 use self::reading::Why;
 pub use self::sources::{Sources, UsageSources};
+pub(crate) use self::view::{paid_view, window_kind};
 use super::ending::Stage;
 use super::sign_ins::SignIns;
 use super::{Account, Accounts, warned_key};
