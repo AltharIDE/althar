@@ -139,7 +139,8 @@ describe('moving one of a task’s changes', () => {
       let attempts = 0
       const mocked = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
         const [command] = args
-        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(before.path)) {
+        // Refused while the folder is there; once it's gone, git has only its record of it to forget.
+        if (command.command === 'git' && command.args.includes('remove') && command.args.includes(before.path) && existsSync(before.path)) {
           attempts++
           return {
             result: Promise.resolve({

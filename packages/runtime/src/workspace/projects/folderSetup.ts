@@ -1,7 +1,19 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, parse, sep } from 'node:path'
+import { basename, dirname, join, parse, resolve, sep } from 'node:path'
 
 import { cleanUp } from '@althar/provider-adapters'
 import { Effect, Option } from 'effect'
@@ -18,8 +30,9 @@ import { cloneInto, commitFirst, commitOf, currentBranch, git, topLevel } from '
  * as is one with more files than a repository starts with, or with
  * repositories inside it, which git would take in as empty links, or with a
  * .git git can't read. What this made is taken away again where it fails,
- * so the folder is as it was; what was there before never is. What holds
- * secrets stays out of a first commit made here.
+ * so the folder is as it was; what was there before never is, nor what came
+ * there meanwhile, and what was staged is staged again. What holds secrets
+ * stays out of a first commit made here.
  *
  * And a repository cloned onto this computer from its host, into a folder
  * of its name in the one the person chose: refused where that folder has
@@ -111,6 +124,34 @@ const commitWhatIsThere = (path: string, most: number) =>
   })
 
 /**
+ * What a repository has staged now, to put back where its first commit fails: written as git writes an index, whole and
+ * under git's own lock for it, so one git is at then is left to it.
+ */
+const heldIndex = (root: string) =>
+  Effect.map(git(root, 'rev-parse', '--git-path', 'index'), (named) => {
+    const index = resolve(root, named)
+    let held: Buffer | null = null
+    try {
+      held = readFileSync(index)
+    } catch {
+      // Nothing is staged yet.
+    }
+    return Effect.gen(function* () {
+      if (held === null) return yield* Effect.ignore(git(root, 'reset', '--quiet'))
+      const [lock, staged] = [`${index}.lock`, held]
+      yield* Effect.try(() => closeSync(openSync(lock, 'wx'))).pipe(
+        Effect.andThen(
+          Effect.try(() => {
+            writeFileSync(lock, staged)
+            renameSync(lock, index)
+          }).pipe(Effect.tapError(() => cleanUp(lock, 'where what was staged couldn’t be staged again'))),
+        ),
+        Effect.catch((failed) => Effect.logWarning(`What was staged in ${root} couldn’t be staged again: ${String(failed.cause)}`)),
+      )
+    })
+  })
+
+/**
  * Makes the folder at `path` ready to be a project's repository: git, and a
  * first commit, where it hasn't them. A folder inside a repository is that
  * repository's, ready or not, and is left as it is.
@@ -135,24 +176,43 @@ export const prepareFolder = (opened: string, most = MOST_FILES): Effect.Effect<
       if (root !== path || Option.isSome(yield* commitOf(root, 'HEAD').pipe(Effect.option)))
         return { did: 'nothing', path: root, branch, files: 0 }
       // A repository with no commit yet: what's in it is its first, on the branch it is on.
-      const files = yield* commitWhatIsThere(root, most).pipe(Effect.tapError(() => Effect.ignore(git(root, 'reset', '--quiet'))))
+      const putBack = yield* heldIndex(root)
+      const files = yield* commitWhatIsThere(root, most).pipe(Effect.onError(() => putBack))
       return { did: 'committed', path: root, branch, files }
     }
     if (tooWide(path)) return yield* new FolderRefused({ reason: 'too_wide', path })
     // A .git git can't read is someone's repository, damaged: refused, and never started over or taken away.
     if (listed.includes('.git')) return yield* new FolderRefused({ reason: 'broken_repository', path })
-    const ignore = join(path, '.gitignore')
-    const ignoring = !listed.includes('.gitignore')
-    // Only what this made goes again: the .git, not there before, and the .gitignore where it wrote one.
-    const undo = Effect.gen(function* () {
-      yield* cleanUp(join(path, '.git'), 'where git couldn’t be started')
-      if (ignoring) yield* cleanUp(ignore, 'where git couldn’t be started')
-    })
+    // Only what this made goes again: each is made only where nothing has its name yet, in one step that says so.
+    const made: Array<string> = []
+    const undo = Effect.suspend(() => Effect.forEach(made, (one) => cleanUp(one, 'where git couldn’t be started')))
     return yield* Effect.gen(function* () {
+      yield* Effect.try({
+        try: () => {
+          const dotGit = join(path, '.git')
+          try {
+            mkdirSync(dotGit)
+            made.push(dotGit)
+          } catch (failed) {
+            // One that came since the folder was read is refused; where none can be made, git says why.
+            if ((failed as NodeJS.ErrnoException).code === 'EEXIST') throw failed
+          }
+        },
+        catch: () => new FolderRefused({ reason: 'broken_repository', path }),
+      })
       yield* git(path, 'init', '--quiet', '--initial-branch=main')
-      if (ignoring)
+      if (!listed.includes('.gitignore'))
         yield* Effect.try({
-          try: () => writeFileSync(ignore, IGNORED, { flag: 'wx' }),
+          try: () => {
+            const ignore = join(path, '.gitignore')
+            const file = openSync(ignore, 'wx')
+            made.push(ignore)
+            try {
+              writeFileSync(file, IGNORED)
+            } finally {
+              closeSync(file)
+            }
+          },
           catch: () => new FolderRefused({ reason: 'unreadable', path }),
         })
       const files = yield* commitWhatIsThere(path, most)

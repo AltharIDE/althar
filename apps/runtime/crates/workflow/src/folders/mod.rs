@@ -545,7 +545,8 @@ impl Inner {
     ) -> Result<(), CouldNot> {
         let paths: Vec<PathBuf> = now.folders.iter().map(|one| one.path.clone()).collect();
         // Gone already, as one deleted by hand: only marked so, with nothing said of Althar removing it.
-        let here = on_disk(move || paths.iter().any(|path| there(path))).await;
+        let is_here = |path: &PathBuf| there(path) || there(&removal::aside_of(path));
+        let here = on_disk(move || paths.iter().any(is_here)).await;
         let by_hand = chosen.why == Why::Hand;
         for folder in &now.folders {
             removal::remove(&self.of.git, folder, by_hand && unreadable).await?;

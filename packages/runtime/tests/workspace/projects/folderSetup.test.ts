@@ -186,6 +186,37 @@ describe('a folder that isn’t a repository', () => {
     }),
   )
 
+  /** A `git` first on PATH that does this as it is asked for `when`, before git answers, as another program at the folder meanwhile. */
+  const meanwhile = (when: string, does: string) => {
+    const bin = temp()
+    const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" ${when} "*) ${does};; esac\nexec '${real}' "$@"\n`, { mode: 0o755 })
+    vi.stubEnv('PATH', `${bin}:${process.env['PATH']}`)
+  }
+
+  it.effect.skipIf(process.platform === 'win32')('leaves a .gitignore written there meanwhile, and takes only its own .git away', () =>
+    Effect.gen(function* () {
+      as('Dana')
+      const at = folderWith({ 'a.txt': '' })
+      meanwhile('init', `echo mine > '${at}/.gitignore'`)
+      assert.deepInclude(yield* Effect.flip(prepareFolder(at)), { reason: 'unreadable' })
+      assert.deepStrictEqual(readdirSync(at).toSorted(), ['.gitignore', 'a.txt'])
+      assert.strictEqual(readFileSync(join(at, '.gitignore'), 'utf8'), 'mine\n')
+    }),
+  )
+
+  it.effect.skipIf(process.platform === 'win32')('refuses a .git that came there meanwhile, and leaves it', () =>
+    Effect.gen(function* () {
+      as('Dana')
+      const at = folderWith({ 'a.txt': '' })
+      // As the folder is asked whose it is, after which another program starts git there: git finds none, and there is one.
+      meanwhile('rev-parse', `echo 'fatal: not a git repository' >&2; mkdir '${at}/.git'; echo theirs > '${at}/.git/config'; exit 128`)
+      assert.deepInclude(yield* Effect.flip(prepareFolder(at, 0)), { reason: 'broken_repository' })
+      assert.strictEqual(readFileSync(join(at, '.git', 'config'), 'utf8'), 'theirs\n')
+      assert.deepStrictEqual(readdirSync(at).toSorted(), ['.git', 'a.txt'])
+    }),
+  )
+
   it.effect('that is the home folder, or one it is in, is refused before anything is made', () =>
     Effect.gen(function* () {
       const home = folderWith({ 'Documents/x.md': '' })
@@ -242,6 +273,32 @@ describe('a repository with no commit yet', () => {
       git(at, 'init', '--quiet', '--initial-branch=trunk')
       assert.deepInclude(yield* prepareFolder(at), { did: 'committed', files: 2 })
       assert.deepStrictEqual(tracked(at), ['deploy/id_ed25519.pub', 'index.html'])
+    }),
+  )
+
+  it.effect('keeps what was staged, as it was staged, where its first commit fails', () =>
+    Effect.gen(function* () {
+      as('Dana')
+      const at = folderWith({ 'a.txt': 'first', 'b.txt': '' })
+      git(at, 'init', '--quiet', '--initial-branch=trunk')
+      git(at, 'add', 'a.txt')
+      // Staged as it was, which is now nowhere else.
+      const staged = git(at, 'ls-files', '--stage')
+      writeFileSync(join(at, 'a.txt'), 'second')
+      assert.deepInclude(yield* Effect.flip(prepareFolder(at, 1)), { reason: 'too_many', count: 2 })
+      assert.strictEqual(git(at, 'ls-files', '--stage'), staged)
+      assert.strictEqual(git(at, 'show', ':a.txt'), 'first')
+      assert.isFalse(existsSync(join(at, '.git', 'index.lock')))
+    }),
+  )
+
+  it.effect('has nothing staged where its first commit fails and nothing was', () =>
+    Effect.gen(function* () {
+      as('Dana')
+      const at = folderWith({ 'a.txt': '', 'b.txt': '' })
+      git(at, 'init', '--quiet', '--initial-branch=trunk')
+      assert.deepInclude(yield* Effect.flip(prepareFolder(at, 1)), { reason: 'too_many' })
+      assert.deepStrictEqual(tracked(at), [])
     }),
   )
 

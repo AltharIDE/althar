@@ -9,7 +9,9 @@ import {
   mkdtempSync,
   openSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
   writeSync,
 } from 'node:fs'
@@ -23,7 +25,7 @@ import { SqlClient } from 'effect/sql'
 
 import { attachmentsIn } from '../../../src/kit/files/attachments'
 import { bringBack, folderOf, KEPT } from '../../../src/workspace/worktrees/bringBack'
-import { deviceOf, FolderCleanup, goneWords, ownedBytes, sizeWords, waitDays } from '../../../src/workflow/tasks/folderCleanup'
+import { asideOf, deviceOf, FolderCleanup, goneWords, ownedBytes, sizeWords, waitDays } from '../../../src/workflow/tasks/folderCleanup'
 import { diskOf } from '../../../src/workspace/worktrees/room'
 import { RuntimeConfig } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
@@ -590,6 +592,7 @@ describe('finished tasks’ folders', () => {
       commit(store, 'read.md', 'read\n')
       git(task.root, 'worktree', 'remove', '--force', task.worktree)
       git(task.root, 'clone', '-q', '--shared', store, task.worktree)
+      writeFileSync(join(task.worktree, '.git', 'althar-read-copy'), '')
       removeTreeSync(store)
       const cleanup = yield* FolderCleanup
       yield* cleanup.sweep
@@ -598,6 +601,171 @@ describe('finished tasks’ folders', () => {
       assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unreadable', count: null })
       yield* cleanup.remove(task.taskId, { why: 'unreadable', count: null }, yield* person)
       assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  for (const [what, replace] of [
+    [
+      'another clone put in its place',
+      (task: { readonly root: string; readonly worktree: string }) => {
+        removeTreeSync(task.worktree)
+        execFileSync('git', ['clone', '-q', task.root, task.worktree])
+        // Nothing of it is uncommitted, and its commit is nowhere else.
+        commit(task.worktree, 'only-here.ts', 'here\n')
+      },
+    ],
+    [
+      'its .git gone, in a repository git answers for from above',
+      (task: { readonly root: string; readonly worktree: string }) => {
+        rmSync(join(task.worktree, '.git'))
+        // The place its task's folder and every other is in, which leaves them all out.
+        const above = dirname(dirname(dirname(task.worktree)))
+        git(above, 'init', '-q')
+        git(above, 'commit', '-q', '--allow-empty', '-m', 'Start')
+        writeFileSync(join(above, '.git', 'info', 'exclude'), '*\n')
+      },
+    ],
+  ] as const)
+    it.live(`holds a folder with ${what} as one it can’t read, and takes it only by hand`, () =>
+      Effect.gen(function* () {
+        const task = yield* finished('done', 60)
+        replace(task)
+        const cleanup = yield* FolderCleanup
+        yield* cleanup.sweep
+        const freed = yield* cleanup.cleanUp(yield* person)
+        assert.strictEqual(freed.failed, 0)
+        assert.isTrue(existsSync(join(task.worktree, 'README.md')) || existsSync(join(task.worktree, 'retry.ts')))
+        assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
+        const held = (yield* measured).folders[0]?.held
+        assert.strictEqual(held?.why, 'unreadable')
+        yield* cleanup.remove(task.taskId, held ?? null, yield* person)
+        assert.isFalse(existsSync(task.worktree))
+        assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+      }).pipe(Effect.provide(withCleanup())),
+    )
+
+  it.live.skipIf(windows)('never marks a folder gone where it can’t be looked at', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      const [around, away] = [dirname(task.worktree), `${dirname(task.worktree)}-away`]
+      renameSync(around, away)
+      // A link to itself: nobody can look past it, whoever they are.
+      symlinkSync(around, around)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      yield* cleanup.cleanUp(yield* person)
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
+      assert.strictEqual((yield* measured).folders[0]?.held?.why, 'unreadable')
+      rmSync(around)
+      renameSync(away, around)
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('leaves the folder of a task on a disk that isn’t plugged in as it was, until the disk is back', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      // Every task's folder is in one place, which is off with its disk.
+      const place = dirname(dirname(dirname(task.worktree)))
+      renameSync(place, `${place}-away`)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      yield* cleanup.cleanUp(yield* person)
+      assert.deepStrictEqual((yield* cleanup.list).folders, [])
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
+      assert.include(git(task.root, 'worktree', 'list', '--porcelain'), task.branch)
+      renameSync(`${place}-away`, place)
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('forgets the worktree it cleaned up and no other: one of the person’s is on a disk that isn’t plugged in', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      const theirs = join(realpathSync(mkdtempSync(join(tmpdir(), 'althar-disk-'))), 'app')
+      git(task.root, 'worktree', 'add', '-q', '--detach', theirs)
+      commit(theirs, 'only-here.ts', 'here\n')
+      renameSync(dirname(theirs), `${dirname(theirs)}-off`)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+      assert.notInclude(git(task.root, 'worktree', 'list', '--porcelain'), task.worktree)
+      renameSync(`${dirname(theirs)}-off`, dirname(theirs))
+      assert.strictEqual(git(theirs, 'log', '-1', '--format=%s'), 'Write only-here.ts')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  /** A folder a removal left half way, as one stopped there does: its commit kept, it aside with part of it deleted, and git done with it. */
+  const halfWay = (task: { readonly root: string; readonly worktree: string; readonly folderId: string }) => {
+    const [head, aside] = [git(task.worktree, 'rev-parse', 'HEAD'), asideOf(task.worktree)]
+    git(task.worktree, 'update-ref', `${KEPT}${task.folderId}`, head)
+    renameSync(task.worktree, aside)
+    git(task.root, 'worktree', 'remove', task.worktree)
+    rmSync(join(aside, '.git'))
+    return { head, aside }
+  }
+
+  it.live('finishes a removal that stopped half way, holding nothing of what it left', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      const { head, aside } = halfWay(task)
+      assert.isTrue(existsSync(join(aside, 'retry.ts')))
+      assert.deepStrictEqual(
+        (yield* measured).folders.map((folder) => folder.held),
+        [null],
+      )
+      yield* (yield* FolderCleanup).sweep
+      assert.isFalse(existsSync(dirname(task.worktree)))
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}`), head)
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('never takes what somebody put where a folder it half removed was', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      halfWay(task)
+      mkdirSync(task.worktree)
+      writeFileSync(join(task.worktree, 'theirs.md'), 'theirs\n')
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      yield* cleanup.cleanUp(yield* person)
+      assert.isTrue(existsSync(join(task.worktree, 'theirs.md')))
+      assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unreadable', count: null })
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live.skipIf(windows || process.getuid?.() === 0)('leaves a folder it can’t move aside whole, and takes it the next time', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      const around = dirname(task.worktree)
+      chmodSync(around, 0o555)
+      const cleanup = yield* FolderCleanup
+      const freed = yield* cleanup.cleanUp(yield* person).pipe(Effect.ensuring(Effect.sync(() => chmodSync(around, 0o755))))
+      assert.strictEqual(freed.failed, 1)
+      assert.strictEqual(git(task.worktree, 'status', '--porcelain'), '')
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live.skipIf(windows)('holds a link to its worktree somewhere else', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 60)
+      const elsewhere = `${task.worktree}-elsewhere`
+      git(task.root, 'worktree', 'move', task.worktree, elsewhere)
+      symlinkSync(elsewhere, task.worktree)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(join(elsewhere, 'retry.ts')))
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -1040,15 +1208,22 @@ describe('a folder going, asked again as it goes', () => {
         mkdirSync(locked)
         commit(task.worktree, 'locked/kept.txt', 'kept\n')
         chmodSync(locked, 0o555)
-        const freed = yield* cleanup.cleanUp(yield* person).pipe(Effect.ensuring(Effect.sync(() => chmodSync(locked, 0o755))))
+        const freed = yield* cleanup.cleanUp(yield* person)
         assert.strictEqual(freed.failed, 1)
-        assert.isTrue(existsSync(join(locked, 'kept.txt')))
+        // What it couldn't delete is aside, under a name only a removal gives: its place is free.
+        const aside = asideOf(task.worktree)
+        chmodSync(join(aside, 'locked'), 0o755)
+        assert.isTrue(existsSync(join(aside, 'locked', 'kept.txt')))
+        assert.isFalse(existsSync(task.worktree))
         assert.strictEqual((yield* stateOf(task.folderId))?.state, 'ready')
         assert.deepStrictEqual(yield* folderLines(task.threadId), [])
-        // Still listed, as whatever is left of it: removed by hand, it goes.
-        const [left] = (yield* measured).folders
-        yield* cleanup.remove(task.taskId, left?.held ?? null, yield* person)
-        assert.isFalse(existsSync(task.worktree))
+        // Still listed, held by nothing, and gone the next time.
+        assert.deepStrictEqual(
+          (yield* measured).folders.map((folder) => folder.held),
+          [null],
+        )
+        yield* cleanup.sweep
+        assert.isFalse(existsSync(aside))
         assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
         // Something else where its folder goes isn't taken for it, nor removed.
         mkdirSync(task.worktree, { recursive: true })

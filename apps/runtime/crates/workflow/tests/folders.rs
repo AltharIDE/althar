@@ -531,31 +531,95 @@ async fn a_folder_whose_last_commit_cannot_be_kept_stays_and_is_counted() {
     assert!(!yard.cleaned(1));
 }
 
+/// A task's folder a removal stopped half way through, as one that can't delete a folder in it does: whoever may do anything
+/// deletes it all the same, so for them it is left as that would leave it. Its last commit, and how to let the rest go.
+async fn stopped_half_way(yard: &Yard, at: &Path) -> (String, PathBuf) {
+    write(&at.join("kept/one.md"), "one\n");
+    git(at, &["add", "-A"]);
+    git(at, &["commit", "-q", "-m", "One"]);
+    let head = git(at, &["rev-parse", "HEAD"]);
+    fs::set_permissions(at.join("kept"), fs::Permissions::from_mode(0o555)).unwrap();
+    let aside = at.with_file_name(".repo.althar-removed");
+    assert_eq!(at.file_name().unwrap(), "repo");
+    if fs::write(at.join("kept/probe"), "").is_ok() {
+        // The commit is kept, the folder aside and git's record of it gone; then some of it deleted, `.git` first.
+        git(
+            at,
+            &["update-ref", &format!("{KEPT}{}", id("ws", 1)), &head],
+        );
+        fs::rename(at, &aside).unwrap();
+        git(&yard.repo, &["worktree", "remove", named(at)]);
+        fs::remove_file(aside.join(".git")).unwrap();
+    } else {
+        assert_eq!(yard.cleans().await, 1);
+    }
+    assert!(!at.exists() && aside.join("kept/one.md").exists());
+    assert!(!yard.cleaned(1));
+    assert_eq!(yard.kept(1), Some(head.clone()));
+    let listed = git(&yard.repo, &["worktree", "list", "--porcelain"]);
+    assert!(!listed.contains(named(at)), "{listed}");
+    (head, aside)
+}
+
+fn let_go(aside: &Path) {
+    fs::set_permissions(aside.join("kept"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[tokio::test]
-async fn a_folder_that_cannot_be_erased_stays_unmarked_and_goes_the_next_time() {
+async fn a_removal_that_stopped_half_way_is_finished_the_next_time() {
     let yard = Yard::new();
     let at = yard.task(1, "pay");
-    write(&at.join("kept/one.md"), "one\n");
-    git(&at, &["add", "-A"]);
-    git(&at, &["commit", "-q", "-m", "One"]);
-    let head = git(&at, &["rev-parse", "HEAD"]);
-    let lock = |mode| fs::set_permissions(at.join("kept"), fs::Permissions::from_mode(mode));
-    lock(0o555).unwrap();
-    // Whoever may do anything erases it all the same.
-    let root = fs::write(at.join("kept/probe"), "").is_ok();
-    if root {
-        fs::remove_file(at.join("kept/probe")).unwrap();
-    }
-    let failed = yard.cleans().await;
-    if failed == 0 {
-        assert!(yard.cleaned(1) && !at.exists());
+    let (head, aside) = stopped_half_way(&yard, &at).await;
+    // What is left is nobody's: it holds nothing, and is counted with the folder.
+    let listed = yard.cleanup.list().await.unwrap().folders;
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].held.is_none(), "{:?}", listed[0].held);
+    let_go(&aside);
+    assert_eq!(yard.cleans().await, 0);
+    assert!(!aside.exists() && !at.parent().unwrap().exists() && yard.cleaned(1));
+    assert_eq!(yard.kept(1), Some(head));
+}
+
+#[tokio::test]
+async fn what_somebody_put_where_a_half_removed_folder_was_is_theirs() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    let (_, aside) = stopped_half_way(&yard, &at).await;
+    write(&at.join("theirs.md"), "theirs\n");
+    let_go(&aside);
+    assert_eq!(yard.cleans().await, 0);
+    assert!(at.join("theirs.md").exists() && !yard.cleaned(1));
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_moved_aside_stays_whole_and_goes_the_next_time() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    let around = at.parent().unwrap().to_owned();
+    let lock = |mode| fs::set_permissions(&around, fs::Permissions::from_mode(mode)).unwrap();
+    lock(0o555);
+    // Nothing keeps whoever may do anything from moving it: only an ordinary user sees this.
+    if fs::write(around.join("probe"), "").is_ok() {
         return;
     }
-    assert!(!root && at.exists() && !yard.cleaned(1));
-    assert_eq!(yard.kept(1), Some(head));
-    lock(0o755).unwrap();
+    assert_eq!(yard.cleans().await, 1);
+    assert!(at.join("README.md").exists() && !yard.cleaned(1));
+    assert_eq!(git(&at, &["status", "--porcelain"]), "");
+    lock(0o755);
     assert_eq!(yard.cleans().await, 0);
     assert!(!at.exists() && yard.cleaned(1));
+}
+
+#[tokio::test]
+async fn a_link_to_a_worktree_somewhere_else_is_held() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    let elsewhere = yard.home.root().join("elsewhere");
+    fs::rename(&at, &elsewhere).unwrap();
+    git(&yard.repo, &["worktree", "repair", named(&elsewhere)]);
+    std::os::unix::fs::symlink(&elsewhere, &at).unwrap();
+    stays_until_told(&yard, 1, &at, held(FolderHold::Unreadable, None)).await;
+    assert!(elsewhere.join("README.md").exists());
 }
 
 #[tokio::test]
