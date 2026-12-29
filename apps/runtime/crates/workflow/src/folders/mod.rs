@@ -44,7 +44,7 @@ use althar_wire::generated::{
     TaskFoldersDisk,
 };
 
-use finished::{Candidate, candidates, recorded};
+use finished::{Again, Candidate, candidates, recorded};
 use held::{held, hold_of, lost_with, size_of_all};
 use words::{Why, gone_words, wait_days};
 
@@ -345,7 +345,12 @@ impl Inner {
     fn running_from(&self, candidate: &Candidate) -> bool {
         let (task, settled) = (&candidate.task_id, &candidate.settled_at);
         self.of.going.runs_from(task, settled)
-            || candidate.folders.iter().any(|one| one.coming_back)
+            || candidate.folders.iter().any(|one| match one.coming_back {
+                Some(Again::Owed) => true,
+                // One cut short holds nothing.
+                Some(Again::Begun) => self.of.setups.is_setting_up(&one.id),
+                None => false,
+            })
     }
 
     fn opened_lately(&self, candidate: &Candidate) -> bool {
@@ -544,11 +549,17 @@ impl Inner {
         let by_hand = chosen.why == Why::Hand;
         for folder in &now.folders {
             let (git, setups) = (&self.of.git, &self.of.setups);
-            removal::remove(git, setups, folder, by_hand && unreadable).await?;
-            let (folder, actor, why) = (folder.clone(), actor_id.to_owned(), chosen.why);
-            let write =
-                move |writing: &Writing<'_>| removal::cleaned(writing, &folder, why, bytes, &actor);
-            self.of.ledger.write(None, write).await?;
+            let going = async {
+                removal::remove(git, setups, folder, by_hand && unreadable).await?;
+                let (folder, actor, why) = (folder.clone(), actor_id.to_owned(), chosen.why);
+                let write = move |writing: &Writing<'_>| {
+                    removal::cleaned(writing, &folder, why, bytes, &actor)
+                };
+                self.of.ledger.write(None, write).await?;
+                Ok::<_, CouldNot>(())
+            };
+            // Its setup is stopped first, as one still under way would start things after it was torn down.
+            setups.while_they_go([folder.id.as_str()], going).await?;
         }
         // Its own folder, its worktrees gone, and only one that is its alone: by hand with whatever its agents wrote there,
         // which the person was told goes; by itself only once nothing is left in it but tools' state and placeholders.

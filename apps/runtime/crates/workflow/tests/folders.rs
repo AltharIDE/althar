@@ -96,6 +96,7 @@ struct Yard {
     repo: PathBuf,
     trees: PathBuf,
     cleanup: Cleanup,
+    setups: Setups,
 }
 
 fn repository(at: &Path) {
@@ -191,7 +192,7 @@ impl Yard {
             worktree_root: trees.clone(),
             folders: Arc::new(task_folders),
             going: going(&trees),
-            setups,
+            setups: setups.clone(),
             disks,
             background: home.background.clone(),
             scope: home.scope.child(),
@@ -201,6 +202,7 @@ impl Yard {
             repo,
             trees,
             cleanup,
+            setups,
         }
     }
 
@@ -490,6 +492,39 @@ async fn a_folder_goes_by_hand_while_a_sweep_tears_another_down() {
         fs::write(&go, "").unwrap();
     });
     assert!(yard.cleaned(1) && !slow.exists());
+}
+
+/// What a setup started before it was stopped is undone, and what it would have started never comes up.
+#[tokio::test]
+async fn a_folder_being_set_up_goes_once_its_setup_is_stopped_and_torn_down() {
+    let yard = Yard::new();
+    let pay = yard.task(1, "pay");
+    let notes = yard.home.root().to_owned();
+    let (begun, went) = (notes.join("begun"), notes.join("went"));
+    let commands = format!(
+        "echo $$ > {0}.part; mv {0}.part {0}; while true; do sleep 1; done",
+        named(&begun)
+    );
+    let teardown = format!(
+        "ps -o stat= -p $(cat {}) > {} || true",
+        named(&begun),
+        named(&went)
+    );
+    yard.sql(&format!(
+        r#"INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) VALUES ('{}', '{DEVICE}', 1, 'test', '{LONG_AGO}');
+        UPDATE repository_bindings SET recorded_setup = '{{"copy":[],"commands":["{commands}"],"teardown":["{teardown}"],"at":"{LONG_AGO}","taskId":null}}';
+        UPDATE tasks SET state = 'open';"#,
+        id("rt", 1),
+    ));
+    yard.setups.begin(&id("task", 1));
+    while !begun.exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    yard.sql("UPDATE tasks SET state = 'abandoned'");
+    assert_eq!(yard.cleans().await, 0);
+    assert!(yard.cleaned(1) && !pay.exists());
+    let left = fs::read_to_string(&went).unwrap();
+    assert!(left.is_empty() || left.starts_with('Z'), "{left}");
 }
 
 #[tokio::test]

@@ -50,16 +50,21 @@ pub(super) struct Line<'a> {
 /// How a line's process is over, as its row says.
 enum Over {
     Exited(ProcessExit),
-    /// Stopped, its time up.
+    /// Stopped, its time up or its folder going.
     Killed,
     /// It couldn't start.
     Unknown,
 }
 
 impl Inner {
-    /// Runs a line in a folder until it ends or its time is up, when it is stopped. None where Althar stops meanwhile: it is
-    /// stopped too, whole, and what it had under way is left on record for the next launch to say so.
-    pub(super) async fn run_line(&self, asked: Line<'_>) -> Result<Option<Ran>, WriteError> {
+    /// Runs a line in a folder until it ends or its time is up, when it is stopped. None where `stops`
+    /// closes meanwhile: it is stopped too, whole. As Althar stops, what it had under way is left on record for the next
+    /// launch to say so.
+    pub(super) async fn run_line(
+        &self,
+        asked: Line<'_>,
+        stops: &Scope,
+    ) -> Result<Option<Ran>, WriteError> {
         let mut spec = shell_for(asked.line, Platform::here(), self.shell.as_deref());
         let stack = (asked.task_folder).and_then(|folder| compose_of(&folder.to_string_lossy()));
         if let Some(stack) = stack {
@@ -101,10 +106,13 @@ impl Inner {
             biased;
             exit = exited.wait() => Some(Some(exit)),
             () = tokio::time::sleep(asked.within) => Some(None),
-            () = self.scope.closing() => None,
+            () = stops.closing() => None,
         };
         let Some(ended) = ended else {
             owned.stop(GRACE).await;
+            if !self.scope.is_closed() {
+                self.over(&id, Over::Killed).await?;
+            }
             return Ok(None);
         };
         if ended.is_some()

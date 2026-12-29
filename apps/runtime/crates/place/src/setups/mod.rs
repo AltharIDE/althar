@@ -8,6 +8,7 @@
 mod clones;
 mod from_checkout;
 mod lines;
+mod setting_up;
 mod teardown;
 pub mod told;
 pub mod words;
@@ -19,7 +20,7 @@ use std::time::Duration;
 
 use althar_agents::processes::Processes;
 use althar_domain::{AggregateType, ThreadItemKind};
-use althar_kit::background::{Background, KeyedLock, Scope};
+use althar_kit::background::{Background, Scope};
 use althar_record::json::Json;
 use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_store::items::{At, Content, add_item, update_item};
@@ -35,6 +36,7 @@ use crate::projects::setup::{Recorded, recorded_of};
 use clones::Stop;
 use from_checkout::{Taken, clone_packages, copy_into};
 use lines::Line;
+use setting_up::SettingUp;
 pub use teardown::Torn;
 use words::{line_of, shown_of};
 
@@ -60,6 +62,10 @@ pub struct Parts {
     pub scope: Scope,
 }
 
+/// Whether a folder, `w`, isn't set up, as it keeps it: never yet; or not whole (`unfinished`), as its setup is under way or
+/// was cut short, or what it did is being undone. One of those is set up again when next wanted, and torn down as it goes.
+pub const UNSET: &str = "(w.setup IS NULL OR json_extract(w.setup, '$.unfinished') IS 1)";
+
 /// The setups of a workspace's tasks' folders. Cloning it shares it.
 #[derive(Clone)]
 pub struct Setups(Arc<Inner>);
@@ -76,7 +82,7 @@ struct Inner {
     background: Background,
     scope: Scope,
     /// One worktree is set up at a time: a second asking waits for the first, then finds it set up.
-    setting_up: KeyedLock,
+    setting_up: SettingUp,
 }
 
 /// A worktree not set up yet, with where its task's thread is, and what its repository has to set it up with.
@@ -195,7 +201,7 @@ impl Setups {
             teardown_within: parts.teardown_within.unwrap_or(TEARDOWN_WITHIN),
             background: parts.background,
             scope: parts.scope,
-            setting_up: KeyedLock::new(),
+            setting_up: SettingUp::default(),
         }))
     }
 
@@ -223,8 +229,10 @@ impl Setups {
         let each = unset.into_iter().map(|folder_id| {
             let inner = self.0.clone();
             let settling = async move {
-                let settling = inner.settle(&folder_id);
-                if let Err(error) = inner.setting_up.with_lock(&folder_id, settling).await {
+                let settling = async |stops: &Scope| inner.settle(&folder_id, stops).await;
+                let within = &inner.scope;
+                let settled = inner.setting_up.set_up(&folder_id, within, settling).await;
+                if let Some(Err(error)) = settled {
                     tracing::warn!(%error, "Could not set up a task's worktree");
                 }
             };
@@ -236,19 +244,20 @@ impl Setups {
 }
 
 impl Inner {
-    /// Sets up a worktree that isn't yet, as it is now: another asking may have done it meanwhile.
-    async fn settle(&self, folder_id: &str) -> Result<(), ActError> {
+    /// Sets up a worktree that isn't yet, as it is now: another asking may have done it meanwhile. It stops as `stops`
+    /// closes.
+    async fn settle(&self, folder_id: &str, stops: &Scope) -> Result<(), ActError> {
         let (id, device_id) = (folder_id.to_owned(), self.instance.device_id.clone());
         let read = move |connection: &Connection| unset(connection, &id, &device_id);
         match self.reads.run(Lane::Interactive, read).await? {
-            Some(unset) if !self.scope.is_closed() => self.set_up(unset).await,
+            Some(unset) if !stops.is_closed() => self.set_up(unset, stops).await,
             _ => Ok(()),
         }
     }
 
-    /// Sets a worktree up: its item in the thread first, then the setup, kept, then the item saying how it ended. Althar
-    /// stopping part way leaves it unset, and its item for the next launch to close.
-    async fn set_up(&self, unset: Unset) -> Result<(), ActError> {
+    /// Sets a worktree up: its item in the thread first, then the setup, kept, then the item saying how it ended. Stopped
+    /// part way, it is left unfinished, its item saying it stopped: as Althar stops, that is for the next launch to say.
+    async fn set_up(&self, unset: Unset, stops: &Scope) -> Result<(), ActError> {
         let unset = Arc::new(unset);
         let looked = unset.clone();
         let plan = on_disk(move || plan_of(&looked)).await?;
@@ -256,6 +265,7 @@ impl Inner {
             let at = self.ledger.making().timestamp()?;
             return self.keep(&unset, SetUp::nothing(at)).await;
         };
+        let started_at = self.ledger.making().timestamp()?;
         let recorded = plan.recorded;
         // A recorded setup installs what the repository needs, as the lockfile's would: the card says so, as for that.
         let mut shown = Content::made(
@@ -264,16 +274,17 @@ impl Inner {
                 "repository" => unset.name.clone(),
                 "command" => command.clone(),
                 "kept" => recorded.is_none() && unset.kept.is_some(),
-                "startedAt" => self.ledger.making().timestamp()?,
+                "startedAt" => started_at.clone(),
                 "ended" => Json::Null,
             },
         );
+        self.begun(&unset, started_at, &command).await?;
         let (at, said) = (At::of(&unset.project_id, &unset.thread_id), shown.clone());
         let post = move |writing: &Writing<'_>| add_item(writing, &at, &said);
         let item = self.ledger.write(None, post).await?.id;
 
-        let Some((mut said, taken)) = self.take(&unset, recorded.as_ref()).await? else {
-            return Ok(());
+        let Some((mut said, taken)) = self.take(&unset, recorded.as_ref(), stops).await? else {
+            return self.stopped(&unset, &item, shown).await;
         };
         // The thread says what it cloned and copied as soon as it has, before the install, so a slow one says why.
         if !taken.cloned.is_empty() {
@@ -301,9 +312,9 @@ impl Inner {
                     within: self.within,
                     task_folder: unset.worktree.parent(),
                 };
-                match self.run_line(asked).await? {
+                match self.run_line(asked, stops).await? {
                     Some(ran) => Some(ran),
-                    None => return Ok(()),
+                    None => return self.stopped(&unset, &item, shown).await,
                 }
             }
         };
@@ -330,12 +341,13 @@ impl Inner {
 
     /// What it takes from the person's checkout: the files a recorded setup names, then, before what installs, the packages
     /// the checkout has installed where its lockfile is the same, for the install to find and check. Not before a line kept
-    /// for runs, which skips its install where `node_modules` is there, so nothing would check them. None where Althar stops
+    /// for runs, which skips its install where `node_modules` is there, so nothing would check them. None where it is stopped
     /// meanwhile.
     async fn take(
         &self,
         unset: &Arc<Unset>,
         recorded: Option<&Recorded>,
+        stops: &Scope,
     ) -> Result<Option<(Vec<String>, Taken)>, ActError> {
         let copy = recorded.map(|recorded| recorded.copy.clone());
         let installs = recorded.map_or(unset.kept.is_none(), |one| !one.commands.is_empty());
@@ -359,14 +371,48 @@ impl Inner {
         let mut taken = tokio::select! {
             biased;
             taken = &mut taking => taken?,
-            () = self.scope.closing() => {
-                // Waited for, so what it had half made is gone before Althar is.
+            () = stops.closing() => {
+                // Waited for, so what it had half made is gone before Althar, or its folder, is.
                 stop.store(true, Ordering::Relaxed);
                 taking.await?;
                 return Ok(None);
             }
         };
         Ok(Some((std::mem::take(&mut taken.said), taken)))
+    }
+
+    /// Says on a worktree's folder that its setup began: cut short, it is set up again, and torn down for what it started.
+    async fn begun(&self, unset: &Unset, at: String, command: &str) -> Result<(), ActError> {
+        let (id, project_id) = (unset.id.clone(), unset.project_id.clone());
+        let (system_id, command) = (self.instance.system_id.clone(), command.to_owned());
+        let write = move |writing: &Writing<'_>| {
+            let begun = fields! {
+                "at" => at, "command" => command.clone(), "code" => Json::Null, "timedOut" => false, "last" => Json::Null,
+                "unfinished" => true,
+            };
+            let revision = writing.change(&id, &set!("folders"; "setup" => begun.text()))?;
+            writing.record(&Fact {
+                project_id: Some(&project_id),
+                aggregate_type: AggregateType::Folder,
+                aggregate_id: &id,
+                revision,
+                kind: "folder.setting_up",
+                payload: fields! { "command" => command },
+                actor_id: &system_id,
+                command_id: None,
+            })?;
+            Ok::<_, ActError>(())
+        };
+        self.ledger.write(None, write).await
+    }
+
+    /// Says in the thread that a setup was stopped, where it alone was: its folder goes, or its task settled.
+    async fn stopped(&self, unset: &Unset, item: &str, mut shown: Content) -> Result<(), ActError> {
+        if self.scope.is_closed() {
+            return Ok(());
+        }
+        shown.set("ended", stopped_at(self.ledger.making().timestamp()?));
+        self.say(unset, item, &shown).await
     }
 
     /// Keeps how a worktree's setup went on its folder, as a fact of its own.
@@ -405,6 +451,13 @@ impl Inner {
     }
 }
 
+/// How a setup that was stopped ended, as its item says it.
+fn stopped_at(at: String) -> Json {
+    fields! {
+        "at" => at, "code" => Json::Null, "timedOut" => false, "stopped" => true, "last" => Json::Null,
+    }
+}
+
 /// A setup an earlier launch left going was stopped with it: its item says so, and its worktree is set up again when next
 /// wanted.
 fn close_items(writing: &Writing<'_>) -> Result<(), ActError> {
@@ -419,14 +472,7 @@ fn close_items(writing: &Writing<'_>) -> Result<(), ActError> {
         let Some(mut shown) = Content::read(ThreadItemKind::Setup, &content) else {
             continue;
         };
-        let ended = fields! {
-            "at" => at.clone(),
-            "code" => Json::Null,
-            "timedOut" => false,
-            "stopped" => true,
-            "last" => Json::Null,
-        };
-        shown.set("ended", ended);
+        shown.set("ended", stopped_at(at.clone()));
         update_item(writing, &project_id, &id, &shown)?;
     }
     Ok(())
@@ -469,10 +515,10 @@ fn unset_of(
     }
     rows(
         connection,
-        "SELECT w.id FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
-        WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND w.setup IS NULL
+        &format!("SELECT w.id FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
+        WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND {UNSET}
           AND coalesce((SELECT k.shelf FROM tasks k WHERE k.id = w.task_id), '') <> 'scratch'
-        ORDER BY b.created_at, b.rowid",
+        ORDER BY b.created_at, b.rowid"),
         (task_id, device_id),
         |row| row.get(0),
     )
@@ -487,14 +533,14 @@ fn unset(
 ) -> Result<Option<Unset>, ReadError> {
     first(
         connection,
-        "SELECT w.id, w.project_id, t.id, w.path, b.folder, b.display_name, b.run_setup, b.recorded_setup,
+        &format!("SELECT w.id, w.project_id, t.id, w.path, b.folder, b.display_name, b.run_setup, b.recorded_setup,
           (SELECT l.path FROM repository_locations l WHERE l.binding_id = b.id AND l.device_id = ?2)
         FROM folders w
         JOIN repository_bindings b ON b.id = w.binding_id
         JOIN tasks k ON k.id = w.task_id AND (k.state <> 'abandoned' OR w.cleaned_at IS NOT NULL)
         JOIN projects p ON p.id = w.project_id AND p.archived_at IS NULL
         JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
-        WHERE w.id = ?1 AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND w.setup IS NULL",
+        WHERE w.id = ?1 AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL AND {UNSET}"),
         (folder_id, device_id),
         |row| {
             Ok(Unset {

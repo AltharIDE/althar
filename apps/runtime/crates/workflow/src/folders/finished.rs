@@ -12,9 +12,18 @@ use std::path::{Path, PathBuf};
 use althar_kit::files::there;
 use althar_kit::js::date_parse;
 use althar_record::rusqlite::Connection;
+use althar_rt_place::setups::UNSET;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::rows;
 use althar_wire::generated::FolderKind;
+
+/// How far a folder put back from removal is set up again, short of whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    Owed,
+    /// It began: it is under way, or was cut short.
+    Begun,
+}
 
 /// A folder of a finished task's, still there as the record has it.
 #[derive(Clone, Debug)]
@@ -29,7 +38,7 @@ pub struct Folder {
     /// The commit its work started from; none for one from before those were kept.
     pub base_commit: Option<String>,
     /// Put back from removal, and not set up again yet.
-    pub coming_back: bool,
+    pub coming_back: Option<Again>,
 }
 
 /// A task's own folder, around its repositories' worktrees, and the names in it of those still there, and of what a removal
@@ -156,8 +165,8 @@ pub fn recorded(connection: &Connection, device_id: &str) -> Result<Recorded, Re
     )?;
     let folders = rows(
         connection,
-        "SELECT w.id, w.task_id, w.project_id, w.path, w.access = 'write', l.path, w.base_commit,
-            (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL)
+        &format!("SELECT w.id, w.task_id, w.project_id, w.path, w.access = 'write', l.path, w.base_commit,
+            w.access = 'write' AND w.cleaned_at IS NOT NULL AND {UNSET}, w.setup IS NOT NULL
           FROM folders w
           JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
           JOIN repository_bindings b ON b.id = w.binding_id
@@ -166,7 +175,7 @@ pub fn recorded(connection: &Connection, device_id: &str) -> Result<Recorded, Re
             AND ((k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL) OR p.archived_at IS NOT NULL)
             -- A folder another tool made is that tool's to remove, never Althar's.
             AND w.made_by IS NULL
-          ORDER BY b.created_at, b.rowid",
+          ORDER BY b.created_at, b.rowid"),
         [device_id],
         |row| {
             Ok(Folder {
@@ -177,7 +186,11 @@ pub fn recorded(connection: &Connection, device_id: &str) -> Result<Recorded, Re
                 writes: row.get(4)?,
                 repository: row.get::<_, String>(5)?.into(),
                 base_commit: row.get(6)?,
-                coming_back: row.get(7)?,
+                coming_back: match (row.get(7)?, row.get(8)?) {
+                    (false, _) => None,
+                    (true, false) => Some(Again::Owed),
+                    (true, true) => Some(Again::Begun),
+                },
             })
         },
     )?;

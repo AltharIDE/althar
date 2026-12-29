@@ -6,6 +6,7 @@ use std::time::Duration;
 use althar_rt_place::setups::Torn;
 use serde_json::{Value, json};
 
+use crate::common::support::home::PROJECT;
 use crate::yard::{FOLDER, TASK, Yard, put, runs, text, until};
 
 /// Something a setup starts beside itself, neither of which ends when it is only asked to.
@@ -88,7 +89,8 @@ async fn one_althar_stops_during_is_left_for_the_next_launch() {
     let pids = [yard.pid("own").await, yard.pid("child").await];
     launch.scope.close().await;
     assert!(!pids.into_iter().any(runs));
-    assert_eq!(yard.kept(), Value::Null);
+    // It says it began, so its folder is torn down should it go now.
+    assert_eq!(yard.kept()["unfinished"], true);
     assert_eq!(yard.shown()[0]["ended"], Value::Null);
     // Asked again as Althar goes, it starts nothing.
     launch.setups.ready(TASK).await;
@@ -105,6 +107,55 @@ async fn one_althar_stops_during_is_left_for_the_next_launch() {
         .map(|one| one["ended"]["stopped"].clone())
         .collect();
     assert_eq!(ended, [json!(true), json!(false)]);
+}
+
+/// So nothing it starts comes up once its folder is torn down.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_whose_folder_goes_is_stopped_first_and_what_it_started_is_undone() {
+    let yard = Yard::new();
+    yard.recorded(&[], &[STUBBORN], &["echo down >> went.txt"]);
+    let launch = yard.launch().await;
+    launch.setups.begin(TASK);
+    let pids = [yard.pid("own").await, yard.pid("child").await];
+    assert!(launch.setups.is_setting_up(FOLDER));
+    // One that waits for it never begins either.
+    launch.setups.begin(TASK);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let going = async {
+        assert!(!pids.into_iter().any(runs));
+        assert_eq!(launch.setups.tear_down(FOLDER).await, Torn::Down);
+    };
+    launch.setups.while_they_go([FOLDER], going).await;
+    yard.home.background.settled().await;
+    assert!(!launch.setups.is_setting_up(FOLDER));
+    assert_eq!(text(&yard.tree.join("went.txt")), "down\n");
+    let shown = yard.shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0]["ended"]["stopped"], true);
+    assert_eq!(yard.processes(), r#"[["killed"],["exited"]]"#);
+    // Staying after all, it is set up again as it is next wanted, and its lead is told nothing until then.
+    assert_eq!(launch.setups.told(TASK).await, None);
+    yard.recorded(&[], &["echo again"], &[]);
+    launch.setups.ready(TASK).await;
+    assert_eq!(yard.kept()["last"], "again");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_whose_task_settles_is_stopped_and_its_folder_torn_down_as_it_goes_later() {
+    let yard = Yard::new();
+    yard.recorded(&[], &[STUBBORN], &["echo down >> went.txt"]);
+    let launch = yard.launch().await;
+    launch.setups.begin(TASK);
+    let pids = [yard.pid("own").await, yard.pid("child").await];
+    launch.setups.stop_all(PROJECT, Some("another")).await;
+    assert!(pids.into_iter().all(runs));
+    launch.setups.stop_all(PROJECT, Some(TASK)).await;
+    assert!(!pids.into_iter().any(runs));
+    assert!(!yard.tree.join("went.txt").exists());
+    launch.scope.close().await;
+    let next = yard.launch().await;
+    assert_eq!(next.setups.tear_down(FOLDER).await, Torn::Down);
+    assert_eq!(text(&yard.tree.join("went.txt")), "down\n");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -144,7 +195,10 @@ async fn a_folder_is_torn_down_with_its_own_stack_and_one_that_fails_is_said() {
     assert_eq!(launch.setups.tear_down(FOLDER).await, Torn::Down);
     let notices = yard.notices();
     assert_eq!(notices[0]["severity"], "warning");
-    assert_eq!(notices[0]["details"], "cat said; exit 3\n\nin use\nPASSWORD=[REDACTED]");
+    assert_eq!(
+        notices[0]["details"],
+        "cat said; exit 3\n\nin use\nPASSWORD=[REDACTED]"
+    );
     // Deleted by hand, there is nowhere to run it.
     fs::remove_dir_all(&yard.tree).unwrap();
     assert_eq!(launch.setups.tear_down(FOLDER).await, Torn::Down);

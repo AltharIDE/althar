@@ -9,9 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use althar_domain::ThreadItemKind;
+use althar_domain::{AggregateType, ThreadItemKind};
 use althar_record::json::Json;
-use althar_record::{Writing, fields};
+use althar_record::{Fact, Writing, fields, set};
 use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
@@ -43,6 +43,8 @@ pub struct Tearing {
     within: Option<String>,
     name: String,
     commands: Vec<String>,
+    /// How it was set up, as its folder keeps it.
+    setup: String,
 }
 
 impl Tearing {
@@ -71,6 +73,18 @@ impl Setups {
         })
     }
 
+    /// Whether what a worktree of a task here was set up with is undone, or was cut short, and the worktree still here.
+    pub async fn is_undone(&self, task_id: &str) -> Result<bool, ActError> {
+        let task_id = task_id.to_owned();
+        let read = move |connection: &Connection| {
+            let undone = "SELECT count(*) > 0 FROM folders
+                WHERE task_id = ?1 AND state = 'ready' AND kind IS NULL AND json_extract(setup, '$.unfinished') = 1";
+            let undone: Option<bool> = first(connection, undone, [task_id], |row| row.get(0))?;
+            Ok(undone.unwrap_or_default())
+        };
+        Ok(self.0.reads.run(Lane::Background, read).await?)
+    }
+
     /// Runs it. Never fails.
     pub async fn run_teardown(&self, one: &Tearing) -> Torn {
         self.0.run_teardown(one).await.unwrap_or_else(|error| {
@@ -92,6 +106,34 @@ impl Inner {
         Ok(on_disk(move || looked.exists()).await?.then_some(one))
     }
 
+    /// Says on a folder that it is set up no more, before what its setup did is undone: whether it goes, stays or Althar
+    /// quits meanwhile, work in it again sets it up first.
+    async fn undoing(&self, one: &Tearing) -> Result<(), ActError> {
+        let mut setup = Json::parse(&one.setup)
+            .map_err(|error| ReadError::unreadable("a worktree's setup", error))?;
+        if setup.get("unfinished").is_some() {
+            return Ok(());
+        }
+        setup.set_before("unfinished", true, &[]);
+        let (id, project_id) = (one.folder_id.clone(), one.project_id.clone());
+        let system_id = self.instance.system_id.clone();
+        let write = move |writing: &Writing<'_>| {
+            let revision = writing.change(&id, &set!("folders"; "setup" => setup.text()))?;
+            writing.record(&Fact {
+                project_id: Some(&project_id),
+                aggregate_type: AggregateType::Folder,
+                aggregate_id: &id,
+                revision,
+                kind: "folder.tearing_down",
+                payload: fields! {},
+                actor_id: &system_id,
+                command_id: None,
+            })?;
+            Ok::<_, ActError>(())
+        };
+        self.ledger.write(None, write).await
+    }
+
     async fn run_teardown(&self, one: &Tearing) -> Result<Torn, ActError> {
         let folder_id = &one.folder_id;
         let folder = one.folder();
@@ -102,7 +144,8 @@ impl Inner {
             within: self.teardown_within,
             task_folder: one.worktree.parent(),
         };
-        let Some(ran) = self.run_line(asked).await? else {
+        self.undoing(one).await?;
+        let Some(ran) = self.run_line(asked, &self.scope).await? else {
             return Ok(Torn::Cut);
         };
         if ran.code == Some(0) {
@@ -155,7 +198,7 @@ fn tearing(
     let found = first(
         connection,
         "SELECT w.project_id, w.task_id, w.binding_id, w.path, b.folder, b.display_name, b.recorded_setup,
-          (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1)
+          (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1), w.setup
         FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.id = ?1 AND w.device_id = ?2 AND w.kind IS NULL AND w.made_by IS NULL
           AND (w.access = 'write' OR w.trust = 'full') AND w.setup IS NOT NULL",
@@ -171,6 +214,7 @@ fn tearing(
                 name: row.get(5)?,
                 commands: recorded.and_then(|one| one.teardown).unwrap_or_default(),
                 thread_id: row.get(7)?,
+                setup: row.get(8)?,
             };
             Ok((task_id, binding_id, tearing))
         },

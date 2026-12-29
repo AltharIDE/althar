@@ -7,7 +7,7 @@ use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Lane, ReadError};
 use rusqlite::Connection;
 
-use super::{Inner, Setups, on_a_worker};
+use super::{Inner, Setups, UNSET, on_a_worker};
 use crate::projects::setup::recorded_of;
 
 /// A worktree's setup, as its lead is told of it.
@@ -59,12 +59,12 @@ fn set_up_of(
     }
     let all = rows(
         connection,
-        "SELECT b.display_name, w.setup, b.recorded_setup,
+        &format!("SELECT b.display_name, w.setup, b.recorded_setup,
           (SELECT l.path FROM repository_locations l WHERE l.binding_id = b.id AND l.device_id = ?2)
         FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.state = 'ready' AND (w.access = 'write' OR w.trust = 'full') AND w.kind IS NULL
-          AND w.setup IS NOT NULL
-        ORDER BY b.created_at, b.rowid",
+          AND NOT {UNSET}
+        ORDER BY b.created_at, b.rowid"),
         (task_id, device_id),
         |row| {
             let recorded = recorded_of(row.get::<_, Option<String>>(2)?.as_deref());

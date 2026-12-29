@@ -293,6 +293,13 @@ impl Launches {
         self.0.runs.using(task_id, since)
     }
 
+    /// A project is removed, or one of its tasks settled: its folders' setups stop, which a run that starts waits for, then
+    /// its runs.
+    pub(crate) async fn over(&self, project_id: &str, task_id: Option<&str>) {
+        self.0.parts.setups.stop_all(project_id, task_id).await;
+        self.stop_all(project_id, task_id).await;
+    }
+
     /// Stops all of a project's, or of one of its tasks', and takes those that ended off the list. A task's starting
     /// meanwhile is on the list once it has, and goes with the rest.
     pub async fn stop_all(&self, project_id: &str, task_id: Option<&str>) {
