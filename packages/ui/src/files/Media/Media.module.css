@@ -1,0 +1,45 @@
+.room {
+  flex: 1;
+  position: relative;
+  display: grid;
+  place-items: safe center;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+  background: var(--n-2);
+  outline: 0;
+}
+.room:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--signal);
+}
+/* what is see-through in a picture shows squares, as an editor draws it */
+.picture {
+  display: block;
+  max-width: none;
+  background: repeating-conic-gradient(#e9e6e0 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.picture[data-waiting] {
+  visibility: hidden;
+  position: absolute;
+  max-width: 100%;
+}
+.waiting {
+  width: min(60%, 420px);
+  height: min(60%, 280px);
+}
+.size {
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+.video {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: var(--r);
+  background: #000;
+}
+.audio {
+  width: min(100%, 520px);
+}

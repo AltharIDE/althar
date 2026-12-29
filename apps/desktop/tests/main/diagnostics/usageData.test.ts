@@ -5,7 +5,7 @@ import { gunzipSync } from 'node:zlib'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { doNotTrack } from '../../../src/main/preferences/appPreferences'
+import { doNotTrack } from '../../../src/main/preferences/crashConsent'
 import { installOf, isInstallId, usageData, usageEventOf, type UsageDataOptions } from '../../../src/main/diagnostics/usageData'
 
 /* Anonymous usage data (DEV-76): only named events and properties leave, from the main process, and nothing while the switch is off. */
@@ -84,11 +84,11 @@ describe('what usage data may carry', () => {
     ).toEqual({ name: 'task_first_turn_finished', properties: { agent: 'other', outcome: 'failed' } })
   })
 
-  it('keeps connection outcomes without carrying home or worker details', () => {
+  it('keeps connection outcomes without carrying workspace or worker details', () => {
     expect(
       usageEventOf({
         name: 'home_connection',
-        properties: { transport: 'ssh', outcome: 'failed', address: 'me@private.test', problem: 'bad key', homeId: 'private-home' },
+        properties: { transport: 'ssh', outcome: 'failed', address: 'me@private.test', problem: 'bad key', workspaceId: 'private-home' },
       }),
     ).toEqual({ name: 'home_connection', properties: { transport: 'ssh', outcome: 'failed' } })
     expect(

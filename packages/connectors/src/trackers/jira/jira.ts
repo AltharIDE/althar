@@ -46,7 +46,7 @@ type Edition = 'jira_cloud' | 'jira_dc'
 
 /** The fields an issue is read with. */
 const FIELDS =
-  'summary,description,status,priority,assignee,labels,project,updated,resolution,fixVersions,components,parent,issuetype,duedate'
+  'summary,description,status,priority,assignee,labels,project,updated,created,resolution,fixVersions,components,parent,issuetype,duedate'
 
 /** Someone on Jira Cloud, by account id; on Data Center, by user name and key. */
 const User = Schema.Union([
@@ -78,6 +78,7 @@ const IssueAnswer = Schema.Struct({
     labels: Schema.optional(Schema.Array(Schema.String)),
     project: Schema.optional(Schema.Struct({ key: Schema.String, name: Schema.String })),
     updated: Schema.String,
+    created: Schema.optional(Schema.String),
     resolution: Schema.optional(Schema.NullOr(Schema.Struct({ name: Schema.String }))),
     fixVersions: Schema.optional(Schema.NullOr(Schema.Array(Named))),
     components: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ name: Schema.String })))),
@@ -503,6 +504,7 @@ const makeJira = (product: Edition, options: AdapterOptions): Tracker => {
       labels: fields.labels ?? [],
       container: fields.project?.name ?? null,
       updatedAt: isoOf(fields.updated),
+      ...(fields.created === undefined ? {} : { createdAt: isoOf(fields.created) }),
       // Its first fix version is its milestone: Jira lets an issue have several.
       milestone: version === undefined ? null : { id: version.id, name: version.name },
       parent: fields.parent == null ? null : { key: fields.parent.key, title: fields.parent.fields?.summary ?? fields.parent.key },
@@ -955,6 +957,7 @@ const makeJira = (product: Edition, options: AdapterOptions): Tracker => {
             labels: filed.labels,
             container: project,
             updatedAt: new Date(now).toISOString(),
+            createdAt: new Date(now).toISOString(),
           })),
         )
       }),

@@ -279,6 +279,7 @@ const IssueAnswer = Schema.Struct({
   labels: Schema.optional(Schema.Array(Schema.String)),
   references: Schema.optional(Schema.Struct({ full: Schema.String })),
   updated_at: Schema.String,
+  created_at: Schema.optional(Schema.String),
   milestone: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String }))),
   // GitLab's weight, on its paid tiers: null, or left out, on its free one.
   weight: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -939,6 +940,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
     labels: issue.labels ?? [],
     container,
     updatedAt: issue.updated_at,
+    ...(issue.created_at === undefined ? {} : { createdAt: issue.created_at }),
     milestone: issue.milestone == null ? null : { id: String(issue.milestone.id), name: issue.milestone.title },
     type: issue.issue_type == null ? null : typeOf(issue.issue_type),
     due: issue.due_date ?? null,

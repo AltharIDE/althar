@@ -123,6 +123,20 @@ export function WorkedFor({
   )
 }
 
+/**
+ * What goes on now, its words shimmering: a light passes over them while it does. It comes in by a fade, so one that
+ * replaces another takes its words as its key.
+ */
+export function Shimmer({ children, className }: { children: string; className?: string | undefined }) {
+  return (
+    <span className={cx(s.doing, className)}>
+      {children}
+      {/* the light passing over them: their copy, drawn by its style, never read, found or copied twice */}
+      <span className={s.sheen} data-words={children} aria-hidden="true" />
+    </span>
+  )
+}
+
 export interface WorkNowProps {
   /** What kind of step it is, as its row in the work shows it: a file read, a search, a command. None for thinking. */
   icon?: IconName
@@ -139,11 +153,7 @@ export function WorkNow({ icon, children }: WorkNowProps) {
     <p className={s.now} title={children}>
       {icon !== undefined && <Icon name={icon} size={12} className={s.icon} />}
       {/* each step comes in by a fade, not a flip */}
-      <span key={children} className={s.doing}>
-        {children}
-        {/* the light passing over them: their copy, drawn by its style, never read, found or copied twice */}
-        <span className={s.sheen} data-words={children} aria-hidden="true" />
-      </span>
+      <Shimmer key={children}>{children}</Shimmer>
     </p>
   )
 }

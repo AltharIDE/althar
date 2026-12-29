@@ -41,8 +41,10 @@ use crate::{
     },
 };
 
-/// What a helper may be sent before it reads it, in pieces; a terminal, which a paste can fill, more.
-const HELPER_INPUT: usize = 48;
+/// What a helper may be sent before it reads it, in pieces: as much as its home keeps to send again (`RESENDABLE_INPUT` in
+/// the worker protocol, 8 MiB), so a lead's first prompt, its brief and all, waits for an agent still starting rather than
+/// stopping it. A terminal, which a paste can fill, a piece at a time as it is typed.
+const HELPER_INPUT: usize = 8 * 1024 * 1024 / CHUNK_BYTES;
 const TERMINAL_INPUT: usize = 1024;
 
 pub(crate) struct ManagedCommands {
@@ -497,6 +499,11 @@ impl ManagedCommands {
         {
             let count = request.data.len();
             if input.try_send(request.data).is_err() {
+                // More than it holds, unread: it can't take what comes next in order, so it stops, and the log says why.
+                eprintln!(
+                    "Stopped helper {}: it was sent more than it could hold before reading it",
+                    managed.command_id
+                );
                 command.stop.send_replace(true);
             } else {
                 command.link.took(count);
@@ -1074,6 +1081,77 @@ mod tests {
         commands.attach(&resumed);
         assert!(!commands.has_commands());
         assert!(frames.try_recv().is_err());
+        Ok(())
+    }
+
+    /// A helper started for its lead, which reads nothing yet: what it is sent waits for it, as its agent starts.
+    fn unread_helper(
+        commands: &mut ManagedCommands,
+    ) -> (watch::Receiver<bool>, mpsc::Receiver<Vec<u8>>) {
+        let (stop, stopped) = watch::channel(false);
+        let (_, group) = watch::channel(None);
+        let (input, unread) = mpsc::channel(HELPER_INPUT);
+        let (outgoing, _) = mpsc::channel(4);
+        commands.active.insert(
+            ENDED.into(),
+            ActiveCommand {
+                stop,
+                group,
+                input: Some(input),
+                terminal: None,
+                checkout: None,
+                link: HelperLink::new(outgoing),
+            },
+        );
+        (stopped, unread)
+    }
+
+    #[tokio::test]
+    async fn a_helper_still_starting_takes_a_leads_first_prompt_whole() -> io::Result<()> {
+        let (outgoing, _frames) = mpsc::channel(4);
+        let mut commands =
+            ManagedCommands::new(RUN, Path::new("/nonexistent"), "run.scope", &[], outgoing);
+        let (stopped, mut unread) = unread_helper(&mut commands);
+        // A lead's first prompt, its brief and all, as the home sends it, a frame at a time: far past what a helper once held.
+        let prompt = vec![b'x'; 512 * 1024];
+        for piece in prompt.chunks(CHUNK_BYTES) {
+            commands.input(AgentManagedInput {
+                managed: named(RUN, ENDED),
+                data: piece.to_vec(),
+            })?;
+        }
+        assert!(
+            !*stopped.borrow(),
+            "a helper that hasn't read yet was stopped"
+        );
+        // All of it waits for the agent, in order.
+        let mut read = 0;
+        while let Ok(piece) = unread.try_recv() {
+            read += piece.len();
+        }
+        assert_eq!(read, prompt.len());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_helper_sent_more_than_it_holds_unread_stops() -> io::Result<()> {
+        let (outgoing, _frames) = mpsc::channel(4);
+        let mut commands =
+            ManagedCommands::new(RUN, Path::new("/nonexistent"), "run.scope", &[], outgoing);
+        let (stopped, _unread) = unread_helper(&mut commands);
+        for _ in 0..HELPER_INPUT {
+            commands.input(AgentManagedInput {
+                managed: named(RUN, ENDED),
+                data: vec![b'x'; CHUNK_BYTES],
+            })?;
+        }
+        assert!(!*stopped.borrow());
+        // Past what its home keeps to send again: it couldn't take what comes next in order.
+        commands.input(AgentManagedInput {
+            managed: named(RUN, ENDED),
+            data: b"y".to_vec(),
+        })?;
+        assert!(*stopped.borrow());
         Ok(())
     }
 }

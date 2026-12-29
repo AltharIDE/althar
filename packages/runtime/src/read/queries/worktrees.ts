@@ -10,7 +10,7 @@ import { changedBetween, type ChangedFile, changedFiles, fileDiff } from '../../
 import { evidencePaths } from '../../store/artifacts/evidence'
 import { GitFailed, NotFound } from '../../kit/errors/errors'
 import { KEPT } from '../../workspace/worktrees/bringBack'
-import { commitsAhead, commitsOf, git, gitOutcome, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from '../../kit/git/git'
+import { commitsAhead, commitsOf, git, gitOutcome, IN_TARGET, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from '../../kit/git/git'
 import { madeOnto, sameWorkOn } from '../../kit/git/sameContent'
 import { reachedRemote } from '../../kit/git/sshHosts'
 import { toolCallMoves } from '../../store/tools/toolMoves'
@@ -126,14 +126,14 @@ export const worktreeFacts = (instance: InstanceInfo) => {
         opened: number
         taskId: string
         projectId: string
-        workspaceId: string
+        folderId: string
         state: string
         changeTarget: ChangeTarget | null
       }>`
         SELECT b.slug, b.display_name AS name, coalesce(w.toward, b.default_base_ref, w.base_ref) AS default_branch, b.change_target, w.path, w.branch, w.base_ref, w.base_commit,
-          w.branched_at IS NOT NULL AS branched, l.path AS root, w.task_id, w.project_id, w.id AS workspace_id, w.state,
-          EXISTS (SELECT 1 FROM repository_changes c WHERE c.workspace_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
-        FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
+          w.branched_at IS NOT NULL AS branched, l.path AS root, w.task_id, w.project_id, w.id AS folder_id, w.state,
+          EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL) AS opened
+        FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
         LEFT JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
         WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' ORDER BY b.created_at, b.rowid`
     })
@@ -326,10 +326,16 @@ export const worktreeFacts = (instance: InstanceInfo) => {
             if (!inPlace && worktree.state === 'cleaned')
               return { worktree, changed: wants.changed ? yield* removedChanges(worktree) : nothingChanged, here: [], merged: [] }
             const branch = `refs/heads/${worktree.defaultBranch}`
-            const [[head = null, base = null, tip = null, started = null], index] = inPlace
+            const [[head = null, base = null, tip = null, started = null, inTarget = null], index] = inPlace
               ? yield* Effect.all(
                   [
-                    commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch, worktree.baseCommit ?? '']),
+                    commitsOf(worktree.path, [
+                      'HEAD',
+                      worktree.baseRef ?? '',
+                      branch,
+                      worktree.baseCommit ?? '',
+                      `${IN_TARGET}${worktree.branch}`,
+                    ]),
                     indexStamp(worktree.path),
                   ],
                   { concurrency: 'unbounded' },
@@ -347,7 +353,15 @@ export const worktreeFacts = (instance: InstanceInfo) => {
             const [changed, landed] = yield* Effect.all(
               [
                 wants.changed && head !== null && worktree.baseCommit !== null
-                  ? changedIn(owner, { head, base, index }, worktree.baseCommit, lead?.calls ?? '', wants.fresh === true)
+                  ? // A head publishing found wholly in the branch it goes into, as its host had it, changed nothing of its own: what
+                    // it took in of that branch past its base isn't its change (DEV-328), as Changes.nothingBuilt reads it.
+                    changedIn(
+                      owner,
+                      { head, base: inTarget === head ? head : base, index },
+                      worktree.baseCommit,
+                      lead?.calls ?? '',
+                      wants.fresh === true,
+                    )
                   : Effect.succeed(nothingChanged),
                 merges && head !== null && tip !== null && worktree.root !== null
                   ? mergedKept
@@ -423,7 +437,7 @@ export const worktreeFacts = (instance: InstanceInfo) => {
    */
   const removedChanges = (worktree: {
     readonly root: string | null
-    readonly workspaceId: string
+    readonly folderId: string
     readonly branch: string
     readonly baseRef: string | null
     readonly baseCommit: string | null
@@ -432,7 +446,7 @@ export const worktreeFacts = (instance: InstanceInfo) => {
       if (worktree.root === null || worktree.baseCommit === null) return nothingChanged
       const root = worktree.root
       const [kept = null, branch = null, base = null] = yield* commitsOf(root, [
-        `${KEPT}${worktree.workspaceId}`,
+        `${KEPT}${worktree.folderId}`,
         `refs/heads/${worktree.branch}`,
         worktree.baseRef ?? '',
       ])
@@ -451,7 +465,7 @@ export const worktreeFacts = (instance: InstanceInfo) => {
   const removedDiff = (
     worktree: {
       readonly root: string | null
-      readonly workspaceId: string
+      readonly folderId: string
       readonly branch: string
       readonly baseRef: string | null
       readonly baseCommit: string | null
@@ -461,15 +475,15 @@ export const worktreeFacts = (instance: InstanceInfo) => {
   ) =>
     Effect.gen(function* () {
       if (worktree.state !== 'cleaned' || worktree.root === null || worktree.baseCommit === null)
-        return yield* new NotFound({ kind: 'task’s worktree', id: worktree.workspaceId })
+        return yield* new NotFound({ kind: 'task’s worktree', id: worktree.folderId })
       const root = worktree.root
       const [kept = null, branch = null, base = null] = yield* commitsOf(root, [
-        `${KEPT}${worktree.workspaceId}`,
+        `${KEPT}${worktree.folderId}`,
         `refs/heads/${worktree.branch}`,
         worktree.baseRef ?? '',
       ])
       const head = kept ?? branch
-      if (head === null) return yield* new NotFound({ kind: 'task’s worktree', id: worktree.workspaceId })
+      if (head === null) return yield* new NotFound({ kind: 'task’s worktree', id: worktree.folderId })
       return yield* fileDiff(root, yield* forkOf(root, head, base, worktree.baseCommit), path, head)
     })
 
@@ -538,5 +552,5 @@ export const worktreeFacts = (instance: InstanceInfo) => {
         .pipe(Effect.orElseSucceed(() => none))
     })
 
-  return { forget, worktreesOf, gitOf, againstPullRequest, removedDiff }
+  return { forget, worktreesOf, gitOf, againstPullRequest, removedDiff, forkOf }
 }

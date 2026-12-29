@@ -279,7 +279,7 @@ describe('a clone', () => {
     }),
   )
 
-  it.effect('makes the place it goes in where it isn’t there yet, as a home’s first place for projects is', () =>
+  it.effect('makes the place it goes in where it isn’t there yet, as a workspace’s first place for projects is', () =>
     Effect.gen(function* () {
       const bare = bareWith({ 'README.md': '# Tidepool' })
       const parent = join(temp(), 'projects')
@@ -394,6 +394,17 @@ describe('a clone', () => {
     }),
   )
 
+  it('says there was no connection where git, or its ssh, reached no host, whatever the host is called', () => {
+    for (const said of [
+      "fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com",
+      "fatal: unable to access 'https://sso.example.com/a/b/': Failed to connect to sso.example.com port 443 after 2 ms: Couldn't connect to server",
+      'ssh: Could not resolve hostname github.com: Temporary failure in name resolution\nfatal: Could not read from remote repository.',
+      'ssh: connect to host github.com port 22: Network is unreachable',
+      'ssh: connect to host github.com port 22: Connection timed out',
+    ])
+      assert.deepStrictEqual(whyCloneFailed(said), { reason: 'unreachable' }, said)
+  })
+
   it('reads why git refused it: single sign-on, with where to sign in; a repository it can’t see; anything else', () => {
     assert.deepStrictEqual(
       whyCloneFailed(
@@ -402,7 +413,7 @@ describe('a clone', () => {
       { reason: 'sso', url: 'https://github.com/orgs/charrette/sso?authorization_request=AB12' },
     )
     assert.deepStrictEqual(whyCloneFailed('remote: Repository not found.\nfatal: repository not found'), { reason: 'not_found' })
-    assert.deepStrictEqual(whyCloneFailed('fatal: unable to access: Could not resolve host'), { reason: 'failed' })
+    assert.deepStrictEqual(whyCloneFailed('fatal: early EOF'), { reason: 'failed' })
     assert.strictEqual(cloneFolderOf(['group', 'sub', 'app.git']), 'app')
     assert.strictEqual(
       words(

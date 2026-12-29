@@ -92,23 +92,23 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
     SELECT w.id, w.project_id, w.path, w.branch, w.branched_at IS NOT NULL AS branched,
       (SELECT json_extract(x.snapshot, '$.baseCommit') FROM external_links x WHERE x.task_id = w.task_id AND x.kind = 'review'
         ORDER BY x.created_at LIMIT 1) AS starts
-    FROM workspaces w WHERE w.state = 'preparing' AND w.device_id = ${instance.deviceId} AND w.kind IS NULL`
-  for (const workspace of preparing) {
-    const branch = yield* currentBranch(workspace.path)
+    FROM folders w WHERE w.state = 'preparing' AND w.device_id = ${instance.deviceId} AND w.kind IS NULL`
+  for (const folder of preparing) {
+    const branch = yield* currentBranch(folder.path)
     // With no branch, git finished once the folder is a worktree with a head, which reading it says.
-    const added = workspace.branched === 1 ? branch === workspace.branch : branch === undefined
-    const head = added ? yield* git(workspace.path, 'rev-parse', 'HEAD').pipe(Effect.option) : Option.none()
+    const added = folder.branched === 1 ? branch === folder.branch : branch === undefined
+    const head = added ? yield* git(folder.path, 'rev-parse', 'HEAD').pipe(Effect.option) : Option.none()
     const revision = yield* change(
-      'workspaces',
-      workspace.id,
-      Option.isSome(head) ? { state: 'ready', baseCommit: workspace.starts ?? head.value } : { state: 'failed' },
+      'folders',
+      folder.id,
+      Option.isSome(head) ? { state: 'ready', baseCommit: folder.starts ?? head.value } : { state: 'failed' },
     )
     yield* fact({
-      projectId: workspace.projectId,
-      aggregateType: 'workspace',
-      aggregateId: workspace.id,
+      projectId: folder.projectId,
+      aggregateType: 'folder',
+      aggregateId: folder.id,
       revision,
-      type: Option.isSome(head) ? 'workspace.ready' : 'workspace.failed',
+      type: Option.isSome(head) ? 'folder.ready' : 'folder.failed',
       payload: { reason: 'runtime_restarted' },
       actorId,
     })

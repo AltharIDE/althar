@@ -35,7 +35,7 @@ const homeTaskRows = (projectId: string, deviceId: string, settledShown: number,
         -- A settled task only returns to Home for work, a call, a review, a reply or changes to ship.
         -- These are necessary signals, leaving the shared card logic to decide whether it actually returns.
         k.settled_at IS NULL
-        OR EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = k.id AND w.device_id = ${deviceId} AND (
+        OR EXISTS (SELECT 1 FROM folders w WHERE w.task_id = k.id AND w.device_id = ${deviceId} AND (
           w.held_at IS NOT NULL OR (w.access = 'write' AND w.state = 'ready' AND
             EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'change'))))
         OR EXISTS (SELECT 1 FROM task_plans p WHERE p.task_id = k.id AND p.state = 'proposed')

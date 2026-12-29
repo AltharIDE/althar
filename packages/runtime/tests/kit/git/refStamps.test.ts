@@ -12,7 +12,7 @@ import { repository } from '../../support/support'
 
 /*
  * What a worktree's refs stand on (kit/git/refStamps.ts), so the commits the board,
- * the home and a task's view read for each worktree on every read come from
+ * the workspace and a task's view read for each worktree on every read come from
  * git only when its refs moved: any move of HEAD, a branch, a remote's
  * branch or the packed refs gives a new stamp, and a stamp that holds gives
  * what git said under it.

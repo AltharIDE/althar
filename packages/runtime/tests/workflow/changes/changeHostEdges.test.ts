@@ -62,7 +62,7 @@ describe('changes on their host', () => {
       const { task: created, project } = yield* task()
       const sql = yield* SqlClient.SqlClient
       const [checkout] = yield* sql<{ path: string; root: string }>`
-        SELECT w.path, l.path AS root FROM workspaces w
+        SELECT w.path, l.path AS root FROM folders w
         JOIN repository_locations l ON l.binding_id = w.binding_id WHERE w.task_id = ${created.taskId}`
       if (checkout === undefined) throw new Error('Expected the task’s worktree.')
       const { access, turn } = yield* turnsFor({

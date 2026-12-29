@@ -4,7 +4,7 @@ import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { API_VERSION, ApiError, ClientChallenge, ClientSignature, HomeId, clientChallengeMessage, codedError } from '@althar/contracts'
+import { API_VERSION, ApiError, ClientChallenge, ClientSignature, WorkspaceId, clientChallengeMessage, codedError } from '@althar/contracts'
 import { cleanUp } from '@althar/provider-adapters'
 import { Cause, Effect, Layer, Option, Schema, type Scope } from 'effect'
 
@@ -15,7 +15,7 @@ import { senderOf } from '../../store/instance/clientContext'
 
 import {
   AUTH_FRAME_LIMIT,
-  type LocalApiEndpoint,
+  LocalApiEndpoint,
   MAX_SOCKET_FRAME,
   type SocketPort,
   readFrame as read,
@@ -28,7 +28,7 @@ const unavailable = () => codedError({ _tag: 'ConnectionRefused', why: 'no_socke
 const Hello = Schema.Struct({
   type: Schema.Literal('Hello'),
   protocol: Schema.Literal(1),
-  homeId: HomeId,
+  workspaceId: WorkspaceId,
   apiVersion: Schema.Int,
   auth: Schema.Union([
     Schema.Struct({ kind: Schema.Literal('secret'), secret: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)) }),
@@ -45,13 +45,13 @@ const accept = (port: SocketPort, secret: string, admin: boolean) =>
     const instance = yield* Instance
     const identity = yield* Effect.gen(function* () {
       const hello = yield* Schema.decodeUnknownEffect(Hello)(yield* read(port)).pipe(Effect.mapError(failed))
-      if (hello.homeId !== instance.homeId || hello.apiVersion !== API_VERSION) return yield* failed()
+      if (hello.workspaceId !== instance.workspaceId || hello.apiVersion !== API_VERSION) return yield* failed()
       if (hello.auth.kind === 'secret') {
         if (!timingSafeEqual(Buffer.from(secret, 'hex'), Buffer.from(hello.auth.secret, 'hex'))) return yield* failed()
-        return { homeId: instance.homeId, actorId: instance.personId, deviceId: instance.deviceId, role: 'socket' as const }
+        return { workspaceId: instance.workspaceId, actorId: instance.personId, deviceId: instance.deviceId, role: 'socket' as const }
       }
       const challenge = yield* identities.challenge(hello.auth.deviceId)
-      port.post(challenge)
+      port.post(Schema.encodeSync(ClientChallenge)(challenge))
       const proof = yield* Schema.decodeUnknownEffect(Proof)(yield* read(port)).pipe(Effect.mapError(failed))
       if (clientChallengeMessage(proof.challenge) !== clientChallengeMessage(challenge)) return yield* failed()
       return yield* identities.authenticate(proof.challenge, proof.signature)
@@ -62,13 +62,13 @@ const accept = (port: SocketPort, secret: string, admin: boolean) =>
     yield* untilPortCloses(port, Layer.launch(connection(port, senderOf(identity), identity, { admin })))
   })
 
-/** How a home listens on its private socket (`listenLocalApi`). */
+/** How a workspace listens on its private socket (`listenLocalApi`). */
 export interface LocalApiOptions {
   /** Direct pairing settings active on this host process, for its clients to read in the descriptor. */
   readonly networkFingerprint?: string
   /**
    * Whether the person's own clients on it may make the calls whose rules say `admin`: pairing a device, the phone, the
-   * relay and workers. A home's service lets them, as its own operator and a window over SSH reach it only so; the
+   * relay and workers. A workspace's service lets them, as its own operator and a window over SSH reach it only so; the
    * desktop's socket doesn't, as anything running as the person reaches it while Althar is open (ADR-048). Yes unless said.
    */
   readonly admin?: boolean
@@ -145,7 +145,7 @@ export const listenLocalApi = (
     if (process.platform !== 'win32') yield* Effect.tryPromise({ try: () => fs.chmod(address, 0o600), catch: unavailable })
     const endpoint: LocalApiEndpoint = {
       protocol: 1,
-      homeId: instance.homeId,
+      workspaceId: instance.workspaceId,
       apiVersion: API_VERSION,
       address,
       secret,
@@ -164,7 +164,7 @@ export const listenLocalApi = (
     )
     yield* Effect.tryPromise({
       try: async () => {
-        await fs.writeFile(temporary, JSON.stringify(endpoint), { flag: 'wx', mode: 0o600 })
+        await fs.writeFile(temporary, JSON.stringify(Schema.encodeSync(LocalApiEndpoint)(endpoint)), { flag: 'wx', mode: 0o600 })
         await fs.rename(temporary, descriptor)
       },
       catch: unavailable,

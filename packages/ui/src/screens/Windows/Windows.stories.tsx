@@ -163,7 +163,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** The VAT fix from the project's home, done: a lane for each agent, a card for each step, round until the review passed, its draft pull request open. */
+/** The VAT fix from the project's workspace, done: a lane for each agent, a card for each step, round until the review passed, its draft pull request open. */
 export const TaskAsAGraph: Story = {
   render: () => (
     <TaskWindow

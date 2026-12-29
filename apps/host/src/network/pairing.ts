@@ -9,13 +9,13 @@ import { networkFiles, readNetworkConfiguration } from './network'
 import type { HostOptions } from '../config/options'
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
-/** What went wrong, in the host's words: where nothing listens on its profile, it is the home's service that isn't running. */
+/** What went wrong, in the host's words: where nothing listens on its profile, it is the workspace's service that isn't running. */
 const safeError = (options: HostOptions) => (error: unknown) =>
   new HostError({
     code: 'InvalidConfig',
     message:
       error instanceof TransportError && error.why === 'not_listening'
-        ? `The home isn’t running on this profile. Start it with systemctl --user start ${options.serviceName}.service, then try again.`
+        ? `The workspace isn’t running on this profile. Start it with systemctl --user start ${options.serviceName}.service, then try again.`
         : error instanceof ApiError || error instanceof TransportError || error instanceof HostError
           ? error.message
           : 'The host could not manage this connection device. Check its status and try again.',
@@ -52,11 +52,11 @@ export const issuePairing = (options: HostOptions) =>
         tlsKeyPin: files.tlsKeyPin,
         tlsCertificate: files.tlsCertificate,
         token,
-        // Where the running home is reached through Althar's relay, as it says itself.
+        // Where the running workspace is reached through Althar's relay, as it says itself.
         ...(info.relays === undefined ? {} : { relays: info.relays }),
       })
       // The link a phone's camera opens, to show as a QR: Althar where the phone has it, its store where it hasn't.
-      return { homeId: invitation.homeId, expiresAt: invitation.expiresAt, code, link: pairingLinkOf(code) }
+      return { workspaceId: invitation.workspaceId, expiresAt: invitation.expiresAt, code, link: pairingLinkOf(code) }
     }),
   ).pipe(Effect.mapError(safeError(options)))
 

@@ -635,17 +635,17 @@ describe('accepting a task with a pull request', () => {
       const [task] = yield* sql<{ slug: string }>`SELECT slug FROM tasks WHERE id = ${created.taskId}`
       const at = yield* timestamp
       // Its repository's work went into the pull request, as publishing records it: nothing of it merges here.
-      const [workspace] = yield* sql<{ id: string; bindingId: string; branch: string }>`
-        SELECT id, binding_id, branch FROM workspaces WHERE task_id = ${created.taskId}`
+      const [folder] = yield* sql<{ id: string; bindingId: string; branch: string }>`
+        SELECT id, binding_id, branch FROM folders WHERE task_id = ${created.taskId}`
       const changeSetId = yield* newId(Ids.changeSet)
       yield* sql`INSERT INTO change_sets ${sql.insert({ id: changeSetId, projectId: c.projectId, taskId: created.taskId, runId: null, state: 'published', createdAt: at })}`
       yield* sql`INSERT INTO repository_changes ${sql.insert({
         id: yield* newId(Ids.repositoryChange),
         projectId: c.projectId,
         changeSetId,
-        bindingId: workspace?.bindingId ?? '',
-        workspaceId: workspace?.id ?? '',
-        branch: workspace?.branch ?? '',
+        bindingId: folder?.bindingId ?? '',
+        folderId: folder?.id ?? '',
+        branch: folder?.branch ?? '',
         pullRequestUrl: url,
         pullRequestState: 'ready',
         createdAt: at,

@@ -140,7 +140,7 @@ if [ "$operation" = root-login ]; then
   exit
 fi
 
-# A worker installs from a signed release of its own, published beside the home's, into a program folder of its own;
+# A worker installs from a signed release of its own, published beside the workspace's, into a program folder of its own;
 # then the release's own worker commands set it up (apps/host/src/setup/workerSetup.ts).
 role=host
 case "$operation" in worker-*) role=worker; operation=${operation#worker-} ;; esac
@@ -155,7 +155,7 @@ if printf '%s' "$root" | grep -q '[[:cntrl:]]' || [ "$(printf '%s' "$root" | wc 
 # A machine without SSH adds itself with a one-time code (Settings › Computers › Add a worker › With a code): the
 # person runs this script there, published beside the release as althar-worker.sh, with `join <code>`. It takes the
 # newest release from where the script came from, checks its archive against its manifest, and installs it as the SSH
-# setup would; the release then asks the home for its certificate with the code (worker join). The release's key comes
+# setup would; the release then asks the workspace for its certificate with the code (worker join). The release's key comes
 # from the same place: later updates must be signed by it.
 join_code=''
 if [ "$operation" = join ]; then
@@ -170,7 +170,7 @@ if [ "$operation" = join ]; then
   command -v curl >/dev/null || fail get CannotDownload
   base=${ALTHAR_RELEASE_BASE:-https://github.com/AltharIDE/althar/releases/latest/download}
   case "$base" in https://*|http://127.0.0.1*|http://localhost*) ;; *) fail get InvalidRequest ;; esac
-  # The worker's own release; from a release before workers had their own, the home's, which carries the worker too.
+  # The worker's own release; from a release before workers had their own, the workspace's, which carries the worker too.
   fetched=$(curl --fail --silent --show-error --location --max-redirs 5 --max-filesize 262144 -- "$base/althar-worker-linux-$arch.json") ||
     fetched=$(curl --fail --silent --show-error --location --max-redirs 5 --max-filesize 262144 -- "$base/althar-host-linux-$arch.json") ||
     fail get NoRelease
@@ -190,7 +190,7 @@ if [ "$operation" = join ]; then
   operation=install
 fi
 
-# How a release runs its worker's commands: a worker's own release by its own entry; a home's, which workers were
+# How a release runs its worker's commands: a worker's own release by its own entry; a workspace's, which workers were
 # installed from before they had their own, as `althar-host worker …`. Sets `entry` and `via` for "$entry" ${via:+"$via"}.
 worker_entry() {
   if [ -f "$1/dist/althar-worker.js" ]; then entry=$1/dist/althar-worker.js via=''
@@ -209,7 +209,7 @@ if [ "$role" = worker ]; then
       case "$1" in *[!A-Za-z0-9_-]*|'') fail start InvalidRequest ;; esac
       [ "${#1}" -le 65536 ] || fail start InvalidRequest
       worker_program
-      # Where the window's own home is this SSH client's computer, the address this login came from reaches it.
+      # Where the window's own workspace is this SSH client's computer, the address this login came from reaches it.
       first=''
       if [ "$2" = 1 ] && [ -n "${SSH_CONNECTION:-}" ]; then first=${SSH_CONNECTION%% *}; fi
       case "$first" in *[!0-9a-fA-F.:]*) first='' ;; esac

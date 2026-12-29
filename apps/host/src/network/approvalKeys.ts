@@ -2,24 +2,25 @@ import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { dirname, isAbsolute, normalize } from 'node:path'
 
-import { HomeId } from '@althar/contracts'
+import { WorkspaceId } from '@althar/contracts'
 import { ApprovalCredentials } from '@althar/runtime'
 import { Schema } from 'effect'
 
 import { HostError } from '../config/errors'
 
 const MaximumBytes = 384 * 1024
+// A file the server's administrator installs and keeps: its workspace's id under the key it was written with, `homeId`.
 const Manifest = Schema.Struct({
   version: Schema.Literal(1),
-  homeId: HomeId,
+  workspaceId: WorkspaceId,
   origin: Schema.String,
   credentials: ApprovalCredentials,
-})
+}).pipe(Schema.encodeKeys({ workspaceId: 'homeId' }))
 
 const invalid = () =>
   new HostError({
     code: 'InvalidConfig',
-    message: 'Use an approval-key file installed by the server administrator for this home and HTTPS address.',
+    message: 'Use an approval-key file installed by the server administrator for this workspace and HTTPS address.',
   })
 
 /** A same-user agent must not add its own approval key. Every path component belongs to the server administrator. */

@@ -1,4 +1,4 @@
-/** What ⌘K finds: the rows made of the home's projects and documents. */
+/** What ⌘K finds: the rows made of the workspace's projects and documents. */
 const finderEntries = {
   /** Where a found thing stands, by its state. */
   stands: {

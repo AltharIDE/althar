@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { Effect } from 'effect'
 
-import { argsAt, bundleOf, editorsHere, fileLink, fileManagerOf, openInEditor, start } from '../../src/runtime/editors'
+import { argsAt, bundleOf, editorsHere, fileLink, fileManagerOf, openInEditor, OWN_APP, start } from '../../src/runtime/editors'
 import { thisDevice } from '@althar/runtime/device'
 import { deviceWords } from '../../src/renderer/shared/words/device'
 import { isGenerated } from '../../src/renderer/shared/tasks/generated'
@@ -82,6 +82,25 @@ describe('the editors here', () => {
     )
     expect(started[2]).toEqual({ command: 'xdg-open', args: ['/run/user/1000/doc/a/w'] })
     expect(await Effect.runPromise(openInEditor('emacs', '/w', null, null, 'linux', out))).toBe(false)
+  })
+
+  it('open a document, a picture or a film in the app its kind has, and nothing opening might run', async () => {
+    const started: Array<ReadonlyArray<string>> = []
+    const out = {
+      find: () => null,
+      start: (command: string, args: ReadonlyArray<string>) => {
+        started.push([command, ...args])
+        return Effect.succeed(true)
+      },
+      path: (path: string) => path.replace('/run/flatpak/doc', '/run/user/1000/doc'),
+    }
+    const open = (file: string | null) => Effect.runPromise(openInEditor(OWN_APP, '/w', file, null, 'linux', out))
+    expect(await open('/run/flatpak/doc/a/Form.PDF')).toBe(true)
+    expect(started).toEqual([['xdg-open', '/run/user/1000/doc/a/Form.PDF']])
+    // An SVG's app is a browser, which runs the scripts in one; a macro's workbook, a script and an app run by being opened.
+    for (const file of [null, '/w/a.svg', '/w/a.xlsm', '/w/a.sh', '/w/A.app', '/w/a.pdf.command', '/w/a.html'])
+      expect(await open(file)).toBe(false)
+    expect(started).toHaveLength(1)
   })
 
   it('refuse to hand a Windows shell a path it would read as more than a path', async () => {

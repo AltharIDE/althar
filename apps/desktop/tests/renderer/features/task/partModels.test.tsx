@@ -301,9 +301,9 @@ describe('a task’s parts where it has little or several kinds of work', () => 
     expect(waiting?.detail).toBe('Another task has the checkout.')
     waiting?.actions?.find((one) => one.label === 'Call it off')?.onClick?.()
     expect(dropMove).toHaveBeenCalledOnce()
-    // A move between the home and a worker that waits for its lead's turn says why, and is called off there too.
+    // A move between the workspace and a worker that waits for its lead's turn says why, and is called off there too.
     const dropPlace = vi.fn()
-    const placing = partsOf(thread({ placing: { to: 'home', why: 'Moves to This Mac once its lead’s turn ends.' } }), {
+    const placing = partsOf(thread({ placing: { to: 'workspace', why: 'Moves to This Mac once its lead’s turn ends.' } }), {
       ...act,
       dropPlace,
     }).find((one) => one.id === 'worktree')
@@ -311,7 +311,7 @@ describe('a task’s parts where it has little or several kinds of work', () => 
     placing?.actions?.find((one) => one.label === 'Call it off')?.onClick?.()
     expect(dropPlace).toHaveBeenCalledOnce()
     // Going there at once, before the runtime's word: no reason yet, nothing to call off.
-    const going = partsOf(thread({ placing: { to: 'home', why: '' } }), { ...act, dropPlace }).find((one) => one.id === 'worktree')
+    const going = partsOf(thread({ placing: { to: 'workspace', why: '' } }), { ...act, dropPlace }).find((one) => one.id === 'worktree')
     expect(going?.actions?.map((one) => one.label)).toEqual(['Move to Local'])
     // On a worker, its work is in its folder there: it comes to the home before it can work Local, so Local isn't offered.
     const away = partsOf(thread({ workerId: `wrk_${'a'.repeat(32)}` }), act).find((one) => one.id === 'worktree')

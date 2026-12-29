@@ -21,7 +21,7 @@ import { identify } from '@althar/testing'
  * A sanity pass over what each surface says of a task. Here: how many things
  * wait on the person, as the Dock's badge, the menu bar's "N things waiting on
  * you" and the notifications say it (Nudges), against the task's card, which
- * the board's Needs you, the home and the tabs go by.
+ * the board's Needs you, the workspace and the tabs go by.
  */
 
 const withNudges = (more: Parameters<typeof runtime>[2] = {}) =>
@@ -157,7 +157,7 @@ describe('a ready change the person pushed to, before its host shows the new hea
   // Finding (sanity pass): docs/decisions/code-hosts.md says a pull request that shows no checks yet counts as running for a minute
   // while its host registers them, where the repository's pull requests have had checks. Only a change in Althar's hands gets that
   // (Changes.handsOf), and the person's own Push takes it out of them: so right after it the card is Ready, "Ready to accept · No
-  // checks ran · Accept and merge" on the board, the header and the home, while its host starts the checks. Flips to passing when
+  // checks ran · Accept and merge" on the board, the header and the workspace, while its host starts the checks. Flips to passing when
   // fixed.
   it.live('is under way, its checks running, not ready with no checks ran', () => {
     const { working, bare } = hosted()
@@ -183,9 +183,9 @@ describe('a ready change the person pushed to, before its host shows the new hea
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change?.checks?.outcome === 'passed')
       first = ready?.change?.head ?? null
       const taskId = ready?.taskId ?? ''
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
       // The person commits one more thing in its worktree, and pushes it from the card.
-      git(workspace?.path ?? '', 'commit', '-q', '--allow-empty', '-m', 'Log each retry')
+      git(folder?.path ?? '', 'commit', '-q', '--allow-empty', '-m', 'Log each retry')
       const [seen] = yield* until(cards(projectId), (all) => all[0]?.change?.unpushed === 1)
       yield* changes.push(taskId, seen?.change?.localHead ?? '')
       const [pushed] = yield* until(cards(projectId), (all) => all[0]?.change?.head !== first && all[0]?.change?.checks?.outcome === 'none')

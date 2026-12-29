@@ -184,8 +184,8 @@ describe('a task that ends in a pull request', () => {
       assert.deepInclude(call?.stuck, { step: 'publish', why: 'not_connected' })
       // Meanwhile something is left in the worktree: Althar doesn't commit it, and says so.
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
-      writeFileSync(join(workspace?.path ?? '', 'notes.txt'), 'later\n')
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
+      writeFileSync(join(folder?.path ?? '', 'notes.txt'), 'later\n')
       // Connected, and asked to try again, it opens the pull request.
       yield* connect('github', HOST)
       yield* runs.answerStuck({
@@ -397,9 +397,9 @@ describe('a task that ends in a pull request', () => {
       const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
       assert.strictEqual(published?.content.summary, 'Opened draft pull request #1.')
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces`
-      assert.isFalse(existsSync(join(workspace?.path ?? '', 'scratch.log')))
-      assert.deepStrictEqual(git(bare, 'ls-tree', '--name-only', workspace?.branch ?? '').split('\n'), ['README.md', 'change.txt'])
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders`
+      assert.isFalse(existsSync(join(folder?.path ?? '', 'scratch.log')))
+      assert.deepStrictEqual(git(bare, 'ls-tree', '--name-only', folder?.branch ?? '').split('\n'), ['README.md', 'change.txt'])
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -443,8 +443,8 @@ describe('a task that ends in a pull request', () => {
       const published = thread.items.find((item) => item.kind === 'step_result' && item.content.step === 'publish')
       assert.strictEqual(published?.kind === 'step_result' ? published.content.summary : null, 'Opened draft pull request #1.')
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ branch: string }>`SELECT branch FROM workspaces`
-      assert.deepStrictEqual(git(bare, 'ls-tree', '--name-only', workspace?.branch ?? '').split('\n'), ['README.md', 'change.txt'])
+      const [folder] = yield* sql<{ branch: string }>`SELECT branch FROM folders`
+      assert.deepStrictEqual(git(bare, 'ls-tree', '--name-only', folder?.branch ?? '').split('\n'), ['README.md', 'change.txt'])
       // The evidence is the person's, in Althar: the pull request is described as the lead wrote it, with none of it.
       assert.strictEqual(github.changes[0]?.body, `${DESCRIBED}\n\nOpened by [Althar](https://github.com/AltharIDE/althar).`)
     }).pipe(Effect.provide(runtimeWith({ github })))

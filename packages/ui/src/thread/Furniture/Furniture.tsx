@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import type { ReactNode } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
@@ -51,38 +51,6 @@ export function ThreadDivider({ icon, children, details, action, onAction, class
 export type InterruptedText = Words['kit']['thread']['interrupted']
 
 export const interruptedText: InterruptedText = words.kit.thread.interrupted
-
-export type CompactedText = Words['kit']['thread']['compacted']
-
-export const compactedText: CompactedText = words.kit.thread.compacted
-
-export interface CompactedProps {
-  /** What the line says: that the context compacted, and how far, or how it stands. */
-  children: ReactNode
-  /** The summary the agent kept, where it said one: behind Show summary, under the line. */
-  summary?: ReactNode
-  defaultOpen?: boolean
-  text?: Partial<CompactedText>
-  'data-item'?: string
-}
-
-/** The agent compacted its context here: a line across the thread, with the summary it kept behind Show summary. */
-export function Compacted({ children, summary, defaultOpen = false, text, 'data-item': item }: CompactedProps) {
-  const t = { ...compactedText, ...text }
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <div data-item={item}>
-      {summary === undefined ? (
-        <ThreadDivider icon="compress">{children}</ThreadDivider>
-      ) : (
-        <ThreadDivider icon="compress" action={open ? t.hide : t.summary} onAction={() => setOpen((was) => !was)}>
-          {children}
-        </ThreadDivider>
-      )}
-      {open && summary !== undefined && <div className={s.summary}>{summary}</div>}
-    </div>
-  )
-}
 
 /** You interrupted the agent's turn here, with the composer's square. The task kept going. */
 export function Interrupted({ text }: { text?: Partial<InterruptedText> }) {

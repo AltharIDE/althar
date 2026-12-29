@@ -128,7 +128,7 @@ const withPullRequest = (projectId: string, title: string, commits: number) =>
     const projects = yield* Projects
     const made = yield* projects.createTask({ envelope: yield* Runtime.envelope('task.create', { title }), projectId, title })
     yield* sql`UPDATE tasks SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ${made.taskId}`
-    const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${made.taskId}`
+    const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${made.taskId}`
     const git = (...args: Array<string>) =>
       execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: worktree?.path ?? '' })
         .toString()
@@ -339,7 +339,7 @@ describe('recovering a lost coordinator session', () => {
           title: 'Old work',
         })
         yield* sql`UPDATE tasks SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ${made.taskId}`
-        const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${made.taskId}`
+        const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${made.taskId}`
         const git = (...args: Array<string>) =>
           execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: worktree?.path ?? '' })
             .toString()
@@ -683,7 +683,7 @@ describe("a handover brief's open tasks", () => {
       yield* call(4, 'usage_limit', {})
 
       // On the one at work again: a closed pull request, which waits on nobody, an open draft with nothing to push, and one Althar can't count for.
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${again.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${again.taskId}`
       const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree?.path ?? '' })
         .toString()
         .trim()

@@ -1,0 +1,14 @@
+.table {
+  flex: 1;
+  min-height: 0;
+}
+.count {
+  color: var(--t-3);
+  font-variant-numeric: tabular-nums;
+}
+.empty {
+  margin: 0;
+  padding: 18px;
+  font-size: 13px;
+  color: var(--t-3);
+}

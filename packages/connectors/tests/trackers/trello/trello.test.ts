@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 
 import { ConnectorFailed } from '../../../src/http/errors'
 import type { Issue, IssuePage } from '../../../src/model/model'
-import { categoryOf, classified, makeTrello, searchQuery } from '../../../src/trackers/trello/trello'
+import { categoryOf, classified, madeAt, makeTrello, searchQuery } from '../../../src/trackers/trello/trello'
 import { type Route, stubFetch } from '../../stub'
 
 /*
@@ -163,6 +163,8 @@ const found: Issue = {
   labels: [],
   container: 'Trello Development Roadmap',
   updatedAt: '2020-12-14T22:11:36.708Z',
+  // Its id's first eight hex digits.
+  createdAt: '2019-01-24T20:23:55.000Z',
   due: null,
 }
 
@@ -199,6 +201,12 @@ describe('Trello', () => {
       lists.map(([name]) => [name, categoryOf(name)]),
       lists.map(([name, category]) => [name, category]),
     )
+  })
+
+  it('reads when a card was made from its id, and nothing from an id that isn’t one of Trello’s', () => {
+    assert.strictEqual(madeAt('5c4a1edbee21d48246c126b2'), '2019-01-24T20:23:55.000Z')
+    assert.isUndefined(madeAt('card-1'))
+    assert.isUndefined(madeAt('5c4a1edb'))
   })
 
   it('takes a token Trello won’t take as a sign-in to do again, and a permission it lacks as only that', () => {
@@ -662,6 +670,7 @@ describe('Trello', () => {
           labels: ['Mobile'],
           container: null,
           updatedAt: '2026-10-11T09:00:00.000Z',
+          createdAt: '2019-01-24T20:23:55.000Z',
           due: null,
         })
         assert.lengthOf(sent, 4)

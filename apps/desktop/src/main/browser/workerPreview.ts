@@ -14,7 +14,7 @@ export type PreviewTarget = NonNullable<ReturnType<typeof workerPreviewTarget>>
 
 /**
  * A tunnel to one run on a worker: a loopback origin of its own on this computer, which answers only a request that
- * carries its secret, and passes each on to the run through the home's connection. It goes with the signal.
+ * carries its secret, and passes each on to the run through the workspace's connection. It goes with the signal.
  */
 export const previewTunnel = async (
   connect: (signal: AbortSignal) => Promise<MessagePortMain>,
@@ -43,7 +43,7 @@ export const previewTunnel = async (
 }
 
 /**
- * A preview in a window of its own, for a window on another computer's home, which has no page beside its
+ * A preview in a window of its own, for a window on another computer's workspace, which has no page beside its
  * conversations. A native, private browser surface: its session knows exactly one live run.
  */
 export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSignal) => Promise<Electron.MessagePortMain>) => {
@@ -57,8 +57,12 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
     const controller = new AbortController()
     const browser = session.fromPartition(`worker-preview:${randomUUID()}`)
     let local: Awaited<ReturnType<typeof workerPreviewLoopback>> | undefined
-    /** The one page of its own the window may show: why the preview didn't open. */
+    /** The one page of its own the window may show: why the preview isn't there. */
     let reason: string | undefined
+    const say = (page: string) => {
+      reason = 'data:text/html;charset=utf-8,' + encodeURIComponent(page)
+      return preview.loadURL(reason).catch(() => close())
+    }
     const allowed = (value: string) => {
       if (value === reason) return true
       const url = URL.parse(value)
@@ -111,6 +115,12 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
       if (reloadingForLanguage(owner.webContents)) return
       if (mainFrame && !inPlace) close()
     }
+    // Its page's process went: said in its place, as the page beside a conversation says it, with a way to load it again.
+    preview.webContents.on('render-process-gone', (_event, { reason: why }) => {
+      if (why === 'clean-exit' || local === undefined || preview.isDestroyed() || controller.signal.aborted) return
+      const { gone, reload } = words.app.projects.pageView
+      void say(reasonPage(gone, { label: reload, url: local.origin + target.path }))
+    })
     owner.once('closed', close)
     owner.webContents.on('did-start-navigation', documentGone)
     preview.on('closed', () => {
@@ -129,8 +139,7 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
         // The page going elsewhere before it loaded, or the window closing, is no failure to say.
         const aborted = error instanceof Error && 'code' in error && error.code === 'ERR_ABORTED'
         if (preview.isDestroyed() || controller.signal.aborted || aborted) return
-        reason = 'data:text/html;charset=utf-8,' + encodeURIComponent(reasonPage(reasonOf(error)))
-        await preview.loadURL(reason).catch(() => close())
+        await say(reasonPage(reasonOf(error)))
       })
   }
   return (owner: BrowserWindow, address: string): boolean => {

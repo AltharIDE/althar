@@ -11,13 +11,13 @@ import { Effect, Layer } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import { expect, vi } from 'vitest'
 
-import { homePictures } from '../../../src/main/homes/pictures'
+import { homePictures } from '../../../src/main/workspaces/pictures'
 import { pictureUrl } from '../../../src/main/places/pictureAddress'
 import { servePicture } from '../../../src/main/places/pictures'
 
 /*
- * The pictures a thread on a home shows, drawn by a window paired with it:
- * fetched through a connection of the home's own (`ReadPicture`), and kept
+ * The pictures a thread on a workspace shows, drawn by a window paired with it:
+ * fetched through a connection of the workspace's own (`ReadPicture`), and kept
  * here by their digest, so each is fetched once.
  */
 
@@ -25,7 +25,9 @@ import { servePicture } from '../../../src/main/places/pictures'
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 const digestOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
-/** A home serving the pictures it keeps over a port of each connection opened to it, counting what it was asked. */
+const named = (said: string) => ({ bytes: said.length, version: 'one', bodyBase64: Buffer.from(said).toString('base64') })
+
+/** A workspace serving the pictures it keeps over a port of each connection opened to it, counting what it was asked. */
 const home = (kept: ReadonlyMap<string, Buffer>) =>
   Effect.gen(function* () {
     const asked: Array<string> = []
@@ -47,6 +49,12 @@ const home = (kept: ReadonlyMap<string, Buffer>) =>
                       ? Effect.fail(new ApiError({ reason: 'NotFound', message: 'This picture isn’t kept here.' }))
                       : Effect.succeed({ mediaType: 'image/png' as const, bodyBase64: bytes.toString('base64') })
                   },
+                  // Its files' bytes are the name each was asked by.
+                  ReadFilePiece: ({ threadId, path, side }) =>
+                    path === 'gone.pdf'
+                      ? Effect.fail(new ApiError({ reason: 'NotFound', message: 'That file isn’t there any more.' }))
+                      : Effect.succeed(named(`${threadId} ${path} ${side ?? 'now'}`)),
+                  ReadCanvasPiece: ({ canvasId, number }) => Effect.succeed(named(`${canvasId} v${number}`)),
                 }),
               ),
               Layer.provide(Layer.succeed(ClientAuthority, (effect) => effect)),
@@ -69,7 +77,29 @@ const home = (kept: ReadonlyMap<string, Buffer>) =>
     return { open, asked, ports }
   })
 
-describe('a home’s pictures, for a window paired with it', () => {
+describe('a workspace’s pictures, for a window paired with it', () => {
+  it.live('reads a file’s bytes over the same connection, and says what the workspace said where it has none', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const there = yield* home(new Map())
+        const pictures = homePictures(there.open)
+        yield* Effect.addFinalizer(() => Effect.sync(pictures.stop))
+        const wanted = { offset: 0, length: 100 }
+        const read = (file: Parameters<typeof pictures.piece>[1]) =>
+          Effect.map(
+            Effect.promise(() => pictures.piece('home_1', file, wanted)),
+            (piece) => Buffer.from(piece.bodyBase64, 'base64').toString(),
+          )
+        assert.strictEqual(yield* read({ kind: 'thread', threadId: 'thr_1', path: 'a.pdf', side: null }), 'thr_1 a.pdf now')
+        assert.strictEqual(yield* read({ kind: 'thread', threadId: 'thr_1', path: 'a.pdf', side: 'before' }), 'thr_1 a.pdf before')
+        assert.strictEqual(yield* read({ kind: 'canvas', canvasId: 'cnv_1', number: 2, path: 'a.pdf' }), 'cnv_1 v2')
+        const gone = { kind: 'thread', threadId: 'thr_1', path: 'gone.pdf', side: null } as const
+        yield* Effect.promise(() => expect(pictures.piece('home_1', gone, wanted)).rejects.toMatchObject({ reason: 'NotFound' }))
+        assert.strictEqual(there.open.mock.calls.length, 1)
+      }),
+    ),
+  )
+
   it.live('reads a picture by its digest through one connection, once for the full one and its smaller copy asked together', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -96,7 +126,7 @@ describe('a home’s pictures, for a window paired with it', () => {
         const pictures = homePictures(there.open)
         yield* Effect.addFinalizer(() => Effect.sync(pictures.stop))
         assert.isTrue((yield* Effect.promise(() => pictures.read('home_1', digest)))?.equals(PNG))
-        // The home restarted: its end of the connection closed.
+        // The workspace restarted: its end of the connection closed.
         there.ports[0]?.port1.close()
         assert.isTrue((yield* Effect.promise(() => pictures.read('home_1', digest)))?.equals(PNG))
         assert.strictEqual(there.open.mock.calls.length, 2)
@@ -106,16 +136,16 @@ describe('a home’s pictures, for a window paired with it', () => {
     ),
   )
 
-  it.live('says nothing of a home no window is connected to', () =>
+  it.live('says nothing of a workspace no window is connected to', () =>
     Effect.gen(function* () {
-      const pictures = homePictures(() => Promise.reject(new Error('No window is connected to this home.')))
+      const pictures = homePictures(() => Promise.reject(new Error('No window is connected to this workspace.')))
       assert.isNull(yield* Effect.promise(() => pictures.read('home_1', digestOf(PNG))))
       pictures.stop()
     }),
   )
 })
 
-describe('serving a home’s picture', () => {
+describe('serving a workspace’s picture', () => {
   it('fetches one it doesn’t hold, keeps it, and serves it after without asking again', async () => {
     const root = mkdtempSync(join(tmpdir(), 'althar-home-pictures-'))
     const fetch = vi.fn(async () => PNG)
@@ -129,7 +159,7 @@ describe('serving a home’s picture', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('serves nothing under a digest its bytes aren’t, nor what the home doesn’t keep', async () => {
+  it('serves nothing under a digest its bytes aren’t, nor what the workspace doesn’t keep', async () => {
     const root = mkdtempSync(join(tmpdir(), 'althar-home-pictures-'))
     const other = Buffer.concat([PNG, Buffer.from([0])])
     const serve = servePicture(root, vi.fn(), async (digest) => (digest === digestOf(PNG) ? other : null))

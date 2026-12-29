@@ -20,7 +20,7 @@ export const taskReads = ({ run, onReaders, instance, cursor, live }: QueriesKit
           k.created_at
         FROM tasks k
         JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-        LEFT JOIN workspaces w ON w.id = (SELECT f.id FROM workspaces f JOIN repository_bindings fb ON fb.id = f.binding_id WHERE f.task_id = k.id AND f.device_id = ${instance.deviceId} ORDER BY fb.created_at, fb.rowid LIMIT 1)
+        LEFT JOIN folders w ON w.id = (SELECT f.id FROM folders f JOIN repository_bindings fb ON fb.id = f.binding_id WHERE f.task_id = k.id AND f.device_id = ${instance.deviceId} ORDER BY fb.created_at, fb.rowid LIMIT 1)
         WHERE ${where.taskId === undefined ? sql`k.project_id = ${where.projectId ?? ''}` : sql`k.id = ${where.taskId}`}
         ORDER BY k.created_at DESC, k.id DESC`
     })

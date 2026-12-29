@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
+import { filePanelText } from '@althar/ui/files'
 import { FileArtifact, Shots } from '@althar/ui/thread'
 
 import { refusedAs } from '@althar/contracts'
@@ -7,6 +8,8 @@ import { refusedAs } from '@althar/contracts'
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
+import { useOwnApp, viewedIn } from '../files/ownApp'
+import { showsFile } from '../files/shown'
 import { bytesText, type Handed, type HandedFile, isTable } from '../items/handed'
 
 /*
@@ -14,8 +17,9 @@ import { bytesText, type Handed, type HandedFile, isTable } from '../items/hande
  * of screenshots, which open in the lightbox; each markdown document it
  * wrote, read from the task's worktree as it is now, as a card whose preview
  * opens in the side panel; each CSV or TSV it pointed at there, as a card of
- * its first rows, which opens in the side panel as a table; and each other
- * file it pointed at, as a card.
+ * its first rows, which opens in the side panel as a table; each other file
+ * Althar shows, a PDF, a workbook, a film, as a card that opens it there as
+ * what it is; and any other file it pointed at, as a card.
  */
 
 export interface HandedBackProps {
@@ -28,6 +32,20 @@ export interface HandedBackProps {
 }
 
 export function HandedBack({ handed, threadId, versionOf, openFile }: HandedBackProps) {
+  // A file whose kind has an app of its own opens there, not in an editor; neither opens one that isn't on this computer.
+  const inApp = useOwnApp(threadId, openFile === undefined)
+  /** How a file Althar shows is opened elsewhere: in its own app, or, a drawing, in the editor. */
+  const openedBy = (file: HandedFile) => {
+    const own = viewedIn(inApp, file.whole)
+    if (own.onOpen !== undefined)
+      return {
+        onOpen: own.onOpen,
+        text: { open: filePanelText.openApp },
+        ...(own.unopened === true ? { error: filePanelText.unopened } : {}),
+      }
+    const { local } = file
+    return openFile === undefined || local === null ? {} : { onOpen: () => openFile(local) }
+  }
   return (
     <>
       {handed.pictures.length > 0 && <Shots items={handed.pictures} />}
@@ -37,6 +55,16 @@ export function HandedBack({ handed, threadId, versionOf, openFile }: HandedBack
       {handed.files.map((file) =>
         isTable(file.shown) && file.local !== null ? (
           <TableCard key={file.id} file={file} threadId={threadId} version={versionOf(file.whole)} openFile={openFile} />
+        ) : file.local !== null && showsFile(file.shown) ? (
+          <FileArtifact
+            key={file.id}
+            path={file.shown}
+            source={file.whole}
+            kind={file.kind}
+            shows
+            {...(file.size === null ? {} : { size: file.size })}
+            {...openedBy(file)}
+          />
         ) : (
           <FileArtifact
             key={file.id}

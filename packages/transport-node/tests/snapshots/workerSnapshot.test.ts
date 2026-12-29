@@ -27,7 +27,7 @@ const snapshotOf = (payload: Buffer): WorkerSnapshot => ({
   repositories: [
     {
       name: 'project',
-      workspaceId: 'ws_' + '1'.repeat(32),
+      folderId: 'ws_' + '1'.repeat(32),
       bytes: payload.length,
       sha256: createHash('sha256').update(payload).digest('hex'),
       head: 'a'.repeat(40),
@@ -51,7 +51,7 @@ it('cleans up the private transfer when chunk bytes, offsets or completion disag
       { ...complete, done: false },
     ]) {
       await expect(installWorkerSnapshot(snapshot, destination, async () => chunk, new AbortController().signal)).rejects.toThrow(
-        'incomplete workspace chunk',
+        'incomplete folder chunk',
       )
       expect(await readdir(destination)).toEqual([])
     }
@@ -71,11 +71,11 @@ it('rejects duplicate repositories and stops an aborted transfer before reading 
   try {
     for (const duplicate of [
       { ...repo, name: 'other' },
-      { ...repo, workspaceId: 'ws_' + '2'.repeat(32) },
+      { ...repo, folderId: 'ws_' + '2'.repeat(32) },
     ]) {
       await expect(
         installWorkerSnapshot({ ...snapshot, repositories: [repo, duplicate] }, destination, read, controller.signal),
-      ).rejects.toThrow('invalid workspace snapshot')
+      ).rejects.toThrow('invalid folder snapshot')
     }
     controller.abort(new Error('Copy cancelled'))
     await expect(installWorkerSnapshot(snapshot, destination, read, controller.signal)).rejects.toThrow('Copy cancelled')
@@ -115,20 +115,20 @@ it('installs the exact committed, staged and working files without replacing a l
     const archive = join(root, 'snapshot.bundle')
     git(source, 'bundle', 'create', archive, 'refs/althar/worker-index', 'refs/althar/worker-snapshot')
     const bytes = await readFile(archive)
-    const workspaceId = 'ws_' + '1'.repeat(32)
+    const folderId = 'ws_' + '1'.repeat(32)
     const snapshot: WorkerSnapshot = {
       id: 'snap_' + '2'.repeat(32),
       projectId: 'proj_' + '3'.repeat(32),
       taskId: 'task_' + '4'.repeat(32),
       source: 'worker',
       repositories: [
-        { name: 'project', workspaceId, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), head, tree, index },
+        { name: 'project', folderId, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), head, tree, index },
       ],
     }
     const offsets: number[] = []
-    const read = async ({ id, workspaceId: asked, offset }: WorkerSnapshotChunkRequest) => {
+    const read = async ({ id, folderId: asked, offset }: WorkerSnapshotChunkRequest) => {
       expect(id).toBe(snapshot.id)
-      expect(asked).toBe(workspaceId)
+      expect(asked).toBe(folderId)
       offsets.push(offset)
       const piece = bytes.subarray(offset, offset + 53)
       const nextOffset = offset + piece.length

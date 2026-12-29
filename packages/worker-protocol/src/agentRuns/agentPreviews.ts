@@ -27,12 +27,16 @@ interface Tunnel {
   readonly workerId: string
   readonly commandId: string
   readonly active: () => boolean
-  readonly attach: (peer: ServerDuplexStream<Buffer, Buffer>) => { readonly read: PassThrough; readonly write: PassThrough }
+  readonly attach: (peer: ServerDuplexStream<Buffer, Buffer>) => {
+    readonly duplex: Duplex
+    readonly read: PassThrough
+    readonly write: PassThrough
+  }
   readonly close: (error: Error) => void
   attached: boolean
 }
 
-/** `busy`: whether a call failed only because another connection held the home's worker ledger for a moment. */
+/** `busy`: whether a call failed only because another connection held the workspace's worker ledger for a moment. */
 export const makePreviewTunnels = (busy: (error: unknown) => boolean = () => false) => {
   const tunnels = new Map<string, Tunnel>()
   return {
@@ -71,7 +75,7 @@ export const makePreviewTunnels = (busy: (error: unknown) => boolean = () => fal
           server = peer
           clearTimeout(timer)
           waiting.resolve(duplex)
-          return { read, write }
+          return { duplex, read, write }
         },
       }
       duplex.once('close', cleanup)
@@ -118,15 +122,20 @@ export const makePreviewTunnels = (busy: (error: unknown) => boolean = () => fal
             if (offered === undefined || offered.attached || offered.workerId !== enrolled || !frames.before(offered.active))
               return fail(status.PERMISSION_DENIED, 'There is no active preview with that ticket.')
             tunnel = offered
-            const { read, write } = offered.attach(call)
+            const { duplex, read, write } = offered.attach(call)
             clearTimeout(timer)
             output = read
+            // A reload can close the browser's socket first, even mid-response or while the worker is waiting
+            // for a WebSocket frame. Release the worker's preview slot too, including a stream paused for drain.
+            duplex.once('close', () => {
+              fail(status.CANCELLED, 'The worker preview was closed.')
+            })
             write.on('data', (chunk: Buffer) => {
-              // Asked as the preview's bytes come, off any frame: a busy ledger ends the preview, never the home.
+              // Asked as the preview's bytes come, off any frame: a busy ledger ends the preview, never the workspace.
               try {
                 if (!offered.active() || workerId() !== enrolled) return fail(status.PERMISSION_DENIED, 'The preview has ended.')
               } catch (error) {
-                return fail(status.UNAVAILABLE, busy(error) ? LEDGER_BUSY : 'The home couldn’t check the preview.')
+                return fail(status.UNAVAILABLE, busy(error) ? LEDGER_BUSY : 'The workspace couldn’t check the preview.')
               }
               for (let offset = 0; offset < chunk.byteLength; offset += CHUNK) {
                 const data = chunk.subarray(offset, offset + CHUNK)

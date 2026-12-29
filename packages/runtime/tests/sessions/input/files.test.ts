@@ -101,7 +101,7 @@ const taskWithLead = (setup: Effect.Success<ReturnType<typeof connected>>) =>
     const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Read the spec' })
     yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
     yield* until(client.GetThread({ threadId: task.threadId }), (thread) => idle(thread) && thread.items.length > 0)
-    const [worktree] = yield* setup.sql<{ path: string }>`SELECT path FROM workspaces`
+    const [worktree] = yield* setup.sql<{ path: string }>`SELECT path FROM folders`
     return { project, task, worktree: worktree?.path ?? '' }
   })
 
@@ -426,7 +426,7 @@ describe('what the person sent with a message a task is made from', () => {
       const [brief] = yield* sql<{
         prompt: string
       }>`SELECT prompt FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at LIMIT 1`
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders`
       return { thread, sent, brief: brief?.prompt ?? '', worktree: worktree?.path ?? '', bytes: statSync(join(from, 'build.log')).size }
     })
 

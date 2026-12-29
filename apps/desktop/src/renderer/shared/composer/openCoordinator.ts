@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useSyncExternalStore } from 'react'
 
 /*
  * A project's coordinator asked for, words having been put in its composer,
- * or words said to it from elsewhere (the home's ask, a chat made a task):
+ * or words said to it from elsewhere (the workspace's ask, a chat made a task):
  * its view goes to its conversation, the coordinator's own over any aside,
  * even where the address already asks for that conversation and so changes
  * nothing, and says the words there as its own composer would, so they show

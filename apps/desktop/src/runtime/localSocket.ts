@@ -5,8 +5,8 @@ import type { Host } from '@althar/runtime/host'
 import { Cause, Effect, Exit, Scope, Semaphore } from 'effect'
 
 /*
- * The private local socket the command line reaches this computer's home on, as a window over SSH does where this
- * computer is someone's home (ADR-048). It is open while the person lets the command line in (Settings › Work on this
+ * The private local socket the command line reaches this computer's workspace on, as a window over SSH does where this
+ * computer is someone's workspace (ADR-048). It is open while the person lets the command line in (Settings › Work on this
  * computer, `commandLine`), which it is unless they turned it off: the main process says which once it has read the
  * app's preferences, and again as they switch it. Each opening is a socket and a secret of its own, published only
  * once it listens (`listenLocal`); closing it ends every connection on it and takes both away. Shut, it leaves no

@@ -3,7 +3,7 @@
 This document covers how Althar reaches people's computers and reports back:
 signed releases and the updater, the two Mac builds, the Linux and Windows
 packages and the keyring, the Flatpak and its git over SSH, and the three
-things the app sends home (usage data, problem reports and crash reports).
+things the app sends back (usage data, problem reports and crash reports).
 
 **Replaces:** ADR-024,
 ADR-027,
@@ -150,11 +150,11 @@ first:
 - **Althar on this computer:** ready with Restart, or installing as Althar
   quits while work runs; restarting; or why a restart didn't happen, with
   Try again.
-- **The window's home,** where it's another computer and a newer host
+- **The window's workspace,** where it's another computer and a newer host
   release is out: updated from here as its Settings updates it, asking first
   where its restart would stop its tasks.
-- **The home's workers,** each against the home's own release
-  (`HomeWorkers.release`), which the home names to a worker as it connects on
+- **The workspace's workers,** each against the workspace's own release
+  (`WorkspaceWorkers.release`), which the workspace names to a worker as it connects on
   another, as T3 Code pins an SSH host to the desktop's own version: the
   worker updates to it between its runs, after its task, and takes no new one
   meanwhile. The row says what it waits for, with Update anyway
@@ -163,7 +163,7 @@ first:
   of its own, gets that release exactly into a folder of its own, and says how
   it ended; on success it comes back on it. There is no timer and no feed. One
   that can't be asked (one set up by hand) has the command to run there. From
-  an older home, which names no release, the newest published stands in.
+  an older workspace, which names no release, the newest published stands in.
   Settings › Computers says the same, worker by worker.
 
 Each row is put aside until its next release, kept by the window; with none
@@ -195,7 +195,7 @@ left, the bar says for a moment where they still are.
 ## The Flatpak
 
 The Flatpak (`dev.althar.app`) is experimental until a whole task has run
-under GNOME and KDE. In a Flatpak the home is empty and the filesystem is the
+under GNOME and KDE. In a Flatpak the workspace is empty and the filesystem is the
 runtime's. The person's own tools, editors, git sign-in and SSH agent aren't
 inside it, while the agents Althar bundles are.
 
@@ -217,13 +217,27 @@ inside it, while the agents Althar bundles are.
   Althar. A session without Codex installed on the device stops with a
   sentence saying so.
 - **Claude Code runs bundled, inside.** Its usual account keeps one
-  `claude-usual` home under the profile that both sides see. The bundled CLI
+  `claude-usual` workspace under the profile that both sides see. The bundled CLI
   is a Bun executable whose payload is in a trailer, so the manifest keeps
   flatpak-builder from stripping it.
 - **The person's skill folders are in the sandbox, read-only**
   (`~/.claude/skills`, `~/.codex/skills`, `~/.agents/skills`,
-  `~/.config/opencode/skills`), and nothing else of the home.
+  `~/.config/opencode/skills`), and nothing else of the workspace.
 - **The tray works** through `--talk-name=org.kde.StatusNotifierWatcher`.
+- **Keep awake holds through the Inhibit portal** (DEV-112), with no
+  permission added. Electron's blocker asks the session over D-Bus by names
+  the sandbox can't reach (`org.gnome.SessionManager`, then
+  `org.freedesktop.PowerManagement`), and says nothing when it can't:
+  Electron 44's Chromium 152 has no portal path. Chromium's main branch asks
+  the portal in a Flatpak (`WakeLockInhibitPortal`); once Electron's does,
+  this can go. Until then the main process asks the portal itself
+  (`org.freedesktop.portal.Inhibit`, the suspend flag) on a session bus
+  connection of its own, held open while work runs: the portal ends the hold
+  when the request is closed or that connection ends, so a `gdbus call`
+  can't hold it, and no D-Bus library is added for one call. Neither the
+  system bus nor logind is opened to the sandbox. Where the portal or its
+  desktop refuses, Settings says “Can’t keep this computer awake here.”
+  beside the switch. The display may still sleep, as the setting says.
 - **Sign-ins prefer the Secret portal's key for this app on every desktop,
   KDE included.** The main process accepts only Chromium's `v12` seal, from a
   stable secret scoped to the app id. The shared Secret Service seal (`v11`
@@ -320,11 +334,12 @@ has no wait bucket. Integration connections, work imports and automation run
 outcomes show adoption. Report delivery is counted after the reports service
 accepts it. These events join at the install level, with no task or project id.
 
-For remote homes, `home_pairing` and `home_ssh_check` show the outcomes of
-pairing and SSH checks. `home_connection` shows the transport and whether
+For remote workspaces, `home_pairing`, `home_ssh_check` and `home_wsl_check` show
+the outcomes of pairing, SSH checks and checks of a workspace in a WSL distro.
+`home_connection` shows the transport (`ssh`, `https` or `wsl`) and whether
 the window connected, failed to connect, or lost an established connection.
 `worker_connection` counts accepted agent-worker connections and their ends
-on the desktop home. These carry fixed outcomes and transport categories.
+on the desktop workspace. These carry fixed outcomes and transport categories.
 
 ## Problem reports
 
@@ -383,5 +398,6 @@ its minified stacks read by name.
 
 - 8 Nov 2026: written from the ADRs under Replaces.
 - 8 Nov 2026: the limits sweep (#696) made the device bridge an ordinary command.
-- 28 Nov 2026: every update under one glyph in the window's bar, Althar's own with its home's and its workers', in place of Althar's own line; a home asks its workers to update now ([Every update under one glyph](#every-update-under-one-glyph)).
+- 28 Nov 2026: every update under one glyph in the window's bar, Althar's own with its home's and its workers', in place of Althar's own line; a workspace asks its workers to update now ([Every update under one glyph](#every-update-under-one-glyph)).
 - 7 Dec 2026: every package says it opens `althar://` links: `protocols` in the Mac app's and the Linux packages' build, `MimeType` in the Flatpak's desktop file, and on Windows the installer, which takes it away again on uninstall, and the app itself (DEV-287).
+- 19 Dec 2026: in the Flatpak, Keep awake holds the session from suspending through the Inhibit portal, on a session bus connection of main's own, with no permission added; where it can't, Settings says so beside the switch ([The Flatpak](#the-flatpak), DEV-112).

@@ -21,7 +21,7 @@ import {
 
 /*
  * The one rule for what waits on the person: the board's Needs you, its tab,
- * the home, the edge and the runtime's Dock badge all count by `waitingOn`,
+ * the workspace, the edge and the runtime's Dock badge all count by `waitingOn`,
  * and say a ready task by `readyWordOf`.
  */
 
@@ -192,15 +192,17 @@ describe('a ready task, in a word', () => {
   })
 
   it('says a change whose last work is still on its worker is not ready, but not a task with nothing to ship', () => {
-    const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come home.'
-    expect(readyWordOf({ kind: 'change', notHome: away })).toBe(readyText.blocked)
+    const away = 'hermes-box isn’t connected, so the task’s last work there hasn’t come back.'
+    expect(readyWordOf({ kind: 'change', notInWorkspace: away })).toBe(readyText.blocked)
     // Ahead of what waits for Ship, which can't go until it has, and of nothing built, which it may yet bring.
-    expect(readyWordOf({ kind: 'change', notHome: away, held: { commits: 1 } })).toBe(readyText.blocked)
-    expect(readyWordOf({ kind: 'change', notHome: away, nothingBuilt: true })).toBe(readyText.blocked)
-    expect(readyWordOf({ kind: 'plain', notHome: away, held: { commits: 2 } })).toBe(readyText.blocked)
-    expect(readyWordOf({ kind: 'plain', notHome: away })).toBe(kindWords.finished)
-    expect(readyWordOf({ kind: 'review', notHome: away, reviewing: { posted: 'review-1', waiting: false } })).toBe(kindWords.finished)
-    expect(readyWordOf({ kind: 'change', notHome: null })).toBe(kindWords.ready)
+    expect(readyWordOf({ kind: 'change', notInWorkspace: away, held: { commits: 1 } })).toBe(readyText.blocked)
+    expect(readyWordOf({ kind: 'change', notInWorkspace: away, nothingBuilt: true })).toBe(readyText.blocked)
+    expect(readyWordOf({ kind: 'plain', notInWorkspace: away, held: { commits: 2 } })).toBe(readyText.blocked)
+    expect(readyWordOf({ kind: 'plain', notInWorkspace: away })).toBe(kindWords.finished)
+    expect(readyWordOf({ kind: 'review', notInWorkspace: away, reviewing: { posted: 'review-1', waiting: false } })).toBe(
+      kindWords.finished,
+    )
+    expect(readyWordOf({ kind: 'change', notInWorkspace: null })).toBe(kindWords.ready)
   })
 
   it('says when there is nothing to accept, or commits need a new pull request after one closed', () => {

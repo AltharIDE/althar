@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path'
 
-import { API_VERSION, HomeId } from '@althar/contracts'
+import { API_VERSION, ClientDeviceId, ClientPublicKey, WorkspaceId } from '@althar/contracts'
 import { Schema } from 'effect'
 
 import { transportError } from '../stream/errors'
@@ -13,7 +13,7 @@ export interface SshTarget {
   readonly port?: number
 }
 export interface SshConnectionOptions extends SshTarget {
-  readonly homeId: string
+  readonly workspaceId: string
 }
 const invalid = () =>
   transportError('InvalidConnection', 'Use an SSH host name or alias, an absolute remote launcher/profile and a valid port.')
@@ -21,23 +21,41 @@ const clean = (value: string) =>
   value.length > 0 && value.length <= 4096 && !Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 
-/** OpenSSH owns config, ProxyJump, host-key pinning and local authentication. No shell fragments are accepted. */
-export const sshArguments = (options: SshTarget, homeId?: string): ReadonlyArray<string> => {
-  if (homeId !== undefined && !Schema.is(HomeId)(homeId)) throw invalid()
+/**
+ * OpenSSH owns config, ProxyJump, host-key pinning and local authentication. No shell fragments are accepted. A device
+ * names the workspace's owner, whose window signs in through the bridge itself; without, the SSH account's socket authority.
+ */
+export const sshArguments = (options: SshTarget, workspaceId?: string, deviceId?: string): ReadonlyArray<string> => {
+  if (workspaceId !== undefined && !Schema.is(WorkspaceId)(workspaceId)) throw invalid()
+  if (deviceId !== undefined && (workspaceId === undefined || !Schema.is(ClientDeviceId)(deviceId))) throw invalid()
   return argumentsFor(
     options,
-    homeId === undefined ? 'status --json' : `connect-stdio --home-id ${quote(homeId)} --client-api-version ${API_VERSION}`,
+    workspaceId === undefined
+      ? 'status --json'
+      : `connect-stdio --home-id ${quote(workspaceId)} --client-api-version ${API_VERSION}${deviceId === undefined ? '' : ` --device-id ${quote(deviceId)}`}`,
   )
 }
 
 /**
- * The home's own managed update, by the launcher and profile its connection runs: it checks for a release, applies it
- * (restarting the home) and waits for the result, said as JSON (apps/host/README.md, Managed releases and updates).
+ * Makes the person's window the workspace's owner, by its key and its computer's name, said as JSON (`claim-owner`): the
+ * workspace's service stops while its key is enrolled, and starts again (docs/decisions/foundations.md).
+ */
+export const sshClaimArguments = (
+  options: SshTarget,
+  owner: { readonly publicKey: string; readonly name: string },
+): ReadonlyArray<string> => {
+  if (!Schema.is(ClientPublicKey)(owner.publicKey) || !clean(owner.name) || owner.name.length > 120) throw invalid()
+  return argumentsFor(options, `claim-owner --owner-key ${quote(owner.publicKey)} --owner-name ${quote(owner.name)} --json`)
+}
+
+/**
+ * The workspace's own managed update, by the launcher and profile its connection runs: it checks for a release, applies it
+ * (restarting the workspace) and waits for the result, said as JSON (apps/host/README.md, Managed releases and updates).
  */
 export const sshUpdateArguments = (options: SshTarget, allowIncompatible = false): ReadonlyArray<string> =>
   argumentsFor(options, `update --apply${allowIncompatible ? ' --allow-incompatible' : ''} --wait --json`)
 
-/** What the home's installed release is, by the launcher and profile its connection runs: its version, API version and storage format, as JSON. */
+/** What the workspace's installed release is, by the launcher and profile its connection runs: its version, API version and storage format, as JSON. */
 export const sshReleaseInfoArguments = (options: SshTarget): ReadonlyArray<string> => argumentsFor(options, 'release-info --json')
 
 const argumentsFor = (options: SshTarget, command: string): ReadonlyArray<string> => {

@@ -144,7 +144,7 @@ coordinator's judge, not another agent.
   iPhone" under a question's answer, or once after them all where there
   are several, "Allowed from iPhone" or "Denied · from iPhone" on a call's
   row, cut short with the whole of it on hover. Here is this window: the
-  person's own on the home, or, in a window on another home, that window's
+  person's own on the home, or, in a window on another workspace, that window's
   own connection.
 
 **Not built yet:** several of Althar's own tools still ask beyond this list
@@ -364,7 +364,7 @@ Some of what a lead needs fails in a sandbox. Althar does it itself, outside
 any sandbox, as tools, so the agent asks Althar rather than stepping out:
 
 - **`install_dependencies`** runs the worktree's recorded setup again, as it
-  ran when the worktree was made ([workspaces and runs](workspaces-and-runs.md)).
+  ran when the worktree was made ([folders and runs](folders-and-runs.md)).
 - **`run_project` and `stop_project`** run the project in the lead's own
   worktree as the person's Run does, with its card in the thread and the
   Running pill. A lead stops only its task's runs.
@@ -473,12 +473,12 @@ writing a file the person asked for in Documents goes ahead, deleting or
 moving away one asks, and secret files and the keychain stay refused.
 
 There is such a chat only where the host says the computer is the person's
-alone (`HostConfig.ownComputer`), as the desktop app's home does. A shared
-or cloud home, which serves an organization's people or runs on a server
+alone (`HostConfig.ownComputer`), as the desktop app's workspace does. A shared
+or cloud workspace, which serves an organization's people or runs on a server
 or a worker, keeps no place for one: what is asked there goes to a
 project's coordinator, under the project's rules, so no one of its people
 has the run of the machine through it. The capability is the host's to
-give, never read from what kind of home it is.
+give, never read from what kind of workspace it is.
 
 ## Changes
 
@@ -488,4 +488,4 @@ give, never read from what kind of home it is.
 - 10 Nov 2026: Run it built, and Stop running it ([reviews § Run it](reviews.md#run-it)).
 - 18 Nov 2026: a settings change's line, and the answer to the agent, say what changed in plain words, never a list or object's JSON.
 - 7 Dec 2026: an answer keeps who gave it and from which device, or that it was the command line, and the thread says where when it wasn't this window (DEV-132).
-- 11 Dec 2026: a chat with no project has everything allowed on the person's own computer, and none exists on a shared or cloud home ([A chat on the person's own computer](#a-chat-on-the-persons-own-computer)).
+- 11 Dec 2026: a chat with no project has everything allowed on the person's own computer, and none exists on a shared or cloud workspace ([A chat on the person's own computer](#a-chat-on-the-persons-own-computer)).

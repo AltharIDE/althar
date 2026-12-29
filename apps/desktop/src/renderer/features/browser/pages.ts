@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-import type { PageState } from '../../../main/browser/page'
+import type { PageRun, PageState } from '../../../main/browser/page'
 import type { PagesHost } from '../../data/Services'
 
 /*
@@ -24,6 +24,21 @@ export type Origin =
   | { readonly kind: 'project'; readonly projectId: string; readonly draft: string }
 
 const STORED = 'althar.pages'
+
+/**
+ * A run asked for again from its page or a link to it: shown starting at once, the page going on to the new run, where
+ * it was, once that answers; or said where it didn't start.
+ */
+export interface Restart {
+  /** The run as the page knew it, ended or stopped. */
+  readonly run: PageRun
+  /** Where the page goes back to on the new run: its path, query and fragment kept, as a direction picked on a prototype is. */
+  readonly at: string
+  /** The runs the window knew of as it was asked for, so one that started since is told from them. */
+  readonly before: ReadonlyArray<string>
+  /** It didn't start again: refused, or it ended before it said where it answers. */
+  readonly failed: boolean
+}
 
 /** What the window's storage keeps: where each page shows, in order, and where each came from. */
 export interface Stored {
@@ -75,6 +90,8 @@ let woken = false
 const states = new Map<string, PageState>()
 /* A comment to open again on its page, by its owner, for the page's view to take once it shows. */
 const reopening = new Map<string, string>()
+/* The run each owner's page asked for again, until the page goes on to it or the person lets it be. */
+const restarts = new Map<string, Restart>()
 const listeners = new Set<() => void>()
 let version = 0
 
@@ -195,6 +212,7 @@ export const pages = {
     waking.delete(owner)
     states.delete(owner)
     reopening.delete(owner)
+    restarts.delete(owner)
     keep()
     changed()
   },
@@ -214,6 +232,24 @@ export const pages = {
     return id
   },
   reopenWaiting: (owner: string): string | null => reopening.get(owner) ?? null,
+  /** The run the owner's page asked for again, while it starts or after it didn't. */
+  restartOf: (owner: string): Restart | null => restarts.get(owner) ?? null,
+  /** Says the owner's page asked for its run again, as it is asked: the page shows it starting from now. */
+  restart: (owner: string, restart: Restart) => {
+    restarts.set(owner, restart)
+    changed()
+  },
+  /** Says the run the owner's page asked for again didn't start, where it is still the one asked for. */
+  notRestarted: (owner: string, runId: string) => {
+    const asked = restarts.get(owner)
+    if (asked === undefined || asked.run.id !== runId || asked.failed) return
+    restarts.set(owner, { ...asked, failed: true })
+    changed()
+  },
+  /** Done with what the owner's page asked for again: it went on to the new run, or the person let it be. */
+  restarted: (owner: string) => {
+    if (restarts.delete(owner)) changed()
+  },
   /** The tabs' pages, in the order they were opened as tabs. */
   tabs: (): ReadonlyArray<string> => [...placed].flatMap(([owner, where]) => (where === 'tab' ? [owner] : [])),
 }
@@ -225,6 +261,7 @@ export const forgetPages = () => {
   waking.clear()
   states.clear()
   reopening.clear()
+  restarts.clear()
   heard = null
   woken = false
   changed()
@@ -238,6 +275,7 @@ export const usePage = (owner: string | null, host: PagesHost | undefined) => {
     where: owner === null ? null : pages.where(owner),
     state: owner === null ? null : pages.state(owner),
     reopen: owner === null ? null : pages.reopenWaiting(owner),
+    restart: owner === null ? null : pages.restartOf(owner),
   }
 }
 

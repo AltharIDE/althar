@@ -3,12 +3,12 @@ import { link, mkdtemp, open, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { configureWorkers, withWorkerStore, workerCertificate } from '@althar/runtime/workerHome'
+import { configureWorkers, withWorkerStore, workerCertificate } from '@althar/runtime/workerWorkspace'
 import { apiClient, openLocalConnection } from '@althar/transport-node'
 import { Effect } from 'effect'
 
 import { attachedClient } from '../attachment/attachment'
-import { attachmentTarget, requireVerifiedHome } from '../attachment/attachmentOptions'
+import { attachmentTarget, requireVerifiedWorkspace } from '../attachment/attachmentOptions'
 import { type WorktreesDefault, worktreesOf } from '../local/options'
 import { testWorkerCopy } from './workerCopy'
 
@@ -19,13 +19,13 @@ export const WORKER_USAGE = `Usage:
   althar workers enroll --certificate <pem> --project <id>
   althar workers revoke --worker <id> [--project <id>]
   althar workers fetch-file --thread <id> --path <checkout-relative>
-                           --out <local-file> [--workspace <id>] [--ssh <host> --home <home-id>]
+                           --out <local-file> [--folder <id>] [--ssh <host> --workspace <workspace-id>]
   althar workers test-copy --thread <id> --into <folder>
-                           [--workspace <id>] [--ssh <host> --home <home-id>] -- <program> [args...]
+                           [--folder <id>] [--ssh <host> --workspace <workspace-id>] -- <program> [args...]
 
 Use --profile <dir> for another local Desktop profile. Configure also accepts
 --worktrees <dir> if the profile uses a custom worktree directory. For a remote
-file or workspace, use the same SSH options as attach. You can supply
+file or folder, use the same SSH options as attach. You can supply
 --project <id> --task <id> in place of --thread.`
 
 const options = {
@@ -41,10 +41,11 @@ const options = {
   worker: { type: 'string' },
   task: { type: 'string' },
   thread: { type: 'string' },
-  workspace: { type: 'string' },
+  folder: { type: 'string' },
   path: { type: 'string' },
   out: { type: 'string' },
   into: { type: 'string' },
+  workspace: { type: 'string' },
   home: { type: 'string' },
   ssh: { type: 'string' },
   'ssh-config': { type: 'string' },
@@ -53,9 +54,10 @@ const options = {
   'remote-profile': { type: 'string' },
 } as const
 
-const connectionFlags = ['home', 'ssh', 'ssh-config', 'ssh-port', 'remote-launcher', 'remote-profile'] as const
+// --home is --workspace's name from before 0.13, which scripts still give.
+const connectionFlags = ['workspace', 'home', 'ssh', 'ssh-config', 'ssh-port', 'remote-launcher', 'remote-profile'] as const
 
-const taskFlags = ['project', 'task', 'thread', 'workspace', ...connectionFlags] as const
+const taskFlags = ['project', 'task', 'thread', 'folder', ...connectionFlags] as const
 
 const flags = {
   configure: ['worktrees', 'address', 'port', 'ca', 'certificate', 'key', 'relay'],
@@ -71,7 +73,7 @@ const required = (value: string | undefined, flag: string) => {
   return value
 }
 
-const workerError = (error: unknown) => (error instanceof Error ? error : new Error('Could not access the home’s worker store.'))
+const workerError = (error: unknown) => (error instanceof Error ? error : new Error('Could not access the workspace’s worker store.'))
 
 export const saveFetchedFile = async (
   out: string,
@@ -137,7 +139,7 @@ export const runWorkers = (argv: ReadonlyArray<string>, defaults: { readonly pro
       if (values[flag] !== undefined) connection.set(flag, required(values[flag], flag))
     }
     const target = attachmentTarget(connection)
-    requireVerifiedHome(target)
+    requireVerifiedWorkspace(target)
     const thread = values.thread
     if (thread !== undefined && (!/^thr_[0-9a-f]{32}$/.test(thread) || values.project !== undefined || values.task !== undefined))
       throw new Error('Use a thread ID on its own, or give both --project and --task.')
@@ -145,7 +147,7 @@ export const runWorkers = (argv: ReadonlyArray<string>, defaults: { readonly pro
       thread === undefined
         ? { projectId: required(values.project, 'project'), taskId: required(values.task, 'task') }
         : { threadId: thread }
-    const workspaceId = values.workspace === undefined ? undefined : required(values.workspace, 'workspace')
+    const folderId = values.folder === undefined ? undefined : required(values.folder, 'folder')
     const program = programAt < 0 ? undefined : args[programAt + 1]
     if (command === 'test-copy' && (program === undefined || program.trim() === ''))
       throw new Error('Give the local test program after --.')
@@ -167,11 +169,11 @@ export const runWorkers = (argv: ReadonlyArray<string>, defaults: { readonly pro
                 .pipe(Effect.map((snapshot) => ({ projectId: snapshot.project.id, taskId: snapshot.task.id })))
             : reference
         if (operation.kind === 'test')
-          return yield* testWorkerCopy(api, { ...task, source: 'worker' }, operation.into, workspaceId, operation.program)
+          return yield* testWorkerCopy(api, { ...task, source: 'worker' }, operation.into, folderId, operation.program)
         const file = yield* api.ReadWorkerFile({
           ...task,
           relativePath: operation.path,
-          ...(workspaceId === undefined ? {} : { workspaceId }),
+          ...(folderId === undefined ? {} : { folderId }),
         })
         return yield* Effect.tryPromise({ try: () => saveFetchedFile(operation.out, file), catch: workerError })
       }),
@@ -195,12 +197,13 @@ export const runWorkers = (argv: ReadonlyArray<string>, defaults: { readonly pro
       if (selection.action === 'enroll') {
         const { projects } = yield* api.ListProjects()
         if (!projects.some((project) => project.id === selection.projectId))
-          return yield* Effect.fail(new Error('That project is unavailable on this home.'))
+          return yield* Effect.fail(new Error('That project is unavailable on this workspace.'))
       }
-      return yield* withWorkerStore(profile, info.identity.homeId, async (store) => {
+      return yield* withWorkerStore(profile, info.identity.workspaceId, async (store) => {
         if (selection.action === 'enroll') {
           const workerId = store.enroll(await workerCertificate(selection.certificate), selection.projectId)
-          return JSON.stringify({ homeId: info.identity.homeId, workerId, projectId: selection.projectId })
+          // Its key as every release prints it, and althar-host's own output: scripts read homeId.
+          return JSON.stringify({ homeId: info.identity.workspaceId, workerId, projectId: selection.projectId })
         }
         if (selection.projectId === undefined) store.revoke(selection.workerId)
         else store.unassign(selection.workerId, selection.projectId)

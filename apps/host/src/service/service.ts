@@ -46,7 +46,7 @@ export const renderService = (options: HostOptions, commands: ServiceCommands): 
   const start = [...program, '--profile', options.profile, '--worktrees', options.worktrees].map((part) => quote(part)).join(' ')
   return `${MARKER}
 [Unit]
-Description=Althar project home
+Description=Althar project workspace
 After=network-online.target
 StartLimitIntervalSec=60
 StartLimitBurst=3

@@ -16,7 +16,7 @@ import { change } from '../../../fixtures'
 
 /*
  * What stands between a ready change and merging it, as the board's card and
- * the home's line say it: each thing in the way, most pressing first, and the
+ * the workspace's line say it: each thing in the way, most pressing first, and the
  * one next thing to do.
  */
 

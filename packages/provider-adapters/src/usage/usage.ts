@@ -399,8 +399,13 @@ export const readAgentUsage = (agent: AgentDefinition, options: ReadUsageOptions
         } catch {
           continue
         }
+        if (message === null) continue
+        // A request of the agent's own (a method and an id) is refused at once, as Copilot's SDK (its vscode-jsonrpc)
+        // refuses one it has no handler for, so a server that waits on the answer goes on; a notice has no id to answer.
+        if ('method' in message && (typeof message.id === 'number' || typeof message.id === 'string'))
+          write({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Unhandled method ${String(message.method)}` } })
         // Only an answer to what was asked: a request or a notice of the agent's own carries a method, and may reuse an id.
-        if (message === null || typeof message.id !== 'number' || 'method' in message) continue
+        if (typeof message.id !== 'number' || 'method' in message) continue
         const then = waiting.get(message.id)
         if (then === undefined) continue
         waiting.delete(message.id)

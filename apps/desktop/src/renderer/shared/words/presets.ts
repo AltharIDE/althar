@@ -5,8 +5,8 @@ import { device } from './device'
 
 /*
  * A preset as the app says it. A built-in one is named by its id in the language in use; the person's own keeps the name
- * they gave it. What it holds is said from its parts, its models named as the home names them; from an older home that
- * names none, as the home said it. The English name stays what a plan records and a preset is applied by.
+ * they gave it. What it holds is said from its parts, its models named as the workspace names them; from an older workspace that
+ * names none, as the workspace said it. The English name stays what a plan records and a preset is applied by.
  */
 
 const builtInOf = (id: string) => (Object.hasOwn(BUILT_IN_PRESETS, id) ? BUILT_IN_PRESETS[id as keyof typeof BUILT_IN_PRESETS] : undefined)
@@ -29,7 +29,7 @@ export const presetNameOf = (name: string): string => {
 /** What a set of parts holds, in a line, its lead and reviewer named as given (null where they're picked for each task). */
 export const partsAbout = (parts: Preset['parts'], lead: string | null, reviewer: string | null): string =>
   words.app.settings.presets.about({
-    workspace: parts.workspace,
+    folder: parts.folder,
     checked: parts.checked,
     end: parts.end ?? 'project',
     device: device.this,
@@ -40,7 +40,7 @@ export const partsAbout = (parts: Preset['parts'], lead: string | null, reviewer
   })
 
 /**
- * What a preset holds, in a line; as the home said it where it names a lead or reviewer the home didn't name. A name is
+ * What a preset holds, in a line; as the workspace said it where it names a lead or reviewer the workspace didn't name. A name is
  * said only where its parts name that model: parts that pick for each task say so, whatever names came with them.
  */
 export const presetAbout = (preset: Pick<Preset, 'parts' | 'about' | 'leadName' | 'reviewerName'>): string => {

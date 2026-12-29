@@ -2,6 +2,7 @@ import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { API_VERSION } from '@althar/contracts'
 import type { ThreadItem } from '@althar/contracts'
 import { logLines } from '@althar/ui/thread'
 import { turnsById } from '../../../../src/renderer/shared/thread/turnTime'
@@ -49,6 +50,19 @@ describe('Althar setting up a worktree', () => {
     expect(screen.getByText('Setting up kestrel…')).toBeTruthy()
     expect(screen.getByText('Set up kestrel')).toBeTruthy()
     expect(screen.getByText('Installed dependencies in kestrel')).toBeTruthy()
+  })
+
+  it('says what it cloned and copied from the person’s checkout first, as it runs and once it went through', () => {
+    show([
+      items.setup({ cloned: ['node_modules', '.env'] }),
+      items.setup({ kept: true, copied: ['.env'], ended: ended(0) }),
+      items.setup({ cloned: ['node_modules'], copied: ['.env', 'config'], ended: ended(0) }),
+    ])
+    expect(screen.getByText('Installing dependencies in kestrel… · cloned node_modules and .env from your checkout')).toBeTruthy()
+    expect(screen.getByText('Set up kestrel · copied .env from your checkout')).toBeTruthy()
+    expect(
+      screen.getByText('Installed dependencies in kestrel · cloned node_modules and copied .env, config from your checkout'),
+    ).toBeTruthy()
   })
 
   it('shows a setup that failed with nothing printed as its command alone', () => {
@@ -211,15 +225,15 @@ describe('an answer given elsewhere than this window', () => {
     expect(screen.queryByText(/Studio/)).toBeNull()
   })
 
-  it('in a window on another computer’s home, takes its own answers as here, and the home’s window’s as elsewhere', () => {
-    const identity = { homeId: 'home_studio', actorId: 'act_you', deviceId: 'dev_laptop', role: 'socket' as const }
+  it('in a window on another computer’s workspace, takes its own answers as here, and the workspace’s window’s as elsewhere', () => {
+    const identity = { workspaceId: 'home_studio', actorId: 'act_you', deviceId: 'dev_laptop', role: 'socket' as const }
     const { client } = fakeClient({
       connection: {
         identity,
         hostDeviceId: 'dev_mac',
-        apiVersion: 1,
+        apiVersion: API_VERSION,
         appVersion: 'test',
-        position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+        positions: { workspaceId: identity.workspaceId, logs: [{ log: identity.workspaceId, sequence: 0, checkpoint: null }] },
       },
     })
     const thread = [

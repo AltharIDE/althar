@@ -78,7 +78,8 @@ interface ConnectionsText {
   connect: string
   signInAgain: string
   addServer: string
-  addWorkspace: string
+  /** Another of the service's own workspaces, named with it, so it isn't read as Althar's: Add another Linear workspace. */
+  addWorkspace: (service: string) => string
   disconnect: string
   /** Disconnect's name for a screen reader, saying which it disconnects: Disconnect Blushh. */
   disconnectOne: (which: string) => string
@@ -92,7 +93,7 @@ const connections: ConnectionsText = {
   connect: 'Connect',
   signInAgain: 'Sign in again',
   addServer: 'Add a server',
-  addWorkspace: 'Add a workspace',
+  addWorkspace: (service) => `Add another ${service} workspace`,
   disconnect: 'Disconnect',
   disconnectOne: (which) => `Disconnect ${which}`,
   signInAgainTo: (which) => `Sign in again to ${which}`,

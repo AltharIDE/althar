@@ -16,7 +16,7 @@ import type { Section } from './setting/sections'
 import s from './setting/Settings.module.css'
 import { text } from './setting/text'
 import { useAgentsAtOnce } from './computer/useAgentsAtOnce'
-import { useSettingsHome } from './setting/home'
+import { useSettingsWorkspace } from './setting/workspace'
 
 /*
  * Althar's quick settings, from the gear at the end of the window's bar, on
@@ -25,7 +25,7 @@ import { useSettingsHome } from './setting/home'
  * notifications, their sound, and how hard it works in the bar; under them,
  * how many agents work at once, on a track of its own. In the foot, at its
  * start, which Althar this is with Report a problem (DEV-61) under it, which
- * closes the panel for its dialog, and at its end, on the same row, All settings, which opens the Settings tab beside the home's;
+ * closes the panel for its dialog, and at its end, on the same row, All settings, which opens the Settings tab beside the workspace's;
  * a card's name opens it at that card's section. Of what is running it says
  * only, at the number, that fewer agents may work for now while this
  * computer is under load, and why: settings are calm.
@@ -44,7 +44,7 @@ export function QuickSettings({ open, onOpenChange, onSettings }: QuickSettingsP
   const preferences = usePreferences()
   const sounds = useSounds()
   const atOnce = useAgentsAtOnce()
-  const home = useSettingsHome()
+  const home = useSettingsWorkspace()
   const places = usePlaces(open)
   const version = useAppVersion()
   const navigate = useNavigate()

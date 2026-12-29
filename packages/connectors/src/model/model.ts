@@ -1045,6 +1045,8 @@ export const Issue = Schema.Struct({
   /** Where it lives, by the tracker's name for it: a team, a project, a board, a repository. */
   container: Schema.NullOr(Schema.String),
   updatedAt: Schema.String,
+  /** When it was made, as an ISO time; absent where the tracker doesn't say. */
+  createdAt: Schema.optional(Schema.String),
   /*
    * What else it is in or has, where the tracker has the field and says it
    * as it reads one: null where it has none; absent where the tracker hasn't

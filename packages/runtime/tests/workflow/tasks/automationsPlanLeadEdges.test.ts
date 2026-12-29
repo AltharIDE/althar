@@ -75,8 +75,8 @@ const withPullRequest = (working: string, opened = false) =>
       taskId,
     }
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-    return { lead, worktree: workspace?.path ?? '', taskId }
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+    return { lead, worktree: folder?.path ?? '', taskId }
   })
 
 const setup = (checks: () => Parameters<FakeService['setChecks']>[1], product: 'github' | 'gitlab' | 'bitbucket_cloud' = 'github') => {

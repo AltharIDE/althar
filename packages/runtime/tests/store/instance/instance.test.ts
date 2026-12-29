@@ -58,7 +58,7 @@ describe('the runtime instance', () => {
       const second = yield* launch
       assert.strictEqual(first.deviceId, second.deviceId)
       assert.strictEqual(first.personId, second.personId)
-      assert.strictEqual(first.homeId, second.homeId)
+      assert.strictEqual(first.workspaceId, second.workspaceId)
       assert.notStrictEqual(first.id, second.id)
       const ended = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -79,10 +79,10 @@ describe('the runtime instance', () => {
       }).pipe(Effect.provide(runtime(file)))
       const second = yield* Effect.gen(function* () {
         const instance = yield* Instance
-        assert.strictEqual(instance.homeId, first.homeId)
+        assert.strictEqual(instance.workspaceId, first.workspaceId)
         assert.strictEqual(instance.deviceId, first.deviceId)
-        // Simulate a profile from before home identities were recorded.
-        yield* (yield* SqlClient.SqlClient)`DELETE FROM runtime_homes`
+        // Simulate a profile from before workspace identities were recorded.
+        yield* (yield* SqlClient.SqlClient)`DELETE FROM runtime_workspaces`
         return instance
       }).pipe(Effect.provide(runtime(file)))
       const upgraded = yield* Effect.gen(function* () {
@@ -137,8 +137,8 @@ describe('the runtime instance', () => {
         yield* process(processes.leaderless, { pid: leader.pid, osStartedAt: leaderStarted ?? at, purpose: 'run', state: 'running' })
         // One worktree git finished adding before the crash, one it never started.
         const [ready, never] = [tasks[2], tasks[3]] as [(typeof tasks)[number], (typeof tasks)[number]]
-        yield* sql`UPDATE workspaces SET state = 'preparing' WHERE task_id IN (${ready.task.taskId}, ${never.task.taskId})`
-        yield* sql`UPDATE workspaces SET path = '/nowhere/at/all' WHERE task_id = ${never.task.taskId}`
+        yield* sql`UPDATE folders SET state = 'preparing' WHERE task_id IN (${ready.task.taskId}, ${never.task.taskId})`
+        yield* sql`UPDATE folders SET path = '/nowhere/at/all' WHERE task_id = ${never.task.taskId}`
         const turns = { delivered: yield* newId(Ids.turnDelivery), pending: yield* newId(Ids.turnDelivery) }
         yield* sql`INSERT INTO turn_deliveries ${sql.insert({ id: turns.delivered, projectId: one.project.projectId, threadId: one.task.threadId, providerSessionId: sessions[0], controllerGeneration: 1, state: 'delivered', requestedAt: at })}`
         yield* sql`INSERT INTO turn_deliveries ${sql.insert({ id: turns.pending, projectId: two.project.projectId, threadId: two.task.threadId, providerSessionId: sessions[1], controllerGeneration: 1, state: 'pending', requestedAt: at })}`
@@ -160,7 +160,7 @@ describe('the runtime instance', () => {
           attention,
           asideRequest,
           aside,
-          workspaces: [tasks[2]?.task.workspaceId ?? '', tasks[3]?.task.workspaceId ?? ''],
+          folders: [tasks[2]?.task.folderId ?? '', tasks[3]?.task.folderId ?? ''],
         }
       }).pipe(Effect.provide(runtime(file)))
 
@@ -173,7 +173,7 @@ describe('the runtime instance', () => {
         return {
           crashedEnded: crashed?.endedAt !== null,
           sessions: yield* Effect.forEach(seeded.sessions, (id) => state('provider_sessions', id)),
-          workspaces: yield* Effect.forEach(seeded.workspaces, (id) => state('workspaces', id)),
+          folders: yield* Effect.forEach(seeded.folders, (id) => state('folders', id)),
           processes: [
             yield* state('processes', seeded.processes.live),
             yield* state('processes', seeded.processes.dead),
@@ -198,7 +198,7 @@ describe('the runtime instance', () => {
         crashedEnded: true,
         sessions: ['lost', 'lost', 'failed', 'uncertain'],
         processes: ['killed', 'unknown', 'unknown', 'killed'],
-        workspaces: ['ready', 'failed'],
+        folders: ['ready', 'failed'],
         turns: ['interruption_uncertain', 'failed'],
         request: 'cancelled',
         attention: 'withdrawn',

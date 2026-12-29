@@ -11,12 +11,12 @@ import { SqlClient } from 'effect/sql'
 import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
 import { Projects } from '../../../src/workspace/projects/projects'
-import { installIn, runOf, setupIn } from '../../../src/kit/machine/runCommand'
+import { installedIn, installIn, runOf, setupIn } from '../../../src/kit/machine/runCommand'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { lastLinesOf, type SetUp, Setups, shellFor, toldOf } from '../../../src/workspace/launches/setups'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { items, repository, runtime, until } from '../../support/support'
+import { clonesHere, items, repository, runtime, until } from '../../support/support'
 
 /** Windows, where what some tests stand on isn't (each says what). */
 const windows = process.platform === 'win32'
@@ -34,7 +34,7 @@ const git = (cwd: string, ...args: Array<string>) =>
     .toString()
     .trim()
 
-/** The install a worktree gets, as its lockfile names it: run as it is, since its workspace keeps whether it ran. */
+/** The install a worktree gets, as its lockfile names it: run as it is, since its folder keeps whether it ran. */
 const INSTALL = 'bun install --frozen-lockfile'
 
 /** A repository whose package.json needs a package Bun installs from inside it, with no network: its lockfile says so. */
@@ -132,18 +132,18 @@ const taskIn = (path: string, setup?: string) =>
   })
 
 /** How each of a task's worktrees was set up, where it has been. */
-const workspacesOf = (taskId: string) =>
+const foldersOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const rows = yield* sql<{
       path: string
       setup: string | null
-    }>`SELECT path, setup FROM workspaces WHERE task_id = ${taskId} ORDER BY rowid`
+    }>`SELECT path, setup FROM folders WHERE task_id = ${taskId} ORDER BY rowid`
     return rows.map((row) => ({ path: row.path, setup: row.setup === null ? null : (JSON.parse(row.setup) as SetUp) }))
   })
 
 /** Waits until each of a task's worktrees has been set up. */
-const setUp = (taskId: string) => until(workspacesOf(taskId), (rows) => rows.length > 0 && rows.every((row) => row.setup !== null))
+const setUp = (taskId: string) => until(foldersOf(taskId), (rows) => rows.length > 0 && rows.every((row) => row.setup !== null))
 
 /** The setup items in a thread, as their content. */
 const setupItems = (threadId: string) =>
@@ -181,26 +181,26 @@ const alive = (pid: number) => {
   }
 }
 
-it.live('plans setup per worker repository and records the worker result without running a home command', () =>
+it.live('plans setup per worker repository and records the worker result without running a workspace command', () =>
   Effect.gen(function* () {
     const { task } = yield* taskIn(repository())
     const setups = yield* Setups
     const sql = yield* SqlClient.SqlClient
-    const [workspace] = yield* sql<{ id: string; binding: string }>`
-      SELECT id, binding_id AS binding FROM workspaces WHERE task_id = ${task.taskId}`
-    if (workspace === undefined) return assert.fail('The task should have a checkout')
-    const plan = () => setups.workerPlan(task.taskId, workspace.id)
+    const [folder] = yield* sql<{ id: string; binding: string }>`
+      SELECT id, binding_id AS binding FROM folders WHERE task_id = ${task.taskId}`
+    if (folder === undefined) return assert.fail('The task should have a checkout')
+    const plan = () => setups.workerPlan(task.taskId, folder.id)
     assert.isUndefined(yield* setups.workerPlan(task.taskId, 'ws_' + 'f'.repeat(32)))
     assert.isUndefined(yield* plan())
-    const folder = join('packages', 'api')
-    yield* sql`UPDATE repository_bindings SET folder = ${folder}, run_setup = 'make deps' WHERE id = ${workspace.binding}`
+    const inside = join('packages', 'api')
+    yield* sql`UPDATE repository_bindings SET folder = ${inside}, run_setup = 'make deps' WHERE id = ${folder.binding}`
     const kept = yield* plan()
     if (kept === undefined) return assert.fail('The worker should get the kept setup')
     assert.deepStrictEqual(kept.spec, { commands: ['make deps'], directory: 'packages/api' })
     yield* kept.record({ code: 124, timedOut: true, output: 'timed out on worker' })
     const recorded = (commands: ReadonlyArray<string>, copy: ReadonlyArray<string>) =>
       sql`UPDATE repository_bindings SET recorded_setup = ${JSON.stringify({ taskId: null, at: '2026-11-22T07:00:00Z', commands, copy })}
-        WHERE id = ${workspace.binding}`
+        WHERE id = ${folder.binding}`
     yield* recorded([], [])
     assert.isUndefined(yield* plan())
     yield* recorded([], ['.env'])
@@ -212,7 +212,19 @@ it.live('plans setup per worker repository and records the worker result without
     const mixed = yield* plan()
     if (mixed === undefined) return assert.fail('The worker should get the recorded commands')
     assert.deepStrictEqual(mixed.spec, { commands: ['make lint', 'make prepare'], directory: 'packages/api' })
+    assert.isUndefined(mixed.teardown)
     yield* mixed.record({ code: 0, timedOut: false, output: '' })
+    // Its teardown goes with it, from the same folder; one with nothing else to set up still goes, and records nothing.
+    const torn = (commands: ReadonlyArray<string>) =>
+      sql`UPDATE repository_bindings SET recorded_setup = ${JSON.stringify({ taskId: null, at: '2026-11-22T07:00:00Z', commands, copy: [], teardown: ['docker compose down'] })}
+        WHERE id = ${folder.binding}`
+    yield* torn(['docker compose up -d'])
+    assert.deepStrictEqual((yield* plan())?.teardown, { commands: ['docker compose down'], directory: 'packages/api' })
+    yield* torn([])
+    const teardownOnly = yield* plan()
+    assert.deepStrictEqual(teardownOnly?.teardown, { commands: ['docker compose down'], directory: 'packages/api' })
+    assert.isUndefined(teardownOnly?.spec)
+    yield* teardownOnly!.record({ code: 0, timedOut: false, output: '' })
     const setup = yield* setupItems(task.threadId)
     assert.lengthOf(setup, 3)
     assert.include(JSON.stringify(setup[0]), 'timed out on worker')
@@ -283,6 +295,33 @@ describe('what sets up a worktree', () => {
     const optional = folder()
     manifest(optional, { optionalDependencies: { fsevents: '2' } })
     assert.strictEqual(installIn(optional), 'npm install --no-package-lock')
+  })
+
+  it('knows where its lockfile’s install keeps its packages, for a worktree to clone the checkout’s; none where npm ci starts over', () => {
+    const root = folder()
+    manifest(root, { name: 'meridian', private: true, workspaces: ['packages/*'] })
+    mkdirSync(join(root, 'packages', 'app'), { recursive: true })
+    manifest(join(root, 'packages', 'app'), { name: 'app' })
+    writeFileSync(join(root, 'bun.lock'), '')
+    const installed = { lockfile: 'bun.lock', folders: ['node_modules', 'packages/app/node_modules'] }
+    assert.deepStrictEqual(installedIn(root), installed)
+    // A folder of it whose lockfile is the root's: the root's packages, from the root.
+    assert.deepStrictEqual(installedIn(join(root, 'packages', 'app'), root), installed)
+    // A folder with a lockfile of its own: its packages, beside it.
+    const larger = folder()
+    const web = join(larger, 'apps', 'web')
+    mkdirSync(web, { recursive: true })
+    manifest(web, { dependencies: { react: '19' } })
+    writeFileSync(join(web, 'pnpm-lock.yaml'), '')
+    assert.deepStrictEqual(installedIn(web, larger), { lockfile: 'apps/web/pnpm-lock.yaml', folders: ['apps/web/node_modules'] })
+    // npm ci removes what is installed before it installs, and with no lockfile there is nothing to match.
+    const npm = folder()
+    manifest(npm, { dependencies: { react: '19' } })
+    writeFileSync(join(npm, 'package-lock.json'), '{}')
+    assert.isNull(installedIn(npm))
+    const loose = folder()
+    manifest(loose, { dependencies: { react: '19' } })
+    assert.isNull(installedIn(loose))
   })
 
   it('is the setup kept for the repository, else the install it needs; one value, before a run and in a new worktree alike', () => {
@@ -392,13 +431,13 @@ describe('setting up a task’s worktree', () => {
     Effect.gen(function* () {
       const path = withPackages()
       const { task } = yield* taskIn(path)
-      const [workspace] = yield* setUp(task.taskId)
+      const [folder] = yield* setUp(task.taskId)
       // Installed in the worktree, by Bun, with the lockfile as it was.
       assert.isTrue(existsSync(join(task.worktree, 'node_modules', 'greet', 'index.js')))
       assert.strictEqual(git(task.worktree, 'status', '--porcelain'), '')
-      assert.deepInclude(workspace?.setup, { command: INSTALL, code: 0, timedOut: false })
+      assert.deepInclude(folder?.setup, { command: INSTALL, code: 0, timedOut: false })
       // What it printed is kept, for the thread to show folded.
-      assert.include(workspace?.setup?.last ?? '', 'bun install')
+      assert.include(folder?.setup?.last ?? '', 'bun install')
       // As Althar's own process, recorded as one, which has ended.
       const [ran] = yield* setupProcesses
       assert.deepInclude(ran, { state: 'exited', exitCode: 0 })
@@ -412,11 +451,57 @@ describe('setting up a task’s worktree', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('starts from a clone of the checkout’s installed packages, where its lockfile is the same and the disk clones', () =>
+    Effect.gen(function* () {
+      const path = withPackages()
+      // The person's checkout has its packages installed, with something beside them no install makes.
+      execFileSync('bun', ['install', '--frozen-lockfile'], { cwd: path, stdio: 'ignore' })
+      writeFileSync(join(path, 'node_modules', '.mark'), 'the checkout’s')
+      const { task } = yield* taskIn(path)
+      const [folder] = yield* setUp(task.taskId)
+      // The install ran all the same, over the clone where there is one, and checked it.
+      assert.deepInclude(folder?.setup, { command: INSTALL, code: 0 }, folder?.setup?.last ?? '')
+      assert.isTrue(existsSync(join(task.worktree, 'node_modules', 'greet', 'index.js')))
+      assert.strictEqual(git(task.worktree, 'status', '--porcelain'), '')
+      assert.strictEqual(existsSync(join(task.worktree, 'node_modules', '.mark')), clonesHere)
+      // The thread says what it cloned; where the disk can't clone, nothing was, and it installed as before.
+      const [item] = yield* setupItems(task.threadId)
+      if (clonesHere) {
+        assert.deepInclude(item, { cloned: ['node_modules'] })
+        assert.include(folder?.setup?.last ?? '', 'Cloned node_modules from the checkout, whose bun.lock is the same')
+      } else assert.notProperty(item ?? {}, 'cloned')
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('installs as before where the task’s lockfile isn’t the checkout’s, or a line kept for runs sets it up', () =>
+    Effect.gen(function* () {
+      const installed = () => {
+        const path = withPackages()
+        execFileSync('bun', ['install', '--frozen-lockfile'], { cwd: path, stdio: 'ignore' })
+        writeFileSync(join(path, 'node_modules', '.mark'), 'the checkout’s')
+        return path
+      }
+      // The checkout has moved on: its lockfile isn't the one the task starts from.
+      const moved = installed()
+      writeFileSync(join(moved, 'bun.lock'), `${readFileSync(join(moved, 'bun.lock'), 'utf8')}\n`)
+      // A line kept for runs, which skips its install where `node_modules` is there: a clone would never be checked.
+      const kept = installed()
+      for (const { task } of [yield* taskIn(moved), yield* taskIn(kept, INSTALL)]) {
+        const [folder] = yield* setUp(task.taskId)
+        assert.deepInclude(folder?.setup, { command: INSTALL, code: 0 }, folder?.setup?.last ?? '')
+        assert.isTrue(existsSync(join(task.worktree, 'node_modules', 'greet', 'index.js')))
+        assert.isFalse(existsSync(join(task.worktree, 'node_modules', '.mark')))
+        const [item] = yield* setupItems(task.threadId)
+        assert.notProperty(item ?? {}, 'cloned')
+      }
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('installs a monorepo whose root names only its workspaces', () =>
     Effect.gen(function* () {
       const { task } = yield* taskIn(withWorkspaces())
-      const [workspace] = yield* setUp(task.taskId)
-      assert.deepInclude(workspace?.setup, { command: INSTALL, code: 0 }, workspace?.setup?.last ?? '')
+      const [folder] = yield* setUp(task.taskId)
+      assert.deepInclude(folder?.setup, { command: INSTALL, code: 0 }, folder?.setup?.last ?? '')
       assert.isTrue(existsSync(join(task.worktree, 'packages', 'app', 'node_modules', 'greet', 'index.js')))
       assert.strictEqual(git(task.worktree, 'status', '--porcelain'), '')
     }).pipe(Effect.provide(runtime())),
@@ -430,7 +515,7 @@ describe('setting up a task’s worktree', () => {
       // As Althar quitting while Bun installs leaves it: the folder made, the package not yet in it, and nothing kept.
       removeTreeSync(join(task.worktree, 'node_modules', 'greet'))
       assert.isTrue(existsSync(join(task.worktree, 'node_modules')))
-      yield* sql`UPDATE workspaces SET setup = NULL WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE folders SET setup = NULL WHERE task_id = ${task.taskId}`
       const brief = yield* lead(task.threadId)
       assert.isTrue(existsSync(join(task.worktree, 'node_modules', 'greet', 'index.js')))
       assert.include(brief, `Althar set it up with \`${INSTALL}\`, and that went through`)
@@ -444,10 +529,10 @@ describe('setting up a task’s worktree', () => {
       const { task } = yield* taskIn(withPackages(), kept)
       // Started at once, its lead is given nothing until the worktree is set up.
       const brief = yield* lead(task.threadId)
-      const [workspace] = yield* workspacesOf(task.taskId)
-      assert.deepInclude(workspace?.setup, { command: kept, code: 0 })
+      const [folder] = yield* foldersOf(task.taskId)
+      assert.deepInclude(folder?.setup, { command: kept, code: 0 })
       const [first] = yield* turnsOf(task.threadId)
-      assert.isAtLeast(Date.parse(first?.requestedAt ?? ''), Date.parse(workspace?.setup?.at ?? ''))
+      assert.isAtLeast(Date.parse(first?.requestedAt ?? ''), Date.parse(folder?.setup?.at ?? ''))
       assert.strictEqual(readFileSync(join(task.worktree, 'kept.txt'), 'utf8'), 'ready')
       // The kept one, not the install the lockfile would have had.
       assert.isFalse(existsSync(join(task.worktree, 'node_modules')))
@@ -472,8 +557,8 @@ describe('setting up a task’s worktree', () => {
       assert.isFalse(existsSync(join(task.worktree, 'kept.txt')))
       assert.lengthOf(yield* turnsOf(task.threadId), 0)
       writeFileSync(gate, '')
-      const [workspace] = yield* setUp(task.taskId)
-      assert.deepInclude(workspace?.setup, { code: 0 })
+      const [folder] = yield* setUp(task.taskId)
+      assert.deepInclude(folder?.setup, { code: 0 })
       assert.isTrue(existsSync(join(task.worktree, 'kept.txt')))
     }).pipe(Effect.provide(runtime())),
   )
@@ -481,8 +566,8 @@ describe('setting up a task’s worktree', () => {
   it.live('sets nothing up where there is nothing to, and says nothing of it', () =>
     Effect.gen(function* () {
       const { task } = yield* taskIn(repository())
-      const [workspace] = yield* setUp(task.taskId)
-      assert.deepInclude(workspace?.setup, { command: null, code: null })
+      const [folder] = yield* setUp(task.taskId)
+      assert.deepInclude(folder?.setup, { command: null, code: null })
       assert.lengthOf(yield* setupItems(task.threadId), 0)
       assert.lengthOf(yield* setupProcesses, 0)
       assert.notInclude(yield* lead(task.threadId), 'Althar set it up')
@@ -493,8 +578,8 @@ describe('setting up a task’s worktree', () => {
     Effect.gen(function* () {
       const failing = `node -e "console.log('resolving'); console.error('npm ERR! missing: left-pad'); process.exit(3)"`
       const { task } = yield* taskIn(repository(), failing)
-      const [workspace] = yield* setUp(task.taskId)
-      assert.deepInclude(workspace?.setup, { command: failing, code: 3, timedOut: false, last: 'resolving\nnpm ERR! missing: left-pad' })
+      const [folder] = yield* setUp(task.taskId)
+      assert.deepInclude(folder?.setup, { command: failing, code: 3, timedOut: false, last: 'resolving\nnpm ERR! missing: left-pad' })
       const [item] = yield* setupItems(task.threadId)
       assert.deepInclude((item?.ended ?? {}) as object, {
         code: 3,
@@ -514,9 +599,9 @@ describe('setting up a task’s worktree', () => {
   it.live.skipIf(windows)('says a setup that couldn’t start, and starts the lead all the same', () =>
     Effect.gen(function* () {
       const { task } = yield* taskIn(repository(), 'make deps')
-      const [workspace] = yield* setUp(task.taskId)
-      assert.deepInclude(workspace?.setup, { command: 'make deps', code: null, timedOut: false })
-      assert.match(workspace?.setup?.last ?? '', /^Althar couldn't start it: .*ENOENT/)
+      const [folder] = yield* setUp(task.taskId)
+      assert.deepInclude(folder?.setup, { command: 'make deps', code: null, timedOut: false })
+      assert.match(folder?.setup?.last ?? '', /^Althar couldn't start it: .*ENOENT/)
       const [ran] = yield* setupProcesses
       assert.strictEqual(ran?.state, 'unknown')
       assert.include(yield* lead(task.threadId), "Althar set it up with `make deps`, and it didn't finish.")
@@ -526,8 +611,8 @@ describe('setting up a task’s worktree', () => {
   it.live('stops a setup that runs out of time, and the lead starts all the same', () =>
     Effect.gen(function* () {
       const { task } = yield* taskIn(repository(), `node -e "console.log('waiting'); setTimeout(() => {}, 30000)"`)
-      const [workspace] = yield* setUp(task.taskId)
-      assert.deepInclude(workspace?.setup, { code: null, timedOut: true, last: 'waiting' })
+      const [folder] = yield* setUp(task.taskId)
+      assert.deepInclude(folder?.setup, { code: null, timedOut: true, last: 'waiting' })
       // Its process group is stopped, and recorded so.
       const [ran] = yield* setupProcesses
       assert.strictEqual(ran?.state, 'killed')
@@ -546,7 +631,7 @@ describe('setting up a task’s worktree', () => {
         const [ran] = yield* until(setupProcesses, (rows) => rows[0]?.state === 'running')
         // Under way, not only launched: Node takes a moment to start, and stopped before, it would wait again next time.
         yield* until(
-          Effect.map(workspacesOf(task.taskId), (rows) => rows.filter((row) => existsSync(join(row.path, 'tried')))),
+          Effect.map(foldersOf(task.taskId), (rows) => rows.filter((row) => existsSync(join(row.path, 'tried')))),
           (rows) => rows.length > 0,
         )
         return { task, pid: ran?.pid ?? 0 }
@@ -559,8 +644,8 @@ describe('setting up a task’s worktree', () => {
       yield* Effect.gen(function* () {
         const [stopped] = yield* setupItems(first.task.threadId)
         assert.deepInclude((stopped?.ended ?? {}) as object, { code: null, stopped: true })
-        const [workspace] = yield* workspacesOf(first.task.taskId)
-        assert.isNull(workspace?.setup)
+        const [folder] = yield* foldersOf(first.task.taskId)
+        assert.isNull(folder?.setup)
         // Its lead's first turn sets it up again first.
         const brief = yield* lead(first.task.threadId)
         assert.include(brief, `Althar set it up with \`${slowOnce}\`, and that went through`)
@@ -602,7 +687,7 @@ describe('setting up a task’s worktree', () => {
       const refused = yield* Effect.flip(tasks.reopen({ envelope: yield* Runtime.envelope('task.reopen', {}), taskId: task.taskId }))
       assert.deepInclude(refused, { why: 'branch_gone' })
       assert.isTrue(existsSync(api?.path ?? ''))
-      assert.isNull((yield* workspacesOf(task.taskId))[0]?.setup)
+      assert.isNull((yield* foldersOf(task.taskId))[0]?.setup)
       // The branch back, reopening puts web back too; api, there already, is still set up again.
       git(join(folder, 'web'), 'branch', task.branch, 'main')
       yield* tasks.reopen({ envelope: yield* Runtime.envelope('task.reopen', {}), taskId: task.taskId })

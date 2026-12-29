@@ -25,6 +25,10 @@ export const HOLDS_FOR = 60_000
 interface Asked {
   readonly taskId: string
   readonly url: string
+  /** The others of the same merge, which Don't merge on this one calls off with it. */
+  readonly also?: ReadonlyArray<string>
+  /** The merge Don't merge calls off, as the card read it: another kept for the same pull request goes on. */
+  readonly errand?: string
   /** The head the person saw, for a press; none for Don't merge. */
   readonly head?: string
   /** The press's own id, which a read that answers it names (`whenGreen.press`). */
@@ -33,7 +37,9 @@ interface Asked {
 
 interface Pressed {
   readonly url: string
+  readonly also: ReadonlyArray<string>
   readonly leave: boolean
+  readonly errand: string | undefined
   readonly press: string | undefined
   readonly status: 'idle' | 'pending' | 'success' | 'error'
   readonly at: number
@@ -44,7 +50,9 @@ const pressedOf = (mutation: Mutation<unknown, unknown, unknown>): Pressed => {
   const asked = mutation.state.variables as Asked | undefined
   return {
     url: asked?.url ?? '',
+    also: asked?.also ?? [],
     leave: asked?.head === undefined,
+    errand: asked?.errand,
     press: asked?.press,
     status: mutation.state.status,
     at: mutation.state.submittedAt,
@@ -54,15 +62,15 @@ const pressedOf = (mutation: Mutation<unknown, unknown, unknown>): Pressed => {
 
 /** The presses a read has since agreed with, window-wide: from then on the reads say where it stands. */
 const agreed = new Set<string>()
-const keyOf = (one: Pressed) => `${one.url} ${one.at}`
+const keyOf = (one: Pressed, url: string) => `${url} ${one.at}`
 
 type Read = Pick<ChangeSummary, 'url' | 'state' | 'whenGreen'> | null | undefined
 
 export interface WhenGreen {
   /** Merge when checks pass, at the head the person saw. */
   readonly press: (taskId: string, url: string, head: string) => void
-  /** Don't merge. */
-  readonly leave: (taskId: string, url: string) => void
+  /** Don't merge: this one, and those of its task's (`changes`) that wait as part of the same merge, which go with it. */
+  readonly leave: (taskId: string, url: string, changes?: ReadonlyArray<ChangeSummary>) => void
   /** Whether it waits to merge when its checks pass, as pressed here or as the runtime reads it. */
   readonly waiting: (change: Read) => boolean
   /** Why it isn't waiting any more, where it came back without merging, or the press was refused: until it is pressed again. */
@@ -75,11 +83,16 @@ export const useWhenGreen = (): WhenGreen => {
     mutationKey: KEY,
     mutationFn: (asked: Asked) =>
       asked.head === undefined
-        ? client.leaveMergeLine({ taskId: asked.taskId, url: asked.url, press: asked.press ?? '' })
+        ? client.leaveMergeLine({
+            taskId: asked.taskId,
+            url: asked.url,
+            press: asked.press ?? '',
+            ...(asked.errand === undefined ? {} : { errand: asked.errand }),
+          })
         : client.mergeWhenGreen({ taskId: asked.taskId, url: asked.url, head: asked.head, press: asked.press ?? '' }),
   })
   const presses = useMutationState({ filters: { mutationKey: KEY }, select: pressedOf })
-  const last = useMemo(() => new Map(presses.map((one) => [one.url, one] as const)), [presses])
+  const last = useMemo(() => new Map(presses.flatMap((one) => [one.url, ...one.also].map((url) => [url, one] as const))), [presses])
   // Read again as each press stops holding its place by itself.
   const [now, setNow] = useState(() => Date.now())
   const ends = [...last.values()].flatMap((one) => (one.status === 'success' && one.at + HOLDS_FOR > now ? [one.at + HOLDS_FOR] : []))
@@ -99,9 +112,13 @@ export const useWhenGreen = (): WhenGreen => {
       if (one.status === 'pending') return !one.leave
       if (one.status === 'error') return read(change)
       // Gone through: as pressed until a read answers it (this very press, waiting or sent back already; for Don't merge, no
-      // longer waiting), or a while has gone by. An older read, of before the press, never takes it back.
-      if ((one.leave && !read(change)) || (one.press !== undefined && change.whenGreen?.press === one.press)) agreed.add(keyOf(one))
-      if (agreed.has(keyOf(one)) || one.at + HOLDS_FOR <= now) return read(change)
+      // longer waiting, or waiting in another merge kept for it, which goes on), or a while has gone by. An older read, of before
+      // the press, never takes it back.
+      const reads = change.whenGreen?.errand
+      const another = one.errand !== undefined && reads !== undefined && reads !== one.errand
+      if ((one.leave && (!read(change) || another)) || (one.press !== undefined && change.whenGreen?.press === one.press))
+        agreed.add(keyOf(one, change.url))
+      if (agreed.has(keyOf(one, change.url)) || one.at + HOLDS_FOR <= now) return read(change)
       return !one.leave
     },
     [last, now],
@@ -109,7 +126,9 @@ export const useWhenGreen = (): WhenGreen => {
   const back = useCallback(
     (change: Read): string | null => {
       if (change == null || change.state !== 'open' || waiting(change)) return null
-      const one = last.get(change.url)
+      const pressed = last.get(change.url)
+      // Let go of with another of its merge: what went wrong there is said on that one, and this one says only its own.
+      const one = pressed?.url === change.url || pressed?.status === 'pending' ? pressed : undefined
       if (one?.status === 'error') return messageOf(one.error)
       if (one?.status === 'pending') return null
       const said = change.whenGreen?.state === 'sent_back' ? (change.whenGreen.reason ?? null) : null
@@ -122,7 +141,17 @@ export const useWhenGreen = (): WhenGreen => {
   return useMemo(
     () => ({
       press: (taskId, url, head) => mutate({ taskId, url, head, press: crypto.randomUUID() }),
-      leave: (taskId, url) => mutate({ taskId, url, press: crypto.randomUUID() }),
+      leave: (taskId, url, changes = []) => {
+        const errand = changes.find((one) => one.url === url)?.whenGreen?.errand
+        const also = errand === undefined ? [] : changes.filter((one) => one.url !== url && one.whenGreen?.errand === errand)
+        mutate({
+          taskId,
+          url,
+          also: also.map((one) => one.url),
+          ...(errand === undefined ? {} : { errand }),
+          press: crypto.randomUUID(),
+        })
+      },
       waiting,
       back,
     }),

@@ -188,7 +188,7 @@ describe('a task that waits for its blockers', () => {
       const reconnect = yield* drafted(projectId, 'Reconnect on wake')
       yield* waitFor({ taskId: reconnect.taskId, on: [pairing.taskId], actorId: instance.coordinatorId })
       const worktree = sql<{ path: string; baseCommit: string | null }>`
-        SELECT path, base_commit FROM workspaces WHERE task_id = ${reconnect.taskId}`
+        SELECT path, base_commit FROM folders WHERE task_id = ${reconnect.taskId}`
       // Its worktree is made with the draft, from main as it was then.
       const [made] = yield* until(worktree, (rows) => rows[0] !== undefined && existsSync(rows[0].path))
       const planId = yield* planned(projectId, reconnect.taskId)

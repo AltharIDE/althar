@@ -17,7 +17,7 @@ import { computer, digest, PHRASE, sessionIds } from '../../support/elsewhereFix
 import { repository } from '../../support/support'
 
 /*
- * What other tools left for a repository, read as each tool's own code writes it (docs/decisions/workspaces-and-runs.md,
+ * What other tools left for a repository, read as each tool's own code writes it (docs/decisions/folders-and-runs.md,
  * "Bringing in other tools' work"): worktrees found through git and named from each tool's store, the setups each keeps, and
  * Claude Code's and Codex's conversations, with nothing of any tool's changed.
  */

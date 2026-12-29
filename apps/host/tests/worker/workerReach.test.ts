@@ -10,10 +10,10 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { workerCertificates } from '../../../../packages/worker-protocol/integration/workerCertificates'
 import {
   addressParts,
-  homeDial,
+  workspaceDial,
   inTailnet,
   ownNetwork,
-  reachHome,
+  reachWorkspace,
   resultOf,
   tcpDial,
   unreachableWords,
@@ -21,7 +21,7 @@ import {
 } from '../../src/worker/workerReach'
 
 /*
- * Whether a worker reaches its home (apps/host/src/worker/workerReach.ts): each address tried, what came back said by kind,
+ * Whether a worker reaches its workspace (apps/host/src/worker/workerReach.ts): each address tried, what came back said by kind,
  * its own network with Tailscale or not, and the words that say why and what to do. Addresses are dialled by a stand-in,
  * but for one real connection on this computer.
  */
@@ -73,14 +73,16 @@ describe('what an address gave back', () => {
   })
 })
 
-describe('trying the home’s addresses', () => {
+describe('trying the workspace’s addresses', () => {
   it('tries each at once and says what each gave back, in order', async () => {
     const dialled: string[] = []
     const dial: Dial = async (host, port, timeout) => {
       dialled.push(`${host}:${port}:${timeout}`)
       await failing({ '192.168.1.24': 'ETIMEDOUT', 'mac.local': 'ENOTFOUND', 'fd00::2': 'EHOSTUNREACH' })(host, port, timeout)
     }
-    expect(await reachHome(['192.168.1.24:6770', '100.88.12.7:6770', 'mac.local:6770', '[fd00::2]:6770', 'nonsense'], { dial })).toEqual([
+    expect(
+      await reachWorkspace(['192.168.1.24:6770', '100.88.12.7:6770', 'mac.local:6770', '[fd00::2]:6770', 'nonsense'], { dial }),
+    ).toEqual([
       { address: '192.168.1.24:6770', result: 'no-answer' },
       { address: '100.88.12.7:6770', result: 'answered' },
       { address: 'mac.local:6770', result: 'no-name' },
@@ -100,7 +102,7 @@ describe('trying the home’s addresses', () => {
     try {
       const listening = (open.address() as { port: number }).port
       await expect(tcpDial('127.0.0.1', listening, 5_000)).resolves.toBeUndefined()
-      expect(await reachHome([`127.0.0.1:${listening}`, `127.0.0.1:${port}`])).toEqual([
+      expect(await reachWorkspace([`127.0.0.1:${listening}`, `127.0.0.1:${port}`])).toEqual([
         { address: `127.0.0.1:${listening}`, result: 'answered' },
         { address: `127.0.0.1:${port}`, result: 'refused' },
       ])
@@ -145,9 +147,9 @@ describe('why, in words', () => {
 
   it('names each address and what it gave, where this machine is, and what to do', () => {
     expect(unreachableWords(tried, { addresses: ['10.0.4.17'], tailscale: false })).toBe(
-      'Can’t reach the home: 192.168.1.24:6770 didn’t answer, 100.88.12.7:6770 isn’t reachable from here and mac.local isn’t a name here. ' +
+      'Can’t reach the workspace: 192.168.1.24:6770 didn’t answer, 100.88.12.7:6770 isn’t reachable from here and mac.local isn’t a name here. ' +
         'This machine is on 10.0.4.17, and isn’t on Tailscale. ' +
-        'Run Tailscale on this machine, signed in to the home’s tailnet, or put it on the home’s network, then run the line Settings › Computers shows now.',
+        'Run Tailscale on this machine, signed in to the workspace’s tailnet, or put it on the workspace’s network, then run the line Settings › Computers shows now.',
     )
   })
 
@@ -155,7 +157,7 @@ describe('why, in words', () => {
     const lan = [{ address: '192.168.1.24:6770', result: 'no-answer' }] as const
     expect(unreachableWords(lan, { addresses: ['10.0.4.17'], tailscale: false })).toContain('Run Tailscale on both')
     expect(unreachableWords(lan, { addresses: ['10.0.4.17', '100.101.2.3'], tailscale: true })).toContain(
-      'This machine is on 10.0.4.17, and on Tailscale. Run Tailscale on the home too',
+      'This machine is on 10.0.4.17, and on Tailscale. Run Tailscale on the workspace too',
     )
     expect(unreachableWords(tried, { addresses: ['100.101.2.3'], tailscale: true })).toContain(
       'This machine has no network address but Tailscale’s. Both are on Tailscale',
@@ -163,7 +165,7 @@ describe('why, in words', () => {
     expect(unreachableWords(lan, { addresses: [], tailscale: false })).toContain('This machine has no network address.')
   })
 
-  it('says the home’s computer is there where it refused, and each address that answered or couldn’t be tried', () => {
+  it('says the workspace’s computer is there where it refused, and each address that answered or couldn’t be tried', () => {
     const words = unreachableWords(
       [
         { address: '192.168.1.24:6770', result: 'refused' },
@@ -178,8 +180,8 @@ describe('why, in words', () => {
   })
 })
 
-describe('the worker’s own connection, as far as its home taking it', () => {
-  it('says how far a connection got: something else there, or its home refusing this worker', () => {
+describe('the worker’s own connection, as far as its workspace taking it', () => {
+  it('says how far a connection got: something else there, or its workspace refusing this worker', () => {
     const at = (code: string, stage: 'tcp' | 'tls' | 'h2') => resultOf(Object.assign(new Error(code), { code, stage }))
     expect(at('ECONNREFUSED', 'tcp')).toBe('refused')
     expect(at('UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'tls')).toBe('not-home')
@@ -190,7 +192,7 @@ describe('the worker’s own connection, as far as its home taking it', () => {
     expect(at('ECONNRESET', 'h2')).toBe('rejected')
   })
 
-  it('answers only where its home takes it, over real connections on this computer', async () => {
+  it('answers only where its workspace takes it, over real connections on this computer', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-reach-')))
     onTestFinished(() => removeTreeSync(root))
     const file = workerCertificates(root, true)
@@ -214,9 +216,9 @@ describe('the worker’s own connection, as far as its home taking it', () => {
     // Another computer at the same address on another network: a port open, saying nothing a worker's TLS takes.
     const silent = createServer((socket) => socket.on('error', () => undefined))
     const elsewhere = await listening(silent)
-    // A server of another authority: not its home.
+    // A server of another authority: not its workspace.
     const other = await listening(createSecureServer({ cert: read('relay.pem'), key: read('relay.key') }))
-    // Its home's certificate, refusing workers it didn't sign: as a home that took this one out would.
+    // Its workspace's certificate, refusing workers it didn't sign: as a workspace that took this one out would.
     const refusing = await listening(
       createSecureServer({
         cert: read('home.pem'),
@@ -226,7 +228,7 @@ describe('the worker’s own connection, as far as its home taking it', () => {
         rejectUnauthorized: true,
       }),
     )
-    const tried = await reachHome([home, elsewhere, other, refusing], { dial: homeDial(identity), timeout: 1_500 })
+    const tried = await reachWorkspace([home, elsewhere, other, refusing], { dial: workspaceDial(identity), timeout: 1_500 })
     expect(tried.map((one) => one.result)).toEqual(['answered', 'not-home', 'not-home', 'rejected'])
     expect(tried[3]?.detail).toMatch(/ALERT|ECONNRESET/u)
   })

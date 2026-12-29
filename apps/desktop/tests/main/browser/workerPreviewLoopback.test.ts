@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createConnection, type AddressInfo } from 'node:net'
-import { ApiError, homeLacks } from '@althar/contracts'
+import { ApiError, codedError, workspaceLacks } from '@althar/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { PREVIEW_HEADER, workerPreviewLoopback } from '../../../src/main/browser/workerPreviewLoopback'
 
@@ -105,50 +105,131 @@ describe('the private worker preview origin', () => {
     }
   })
 
-  it('says in a line why the run didn’t answer, in the home’s words, without asking an older home’s way', async () => {
+  it('queues a dev server’s module burst on two sockets, reuses them on reload and releases both on close', async () => {
+    const modules = new Map<string, string>()
+    const upstream = createServer((req, res) => res.end(modules.get(req.url ?? '')))
+    const stop = new AbortController()
+    const opened: Array<ReturnType<typeof createConnection>> = []
+    try {
+      upstream.listen(0, '127.0.0.1')
+      await once(upstream, 'listening')
+      const { port } = upstream.address() as AddressInfo
+      const preview = await workerPreviewLoopback(async () => {
+        const socket = createConnection(port, '127.0.0.1')
+        opened.push(socket)
+        await once(socket, 'connect')
+        return socket
+      }, stop.signal)
+      const headers = { [PREVIEW_HEADER]: preview.secret }
+      for (const load of [1, 2]) {
+        const paths = Array.from({ length: 10 }, (_, i) => '/src/module' + i + '.tsx?t=' + load)
+        const bodies = paths.map((_, i) => `export default "${load}-${i}"`)
+        paths.forEach((path, i) => modules.set(path, bodies[i]!))
+        expect(await Promise.all(paths.map(async (path) => (await fetch(preview.origin + path, { headers })).text()))).toEqual(bodies)
+        expect(opened).toHaveLength(2)
+      }
+      stop.abort()
+      await vi.waitFor(() => expect(opened.every((socket) => socket.destroyed)).toBe(true))
+    } finally {
+      stop.abort()
+      upstream.closeAllConnections()
+      upstream.close()
+    }
+  })
+
+  it('retries a read once when the worker is still opening, and shows the port if it stays unavailable', async () => {
+    const stop = new AbortController()
+    const connect = vi.fn(async () => {
+      throw codedError({ _tag: 'LaunchRefused', why: 'preview_unreached', port: 5320 })
+    })
+    try {
+      const preview = await workerPreviewLoopback(connect, stop.signal)
+      const headers = { [PREVIEW_HEADER]: preview.secret }
+      const response = await fetch(preview.origin, { headers })
+      expect(response.status).toBe(502)
+      expect(await response.text()).toContain('port 5320')
+      expect(connect).toHaveBeenCalledTimes(2)
+      expect((await fetch(preview.origin, { headers, method: 'POST', body: 'x' })).status).toBe(502)
+      expect(connect).toHaveBeenCalledTimes(3)
+    } finally {
+      stop.abort()
+    }
+  })
+
+  it('retries a module lost on a stale connection, never a write', async () => {
+    const requests: string[] = []
+    const upstream = createServer((req, res) => {
+      requests.push(req.method ?? '')
+      if (requests.length % 2 === 0) req.socket.destroy()
+      else res.end('ok')
+    })
+    const stop = new AbortController()
+    try {
+      upstream.listen(0, '127.0.0.1')
+      await once(upstream, 'listening')
+      const { port } = upstream.address() as AddressInfo
+      const preview = await workerPreviewLoopback(async () => createConnection(port, '127.0.0.1'), stop.signal)
+      const headers = { [PREVIEW_HEADER]: preview.secret }
+      expect(await (await fetch(preview.origin, { headers })).text()).toBe('ok')
+      expect(await (await fetch(preview.origin + '/main.js', { headers })).text()).toBe('ok')
+      expect((await fetch(preview.origin, { headers, method: 'POST', body: 'once' })).status).toBe(502)
+      expect(requests).toEqual(['GET', 'GET', 'GET', 'POST'])
+    } finally {
+      stop.abort()
+      upstream.closeAllConnections()
+      upstream.close()
+    }
+  })
+
+  it('says in a line why the run didn’t answer, in the workspace’s words, without asking an older workspace’s way', async () => {
     const stop = new AbortController()
     const words = 'The worker couldn’t reach the app on port 5396. Check that the run listens there, on localhost or every address.'
-    const olderHome = vi.fn(async () => ({ status: 200, contentType: 'text/plain', location: null, bodyBase64: '' }))
+    const olderWorkspace = vi.fn(async () => ({ status: 200, contentType: 'text/plain', location: null, bodyBase64: '' }))
     try {
       const preview = await workerPreviewLoopback(
         async () => {
           throw new ApiError({ reason: 'Conflict', message: words })
         },
         stop.signal,
-        olderHome,
+        olderWorkspace,
       )
       const response = await fetch(preview.origin + '/', { headers: { [PREVIEW_HEADER]: preview.secret } })
       expect(response.status).toBe(502)
       expect(response.headers.get('content-type')).toContain('text/html')
       expect(await response.text()).toContain('The worker couldn’t reach the app on port 5396.')
-      expect(olderHome).not.toHaveBeenCalled()
+      expect(olderWorkspace).not.toHaveBeenCalled()
     } finally {
       stop.abort()
     }
   })
 
-  it('reads the page whole from a home without the socket calls, and says it isn’t answering when neither way does', async () => {
+  it('reads the page whole from a workspace without the socket calls, and says it isn’t answering when neither way does', async () => {
     const stop = new AbortController()
     let older: 'answers' | 'fails' = 'answers'
-    const olderHome = vi.fn(async () => {
+    const olderWorkspace = vi.fn(async () => {
       if (older === 'fails') throw new Error('The connection closed.')
-      return { status: 200, contentType: 'text/plain', location: null, bodyBase64: Buffer.from('from an older home').toString('base64') }
+      return {
+        status: 200,
+        contentType: 'text/plain',
+        location: null,
+        bodyBase64: Buffer.from('from an older workspace').toString('base64'),
+      }
     })
     try {
       const preview = await workerPreviewLoopback(
         async () => {
-          throw homeLacks('OpenLaunchPreviewSocket')
+          throw workspaceLacks('OpenLaunchPreviewSocket')
         },
         stop.signal,
-        olderHome,
+        olderWorkspace,
       )
       const headers = { [PREVIEW_HEADER]: preview.secret }
-      expect(await fetch(preview.origin + '/', { headers }).then((response) => response.text())).toBe('from an older home')
+      expect(await fetch(preview.origin + '/', { headers }).then((response) => response.text())).toBe('from an older workspace')
       older = 'fails'
       const failed = await fetch(preview.origin + '/', { headers })
       expect(failed.status).toBe(502)
       expect(await failed.text()).toContain('This preview isn’t answering.')
-      expect(olderHome).toHaveBeenCalledTimes(2)
+      expect(olderWorkspace).toHaveBeenCalledTimes(2)
     } finally {
       stop.abort()
     }
@@ -186,7 +267,7 @@ describe('the private worker preview origin', () => {
       expect(await moved.text()).toContain('The app sent this preview on to sign-in.example')
       const older = await workerPreviewLoopback(
         async () => {
-          throw homeLacks('OpenLaunchPreviewSocket')
+          throw workspaceLacks('OpenLaunchPreviewSocket')
         },
         stop.signal,
         async () => ({ status: 302, contentType: 'text/plain', location: 'https://sign-in.example/', bodyBase64: '' }),

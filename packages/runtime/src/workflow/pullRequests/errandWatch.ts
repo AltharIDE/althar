@@ -3,7 +3,7 @@ import { SqlClient } from 'effect/sql'
 
 import { repositoryOf, viaHost } from './coordinatorPullRequests'
 import { approvalOf, type KeptStep, saidOf, waitingGate, walkSteps } from './errandOutcome'
-import { errandTaskPull } from './errandTask'
+import { errandTaskPulls } from './errandTask'
 import { releaseWaitKinds, taskEventWaitKinds, taskWaitsReady } from '../../connections/errands/errandWaits'
 import { stepReceipt } from '../../connections/errands/errandReceipts'
 import { onceFor, onceIn, recordErrandWake } from '../../connections/errands/errandWake'
@@ -25,8 +25,9 @@ const waitsMet = (projectId: string, errandId: string, step: KeptStep) =>
       if (taskEventWaitKinds.includes(wait.kind)) continue
       switch (wait.kind) {
         case 'task_merged': {
-          const pull = yield* errandTaskPull(projectId, wait.target, errandId)
-          if (pull === null || pull.change.state !== 'merged') return false
+          // All of them: a step kept for after a task's merge runs once its last pull request is in.
+          const pulls = yield* errandTaskPulls(projectId, wait.target, errandId)
+          if (pulls.length === 0 || pulls.some((pull) => pull.change.state !== 'merged')) return false
           break
         }
         case 'checks':

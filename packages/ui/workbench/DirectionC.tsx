@@ -8,7 +8,7 @@ import { IconButton } from '../src/primitives/IconButton/IconButton'
 import { cx } from '../src/lib/dom/cx'
 import type { ComputerId } from './data'
 import type { DirectionProps } from './DirectionA'
-import { ComputerHome, Into, nameOf, ProjectScreen, waitingOf } from './Parts'
+import { ComputerWorkspace, Into, nameOf, ProjectScreen, waitingOf } from './Parts'
 import s from './workbench.module.css'
 
 /*
@@ -18,7 +18,7 @@ import s from './workbench.module.css'
  * groups. Pressing the Home tab of the group that has the window folds its
  * projects away to that one tab, and again brings them back. Only the group
  * with the window gives way when the bar is short; in the narrowest window
- * the others fold to their computer's tab. A home whose connection dropped
+ * the others fold to their computer's tab. A workspace whose connection dropped
  * folds and dims its group, with Reconnect beside its Home tab.
  * Ctrl+1 (⌘1 on a Mac) is this computer's Home.
  */
@@ -58,7 +58,7 @@ export function DirectionC({ computers, on, links, onReconnect, answers, onAnswe
           const mine = openOf(c.id)
           const has = where.computer === c.id
           // In a narrow window the groups without it fold to their computer's tab, so nothing is pushed over another.
-          // A home whose connection dropped folds too: its tabs can't open until it's back.
+          // A workspace whose connection dropped folds too: its tabs can't open until it's back.
           const isFolded = folded.includes(c.id) || (narrow && !has) || (link === 'down' && !has)
           return (
             <Fragment key={c.id}>
@@ -163,7 +163,7 @@ export function DirectionC({ computers, on, links, onReconnect, answers, onAnswe
       </div>
       <div className={cx(s.body, links[computer.id] === 'down' && s.stale)}>
         {where.tab === null ? (
-          <ComputerHome
+          <ComputerWorkspace
             key={computer.id}
             computer={computer}
             answers={answers}

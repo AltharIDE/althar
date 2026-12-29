@@ -188,6 +188,8 @@ interface CodeViewText {
   unchanged: string
   rendered: string
   renderedTip: string
+  /** A drawing, a table or a notebook, as what it is. */
+  shownTip: string
   /** A markdown file the task changed, as a page with what it changed marked. */
   changes: string
   changesTip: string
@@ -240,6 +242,7 @@ const codeView: CodeViewText = {
   unchanged: 'The task didn’t change this file.',
   rendered: 'Rendered',
   renderedTip: 'As a page',
+  shownTip: 'As it looks',
   changes: 'Changes',
   changesTip: 'As a page, with what the task changed marked',
   source: 'Source',
@@ -301,6 +304,8 @@ interface DiagramText {
   bigger: string
   /** Said over mermaid's own error, where the source isn't a diagram it can draw. */
   failed: string
+  /** Said under that, in place of mermaid's own error, where its source is longer than any that is drawn. */
+  tooLong: (lines: number, most: number) => string
 }
 
 const diagram: DiagramText = {
@@ -309,6 +314,7 @@ const diagram: DiagramText = {
   diagram: 'Diagram',
   bigger: 'Open bigger',
   failed: 'Couldn’t draw this diagram',
+  tooLong: (lines, most) => `It has ${number(lines)} lines. The most drawn is ${number(most)}.`,
 }
 
 /** A small table the agent wrote. */
@@ -404,6 +410,8 @@ interface FileArtifactText {
   lines: (n: number) => string
   open: string
   readMore: string
+  /** Opens one shown in the side panel with no preview here: a PDF, a workbook, a film. */
+  view: string
   /** A file with nothing in it. */
   empty: string
   /** A table's rows and columns past those its preview shows. */
@@ -417,6 +425,7 @@ const fileArtifact: FileArtifactText = {
   lines: (n) => plural(n, { one: '1 line', other: `${number(n)} lines` }),
   open: 'Open in editor',
   readMore: 'Read in the panel',
+  view: 'View',
   empty: 'Empty file',
   moreRows: (n) => plural(n, { one: '1 more row', other: `${number(n)} more rows` }),
   moreColumns: (n) => plural(n, { one: '1 more column', other: `${number(n)} more columns` }),

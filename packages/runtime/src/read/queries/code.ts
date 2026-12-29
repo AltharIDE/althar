@@ -54,7 +54,7 @@ export const codeReads = ({ run, onReaders, instance, config, worktreesOf, remov
             return {
               slug: worktree.slug,
               path: worktree.path,
-              workspaceId: worktree.workspaceId,
+              folderId: worktree.folderId,
               changed: new Set(changed.map((file) => file.path)),
             }
           }),

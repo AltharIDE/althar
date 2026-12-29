@@ -42,7 +42,7 @@ import s from './Home.module.css'
  * its title (`openChat`) and what can be done with it; the side stays.
  *
  * Over the middle, where the window gives it, what waits on the person in
- * their other homes (`elsewhere`, the home area's OtherHomes): a line at
+ * their other workspaces (`elsewhere`, the home area's OtherWorkspaces): a line at
  * the top that scrolls away with the page, and moves nothing under it.
  *
  * As the window opens, each piece arrives on its own, top to bottom
@@ -83,7 +83,7 @@ export interface HomeNeed {
 export type HomeEvent = Omit<SinceRowProps, 'onOpen' | 'text'> & { id: string }
 
 /** A project, as the home is given it. */
-export interface HomeProject {
+export interface WorkspaceProject {
   id: string
   project: ProjectRef
   /** Calls in it that wait on you. */
@@ -104,7 +104,7 @@ export interface HomeProps {
   since: readonly HomeEvent[]
   /** When you last looked: 3 h ago. */
   looked: string
-  projects: readonly HomeProject[]
+  projects: readonly WorkspaceProject[]
   /**
    * What stands in the middle of the page: an idea of what to ask (Ideas) over the composer. Each of its pieces is
    * centred, as wide as the middle up to the composer's width, and a composer there is lifted a little off the page.
@@ -125,7 +125,7 @@ export interface HomeProps {
   onTalk?: (id: string) => void
   /** Start a new project, in a tab of its own. Without it, no way to from here. */
   onNewProject?: () => void
-  /** At the top of the middle, over what it holds: what waits on the person in their other homes. */
+  /** At the top of the middle, over what it holds: what waits on the person in their other workspaces. */
   elsewhere?: ReactNode
   /** From a project's menu in the list: its settings, and taking it out of Althar, which asks first. */
   onProjectSettings?: (id: string) => void

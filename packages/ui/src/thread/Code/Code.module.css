@@ -137,6 +137,7 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--t-2);
+  overflow-wrap: anywhere;
 }
 
 .note button {
@@ -445,6 +446,14 @@ button.gap:focus-visible {
   flex-direction: column;
 }
 
+/* a file the host shows itself: a PDF, a picture, a workbook */
+.viewer {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 /* the peek, on a hover popover: a head, the lines, a foot, its edges in line with the lines' gutter */
 .peek {
   --code-surface: var(--paper);
@@ -607,6 +616,7 @@ button.gap:focus-visible {
   text-underline-offset: 2px;
   cursor: pointer;
   transition: text-decoration-color var(--fast) var(--ease);
+  max-width: 100%;
 }
 
 .plain:hover {

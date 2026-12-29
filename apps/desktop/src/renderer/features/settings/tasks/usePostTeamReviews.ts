@@ -16,7 +16,7 @@ export interface PostTeamReviewsModel {
   readonly on: boolean
   /** The last change couldn't be kept. */
   readonly failed: boolean
-  /** Absent in a window on another computer's home, which keeps it: reviews posting themselves are the person's word. */
+  /** Absent in a window on another computer's workspace, which keeps it: reviews posting themselves are the person's word. */
   readonly set?: (on: boolean) => void
 }
 
@@ -33,7 +33,7 @@ export const usePostTeamReviews = (): PostTeamReviewsModel | null => {
     [change, client],
   )
 
-  // Letting reviews post themselves is the person's own word: a home on another computer keeps it from its window, which
+  // Letting reviews post themselves is the person's own word: a workspace on another computer keeps it from its window, which
   // reads it but shows no switch.
   return settings === undefined ? null : { on: settings.postTeamReviews, failed, ...(canCall(client, 'SetPostTeamReviews') ? { set } : {}) }
 }

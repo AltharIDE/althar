@@ -56,6 +56,16 @@ describe('Finder', () => {
     expect(third).toHaveTextContent('Stopped')
   })
 
+  it('stays on the task moved to where the list changes under it', () => {
+    const { field, options, onOpen, onClose, onQueryChange, rerender } = open()
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    const [first, second, ...rest] = RECENT
+    rerender(<Finder results={[second!, first!, ...rest]} onOpen={onOpen} onClose={onClose} onQueryChange={onQueryChange} />)
+    expect(options()[0]).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(onOpen).toHaveBeenCalledWith(second!.id)
+  })
+
   it('hands every change of words to the consumer, and starts again from the best', () => {
     const { field, options, onQueryChange, rerender, onOpen, onClose } = open()
     fireEvent.keyDown(field, { key: 'ArrowDown' })

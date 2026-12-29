@@ -48,6 +48,12 @@ export interface NewProjectModel {
   readonly chooseCloneInto: () => Promise<void>
   /** Asks for another folder in place of one. */
   readonly replace: (path: string) => Promise<void>
+  /** The folder in WSL offered, kept on this PC after all. */
+  readonly keepHere: () => Promise<void>
+  /** Another folder, in place of the one in WSL offered. */
+  readonly chooseAgain: () => Promise<void>
+  /** The folder in WSL offered, gone to its distro's window: let go here. */
+  readonly sentToDistro: () => void
   /** Where its code comes from, where it lives and where its issues go. */
   readonly setup: (SetupModel & SetupActions) | null
   /** Makes the project; it, or null when it couldn't. */
@@ -240,6 +246,11 @@ export const useNewProject = (): NewProjectModel => {
     },
     chooseCloneInto: actions.chooseCloneInto,
     replace: actions.replace,
+    keepHere: actions.keepHere,
+    chooseAgain: actions.chooseAgain,
+    sentToDistro: () => {
+      if (draft !== null) store.change(draft.id, (now) => ({ ...now, wsl: null }))
+    },
     setup,
     leaveOut: (path) => {
       if (draft !== null)
@@ -266,6 +277,7 @@ const PLACEHOLDER: Draft = {
   ink: null,
   way: null,
   folders: [],
+  wsl: null,
   fresh: null,
   reading: [],
   clones: [],

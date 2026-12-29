@@ -150,7 +150,7 @@ export const changeReviewInstructions = (taskId: string, deviceId: string) =>
     const repositories = yield* sql<InstructedRepository>`
       SELECT b.display_name AS name, l.path, b.default_base_ref AS base FROM repository_bindings b
       JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${deviceId}
-      WHERE b.id IN (SELECT binding_id FROM workspaces WHERE task_id = ${taskId} AND device_id = ${deviceId}
+      WHERE b.id IN (SELECT binding_id FROM folders WHERE task_id = ${taskId} AND device_id = ${deviceId}
         AND access = 'write' AND state = 'ready')
       ORDER BY b.created_at, b.rowid`
     return yield* reviewInstructionsOf(repositories)
@@ -165,10 +165,10 @@ export const mergedReviewInstructions = (taskId: string, url: string, deviceId: 
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [place] = yield* sql<{ name: string; path: string; base: string | null; at: string | null }>`
-      SELECT b.display_name AS name, l.path, b.default_base_ref AS base, w.base_commit AS at FROM workspaces w
+      SELECT b.display_name AS name, l.path, b.default_base_ref AS base, w.base_commit AS at FROM folders w
       JOIN repository_bindings b ON b.id = w.binding_id
       JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${deviceId}
-      LEFT JOIN repository_changes c ON c.workspace_id = w.id AND c.pull_request_url = ${url}
+      LEFT JOIN repository_changes c ON c.folder_id = w.id AND c.pull_request_url = ${url}
       WHERE w.task_id = ${taskId} AND w.device_id = ${deviceId}
       ORDER BY c.id IS NULL, w.created_at, w.rowid LIMIT 1`
     if (place?.at == null) return null
@@ -189,7 +189,7 @@ export const pullRequestReviewInstructions = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [place] = yield* sql<{ name: string; path: string; base: string | null }>`
-      SELECT b.display_name AS name, l.path, b.default_base_ref AS base FROM workspaces w
+      SELECT b.display_name AS name, l.path, b.default_base_ref AS base FROM folders w
       JOIN repository_bindings b ON b.id = w.binding_id
       JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${deviceId}
       WHERE w.task_id = ${taskId} AND w.device_id = ${deviceId} AND w.access = 'read'

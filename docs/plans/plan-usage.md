@@ -220,7 +220,7 @@ cloned copy at the named commit):
 | The Agent SDK type for a window: `SDKRateLimitInfo` with `rateLimitType` five_hour / seven_day / seven_day_opus / seven_day_sonnet, `utilization`, `resetsAt`, `status`; `usage_EXPERIMENTAL…()` returns plan windows, null for API-key, Bedrock and Vertex | `sdk.d.ts` of `@anthropic-ai/claude-agent-sdk@0.3.296` (L5704, L3058) |
 | Codex's window type: `used_percent` (whole number), `window_duration_mins`, `resets_at` | `codex-rs/app-server-protocol/src/protocol/v2/account.rs` at openai/codex `e89b7c4` (15 Oct) |
 | ACP SDK 1.7.0 ships a v2 schema at `PROTOCOL_VERSION = 2`, pointing at `protocol/v2/draft` | a sibling worktree's installed SDK |
-| Accounts are separate homes (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`) | architecture 03, Several accounts |
+| Accounts are separate workspaces (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_DATA_HOME`) | architecture 03, Several accounts |
 
 **Read from the ACP documentation** (dated; the page itself is the source):
 
@@ -383,7 +383,7 @@ run in parallel.
   them against fakes of the same shapes. Unconfirmed until someone signed in
   opens the plan gauge's peek (Cmd/Ctrl+U) on this build: Claude Code idle (its
   token from the Keychain or `~/.claude/.credentials.json`), a second Claude
-  account in its own home (its Keychain entry named for that home), Codex's
+  account in its own home (its Keychain entry named for that workspace), Codex's
   `account/rateLimits/read`, Kimi Code and Grok Build.
 - OpenCode's stored token for a provider may differ from the agent-native
   one (scope, expiry); each provider source needs its own spike.

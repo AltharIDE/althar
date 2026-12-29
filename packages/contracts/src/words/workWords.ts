@@ -6,7 +6,7 @@ import { planUnfitWords, workerModelWords, workerUnfitWords } from '../workers/w
 /*
  * What a client says of the codes about a task's work: its changes and presets, skills and MCP servers, undoing a
  * turn, a branch, screenshots, attaching and reviewing a pull request, running the project, and where a task runs
- * (errorWords.ts says the review after a merge). Each in the words the runtime said before codes; what only the home
+ * (errorWords.ts says the review after a merge). Each in the words the runtime said before codes; what only the workspace
  * has (its computer's name, and what a worker, a fetch or the merge line said) it says, and a client by its message.
  */
 
@@ -72,7 +72,7 @@ export const reviewRefused = (code: CodeOf<'ReviewRefused'>): string | undefined
   return words.errors.work.reviewRefused[code.why]({ name, state, path, repositories, said })
 }
 
-/** Why it can't run as asked; what names the home's computer, and what a worker or a fetch said, the home says. */
+/** Why it can't run as asked; what names the workspace's computer, and what a worker or a fetch said, the workspace says. */
 export const launchRefused = (code: CodeOf<'LaunchRefused'>): string | undefined => {
   const { repository = '', repositories = [], runnable = '', worker = '', on, port } = code
   const said = words.errors.work.launchRefused
@@ -95,7 +95,7 @@ export const launchRefused = (code: CodeOf<'LaunchRefused'>): string | undefined
 
 /** Where a task runs that can't be as asked, by why: as a worker's check or the task's plan says it, by the worker's name. */
 export const placementRefused = (code: CodeOf<'PlacementRefused'>): string | undefined => {
-  const { name = words.errors.work.thatWorker, count = 0, most = 1, home } = code
+  const { name = words.errors.work.thatWorker, count = 0, most = 1, workspace } = code
   const said = words.errors.work.placementRefused
   switch (code.why) {
     case 'aside':
@@ -103,19 +103,19 @@ export const placementRefused = (code: CodeOf<'PlacementRefused'>): string | und
     case 'started':
     case 'not_under_way':
       return said[code.why]
-    case 'not_brought_home':
-      return said.not_brought_home(name)
-    // Connected, its work there is the task's newest: never left behind, so the task stays with it until it comes home.
+    case 'not_brought_back':
+      return said.not_brought_back(name)
+    // Connected, its work there is the task's newest: never left behind, so the task stays with it until it comes back.
     case 'kept_there':
       return said.kept_there(name, code.problem)
     case 'on_worker':
-      return said.on_worker(name, home ?? words.errors.work.theHome)
-    case 'update_home':
+      return said.on_worker(name, workspace ?? words.errors.work.theWorkspace)
+    case 'update_workspace':
       return planUnfitWords({ kind: 'unknown' })
-    case 'home':
+    case 'workspace':
     case 'review':
     case 'local':
-      return planUnfitWords({ kind: code.why }, home)
+      return planUnfitWords({ kind: code.why }, workspace)
     case 'repositories':
       return words.errors.work.repositories(code.name, count, most)
     case 'lead':

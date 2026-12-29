@@ -70,7 +70,7 @@ const stuck = {
   step: { implement: 'Implement', review: 'Review', settle: 'Settle', publish: 'Pull request' } satisfies Record<Step, string>,
   /**
    * What went wrong, in a few words: the buttons under it are the ways on. `where` is the computer the agent runs on, by
-   * the window's name for it (this Mac, or the home's); `resets` is when a usage limit resets, as a time of day.
+   * the window's name for it (this Mac, or the workspace's); `resets` is when a usage limit resets, as a time of day.
    */
   what: (stuck: Stuck, agent: string, where: string, resets: string | null): string => {
     switch (stuck.why) {

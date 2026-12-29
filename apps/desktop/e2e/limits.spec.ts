@@ -162,7 +162,7 @@ test('asks the person where the project says to, on the home too, and moves the 
   const { electronApp, page } = await startWhileOut('claude-code:3600', { asks: true })
   try {
     await expect(shown(page, 'Needs you', { exact: true }).first()).toBeVisible()
-    // The home lists it, for a person who is elsewhere.
+    // The workspace lists it, for a person who is elsewhere.
     await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^Home/ }).click()
     const call = page.getByRole('article', { name: 'Add a retry to the checkout call' })
     await expect(call.getByText('Out of usage', { exact: true })).toBeVisible()

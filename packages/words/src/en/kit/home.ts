@@ -4,7 +4,7 @@ import { formats } from '../../formats'
 
 const { number, plural, list } = formats('en-GB')
 
-/** Every project, as the home's side list. Its New project chord is the component's. */
+/** Every project, as the workspace's side list. Its New project chord is the component's. */
 interface ProjectListText {
   title: string
   newProject: string
@@ -43,7 +43,7 @@ const projectList: ProjectListText = {
   remove: 'Remove from Althar…',
 }
 
-/** What to ask, over the home's composer. */
+/** What to ask, over the workspace's composer. */
 interface IdeasText {
   /** What every idea finishes: the sentence's start. */
   lead: string
@@ -147,17 +147,17 @@ const edgeSheet: EdgeSheetText = {
       : [`${number(inProgress)} in progress`, held > 0 && `${number(held)} held`].filter(Boolean).join(' · '),
 }
 
-/** What waits on the person in their other homes. */
-interface OtherHomesText {
+/** What waits on the person in their other workspaces. */
+interface OtherWorkspacesText {
   /** The line's name, said before it. */
   label: string
-  /** A home's button, read whole: studio, 2 things need you there. */
-  home: (name: string, yours: number) => string
+  /** A workspace's button, read whole: studio, 2 things need you there. */
+  workspace: (name: string, yours: number) => string
 }
 
-const otherHomes: OtherHomesText = {
-  label: 'In your other homes',
-  home: (name, yours) =>
+const otherWorkspaces: OtherWorkspacesText = {
+  label: 'In your other workspaces',
+  workspace: (name, yours) =>
     plural(yours, { one: `${name}, 1 thing needs you there`, other: `${name}, ${number(yours)} things need you there` }),
 }
 
@@ -180,4 +180,4 @@ const workTicks: WorkTicksText = {
   label: (n) => plural(n, { one: '1 in progress', other: `${number(n)} in progress` }),
 }
 
-export const home = { projectList, ideas, chatList, needLine, island, edgeSheet, otherHomes, sinceRow, workTicks }
+export const home = { projectList, ideas, chatList, needLine, island, edgeSheet, otherWorkspaces, sinceRow, workTicks }

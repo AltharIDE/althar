@@ -11,8 +11,9 @@ Commands:
   configure-network  Configure opt-in direct HTTPS/WSS access; restart to apply
   disable-network  Disable direct access on the next restart
   pair             Print a single-use, five-minute device pairing code
-  devices          List this home's registered client devices
+  devices          List this workspace's registered client devices
   revoke-device    Revoke a connection device immediately
+  claim-owner      Make a window's key this workspace's owner; restarts the service
   configure-workers  Configure an opt-in mutual TLS worker listener
   disable-workers  Disable the worker listener on the next restart
   enroll-worker    Register an operator-provisioned worker certificate
@@ -23,9 +24,10 @@ Commands:
   worker-result    Read a worker run's durable state and output
   worker-log       Read received diagnostic output from a byte offset
   init             Initialize a private profile and a separate encryption key
-  serve            Run the home until stopped
-  status           Check the running home's private API
-  connect-stdio    Carry a socket-authority API connection over SSH stdio
+  serve            Run the workspace until stopped
+  status           Check the running workspace's private API
+  connect-stdio    Carry an API connection over SSH stdio: socket authority, or
+                   the owner's, signed by its window (--device-id)
   setup            Launch setup from a verified portable release
   setup --resume   Resume interrupted setup
   setup status     Read the setup checkpoint and transcript
@@ -37,20 +39,22 @@ Commands:
   package-release  Assemble and sign a release (release CI only)
 
 Options:
-  --origin <https-origin>    Address clients use to reach this home
+  --origin <https-origin>    Address clients use to reach this workspace
   --listen-address <ip>      Bind address (default: 127.0.0.1)
   --listen-port <port>       HTTPS/WSS port (6769) or worker gRPC port (6770)
   --tls-certificate <file>   Private RSA/ECDSA PEM certificate file
   --tls-key <file>           Matching PEM key outside profile/worktrees
-  --approval-keys <file>     Administrator-installed public security keys for this home
+  --approval-keys <file>     Administrator-installed public security keys for this workspace
   --relay <file>             Private JSON letting paired phones in through Althar's relay
   --after <dev_id>           Read the next page of devices
-  --device-id <dev_id>       Connection device to revoke
+  --device-id <dev_id>       Connection device to revoke, or the owner's for connect-stdio
+  --owner-key <key>          The window's Ed25519 public key for claim-owner (base64url)
+  --owner-name <name>        The window's computer, as the workspace lists its devices
   --worker-ca <file>        Trusted worker certificate authority for configure-workers
   --worker-relay <file>     Private JSON link for an outbound worker relay
   --worker-certificate <file>  Worker client certificate for enroll-worker
   --worker-id <wrk_id>      Worker for worker-run or revoke-worker
-  --project-id <proj_id>   Home project for enroll-worker, revoke-worker or worker-project-run
+  --project-id <proj_id>   Workspace project for enroll-worker, revoke-worker or worker-project-run
   --command-name <name>    Command registered on the worker
   --attempt-id <id>        Worker attempt for worker-result, worker-log or worker-cancel
   --offset <bytes>         Start reading worker-log at this byte offset
@@ -71,7 +75,7 @@ Options:
   --apply                    Restart into the staged release; may interrupt work
   --allow-incompatible       Explicitly approve an API or storage-format change
   --help                     Show this help
-  --home-id <home_id>         Expected home for connect-stdio
+  --home-id <home_id>         Expected workspace for connect-stdio
   --client-api-version <n>    Client API version for connect-stdio
   --version                  Print the host version
 
@@ -85,6 +89,7 @@ export interface HostOptions {
     | 'pair'
     | 'devices'
     | 'revoke-device'
+    | 'claim-owner'
     | 'configure-workers'
     | 'disable-workers'
     | 'enroll-worker'
@@ -124,6 +129,10 @@ export interface HostOptions {
   readonly workerLogOffset?: number
   readonly deviceAfter?: string
   readonly revokeDeviceId?: string
+  /** The window enrolled as the workspace's owner (`claim-owner`): its key and its computer's name. */
+  readonly owner?: { readonly publicKey: string; readonly name: string }
+  /** The owner's device, whose window signs the connection itself (`connect-stdio`); socket authority without. */
+  readonly bridgeDevice?: string
   readonly profile: string
   readonly worktrees: string
   readonly worktreesExplicit: boolean
@@ -179,6 +188,8 @@ export const parseOptions = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv
     '--approval-keys',
     '--relay',
     '--device-id',
+    '--owner-key',
+    '--owner-name',
     '--worker-ca',
     '--worker-relay',
     '--worker-certificate',
@@ -211,6 +222,7 @@ export const parseOptions = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv
     'pair',
     'devices',
     'revoke-device',
+    'claim-owner',
     'configure-workers',
     'disable-workers',
     'enroll-worker',
@@ -282,6 +294,7 @@ export const parseOptions = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv
         case 'pair':
         case 'devices':
         case 'revoke-device':
+        case 'claim-owner':
         case 'configure-workers':
         case 'disable-workers':
         case 'enroll-worker':
@@ -403,9 +416,17 @@ export const parseOptions = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv
     return invalid('--offset requires worker-log and a nonnegative integer cursor.')
   if (flags.has('--after') && (command !== 'devices' || !/^dev_[0-9a-f]{32}$/.test(flags.get('--after') ?? '')))
     return invalid('--after requires devices and a device id from the previous page.')
-  if (flags.has('--device-id') && command !== 'revoke-device') return invalid('--device-id requires revoke-device.')
-  if (command === 'revoke-device' && !/^dev_[0-9a-f]{32}$/.test(flags.get('--device-id') ?? ''))
+  if (flags.has('--device-id') && command !== 'revoke-device' && command !== 'connect-stdio')
+    return invalid('--device-id requires revoke-device or connect-stdio.')
+  if ((command === 'revoke-device' || flags.has('--device-id')) && !/^dev_[0-9a-f]{32}$/.test(flags.get('--device-id') ?? ''))
     return invalid('Choose a device id from althar-host devices.')
+  const ownerKey = flags.get('--owner-key')
+  const ownerName = flags.get('--owner-name')?.trim()
+  if (command === 'claim-owner') {
+    // An Ed25519 public key, raw, as base64url: the runtime checks it is one before it enrolls it.
+    if (!/^[A-Za-z0-9_-]{43}$/.test(ownerKey ?? '') || ownerName === undefined || ownerName === '' || ownerName.length > 120)
+      return invalid('claim-owner requires --owner-key and --owner-name.')
+  } else if (ownerKey !== undefined || ownerName !== undefined) return invalid('--owner-key and --owner-name require claim-owner.')
   if (command === 'configure-network') {
     if (!flags.has('--origin') || !flags.has('--tls-certificate') || !flags.has('--tls-key'))
       return invalid('configure-network requires --origin, --tls-certificate and --tls-key.')
@@ -461,7 +482,9 @@ export const parseOptions = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv
           },
         }),
     ...(flags.has('--after') ? { deviceAfter: flags.get('--after') ?? '' } : {}),
-    ...(flags.has('--device-id') ? { revokeDeviceId: flags.get('--device-id') ?? '' } : {}),
+    ...(command === 'revoke-device' ? { revokeDeviceId: flags.get('--device-id') ?? '' } : {}),
+    ...(command === 'connect-stdio' && flags.has('--device-id') ? { bridgeDevice: flags.get('--device-id') ?? '' } : {}),
+    ...(command === 'claim-owner' ? { owner: { publicKey: ownerKey ?? '', name: ownerName ?? '' } } : {}),
     ...(command === 'configure-workers'
       ? {
           workerConfiguration: {

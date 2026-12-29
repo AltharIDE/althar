@@ -119,6 +119,30 @@ describe('the person’s servers as tiles', () => {
   })
 })
 
+describe('the programs a worker looks for', () => {
+  it.live('are those of every server on in the project that starts as a command, whatever the role, and never their arguments', () => {
+    const { home, folder } = homeOf()
+    const asked: Array<ReadonlyArray<string>> = []
+    const workers = {
+      list: () => [],
+      open: () => Effect.die('No worker opens here.'),
+      wantServerPrograms: (programs: ReadonlyArray<string>) => void asked.push(programs),
+    }
+    return Effect.gen(function* () {
+      // The coordinator's session reads its servers: the lead's `local` is a program the project's workers look for all the same.
+      yield* setToolRoles('server', 'local', ['lead'], null)
+      assert.notInclude(
+        (yield* serversFor('coordinator', 'project-a', true)).map((one) => one.name),
+        'local',
+      )
+      assert.deepStrictEqual(asked, [['srv']])
+      yield* setToolInProject('server', 'local', 'project-a', false)
+      yield* serversFor('lead', 'project-a', true)
+      assert.deepStrictEqual(asked.at(-1), [], 'pressed out of the project: none')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} }, workers })))
+  })
+})
+
 describe('a repository’s own servers', () => {
   it.live('are listed off, and once turned on are given only to their own project’s sessions', () => {
     const { home, folder } = homeOf()

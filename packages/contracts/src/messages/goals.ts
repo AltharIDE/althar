@@ -25,15 +25,15 @@ export const ThreadGoal = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
   waiting: Schema.Boolean,
   /**
-   * Who set it, as its home keeps it: the person, from their own window or a device paired to give their word (one set
-   * before the home kept who is theirs too), or another connection, a client on the home's socket, as a window on another
-   * computer, which gives none of their word (foundations, "Goals from a socket"). A home of an older release says none,
-   * and one a newer home says that this client doesn't know is `unknown`: either shows as the goal did before.
+   * Who set it, as its workspace keeps it: the person, from their own window or a device paired to give their word (one set
+   * before the workspace kept who is theirs too), or another connection, a client on the workspace's socket, as a window on another
+   * computer, which gives none of their word (foundations, "Goals from a socket"). A workspace of an older release says none,
+   * and one a newer workspace says that this client doesn't know is `unknown`: either shows as the goal did before.
    */
   setBy: Schema.optional(OpenLiterals(['person', 'anotherConnection'], 'unknown')),
 })
 export type ThreadGoal = typeof ThreadGoal.Type
-/** Who set a goal, where its home says it: the person, or another connection. */
+/** Who set a goal, where its workspace says it: the person, or another connection. */
 export type GoalSetBy = Exclude<ThreadGoal['setBy'], 'unknown' | undefined>
 
 const commandArgument = (text: string, command: string): string | undefined => {
@@ -62,7 +62,7 @@ export const goalCommand = (body: string): GoalCommand | undefined => {
 
 /**
  * The same transition is used by the runtime and by the window's optimistic controls. Given who makes it, it says who set
- * the goal after, as its home keeps it: whoever sets or changes its objective, and another connection after anything it
+ * the goal after, as its workspace keeps it: whoever sets or changes its objective, and another connection after anything it
  * does to it; the person's own pause or resume leaves it as it was.
  */
 export const nextGoal = (current: ThreadGoal | null, command: GoalControl, by?: GoalSetBy): ThreadGoal | null => {

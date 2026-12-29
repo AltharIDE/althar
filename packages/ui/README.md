@@ -1,6 +1,6 @@
 # @althar/ui
 
-Althar's interface components: the thread (messages, tool calls, steps, permissions), the composer, the coordinator's cards, the board, the dock beside it, a task's outputs, the window's chrome, and the primitives they are built from. Each component has Storybook stories for its states.
+Althar's interface components: the thread (messages, tool calls, steps, permissions), the composer, the coordinator's cards, the board, the dock beside it, a task's outputs, the viewer a file opens in, the window's chrome, and the primitives they are built from. Each component has Storybook stories for its states.
 
 The components are presentational. Data comes in as props, already resolved, and effects go out as callbacks. Nothing inside fetches, stores, or knows which project it is in. The app that uses them wires them to its own state.
 
@@ -62,6 +62,7 @@ A new component gets a folder under its layer with the component (`Name.tsx`), i
 | `src/primitives` | General parts: buttons, menus, popovers, fields, panels |
 | `src/thread`, `src/composer` | What appears in a conversation, and what writes into one |
 | `src/coordinator`, `src/board`, `src/dock` | The coordinator's cards, the board of work, and what opens beside it |
+| `src/files` | A file shown as what it is: PDF, Office, notebooks, tables, pictures, film and sound |
 | `src/outputs`, `src/chrome`, `src/setup` | What a task made, the window's furniture, and what comes before a project |
 | `src/screens` | Whole screens made from the rest |
 | `src/lib` | Helpers that know nothing of Althar: `motion/`, `code/` and `dom/` |

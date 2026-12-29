@@ -29,7 +29,7 @@ export const connectAgentTools = (
   call: ServerDuplexStream<Buffer, Buffer>,
   pool: AgentWorkerPool,
   workerId: () => string | undefined,
-  /** Whether a call failed only because another connection held the home's worker ledger for a moment. */
+  /** Whether a call failed only because another connection held the workspace's worker ledger for a moment. */
   busy: (error: unknown) => boolean = () => false,
 ): void => {
   let socket: Socket | undefined
@@ -50,9 +50,9 @@ export const connectAgentTools = (
     call.emit('error', Object.assign(new Error(message), { code }))
   }
   const invalidate = (): void => fail(status.PERMISSION_DENIED, 'The agent tool connection has ended.')
-  // Ends the connection for what went wrong at home, such as a busy ledger: never the home, never the worker's fault.
-  const broke = (error: unknown): void => fail(status.UNAVAILABLE, busy(error) ? LEDGER_BUSY : 'The home’s tool connection failed.')
-  /** Whether the run still holds the connection, asked off any frame: as the home's output comes, or the worker ends. */
+  // Ends the connection for what went wrong on the workspace, such as a busy ledger: never the workspace, never the worker's fault.
+  const broke = (error: unknown): void => fail(status.UNAVAILABLE, busy(error) ? LEDGER_BUSY : 'The workspace’s tool connection failed.')
+  /** Whether the run still holds the connection, asked off any frame: as the workspace's output comes, or the worker ends. */
   const holds = (): boolean => {
     try {
       return active?.() === true
@@ -100,7 +100,7 @@ export const connectAgentTools = (
       const next = connect({ host: '127.0.0.1', port: lease.port, allowHalfOpen: true })
       socket = next
       clearTimeout(timer)
-      next.on('error', () => fail(status.UNAVAILABLE, 'The home tool server could not be reached.'))
+      next.on('error', () => fail(status.UNAVAILABLE, 'The workspace tool server could not be reached.'))
       next.on('data', (output: Buffer) => {
         if (finished) return
         if (!holds()) return invalidate()

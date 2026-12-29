@@ -41,9 +41,9 @@ export const configuredHome = (options: HostOptions, initialize = false) =>
       if (options.worktreesExplicit && (await privateDirectory(options.worktrees)) !== config.worktrees)
         throw new HostError({
           code: 'InvalidConfig',
-          message: 'This host already has a different worktree location. Migrate its workspaces explicitly before changing that location.',
+          message: 'This host already has a different worktree location. Migrate its folders explicitly before changing that location.',
         })
-      // Missing disks and directories must not turn into a fresh, empty workspace location on restart.
+      // Missing disks and directories must not turn into a fresh, empty folder location on restart.
       const worktrees = await privateDirectory(resolve(config.worktrees))
       return { ...options, profile, worktrees }
     },

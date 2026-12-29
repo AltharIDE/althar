@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { WorkerReach } from '../../../../src/homes/workers'
+import type { WorkerReach } from '../../../../src/workspaces/workers'
 import {
   awayFactsOf,
   awayLineOf,
@@ -15,11 +15,11 @@ import {
 } from '../../../../src/renderer/shared/computers/workerReach'
 
 /*
- * A worker that can't reach its home, in words: what it found over SSH turned into why and the likelier fix first, and
- * what the home knows where it can't be asked.
+ * A worker that can't reach its workspace, in words: what it found over SSH turned into why and the likelier fix first, and
+ * what the workspace knows where it can't be asked.
  */
 
-const words = { name: 'hermes-box', home: 'This Mac', addresses: ['192.168.1.24:6770', '100.88.12.7:6770', 'studio.local:6770'] }
+const words = { name: 'hermes-box', workspace: 'This Mac', addresses: ['192.168.1.24:6770', '100.88.12.7:6770', 'studio.local:6770'] }
 const NOON = new Date(2026, 10, 27, 12, 0)
 const found = (change: Partial<WorkerReach> = {}): WorkerReach => ({
   tried: [
@@ -31,7 +31,7 @@ const found = (change: Partial<WorkerReach> = {}): WorkerReach => ({
   ...change,
 })
 
-describe('what each of the home’s addresses is, and what came back', () => {
+describe('what each of the workspace’s addresses is, and what came back', () => {
   it('names an address by what it is, and says a Tailscale one is out of reach from a worker not on it', () => {
     expect(
       ['192.168.1.24', '10.2.0.1', '172.20.10.3', '100.88.12.7', 'studio.local', 'studio', 'mac.tail1.ts.net', 'fd7a::1', '8.8.8.8'].map(
@@ -44,7 +44,7 @@ describe('what each of the home’s addresses is, and what came back', () => {
 })
 
 describe('what a worker found of its way back, as the strip says it', () => {
-  it('on another network without Tailscale, where the home has it: Tailscale on it first, then the home’s network', () => {
+  it('on another network without Tailscale, where the workspace has it: Tailscale on it first, then the workspace’s network', () => {
     const view = reachViewOf(found(), words, true)
     expect(view.title).toBe('hermes-box has never reached This Mac')
     expect(view.line).toBe('It’s on another network, 10.0.4.x, without Tailscale.')
@@ -72,7 +72,7 @@ describe('what a worker found of its way back, as the strip says it', () => {
     expect(view.ways[0]?.title).toBe('Check both are in the same tailnet')
   })
 
-  it('where only the worker is on Tailscale, Tailscale on the home too', () => {
+  it('where only the worker is on Tailscale, Tailscale on the workspace too', () => {
     const view = reachViewOf(
       found({ tried: [{ address: '192.168.1.24:6770', result: 'no-answer' }], own: { addresses: ['100.70.1.2'], tailscale: true } }),
       { ...words, addresses: ['192.168.1.24:6770'] },
@@ -81,24 +81,24 @@ describe('what a worker found of its way back, as the strip says it', () => {
     expect(view.ways[0]?.title).toBe('Run Tailscale on This Mac too')
   })
 
-  it('on the home’s own network yet unanswered: the home’s firewall first', () => {
+  it('on the workspace’s own network yet unanswered: the workspace’s firewall first', () => {
     const view = reachViewOf(found({ own: { addresses: ['192.168.1.40'], tailscale: false } }), words)
     expect(view.line).toBe('It’s on This Mac’s network, 192.168.1.x, but This Mac doesn’t answer it.')
     expect(view.ways.map((one) => one.title)).toEqual(['Let Althar through This Mac’s firewall', 'Install Tailscale on hermes-box'])
   })
 
-  it('where the home has moved off the network it gave the worker, says so', () => {
+  it('where the workspace has moved off the network it gave the worker, says so', () => {
     const view = reachViewOf(found(), { ...words, addresses: ['172.20.10.3:6770', '100.88.12.7:6770'] })
     expect(view.line).toBe('This Mac isn’t at 192.168.1.24 any more: it’s at 172.20.10.3 now, on another network.')
     expect(view.ways[1]?.title).toBe('Or bring This Mac back to 192.168.1.x')
   })
 
-  it('where the home refused, that Althar there isn’t taking workers', () => {
+  it('where the workspace refused, that Althar there isn’t taking workers', () => {
     const view = reachViewOf(found({ tried: [{ address: '192.168.1.24:6770', result: 'refused' }] }), words)
     expect(view.line).toBe('This Mac is there, but Althar there isn’t taking workers.')
   })
 
-  it('where its home refused this worker, to add it again for a new certificate', () => {
+  it('where its workspace refused this worker, to add it again for a new certificate', () => {
     const view = reachViewOf(
       found({ tried: [{ address: '192.168.1.24:6770', result: 'rejected', detail: 'ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED' }] }),
       words,
@@ -108,7 +108,7 @@ describe('what a worker found of its way back, as the strip says it', () => {
     expect(view.tried?.[0]?.said).toBe('Refused hermes-box')
   })
 
-  it('where something other than its home answers at its address, that it is another computer there', () => {
+  it('where something other than its workspace answers at its address, that it is another computer there', () => {
     const view = reachViewOf(
       found({
         tried: [
@@ -132,7 +132,7 @@ describe('what a worker found of its way back, as the strip says it', () => {
 })
 
 describe('why a worker isn’t connected, where it can’t be asked', () => {
-  it('reads never connected and since when from the home', () => {
+  it('reads never connected and since when from the workspace', () => {
     expect(awayFactsOf({ seen: null })).toEqual({ never: true })
     expect(awayFactsOf({ seen: { connectedAt: '2026-11-27T08:00:00Z', leftAt: '2026-11-27T09:41:00Z' } })).toEqual({
       never: false,
@@ -141,11 +141,11 @@ describe('why a worker isn’t connected, where it can’t be asked', () => {
     expect(awayFactsOf({})).toEqual({ never: false })
   })
 
-  it('says one whose computer was added to another home since belongs to it now, and to remove it here', () => {
+  it('says one whose computer was added to another workspace since belongs to it now, and to remove it here', () => {
     const view = awayViewOf(words, { never: false, found: { kind: 'elsewhere' } }, NOON)
-    expect(view.title).toBe('hermes-box belongs to another home now')
+    expect(view.title).toBe('hermes-box belongs to another workspace now')
     expect(view.ways.map((one) => one.title)).toEqual(['Remove hermes-box here'])
-    expect(awayLineOf('This Mac', { never: false, found: { kind: 'elsewhere' } }, NOON)).toBe('Added to another home')
+    expect(awayLineOf('This Mac', { never: false, found: { kind: 'elsewhere' } }, NOON)).toBe('Added to another workspace')
   })
 
   it('says one SSH can’t reach either may be off, with the ways back', () => {
@@ -162,23 +162,23 @@ describe('why a worker isn’t connected, where it can’t be asked', () => {
     expect(view.line).toContain('Its release can’t say what it tried')
   })
 
-  it('says which of it and its home to update where the home turns it away for its release, whatever SSH found', () => {
-    expect(awayFactsOf({ seen: null, behind: 'home' })).toEqual({ never: true, behind: 'home' })
-    // One a newer home names that this window doesn't: nothing said of it.
+  it('says which of it and its workspace to update where the workspace turns it away for its release, whatever SSH found', () => {
+    expect(awayFactsOf({ seen: null, behind: 'workspace' })).toEqual({ never: true, behind: 'workspace' })
+    // One a newer workspace names that this window doesn't: nothing said of it.
     expect(awayFactsOf({ seen: null, behind: 'unknown' })).toEqual({ never: true })
     const old = awayViewOf(words, { never: false, behind: 'worker', found: { kind: 'reach', reach: found() } }, NOON)
     expect(old).toMatchObject({ title: 'hermes-box needs updating', tone: 'failed' })
     expect(old.line).toBe('It runs an older Althar than This Mac can talk to.')
     expect(old.ways.map((one) => one.title)).toEqual(['Update hermes-box'])
-    const ahead = awayViewOf(words, { never: true, behind: 'home' }, NOON)
+    const ahead = awayViewOf(words, { never: true, behind: 'workspace' }, NOON)
     expect(ahead).toMatchObject({
       title: 'Althar on This Mac needs updating',
       line: 'hermes-box runs a newer Althar than This Mac can talk to.',
     })
     expect(ahead.ways.map((one) => one.title)).toEqual(['Update Althar on This Mac'])
-    // Added to another home since, that says more.
+    // Added to another workspace since, that says more.
     expect(awayViewOf(words, { never: false, behind: 'worker', found: { kind: 'elsewhere' } }, NOON).title).toBe(
-      'hermes-box belongs to another home now',
+      'hermes-box belongs to another workspace now',
     )
   })
 
@@ -205,17 +205,17 @@ describe('the line on its row', () => {
     expect(awayLineOf('This Mac', { never: false }, NOON)).toBeUndefined()
   })
 
-  it('says which side to update where its home turns it away for its release', () => {
+  it('says which side to update where its workspace turns it away for its release', () => {
     const since = new Date(2026, 10, 27, 9, 41).toISOString()
     expect(awayLineOf('This Mac', { never: true, behind: 'worker' }, NOON)).toBe('Update it to connect')
-    expect(awayLineOf('This Mac', { never: false, since, behind: 'home' }, NOON)).toMatch(
+    expect(awayLineOf('This Mac', { never: false, since, behind: 'workspace' }, NOON)).toMatch(
       /^Since 9:41.* · Update Althar on This Mac to connect$/u,
     )
   })
 })
 
 describe('the code’s way, once nothing has used it', () => {
-  it('says the ways a machine reaches its home, by what the home is on', () => {
+  it('says the ways a machine reaches its workspace, by what the workspace is on', () => {
     const view = codeWaitedOf('This Mac', words.addresses)
     expect(view).toMatchObject({ title: 'Nothing has used the code yet', tone: 'waiting' })
     expect(view.ways[0]?.body).toBe('Signed in to the same tailnet as This Mac, which is on it already, at 100.88.12.7.')
@@ -225,7 +225,7 @@ describe('the code’s way, once nothing has used it', () => {
   })
 })
 
-describe('one that reaches its home and still hasn’t connected, or joined and hasn’t', () => {
+describe('one that reaches its workspace and still hasn’t connected, or joined and hasn’t', () => {
   it('says to look at its service, with the lines that do', () => {
     const view = unconnectedViewOf(words)
     expect(view.title).toBe('hermes-box reaches This Mac, but hasn’t connected')
@@ -239,6 +239,6 @@ describe('one that reaches its home and still hasn’t connected, or joined and 
     const view = joinedViewOf({ ...words, name: 'spare-box' })
     expect(view.title).toBe('spare-box joined This Mac, but hasn’t connected')
     expect(view.ways[0]?.body).toContain('workers connect on port 6770')
-    expect(joinedViewOf({ name: 'x', home: 'This Mac' }).ways[0]?.body).not.toContain('port')
+    expect(joinedViewOf({ name: 'x', workspace: 'This Mac' }).ways[0]?.body).not.toContain('port')
   })
 })

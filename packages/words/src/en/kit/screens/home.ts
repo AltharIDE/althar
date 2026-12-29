@@ -1,4 +1,4 @@
-/* Home: the home you come back to, and a chat open on it. */
+/* Home: the workspace you come back to, and a chat open on it. */
 
 import { formats } from '../../../formats'
 

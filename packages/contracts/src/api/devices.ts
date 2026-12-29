@@ -8,13 +8,13 @@ import {
   ClientPublicKey,
   ConnectionInfo,
   RegisteredClient,
-} from '../homes/identities'
-import { PairingCodeMade, PairingInvitation, PairingStatus, PairingTokenHash, PhoneAccess } from '../homes/pairing'
-import { RelayReach } from '../homes/relayReach'
+} from '../workspaces/identities'
+import { PairingCodeMade, PairingInvitation, PairingStatus, PairingTokenHash, PhoneAccess } from '../workspaces/pairing'
+import { RelayReach } from '../workspaces/relayReach'
 import { call, ClientAuthority, command } from './rpc'
 
 /**
- * Which clients may reach the home: pairing a device, the phone, reaching it from anywhere through Althar's relay, and
+ * Which clients may reach the workspace: pairing a device, the phone, reaching it from anywhere through Althar's relay, and
  * the devices and sockets registered. Includes the connection info a client reads about itself.
  */
 export const DevicesApi = RpcGroup.make(
@@ -29,7 +29,7 @@ export const DevicesApi = RpcGroup.make(
   command('SetRelayReach', { on: Schema.Boolean }, RelayReach, { socket: true, admin: true }),
   // A new relay key, after another computer linked with a copy of this one's: the copy is shut out.
   command('NewRelayKey', {}, RelayReach, { socket: true, admin: true }),
-  // A paired device back on the home's network says it couldn't reach it from away, where it had no relay to try.
+  // A paired device back on the workspace's network says it couldn't reach it from away, where it had no relay to try.
   command('ReportUnreached', { at: Schema.Int }, Schema.Void, { socket: true }),
   command('RevokeConnectionDevice', { deviceId: ClientDeviceId }, Schema.Void, { socket: true, admin: true }),
   call('ListClientDevices', ClientListOptions.fields, ClientPage, { socket: true, admin: true }),

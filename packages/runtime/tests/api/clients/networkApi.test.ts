@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { request, type Agent } from 'node:https'
+import { connect } from 'node:tls'
 
-import { API_VERSION, clientChallengeMessage, type PairingCode } from '@althar/contracts'
+import { API_VERSION, ClientChallenge, clientChallengeMessage, type PairingCode } from '@althar/contracts'
 import {
   apiClient,
   completeDevicePairing,
@@ -13,10 +14,12 @@ import {
   openHttpsConnection,
   signDeviceMessage,
   tlsPublicKeyPin,
-  homeHttpsAgent,
+  workspaceHttpsAgent,
+  authoritySignedCertificate,
+  newAuthority,
 } from '@althar/transport-node'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Option, Scope, Stream } from 'effect'
+import { Effect, Exit, Option, Schema, Scope, Stream } from 'effect'
 
 import { services } from '../../../src/api/api'
 import { DevicePairings } from '../../../src/api/clients/devicePairings'
@@ -92,7 +95,7 @@ const probe = (origin: string, agent: Agent, headers: Record<string, string> = {
       }),
   )
 
-describe('direct HTTPS and WSS home connections', () => {
+describe('direct HTTPS and WSS workspace connections', () => {
   it.live('makes a code a phone pairs with through its link, and says which device it paired', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -116,7 +119,7 @@ describe('direct HTTPS and WSS home connections', () => {
     Effect.scoped(
       Effect.gen(function* () {
         const { code } = yield* home
-        const agent = yield* homeHttpsAgent(code.origin, code)
+        const agent = yield* workspaceHttpsAgent(code.origin, code)
         assert.strictEqual(yield* probe(code.origin, agent), 200)
         assert.strictEqual(yield* probe(code.origin, agent, { origin: 'https://foreign.test' }), 403)
         assert.strictEqual(yield* probe(code.origin, agent, { host: 'foreign.test' }), 403)
@@ -137,7 +140,7 @@ describe('direct HTTPS and WSS home connections', () => {
           upgrade: 'websocket',
           'sec-websocket-version': '13',
           'sec-websocket-key': randomBytes(16).toString('base64'),
-          authorization: `Althar-Device ${Buffer.from(JSON.stringify({ challenge, signature })).toString('base64url')}`,
+          authorization: `Althar-Device ${Buffer.from(JSON.stringify({ challenge: Schema.encodeSync(ClientChallenge)(challenge), signature })).toString('base64url')}`,
         }
         // A refused upgrade says so with a status, so a phone tells it apart from a lost network.
         assert.strictEqual(yield* probe(code.origin, agent, { ...headers, authorization: 'Althar-Device invalid' }, '/v1/api'), 403)
@@ -160,7 +163,7 @@ describe('direct HTTPS and WSS home connections', () => {
           Effect.gen(function* () {
             const connection = yield* openHttpsConnection(target, (message) => signDeviceMessage(key.privateKey, message))
             const { api, info } = yield* apiClient(connection)
-            assert.strictEqual(info.identity.homeId, instance.homeId)
+            assert.strictEqual(info.identity.workspaceId, instance.workspaceId)
             assert.strictEqual(info.identity.deviceId, target.deviceId)
             assert.strictEqual(info.identity.role, 'socket')
             assert.strictEqual((yield* api.ListProjects()).projects.length, 0)
@@ -170,6 +173,84 @@ describe('direct HTTPS and WSS home connections', () => {
         yield* connect
         const retry = yield* completeDevicePairing(code, key, 'Desktop')
         assert.strictEqual(retry.deviceId, target.deviceId)
+      }).pipe(Effect.provide(environment)),
+    ),
+  )
+
+  it.live('serves a certificate its authority made again from its key in place: a paired device still connects, and codes carry both', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const pairings = yield* DevicePairings
+        const now = Date.now()
+        const der = (pem: string) => new X509Certificate(pem).raw.toString('base64url')
+        const authority = newAuthority('Althar workspace clients', now)
+        const first = authoritySignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now, authority)
+        const network = yield* listenNetworkApi({
+          origin: 'https://127.0.0.1:0',
+          address: '127.0.0.1',
+          port: 0,
+          certificate: Buffer.from(first.certificate),
+          key: Buffer.from(first.key),
+          authority: Buffer.from(authority.certificate),
+          version: 'test',
+        })
+        const device = yield* createDeviceKey
+        const target = yield* completeDevicePairing(decodePairingCode((yield* pairings.create()).code), device, 'iPhone')
+        assert.strictEqual(target.tlsCertificate, der(first.certificate))
+        // The authority a client takes as its only root is kept with what it paired.
+        assert.strictEqual(target.tlsAuthority, der(authority.certificate))
+
+        const renewed = authoritySignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now + 1_000, authority, first.key)
+        const renewing = { key: Buffer.from(renewed.key), authority: Buffer.from(authority.certificate) }
+        yield* network.useCertificate({ certificate: Buffer.from(renewed.certificate), ...renewing })
+        const served = yield* Effect.promise(
+          () =>
+            new Promise<Buffer>((resolve, reject) => {
+              // Verified to the authority alone, for the address it was reached at.
+              const socket = connect({ host: '127.0.0.1', port: network.port, ca: authority.certificate }, () => {
+                resolve(socket.getPeerX509Certificate()?.raw ?? Buffer.alloc(0))
+                socket.destroy()
+              })
+              socket.once('error', reject)
+            }),
+        )
+        assert.isTrue(served.equals(new X509Certificate(renewed.certificate).raw))
+        // The device paired with the first certificate reconnects: the same authority, the same pin.
+        const connection = yield* openHttpsConnection(target, (message) => signDeviceMessage(device.privateKey, message))
+        assert.strictEqual((yield* apiClient(connection)).info.identity.deviceId, target.deviceId)
+        // A code made now carries the certificate served, for a client that trusts its bytes, its authority, and the same pin.
+        const code = decodePairingCode((yield* pairings.create()).code)
+        assert.strictEqual(code.tlsCertificate, der(renewed.certificate))
+        assert.strictEqual(code.tlsAuthority, der(authority.certificate))
+        assert.strictEqual(code.tlsKeyPin, tlsPublicKeyPin(first.certificate))
+        // Another key's certificate would turn every paired device away: it is refused, and the served one stays.
+        const other = authoritySignedCertificate('Althar on 127.0.0.1', ['127.0.0.1'], now, authority)
+        yield* Effect.flip(
+          network.useCertificate({ certificate: Buffer.from(other.certificate), ...renewing, key: Buffer.from(other.key) }),
+        )
+        const after = decodePairingCode((yield* pairings.create()).code)
+        assert.strictEqual(after.tlsCertificate, code.tlsCertificate)
+        // Nor is an authority that didn't sign the certificate carried: a client would turn every code away.
+        const foreign = newAuthority('Althar workspace clients', now)
+        yield* Effect.flip(
+          network.useCertificate({
+            certificate: Buffer.from(renewed.certificate),
+            ...renewing,
+            authority: Buffer.from(foreign.certificate),
+          }),
+        )
+        assert.strictEqual(decodePairingCode((yield* pairings.create()).code).tlsAuthority, code.tlsAuthority)
+        yield* Effect.flip(
+          listenNetworkApi({
+            origin: 'https://127.0.0.1:0',
+            address: '127.0.0.1',
+            port: 0,
+            certificate: Buffer.from(first.certificate),
+            key: Buffer.from(first.key),
+            authority: Buffer.from(foreign.certificate),
+            version: 'test',
+          }),
+        )
       }).pipe(Effect.provide(environment)),
     ),
   )
@@ -216,7 +297,7 @@ describe('direct HTTPS and WSS home connections', () => {
         const key = yield* createDeviceKey
         const target = yield* completeDevicePairing(code, key, 'Desktop')
         const { api, info } = yield* apiClient(yield* openHttpsConnection(target, (message) => signDeviceMessage(key.privateKey, message)))
-        // The home tells the window it may: what the window's status line goes by.
+        // The workspace tells the window it may: what the window's status line goes by.
         for (const tag of [
           'OpenTerminal',
           'ListTerminals',

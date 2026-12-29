@@ -18,11 +18,11 @@ import {
   WorkerFrameSchema,
   type HomeFrame,
 } from '../../src/index.ts'
-import { Call, ended, homeId, workerId } from '../agentRuns/worker.ts'
+import { Call, ended, workspaceId, workerId } from '../agentRuns/worker.ts'
 
 /*
- * The home's listener for its workers, past TLS: who a stream's certificate is, the hello, and a diagnostic or a
- * project's command the worker runs for the home, on its grant. gRPC's server is a fake that hands each call to the
+ * The workspace's listener for its workers, past TLS: who a stream's certificate is, the hello, and a diagnostic or a
+ * project's command the worker runs for the workspace, on its grant. gRPC's server is a fake that hands each call to the
  * listener's handlers; its mutual TLS is the interop suite's (integration/workerGrpc.ts).
  */
 
@@ -117,11 +117,11 @@ const hello = (call: Call, given: Record<string, unknown> = {}) =>
 type Home = Parameters<typeof bindWorkerHandshake>[1]
 type Diagnostics = NonNullable<Home['diagnostics']>
 
-/** A home listening for its workers, with what a test gives it: its handlers, by the call they take. */
+/** A workspace listening for its workers, with what a test gives it: its handlers, by the call they take. */
 const listening = async (given: Partial<Home> = {}) => {
   grpc.services.length = 0
   const listener = await bindWorkerHandshake('localhost:0', {
-    homeId,
+    workspaceId,
     certificateAuthorityPem: Buffer.from('authority'),
     certificatePem: Buffer.from('home'),
     privateKeyPem: Buffer.from('key'),
@@ -142,7 +142,7 @@ const listening = async (given: Partial<Home> = {}) => {
   }
 }
 
-/** A diagnostic the home has for the worker, its grants as a test gives them. */
+/** A diagnostic the workspace has for the worker, its grants as a test gives them. */
 const diagnostics = (given: Partial<Diagnostics> = {}): Diagnostics => ({
   next: () => ({ attemptId, fence, claimableForMs: 5_000 }),
   claim: () => 2_000,
@@ -152,7 +152,7 @@ const diagnostics = (given: Partial<Diagnostics> = {}): Diagnostics => ({
   ...given,
 })
 
-/** A project's command the home has for the worker to run, as a diagnostic is. */
+/** A project's command the workspace has for the worker to run, as a diagnostic is. */
 const projectOffer = () => ({
   attemptId: projectAttempt,
   fence,
@@ -180,7 +180,7 @@ afterEach(() => {
   grpc.onInject = undefined
 })
 
-describe('the home’s listener', () => {
+describe('the workspace’s listener', () => {
   it('listens with its authority, and stops listening where it can’t bind', async () => {
     const { listener } = await listening()
     expect(listener.port).toBe(4_000)
@@ -188,14 +188,14 @@ describe('the home’s listener', () => {
     expect(grpc.shutdowns).toBe(1)
     expect(grpc.injectorsGone).toBe(1)
     await expect(listening({ certificateAuthorityPem: Buffer.alloc(0) })).rejects.toThrow(
-      'The home needs a certificate authority for enrolled workers',
+      'The workspace needs a certificate authority for enrolled workers',
     )
     grpc.bind = new Error('The port is in use.')
     await expect(listening()).rejects.toThrow('The port is in use.')
     expect(grpc.shutdowns).toBe(2)
   })
 
-  it('serves a worker’s agent streams only where the home runs agents on workers', async () => {
+  it('serves a worker’s agent streams only where the workspace runs agents on workers', async () => {
     expect((await listening()).agents).toBeUndefined()
     expect(Object.keys((await listening({ agentWorkers: {} as AgentWorkerPool })).agents!)).toEqual([
       'runAgent',
@@ -210,7 +210,7 @@ describe('a worker’s control stream', () => {
     const { connect } = await listening()
     const call = connect()
     hello(call)
-    expect(said(call)[0]).toMatchObject({ case: 'hello', value: { homeId, workerId, version: 1, supportsDiagnostics: false } })
+    expect(said(call)[0]).toMatchObject({ case: 'hello', value: { homeId: workspaceId, workerId, version: 1, supportsDiagnostics: false } })
     expect(call.ended).toBe(true)
   })
 
@@ -256,7 +256,7 @@ describe('a worker’s control stream', () => {
     expect(ended(early)).toEqual([{ code: status.INVALID_ARGUMENT, message: 'The worker exchange ended before completion' }])
   })
 
-  it('ends, not the home, where the ledger is busy past its wait or fails', async () => {
+  it('ends, not the workspace, where the ledger is busy past its wait or fails', async () => {
     const busyError = new Error('The ledger is busy.')
     const busy = (error: unknown) => error === busyError
     let answer = () => 2_000
@@ -382,7 +382,7 @@ describe('a diagnostic on a worker', () => {
     )
   })
 
-  it('has no renewals or logs where the worker or home takes none, and none past its grant', async () => {
+  it('has no renewals or logs where the worker or workspace takes none, and none past its grant', async () => {
     const { next, claim, complete } = diagnostics()
     const { connect } = await listening({ diagnostics: { next, claim, complete } })
     const call = connect()
@@ -435,7 +435,7 @@ describe('a worker’s agent streams', () => {
     const { agents, open } = await listening({ agentWorkers })
     open(agents!.runAgent!)
     open(agents!.agentPreview!)
-    expect(connected.map(([home, enrolled]) => [home, enrolled()])).toEqual([[homeId, workerId]])
+    expect(connected.map(([home, enrolled]) => [home, enrolled()])).toEqual([[workspaceId, workerId]])
     expect(previews.map((enrolled) => enrolled())).toEqual([workerId])
   })
 
@@ -491,7 +491,7 @@ describe('a worker’s agent streams', () => {
 })
 
 describe('a worker’s connection brought from elsewhere', () => {
-  // Real TLS, over a pair of streams in memory: one certificate, its own authority, is the home's and the worker's.
+  // Real TLS, over a pair of streams in memory: one certificate, its own authority, is the workspace's and the worker's.
   const fixture = {
     certificate: readFileSync(new URL('../fixtures/tls/certificate.pem', import.meta.url)),
     key: readFileSync(new URL('../fixtures/tls/key.pem', import.meta.url)),
@@ -503,7 +503,7 @@ describe('a worker’s connection brought from elsewhere', () => {
     for (const worker of workers.splice(0)) worker.destroy()
   })
 
-  /** A home with the fixture's authority, certificate and key, and a worker's connection to it handed to its listener. */
+  /** A workspace with the fixture's authority, certificate and key, and a worker's connection to it handed to its listener. */
   const handed = async ({ enrolled = true, signed = true } = {}) => {
     const { listener } = await listening({
       certificateAuthorityPem: fixture.certificate,
@@ -528,7 +528,7 @@ describe('a worker’s connection brought from elsewhere', () => {
   const closed = (socket: { once: (event: 'close', listener: () => void) => unknown }) =>
     new Promise<void>((resolve) => void socket.once('close', resolve))
 
-  it('takes a worker the home has through mutual TLS, says it is through, and hands it to gRPC with its certificate', async () => {
+  it('takes a worker the workspace has through mutual TLS, says it is through, and hands it to gRPC with its certificate', async () => {
     const injected = injection()
     const { verified } = await handed()
     await injected
@@ -538,7 +538,7 @@ describe('a worker’s connection brought from elsewhere', () => {
     expect(grpc.injected[0]?.getPeerCertificate().raw.equals(raw)).toBe(true)
   })
 
-  it('answers a worker its authority signed that the home no longer has, but never says it is through', async () => {
+  it('answers a worker its authority signed that the workspace no longer has, but never says it is through', async () => {
     const injected = injection()
     const { verified } = await handed({ enrolled: false })
     await injected

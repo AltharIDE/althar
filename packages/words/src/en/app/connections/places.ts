@@ -6,10 +6,10 @@ const { list, number, plural } = formats('en-GB')
 
 /** Pairing a phone (usePairing). */
 const pairing = {
-  noAnswer: 'The home didn’t answer. Try again.',
+  noAnswer: 'The workspace didn’t answer. Try again.',
   today: 'Today',
   yesterday: 'Yesterday',
-  /** Where phones reach the home; `anywhere` where the relay is on too. */
+  /** Where phones reach the workspace; `anywhere` where the relay is on too. */
   sameWifi: (host: string, anywhere: boolean) =>
     `Phones on the same Wi-Fi reach it, at ${host}${anywhere ? ', and from anywhere through Althar’s relay.' : '.'}`,
   reach: (host: string, anywhere: boolean) => `Phones reach it at ${host}${anywhere ? ', and from anywhere through Althar’s relay.' : '.'}`,
@@ -23,6 +23,28 @@ const phonesDialog = {
   },
   title: (home: string) => `Pair a phone with ${home}`,
   paired: 'Paired with a code',
+}
+
+/**
+ * A phone's approvals (useApprovals, ADR-119): where its approval key is kept, as enrollment proved it, and what each
+ * approval asks for on it, as they sit in a sentence ("Kept in the Secure Enclave", "asking for Face ID or Touch ID").
+ */
+const approvals = {
+  kept: {
+    secure_enclave: 'the Secure Enclave',
+    strongbox: 'StrongBox',
+    tee: 'the phone’s secure hardware',
+    software: 'software only',
+    unknown: 'a place it didn’t say',
+  },
+  unlock: {
+    /** An iPhone's face or finger. */
+    biometric_ios: 'Face ID or Touch ID',
+    biometric_android: 'a fingerprint or face',
+    biometric: 'a face or fingerprint',
+    passcode: 'its passcode',
+    unknown: 'its unlock',
+  },
 }
 
 /** What other tools left, on the kit's tiles (tiles, useElsewhere). */
@@ -125,7 +147,7 @@ const useRepositories = {
 /** Reach this computer from anywhere (useRelay). */
 const relay = {
   refused: 'Althar’s relay refused this computer.',
-  /** When a phone missed the home, as a person says it. */
+  /** When a phone missed the workspace, as a person says it. */
   missedToday: (time: string) => `today at ${time}`,
   missedOn: (day: string, time: string) => `on ${day} at ${time}`,
 }
@@ -159,6 +181,7 @@ const cloudAccount = {
 export const places = {
   pairing,
   phonesDialog,
+  approvals,
   elsewhere,
   unsentBringIn,
   repositoryPage,

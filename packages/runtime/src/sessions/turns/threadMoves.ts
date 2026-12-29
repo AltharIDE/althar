@@ -3,8 +3,8 @@ import { Effect, Queue } from 'effect'
 import type { Running } from '../state'
 
 /**
- * A thread's task moving between the home and a worker, as its turns see it: held while it moves, so no turn starts in the
- * folder the move brings home and closes, and marked moved once it has, so its next turn starts afresh where it is now.
+ * A thread's task moving between the workspace and a worker, as its turns see it: held while it moves, so no turn starts in the
+ * folder the move brings back and closes, and marked moved once it has, so its next turn starts afresh where it is now.
  */
 export const makeThreadMoves = (threads: ReadonlyMap<string, Running>) => ({
   moved: (threadId: string, lead?: { readonly model?: string; readonly effort?: string }) =>

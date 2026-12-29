@@ -22,7 +22,8 @@ import {
   writeJSON,
   type Transaction,
 } from '../../src/updates/store'
-import { HOME_ID, NOW, updateFixture, NEXT_VERSION } from './updateFixture'
+import { WORKSPACE_ID, NOW, OTHER_API_VERSION, updateFixture, NEXT_VERSION, writeUpdates } from './updateFixture'
+import { releaseInfo } from '../../src/updates/info'
 import { reserveDatabase } from '../../src/updates/reservation'
 
 const dead = { pid: 0, boot: 'previous boot', started: '1' }
@@ -74,7 +75,7 @@ describe('controlled host activation and recovery', () => {
   })
 
   it('rejects a service that starts without authenticated readiness or a durable healthy commit', async () => {
-    for (const status of ['{}', JSON.stringify({ state: 'ready', homeId: HOME_ID, version: NEXT_VERSION })]) {
+    for (const status of ['{}', JSON.stringify({ state: 'ready', homeId: WORKSPACE_ID, version: NEXT_VERSION })]) {
       const at = await updateFixture()
       const services = { ...at.services, start: async () => undefined }
       await expect(
@@ -97,12 +98,12 @@ describe('controlled host activation and recovery', () => {
     await saveState(at.root, { ...state, staged: at.oldId })
     await expect(applyStaged(at.root, false, at.dependencies)).rejects.toMatchObject({ code: 'UpdateFailed' })
     expect(at.calls).toEqual([])
-    await writeJSON(join(at.root, 'updates.json'), { ...at.config, automatic: true })
+    await writeUpdates(at.root, { ...at.config, automatic: true })
     await recoverBeforeStart(at.root, at.dependencies)
     expect((await readState(at.root)).transaction).toBeUndefined()
-    await expect(commitReadyRelease(at.root, HOME_ID, at.nextInfo)).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
+    await expect(commitReadyRelease(at.root, WORKSPACE_ID, at.nextInfo)).rejects.toMatchObject({ code: 'UpdateRecoveryRequired' })
   })
-  it('preserves the home and data through an explicit verified activation', async () => {
+  it('preserves the workspace and data through an explicit verified activation', async () => {
     const at = await updateFixture()
     expect(await applyStaged(at.root, false, at.dependencies)).toBe(NEXT_VERSION)
     expect(at.calls).toEqual(['stop', `start:${at.nextId}`])
@@ -138,7 +139,7 @@ describe('controlled host activation and recovery', () => {
     const at = await updateFixture({ storage: 'c'.repeat(64) })
     await expect(applyStaged(at.root, false, at.dependencies)).rejects.toMatchObject({
       code: 'UpdateIncompatible',
-      message: expect.stringContaining('This release moves the home’s data to a new format.'),
+      message: expect.stringContaining('This release moves the workspace’s data to a new format.'),
     })
     expect(at.calls).toEqual([])
     expect(await applyStaged(at.root, true, at.dependencies)).toBe(NEXT_VERSION)
@@ -147,10 +148,12 @@ describe('controlled host activation and recovery', () => {
   })
 
   it('requires approval for incompatible changes and never restarts old code after a failed incompatible startup', async () => {
-    const at = await updateFixture({ apiVersion: 2, storage: 'c'.repeat(64) })
+    const at = await updateFixture({ apiVersion: OTHER_API_VERSION, storage: 'c'.repeat(64) })
     await expect(applyStaged(at.root, false, at.dependencies)).rejects.toMatchObject({
       code: 'UpdateIncompatible',
-      message: expect.stringContaining('This release serves API version 2, and this home serves 1'),
+      message: expect.stringContaining(
+        `This release serves API version ${OTHER_API_VERSION}, and this workspace serves ${releaseInfo().apiVersion}`,
+      ),
     })
     expect(at.calls).toEqual([])
     at.failStartup(true)
@@ -208,17 +211,17 @@ describe('controlled host activation and recovery', () => {
 
   it('optionally activates compatible releases on service startup, and skips incompatible, expired or quarantined ones', async () => {
     const at = await updateFixture()
-    await writeJSON(join(at.root, 'updates.json'), { ...at.config, automatic: true })
+    await writeUpdates(at.root, { ...at.config, automatic: true })
     const owner = await processStamp(process.pid)
     if (owner === null) throw new Error('No process stamp')
     await recoverBeforeStart(at.root, at.dependencies, owner)
     expect((await readState(at.root)).transaction?.phase).toBe('starting')
     expect(at.calls).toEqual([])
-    await commitReadyRelease(at.root, HOME_ID, at.nextInfo)
+    await commitReadyRelease(at.root, WORKSPACE_ID, at.nextInfo)
     expect((await readState(at.root)).current).toBe(at.nextId)
     for (const mode of ['incompatible', 'expired', 'failed'] as const) {
-      const other = await updateFixture(mode === 'incompatible' ? { apiVersion: 2 } : {})
-      await writeJSON(join(other.root, 'updates.json'), { ...other.config, automatic: true })
+      const other = await updateFixture(mode === 'incompatible' ? { apiVersion: OTHER_API_VERSION } : {})
+      await writeUpdates(other.root, { ...other.config, automatic: true })
       if (mode === 'failed') await saveState(other.root, { ...(await readState(other.root)), failed: other.nextId })
       await recoverBeforeStart(other.root, { ...other.dependencies, now: () => (mode === 'expired' ? NOW + 200 * 86_400_000 : NOW) }, owner)
       expect((await readState(other.root)).transaction).toBeUndefined()

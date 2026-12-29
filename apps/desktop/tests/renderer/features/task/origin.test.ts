@@ -6,13 +6,13 @@ import type { Client } from '../../../../src/renderer/data/client'
 import { originStoreOf } from '../../../../src/renderer/features/task/origin'
 
 describe('where a task was opened from', () => {
-  it('is the home or the project it was opened from; a tab’s switch to it keeps that, and a task opened from it inherits it', () => {
+  it('is the workspace or the project it was opened from; a tab’s switch to it keeps that, and a task opened from it inherits it', () => {
     const store = originStoreOf({} as Client)
     // With the view it was on, and the automation open there.
     store.went('/projects/p1', '/threads/th1', { room: Room.Automations, automation: 'auto1' })
     const there = { kind: 'project', projectId: 'p1', room: Room.Automations, automation: 'auto1' }
     expect(store.of('th1')).toEqual(there)
-    // Its project's tab opens on it from the home: a switch of tab, not an opening.
+    // Its project's tab opens on it from the workspace: a switch of tab, not an opening.
     store.byTab('th1')
     store.went('/', '/threads/th1')
     expect(store.of('th1')).toEqual(there)

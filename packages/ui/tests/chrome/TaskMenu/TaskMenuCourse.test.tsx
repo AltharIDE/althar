@@ -119,16 +119,16 @@ describe('the task’s menu', () => {
 })
 
 describe('where it runs, from its menu (ADR-103)', () => {
-  it('lists the home and its workers, one greyed with why, and moves it where another is picked', () => {
+  it('lists the workspace and its workers, one greyed with why, and moves it where another is picked', () => {
     const onMove = vi.fn()
     render(
       <TaskMenu
         defaultOpen
         onRename={vi.fn()}
         runsOn={{
-          value: 'home',
+          value: 'workspace',
           places: [
-            { value: 'home', label: 'This Mac' },
+            { value: 'workspace', label: 'This Mac' },
             { value: 'wrk_a', label: 'runner-1', hint: '12 GB free' },
             { value: 'wrk_b', label: 'runner-2', hint: 'Sandbox can’t start', disabled: true },
           ],

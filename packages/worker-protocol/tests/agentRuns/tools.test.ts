@@ -28,7 +28,7 @@ afterEach(async () => {
   for (const close of closing.splice(0).reverse()) await close()
 })
 
-/** The home's tool server on this computer: what it was sent, and each connection, which answers what it is sent. */
+/** The workspace's tool server on this computer: what it was sent, and each connection, which answers what it is sent. */
 const toolServer = async () => {
   const sockets: Socket[] = []
   const server = createServer({ allowHalfOpen: true }, (socket) => {
@@ -162,7 +162,7 @@ describe('a worker’s tool stream', () => {
     expect(ended(told.call)).toEqual(message)
   })
 
-  it('ends, not the home, where the ledger is busy or the tool server can’t be reached', async () => {
+  it('ends, not the workspace, where the ledger is busy or the tool server can’t be reached', async () => {
     let answer: () => boolean = () => true
     const { call, server } = await opened({
       holds: () => answer(),
@@ -188,7 +188,7 @@ describe('a worker’s tool stream', () => {
       (errors) => errors.length > 0,
       'the stream to end',
     )
-    expect(ended(broken.call)).toEqual([{ code: status.UNAVAILABLE, message: 'The home’s tool connection failed.' }])
+    expect(ended(broken.call)).toEqual([{ code: status.UNAVAILABLE, message: 'The workspace’s tool connection failed.' }])
     const gone = createServer()
     gone.listen(0, '127.0.0.1')
     await once(gone, 'listening')
@@ -201,7 +201,7 @@ describe('a worker’s tool stream', () => {
       (errors) => errors.length > 0,
       'the stream to end',
     )
-    expect(ended(unreachable.call)).toEqual([{ code: status.UNAVAILABLE, message: 'The home tool server could not be reached.' }])
+    expect(ended(unreachable.call)).toEqual([{ code: status.UNAVAILABLE, message: 'The workspace tool server could not be reached.' }])
   })
 
   it('ends where the worker doesn’t open it in five seconds, or ends it first', async () => {

@@ -94,7 +94,8 @@ test('waits for the connection rather than go Stuck, and carries on by itself on
       .getByRole('button', { name: /^Open task/ })
       .first()
       .click()
-    await expect(page.getByText('The connection is back.')).toBeVisible()
+    // One quiet line says what came of it, and opens to both.
+    await page.getByRole('button', { name: 'Reconnected', exact: true }).click()
     await expect(page.getByText('Lost the connection to Anthropic', { exact: false }).first()).toBeVisible()
     // Said once, calmly: the step's thread has no error for it, as the coordinator's chat would.
     await expect(page.getByText("Claude Code couldn't answer.")).toHaveCount(0)

@@ -19,6 +19,7 @@ import { CheckState } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
 import { Menu, MenuItem } from '../../primitives/Menu/Menu'
 import { SplitButton } from '../../primitives/SplitButton/SplitButton'
+import { ChecksWait } from '../ChecksWait/ChecksWait'
 import { ChangeTrack, type TrackStop } from './ChangeTrack'
 
 const accept = fn()
@@ -146,6 +147,45 @@ export const FourRepositories: Story = {
       ['Mark kestrel-web ready for review', 'Mark kestrel-docs ready for review'],
       ready,
     ),
+  },
+}
+/** One merge of both, its checks green: engine merges next, frontend after it, and one Don't merge for both. */
+export const OneMergeBothGreen: Story = {
+  args: {
+    stops: [TRACK_READY[0]!, { ...TRACK_READY[1]!, standing: 'waiting' }],
+    actions: <ChecksWait checks={[]} passed onLeave={one} />,
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Merges next')).toBeVisible()
+    await expect(c.getByText('Merges after engine')).toBeVisible()
+    await expect(c.getAllByRole('button', { name: 'Don’t merge' })).toHaveLength(1)
+  },
+}
+/** engine in; frontend in its merge queue. */
+export const OneMergeSecondQueued: Story = {
+  args: {
+    stops: [
+      { ...TRACK_READY[0]!, standing: 'merged' },
+      { ...TRACK_READY[1]!, standing: 'queued' },
+    ],
+    actions: (
+      <Button variant="quiet" onClick={one}>
+        Don’t merge
+      </Button>
+    ),
+  },
+}
+/** engine refused: what is stuck, on its stop, and Merge there to press again. */
+export const OneMergeRefused: Story = {
+  args: {
+    stops: [{ ...TRACK_READY[0]!, standing: 'refused', refused: 'it needs 1 approval.' }, TRACK_READY[1]!],
+    actions: split('Accept and merge both', true, ['Merge engine only']),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/^Not merged: it needs 1 approval/)).toBeVisible()
+    await expect(c.getByRole('button', { name: 'Accept and merge both' })).toBeEnabled()
   },
 }
 /** One repository's files, picked from the tabs: its own count, and the way into its diff. */

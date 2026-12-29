@@ -6,10 +6,10 @@ import { describe, expect, it } from 'vitest'
 import { AWAY, keptProcessOf, makeKeptHelper, makeKeptRun, RESENDABLE_INPUT, type HelperStream } from '../../src/agentRuns/agentKept.ts'
 import type { WorkerAgentProcess } from '../../src/agentRuns/agentRuns.ts'
 import { AgentManagedExitSchema, AgentRunOutcome } from '../../src/index.ts'
-import { projectId, workerId, workspaceId } from './worker.ts'
+import { projectId, workerId, folderId } from './worker.ts'
 
 /*
- * What the home keeps of a task's folder its worker keeps through a dropped connection: the process it gave the runtime,
+ * What the workspace keeps of a task's folder its worker keeps through a dropped connection: the process it gave the runtime,
  * which reaches whichever stream has the run now and says it is away while none does; and each helper's conversation,
  * what it was sent kept to send again to the next stream. keptHelpers.test.ts takes them through the pool.
  */
@@ -47,7 +47,7 @@ const processOn = (calls: string[]): WorkerAgentProcess => {
 describe('a kept run’s process', () => {
   it('reaches the stream that has the run now, and says it is away while none does', async () => {
     const calls: string[] = []
-    const run = makeKeptRun(workerId, { projectId, providerId: '', workspaceId, runId }, 4_100, [])
+    const run = makeKeptRun(workerId, { projectId, providerId: '', folderId, runId }, 4_100, [])
     const first = processOn(calls)
     const kept = keptProcessOf(run, first, async () => ({}) as never)
     expect(kept).toMatchObject({ runId, copiesStaging: true, workspacePath: '/w', toolPort: 4_100, skillsPath: '/w/.skills', localMcp: [] })
@@ -82,7 +82,7 @@ describe('a kept run’s process', () => {
   })
 
   it('has only what its first stream’s process had', () => {
-    const run = makeKeptRun(workerId, { projectId, providerId: '', workspaceId, runId }, undefined, [])
+    const run = makeKeptRun(workerId, { projectId, providerId: '', folderId, runId }, undefined, [])
     const { runId: id, workspacePath, startCommand, readPatch, output, exit, write, stop, ownsRun } = processOn([])
     const first = { runId: id, workspacePath, startCommand, readPatch, output, exit, write, stop, ownsRun }
     const kept = keptProcessOf(run, first, async () => ({}) as never)

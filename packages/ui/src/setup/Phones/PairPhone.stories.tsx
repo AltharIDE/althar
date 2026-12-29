@@ -3,7 +3,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { PairPhone } from './PairPhone'
 
-/** A code as a home makes one: its body carries the home's id and key pin, which the print is drawn from, and a certificate's worth of bytes. */
+/** A code as a workspace makes one: its body carries the workspace's id and key pin, which the print is drawn from, and a certificate's worth of bytes. */
 const body = {
   protocol: 1,
   homeId: 'home_5c1e0a7d93b24f6e8a01c2d3e4f5a6b7',
@@ -21,7 +21,7 @@ const meta = {
   title: 'Setup/Phones/PairPhone',
   component: PairPhone,
   args: {
-    home: 'This Mac',
+    workspace: 'This Mac',
     state: { kind: 'waiting', code: CODE, link: LINK, left: 299_000 },
     reach: 'Phones on the same Wi-Fi as this Mac reach it, at studio-mac.local.',
     onLetIn: fn(),
@@ -38,7 +38,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** The QR (a link the phone's camera opens), the home's print and words to check, the code to paste, and the time it has left. */
+/** The QR (a link the phone's camera opens), the workspace's print and words to check, the code to paste, and the time it has left. */
 export const Waiting: Story = {
   play: async ({ canvasElement }) => {
     const view = within(canvasElement)
@@ -82,20 +82,20 @@ export const ThisMacClosed: Story = {
   },
 }
 
-/** Letting them in failed: the home says why. */
+/** Letting them in failed: the workspace says why. */
 export const ThisMacRefused: Story = {
   args: { state: { kind: 'closed', switchable: true, problem: 'Phones can’t be let in: port 6769 is taken.' } },
 }
 
-/** A remote home whose host doesn't listen over HTTPS: what to run on it. */
+/** A remote workspace whose host doesn't listen over HTTPS: what to run on it. */
 export const RemoteClosed: Story = {
-  args: { home: 'studio', state: { kind: 'closed', switchable: false } },
+  args: { workspace: 'studio', state: { kind: 'closed', switchable: false } },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByText(/althar-host configure-network/)).toBeInTheDocument()
   },
 }
 
-/** The home is making the code. */
+/** The workspace is making the code. */
 export const Making: Story = { args: { state: { kind: 'making' } } }
 
 /** Narrow, as in a popover: the QR over what to check. */

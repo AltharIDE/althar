@@ -22,7 +22,7 @@ import { items, repository, runtime, until } from '../../support/support'
  * A step whose agent fails for a reason on this computer (DEV-285), as every
  * Codex task in ai-teacher did: `.codex` at the repository's root was a file,
  * Codex's stream said only that it retried and then "Codex encountered an
- * internal error", and its own log said `failed to load workspace
+ * internal error", and its own log said `failed to load folder
  * requirements: not a directory`. The step stops at once with that reason,
  * never backing off as for OpenAI; another task meeting it waits on the first
  * one's card, said once; the coordinator is asked from the card; and once the

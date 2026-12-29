@@ -833,6 +833,7 @@ mod tests {
             &task,
             false,
             crate::agent_checkpoint::CheckpointLimits::of(true),
+            crate::agent_workspace::HomeHolds::default(),
         )
         .await?;
         assert_eq!(checkpoint.head, merged);
@@ -853,6 +854,210 @@ mod tests {
         .await?;
         run_git(&home, &["merge-base", "--is-ancestor", &main, "merged"]).await?;
         run_git(&home, &["merge-base", "--is-ancestor", &task, "merged"]).await?;
+        Ok(())
+    }
+
+    /// Bytes Git can't pack smaller, as a build's output is.
+    fn noise(bytes: usize, seed: u64) -> Vec<u8> {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64 ^ seed;
+        (0..bytes)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 32) as u8
+            })
+            .collect()
+    }
+
+    /// A task far behind main, whose lead merges main in: the checkpoint that takes the merge home carries what the home
+    /// lacks alone, not main's history again in its commits or its patch, and lands there whole (DEV-329).
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_merge_of_a_large_main_comes_home_without_main_in_it() -> io::Result<()> {
+        use crate::{
+            agent_checkpoint::CheckpointLimits, agent_history::git_command,
+            agent_workspace::HomeHolds,
+        };
+        const MIB: u64 = 1024 * 1024;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let (home, checkout, start, _) = fixture(&root).await?;
+        let task = commit(&checkout, "task.txt", "On the task\n", "Task").await?;
+        let base_tree = run_git(&checkout, &["rev-parse", "HEAD^{tree}"])
+            .await?
+            .trim()
+            .to_owned();
+        run_git(
+            &home,
+            &[
+                "fetch",
+                "--quiet",
+                checkout.to_str().unwrap_or_default(),
+                "task",
+            ],
+        )
+        .await?;
+        // Main goes far on at home meanwhile, 24 MB of it.
+        let mut main = String::new();
+        for each in 0..3_u64 {
+            fs::write(
+                home.join(format!("large-{each}.bin")),
+                noise(8 * MIB as usize, each),
+            )?;
+            main = commit(&home, "CHANGELOG.md", &format!("Main, {each}\n"), "Main").await?;
+        }
+        run_git(&home, &["update-ref", "refs/remotes/origin/main", &main]).await?;
+        let sent = root.join("refs.bundle");
+        bundle(&home, &sent, &["refs/remotes/origin/main"], &start).await?;
+        let scratch = root.join("scratch");
+        fs::create_dir(&scratch)?;
+        bring(
+            &checkout,
+            &sent,
+            &[one("refs/remotes/origin/main", &main)],
+            &scratch,
+        )
+        .await?;
+        run_git(
+            &checkout,
+            &[
+                "-c",
+                "user.name=Lead",
+                "-c",
+                "user.email=lead@localhost",
+                "merge",
+                "--quiet",
+                "--no-edit",
+                "origin/main",
+            ],
+        )
+        .await?;
+        let merged = run_git(&checkout, &["rev-parse", "HEAD"])
+            .await?
+            .trim()
+            .to_owned();
+        fs::write(checkout.join("draft.txt"), "Not committed yet\n")?;
+
+        // As an older home asks: main's history in both parts, more than a home of 0.12 takes.
+        let whole = crate::agent_workspace::workspace_patch(
+            &checkout,
+            "whole",
+            &base_tree,
+            &task,
+            false,
+            CheckpointLimits::of(true),
+            HomeHolds::default(),
+        )
+        .await?;
+        assert!(whole.patch.size > 20 * MIB && whole.commits.size > 20 * MIB);
+        assert!(!whole.from_head);
+        drop(whole);
+        let refused_whole = match crate::agent_workspace::workspace_patch(
+            &checkout,
+            "older",
+            &base_tree,
+            &task,
+            false,
+            CheckpointLimits::of(false),
+            HomeHolds::default(),
+        )
+        .await
+        {
+            Ok(_) => panic!("An older home takes at most 16 MB of uncommitted changes"),
+            Err(error) => error,
+        };
+        assert_eq!(refused_whole.kind(), io::ErrorKind::FileTooLarge);
+        assert!(
+            refused_whole
+                .to_string()
+                .contains("this home takes at most 16 MB of them at once")
+        );
+
+        // As this home asks, naming main as a commit it holds: the merge alone, and the file not yet committed.
+        let holds = vec![main.clone()];
+        let lean = crate::agent_workspace::workspace_patch(
+            &checkout,
+            "lean",
+            &base_tree,
+            &task,
+            false,
+            CheckpointLimits::of(false),
+            HomeHolds {
+                commits: &holds,
+                patch_from_head: true,
+            },
+        )
+        .await?;
+        assert_eq!(lean.head, merged);
+        assert!(lean.from_head);
+        assert!(lean.patch.size < 64 * 1024, "{}", lean.patch.size);
+        assert!(lean.commits.size < 64 * 1024, "{}", lean.commits.size);
+
+        // It comes home: its commits onto what the home holds, its patch onto the merge's tree.
+        let commits = lean
+            .commits
+            .path
+            .clone()
+            .ok_or_else(|| refused("No commits came"))?;
+        run_git(
+            &home,
+            &[
+                "fetch",
+                "--quiet",
+                commits.to_str().unwrap_or_default(),
+                "refs/althar/worker-head:refs/heads/merged",
+            ],
+        )
+        .await?;
+        run_git(&home, &["merge-base", "--is-ancestor", &main, "merged"]).await?;
+        run_git(&home, &["merge-base", "--is-ancestor", &task, "merged"]).await?;
+        let patch = lean
+            .patch
+            .path
+            .clone()
+            .ok_or_else(|| refused("No patch came"))?;
+        let index = root.join("home.index");
+        let in_index = |args: &[&str]| {
+            let mut git = git_command(&home);
+            git.env("GIT_INDEX_FILE", &index).args(args);
+            git
+        };
+        assert!(
+            in_index(&["read-tree", "merged^{tree}"])
+                .status()
+                .await?
+                .success()
+        );
+        assert!(
+            in_index(&["apply", "--cached", patch.to_str().unwrap_or_default()])
+                .status()
+                .await?
+                .success()
+        );
+        let landed = in_index(&["write-tree"]).output().await?;
+        assert_eq!(String::from_utf8_lossy(&landed.stdout).trim(), lean.tree);
+        drop(lean);
+
+        // Where the home holds its head already, as once it fetched the merge itself: no commits come at all.
+        let held = vec![merged.clone()];
+        let none = crate::agent_workspace::workspace_patch(
+            &checkout,
+            "held",
+            &base_tree,
+            &task,
+            false,
+            CheckpointLimits::of(false),
+            HomeHolds {
+                commits: &held,
+                patch_from_head: true,
+            },
+        )
+        .await?;
+        assert_eq!(
+            (none.head.as_str(), none.commits.size),
+            (merged.as_str(), 0)
+        );
         Ok(())
     }
 

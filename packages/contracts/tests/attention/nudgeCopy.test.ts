@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { type NudgeCopy, nudgeBodyOf, nudgeCopyOf, nudgeCopyWire, nudgeWords } from '../../src/attention/nudgeCopy'
 
 /*
- * A notification's body travels as the home says it and as which sentence it is, so the app says it in its own
- * language; a sentence or a fact the app doesn't know leaves the body as the home wrote it.
+ * A notification's body travels as the workspace says it and as which sentence it is, so the app says it in its own
+ * language; a sentence or a fact the app doesn't know leaves the body as the workspace wrote it.
  */
 
 afterEach(() => setLocale('en'))
@@ -30,7 +30,7 @@ const copies: ReadonlyArray<NudgeCopy> = [
 ]
 
 describe('a notification’s sentence', () => {
-  it('says each sentence in English as a home did before it had a key', () => {
+  it('says each sentence in English as a workspace did before it had a key', () => {
     expect(copies.map(nudgeWords)).toEqual([
       'Needs you: Codex ran out of usage while fixing what the review found',
       'Needs you: Codex ran out of usage',
@@ -55,14 +55,14 @@ describe('a notification’s sentence', () => {
     for (const copy of copies) expect(nudgeCopyOf(nudgeCopyWire(copy))).toEqual(copy)
   })
 
-  it('is said in the language in use, not as the home wrote it', () => {
+  it('is said in the language in use, not as the workspace wrote it', () => {
     const wire = nudgeCopyWire({ key: 'question', asked: 'Which one?', more: 1 })
     setLocale('pseudo')
     // The pseudo-locale marks each sentence it says: one marked was said here, from the locale.
     expect(nudgeBodyOf({ body: 'Question: Which one? (and 1 more)', copy: wire })).toMatch(/^⟦.*⟧$/)
   })
 
-  it('leaves the body as the home wrote it where the app doesn’t know the sentence or a fact it places', () => {
+  it('leaves the body as the workspace wrote it where the app doesn’t know the sentence or a fact it places', () => {
     const body = 'Something new'
     expect(nudgeBodyOf({ body })).toBe(body)
     expect(nudgeBodyOf({ body, copy: { key: 'somethingNew', with: {} } })).toBe(body)

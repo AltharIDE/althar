@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 import {
   type Access,
@@ -32,7 +32,8 @@ import { Duration, Effect, Layer } from 'effect'
  * merge queue where ALTHAR_FAKE_QUEUE is set; a call of a method
  * ALTHAR_FAKE_HELD names, as JSON, waits until the file it names for it is
  * there, which the test writes once it has seen what it looks for meanwhile:
- * at once unless it does. A pasted token connects it, and so
+ * at once unless it does; one of a method ALTHAR_FAKE_REFUSED names, as JSON,
+ * is refused while the file it names for it is there, in the words the file holds. A pasted token connects it, and so
  * does gh's sign-in, which is signed in to it. Loaded only when
  * ALTHAR_FAKE_AGENTS is set, or, with real agents, ALTHAR_FAKE_CONNECTORS=github.
  */
@@ -52,12 +53,16 @@ const rules = process.env.ALTHAR_FAKE_RULES === undefined ? undefined : (JSON.pa
 /** The file each method's calls wait for, where a test holds them (ALTHAR_FAKE_HELD): as a host far away takes its time. */
 const held = JSON.parse(process.env.ALTHAR_FAKE_HELD ?? '{}') as Readonly<Record<string, string>>
 
+/** The file each method's calls are refused by, while a test keeps it (ALTHAR_FAKE_REFUSED): what it holds is the host's reason. */
+const refusedBy = JSON.parse(process.env.ALTHAR_FAKE_REFUSED ?? '{}') as Readonly<Record<string, string>>
+
 /** Until the test has written the file: read again every 20 ms, as a test's own waits are. */
 const untilThere = (gate: string): Effect.Effect<void> =>
   Effect.suspend(() => (existsSync(gate) ? Effect.void : Effect.andThen(Effect.sleep(Duration.millis(20)), untilThere(gate))))
 
 // A repository's pushes go to ALTHAR_FAKE_REMOTE_<NAME> where that is set, as a test of several repositories gives each its own.
 const github = makeFakeService({
+  webUrl: HOST,
   pushUrl: (path) => process.env[`ALTHAR_FAKE_REMOTE_${(path.at(-1) ?? '').toUpperCase()}`] ?? process.env.ALTHAR_FAKE_REMOTE ?? '',
   ...(namedChecks === undefined
     ? {}
@@ -68,7 +73,14 @@ const github = makeFakeService({
   ...(rules === undefined ? {} : { rulesOf: () => rules }),
   waitsFor: (method) => {
     const gate = held[method]
-    return gate === undefined ? Effect.void : untilThere(gate)
+    const refuses = refusedBy[method]
+    return Effect.andThen(
+      gate === undefined ? Effect.void : untilThere(gate),
+      Effect.sync(() => {
+        if (refuses !== undefined && existsSync(refuses))
+          github.failNext(method, 'rejected', undefined, 405, { message: readFileSync(refuses, 'utf8') })
+      }),
+    )
   },
 })
 github.addRepository(['kestrel', 'api'])

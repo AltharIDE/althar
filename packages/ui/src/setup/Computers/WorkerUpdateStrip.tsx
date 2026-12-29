@@ -11,7 +11,7 @@ import s from './Computers.module.css'
 import { type FleetUpdate, WORKER_UPDATE_COMMAND, type WorkerUpdateText, workerUpdateText } from './workerUpdate'
 
 /*
- * The workers' update as one strip flat on Computers' sheet, as a home's
+ * The workers' update as one strip flat on Computers' sheet, as a workspace's
  * update sits in its Settings: at the head of Workers for all of them, and
  * over a worker opened out for that one. Its press; waiting for a task or a
  * connection, with Cancel, and for a task, Update anyway, which stops that

@@ -113,11 +113,11 @@ describe("the person's instructions", () => {
     const one = personsSection([
       { scope: 'everywhere', body: '', changedAt: null },
       { scope: 'project', body: HERE, changedAt: null },
-      { scope: 'unknown', body: 'From a newer home.', changedAt: null },
+      { scope: 'unknown', body: 'From a newer workspace.', changedAt: null },
     ])
     assert.notInclude(one, 'last word')
     assert.notInclude(one, 'For every project:')
-    assert.notInclude(one, 'From a newer home.')
+    assert.notInclude(one, 'From a newer workspace.')
     // A brief is known to give them as they stand, or none where there are none.
     assert.isTrue(givesInstructions(`Your role.\n\n${both}`, both))
     assert.isFalse(givesInstructions(`Your role.\n\n${one}`, both))
@@ -127,7 +127,7 @@ describe("the person's instructions", () => {
     assert.isTrue(instructionsChanged(both).endsWith(both ?? ''))
   })
 
-  it.live('are said from the home’s own window and read from any of the person’s windows, at most so long', () =>
+  it.live('are said from the workspace’s own window and read from any of the person’s windows, at most so long', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const projectId = yield* opened

@@ -264,7 +264,7 @@ describe('what a report carries', () => {
 
   // Its frames are a Mac's, and PostHog makes them relative to this computer's working folder, by this computer's paths.
   it.skipIf(process.platform === 'win32')(
-    'hides home paths, repository names and tokens in the message and every frame, and sends no lines of source',
+    'hides workspace paths, repository names and tokens in the message and every frame, and sends no lines of source',
     async () => {
       const { fetch, requests } = posthog()
       const reports = sender(() => true, fetch)

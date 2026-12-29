@@ -522,7 +522,7 @@ describe('a task’s checkout, taken and given back', () => {
         assert.match(descriptions[3] ?? '', /^a\.txt, b\.txt, c\.txt and 1 more /)
         // Committed, and the branch it was to go back to deleted meanwhile: it goes back to where the task started from.
         git(root, 'commit', '-q', '-m', 'Work')
-        yield* sql`UPDATE workspaces SET returns_to = 'long-gone' WHERE id = ${taken.id}`
+        yield* sql`UPDATE folders SET returns_to = 'long-gone' WHERE id = ${taken.id}`
         assert.strictEqual(yield* giveBackSpot(yield* spotOf(task.taskId)), 'back')
         assert.strictEqual(git(root, 'branch', '--show-current'), 'main')
       }).pipe(Effect.provide(withQueries()))
@@ -1179,7 +1179,7 @@ describe('a review of a pull request that has merged starts where its change sta
         lead: { agentId: 'claude-code', model: null },
       })
       const sql = yield* SqlClient.SqlClient
-      const [workspace] = yield* sql<{ baseCommit: string | null }>`SELECT base_commit FROM workspaces WHERE task_id = ${started.taskId}`
+      const [workspace] = yield* sql<{ baseCommit: string | null }>`SELECT base_commit FROM folders WHERE task_id = ${started.taskId}`
       return { base: workspace?.baseCommit ?? null, before, head }
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }) })))))
   }

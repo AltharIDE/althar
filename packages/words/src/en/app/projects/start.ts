@@ -8,7 +8,7 @@ const startView = {
   checkAgain: 'Check again',
   /** An agent signed in, on its row in the welcome. */
   signedIn: 'Signed in',
-  /** Over another computer's home's welcome, an agent signing in there. */
+  /** Over another computer's workspace's welcome, an agent signing in there. */
   signInOn: (agent: string, home: string) => `Sign ${agent} in on ${home}`,
   /** The welcome, in this computer's words. */
   first: {
@@ -37,12 +37,12 @@ const firstProject = {
   notARepository: (name: string) => `${name} isn’t a git repository any more.`,
 }
 
-/** The welcome of a home with no projects. */
-const homeWelcome = {
+/** The welcome of a workspace with no projects. */
+const workspaceWelcome = {
   signInUnchecked: 'Sign-in not checked',
   /** A code host connected, by the account it is connected with. */
   signedInAs: (login: string) => `as ${login}`,
-  thisHome: 'this home',
+  thisWorkspace: 'this workspace',
 }
 
-export const start = { startView, firstProject, homeWelcome }
+export const start = { startView, firstProject, workspaceWelcome }

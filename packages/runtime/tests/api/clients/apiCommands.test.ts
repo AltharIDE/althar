@@ -25,7 +25,7 @@ const environment = (filename = ':memory:') =>
     ),
   )
 const identity = Effect.map(Instance, (instance): ClientIdentity => ({
-  homeId: instance.homeId,
+  workspaceId: instance.workspaceId,
   actorId: instance.personId,
   deviceId: instance.deviceId,
   role: 'window',

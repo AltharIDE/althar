@@ -1714,6 +1714,7 @@ const listed = (overrides: Record<string, unknown> = {}) => ({
   headRepositoryOwner: { login: 'meridian' },
   author: { __typename: 'User', login: 'you', databaseId: 5, name: 'You' },
   reviewDecision: null,
+  mergeable: 'UNKNOWN',
   commits: { nodes: [{ commit: { statusCheckRollup: { state: 'PENDING' } } }] },
   ...overrides,
 })
@@ -1735,6 +1736,7 @@ const SEARCHED = {
           headRepositoryOwner: { login: 'ninemate' },
           author: { __typename: 'User', login: 'ninemate', databaseId: 10, name: null },
           reviewDecision: 'CHANGES_REQUESTED',
+          mergeable: 'CONFLICTING',
           commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
         }),
         listed({
@@ -1744,6 +1746,7 @@ const SEARCHED = {
           isDraft: false,
           author: { __typename: 'Bot', login: 'dependabot', databaseId: 49699333 },
           reviewDecision: 'APPROVED',
+          mergeable: 'MERGEABLE',
           commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
         }),
         listed({
@@ -1752,6 +1755,7 @@ const SEARCHED = {
           state: 'MERGED',
           isDraft: false,
           reviewDecision: 'REVIEW_REQUIRED',
+          mergeable: undefined,
           author: null,
           commits: { nodes: [] },
         }),
@@ -1809,14 +1813,18 @@ describe('GitHub listing pull requests', () => {
           change.forkOwner,
           change.reviewDecision,
           change.checks,
+          change.conflicts,
         ]),
         [
-          [12, 'open', true, 'you', null, null, 'running'],
-          [13, 'open', false, 'ninemate', 'ninemate', 'changes_requested', 'failed'],
-          [14, 'open', false, 'dependabot[bot]', null, 'approved', null],
-          [9, 'merged', false, undefined, null, 'review_required', null],
+          // Whether it conflicts is left out while GitHub works it out, or doesn't say.
+          [12, 'open', true, 'you', null, null, 'running', undefined],
+          [13, 'open', false, 'ninemate', 'ninemate', 'changes_requested', 'failed', true],
+          [14, 'open', false, 'dependabot[bot]', null, 'approved', null, false],
+          [9, 'merged', false, undefined, null, 'review_required', null, undefined],
         ],
       )
+      assert.isFalse('conflicts' in (list.changes[0] ?? {}))
+      assert.match(JSON.stringify(sent[0]?.body), /reviewDecision mergeable/)
       assert.deepInclude(list.changes[1], {
         title: 'Send back won’t restart a dead lead',
         url: 'https://github.com/meridian/api/pull/13',
@@ -1889,6 +1897,7 @@ describe('GitHub as a tracker', () => {
     assignees: [{ id: 5, login: 'you' }],
     labels: ['bug', { name: 'payments' }, { name: null }],
     updated_at: '2026-10-01T08:00:00Z',
+    created_at: '2026-09-28T14:02:11Z',
     ...overrides,
   })
 
@@ -2221,6 +2230,7 @@ describe('GitHub as a tracker', () => {
         labels: ['bug', 'payments'],
         container: 'meridian/api',
         updatedAt: '2026-10-01T08:00:00Z',
+        createdAt: '2026-09-28T14:02:11Z',
       })
       const done = yield* host.issue('meridian/api#13')
       assert.strictEqual(done.status.category, 'done')

@@ -8,9 +8,10 @@ import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { type RelayKey, relayKey, type RelayLinkEvent } from '@althar/transport-node'
 import { Duration, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { said } from '../startup/language'
+import type { TlsToServe } from './phones'
 
 /*
- * Reach this computer from anywhere (Settings › Your account): phones and other computers reach This Mac's home
+ * Reach this computer from anywhere (Settings › Your account): phones and other computers reach This Mac's workspace
  * through Althar's relay when they're away from its network. Signing in turns it on, unless the person turned it off;
  * it is free with an account. This computer makes its relay key once and keeps it, registers it with the person's
  * account, and links with the pass Althar Cloud signs for it, renewed as the link asks. The relayed door uses the same
@@ -18,7 +19,7 @@ import { said } from '../startup/language'
  *
  * What stands in its way is said, never only logged: signed out (the pass lapsed with the sign-in, or this computer was
  * unlinked elsewhere), the cloud or the relay unreached (it keeps trying), refused, or another computer linked with a
- * copy of this one's key, which a new key shuts out. None of it touches the home's own network.
+ * copy of this one's key, which a new key shuts out. None of it touches the workspace's own network.
  */
 
 /**
@@ -34,9 +35,9 @@ export interface RelayCloud {
   /** Who is signed in here, by their account, so a pass can be asked for; null where no one is. */
   readonly who: Effect.Effect<string | null>
   /** Registers this computer's relay key with the person's account, or replaces the one it had (PUT …/relay-key). */
-  readonly registerKey: (homeId: string, publicKey: string) => Effect.Effect<CloudAnswer>
+  readonly registerKey: (workspaceId: string, publicKey: string) => Effect.Effect<CloudAnswer>
   /** A pass for this computer's current relay key, or its renewal (POST …/relay-pass). */
-  readonly pass: (homeId: string) => Effect.Effect<CloudAnswer>
+  readonly pass: (workspaceId: string) => Effect.Effect<CloudAnswer>
   /** A word each time the account here changes: signing in or out, and edits to the person's profile too. */
   readonly changes: Stream.Stream<void>
   /** Which session is kept here: a number that moves with a new sign-in or a sign-out, never a renewal or an edit. */
@@ -45,18 +46,18 @@ export interface RelayCloud {
 
 /**
  * The relay's cloud on the person's session here (`Host.cloud`): althar-cloud's routes for a person's own computer,
- * `PUT /api/me/computers/{home}/relay-key` and `POST /api/me/computers/{home}/relay-pass`.
+ * `PUT /api/me/computers/{workspace}/relay-key` and `POST /api/me/computers/{workspace}/relay-pass`.
  */
 export const relayCloudOf = (cloud: Host['cloud']): RelayCloud => ({
   who: cloud.who,
-  registerKey: (homeId, key) => cloud.authorized(`/me/computers/${homeId}/relay-key`, { method: 'PUT', body: { key } }),
-  pass: (homeId) => cloud.authorized(`/me/computers/${homeId}/relay-pass`, { method: 'POST' }),
+  registerKey: (workspaceId, key) => cloud.authorized(`/me/computers/${workspaceId}/relay-key`, { method: 'PUT', body: { key } }),
+  pass: (workspaceId) => cloud.authorized(`/me/computers/${workspaceId}/relay-pass`, { method: 'POST' }),
   changes: cloud.changes,
   session: cloud.session,
 })
 
 type Standing = Parameters<Host['relayStands']>[0]
-type RelayHost = Pick<Host, 'homeId' | 'relay' | 'relayStands' | 'serveRelay'>
+type RelayHost = Pick<Host, 'workspaceId' | 'relay' | 'relayStands' | 'serveRelay'>
 
 /** The certificate and key phones pinned, as `phones.ts` keeps them. */
 export interface RelayTls {
@@ -138,7 +139,7 @@ export const relayKeyFor = (profile: string, fresh = false) =>
   })
 
 /**
- * What a refusal from the cloud means for the relay (althar-cloud's `/api/me/computers/{home}/…`): never linked, or the
+ * What a refusal from the cloud means for the relay (althar-cloud's `/api/me/computers/{workspace}/…`): never linked, or the
  * account lost its key (register it); the key is another computer's (a fresh one); signed out (401); this computer
  * removed from the account (`home_removed`); linked to another person's account (`not_found`, which no one else can
  * take over); the account erased while it asked (`unknown_actor`); too many of its computers linked, or keys replaced
@@ -192,15 +193,18 @@ export const relayIn = (
   cloud: RelayCloud | undefined,
   tls: Effect.Effect<RelayTls, ApiError>,
   software: string,
-  /** The home's worker port, for a worker that comes through the relay by the home's w- name: none until it opens. */
+  /** The workspace's worker port, for a worker that comes through the relay by the workspace's w- name: none until it opens. */
   workers?: () => ((connection: Duplex, verified: () => void) => void) | null,
 ) =>
   Effect.gen(function* () {
-    if (cloud === undefined) return
+    if (cloud === undefined) return unrelayed
     let kept = yield* readKept(profile)
     // The link and whatever it runs, while the relay is up: closed as it's turned off, signed out of or given a new key.
     let open: Scope.Closeable | undefined
     let attempt: Fiber.Fiber<void> | undefined
+    /** The relay as served, while it is, and the certificate its door serves: given the phones' as it is made again. */
+    let served: Effect.Success<ReturnType<RelayHost['serveRelay']>> | undefined
+    let installed: string | undefined
     let standing: Standing = { on: false, state: 'off' }
     // Who it runs for, and on which session: a change to the account that leaves both as they were (a profile's edit, a
     // new picture) leaves it be.
@@ -222,6 +226,8 @@ export const relayIn = (
       const was = open
       const running = attempt
       open = undefined
+      served = undefined
+      installed = undefined
       attempt = undefined
       return Effect.andThen(
         running === undefined ? Effect.void : Fiber.interrupt(running),
@@ -240,7 +246,7 @@ export const relayIn = (
         let key = given
         const register = Effect.gen(function* () {
           for (let tries = 0; tries < 2; tries += 1) {
-            const answer = yield* cloud.registerKey(host.homeId, key.publicKey)
+            const answer = yield* cloud.registerKey(host.workspaceId, key.publicKey)
             if (answer.ok) {
               yield* remember({ ...kept, registered: key.publicKey })
               return true as const
@@ -259,7 +265,7 @@ export const relayIn = (
           if (registered !== true) return registered
         }
         for (let tries = 0; tries < 2; tries += 1) {
-          const answer = yield* cloud.pass(host.homeId)
+          const answer = yield* cloud.pass(host.workspaceId)
           if (answer.ok) return { pass: answer.body, key }
           const meant = refusedAs(answer)
           if ((meant === 'register' || meant === 'fresh') && tries === 0) {
@@ -301,7 +307,7 @@ export const relayIn = (
         const certificate = yield* tls
         const scope = yield* Scope.make()
         open = scope
-        yield* host
+        served = yield* host
           .serveRelay({
             certificate: Buffer.from(certificate.certificate),
             key: Buffer.from(certificate.key),
@@ -311,7 +317,7 @@ export const relayIn = (
             software,
             ...(workers === undefined ? {} : { workers }),
             // Each renewal the link asks for, from the cloud; where it's refused, the relay stands as that says.
-            renewal: cloud.pass(host.homeId).pipe(
+            renewal: cloud.pass(host.workspaceId).pipe(
               Effect.flatMap((answer): Effect.Effect<unknown, string> => {
                 if (answer.ok) return Effect.succeed(answer.body)
                 const meant = refusedAs(answer)
@@ -335,8 +341,9 @@ export const relayIn = (
           })
           .pipe(
             Scope.provide(scope),
-            Effect.catch((error) => stand({ on: true, state: 'stopped', problem: error.message })),
+            Effect.catch((error) => Effect.as(stand({ on: true, state: 'stopped', problem: error.message }), undefined)),
           )
+        if (served !== undefined) installed = certificate.certificate
       }).pipe(Effect.catch((error) => stand({ on: true, state: 'stopped', problem: error.message })))
 
     /** As it should stand now: off, signed out, or linking. */
@@ -382,4 +389,17 @@ export const relayIn = (
       outer,
     )
     yield* Effect.addFinalizer(() => close)
+    // A certificate it missed, opening as it was made, or failed to take, it takes as the home looks next.
+    const serving: TlsToServe = (current) =>
+      Effect.suspend(() => {
+        const relay = served
+        if (relay === undefined || installed === current.certificate) return Effect.void
+        return relay
+          .useCertificate({ certificate: Buffer.from(current.certificate), key: Buffer.from(current.key) })
+          .pipe(Effect.tap(() => Effect.sync(() => void (served === relay && (installed = current.certificate)))))
+      }).pipe(Effect.catch((error) => Effect.logWarning('The relay is not served the certificate made again', error.message)))
+    return { serving }
   })
+
+/** Without a relay, nothing to give a certificate made again. */
+const unrelayed: { readonly serving: TlsToServe } = { serving: () => Effect.void }

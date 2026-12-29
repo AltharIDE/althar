@@ -6,7 +6,7 @@ import { Effect, Schema } from 'effect'
 
 import { configuredHome } from '../config/configuration'
 import { HostError, fileErrorCode } from '../config/errors'
-import { initializeHome, type HostDependencies } from '../home/home'
+import { initializeWorkspace, type HostDependencies } from '../workspace/workspace'
 import type { HostOptions } from '../config/options'
 import { privateDirectory, readPrivate, writePrivate } from '../config/privateFiles'
 import type { ServiceCommands } from '../service/service'
@@ -32,11 +32,12 @@ const Event = Schema.Struct({
   step: Step,
   state: Schema.Literals(['started', 'done', 'failed']),
   code: Schema.optional(Schema.String),
-  homeId: Schema.optional(Schema.String),
+  workspaceId: Schema.optional(Schema.String),
   hostDeviceId: Schema.optional(Schema.String),
   apiVersion: Schema.optional(Schema.Int),
   version: Schema.optional(Schema.String),
-})
+  // The bootstrap protocol's: a desktop of another release reads it, and this setup's state keeps it, by its key from before.
+}).pipe(Schema.encodeKeys({ workspaceId: 'homeId' }))
 type Event = typeof Event.Type
 const Plan = Schema.Struct({ node: Schema.String, entry: Schema.String, manifest: Schema.String, key: Schema.String })
 type Plan = typeof Plan.Type
@@ -116,7 +117,7 @@ export const setupStatus = async (options: HostOptions, system: SetupSystem = de
         : last?.state === 'failed'
           ? 'failed'
           : 'interrupted'
-  return { protocol: 1, state: status, events: state.events, rawOutput: await readOutput(root) }
+  return { protocol: 1, state: status, events: state.events.map((one) => Schema.encodeSync(Event)(one)), rawOutput: await readOutput(root) }
 }
 
 const launch = async (options: HostOptions, commands: ServiceCommands, plan: Plan, system: SetupSystem) => {
@@ -200,8 +201,8 @@ const runSetup = async (
   const report = async (entry: Omit<Event, 'protocol'>) => {
     const event: Event = { protocol: 1, ...entry }
     events.push(event)
-    await writePrivate(statePath(root), JSON.stringify({ protocol: 1, plan, events }), true)
-    out(`${JSON.stringify(event)}\n`)
+    await writePrivate(statePath(root), JSON.stringify(Schema.encodeSync(State)({ protocol: 1, plan, events })), true)
+    out(`${JSON.stringify(Schema.encodeSync(Event)(event))}\n`)
   }
   const run: NonNullable<ServiceCommands['run']> = async (file, args, env) => {
     try {
@@ -219,10 +220,10 @@ const runSetup = async (
     if (!events.some((entry) => entry.step === 'setup')) {
       await report({ step, state: 'started' })
       const signedBootstrap = await verify(plan)
-      const initialized = await Effect.runPromise(initializeHome({ ...options, projects: [] }, dependencies))
+      const initialized = await Effect.runPromise(initializeWorkspace({ ...options, projects: [] }, dependencies))
       const configured = await Effect.runPromise(configuredHome(options))
       await system.install({ ...configured, start: false }, { ...commands, run }, { signedBootstrap })
-      await report({ step, state: 'done', homeId: initialized.homeId })
+      await report({ step, state: 'done', workspaceId: initialized.workspaceId })
     }
     step = 'start'
     if (!events.some((entry) => entry.step === 'start')) {
@@ -234,8 +235,8 @@ const runSetup = async (
     step = 'identity'
     await report({ step, state: 'started' })
     const identity = await Effect.runPromise(system.ready(options.profile, true))
-    if (identity.homeId !== events.find((entry) => entry.step === 'setup' && entry.state === 'done')?.homeId)
-      throw failure('IdentityMismatch', 'The running service does not match the initialized home.')
+    if (identity.workspaceId !== events.find((entry) => entry.step === 'setup' && entry.state === 'done')?.workspaceId)
+      throw failure('IdentityMismatch', 'The running service does not match the initialized workspace.')
     await report({ ...identity, step, state: 'done' })
   } catch (error) {
     const code =
@@ -252,7 +253,7 @@ const runSetup = async (
   }
 }
 
-export const setupHome = async (
+export const setupWorkspace = async (
   options: HostOptions,
   commands: ServiceCommands,
   out: (line: string) => void,
@@ -264,13 +265,13 @@ export const setupHome = async (
     return new HostError({ code: 'InvalidConfig', message: issue.message })
   }
   try {
-    if (process.getuid?.() === 0) throw failure('DedicatedUserRequired', 'Set up the home in its dedicated account.')
+    if (process.getuid?.() === 0) throw failure('DedicatedUserRequired', 'Set up the workspace in its dedicated account.')
     const root = await privateDirectory(folder(options), true)
     const mode = options.setup?.mode
     const state = await readState(root)
     const done = state?.events.at(-1)
     if (done?.step === 'identity' && done.state === 'done') {
-      out(`${JSON.stringify(done)}\n`)
+      out(`${JSON.stringify(Schema.encodeSync(Event)(done))}\n`)
       return
     }
     const manifest = options.setup?.manifest

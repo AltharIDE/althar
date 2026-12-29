@@ -147,7 +147,8 @@ describe('a lead settling its task as the person says', () => {
       }
       assert.match(
         yield* callTool(lead, 'settle_task', { how: 'done' }),
-        /^Nothing changed: retry-the-checkout is a change: it is done once its pull request merges/,
+        // A draft hasn't run, so its lead hasn't finished: Done waits on it, as the card's does.
+        /^Nothing changed: retry-the-checkout can’t be marked done yet: it is still at work/,
       )
       // Without a task of its own, it names one.
       assert.strictEqual(

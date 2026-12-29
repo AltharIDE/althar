@@ -65,7 +65,7 @@ const setUpsOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* until(
-      sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId}`,
+      sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
       (rows) => rows.length > 0 && rows.every((row) => row.setup !== null),
     )
   })
@@ -127,7 +127,7 @@ describe('a task whose worktree the person deleted', () => {
       // Marked gone as of then, as a removed one is: its header says it is coming back, and nothing removes it, until it is
       // set up again.
       const sql = yield* SqlClient.SqlClient
-      const [row] = yield* sql<{ cleanedAt: string | null }>`SELECT cleaned_at FROM workspaces WHERE task_id = ${task.taskId}`
+      const [row] = yield* sql<{ cleanedAt: string | null }>`SELECT cleaned_at FROM folders WHERE task_id = ${task.taskId}`
       assert.isNotNull(row?.cleanedAt ?? null)
     }).pipe(Effect.provide(runtime())),
   )
@@ -223,21 +223,21 @@ describe('a file sent to a finished task whose folder was removed', () => {
         const { client, grant, sql } = yield* connected
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
         const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Add a retry' })
-        const [workspace] = yield* until(
-          sql<{ path: string; setup: string | null }>`SELECT path, setup FROM workspaces WHERE task_id = ${task.id}`,
+        const [folder] = yield* until(
+          sql<{ path: string; setup: string | null }>`SELECT path, setup FROM folders WHERE task_id = ${task.id}`,
           (rows) => rows.length > 0 && rows.every((row) => row.setup !== null),
         )
-        const worktree = workspace?.path ?? ''
+        const worktree = folder?.path ?? ''
         writeFileSync(join(worktree, 'retry.ts'), 'retry\n')
         git(worktree, 'add', '.')
         git(worktree, 'commit', '-q', '-m', 'Add a retry')
         // Merged and settled four days ago: past Smart's wait for a merged change, so Clean up takes its folder.
         const at = new Date(Date.now() - 4 * 86_400_000).toISOString()
-        yield* sql`UPDATE workspaces SET branched_at = ${at} WHERE task_id = ${task.id}`
+        yield* sql`UPDATE folders SET branched_at = ${at} WHERE task_id = ${task.id}`
         yield* sql`UPDATE tasks SET state = 'done', settled_at = ${at}, seen_at = NULL, opened_at = NULL WHERE id = ${task.id}`
         const freed = yield* client.CleanUpFolders({ commandId: commandId() })
         assert.strictEqual(freed.failed, 0)
-        const [gone] = yield* sql<{ state: string }>`SELECT state FROM workspaces WHERE task_id = ${task.id}`
+        const [gone] = yield* sql<{ state: string }>`SELECT state FROM folders WHERE task_id = ${task.id}`
         assert.strictEqual(gone?.state, 'cleaned')
 
         // A file that can't be sent is refused before anything comes back for it.
@@ -255,7 +255,7 @@ describe('a file sent to a finished task whose folder was removed', () => {
           }),
         )
         assert.isTrue(Exit.isFailure(refused))
-        const [still] = yield* sql<{ state: string }>`SELECT state FROM workspaces WHERE task_id = ${task.id}`
+        const [still] = yield* sql<{ state: string }>`SELECT state FROM folders WHERE task_id = ${task.id}`
         assert.strictEqual(still?.state, 'cleaned')
 
         // The person follows it up, with the log of what broke since.
@@ -287,16 +287,16 @@ describe('a file sent to a finished task whose folder was removed', () => {
         const root = repository()
         const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(root) })
         const task = yield* client.CreateTask({ commandId: commandId(), projectId: project.id, title: 'Add a retry' })
-        const [workspace] = yield* until(
+        const [folder] = yield* until(
           sql<{ path: string; branch: string; setup: string | null }>`
-            SELECT path, branch, setup FROM workspaces WHERE task_id = ${task.id}`,
+            SELECT path, branch, setup FROM folders WHERE task_id = ${task.id}`,
           (rows) => rows.length > 0 && rows.every((row) => row.setup !== null),
         )
         // On a branch of its own, deleted by hand with its folder.
-        yield* sql`UPDATE workspaces SET branched_at = ${new Date().toISOString()} WHERE task_id = ${task.id}`
-        rmSync(workspace?.path ?? '', { recursive: true, force: true })
+        yield* sql`UPDATE folders SET branched_at = ${new Date().toISOString()} WHERE task_id = ${task.id}`
+        rmSync(folder?.path ?? '', { recursive: true, force: true })
         git(root, 'worktree', 'prune')
-        git(root, 'branch', '-D', workspace?.branch ?? '')
+        git(root, 'branch', '-D', folder?.branch ?? '')
         const from = mkdtempSync(join(tmpdir(), 'althar-downloads-'))
         writeFileSync(join(from, 'build.log'), 'error\n')
         const sent = yield* Effect.exit(

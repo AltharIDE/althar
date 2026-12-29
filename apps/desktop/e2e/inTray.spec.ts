@@ -40,6 +40,8 @@ declare global {
   var inTraySaid: Array<{ title: string; body: string; silent: boolean }> | undefined
   // The window Quit asked in, by its id.
   var asking: number | undefined
+  // A click on Althar's mark in the tray, which a spec can't press (main/edge/edgeWindows.ts).
+  var altharClickMark: (() => void) | undefined
 }
 
 /** Catches the main process's notifications rather than showing them: not every desktop shows them. */
@@ -52,17 +54,22 @@ const catchNotifications = (electronApp: ElectronApplication) =>
     }
   })
 
-/** The tray's sheet, shown as a click on Althar's mark shows it. */
+/** The tray's sheet's page, if it is made. */
+const sheetPage = (electronApp: ElectronApplication) => electronApp.windows().find((page) => page.url().includes('place=menu'))
+
+/** The tray's sheet, made and shown as a click on Althar's mark makes and shows it. */
 const traySheet = async (electronApp: ElectronApplication) => {
-  await electronApp.evaluate(({ BrowserWindow }) => {
-    const sheet = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().includes('place=menu'))
-    if (sheet === undefined) throw new Error('The tray’s sheet is made as Althar starts.')
-    sheet.show()
-    sheet.focus()
-  })
-  const sheet = electronApp.windows().find((page) => page.url().includes('place=menu'))
-  if (sheet === undefined) throw new Error('The tray’s sheet has no page.')
-  return sheet
+  await electronApp.evaluate(() => globalThis.altharClickMark?.())
+  await expect.poll(() => sheetPage(electronApp) !== undefined).toBe(true)
+  // Shown once drawn, as a click shows it.
+  await expect
+    .poll(() =>
+      electronApp.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().some((window) => window.webContents.getURL().includes('place=menu') && window.isVisible()),
+      ),
+    )
+    .toBe(true)
+  return sheetPage(electronApp)!
 }
 
 /** The turns by their state: the lead's is delivered while it works, and interrupted once Quit stops it. */
@@ -93,6 +100,8 @@ test('Closing the last window with a lead at work leaves Althar in the tray, say
       .toEqual([{ title: 'Althar is still working', body: 'It’s in the system tray.', silent: true }])
     expect(child.exitCode).toBeNull()
     expect(turns(home)).toContainEqual({ state: 'delivered', n: 1 })
+    // The tray's sheet isn't made until it is wanted: no page of it, and its own process, sits hidden while Althar works.
+    expect(sheetPage(electronApp)).toBeUndefined()
 
     // Opened again from the tray: the lead is still at work, and nothing asks.
     const sheet = await traySheet(electronApp)

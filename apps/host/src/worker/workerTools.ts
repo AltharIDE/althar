@@ -278,6 +278,28 @@ export const installTool = async (
   out(`path\t${join(target, 'bin')}\n`)
 }
 
+/**
+ * A tool for a program an MCP server starts (worker/workerCheck.ts's `checkPrograms`), whatever its version: the newest
+ * installed already, with no network, else its maker's newest release (Node's newest LTS). Its folder of programs.
+ */
+export const anyTool = async (root: string, name: KnownTool, fetcher: ToolFetch = fetch) => {
+  const tools = join(root, name)
+  const have = (await fs.readdir(tools).catch(() => [] as string[])).filter((one) => !one.startsWith('.')).sort(newestFirst)[0]
+  if (have !== undefined) return join(tools, have, 'bin')
+  let bin: string | undefined
+  await installTool(
+    root,
+    name,
+    name === 'node' ? 'lts' : 'latest',
+    (text) => {
+      bin = /^path\t(.+)$/mu.exec(text)?.[1] ?? bin
+    },
+    fetcher,
+  )
+  if (bin === undefined) throw failed(`${NAMES[name]} wasn’t installed.`)
+  return bin
+}
+
 /** `worker tools <name@version>…`: each installed, in order; the first that can't be stops it, with why. */
 export const installTools = async (root: string, specs: ReadonlyArray<string>, out: (text: string) => void, fetcher: ToolFetch = fetch) => {
   for (const spec of specs) {

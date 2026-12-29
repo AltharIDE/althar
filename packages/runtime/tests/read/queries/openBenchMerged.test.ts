@@ -100,7 +100,7 @@ describe('opening with tasks whose pull requests merged (bench)', () => {
         git(clone, 'push', '-q', 'origin', 'main')
         git(working, 'fetch', '-q', bare, 'main')
         git(working, 'merge', '-q', '--no-edit', 'FETCH_HEAD')
-        const [kept] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM workspaces WHERE state = 'ready'`
+        const [kept] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM folders WHERE state = 'ready'`
         say(`seeded ${many} merged tasks in ${(performance.now() - from).toFixed(0)} ms, worktrees ready ${kept?.n ?? 0}`)
         const [task] = yield* sql<{ threadId: string }>`SELECT t.id AS thread_id FROM threads t WHERE t.kind = 'task' LIMIT 1`
         const queries = yield* Queries

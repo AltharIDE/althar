@@ -83,9 +83,9 @@ const reviewTask = (projectId: string) =>
     const [task] = yield* sql<{ id: string; threadId: string }>`
       SELECT k.id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
       WHERE k.project_id = ${projectId} ORDER BY k.created_at DESC LIMIT 1`
-    const [workspace] = yield* sql<{ path: string; trust: string | null }>`
-      SELECT path, trust FROM workspaces WHERE task_id = ${task?.id ?? ''}`
-    return { task: task ?? assert.fail('no task'), workspace: workspace ?? assert.fail('no workspace') }
+    const [folder] = yield* sql<{ path: string; trust: string | null }>`
+      SELECT path, trust FROM folders WHERE task_id = ${task?.id ?? ''}`
+    return { task: task ?? assert.fail('no task'), folder: folder ?? assert.fail('no folder') }
   })
 
 const notices = (threadId: string) =>
@@ -102,7 +102,7 @@ describe('Run it', () => {
       return Effect.gen(function* () {
         const { projectId, coordinator } = yield* project(at.working)
         yield* callTool(coordinator, 'review_pull_request', { pull_request: `#${pull.number}`, lead: { agent: 'claude-code' } })
-        const { task, workspace } = yield* reviewTask(projectId)
+        const { task, folder } = yield* reviewTask(projectId)
         yield* until(
           Effect.map(items(task.threadId), (all) => all.filter((item) => item.kind === 'agent_message')),
           (all) => all.length > 0,
@@ -111,15 +111,15 @@ describe('Run it', () => {
         // Only reading, it gets the tools a review gets; asked to run with nothing said, its lead is told to ask.
         assert.notInclude(yield* listTools(lead), 'run_project')
         assert.include(yield* callTool(lead, 'run_it', {}), 'Ask them: Run safely')
-        assert.isNull((yield* reviewTask(projectId)).workspace.trust)
+        assert.isNull((yield* reviewTask(projectId)).folder.trust)
 
         // Run safely: its lockfile installs with scripts off, the base branch's registry in place of the one it wrote.
         const ran = yield* (yield* Reviews).runIt({ taskId: task.id, how: 'safe' })
         assert.strictEqual(ran.kind, 'ran')
         if (ran.kind === 'ran') assert.include(ran.said, 'installed with `npm ci --ignore-scripts --no-audit --no-fund`')
-        assert.strictEqual(readFileSync(join(workspace.path, '.npmrc'), 'utf8'), 'registry=https://registry.npmjs.org/\n')
-        assert.isTrue(existsSync(join(workspace.path, 'node_modules')) || ran.kind === 'ran')
-        assert.strictEqual((yield* reviewTask(projectId)).workspace.trust, 'safe')
+        assert.strictEqual(readFileSync(join(folder.path, '.npmrc'), 'utf8'), 'registry=https://registry.npmjs.org/\n')
+        assert.isTrue(existsSync(join(folder.path, 'node_modules')) || ran.kind === 'ran')
+        assert.strictEqual((yield* reviewTask(projectId)).folder.trust, 'safe')
         assert.strictEqual((yield* reviewBriefOf(task.id))?.trust, 'safe')
         assert.isTrue((yield* notices(task.threadId)).some((title) => title.startsWith('Runs PR #1 safely')))
         // Its lead starts afresh to run it: no longer a reader, still untrusted and offline.
@@ -134,7 +134,7 @@ describe('Run it', () => {
         const instance = yield* Instance
         const stopped = yield* (yield* Reviews).stopRunning({ taskId: task.id, actorId: instance.personId })
         assert.strictEqual(stopped, 'Stopped running PR #1: its copy is read only again, and its lead reads it only.')
-        assert.isNull((yield* reviewTask(projectId)).workspace.trust)
+        assert.isNull((yield* reviewTask(projectId)).folder.trust)
         assert.isUndefined((yield* reviewBriefOf(task.id))?.trust)
         assert.notInclude(yield* listTools(lead), 'run_project')
         assert.isTrue((yield* notices(task.threadId)).includes(stopped))
@@ -158,18 +158,18 @@ describe('Run it', () => {
       const { task } = yield* reviewTask(projectId)
       const ran = yield* (yield* Reviews).runIt({ taskId: task.id })
       assert.deepInclude(ran, { kind: 'ran', trust: 'full' })
-      assert.strictEqual((yield* reviewTask(projectId)).workspace.trust, 'full')
+      assert.strictEqual((yield* reviewTask(projectId)).folder.trust, 'full')
       yield* until(
         Effect.sync(() => sessionMetas.at(-1)),
         (meta) => meta?.role === 'lead' && meta.options?.untrusted !== true,
       )
       // Its lead is told the Compose stack its folder names, as its setup, runs and teardown are: this test's lead, in its folder.
-      const { workspace } = yield* reviewTask(projectId)
+      const { folder } = yield* reviewTask(projectId)
       const [lead] = yield* until(
-        Effect.sync(() => launches.filter((one) => one.env.ALTHAR_WORKER !== undefined && one.cwd.startsWith(workspace.path)).slice(-1)),
+        Effect.sync(() => launches.filter((one) => one.env.ALTHAR_WORKER !== undefined && one.cwd.startsWith(folder.path)).slice(-1)),
         (found) => found.length === 1,
       )
-      assert.strictEqual(lead?.env[COMPOSE], composeOf(dirname(workspace.path)))
+      assert.strictEqual(lead?.env[COMPOSE], composeOf(dirname(folder.path)))
       // The setting answers the question for outside code, and only that.
       assert.strictEqual(yield* runOutside, 'ask')
       yield* setRunOutside('safe')

@@ -15,7 +15,7 @@ import { alertSounds, playSound } from './sounds'
  * the icon the person gave the app, shown on the Dock; an editor's icon, as
  * the Finder draws it; the Mac's alert sounds a notification can play; and a
  * token on the clipboard, while connecting a service waits for one. A window
- * on another computer's home reads none of this computer's editors or its
+ * on another computer's workspace reads none of this computer's editors or its
  * clipboard.
  */
 
@@ -23,7 +23,7 @@ export interface SystemOptions {
   /** The folder main runs from in the build, which the icons' pictures are found from. */
   readonly here: string
   readonly profile: () => string
-  /** Whether a window's home, by its web contents' id, is this computer's. */
+  /** Whether a window's workspace, by its web contents' id, is this computer's. */
   readonly onThisComputer: (id: number) => boolean
 }
 
@@ -96,7 +96,7 @@ export const answerSystem = ({ here, profile, onThisComputer }: SystemOptions) =
   answer('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
 
   // A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone. Only this
-  // computer's own windows read it: a window on a home draws what the home sends, and the person pastes there.
+  // computer's own windows read it: a window on a workspace draws what the workspace sends, and the person pastes there.
   answerLocal(onThisComputer, 'althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
 
   return {

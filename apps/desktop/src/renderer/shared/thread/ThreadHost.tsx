@@ -17,6 +17,7 @@ import {
   type CanvasRef,
   DocPanel,
   type DocRef,
+  type ShownFile,
   type FoundCode,
   type ImageRef,
   Lightbox,
@@ -28,6 +29,7 @@ import {
   useThreadShell,
   Workbench,
 } from '@althar/ui/thread'
+import { isShownFormat } from '@althar/ui/files'
 import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
@@ -43,6 +45,7 @@ import { useImagesFollow } from '../code/finds'
 import { foundRead } from '../code/finds'
 import { isTable, wholePath } from '../items/handed'
 import { type CodeOpen, useChangedFile, useCodeHost } from '../code/codeHost'
+import { FileBeside } from '../files/FileBeside'
 import { TableDocument } from './TableDocument'
 
 /*
@@ -50,7 +53,8 @@ import { TableDocument } from './TableDocument'
  * picture opens in the lightbox, with the rest of its set a key away; a
  * document, and a file an agent names, on the conversation's workbench
  * beside the thread, one at a time, as wide as the person drags it. A
- * document is read again as the agent edits it (DocumentPanel). Opening
+ * document is read again as the agent edits it (DocumentPanel), and so is a
+ * file shown as what it is, a PDF or a workbook (FileBeside). Opening
  * another from the thread replaces what is there; a file opened from inside
  * the document goes on top of it, with Back. Escape or Close gives focus
  * back to what opened it. Where the conversation has pages (ADR-100), its
@@ -94,14 +98,15 @@ export interface ThreadHost {
   readonly bench: BenchWidth
   /**
    * The workbench, with what is open on it: the document `docPanel` draws,
-   * and the file open, on top of the document where it was opened from it;
+   * or the file shown as what it is, read again at each new version
+   * `versionOf` says, and the code open, on top of the document where it was opened from it;
    * nothing where neither is open. Where it opens over something to the
    * conversation's right, as the board beside it, it is dragged by its end
    * (by its start, `edge`, where what it opens over is on the conversation's
    * left), within the `room` there, leaving `keep` of it; where it would leave less,
    * as in a small window, it takes the whole room, to the window's edge.
    */
-  readonly workbench: (docPanel: ReactNode, over?: WorkbenchOverlay) => ReactNode | undefined
+  readonly workbench: (docPanel: ReactNode, over?: WorkbenchOverlay, versionOf?: (whole: string) => string) => ReactNode | undefined
 }
 
 /** Where the project can lay the active conversation’s workbench over the board. */
@@ -114,14 +119,21 @@ export const BoardWorkbench = createContext<{
 export function ConversationFace({
   host,
   documentPanel = null,
+  versionOf,
   ...props
-}: Omit<ComponentProps<typeof TaskFace>, 'panel' | 'panelWidth'> & { host: ThreadHost; documentPanel?: ReactNode }) {
+}: Omit<ComponentProps<typeof TaskFace>, 'panel' | 'panelWidth'> & {
+  host: ThreadHost
+  documentPanel?: ReactNode
+  /** What each file of the thread's was last changed by, so one open follows its edits (documentVersions). */
+  versionOf?: (whole: string) => string
+}) {
   const board = useContext(BoardWorkbench)
-  if (board === null) return <TaskFace {...props} panel={host.workbench(documentPanel)} panelWidth={host.bench.width} />
+  if (board === null)
+    return <TaskFace {...props} panel={host.workbench(documentPanel, undefined, versionOf)} panelWidth={host.bench.width} />
   return (
     <>
       <TaskFace {...props} />
-      {createPortal(host.workbench(documentPanel, board.over), board.target)}
+      {createPortal(host.workbench(documentPanel, board.over, versionOf), board.target)}
     </>
   )
 }
@@ -134,12 +146,18 @@ export function ConversationFace({
  */
 export const useThreadHost = (
   documents = true,
-  code: { readonly threadId: string | null; readonly taskId: string | null } | null = null,
+  code: {
+    readonly threadId: string | null
+    readonly taskId: string | null
+    /** Its files are on a worker, where no app here opens them. */
+    readonly away?: boolean
+  } | null = null,
   page: ThreadPage | null = null,
   conversation = true,
 ): ThreadHost => {
   const [pictures, setPictures] = useState<{ readonly set: readonly ImageRef[]; readonly at: number } | null>(null)
   const [doc, setDoc] = useState<DocRef | null>(null)
+  const [filed, setFile] = useState<{ readonly file: ShownFile; readonly threadId: string } | null>(null)
   const [opened, setOpen] = useState<(CodeOpen & { readonly threadId: string | null }) | null>(null)
   const [canvas, setCanvas] = useState<(OpenCanvas & { readonly threadId: string | null }) | null>(null)
   const owner = page?.owner ?? null
@@ -161,6 +179,7 @@ export const useThreadHost = (
   useEffect(() => {
     if (!beside) return
     setDoc(null)
+    setFile(null)
     setOpen(null)
     setCanvas(null)
   }, [beside])
@@ -171,12 +190,17 @@ export const useThreadHost = (
   const pageBench = useBenchWidth(undefined, PAGE_BENCH)
   const threadId = code?.threadId ?? null
   // The canvas open is the thread's: another conversation opens its own.
+  const file = filed !== null && filed.threadId === threadId ? filed.file : null
   const shownCanvas = canvas !== null && canvas.threadId === threadId ? canvas : null
-  // A canvas is as wide as a page: it is often one.
-  const bench = beside || shownCanvas !== null ? pageBench : docBench
+  // A canvas is as wide as a page: it is often one, as a file's pages and sheets are.
+  const bench =
+    beside || shownCanvas !== null || (opened === null ? file !== null : opened.found.kind === 'file' && isShownFormat(opened.found.path))
+      ? pageBench
+      : docBench
   const openCanvas = useCallback(
     (canvasId: string, version: number | null, follow: boolean) => {
       setDoc(null)
+      setFile(null)
       setOpen(null)
       if (owner !== null && pages.where(owner) === 'beside') pages.hide(owner)
       setCanvas({ canvasId, version, follow, threadId })
@@ -189,6 +213,7 @@ export const useThreadHost = (
   const openCode = (found: FoundCode, from: HTMLElement | null) => {
     const onTop = from?.closest('[data-workbench]') != null
     if (!onTop) setDoc(null)
+    if (!onTop) setFile(null)
     if (!onTop) setCanvas(null)
     hidePage()
     setOpen({ found, from, onTop, threadId })
@@ -196,12 +221,14 @@ export const useThreadHost = (
   const coded = useCodeHost({
     threadId,
     taskId: code?.taskId ?? null,
+    away: code?.away === true,
     open,
     onOpen: openCode,
     onClose: () => setOpen(null),
     onCloseAll: () => {
       setOpen(null)
       setDoc(null)
+      setFile(null)
     },
   })
   const shell = useMemo<ThreadShell>(
@@ -213,6 +240,7 @@ export const useThreadHost = (
             openDoc: (opened: DocRef) => {
               setOpen(null)
               setCanvas(null)
+              setFile(null)
               setDoc(opened)
               if (owner !== null && pages.where(owner) === 'beside') pages.hide(owner)
             },
@@ -230,8 +258,16 @@ export const useThreadHost = (
       ...(threadId === null
         ? {}
         : {
+            openFile: (opened: ShownFile) => {
+              setOpen(null)
+              setCanvas(null)
+              setDoc(null)
+              setFile({ file: opened, threadId })
+              if (owner !== null && pages.where(owner) === 'beside') pages.hide(owner)
+            },
             openCanvas: (ref: CanvasRef) => {
               setDoc(null)
+              setFile(null)
               setOpen(null)
               if (owner !== null && pages.where(owner) === 'beside') pages.hide(owner)
               setCanvas({ canvasId: ref.canvasId, version: ref.version, follow: false, threadId })
@@ -241,12 +277,25 @@ export const useThreadHost = (
     }),
     [documents, coded.shell, page, owner, threadId, shownCanvas?.canvasId, savePicture],
   )
-  const workbench: ThreadHost['workbench'] = (docPanel, over) => {
+  const workbench: ThreadHost['workbench'] = (given, over, versionOf) => {
     // Over something, a sliver of it beside the panel is of no use: the panel takes it all, as wide as it can be.
     const whole = over !== undefined && bench.width > over.room - over.keep
     const max = over === undefined ? bench.max : whole ? over.room : over.room - over.keep
     const width = whole ? max : Math.min(bench.width, max)
-    const file = coded.panel(width)
+    const open = coded.panel(width, versionOf?.('') ?? '')
+    const docPanel =
+      file !== null && threadId !== null ? (
+        <FileBeside
+          key={`${file.source ?? file.path}`}
+          threadId={threadId}
+          file={file}
+          version={versionOf?.(file.source ?? file.path) ?? ''}
+          away={code?.away === true}
+          onClose={() => setFile(null)}
+        />
+      ) : (
+        given
+      )
     const shown =
       beside && page !== null ? (
         <PageView owner={page.owner} kind={page.kind} draft={page.draft} where="beside" onDock={page.onDock} />
@@ -260,7 +309,7 @@ export const useThreadHost = (
           onClose={() => setCanvas(null)}
         />
       ) : null
-    if ((docPanel === null || docPanel === undefined || docPanel === false) && file === null && shown === null) return undefined
+    if ((docPanel === null || docPanel === undefined || docPanel === false) && open === null && shown === null) return undefined
     return (
       <Workbench
         width={width}
@@ -277,8 +326,8 @@ export const useThreadHost = (
         <ThreadShellProvider value={shell}>
           {shown ?? (
             <>
-              {docPanel !== null && docPanel !== undefined && docPanel !== false && <div hidden={file !== null}>{docPanel}</div>}
-              {file}
+              {docPanel !== null && docPanel !== undefined && docPanel !== false && <div hidden={open !== null}>{docPanel}</div>}
+              {open}
             </>
           )}
         </ThreadShellProvider>

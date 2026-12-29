@@ -37,7 +37,7 @@ const connect: MethodDefinition<Buffer, Buffer> = {
 }
 
 interface HomeWorkerTransport {
-  readonly homeId: string
+  readonly workspaceId: string
   readonly certificateAuthorityPem: Buffer
   readonly certificatePem: Buffer
   readonly privateKeyPem: Buffer
@@ -75,8 +75,8 @@ const frame = (payload: HomeFrame['payload']) => Buffer.from(toBinary(HomeFrameS
 
 export const workerCertificateFingerprint = (der: Uint8Array): string => createHash('sha256').update(der).digest('hex')
 /**
- * A worker's own key, as a home that signs its workers' certificates enrolls it: its public key (SPKI DER), so the same
- * worker keeps its identity through a certificate signed again. Its home's authority must still have signed the certificate.
+ * A worker's own key, as a workspace that signs its workers' certificates enrolls it: its public key (SPKI DER), so the same
+ * worker keeps its identity through a certificate signed again. Its workspace's authority must still have signed the certificate.
  */
 export const workerKeyFingerprint = (spki: Uint8Array): string => `key:${createHash('sha256').update(spki).digest('hex')}`
 
@@ -110,8 +110,8 @@ const fail = (call: ServerDuplexStream<Buffer, Buffer>, code: status, message: s
 /**
  * A connection that came some other way, its TLS not yet begun, as Althar's relay brings a worker's
  * (apps/relay/PROTOCOL.md, section 9), handed to the listener: the same mutual TLS, certificates and services as one on
- * its port. `verified` is told once its TLS is through and its certificate is a worker's the home has now; one that
- * never gets there, or whose certificate is the authority's but no worker's the home has (one it removed), is never told.
+ * its port. `verified` is told once its TLS is through and its certificate is a worker's the workspace has now; one that
+ * never gets there, or whose certificate is the authority's but no worker's the workspace has (one it removed), is never told.
  */
 export type InjectWorker = (connection: Duplex, verified: () => void) => void
 
@@ -120,7 +120,7 @@ export const bindWorkerHandshake = async (
   address: string,
   home: HomeWorkerTransport,
 ): Promise<{ port: number; inject: InjectWorker; close: () => void }> => {
-  if (home.certificateAuthorityPem.length === 0) throw new Error('The home needs a certificate authority for enrolled workers')
+  if (home.certificateAuthorityPem.length === 0) throw new Error('The workspace needs a certificate authority for enrolled workers')
   const credentials = ServerCredentials.createSsl(
     home.certificateAuthorityPem,
     [{ cert_chain: home.certificatePem, private_key: home.privateKeyPem }],
@@ -190,7 +190,7 @@ export const bindWorkerHandshake = async (
               workerId = enrolled
               const reply = negotiateWorkerHello(
                 bytes,
-                { homeId: home.homeId, workerId, sessionId: `wsn_${randomUUID().replaceAll('-', '')}` },
+                { workspaceId: home.workspaceId, workerId, sessionId: `wsn_${randomUUID().replaceAll('-', '')}` },
                 diagnostics !== undefined,
                 diagnostics?.renew !== undefined,
                 diagnostics?.appendLog !== undefined,
@@ -355,7 +355,7 @@ export const bindWorkerHandshake = async (
               // Removed while it was away: it hears so in place of a hello, and takes itself off its computer.
               if (standing === 'removed') return void call.write(removedFrame(), () => call.end())
               if (standing === 'unknown') return fail(call, status.UNAUTHENTICATED, 'The worker certificate is not enrolled')
-              agentWorkers.connect(call, home.homeId, enrolledNow)
+              agentWorkers.connect(call, home.workspaceId, enrolledNow)
             },
             (error) => {
               if (call.cancelled) return
@@ -412,7 +412,7 @@ export const bindWorkerHandshake = async (
           socket.on('error', () => socket.destroy())
           connection.once('close', () => socket.destroy())
           if (!socket.authorized) return socket.destroy()
-          // Through only as a worker the home has now: one it removed, whose certificate is still the home's authority's,
+          // Through only as a worker the workspace has now: one it removed, whose certificate is still the workspace's authority's,
           // is still answered (that it was removed), but within the door's limits for one not through, and let go there.
           if (enrolledBy(home, socket.getPeerCertificate().raw)() !== undefined) verified()
           injector.injectConnection(socket)

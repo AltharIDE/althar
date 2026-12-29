@@ -94,7 +94,7 @@ describe('a sign-in’s state, as the door draws it', () => {
     expect(leftOf('2026-12-06T10:10:00.000Z', Date.parse('2026-12-06T10:11:00.000Z'))).toBe('0:00')
     expect(stepOf({ state: 'expired' }, 'KX4-27Q', 0)).toEqual({ kind: 'ranOut', code: 'KX4-27Q' })
     expect(stepOf({ state: 'stopped' }, null, 0)).toEqual({ kind: 'stopped' })
-    // A newer home's state this window doesn't know: said, never drawn as something it isn't.
+    // A newer workspace's state this window doesn't know: said, never drawn as something it isn't.
     expect(stepOf({ state: 'unknown' }, null, 0).kind).toBe('failed')
   })
 

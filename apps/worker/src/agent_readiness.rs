@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use crate::wire::{
     AgentWorkerAgentStart, AgentWorkerModel, AgentWorkerModels, AgentWorkerReadiness,
-    AgentWorkerTool,
+    AgentWorkerServerProgram, AgentWorkerTool,
 };
 
 /*
@@ -18,6 +18,8 @@ use crate::wire::{
  *   model    <provider>  <id>  <name>
  *   agent    <provider>  starts
  *   agent    <provider>  fails   <why, in its own words>
+ *   program  <name>  at  <path>   where it has a program its home's MCP servers start (`althar-host worker programs`)
+ *   program  <name>  missing
  *
  * Read again at each hello and every fourth heartbeat, as `signed-in` is, so the home hears within seconds what changed.
  */
@@ -27,6 +29,26 @@ const TOOLS: usize = 64;
 const MODELS: usize = 96;
 const FIELD: usize = 200;
 const FIX: usize = 4096;
+/// The most programs its home asks for, and it says where it has.
+pub(crate) const PROGRAMS: usize = 32;
+const PATH: usize = 1024;
+
+/// A program an MCP server starts, as its home asks for it: a bare name, or an absolute path.
+pub(crate) fn server_program(name: &str) -> bool {
+    match name.strip_prefix('/') {
+        Some(rest) => !rest.is_empty() && name.len() <= PATH && !name.chars().any(char::is_control),
+        None => {
+            name.len() <= 64
+                && name
+                    .chars()
+                    .next()
+                    .is_some_and(|first| first.is_ascii_alphanumeric())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+        }
+    }
+}
 
 fn field(value: &str, limit: usize) -> Option<String> {
     let value = value.trim();
@@ -99,10 +121,30 @@ pub(crate) fn readiness_from(path: &Path, providers: &[String]) -> Option<AgentW
                     models.push(AgentWorkerModel { id, name });
                 }
             }
+            ["program", name, "at", path] => program(&mut readiness, name, path),
+            ["program", name, "missing"] => program(&mut readiness, name, ""),
             _ => {}
         }
     }
     checked.then_some(readiness)
+}
+
+/// Where it has a program its home asked for, kept once for each: the first line for it stands. A path is absolute.
+fn program(readiness: &mut AgentWorkerReadiness, name: &str, path: &str) {
+    if readiness.server_programs.len() >= PROGRAMS
+        || !server_program(name)
+        || !(path.is_empty() || (path.starts_with('/') && field(path, PATH).is_some()))
+        || readiness
+            .server_programs
+            .iter()
+            .any(|program| program.name == name)
+    {
+        return;
+    }
+    readiness.server_programs.push(AgentWorkerServerProgram {
+        name: name.to_owned(),
+        path: path.to_owned(),
+    });
 }
 
 /// Whether an agent started once as a run starts it, kept once for each agent: the last line for it stands.
@@ -158,6 +200,35 @@ mod tests {
         );
         fs::write(&path, "sandbox\tstarts\n")?;
         assert!(readiness_from(&path, &[]).expect("a check").sandbox_starts);
+        Ok(())
+    }
+
+    #[test]
+    fn a_check_says_where_it_has_each_program_its_home_asked_for() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("readiness");
+        fs::write(
+            &path,
+            "sandbox\tstarts\nprogram\tnpx\tat\t/home/u/.local/share/althar-worker/programs/npx\n\
+             program\tdocker\tmissing\nprogram\tnpx\tmissing\nprogram\t/opt/bin/tool\tat\t/opt/bin/tool\n\
+             program\t-rf\tmissing\nprogram\tuvx\tat\trelative/uvx\nprogram\tbell\x07\tmissing\n",
+        )?;
+        let read = readiness_from(&path, &[]).expect("a check");
+        assert_eq!(
+            read.server_programs
+                .iter()
+                .map(|program| (program.name.as_str(), program.path.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("npx", "/home/u/.local/share/althar-worker/programs/npx"),
+                ("docker", ""),
+                ("/opt/bin/tool", "/opt/bin/tool"),
+            ],
+            "the first line for each, by a name it could be asked for, at an absolute path"
+        );
+        assert!(server_program("uvx") && server_program("/usr/local/bin/my tool"));
+        assert!(!server_program("") && !server_program("-x") && !server_program("./mcp.sh"));
+        assert!(!server_program("/") && !server_program(&"a".repeat(65)));
         Ok(())
     }
 }

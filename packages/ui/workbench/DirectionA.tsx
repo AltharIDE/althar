@@ -7,14 +7,14 @@ import { IconButton } from '../src/primitives/IconButton/IconButton'
 import { Menu } from '../src/primitives/Menu/Menu'
 import { cx } from '../src/lib/dom/cx'
 import type { Computer, ComputerId } from './data'
-import { type Answers, ComputerChip, ComputerHome, ComputerItems, type Link, nameOf, ProjectScreen, waitingOf } from './Parts'
+import { type Answers, ComputerChip, ComputerWorkspace, ComputerItems, type Link, nameOf, ProjectScreen, waitingOf } from './Parts'
 import s from './workbench.module.css'
 
 /*
  * A: switch in place. The window's computer is one switcher at the start of
- * its bar, before the Home tab: this computer's name, or the home's. Its
+ * its bar, before the Home tab: this computer's name, or the workspace's. Its
  * menu is every computer, with where each is and how it stands, then
- * connecting and managing homes. Choosing one swaps the whole window in
+ * connecting and managing workspaces. Choosing one swaps the whole window in
  * place: that computer's tabs, its Home and its projects, each computer
  * keeping its own tabs as they were. One computer at a time. A dropped
  * connection shows in the switcher, with Reconnect beside it, and the window
@@ -113,7 +113,7 @@ export function DirectionA({ computers, on, onOn, links, onReconnect, answers, o
       </div>
       <div className={cx(s.body, link === 'down' && s.stale)} aria-label={`${nameOf(computer)}’s work`}>
         {mine.current === null ? (
-          <ComputerHome
+          <ComputerWorkspace
             key={computer.id}
             computer={computer}
             answers={answers}

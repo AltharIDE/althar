@@ -97,13 +97,13 @@ export interface PassFields {
   /** From now, in ms: when it starts and ends. */
   readonly from?: number
   readonly until?: number
-  /** Anything more the cloud put in it: a home sends it on, and the signature covers it. */
+  /** Anything more the cloud put in it: a workspace sends it on, and the signature covers it. */
   readonly more?: Readonly<Record<string, unknown>>
 }
 
 const at = (offset: number) => new Date(Date.now() + offset).toISOString()
 
-/** A pass the cloud signed, as the home loads it: raw JSON. */
+/** A pass the cloud signed, as the workspace loads it: raw JSON. */
 export const signedPass = (signer: PassSigner, fields: PassFields): unknown => {
   const pass = {
     v: 1,
@@ -159,9 +159,9 @@ export interface NodeLink {
   readonly home: string
   readonly serial: string
   readonly session: ClientHttp2Session
-  /** Messages the home sent on the control stream. */
+  /** Messages the workspace sent on the control stream. */
   readonly received: Array<Record<string, unknown>>
-  /** PINGs the home sent. */
+  /** PINGs the workspace sent. */
   pings: number
   /** A message to the home on the control stream. */
   send(message: { readonly type: string } & Readonly<Record<string, unknown>>): void
@@ -175,7 +175,7 @@ export interface NodeLink {
 
 export interface RelayNode {
   readonly host: string
-  /** Where homes link. */
+  /** Where workspaces link. */
   readonly port: number
   /** Where phones connect. */
   readonly clientPort: number
@@ -188,9 +188,9 @@ export interface RelayNode {
   readonly links: Array<NodeLink>
   /** The address it says the next phones come from; none, and each phone's own. */
   assert: string | undefined
-  /** How the home answered each phone's stream. */
+  /** How the workspace answered each phone's stream. */
   readonly answered: Array<number>
-  /** The RST_STREAM code of each phone's stream the home reset, as it closed. */
+  /** The RST_STREAM code of each phone's stream the workspace reset, as it closed. */
   readonly reset: Array<number>
   close(): Promise<void>
 }
@@ -241,7 +241,7 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
   const reset: Array<number> = []
   const sockets = new Set<Socket>()
 
-  /** What the relay says to a hello: a refusal's reason, or the home and pass to welcome. */
+  /** What the relay says to a hello: a refusal's reason, or the workspace and pass to welcome. */
   const check = (socket: TLSSocket, given: unknown): { readonly reason: string } | { readonly home: string; readonly serial: string } => {
     const hello = Schema.decodeUnknownOption(Hello)(given)
     if (hello._tag === 'None' || !hello.value.protocols.includes(1)) return { reason: 'protocol' }
@@ -260,7 +260,7 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
     if (options.revoked?.homes?.includes(pass.home) === true || options.revoked?.serials?.includes(pass.serial) === true)
       return { reason: 'revoked' }
     if (!pass.regions.includes(options.region)) return { reason: 'region' }
-    // With no context, as the relay exports it (Node takes undefined as none, though its types want a buffer): the home
+    // With no context, as the relay exports it (Node takes undefined as none, though its types want a buffer): the workspace
     // passes an empty one, which TLS 1.3 makes the same, and this is where that is shown.
     const exporter = socket.exportKeyingMaterial(32, EXPORTER, undefined as unknown as Buffer)
     const homeKey = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: pass.key }, format: 'jwk' })
@@ -353,10 +353,10 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
         link: `lnk_${randomBytes(16).toString('hex')}`,
         node: options.node,
         pingSeconds: options.pingSeconds ?? 15,
-        // A field from a later relay, which the home ignores.
+        // A field from a later relay, which the workspace ignores.
         region: options.region,
       }
-      // HTTP/2 only once the welcome is out of the TLS layer, as the home does with its hello.
+      // HTTP/2 only once the welcome is out of the TLS layer, as the workspace does with its hello.
       socket.write(frame(answer), () => welcome(socket, checked.home, checked.serial))
     }
     socket.on('data', onData)
@@ -387,7 +387,7 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
         'althar-client': relay.assert ?? phone.remoteAddress ?? '',
         'althar-relay-node': options.node,
       })
-      // Whose reset it was: the home's, where the stream closed while the phone was still there.
+      // Whose reset it was: the workspace's, where the stream closed while the phone was still there.
       let phoneGone = false
       stream.on('error', () => phone.destroy())
       stream.once('close', () => {

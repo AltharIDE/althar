@@ -10,6 +10,7 @@ import { camelToSnake, snakeToCamel } from 'effect/String'
 import { BackupFailed, backUpBeforeMigrating, latestBackup, reasonOf } from './backups'
 import { idOf, loaderFor, type Migration, MIGRATIONS_TABLE, migrations } from '../migrations'
 import { keepMade, madeBefore } from './inMemory'
+import { type Checkpointing, checkpointApart } from './checkpoints'
 import { checkMaintenance, DatabaseInMaintenance } from './maintenance'
 import { ReadLane } from './readLane'
 
@@ -52,6 +53,8 @@ export interface DatabaseOptions {
   readonly busyTimeout?: Duration.Duration
   /** Supplied by a trusted host during its reserved update; never accepted from RPC or environment. */
   readonly maintenanceToken?: string
+  /** How the store's checkpoints, made apart from the writer (checkpoints.ts), run and are told: as Althar runs them unless a test asks. */
+  readonly checkpoints?: Omit<Checkpointing, 'filename'>
 }
 
 /** Older code must not open a database whose recorded schema is newer than it understands. */
@@ -92,6 +95,12 @@ export class MigrationFailed extends Schema.TaggedError<MigrationFailed>()('Migr
  * Afterwards every foreign key is checked, and only then are they turned on
  * for the rest of the connection's life (SQLite's documented procedure for
  * schema changes).
+ *
+ * The check reads every row of the store: 35 seconds on one of 3 GB, on the
+ * thread that answers the person, before anything can. Only migrations write
+ * with foreign keys off, so it runs where one ran, and on every launch after
+ * until it passes: the store keeps the last migration it passed at as its
+ * `user_version`, so a launch with nothing new reads nothing.
  */
 /*
  * A file is held in exclusive locking mode, so a second runtime can't open the
@@ -158,13 +167,19 @@ const migrate = (options: DatabaseOptions) =>
             : Effect.fail(new MigrationFailed({ filename: options.filename, backup: copy, reason: reasonOf(Cause.squash(cause)) })),
         ),
       )
-      const violations = yield* sql<{ table: string }>`PRAGMA foreign_key_check`
-      if (violations.length > 0) {
-        return yield* new ForeignKeyViolations({
-          tables: [...new Set(violations.map((violation) => violation.table))].toSorted(),
-          // On a later launch nothing is pending, so nothing is copied: the copy from before is the newest one.
-          backup: copy ?? (backups === undefined ? null : latestBackup(backups)),
-        })
+      const [{ latest } = { latest: 0 }] = yield* sql<{ latest: number | null }>`
+        SELECT coalesce(max(migration_id), 0) AS latest FROM ${sql(MIGRATIONS_TABLE)}`
+      const [{ userVersion: checked } = { userVersion: 0 }] = yield* sql<{ userVersion: number }>`PRAGMA user_version`
+      if (checked !== latest) {
+        const violations = yield* sql<{ table: string }>`PRAGMA foreign_key_check`
+        if (violations.length > 0) {
+          return yield* new ForeignKeyViolations({
+            tables: [...new Set(violations.map((violation) => violation.table))].toSorted(),
+            // On a later launch nothing is pending, so nothing is copied: the copy from before is the newest one.
+            backup: copy ?? (backups === undefined ? null : latestBackup(backups)),
+          })
+        }
+        yield* sql.unsafe(`PRAGMA user_version = ${Number(latest ?? 0)}`)
       }
       if (asBefore && made === undefined) yield* keepMade
       yield* sql`PRAGMA foreign_keys = ON`
@@ -220,6 +235,8 @@ export const layer = (
             yield* sql`PRAGMA synchronous = NORMAL`
             yield* sql`PRAGMA foreign_keys = ON`
             yield* checkMaintenance(filename, options.maintenanceToken)
+            // Its commits never copy the WAL back into the file: a worker does, off the thread that answers the person.
+            yield* checkpointApart({ ...options.checkpoints, filename })
           }),
         ).pipe(Layer.provideMerge(connection(filename))),
         // The readers wait for a lock as long as the writer, and keep as many statements.

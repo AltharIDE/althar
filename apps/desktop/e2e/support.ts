@@ -1,5 +1,16 @@
 import type { ChildProcess } from 'node:child_process'
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -316,7 +327,7 @@ export const reveal = async (page: Page, what: Locator) => {
   }).toPass({ timeout: budget.medium })
 }
 
-/** Althar's own windows shown now, by their ids: a home's window parked behind another isn't (main/windows/windowPlaces.ts). */
+/** Althar's own windows shown now, by their ids: a workspace's window parked behind another isn't (main/windows/windowPlaces.ts). */
 export const shownWindows = (electronApp: ElectronApplication) =>
   electronApp.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()
@@ -392,7 +403,7 @@ export const pickLayout = async (page: Page, name: LayoutItem) => {
   await expect(moreMenu(page)).toHaveCount(0)
 }
 
-/** The project's home with these of its panes showing, from ⋯: those wanted on first, so one always shows. */
+/** The project's workspace with these of its panes showing, from ⋯: those wanted on first, so one always shows. */
 export const showPanes = async (page: Page, want: { conversation: boolean; board: boolean }) => {
   const panes = [['Conversation', want.conversation] as const, ['Board', want.board] as const]
   for (const [name, on] of [...panes.filter(([, on]) => on), ...panes.filter(([, on]) => !on)]) {
@@ -406,7 +417,7 @@ export const showPanes = async (page: Page, want: { conversation: boolean; board
   await expectPanes(page, want)
 }
 
-/** The home's panes showing are these, as ⋯ says. */
+/** The workspace's panes showing are these, as ⋯ says. */
 export const expectPanes = async (page: Page, shown: { conversation: boolean; board: boolean }) => {
   await openLayout(page)
   await expect(layoutItem(page, 'Conversation')).toHaveAttribute('aria-checked', String(shown.conversation))
@@ -543,7 +554,7 @@ export const projectSettings = async (page: Page, section: 'General' | 'Code and
 }
 
 /**
- * From the project's settings back to its work: home, its conversation with its coordinator alone, as from anywhere in the
+ * From the project's settings back to its work: workspace, its conversation with its coordinator alone, as from anywhere in the
  * project; ⋯ picks only what isn't so already.
  */
 export const backToWork = (page: Page) => showPanes(page, { conversation: true, board: false })
@@ -597,4 +608,20 @@ export const toConversation = async (page: Page) => {
     .getByRole('radiogroup', { name: 'Face' })
     .getByRole('radio', { name: /Conversation/ })
     .click()
+}
+
+/** The worktree Althar made for a repository of a task, by the task's slug and the repository's name: a folder with its `.git`, under the task's folder. */
+export const worktreeOf = (home: string, task: string, name: string): string => {
+  const look = (path: string, depth: number, inTask: boolean): string | undefined => {
+    if (depth > 6 || !existsSync(path)) return undefined
+    for (const entry of readdirSync(path, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const inside = join(path, entry.name)
+      if (inTask && entry.name === name && existsSync(join(inside, '.git')) && statSync(join(inside, '.git')).isFile()) return inside
+      const found = look(inside, depth + 1, inTask || entry.name === task)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return look(join(home, 'worktrees'), 0, false) ?? ''
 }

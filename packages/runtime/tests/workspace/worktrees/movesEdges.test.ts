@@ -85,7 +85,7 @@ const opened = (working: string) =>
     }
   })
 
-const workspacesOf = (taskId: string) =>
+const foldersOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql<{
@@ -95,11 +95,11 @@ const workspacesOf = (taskId: string) =>
       branch: string
       movingTo: string | null
       returnsTo: string | null
-    }>`SELECT name, kind, path, branch, moving_to, returns_to FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at, rowid`
+    }>`SELECT name, kind, path, branch, moving_to, returns_to FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
 const changeOf = (taskId: string, name: string | null) =>
-  Effect.map(workspacesOf(taskId), (all) => all.find((one) => one.name === name) ?? assert.fail(`no change ${name}`))
+  Effect.map(foldersOf(taskId), (all) => all.find((one) => one.name === name) ?? assert.fail(`no change ${name}`))
 
 const notices = (threadId: string) =>
   Effect.map(items(threadId), (all) =>
@@ -119,13 +119,13 @@ const move = (taskId: string, to: 'worktree' | 'checkout', change?: string) =>
     })
   })
 
-/** How many times a move was kept waiting, by what the workspaces' records say. */
+/** How many times a move was kept waiting, by what the folders' records say. */
 const waitsKept = (taskId: string) =>
   Effect.flatMap(
     SqlClient.SqlClient,
     (sql) => sql<{ why: string }>`
-      SELECT json_extract(e.payload, '$.why') AS why FROM record_events e JOIN workspaces w ON w.id = e.aggregate_id
-      WHERE w.task_id = ${taskId} AND e.type = 'workspace.move_waits' ORDER BY e.rowid`,
+      SELECT json_extract(e.payload, '$.why') AS why FROM record_events e JOIN folders w ON w.id = e.aggregate_id
+      WHERE w.task_id = ${taskId} AND e.type = 'folder.move_waits' ORDER BY e.rowid`,
   )
 
 describe('moving one of a task’s changes', () => {
@@ -177,7 +177,7 @@ describe('moving one of a task’s changes', () => {
       // Asked again, it is there already.
       assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
       assert.strictEqual(
-        yield* callTool(task.lead, 'remove_part', { part: 'workspace', name: first.branch, why: 'Not needed.' }),
+        yield* callTool(task.lead, 'remove_part', { part: 'folder', name: first.branch, why: 'Not needed.' }),
         'the task’s first change works Local: move it to a worktree first.',
       )
       // The person moved their checkout on meanwhile: the branch is free, and a worktree takes it.
@@ -408,7 +408,7 @@ describe('a task Local from a detached checkout', () => {
       const said = (yield* notices(task.threadId)).findLast((one) => one.title.endsWith(`: checked out ${local.branch}`))
       assert.strictEqual(said?.description, `It was on ${was.slice(0, 7)}, and goes back when you settle this task.`)
       assert.strictEqual(
-        yield* callTool(task.lead, 'remove_part', { part: 'workspace', why: 'Only reading now.' }),
+        yield* callTool(task.lead, 'remove_part', { part: 'folder', why: 'Only reading now.' }),
         'The task works Local: move it to a worktree first.',
       )
       // The person's two files, staged, hold it there.

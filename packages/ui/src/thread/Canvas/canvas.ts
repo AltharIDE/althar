@@ -8,8 +8,8 @@
 
 import { words } from '@althar/words'
 
-/** How a canvas is drawn: a document, a diagram, an SVG, a picture, a page of its own, or boards laid side by side. */
-export type CanvasKind = 'markdown' | 'mermaid' | 'svg' | 'picture' | 'html' | 'boards'
+/** How a canvas is drawn: a document, a diagram, an SVG, a picture, a file in the viewer (a PDF, a workbook), a page of its own, or boards laid side by side. */
+export type CanvasKind = 'markdown' | 'mermaid' | 'svg' | 'picture' | 'file' | 'html' | 'boards'
 
 /** A canvas as a thread's part names it, to open it beside the conversation: a version, or the latest. */
 export interface CanvasRef {

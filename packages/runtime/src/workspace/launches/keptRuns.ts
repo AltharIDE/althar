@@ -1,7 +1,7 @@
 import { posix } from 'node:path'
 
 /*
- * What a run a task kept needs of its repository (docs/decisions/workspaces-and-runs.md, "What a project runs"): the
+ * What a run a task kept needs of its repository (docs/decisions/folders-and-runs.md, "What a project runs"): the
  * files its command names, as the repository holds them, from where it runs. A run a task's lead kept goes once that
  * task's worktrees are cleaned up, unless every file it names is on the default branch, as when its config merged: then
  * it still runs as kept there. A command whose files can't be told for sure stays.

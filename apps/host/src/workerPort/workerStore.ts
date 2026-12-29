@@ -1,3 +1,3 @@
-import { openWorkerStore as open } from '@althar/runtime/workerHome'
+import { openWorkerStore as open } from '@althar/runtime/workerWorkspace'
 
-export const openWorkerStore = (profile: string, homeId: string, now = Date.now) => open(profile, homeId, now)
+export const openWorkerStore = (profile: string, workspaceId: string, now = Date.now) => open(profile, workspaceId, now)

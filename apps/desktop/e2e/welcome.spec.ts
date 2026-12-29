@@ -227,7 +227,7 @@ test('walks a first run from the tour to the project, which asks for its code ho
     await electronApp.close()
   }
 
-  // Opened again: the home, and no welcome.
+  // Opened again: the workspace, and no welcome.
   ;({ electronApp, page } = await launch(home, ENV))
   try {
     await expect(page.getByRole('complementary', { name: 'Projects' })).toBeVisible()

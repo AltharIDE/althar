@@ -33,8 +33,8 @@ describe('the release this machine builds', () => {
   })
 })
 
-describe('why a worker cannot reach its home', () => {
-  it('names something else answering, a home that refused this worker, and one that joined but cannot connect', () => {
+describe('why a worker cannot reach its workspace', () => {
+  it('names something else answering, a workspace that refused this worker, and one that joined but cannot connect', () => {
     const words = unreachableWords(
       [
         { address: '10.0.0.8:6770', result: 'not-home' },
@@ -42,12 +42,12 @@ describe('why a worker cannot reach its home', () => {
       ],
       { addresses: ['10.0.0.2'], tailscale: false },
     )
-    expect(words).toContain('something other than the home answered at 10.0.0.8:6770')
-    expect(words).toContain('the home at 10.0.0.9:6770 didn’t take this worker')
+    expect(words).toContain('something other than the workspace answered at 10.0.0.8:6770')
+    expect(words).toContain('the workspace at 10.0.0.9:6770 didn’t take this worker')
     expect(words).toContain('remove it in Settings › Computers')
-    expect(unreachableWords([], { addresses: ['10.0.0.2'], tailscale: false })).toContain('Can’t reach the home: .')
+    expect(unreachableWords([], { addresses: ['10.0.0.2'], tailscale: false })).toContain('Can’t reach the workspace: .')
     const joined = joinedWords([{ address: '10.1.0.4:6771', result: 'refused' }], { addresses: ['10.0.0.2'], tailscale: false })
-    expect(joined).toContain('Joined the home, but can’t connect')
+    expect(joined).toContain('Joined the workspace, but can’t connect')
     expect(joined).toContain('port 6771')
     expect(joined).toContain('or run Tailscale on both')
     const rejected = joinedWords([{ address: 'studio:1', result: 'rejected' }], { addresses: ['100.64.1.2'], tailscale: true })

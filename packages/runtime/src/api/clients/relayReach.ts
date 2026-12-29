@@ -4,10 +4,10 @@ import { Context, Effect, Layer, Semaphore } from 'effect'
 import { ClientIdentities } from './identities'
 
 /*
- * Reach this computer from anywhere, as the home keeps it for its windows: whether it is wanted, how it stands, and the
- * last paired device that couldn't reach the home away from its network. The host that runs the relay (the desktop's
- * own home) gives it a control to switch it and tells it how it stands as that changes; a home with no such host can't
- * be switched from a window, and says so. A device that couldn't reach the home is remembered only while the relay
+ * Reach this computer from anywhere, as the workspace keeps it for its windows: whether it is wanted, how it stands, and the
+ * last paired device that couldn't reach the workspace away from its network. The host that runs the relay (the desktop's
+ * own workspace) gives it a control to switch it and tells it how it stands as that changes; a workspace with no such host can't
+ * be switched from a window, and says so. A device that couldn't reach the workspace is remembered only while the relay
  * isn't on, as the one line that says why it would help.
  */
 
@@ -32,7 +32,7 @@ export class RelayReaches extends Context.Service<
      */
     set(on: boolean, allowed?: Effect.Effect<boolean>): Effect.Effect<RelayReach, ApiError>
     newKey(allowed?: Effect.Effect<boolean>): Effect.Effect<RelayReach, ApiError>
-    /** A paired device back on the home's network couldn't reach it from away at `at`, with no relay to try. */
+    /** A paired device back on the workspace's network couldn't reach it from away at `at`, with no relay to try. */
     missed(deviceId: string, at: number): Effect.Effect<void, ApiError>
     /** The host that runs the relay lets a window switch it, standing as given. */
     switchable(control: RelayControl, standing: RelayStanding): Effect.Effect<void>
@@ -50,7 +50,7 @@ export class RelayReaches extends Context.Service<
       let missed: RelayMissed | null = null
       const stand = (next: RelayStanding) => {
         standing = next
-        // On, a device's try from away is answered: it reaches the home now.
+        // On, a device's try from away is answered: it reaches the workspace now.
         if (next.state === 'on') missed = null
       }
       const read = () =>

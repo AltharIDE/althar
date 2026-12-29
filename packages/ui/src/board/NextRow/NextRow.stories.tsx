@@ -37,7 +37,7 @@ export const OnlyItsPlace: Story = {
   },
 }
 /**
- * Placed on one of the home's workers by its plan, it waits for that worker, not for this computer: only while as many
+ * Placed on one of the workspace's workers by its plan, it waits for that worker, not for this computer: only while as many
  * tasks are at work there as the worker's own number.
  */
 export const ForItsWorker: Story = { args: { ...BARE, place: 1, reason: 'Waits for build-box · 3 of 3 at work', text: UNNAMED } }

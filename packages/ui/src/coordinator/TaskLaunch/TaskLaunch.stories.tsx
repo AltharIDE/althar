@@ -202,17 +202,17 @@ export const ChoosingAnEnding: Story = {
 export const KeptOnThisMac: Story = { render: () => <Launch defaultHeld defaultEnd={TaskEnd.KeepHere} /> }
 
 const PLACES: readonly LaunchPlace[] = [
-  { value: 'home', label: 'This Mac', kind: 'home' },
+  { value: 'workspace', label: 'This Mac', kind: 'workspace' },
   { value: 'auto', label: 'Any free worker', kind: 'any' },
   { value: 'wrk_3f9a2c', label: 'Linux worker 3f9a2c', kind: 'worker', hint: '12 GB free' },
   { value: 'wrk_b71e04', label: 'Linux worker b71e04', kind: 'worker', hint: 'At work', disabled: true },
   { value: 'wrk_c0d2f8', label: 'Linux worker c0d2f8', kind: 'worker', hint: 'No Claude Code', disabled: true },
 ]
 
-/** Held, where the home has workers: where it runs, beside where it works, a menu of the home and its workers. */
+/** Held, where the workspace has workers: where it runs, beside where it works, a menu of the workspace and its workers. */
 export const HeldWithWorkers: Story = {
   render: function Render() {
-    const [place, choose] = useState('home')
+    const [place, choose] = useState('workspace')
     return (
       <Launch
         held
@@ -237,7 +237,7 @@ export const WorkersOpen: Story = {
 }
 
 const CHECKED: readonly LaunchPlace[] = [
-  { value: 'home', label: 'This Mac', kind: 'home' },
+  { value: 'workspace', label: 'This Mac', kind: 'workspace' },
   { value: 'auto', label: 'Any free worker', kind: 'any' },
   { value: 'wrk_runner1', label: 'runner-1', kind: 'worker', hint: '12 GB free' },
   { value: 'wrk_runner2', label: 'runner-2', kind: 'worker', hint: 'Sandbox can’t start', disabled: true },
@@ -247,7 +247,7 @@ const CHECKED: readonly LaunchPlace[] = [
 /** Workers as their own checks found them: one ready; one whose sandbox can't start, and one whose agent is signed out, greyed with why. */
 export const WorkersChecked: Story = {
   render: function Render() {
-    const [place, choose] = useState('home')
+    const [place, choose] = useState('workspace')
     return (
       <Launch
         held
@@ -291,7 +291,7 @@ export const OnAnyFreeWorker: Story = {
   },
 }
 
-/** The worker it was set to run on took another task: Start waits, and the line under the head goes back to the home. */
+/** The worker it was set to run on took another task: Start waits, and the line under the head goes back to the workspace. */
 export const WorkerTaken: Story = {
   render: function Render() {
     const [place, choose] = useState('wrk_3f9a2c')
@@ -304,9 +304,9 @@ export const WorkerTaken: Story = {
           value: place,
           places: PLACES,
           onChange: choose,
-          ...(place === 'home' ? {} : { problem: 'Linux worker 3f9a2c has no room for another task now.' }),
+          ...(place === 'workspace' ? {} : { problem: 'Linux worker 3f9a2c has no room for another task now.' }),
         }}
-        startDisabled={place !== 'home'}
+        startDisabled={place !== 'workspace'}
       />
     )
   },
@@ -318,10 +318,10 @@ export const WorkerTaken: Story = {
   },
 }
 
-/** Counting down, where the home has workers: a worker chosen now is where the countdown starts it, and the clock goes on. */
+/** Counting down, where the workspace has workers: a worker chosen now is where the countdown starts it, and the clock goes on. */
 export const CountingDownWithWorkers: Story = {
   render: function Render() {
-    const [place, choose] = useState('home')
+    const [place, choose] = useState('workspace')
     return (
       <Launch
         wait={60}
@@ -444,7 +444,7 @@ export const WaitingForAFreeAgent: Story = {
 /** Held back for This Mac's memory: Runs on offers its workers, where a pick starts it at once. */
 export const HeldBackWithWorkers: Story = {
   render: function Render() {
-    const [place, choose] = useState('home')
+    const [place, choose] = useState('workspace')
     return (
       <Launch
         queued="Held back until memory frees up"

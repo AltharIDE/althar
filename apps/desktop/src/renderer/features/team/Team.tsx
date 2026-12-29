@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus, BoardTask, PlanStep, TaskEnd as End } from '@althar/contracts'
@@ -7,7 +6,7 @@ import { IconButton, Menu, MenuItem, MenuSeparator } from '@althar/ui/primitives
 import { words } from '@althar/words'
 
 import { messageOf } from '../../data/client'
-import { keys, reads } from '../../data/reads'
+import { useStoredBoard } from '../../data/boards'
 import { useServices } from '../../data/Services'
 import { useEffortNames, useModelNames } from '../../shared/models/modelNames'
 import { ModelChoice } from '../../shared/models/ModelChoice'
@@ -64,11 +63,16 @@ export const teamChangeOf = (task: Teamed): 'starts' | 'waits' | 'begun' | null 
   return task.phase === 'drafting' || task.phase === 'settled' ? null : 'begun'
 }
 
+/** Whether nothing of its plan has begun: its row offers to abandon it, asking without the work it would lose. */
+export const yetToBegin = (task: Teamed): boolean => {
+  const change = teamChangeOf(task)
+  return change === 'starts' || change === 'waits'
+}
+
 /** A task of a project's board whose team can change, by its id; null while the board is read, or where it can't, or with no task. */
 export const useTeamed = (projectId: string | null, taskId: string | null): Teamed | null => {
-  const { client } = useServices()
-  const board = useQuery({ ...reads(client).board(projectId ?? ''), enabled: projectId !== null })
-  const task = board.data?.tasks.find((one) => one.taskId === taskId)
+  const { board } = useStoredBoard(projectId)
+  const task = board?.tasks.find((one) => one.taskId === taskId)
   return task === undefined || teamChangeOf(task) === null ? null : task
 }
 
@@ -88,23 +92,24 @@ export function TeamOf({
   agents: ReadonlyArray<AgentStatus>
   onClose: () => void
 }) {
-  const { client } = useServices()
-  const board = useQuery({ ...reads(client).board(projectId) })
-  const found = board.data?.tasks.find((one) => one.taskId === taskId)
+  const { synced } = useServices()
+  const { board, error } = useStoredBoard(projectId)
+  const found = board?.tasks.find((one) => one.taskId === taskId)
   const task = found === undefined || teamChangeOf(found) === null ? null : found
   const [opened, setOpened] = useState(false)
   useEffect(() => {
     if (task !== null) setOpened(true)
   }, [task])
   if (opened) return <ChangeTeam projectId={projectId} task={task} agents={agents} onClose={onClose} />
-  const failed = board.data === undefined && board.isError
+  // The store reads it again itself, in a moment: another try holds it again.
+  const failed = board === null && error !== null
   return (
     <TeamDialog
       task={found?.title ?? ''}
       steps={[]}
       onClose={onClose}
-      {...(failed ? { onSave: () => void board.refetch(), text: { save: text.again }, error: messageOf(board.error) } : {})}
-      {...(failed ? {} : { settled: board.data === undefined ? text.reading : found?.phase === 'settled' ? text.settled : text.begun })}
+      {...(failed ? { onSave: () => void synced.readAhead({ of: 'open', projectId }), text: { save: text.again }, error } : {})}
+      {...(failed ? {} : { settled: board === null ? text.reading : found?.phase === 'settled' ? text.settled : text.begun })}
     />
   )
 }
@@ -202,7 +207,7 @@ export function ChangeTeam({
   /** Only the lead changes here: its review reads when it does by another choice (a small change's, after its merge), and isn't shown. */
   leadOnly?: boolean
 }) {
-  const { client, cache } = useServices()
+  const { client } = useServices()
   // The task as it opened: what the dialog shows once it can no longer change.
   const [first] = useState(task)
   const [edits, setEdits] = useState<Edits>({})
@@ -286,7 +291,6 @@ export function ChangeTeam({
         await client.changePlan({ planId: plan.id, steps, end: ending })
         if (andStart) await client.startPlan({ planId: plan.id })
       }
-      void cache.invalidateQueries({ queryKey: keys.board(projectId) })
       onClose()
     } catch (failure) {
       setError(messageOf(failure))

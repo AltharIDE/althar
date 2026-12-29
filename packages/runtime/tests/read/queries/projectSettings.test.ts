@@ -11,12 +11,12 @@ import { repository, runtime } from '../../support/support'
 
 /*
  * A project's pulse (read/queries/projectSettings.ts), the head of its settings: when it was made, and how many of its
- * tasks merged on each of the home's days of the last 26 weeks.
+ * tasks merged on each of the workspace's days of the last 26 weeks.
  */
 
 const withQueries = () => Queries.layer.pipe(Layer.provideMerge(runtime(':memory:')))
 
-/** Noon of the home's day `ago` days before today, and that day as `YYYY-MM-DD`. */
+/** Noon of the workspace's day `ago` days before today, and that day as `YYYY-MM-DD`. */
 const daysAgo = (ago: number) => {
   const at = new Date()
   at.setHours(12, 0, 0, 0)

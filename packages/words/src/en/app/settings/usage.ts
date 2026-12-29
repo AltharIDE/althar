@@ -44,7 +44,7 @@ export const usage = {
     restarting: (version: string) => `Restarting into Althar ${version}`,
     couldNotRestart: (version: string) => `Couldn’t restart into Althar ${version}`,
     tryAgain: 'Try again',
-    home: (name: string, newest: string) => `${name} can update to ${newest}`,
+    workspace: (name: string, newest: string) => `${name} can update to ${newest}`,
     byHand: (name: string) => `Run this on ${name} to update it.`,
     update: 'Update',
     workers: (count: number) => plural(count, { one: '1 worker', other: `${number(count)} workers` }),

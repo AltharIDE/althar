@@ -12,7 +12,7 @@ import { repository } from '../../support/support'
 
 /*
  * Where a worker fetches a task's repository from, and its check of a project's repositories: the code host's address as
- * the home's connection names it, the host's name and its commands that sign a computer's git in, or the remote's own
+ * the workspace's connection names it, the host's name and its commands that sign a computer's git in, or the remote's own
  * address where no connection knows it; and each check kept, as lists show it, asked again behind them where it is old.
  */
 
@@ -58,9 +58,9 @@ describe('where a worker fetches a repository from', () => {
 })
 
 describe('the sign-in a worker borrows', () => {
-  it.live('is the home’s own git’s where no connection reaches the repository, over HTTPS; none where it has none', () =>
+  it.live('is the workspace’s own git’s where no connection reaches the repository, over HTTPS; none where it has none', () =>
     Effect.gen(function* () {
-      // The home's git signs in to its host by a credential helper, as `gh auth setup-git` or the keychain's does.
+      // The workspace's git signs in to its host by a credential helper, as `gh auth setup-git` or the keychain's does.
       const signed = remoteIn('git@git.example.com:team/app.git')
       execFileSync('git', ['config', '--add', 'credential.helper', '!f() { echo username=someone; echo password=secret; }; f'], {
         cwd: signed,

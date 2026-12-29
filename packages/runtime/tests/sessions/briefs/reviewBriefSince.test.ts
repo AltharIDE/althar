@@ -88,8 +88,8 @@ describe("a task's reviewer, once the person changed its scope in its thread", (
         yield* callTool(access, 'change_part', { part: 'preset', preset: 'Change', why: 'the person asked' }),
         'made it a Change',
       )
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
-      writeFileSync(join(worktree?.path ?? '', 'home.ts'), 'export const home = 1\n')
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
+      writeFileSync(join(worktree?.path ?? '', 'home.ts'), 'export const workspace = 1\n')
       git(worktree?.path ?? '', 'add', 'home.ts')
       git(worktree?.path ?? '', 'commit', '-q', '-m', 'The home page')
       yield* callTool(access, 'finish_step', { summary: 'Built the home page in one direction, as asked.', built: 'The home page.' })
@@ -183,7 +183,7 @@ describe("a task's reviewer, once the person changed its scope in its thread", (
         sessionId: session?.id ?? '',
         taskId: created.taskId,
       }
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
       writeFileSync(join(worktree?.path ?? '', 'hero.ts'), 'export const hero = 1\n')
       git(worktree?.path ?? '', 'add', 'hero.ts')
       git(worktree?.path ?? '', 'commit', '-q', '-m', 'The hero')
@@ -246,7 +246,7 @@ describe("a task's reviewer, once the person changed its scope in its thread", (
         sessionId: session?.id ?? '',
         taskId: created.taskId,
       }
-      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+      const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
       writeFileSync(join(worktree?.path ?? '', 'retry.ts'), 'export const retry = 1\n')
       git(worktree?.path ?? '', 'add', 'retry.ts')
       git(worktree?.path ?? '', 'commit', '-q', '-m', 'Retry once')

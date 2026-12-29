@@ -30,7 +30,7 @@ export function AboutSection({
   onFreeUp,
   onWhatsNew,
 }: {
-  /** The version the home says it runs, for a window with no version of its own to say. */
+  /** The version the workspace says it runs, for a window with no version of its own to say. */
   appVersion: string | undefined
   onFreeUp?: () => void
   onWhatsNew?: () => void
@@ -38,10 +38,11 @@ export function AboutSection({
   const update = useUpdate()
   const { preferences, set, failed } = usePreferences()
   const { client, host } = useServices()
-  // This app's, on whichever home the window is: a home's runtime says its own release.
+  // This app's, on whichever workspace the window is: a workspace's runtime says its own release.
   const own = useAppVersion()
   const version = client.connection === undefined ? (own ?? appVersion) : own
   const report = host.reportProblem
+  const licences = host.licences
   return (
     <>
       <AboutHeader
@@ -53,6 +54,7 @@ export function AboutSection({
         notes={CHANGELOG}
         {...(onWhatsNew === undefined ? {} : { onNotes: onWhatsNew })}
         community={COMMUNITY}
+        {...(licences === undefined ? {} : { onLicences: () => void licences() })}
         {...(report === undefined ? {} : { onReport: () => report({ kind: 'asked', from: 'settings' }) })}
       />
       {/* This computer's storage, measured by its own runtime: in its own window, where freeing space goes to its task folders. */}

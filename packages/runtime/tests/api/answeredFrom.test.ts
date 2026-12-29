@@ -22,14 +22,14 @@ import type { DecisionSender } from '../../src/store/records/envelope'
 import { fakeAgents, fakeConnectors, repository, ROOMY } from '../support/support'
 
 /*
- * An answer given over a second connection (DEV-132): the person's phone, paired with the home, answers what the window
+ * An answer given over a second connection (DEV-132): the person's phone, paired with the workspace, answers what the window
  * shows as waiting, and so does the command line's own task, served as a window. The record keeps who answered and from
  * which device, and the window's thread says where.
  */
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
-/** One runtime, and three clients of it: the app's window, a phone paired with the home, and the command line. */
+/** One runtime, and three clients of it: the app's window, a phone paired with the workspace, and the command line. */
 const connected = Effect.gen(function* () {
   const context = yield* Layer.build(
     services({

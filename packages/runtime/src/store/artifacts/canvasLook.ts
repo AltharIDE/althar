@@ -2,7 +2,15 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-import { BOARDS_ENTRY, type CanvasBoard, type CanvasBoards, canvasKindOf, canvasMediaTypeOf, readBoards } from '@althar/contracts'
+import {
+  BOARDS_ENTRY,
+  type CanvasBoard,
+  type CanvasBoards,
+  canvasKindOf,
+  canvasMediaTypeOf,
+  isFileEntry,
+  readBoards,
+} from '@althar/contracts'
 import { Effect } from 'effect'
 
 import type { CopyFile } from '../../coordinator/canvases/canvasFiles'
@@ -99,6 +107,8 @@ export const drawnOf = (
   if (kind === 'markdown' || kind === 'mermaid')
     return `${first} is ${kind === 'markdown' ? 'Markdown' : 'a Mermaid diagram'}, which Althar's window draws itself; read its words instead, or name an .html, .svg or picture file of the canvas with file.`
   if (!paths.has(first)) return `${first} isn’t in the canvas.`
+  if (isFileEntry(first))
+    return `Althar's window shows ${first} in a viewer of its own, which canvas_look doesn't draw; read the file itself, or name an .html, .svg or picture file of the canvas with file.`
   return sized(first, asked.width ?? VIEWPORT.width, asked.height ?? VIEWPORT.height, null, null)
 }
 

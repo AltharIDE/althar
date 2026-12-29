@@ -32,19 +32,19 @@ describe('isolated updater process operations', () => {
   it('checks service state and resets failures before starting, with a separate nonblocking updater job', async () => {
     const execute = vi.fn<UpdateExecutor>().mockResolvedValue('active\n')
     const services = systemServices(execute)
-    expect(await services.active('home')).toBe(true)
+    expect(await services.active('workspace')).toBe(true)
     execute.mockResolvedValueOnce('inactive\n')
-    expect(await services.active('home')).toBe(false)
+    expect(await services.active('workspace')).toBe(false)
     execute.mockRejectedValueOnce(new Error('no user manager'))
-    expect(await services.active('home')).toBe(false)
-    await services.stop('home')
-    await services.start('home')
-    await services.kick('home')
+    expect(await services.active('workspace')).toBe(false)
+    await services.stop('workspace')
+    await services.start('workspace')
+    await services.kick('workspace')
     expect(execute.mock.calls.slice(-4).map(([, args]) => args)).toEqual([
-      ['--user', 'stop', 'home.service'],
-      ['--user', 'reset-failed', 'home.service'],
-      ['--user', 'start', 'home.service'],
-      ['--user', 'start', '--no-block', 'home-update.service'],
+      ['--user', 'stop', 'workspace.service'],
+      ['--user', 'reset-failed', 'workspace.service'],
+      ['--user', 'start', 'workspace.service'],
+      ['--user', 'start', '--no-block', 'workspace-update.service'],
     ])
   })
 })

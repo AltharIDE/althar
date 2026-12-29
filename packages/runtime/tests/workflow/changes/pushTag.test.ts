@@ -50,7 +50,7 @@ const leadWithRemote = (origin: 'bare' | 'none' = 'bare') =>
       projectId: project.projectId,
       title: 'Release 1.0.0',
     })
-    const [worktree] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+    const [worktree] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${task.taskId}`
     const sessions = yield* Sessions
     const sessionId = yield* sessions.start({ threadId: task.threadId, agentId: 'codex' })
     yield* until(turns(task.threadId), (rows) => rows.length >= 1 && rows.every((row) => !['pending', 'delivered'].includes(row.state)))

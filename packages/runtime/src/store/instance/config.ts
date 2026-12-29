@@ -94,7 +94,7 @@ export interface HostConfig {
   readonly computerEnded?: (owner: ComputerOwner) => void
   /**
    * This computer is the person's own, theirs alone, so its home keeps a place for their chats with no project, which work
-   * on it as the person can: what the person calls it (`workflow/tasks/computerChats.ts`). Absent on a shared or cloud home.
+   * on it as the person can: what the person calls it (`workflow/tasks/computerChats.ts`). Absent on a shared or cloud workspace.
    */
   readonly ownComputer?: { readonly name: string }
 }
@@ -120,7 +120,7 @@ export interface StoreConfig {
   readonly artifactsRoot?: string
 }
 
-/** Projects and tasks, their folders and setups, and other tools' work (the workspace's area). */
+/** Projects and tasks, their folders and setups, and other tools' work (the folder's area). */
 export interface WorkspaceConfig {
   /** Where task worktrees go: `<root>/<project>/<task>/<repository>` (ADR-006). */
   readonly worktreeRoot: string
@@ -138,11 +138,11 @@ export interface WorkspaceConfig {
 }
 
 /**
- * The agents: their accounts' homes, those Althar downloads, where they run, their skills and settings, their models,
+ * The agents: their accounts' workspaces, those Althar downloads, where they run, their skills and settings, their models,
  * usage and stderr (the agents' area).
  */
 export interface AgentsConfig {
-  /** Where the homes of accounts Althar makes go (ADR-012): `<root>/<account>`. Without it, it makes none. */
+  /** Where the workspaces of accounts Althar makes go (ADR-012): `<root>/<account>`. Without it, it makes none. */
   readonly accountsRoot?: string
   /** Where agents Althar downloads at the person's asking are kept (`agents/installs/installs.ts`): `<root>/<agent>`. Without it, it downloads none. */
   readonly agentsRoot?: string
@@ -171,11 +171,11 @@ export interface AgentsConfig {
    */
   readonly skills?: SkillsConfig
   /**
-   * The person's own agents' settings (ADR-097): the home their MCP servers
+   * The person's own agents' settings (ADR-097): the workspace their MCP servers
    * and skills are read from, which load in every role, and which sync keeps
    * the same; and Althar's folder for sync's record and the copies of the
    * files it changed. Without it, none is read or written: a test's runtime
-   * never touches the home it runs in.
+   * never touches the workspace it runs in.
    */
   readonly agentConfigs?: {
     readonly homeDir: string
@@ -206,7 +206,7 @@ export interface ConnectionsConfig {
   /** The public ids of Althar's apps registered with code hosts and trackers, for their browser sign-in. */
   readonly clientIds?: Partial<Record<Product, string>>
   /**
-   * Whether a browser sign-in can come back to this computer's loopback address, as Linear's does: not on a home, where
+   * Whether a browser sign-in can come back to this computer's loopback address, as Linear's does: not on a workspace, where
    * the person's browser is on another computer. Where it can't, only sign-ins by a code typed in any browser are offered,
    * GitHub's and GitLab's.
    */
@@ -253,8 +253,11 @@ export interface SessionsConfig {
    * step goes to the same model on another agent: every 30 seconds for 6 minutes unless a test says otherwise.
    */
   readonly modelWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
-  /** How a lead's start waits for its worker while another run holds it (store/plans/workerWait.ts), unless a test says otherwise. */
-  readonly workerWait?: WorkerWait
+  /**
+   * How a lead's start waits for its worker while another run holds it (store/plans/workerWait.ts), unless a test says
+   * otherwise: what it doesn't say, as it is.
+   */
+  readonly workerWait?: Partial<WorkerWait>
   /** How long stopping an agent waits for it to end its turn before it stops its process: 10 seconds unless a test says otherwise. */
   readonly stopGrace?: Duration.Duration
   /** When a turn counts as stalled, and how much work goes on before the person is asked (`sessions/stalls/stalls.ts`). */
@@ -328,6 +331,8 @@ export interface WorkflowConfig {
    * (workspace/worktrees/room.ts): the system's own figure unless a test says; null where unreadable.
    */
   readonly room?: (path: string) => Effect.Effect<number | null>
+  /** How often what the store had no room for is tried again (store/instance/reserve.ts): every second unless a test says. */
+  readonly reserve?: { readonly every?: Duration.Duration }
   /** Which device a path is on, so a clean-up for one disk takes only folders on it: the system's own unless a test says; null where unreadable. */
   readonly device?: (path: string) => Effect.Effect<number | null>
   /** How many tasks are at work at once here, and how what waits for a place is looked at (`workflow/busy/busy.ts`). */
@@ -354,7 +359,7 @@ export interface ReadConfig {
 
 /**
  * What the runtime is given, by the area that reads it: what only the host can do, this launch and its store, the
- * workspace, the agents, connections, rules, sessions and workflow, and what screens show. A host gives it whole, as one
+ * folder, the agents, connections, rules, sessions and workflow, and what screens show. A host gives it whole, as one
  * object, and every module reads it whole (`RuntimeConfig`); the areas say whose each option is.
  */
 export interface RuntimeOptions
@@ -381,6 +386,8 @@ export interface AutomationOptions {
   readonly stagger?: boolean
   /** Pull requests a review automation lists at a time, reading back from the latest: 100, as many as GitHub gives at once. */
   readonly listed?: number
+  /** How often an automation that runs as pull requests come in looks for new ones: every five minutes. */
+  readonly listen?: Duration.Duration
 }
 
 /** Each is the default unless a test says otherwise. */

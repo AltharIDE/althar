@@ -12,7 +12,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { recordedOf } from '../../../src/workspace/launches/recordedSetup'
 import type { SetUp } from '../../../src/workspace/launches/setups'
-import { tornWords } from '../../../src/workspace/launches/teardowns'
+import { tornWords, workerTornDown } from '../../../src/workspace/launches/teardowns'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { FolderCleanup } from '../../../src/workflow/tasks/folderCleanup'
 import { Runs } from '../../../src/workflow/runs/runs'
@@ -76,7 +76,7 @@ const setUpOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* until(
-      sql<{ setup: string | null }>`SELECT setup FROM workspaces WHERE task_id = ${taskId}`,
+      sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
       (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
     )
     return JSON.parse(row?.setup ?? 'null') as SetUp
@@ -87,7 +87,7 @@ const finish = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const at = new Date(Date.now() - 7 * 86_400_000).toISOString()
-    yield* sql`UPDATE workspaces SET branched_at = ${at} WHERE task_id = ${taskId}`
+    yield* sql`UPDATE folders SET branched_at = ${at} WHERE task_id = ${taskId}`
     yield* sql`UPDATE tasks SET state = 'done', settled_at = ${at} WHERE id = ${taskId}`
     yield* (yield* FolderCleanup).sweep
   })
@@ -97,7 +97,7 @@ const worktreesOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql<{ id: string; name: string | null; path: string; kind: string | null; state: string }>`
-      SELECT id, name, path, kind, state FROM workspaces WHERE task_id = ${taskId} ORDER BY created_at, rowid`
+      SELECT id, name, path, kind, state FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
 /** The person moves the task, or one change of it, between a worktree and Local. */
@@ -210,7 +210,41 @@ describe('a teardown that didn’t go through', () => {
       said({ code: null, timedOut: false, started: true }),
       'kestrel-api’s teardown didn’t finish, so what its setup started may still be running.',
     )
+    // On a worker, there.
+    assert.strictEqual(
+      tornWords('kestrel-api', { code: null, timedOut: true, started: true }, 'Hermes'),
+      'kestrel-api’s teardown on Hermes ran out of time and was stopped, so what its setup started there may still be running.',
+    )
   })
+})
+
+describe('a teardown a worker ran as it let a task’s folder go', () => {
+  it.live('is said in the task’s thread where it didn’t go through, naming the worker, with the teardown and what it printed', () =>
+    Effect.gen(function* () {
+      const teardown = 'docker compose down --volumes'
+      const { path, task } = yield* taskWith({ copy: [], commands: [], teardown: [teardown] })
+      const sql = yield* SqlClient.SqlClient
+      const [folder] = yield* sql<{ id: string; projectId: string }>`SELECT id, project_id FROM folders WHERE task_id = ${task.taskId}`
+      if (folder === undefined) return assert.fail('The task should have a folder')
+      const workerId = 'wrk_' + '1'.repeat(32)
+      const ran = (code: number, timedOut = false) => ({
+        projectId: folder.projectId,
+        folderId: folder.id,
+        repositories: [{ folderId: folder.id, code, timedOut, printed: 'network in use' }],
+      })
+      // One that went through says nothing, as here.
+      yield* workerTornDown(workerId, [ran(0)])
+      assert.deepStrictEqual(yield* warnings(task.threadId), [])
+      yield* workerTornDown(workerId, [ran(1)])
+      const [said] = yield* warnings(task.threadId)
+      assert.match(
+        said?.title ?? '',
+        new RegExp(`^${basename(path)}’s teardown on .+ failed with exit code 1, so what its setup started there may still be running\\.$`),
+      )
+      assert.include(said?.details ?? '', teardown)
+      assert.include(said?.details ?? '', 'network in use')
+    }).pipe(Effect.provide(withCleanup())),
+  )
 })
 
 describe('a stack the task’s other changes still work beside', () => {
@@ -231,7 +265,7 @@ describe('a stack the task’s other changes still work beside', () => {
       assert.include(yield* callTool(lead, 'join_changes', { change: 'Lane heights' }), 'Kept “Lane heights” together')
       assert.isFalse(existsSync(heights?.path ?? ''))
       assert.deepStrictEqual(tally(file), [])
-      assert.include(yield* callTool(lead, 'remove_part', { part: 'workspace', name: 'Docs', why: 'Not needed.' }), 'Dropped “Docs”')
+      assert.include(yield* callTool(lead, 'remove_part', { part: 'folder', name: 'Docs', why: 'Not needed.' }), 'Dropped “Docs”')
       assert.isFalse(existsSync(docs?.path ?? ''))
       assert.deepStrictEqual(tally(file), [])
 

@@ -542,7 +542,25 @@
   color: var(--t-2);
 }
 
-/* dictation's permission, as a quiet word at the row's end */
+/* notifications' permission: the word, where the system has said, then the test */
+.permission {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* the test's words, Send a test and Send another, in one cell: as wide as the wider, so nothing moves as it is sent */
+.labels {
+  display: grid;
+  justify-items: center;
+}
+.label {
+  grid-area: 1 / 1;
+}
+.unseen {
+  visibility: hidden;
+}
+
+/* a permission, dictation's or notifications', as a quiet word at the row's end */
 .state {
   font-size: 12px;
   color: var(--t-3);

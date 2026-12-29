@@ -4,7 +4,7 @@ name: host-release
 # person publishes; this workflow never changes GitHub's desktop latest release.
 # A tag host-v<version> is cut on main, or for a patch on its release branch
 # (release/host-0.2 for 0.2.3) once it has one: DEVELOPMENT.md ("Release
-# branches"). Homes take the newest host version, so an older line's patch
+# branches"). Workspaces take the newest host version, so an older line's patch
 # never replaces a newer line.
 on:
   push:
@@ -106,7 +106,7 @@ jobs:
           binary: 'false'
       - run: bun run check
       - run: bun run test --maxWorkers=1
-      # A worker installs from a release of its own, signed beside the home's; the home's carries the native worker too,
+      # A worker installs from a release of its own, signed beside the workspace's; the workspace's carries the native worker too,
       # for workers installed from it before they had their own, until they move (apps/host/src/setup/workerSetup.ts update).
       - name: Build the native worker
         working-directory: .
@@ -119,7 +119,7 @@ jobs:
         working-directory: .
         run: apps/host/scripts/worker-sandbox-tools.sh "$RUNNER_TEMP/worker-tools"
       # Built again with the public ids of Althar's own apps (vite.config.ts), repository variables since none is a secret:
-      # a home's window offers GitHub's and GitLab's sign-in by a code typed in any browser. The tests above ran without them.
+      # a workspace's window offers GitHub's and GitLab's sign-in by a code typed in any browser. The tests above ran without them.
       - name: Build with Althar's app ids
         env:
           ALTHAR_GITHUB_CLIENT_ID: ${{ vars.ALTHAR_GITHUB_CLIENT_ID }}
@@ -127,7 +127,7 @@ jobs:
           ALTHAR_GITLAB_CLIENT_ID: ${{ vars.ALTHAR_GITLAB_CLIENT_ID }}
           ALTHAR_COPILOT_CLIENT_ID: ${{ vars.ALTHAR_COPILOT_CLIENT_ID }}
         run: bun run build
-      - name: Assemble and sign the home's and the worker's native Linux releases
+      - name: Assemble and sign the workspace's and the worker's native Linux releases
         env:
           ALTHAR_HOST_RELEASE_SIGNING_KEY: ${{ secrets.ALTHAR_HOST_RELEASE_SIGNING_KEY }}
           ALTHAR_WORKER_BINARY: ${{ github.workspace }}/target/release/althar-worker
@@ -180,7 +180,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.check.outputs.version }}
         run: |
           set -euo pipefail
-          # Per architecture: the home's archive and manifest; the worker's whole archive (for updaters from before agents
+          # Per architecture: the workspace's archive and manifest; the worker's whole archive (for updaters from before agents
           # came on first use), its base and its manifest. Then the bootstrap and the key.
           test "$(find host-release -type f | wc -l)" -eq 12
           gh release create "$RELEASE_TAG" host-release/* --target "$GITHUB_SHA" \

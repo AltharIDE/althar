@@ -16,7 +16,6 @@ import { NotFound, UnknownAgent } from '../../kit/errors/errors'
 import { Instance } from '../../store/instance/instance'
 import { change, fact, timestamp } from '../../store/records/records'
 import { warnedKey } from './signInEnding'
-import { makeKeyedLock } from '../../kit/background/keyedLock'
 
 /*
  * Several accounts per agent (ADR-012, docs/architecture/03): each one sign-in
@@ -182,45 +181,57 @@ export class Accounts extends Context.Service<
           return account
         })
 
-      // An agent's accounts read, and its usual one made where it has none yet, one at a time per agent: two first reads at
-      // once (the plan usage reader's and a session's, as the runtime starts) would each make it, and the second fail.
-      const firsts = makeKeyedLock()
-      const of = (agentId: string) => firsts.withLock(agentId, ofNow(agentId))
-      const ofNow = (agentId: string) =>
+      /**
+       * Whether the agent's accounts, as read, leave something to make: a native agent's usual account to make its own, or
+       * the usual folder's account where it has none and the person didn't remove it.
+       */
+      const toMake = (agentId: string, known: ReadonlyArray<Account>) =>
+        definitionOf(agentId)?.native !== undefined
+          ? Effect.succeed(known.some((account) => account.home === null))
+          : known.some((account) => account.home === null)
+            ? Effect.succeed(false)
+            : // Its usual folder's account removed by the person stays removed: Althar doesn't make it again behind them.
+              Effect.map(usualRemoved(agentId), (removed) => !removed)
+
+      /** What `toMake` finds to make, made, in the caller's transaction; the accounts as they are then. */
+      const made = (agentId: string) =>
         Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
           const known = yield* rows(agentId)
+          if (!(yield* toMake(agentId, known))) return known
           const definition = definitionOf(agentId)
           if (definition?.native !== undefined) {
-            if (!known.some((account) => account.home === null)) return known
             // Native accounts have no external default sign-in. Keep existing IDs and names from the retired engine,
             // but make that account removable like every account Althar owns; never import the engine's credentials.
-            const sql = yield* SqlClient.SqlClient
-            return yield* sql
-              .withTransaction(
-                Effect.gen(function* () {
-                  for (const account of known.filter((account) => account.home === null)) {
-                    const home = config.accountsRoot === undefined ? usualOf(definition) : join(config.accountsRoot, `${agentId}-usual`)
-                    const revision = yield* change('agent_accounts', account.id, { home })
-                    yield* record(account, 'agent_account.native_owned', revision, { home })
-                  }
-                  return yield* rows(agentId)
-                }),
-              )
-              .pipe(Effect.catchTags({ SchemaError: Effect.die, RowNotFound: Effect.die, RevisionConflict: Effect.die }))
+            for (const account of known.filter((account) => account.home === null)) {
+              const home = config.accountsRoot === undefined ? usualOf(definition) : join(config.accountsRoot, `${agentId}-usual`)
+              const revision = yield* change('agent_accounts', account.id, { home })
+              yield* record(account, 'agent_account.native_owned', revision, { home })
+            }
+          } else {
+            // The agent's usual folder is its first account; who it was seen as before accounts were kept goes with it.
+            const usual = yield* insert({ agentId, name: USUAL, home: null, adoptedFrom: null })
+            yield* sql`UPDATE principals SET account_id = ${usual.id}
+              WHERE agent_id = ${agentId} AND device_id = ${instance.deviceId} AND account_id IS NULL`
           }
-          if (known.some((account) => account.home === null)) return known
-          const sql = yield* SqlClient.SqlClient
-          // Its usual folder's account removed by the person stays removed: Althar doesn't make it again behind them.
-          if (yield* usualRemoved(agentId)) return known
-          // The agent's usual folder is its first account; who it was seen as before accounts were kept goes with it.
-          yield* sql.withTransaction(
-            Effect.gen(function* () {
-              const usual = yield* insert({ agentId, name: USUAL, home: null, adoptedFrom: null })
-              yield* sql`UPDATE principals SET account_id = ${usual.id}
-                WHERE agent_id = ${agentId} AND device_id = ${instance.deviceId} AND account_id IS NULL`
-            }),
-          )
           return yield* rows(agentId)
+        })
+
+      /*
+       * An agent's accounts, and its usual one made where it has none yet. Read with no lock of its own: they are read inside
+       * the writer's transactions too (giving a lead back reads the models, which read the accounts), and a lock held by a read
+       * outside one, waiting for the writer, would wait for ever on the transaction waiting for it. What is to be made is
+       * looked at again and made in one transaction, which the writer runs one at a time: of two first reads at once (the plan
+       * usage reader's and a session's, as the runtime starts), the second finds what the first made, and makes nothing.
+       */
+      const of = (agentId: string) =>
+        Effect.gen(function* () {
+          const known = yield* rows(agentId)
+          if (!(yield* toMake(agentId, known))) return known
+          const sql = yield* SqlClient.SqlClient
+          return yield* sql
+            .withTransaction(made(agentId))
+            .pipe(Effect.catchTags({ SchemaError: Effect.die, RowNotFound: Effect.die, RevisionConflict: Effect.die }))
         })
 
       /** The agent's usual folder's account, where the person removed it; none where it is in use, or was never made. */

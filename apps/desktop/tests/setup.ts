@@ -1,4 +1,5 @@
 import { deadline } from '@althar/testing'
+import { forgetAllHalfWritten } from '@althar/ui/lib'
 import { cleanup, configure } from '@testing-library/react'
 import { afterEach, beforeEach } from 'vitest'
 
@@ -59,13 +60,14 @@ if (typeof window !== 'undefined') {
   afterEach(() => {
     cleanup()
     // What a view keeps in storage, like the person's pinned models, starts empty in each test, as do the drafts and dictation the window
-    // keeps by thread, the lanes and project cards it keeps where storage wouldn't take them, the pages it shows, and a welcome left on show.
+    // keeps by thread, what a card has half written, the lanes and project cards it keeps where storage wouldn't take them, the pages it shows, and a welcome left on show.
     window.localStorage.clear()
     forgetChosenFaces()
     forgetFolds()
     forgetRunningOrder()
     forgetArrived()
     forgetDrafts()
+    forgetAllHalfWritten()
     forgetSessions()
     forgetHiddenCards()
     forgetUsageOpen()

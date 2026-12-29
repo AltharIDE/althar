@@ -27,15 +27,15 @@ export const computers = {
   addWorker: {
     emptyAddress: 'Give its SSH address, as you would after ssh.',
     badAddress: 'That isn’t an SSH address. Use a name from your SSH config, or user@host.',
-    codeFailed: 'The home couldn’t make a code.',
+    codeFailed: 'The workspace couldn’t make a code.',
     noRelease: 'There’s no Althar release with workers yet.',
     newest: (newest: string | null) =>
       newest === null
         ? 'No host release is published. Check again once one is out.'
         : `The newest host release, ${newest}, came before workers. Check again once a newer one is out.`,
     releaseUnknown: 'Couldn’t find out which release to install from. Check your connection, then check again.',
-    /** The home a worker joins, where its name isn't known. */
-    itsHome: 'its home',
+    /** The workspace a worker joins, where its name isn't known. */
+    itsWorkspace: 'its workspace',
     /** A machine that joined with a code, where its name isn't known. */
     theMachine: 'The machine',
     /* Where it stopped: what happened, and what to do. `name` is the machine's. */
@@ -78,7 +78,7 @@ export const computers = {
       title: 'Althar couldn’t tell which of your SSH keys logged in, to make the worker’s user with it.',
       body: 'Reach it as a user of your own rather than root, or load your key into ssh-agent.',
     },
-    notSigned: 'The home couldn’t sign the worker’s key.',
+    notSigned: 'The workspace couldn’t sign the worker’s key.',
     stopped: 'Stopped.',
     stoppedAdding: 'Adding the worker stopped.',
     /* What its check found. */
@@ -96,11 +96,11 @@ export const computers = {
     },
     logSays: 'Althar’s log says what it found.',
     agentCouldntStart: (agent: string, name: string) => `${agent} couldn’t start on ${name}.`,
-    /* Why it hasn't connected. `home` is the home it joins: This Mac, or its name. */
+    /* Why it hasn't connected. `workspace` is the workspace it joins: This Mac, or its name. */
     reachesNotConnected: (home: string) => `It reaches ${home}, but hasn’t connected.`,
     cantReach: (home: string) => `It can’t reach ${home}.`,
     noSsh: 'It doesn’t answer over SSH any more.',
-    elsewhere: 'Its computer belongs to another home now.',
+    elsewhere: 'Its computer belongs to another workspace now.',
     notConnected: (home: string) => `It hasn’t connected to ${home}.`,
   },
 }

@@ -100,6 +100,20 @@ describe('the home’s ask', () => {
     await waitFor(() => expect(ask.value).toBe('Why does the build take so long?'))
   })
 
+  it('brings them back after what is written in the ask since', async () => {
+    const { client } = fakeClient({ getHome: vi.fn(async () => home({ projects: [project, halyard] })) })
+    function Failed() {
+      useCoordinatorShown('p1', true)
+      return null
+    }
+    withServices(<Home />, client)
+    const ask = await field('Ask anything in kestrel')
+    await userEvent.type(ask, 'Why does the build take so long?{Enter}')
+    await userEvent.type(ask, 'And the tests?')
+    withServices(<Failed />, client)
+    await waitFor(() => expect(ask.value).toBe('And the tests?\n\nWhy does the build take so long?'))
+  })
+
   it('goes where the person picks, and asks there again next time', async () => {
     const heard = vi.fn()
     const { client } = fakeClient({
@@ -192,7 +206,7 @@ describe('the home’s ask, in the window', () => {
   it('takes the person to the project’s conversation, where its coordinator starts and is told the words', async () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home()) })
     const services = servicesFor(client)
-    const router = makeRouter({ client, cache: services.cache }, createMemoryHistory({ initialEntries: ['/'] }))
+    const router = makeRouter({ client, cache: services.cache, synced: services.synced }, createMemoryHistory({ initialEntries: ['/'] }))
     render(
       <ServicesProvider value={services}>
         <RouterProvider router={router} />

@@ -82,7 +82,7 @@ const opened = (working: string) =>
     const sql = yield* SqlClient.SqlClient
     const [lead] = yield* sql<{ id: string }>`
       SELECT id FROM provider_sessions WHERE thread_id = ${card.threadId} ORDER BY started_at DESC LIMIT 1`
-    const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${card.taskId}`
+    const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${card.taskId}`
     const access: ToolAccess = {
       role: 'lead',
       projectId: project.projectId,
@@ -90,7 +90,7 @@ const opened = (working: string) =>
       sessionId: lead?.id ?? '',
       taskId: card.taskId,
     }
-    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: workspace?.path ?? '', access }
+    return { projectId: project.projectId, taskId: card.taskId, threadId: card.threadId, path: folder?.path ?? '', access }
   })
 
 describe('a lead’s helpers', () => {
@@ -127,6 +127,19 @@ describe('a lead’s helpers', () => {
       )
       assert.include(told[0]?.body ?? '', "What it said, which is its own and not the person's:")
       assert.isTrue(existsSync(`${task.path}/.althar/scratch/helpers/${done?.id ?? ''}.md`))
+      // Its row in the lead's thread opens to its own thread, which is read as a task's is: what it said, as it said it.
+      const queries = yield* Queries
+      const rows = (yield* queries.thread(task.threadId)).items
+      assert.isTrue(
+        rows.some((item) => item.kind === 'notice' && item.content.step?.kind === 'helper' && item.content.step.thread === done?.threadId),
+      )
+      const own = (yield* queries.thread(done?.threadId ?? '')).items
+      assert.isTrue(own.some((item) => item.kind === 'agent_message' && item.content.text.includes('what I was asked is there')))
+      // Another step's thread stays the workflow's own.
+      const step = `thr_${'0'.repeat(32)}`
+      yield* sql`INSERT INTO threads (id, project_id, kind, task_id, execution_id, node_key, created_at)
+        SELECT ${step}, project_id, kind, task_id, execution_id, 'implement', created_at FROM threads WHERE id = ${done?.threadId ?? ''}`
+      assert.strictEqual((yield* Effect.flip(queries.thread(step)))._tag, 'NotFound')
       // Its commits are on the change's branch: nothing needs bringing back.
       yield* until(
         Effect.sync(() => git(task.path, 'rev-parse', 'HEAD')),
@@ -933,7 +946,7 @@ describe('a helper that has ended', () => {
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const task = yield* opened(working)
-      const [workspace] = yield* sql<{ id: string }>`SELECT id FROM workspaces WHERE task_id = ${task.taskId}`
+      const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
       const at = new Date().toISOString()
       const helper = (id: string, name: string, state: string, more: Record<string, unknown> = {}) =>
         sql`INSERT INTO helpers ${sql.insert({
@@ -941,7 +954,7 @@ describe('a helper that has ended', () => {
           taskId: task.taskId,
           projectId: task.projectId,
           threadId: `thr_${id}`,
-          workspaceId: workspace?.id ?? null,
+          folderId: folder?.id ?? null,
           name,
           brief: 'Read it.',
           agentId: 'claude-code',
@@ -954,7 +967,7 @@ describe('a helper that has ended', () => {
       yield* helper('hlp_stopped', 'Stopped', 'stopped', { letGoAt: at })
       yield* helper('hlp_failed', 'Failed', 'failed', { letGoAt: at })
       yield* helper('hlp_copy', 'Copied', 'done', { copyPath: join(task.path, '..', 'gone') })
-      yield* helper('hlp_away', 'Away', 'done', { workspaceId: 'ws_gone' })
+      yield* helper('hlp_away', 'Away', 'done', { folderId: 'ws_gone' })
       assert.strictEqual(
         yield* ask('Stopped'),
         'Helper "Stopped" was stopped, so it can\'t be asked more: start a new one with start_helper, its brief saying what it needs of what that one found.',

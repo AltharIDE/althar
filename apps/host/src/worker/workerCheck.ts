@@ -2,10 +2,12 @@ import { execFile } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { BWRAP_TRY, bundledCodex, connect, type AgentDefinition, type ConfigOption, type LaunchSpec } from '@althar/provider-adapters'
 import { Duration, Effect } from 'effect'
+
+import type { KnownTool } from './workerTools'
 
 /*
  * A worker's check of itself (`althar-host worker check`), as its setup ends, after each sign-in, each time its service
@@ -13,7 +15,7 @@ import { Duration, Effect } from 'effect'
  * ripgrep from Codex's own package, socat built for the release), whether bubblewrap actually starts a namespace there,
  * and where it can't, why and the one command an administrator runs to let it; the tools on its PATH; and each
  * signed-in agent started once, as a run starts it, which says the models it offers there. What it finds is kept in
- * `readiness`, beside `signed-in`, which the worker sends the home with its hello and heartbeats (agent_readiness.rs).
+ * `readiness`, beside `signed-in`, which the worker sends the workspace with its hello and heartbeats (agent_readiness.rs).
  */
 
 export type SandboxProblem = 'NoUserNamespaces' | 'NoBubblewrap' | 'NoSocat' | 'Failed'
@@ -254,31 +256,32 @@ export const readinessLines = (check: WorkerCheck) =>
 /** When the file says its sandbox was seen, in ms; 0 for a file from before checks said so, or none. */
 const observedOf = (text: string | undefined) => Number(/^observed\t(\d{1,16})$/mu.exec(text ?? '')?.[1] ?? 0)
 
-/** The file's lines about its sandbox (its state and the fix), and the rest (tools, models, agents). */
+/**
+ * The file's lines about its sandbox (its state and the fix); where it has the programs its workspace's MCP servers start
+ * (`program`), which only `checkPrograms` writes; and the rest (tools, models, agents).
+ */
 const partsOf = (text: string | undefined) => {
   const lines = (text ?? '').split('\n').filter((line) => line !== '' && !line.startsWith('observed\t'))
   const sandbox = (line: string) => line.startsWith('sandbox\t') || line.startsWith('fix\t')
+  const program = (line: string) => line.startsWith('program\t')
+  const joined = (kept: ReadonlyArray<string>) => kept.map((line) => `${line}\n`).join('')
   return {
-    sandbox: lines
-      .filter(sandbox)
-      .map((line) => `${line}\n`)
-      .join(''),
-    rest: lines
-      .filter((line) => !sandbox(line))
-      .map((line) => `${line}\n`)
-      .join(''),
+    sandbox: joined(lines.filter(sandbox)),
+    programs: joined(lines.filter(program)),
+    rest: joined(lines.filter((line) => !sandbox(line) && !program(line))),
   }
 }
 
 /**
  * What a check writes, over what the file holds: its sandbox as it saw it at `observed`, unless the file holds a newer
  * check's (one run beside it, as the service's start and Check again may), which stands; and `rest` where it has it,
- * else the file's own. Several checks at once each publish what they saw, and the newest sight of the sandbox wins.
+ * else the file's own. Several checks at once each publish what they saw, and the newest sight of the sandbox wins. What
+ * the file says of the MCP servers' programs stays: `programs` where given (`checkPrograms`), else as it was.
  */
-export const publishedReadiness = (kept: string | undefined, sandbox: string, observed: number, rest?: string) => {
+export const publishedReadiness = (kept: string | undefined, sandbox: string, observed: number, rest?: string, programs?: string) => {
   const before = partsOf(kept)
   const newer = observedOf(kept) > observed
-  return `observed\t${newer ? observedOf(kept) : observed}\n${newer ? before.sandbox : sandbox}${rest ?? before.rest}`
+  return `observed\t${newer ? observedOf(kept) : observed}\n${newer ? before.sandbox : sandbox}${rest ?? before.rest}${programs ?? before.programs}`
 }
 
 /** This computer: its programs, its files, and its agents started as the worker's runs start them. */
@@ -399,6 +402,99 @@ export const checkWorker = async (
   return check
 }
 
+const shellQuoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+
+/** A program an MCP server starts, as the workspace asks for it: a bare name, or an absolute path. */
+// eslint-disable-next-line no-control-regex -- Written as a field of the readiness file: no control characters.
+export const SERVER_PROGRAM = /^(?:[A-Za-z0-9][A-Za-z0-9._+-]{0,63}|\/[^\x00-\x1f\x7f]{1,1023})$/u
+
+/** The most programs a worker is asked for, and says where it has. */
+export const MAX_PROGRAMS = 32
+
+/** The package runners a worker installs itself where one of its workspace's MCP servers starts one it lacks, by the tool each comes with. */
+export const RUNNERS: Readonly<Record<string, KnownTool>> = {
+  node: 'node',
+  npm: 'node',
+  npx: 'node',
+  bun: 'bun',
+  bunx: 'bun',
+  pnpm: 'pnpm',
+  pnpx: 'pnpm',
+  uv: 'uv',
+  uvx: 'uv',
+}
+
+/** Where a worker has a program its workspace's MCP servers start: a path, or none where it isn't there. */
+export interface ServerProgram {
+  readonly name: string
+  readonly path?: string
+}
+
+/** The lines the worker reads (agent_readiness.rs) for what `checkPrograms` found. */
+export const programLines = (found: ReadonlyArray<ServerProgram>) =>
+  found.map(({ name, path }) => (path === undefined ? `program\t${name}\tmissing\n` : `program\t${name}\tat\t${path}\n`)).join('')
+
+/**
+ * Where the worker has each program its workspace's MCP servers start (`althar-host worker programs …`), as the workspace
+ * asks with its heartbeats, so its agents are given those servers with their own arguments and environment: an absolute
+ * path where it is there, else by its name on the runs' PATH. A package runner it still lacks (`npx`, `uvx`, `bunx`,
+ * `pnpx`) is installed into the worker's own folder with the tool it comes with, without root (`install`), and run by a
+ * script of its own in `programs/` that puts that tool's folder first on its PATH, so it runs on the Node it came with.
+ * Anything else it lacks is said as missing, for the task's thread to say, and for its lead, or the machine's
+ * administrator where it needs root, to install. Kept in `readiness` as `program` lines, which the whole check keeps.
+ */
+export const checkPrograms = async (
+  input: { readonly folder: string; readonly current: string; readonly programs: ReadonlyArray<string> },
+  system: CheckSystem,
+  install: (tool: KnownTool) => Promise<string>,
+  write: (path: string, text: string) => Promise<unknown> = writeAtomically,
+): Promise<ReadonlyArray<ServerProgram>> => {
+  const path = workerPath(input.folder, input.current)
+  const scripts = join(input.folder, 'programs')
+  const found: ServerProgram[] = []
+  for (const name of new Set(input.programs)) {
+    if (!SERVER_PROGRAM.test(name)) continue
+    const at = name.startsWith('/') && system.executable(name) ? name : onPath(path, basename(name), system.executable)
+    if (at !== undefined) {
+      found.push({ name, path: at })
+      continue
+    }
+    const runner = basename(name)
+    const tool = RUNNERS[runner]
+    if (tool === undefined) {
+      found.push({ name })
+      continue
+    }
+    try {
+      const bin = await install(tool)
+      if (!system.executable(join(bin, runner))) throw new Error(`${runner} isn’t in what was installed.`)
+      const script = join(scripts, runner)
+      await fs.mkdir(scripts, { recursive: true, mode: 0o700 })
+      await writeAtomically(script, `#!/bin/sh\nPATH=${shellQuoted(bin)}:"$PATH"\nexec ${shellQuoted(join(bin, runner))} "$@"\n`, 0o700)
+      found.push({ name, path: script })
+    } catch (error) {
+      process.stderr.write(`Couldn’t install ${runner}: ${error instanceof Error ? error.message : String(error)}\n`)
+      found.push({ name })
+    }
+  }
+  const file = join(input.folder, 'readiness')
+  await holding(`${file}.lock`, async () => {
+    const kept = system.read(file)
+    const before = partsOf(kept)
+    // What it found before of programs not asked for now stays, after these: a workspace started again asks for those
+    // its sessions start, a few at a time.
+    const asked = new Set(found.map(({ name }) => name))
+    const earlier = before.programs
+      .split('\n')
+      .filter((line) => line !== '' && !asked.has(line.split('\t')[1] ?? ''))
+      .slice(0, Math.max(0, MAX_PROGRAMS - found.length))
+      .map((line) => `${line}\n`)
+    const text = publishedReadiness(kept, before.sandbox, observedOf(kept), before.rest, programLines(found) + earlier.join(''))
+    if (kept !== text) await write(file, text)
+  })
+  return found
+}
+
 /** How long a lock may stand before it is taken for one a check left as it died. */
 const STALE_LOCK = 30_000
 
@@ -430,8 +526,9 @@ export const holding = async <A>(lock: string, work: () => Promise<A>): Promise<
 }
 
 /** Written beside and renamed over, so the worker never reads half of it. */
-const writeAtomically = async (path: string, text: string) => {
+const writeAtomically = async (path: string, text: string, mode = 0o600) => {
   const next = `${path}.${process.pid}`
-  await fs.writeFile(next, text, { mode: 0o600 })
+  await fs.writeFile(next, text, { mode })
+  await fs.chmod(next, mode)
   await fs.rename(next, path)
 }

@@ -1,7 +1,7 @@
 /*
- * The home's worker ledger is one SQLite file, and an operator's command opens it from its own process (`worker-cancel`,
+ * The workspace's worker ledger is one SQLite file, and an operator's command opens it from its own process (`worker-cancel`,
  * `worker-result`, `althar workers enroll`): while that command reads or writes, the ledger is busy for a moment, and the
- * home never waits for it on its event loop. A worker's stream takes its frames through `framesInOrder`, so that one the
+ * workspace never waits for it on its event loop. A worker's stream takes its frames through `framesInOrder`, so that one the
  * ledger was busy for is taken again shortly rather than end the stream, and a run with it.
  */
 
@@ -11,7 +11,7 @@ const AGAIN_MS = 25
 const WAIT_MS = 2_000
 
 /** What a stream says as it ends because the ledger was busy: never that the worker sent something invalid. */
-export const LEDGER_BUSY = 'The home’s worker ledger was busy. Try again.'
+export const LEDGER_BUSY = 'The workspace’s worker ledger was busy. Try again.'
 
 const TAKEN_AGAIN = new Error('The frame is taken again once the ledger answers.')
 
@@ -55,11 +55,11 @@ export const askWhenFree = <A>(
 export const askedWhenFree = <A>(ask: () => A, busy: (error: unknown) => boolean): Promise<A> =>
   new Promise((resolve, reject) => void askWhenFree(ask, resolve, reject, busy))
 
-/** How long something the home must record waits to be tried again once the ledger has been busy past two seconds. */
+/** How long something the workspace must record waits to be tried again once the ledger has been busy past two seconds. */
 const LATER_MS = 1_000
 
 /**
- * Records what the home must record whatever becomes of a stream, such as a kept run lost as its stream ends, from a
+ * Records what the workspace must record whatever becomes of a stream, such as a kept run lost as its stream ends, from a
  * listener, a timer or a promise's handler, where nothing may throw: a busy ledger is asked again as a frame is, then
  * each second until it answers. Anything else goes to `failed`.
  */
@@ -85,7 +85,7 @@ export const recordWhenFree = (
  * loop, with the frames behind it waiting, for up to two seconds from its first busy answer. Taken again, the frame's own
  * checks still refuse what ran out meanwhile, such as a grant; a ledger busy past those two seconds, or where the frame
  * had done something already, throws its error to the frame's handler, which says `LEDGER_BUSY`. While a frame waits,
- * the stream (`flow`) isn't read: what the worker sends meanwhile waits on the connection, not in the home's memory.
+ * the stream (`flow`) isn't read: what the worker sends meanwhile waits on the connection, not in the workspace's memory.
  */
 export const framesInOrder = (
   take: (bytes: Buffer) => void,

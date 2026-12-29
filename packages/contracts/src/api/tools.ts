@@ -56,7 +56,7 @@ export const SETUP_PART_KINDS = ['settings', 'hook', 'agent', 'command', 'output
 export const SetupPart = Schema.Struct({
   /** The agent it is for. */
   agent: SyncedAgent,
-  /** What it is; one a newer home reads that this client doesn't know is `unknown`, and shows by its name all the same. */
+  /** What it is; one a newer workspace reads that this client doesn't know is `unknown`, and shows by its name all the same. */
   kind: OpenLiterals(SETUP_PART_KINDS, 'unknown'),
   /** What it is, as the person names it: review-agent.md, settings.json; a skill's folder name; a plugin's name. */
   name: Schema.String,
@@ -214,7 +214,7 @@ export const AgentTools = Schema.Struct({
   checkedAt: Schema.NullOr(Schema.String),
   /**
    * The parts of the person's own setup that don't load, as the last setup check found them, but for skills a tile
-   * shows, which their own rows mark (`failed`). Absent from a home before it read them: nothing to show.
+   * shows, which their own rows mark (`failed`). Absent from a workspace before it read them: nothing to show.
    */
   setup: Schema.optional(Schema.Array(SetupPart)),
 })
@@ -277,6 +277,9 @@ export const ToolsApi = RpcGroup.make(
   ),
   /** Undoes a line under Since. */
   command('UndoToolSync', { id: Schema.String }, Schema.Void, { socket: true }),
-  /** Starts a server's sign-in in one of the person's agents, through its own command. */
-  command('SignInToolServer', { agent: SyncedAgent, name: Schema.String }, Schema.Void),
+  /**
+   * Starts a server's sign-in in one of the person's agents, through its own command: it opens a browser where the agent
+   * runs, so only a window on that computer (`here`).
+   */
+  command('SignInToolServer', { agent: SyncedAgent, name: Schema.String }, Schema.Void, { here: true }),
 ).middleware(ClientAuthority)

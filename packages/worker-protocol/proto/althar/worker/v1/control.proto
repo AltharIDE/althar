@@ -179,6 +179,21 @@ message AgentWorkerHello {
   // run's end, the home's restart and the worker's own, until the home no longer names it to keep (folders_keep). It
   // pushes the task's branch from there (branch_push).
   bool keeps_task_folders = 21;
+  // It answers a reconcile's checkouts and canvases (AgentRunReconcile): what its run's folder holds comes home before
+  // the folder goes. A worker that doesn't say so is asked for none, as before.
+  bool brings_home = 22;
+  // It tears a task's folder down before it lets it go: it keeps the teardown the latest start of the task's folder sent
+  // (AgentRunStart.teardown) and runs it just before the folder goes (folders_keep), saying how one that ran went
+  // (AgentTaskFoldersKept.torn). Each of its runs in a task's folder has the folder's own Compose stack
+  // (COMPOSE_PROJECT_NAME), its teardown too. One that doesn't say so is sent no teardown, and lets folders go as before.
+  bool tears_down = 23;
+  // It runs the person's MCP servers that start as a command: its home gives its agents those servers with their
+  // arguments and environment, on the agent's own input, as on the home. One its home set up (reports_sign_in) has its
+  // check look for the program each starts (AgentWorkerHeartbeat.wanted_server_programs), install a package runner it
+  // lacks into its own folder, and say where each is (AgentWorkerReadiness.server_programs), and is given only those it
+  // has; one set up by hand is given each as it is, its programs its operator's. One that doesn't say so is given only
+  // the servers registered on it by name (AgentWorkerMcpCommand), as before.
+  bool runs_mcp_servers = 24;
 }
 
 // A task's folder a worker keeps: by its project and the task's (first repository's) workspace.
@@ -200,6 +215,14 @@ message AgentTaskFoldersKept {
   string keep_id = 1;
   // Those it let go.
   repeated AgentTaskFolder dropped = 2;
+  // How the teardown of each it let go with one kept went, as a setup's result says it (each repository's of a set
+  // too): the folder went whatever it says.
+  repeated AgentTaskFolderTorn torn = 3;
+}
+
+message AgentTaskFolderTorn {
+  AgentTaskFolder folder = 1;
+  AgentWorkspaceSetupResult result = 2;
 }
 
 // A commit pushed to a branch of a code host from a repository of the run's task folder (the task's own, by an empty
@@ -246,6 +269,16 @@ message AgentWorkerReadiness {
   // Each signed-in agent, started once as a run starts it: whether it did, and
   // where not, why in its own words.
   repeated AgentWorkerAgentStart agents = 6;
+  // Where it has each program its home's MCP servers start, as its home last asked for them (wanted_server_programs):
+  // only from a worker that runs them (runs_mcp_servers).
+  repeated AgentWorkerServerProgram server_programs = 7;
+}
+
+// A program an MCP server starts, by the name or absolute path its home asked for, and the absolute path that runs it
+// there: on its PATH, or what the worker installed for it. Empty where it isn't there.
+message AgentWorkerServerProgram {
+  string name = 1;
+  string path = 2;
 }
 
 message AgentWorkerAgentStart {
@@ -321,6 +354,8 @@ message AgentWorkerCapability {
   // (AgentRunResume.helpers), each carries on from what the home last had of it. A worker of version 2 keeps its
   // commands and terminals so too.
   bool kept_helpers = 19;
+  // It reads a part of a file (AgentFileRequest.part), however large the whole is.
+  bool file_parts = 20;
 }
 
 message AgentHomeHello {
@@ -366,6 +401,10 @@ message AgentRunStart {
   // source in place (what Git ignores there, as what its setup made, kept as it is, and no setup run again), and made
   // from the source only where it hasn't. A run of the task alone has it open at a time.
   bool task_folder = 11;
+  // To a worker that tears down (tears_down), with a task's folder: what undoes what its setup started outside it, such
+  // as a Compose stack, run just before the folder goes. Each start of the folder sends it, and the worker keeps the
+  // latest, outside the folder, where no agent there reaches it; one with none leaves none kept.
+  AgentWorkspaceTeardown teardown = 12;
 }
 
 message AgentRunResume {
@@ -428,6 +467,15 @@ message AgentRepositorySetup {
   string workspace_id = 1;
   string directory = 2;
   repeated string commands = 3;
+}
+
+// A task folder's teardown, as its setup is laid out: the commands of its one repository, run in its project folder
+// (`directory`, empty for its root), or each repository's of a set, in order. Commands run one after another, each in
+// its own shell, until one fails, as a setup's do; a repository of a set whose teardown fails doesn't stop the next's.
+message AgentWorkspaceTeardown {
+  string directory = 1;
+  repeated string commands = 2;
+  repeated AgentRepositorySetup repositories = 3;
 }
 
 // A single Git bundle with one scoped snapshot ref, staged before launch. To a
@@ -520,8 +568,9 @@ message AgentSetAside {
   string run_id = 3;
 }
 
-// A tool registered by name on the execution worker for this project.
-// Command arguments and credentials are provisioned on that worker.
+// A tool registered by name on the execution worker for this project, by its operator.
+// Command arguments and credentials are provisioned on that worker: its home gives a server of that name as this, with
+// none of its own, even to a worker that runs its person's servers (runs_mcp_servers).
 message AgentWorkerMcpCommand {
   string name = 1;
   string executable = 2;
@@ -631,6 +680,37 @@ message AgentRunStop {
 message AgentRunReconcile {
   string run_id = 1;
   string workspace_id = 2;
+  // Where the run's folder is, with checkouts.
+  string project_id = 3;
+  // What of its folder the home asks to have before it goes, as after the
+  // worker restarted without the run: once the run has stopped, the worker
+  // answers each in order with an AgentSnapshotResult and its parts, as it
+  // answers a snapshot, then says how the run ended. Its folder goes only once
+  // the home has recorded that, which it doesn't until all it asked for is
+  // home. A worker that can't find a checkout answers it unavailable; an older
+  // one answers none.
+  repeated AgentReconcileCheckout checkouts = 4;
+  // Where set, after the checkouts and before it says how the run ended, the
+  // worker lists the files beneath the run's folder's .althar/canvases (an
+  // AgentFileListing with this ref: unavailable with no problem where there is
+  // no such folder, with its problem where it couldn't list one that is), then
+  // sends each it listed, in order (an AgentFileResult and its chunks, with
+  // this ref): a repository set's canvases, above its repositories, which no
+  // checkout carries.
+  AgentFileRef canvases = 5;
+}
+
+// A checkout of a run being reconciled, from what the home last took of it.
+message AgentReconcileCheckout {
+  // The task repository's ID in a repository set, or empty for one repository.
+  string workspace_id = 1;
+  // Its folder in a repository set's, or empty for one repository.
+  string directory = 2;
+  string base_tree = 3;
+  string base_head = 4;
+  // As a snapshot asks them (AgentSnapshotRequest).
+  repeated string holds = 5;
+  bool patch_from_head = 6;
 }
 
 message AgentRunExit {
@@ -673,6 +753,10 @@ message AgentWorkerHeartbeat {
   // them for when it no longer answers there, as an address the home has taken since (a new network, Tailscale) would
   // otherwise reach it only by setting it up again. None from an older home: a worker keeps the addresses it has.
   repeated string home_addresses = 8;
+  // In the home's reply, to a worker it set up that runs MCP servers (runs_mcp_servers), while it is free: the programs
+  // its person's servers start, each a bare name or an absolute path, never their arguments or environment. None from an
+  // older home, or one that hasn't read its servers yet: a worker keeps what it found of those it heard before.
+  repeated string wanted_server_programs = 9;
 }
 
 message AgentFileRef {
@@ -684,6 +768,13 @@ message AgentFileRequest {
   AgentFileRef file = 1;
   string workspace_id = 2;
   string relative_path = 3;
+  // Only this much of it; without one, all of it, where it is no larger than a whole file may be.
+  AgentFilePart part = 4;
+}
+
+message AgentFilePart {
+  uint64 offset = 1;
+  uint32 length = 2;
 }
 
 message AgentFileList {
@@ -698,6 +789,10 @@ message AgentFileListing {
   AgentFileRef file = 1;
   bool unavailable = 2;
   repeated AgentListedFile files = 3;
+  // Unavailable for the canvases a reconcile asks for: why the worker couldn't
+  // list a folder that is there, as one holding too many files; empty where
+  // there is no such folder.
+  string problem = 4;
 }
 
 message AgentListedFile {
@@ -717,8 +812,12 @@ message AgentFilePut {
 message AgentFileResult {
   AgentFileRef file = 1;
   bool unavailable = 2;
+  // How much of the file comes, and its SHA-256: all of it, or the part asked for.
   uint32 size = 3;
   bytes sha256 = 4;
+  // Of a part: how large the whole file is, and what tells its bytes now from those before or after a change to it.
+  uint64 total = 5;
+  string version = 6;
 }
 
 message AgentFileChunk {
@@ -755,6 +854,18 @@ message AgentSnapshotRequest {
   // Either the task repository ID or an active helper's scoped command ID.
   string workspace_id = 4;
   bool capture_index = 5;
+  // Commits the home holds, with all their history, such as its copy of the
+  // project's default branch: the worker leaves them out of the commits it
+  // sends, so a branch that merged that history in brings home only what the
+  // home lacks. One the worker doesn't hold it passes over; where the home
+  // holds its head already, it sends no commits at all. An older home names
+  // none, and takes all since base_head.
+  repeated string holds = 6;
+  // The home takes the patch of the files against the tree of the head it is
+  // sent, where that head is a new commit (AgentSnapshotResult.patch_from_head):
+  // what the commits carry doesn't come again in the patch. An older home
+  // takes it against base_tree.
+  bool patch_from_head = 7;
 }
 
 // A Git binary patch against the requested tree. The home verifies its own
@@ -772,6 +883,10 @@ message AgentSnapshotResult {
   AgentSnapshotIndex index = 10;
   // Where it is unavailable: why, in words to show, such as what is too large.
   string problem = 11;
+  // Its patch of the files is against its head's tree, as the home asked
+  // (patch_from_head), not against base_tree. The staged patch is against
+  // base_tree still. An older worker always sends it against base_tree.
+  bool patch_from_head = 12;
 }
 
 message AgentSnapshotIndex {

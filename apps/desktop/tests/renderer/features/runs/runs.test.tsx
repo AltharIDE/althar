@@ -101,6 +101,24 @@ describe('what the project runs, from its front', () => {
     expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_2' })
   })
 
+  it('leaves one being added open as the one before it is kept', async () => {
+    let kept = () => {}
+    const { client } = await shown()
+    vi.mocked(client.keepRunnable).mockImplementationOnce(() => new Promise((done) => (kept = () => done(undefined as never))))
+    const adding = async (command: string) => {
+      await userEvent.click((await listed()).getByRole('button', { name: 'Add something to run' }))
+      const add = within(await screen.findByRole('dialog', { name: 'Add something to run' }))
+      await userEvent.type(add.getByRole('textbox', { name: /Command/ }), command)
+      return add
+    }
+    const first = await adding('bun run one')
+    await userEvent.click(first.getByRole('button', { name: 'Add' }))
+    await userEvent.click(first.getByRole('button', { name: 'Cancel' }))
+    const second = await adding('bun run two')
+    await act(async () => kept())
+    expect(second.getByRole('textbox', { name: /Command/ })).toHaveProperty('value', 'bun run two')
+  })
+
   it('adds one by its command, picks scripts from package.json, or asks the coordinator to work it out', async () => {
     const { client } = await shown()
     await userEvent.click((await listed()).getByRole('button', { name: 'Add something to run' }))
@@ -599,7 +617,7 @@ describe('what the Run button says of each', () => {
     ).toEqual({ state: 'unfetched', why: 'offline', since: '1m ago' })
   })
 
-  it('names a picked script after itself, or with its package for a workspace’s', () => {
+  it('names a picked script after itself, or with its package for a folder’s', () => {
     expect(nameOf(scripts[1]!, true)).toBe('Test watch')
     expect(nameOf(scripts[2]!, false)).toBe('Storybook · ui')
   })

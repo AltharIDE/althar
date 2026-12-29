@@ -4,13 +4,13 @@
 const pairPhone = {
   /** The QR's name, read out. */
   qr: 'Pairing code',
-  tooLong: 'This home’s code is too long for a QR. Paste it in Althar on your phone instead.',
+  tooLong: 'This workspace’s code is too long for a QR. Paste it in Althar on your phone instead.',
   letIn: (home: string) => `Let phones in to ${home}`,
   letInNote: 'Phones on the same Wi-Fi reach it while this Mac is awake. Each one pairs with a code from here before it can open anything.',
   letInPress: 'Let phones in',
   shutOut: 'Stop letting phones in',
   closed: (home: string) => `${home} doesn’t take phones yet`,
-  closedNote: 'A phone reaches a home over HTTPS. Run this on it, restart its host, and the code shows here.',
+  closedNote: 'A phone reaches a workspace over HTTPS. Run this on it, restart its host, and the code shows here.',
   failed: 'No code this time',
   tryAgain: 'Try again',
   paired: (phone: string) => `${phone} is paired`,
@@ -28,7 +28,7 @@ const pairPhone = {
   paste: 'Or paste the code in Althar on your phone',
 }
 
-/** The phones a home has paired. */
+/** The phones a workspace has paired. */
 const phoneList = {
   /** The tile that pairs the first, and what a phone is for. */
   pair: 'Pair a phone',
@@ -40,6 +40,29 @@ const phoneList = {
   justNow: 'Paired just now',
   /** When it paired, in words: 3 Nov, Today. */
   paired: (when: string) => `Paired ${when}`,
+}
+
+/**
+ * Whether a paired phone approves (ADR-119), under its row: Let it approve; waiting for the phone to finish; its key to
+ * confirm, by the print the phone shows too; and, once it approves, Stop approvals. `place` is where its key is kept and
+ * `unlock` what each approval asks for, as the window words them: "the Secure Enclave", "Face ID or Touch ID".
+ */
+const phoneApproval = {
+  letApprove: 'Let it approve',
+  waiting: (phone: string) => `Open Althar on ${phone} to finish`,
+  /** The time left, read out: 4:59 left. */
+  left: (time: string) => `${time} left`,
+  check: (phone: string) => `Check that ${phone} shows this key`,
+  kept: (place: string) => `Kept in ${place}`,
+  note: (phone: string, unlock: string) => `Confirming lets ${phone} do anything this window can, asking for ${unlock} each time.`,
+  confirm: 'Confirm',
+  decline: 'Don’t confirm',
+  /** It approves: since Today, 3 Nov. */
+  on: (since: string, place: string) => `Approves since ${since}, its key in ${place}`,
+  stop: 'Stop approvals',
+  stopTitle: (phone: string) => `Stop approvals from ${phone}?`,
+  stopNote: (phone: string) => `${phone} stays paired. To approve from it again, let it approve from here and confirm its new key.`,
+  cancel: 'Cancel',
 }
 
 /** The relay as drawn: the three ends of the wire and what each line says. */
@@ -148,4 +171,4 @@ const relay: RelayText = {
   workerOn: (here) => `A worker away from ${here}’s network reaches it now.`,
 }
 
-export const phoneWords = { pairPhone, phoneList, relayWire, relay }
+export const phoneWords = { pairPhone, phoneList, phoneApproval, relayWire, relay }

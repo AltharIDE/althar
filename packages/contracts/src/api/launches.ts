@@ -55,8 +55,8 @@ export const TerminalChunk = Schema.Union([
 export type TerminalChunk = typeof TerminalChunk.Type
 
 /**
- * Where a task's file is on its home, as a window on another computer opens it in an editor of its own: the folder the
- * editor opens, and the file in it where one was asked for and is there; paths on the home.
+ * Where a task's file is on its workspace, as a window on another computer opens it in an editor of its own: the folder the
+ * editor opens, and the file in it where one was asked for and is there; paths on the workspace.
  */
 export const EditorPlace = Schema.Struct({ folder: Schema.String, file: Schema.NullOr(Schema.String) })
 export type EditorPlace = typeof EditorPlace.Type
@@ -70,13 +70,17 @@ const TerminalSize = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 2_
 export const LaunchesApi = RpcGroup.make(
   /** What a command a thread's session left running has printed so far, while its session lives. */
   call('ReadBackgroundOutput', { threadId: Schema.String, id: Schema.String }, OutputText, { socket: true }),
-  /** The editors on this device a task's files open in, by the name people know them. */
-  call('ListEditors', {}, Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))),
+  /**
+   * The editors on this device a task's files open in, by the name people know them. This computer's, as opening in one
+   * is, so only a window on it (`here`): a window on another computer opens a task's files in its own (`PlaceInTask`).
+   */
+  call('ListEditors', {}, Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })), { here: true }),
   /** Opens a task's folder in an editor, at one of its files and a line where given; whether it could. The path is the task's, as its changes list it. */
   command(
     'OpenInEditor',
     { taskId: Schema.String, editor: Schema.String, path: Schema.optional(Schema.String), line: Schema.optional(Schema.Number) },
     Schema.Boolean,
+    { here: true },
   ),
   /**
    * Opens a file a thread's agent named in an editor, at a line where given,
@@ -88,10 +92,11 @@ export const LaunchesApi = RpcGroup.make(
     'OpenCode',
     { threadId: Schema.String, editor: Schema.String, path: Schema.String, line: Schema.optional(CodeLine) },
     Schema.Boolean,
+    { here: true },
   ),
   /**
    * Where OpenInEditor would open a task's folder, and one of its files where a path is given, without opening it: for a
-   * window on another computer, which opens it in its own editor. Null where the task's folder isn't on the home.
+   * window on another computer, which opens it in its own editor. Null where the task's folder isn't on the workspace.
    */
   call('PlaceInTask', { taskId: Schema.String, path: Schema.optional(Schema.String) }, Schema.NullOr(EditorPlace), {
     socket: true,

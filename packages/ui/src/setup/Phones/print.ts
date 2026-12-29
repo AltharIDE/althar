@@ -1,5 +1,5 @@
 /*
- * A home’s print and its three words, as the phone draws them: copied from
+ * A workspace’s print and its three words, as the phone draws them: copied from
  * althar-mobile's src/ui/geometry.ts (starsOf, printDots, wordsOf,
  * printSeed), unchanged, so the print beside the code here is the one the
  * phone shows when it reads that code. Pure, the same on every client given
@@ -46,7 +46,7 @@ const segDist = (px: number, py: number, ax: number, ay: number, bx: number, by:
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 }
 
-/** Five stars round the home at the centre, joined by the shortest lines between them (Prim). */
+/** Five stars round the workspace at the centre, joined by the shortest lines between them (Prim). */
 const starsOf = (seed: string) => {
   const n = rngOf(seed, 'stars'),
     off = n() * Math.PI * 2,
@@ -113,5 +113,5 @@ export const wordsOf = (seed: string) => {
   return [0, 1, 2].map(() => WORDS[Math.floor(n() * WORDS.length)]).join(' · ')
 }
 
-/** A home's print is drawn from its id and its key, so a changed key draws a different print. */
-export const printSeed = (homeId: string, tlsKeyPin: string) => `${homeId}:${tlsKeyPin}`
+/** A workspace's print is drawn from its id and its key, so a changed key draws a different print. */
+export const printSeed = (workspaceId: string, tlsKeyPin: string) => `${workspaceId}:${tlsKeyPin}`

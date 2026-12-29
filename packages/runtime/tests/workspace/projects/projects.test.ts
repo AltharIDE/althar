@@ -111,11 +111,11 @@ describe('projects', () => {
       assert.isTrue(created.worktree.endsWith(join(project.slug, 'retry-the-checkout', slugify(project.name, 'repository'))))
       assert.isTrue(existsSync(join(created.worktree, 'README.md')))
       assert.strictEqual(git(created.worktree, 'branch', '--show-current'), 'althar/retry-the-checkout')
-      const [workspace] = yield* sql<{
+      const [folder] = yield* sql<{
         state: string
         baseCommit: string
-      }>`SELECT state, base_commit FROM workspaces WHERE id = ${created.workspaceId}`
-      assert.deepStrictEqual(workspace, { state: 'ready', baseCommit: git(path, 'rev-parse', 'main') })
+      }>`SELECT state, base_commit FROM folders WHERE id = ${created.folderId}`
+      assert.deepStrictEqual(folder, { state: 'ready', baseCommit: git(path, 'rev-parse', 'main') })
       assert.strictEqual((yield* create('Retry the checkout')).slug, 'retry-the-checkout-2')
       assert.strictEqual((yield* create('Retry the checkout')).slug, 'retry-the-checkout-3')
     }).pipe(Effect.provide(runtime())),
@@ -132,8 +132,8 @@ describe('projects', () => {
         projects.createTask({ envelope: yield* Runtime.envelope('task.create', {}), projectId: project.projectId, title: 'Doomed' }),
       )
       assert.strictEqual(error._tag, 'GitFailed')
-      const [workspace] = yield* sql<{ state: string }>`SELECT state FROM workspaces`
-      assert.strictEqual(workspace?.state, 'failed')
+      const [folder] = yield* sql<{ state: string }>`SELECT state FROM folders`
+      assert.strictEqual(folder?.state, 'failed')
     }).pipe(Effect.provide(runtime())),
   )
 
@@ -211,8 +211,8 @@ describe('projects', () => {
         git(upstream, 'commit', '-q', '-m', 'Later')
         const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: clone })
         const created = yield* create(project.projectId, 'Use the latest')
-        const [workspace] = yield* sql<{ baseRef: string; baseCommit: string }>`SELECT base_ref, base_commit FROM workspaces`
-        assert.deepStrictEqual(workspace, { baseRef: 'origin/main', baseCommit: git(upstream, 'rev-parse', 'main') })
+        const [folder] = yield* sql<{ baseRef: string; baseCommit: string }>`SELECT base_ref, base_commit FROM folders`
+        assert.deepStrictEqual(folder, { baseRef: 'origin/main', baseCommit: git(upstream, 'rev-parse', 'main') })
         assert.isTrue(existsSync(join(created.worktree, 'later.md')))
       }).pipe(Effect.provide(runtime())),
     )

@@ -1,19 +1,22 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 
 import type { BoardSnapshot, HomeSnapshot } from '@althar/contracts'
 
+import { heldError, homeOf } from '../../data/boards'
 import { messageOf } from '../../data/client'
 import { homeSince, keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
+import { sameHome, useHeld, useView } from '../../data/synced'
 import { readHeadsAhead } from '../board/useBoard'
 import { type WorkActions, useWorkActions } from '../board/useWorkActions'
 
 /*
  * The home's view model: every project, and across them what waits on the
  * person, what runs, and what the loop did since they last left the home.
- * The window keeps it, and reads it again whenever something it shows
- * changes, in any project (`HOME`, in the window's feed). What the loop did
+ * Its cards and calls are the window's store's, every project's open cards
+ * held while it shows (data/boards.ts); what the loop did the window reads,
+ * and reads again as a change touches it (the window's feed). What the loop did
  * is read from one moment for as long as the home is open, so nothing the
  * person hasn't seen goes while they look; on leaving, the runtime is told,
  * and the home is read again from then, ready for the next visit. Its
@@ -28,18 +31,24 @@ export interface HomeModel extends WorkActions {
 }
 
 export const useHome = (): HomeModel => {
-  const { client, cache } = useServices()
+  const { client, cache, synced } = useServices()
   const read = useQuery(reads(client).home())
-  // A press's card stays busy until the home is read again after its answer: begun then, whatever was under way.
-  const readAgain = useCallback(
-    () => cache.refetchQueries({ queryKey: keys.home, exact: true }).then(() => cache.getQueryData<HomeSnapshot>(keys.home)?.tasks),
-    [cache],
-  )
-  const actions = useWorkActions(read.data?.tasks ?? null, readAgain)
-  const { over } = actions
   const readHome = read.data ?? null
-  // The home as the person's presses left it: a card Done or kept for later moved at once.
-  const home = useMemo(() => (readHome === null ? null : { ...readHome, tasks: over(readHome.tasks) }), [readHome, over])
+  // Every project's open cards, held while the home shows: its cards and calls, the person's presses over them. Every
+  // project as listed, and as the home's read names them, which may be read first.
+  const listedIds = useQuery(reads(client).projects()).data?.projects.map((project) => project.id)
+  const ids = [...new Set([...(listedIds ?? []), ...(readHome?.projects.map((project) => project.id) ?? [])])]
+  const opens = ids.map((projectId) => ({ of: 'open' as const, projectId }))
+  useHeld(synced, ...opens)
+  const stored = useView(synced.screens.home(), sameHome)
+  const cards = useMemo(() => homeOf(stored), [stored])
+  // Why the first that failed did: the projects', else a project's cards'.
+  const heldWhy = [{ of: 'projects' as const }, ...opens].map(synced.why).find((why) => why !== undefined)
+  const home = useMemo(
+    () => (readHome === null || cards === null ? null : { ...readHome, tasks: cards.tasks, calls: cards.calls }),
+    [readHome, cards],
+  )
+  const actions = useWorkActions(home?.tasks ?? null)
 
   // What the loop did is read from where the read the home opened on started, as long as it is open. Shown again while
   // the home is read anew from when the person left, from where that read starts.
@@ -73,7 +82,7 @@ export const useHome = (): HomeModel => {
 
   return {
     ...actions,
-    error: actions.error ?? (read.error === null ? null : messageOf(read.error)),
+    error: actions.error ?? (read.error === null ? heldError(stored.held, 'project', heldWhy) : messageOf(read.error)),
     home,
     board,
   }

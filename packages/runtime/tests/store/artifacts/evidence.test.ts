@@ -37,8 +37,8 @@ const started = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const { project, task: made } = yield* task('Show a retry')
   const lead: ToolAccess = { role: 'lead', projectId: project.projectId, threadId: made.threadId, sessionId: 'none', taskId: made.taskId }
-  const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${made.taskId}`
-  return { lead, threadId: made.threadId, worktree: workspace?.path ?? '' }
+  const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${made.taskId}`
+  return { lead, threadId: made.threadId, worktree: folder?.path ?? '' }
 })
 
 const kept = (threadId: string) =>
@@ -293,11 +293,11 @@ describe('the evidence a reviewer reads', () => {
       assert.strictEqual(run.at(-1), '(exit 1)')
       assert.strictEqual(readFileSync(join(folder, '3-log.txt'), 'utf8'), '$ tail -n 1 server.log\nlistening on 5173')
       // A reviewer that may run on the task's worker, which can't open what is written here: each output in the brief itself,
-      // and a picture said to be on the home.
+      // and a picture said to be on the workspace.
       const away = yield* evidenceForReview(threadId, folder, true)
       assert.include(
         away,
-        `- screenshot: After: ${join(folder, '1-after-shot-.png')}, on the home (where you run on the task's worker, you can't open it)`,
+        `- screenshot: After: ${join(folder, '1-after-shot-.png')}, on the workspace (where you run on the task's worker, you can't open it)`,
       )
       assert.include(away, '- log: Server log (`tail -n 1 server.log`):\n\n```\n$ tail -n 1 server.log\nlistening on 5173\n```\n')
       assert.include(away, 'test 1999 ok\n(exit 1)\n```')

@@ -6,7 +6,7 @@ import { Menu, MenuItem } from '../../../src/primitives/Menu/Menu'
 
 const drawn = (onSelect: (pick: { apart: boolean }) => void) =>
   render(
-    <Menu label="Homes" trigger={<button type="button">Homes</button>}>
+    <Menu label="Workspaces" trigger={<button type="button">Workspaces</button>}>
       <MenuItem onSelect={onSelect}>studio</MenuItem>
     </Menu>,
   )
@@ -14,8 +14,8 @@ const drawn = (onSelect: (pick: { apart: boolean }) => void) =>
 const pick = async (keys?: string) => {
   // One session, so a key held is still held as the item is clicked.
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Homes' }))
-  const item = within(await screen.findByRole('menu', { name: 'Homes' })).getByRole('menuitem', { name: 'studio' })
+  await user.click(screen.getByRole('button', { name: 'Workspaces' }))
+  const item = within(await screen.findByRole('menu', { name: 'Workspaces' })).getByRole('menuitem', { name: 'studio' })
   if (keys === undefined) return user.click(item)
   await user.keyboard(`{${keys}>}`)
   await user.click(item)
@@ -51,8 +51,8 @@ describe('how an item was picked', () => {
   it('says apart for a key pressed with Shift held, from the keyboard', async () => {
     const onSelect = vi.fn()
     drawn(onSelect)
-    await userEvent.click(screen.getByRole('button', { name: 'Homes' }))
-    await screen.findByRole('menu', { name: 'Homes' })
+    await userEvent.click(screen.getByRole('button', { name: 'Workspaces' }))
+    await screen.findByRole('menu', { name: 'Workspaces' })
     await userEvent.keyboard('{ArrowDown}{Shift>}{Enter}{/Shift}')
     expect(onSelect).toHaveBeenCalledWith({ apart: true })
   })

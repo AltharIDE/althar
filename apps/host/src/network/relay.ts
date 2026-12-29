@@ -12,7 +12,7 @@ import { insidePath, readPrivate } from '../config/privateFiles'
 
 /*
  * Phones in through Althar's relay (apps/relay/PROTOCOL.md): the private
- * file `configure-network --relay` names, which says where the home's relay
+ * file `configure-network --relay` names, which says where the workspace's relay
  * pass and relay key are kept, the relay's domain, and, for a self-hosted or
  * test relay, the certificate authority its nodes' certificates come from.
  * Every file is the host user's own, private and outside project storage, as
@@ -31,7 +31,7 @@ const RelayConfiguration = Schema.Struct({
 export type RelayConfiguration = typeof RelayConfiguration.Type
 
 const PASS_MAX = 16 * 1024
-const invalid = (message = 'Choose a private relay file, pass, key and authority, outside project workspaces, as the host README shows.') =>
+const invalid = (message = 'Choose a private relay file, pass, key and authority, outside project folders, as the host README shows.') =>
   new HostError({ code: 'InvalidConfig', message })
 const clean = (path: string) =>
   isAbsolute(path) && !Array.from(path).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
@@ -63,8 +63,8 @@ export interface RelayFiles {
 
 /**
  * Reads and checks everything the relay file names: that the pass is a pass,
- * for this relay key, and, given `now`, hasn't ended (whose home it is, the
- * running home checks). Nothing is kept from a file that fails.
+ * for this relay key, and, given `now`, hasn't ended (whose workspace it is, the
+ * running workspace checks). Nothing is kept from a file that fails.
  */
 export const relayFiles = (options: Pick<HostOptions, 'profile' | 'worktrees'>, path: string, now?: number) =>
   Effect.gen(function* () {

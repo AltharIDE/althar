@@ -95,7 +95,7 @@ describe('deciding a member’s call', () => {
     }),
   )
 
-  it.effect('checks the home’s own calls against the organization role, and keeps personal ones unshared', () =>
+  it.effect('checks the workspace’s own calls against the organization role, and keeps personal ones unshared', () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* decide(ana, 'CreatePairingCode', {}), { allowed: false, reason: 'not_permitted' })
       assert.deepStrictEqual(yield* decide(owner, 'CreatePairingCode', {}), { allowed: true })

@@ -7,6 +7,8 @@ import {
   type ErrandRecord,
   errandCardLines,
   LINE_MOST,
+  mergeGoes,
+  notMergedWords,
   oneLine,
   plainText,
 } from '../../../src/connections/errands/errandWords'
@@ -102,17 +104,45 @@ describe('the card says an errand from what Althar knows', () => {
     assert.deepStrictEqual(errandCardLines([mr], null), ['Merges !12 once checks pass'])
   })
 
-  it('another tool reads as its name and its waits in words', () => {
-    const release: ErrandRecord = {
-      tool: 'publish_release',
-      target: 'https://github.com/AltharIDE/althar/releases/tag/v0.9.0',
+  it('says one line at most: its merge, before another’s and before the step kept after', () => {
+    const tag: ErrandRecord = {
+      tool: 'push_tag',
+      target: 'AltharIDE/althar tag v0.9.0',
       paused: false,
-      waits: [{ kind: 'checks', target: 'AltharIDE/althar main' }],
+      request: { tag: 'v0.9.0' },
+      waits: [{ kind: 'task_merged', target: 'retry-refunds' }],
     }
-    assert.deepStrictEqual(errandCardLines([release], change()), ['Publish release once checks pass'])
-    const waiting = { ...release, waits: [{ kind: 'release_approval', target: 'https://github.com/o/r/actions/runs/1' }] }
-    assert.deepStrictEqual(errandCardLines([waiting], null), ['Publish release waits for release approval'])
-    assert.deepStrictEqual(errandCardLines([{ ...release, paused: true }], null), ['Publish release on hold'])
+    const other = merge({ target: 'https://github.com/AltharIDE/althar/pull/801' })
+    assert.deepStrictEqual(errandCardLines([tag, other, merge()], change()), ['Merges once checks pass'])
+    assert.deepStrictEqual(errandCardLines([tag, other], change()), ['Merges #801 once checks pass'])
+    assert.deepStrictEqual(errandCardLines([tag], change()), ['Tag v0.9.0 once it’s merged'])
+    // Its own merge has nothing to say beside the card's word, and no other line stands in for it.
+    assert.deepStrictEqual(errandCardLines([tag, merge()], change({ queued: true }), { queueShown: true }), [])
+  })
+
+  it('never says a tool’s name, nor a wait already over', () => {
+    const post: ErrandRecord = {
+      tool: 'code_host_api',
+      target: 'POST /repos/o/r/issues/1/comments',
+      paused: false,
+      waits: [{ kind: 'checks_passed', target: 'retry-refunds' }],
+    }
+    assert.deepStrictEqual(errandCardLines([post], change()), [])
+    assert.deepStrictEqual(errandCardLines([{ ...post, paused: true }], change()), [])
+    const said = { ...post, says: 'Post the release notes' }
+    assert.deepStrictEqual(errandCardLines([said], change()), ['Post the release notes once its checks pass'])
+    assert.deepStrictEqual(errandCardLines([{ ...said, due: true }], change()), ['Post the release notes next'])
+    assert.deepStrictEqual(errandCardLines([{ ...said, paused: true }], change()), ['Post the release notes on hold'])
+    assert.deepStrictEqual(errandCardLines([{ ...said, waits: [{ kind: 'moon_phase', target: 'x' }] }], change()), [
+      'Post the release notes next',
+    ])
+  })
+
+  it('a merge that can’t go on says why, as the line found it', () => {
+    const stuck = merge({ target: 'task:retry-refunds', stands: 'unbound', why: 'Not merged: PR #30 is a draft.' })
+    assert.deepStrictEqual(errandCardLines([stuck], change()), ['Not merged: PR #30 is a draft'])
+    // Landed, with only its step's turn to come: over.
+    assert.deepStrictEqual(errandCardLines([merge({ stands: 'merged' })], change()), [])
   })
 })
 
@@ -148,7 +178,7 @@ describe('a merge Althar carries asks nothing of the person', () => {
     assert.isTrue(carriesMerge([merge()], pull()))
     assert.isTrue(carriesMerge([merge({ stands: 'checks' })], pull()))
     assert.isTrue(carriesMerge([merge({ target: 'task:a-worker-run-s-preview' })], pull()))
-    for (const stands of ['queued', 'automerge', 'merging', 'enqueue', 'update', 'behind', 'ahead', 'wait'])
+    for (const stands of ['queued', 'automerge', 'merging', 'enqueue', 'update', 'behind', 'ahead', 'wait', 'merged'])
       assert.isTrue(carriesMerge([merge({ stands })], pull()), stands)
     // The lead's commits going up on their own are on their way, not the person's.
     assert.isTrue(carriesMerge([merge({ stands: 'checks' })], pull({ localHead: 'def', unpushed: 2, pushing: { held: null } })))
@@ -156,7 +186,8 @@ describe('a merge Althar carries asks nothing of the person', () => {
 
   it('not on hold, red, in conflict, stuck or empty, nor for another pull request, nor one merged', () => {
     assert.isFalse(carriesMerge([merge({ paused: true })], pull()))
-    for (const stands of ['red', 'conflict', 'stuck', 'empty', 'settle']) assert.isFalse(carriesMerge([merge({ stands })], pull()), stands)
+    for (const stands of ['red', 'conflict', 'stuck', 'empty', 'settle', 'draft', 'unbound'])
+      assert.isFalse(carriesMerge([merge({ stands })], pull()), stands)
     assert.isFalse(carriesMerge([merge({ target: 'https://github.com/AltharIDE/althar/pull/774' })], pull()))
     assert.isFalse(carriesMerge([merge({ tool: 'push_tag' })], pull()))
     assert.isFalse(carriesMerge([merge()], pull({ state: 'merged' })))
@@ -231,28 +262,35 @@ describe('a merge says each place the merge line can read it at', () => {
   })
 })
 
-describe('another tool says its waits in Althar’s words', () => {
-  const tool = (kinds: ReadonlyArray<string>, name = 'publish_release'): ErrandRecord => ({
-    tool: name,
-    target: 'https://github.com/AltharIDE/althar/pull/801',
-    paused: false,
-    waits: kinds.map((kind) => ({ kind, target: 'o/r main' })),
+describe('why a kept merge isn’t going on, beside Merge', () => {
+  it('says what the line found, and nothing while it goes on', () => {
+    assert.isNull(notMergedWords(merge({ stands: 'checks' }), '#773'))
+    assert.isNull(notMergedWords(merge({ tool: 'push_tag', paused: true }), '#773'))
+    assert.strictEqual(
+      notMergedWords(merge({ stands: 'red', why: 'Not merged: its checks failed.' }), '#773'),
+      'Not merged: its checks failed.',
+    )
+    // What it waits for of its task hasn't come: the task's own steps say where they are.
+    assert.isNull(notMergedWords(merge({ due: false }), '#773'))
   })
 
-  it('names each known wait, and each once', () => {
-    assert.deepStrictEqual(errandCardLines([tool(['review', 'approval'])], null), ['Publish release #801 waits for a review'])
-    assert.deepStrictEqual(errandCardLines([tool(['merge_queue'])], null), ['Publish release #801 waits for the merge queue'])
-    assert.deepStrictEqual(errandCardLines([tool(['merge_train'])], null), ['Publish release #801 waits for the merge train'])
-    assert.deepStrictEqual(errandCardLines([tool(['merge_line', 'merge_in_flight'])], null), [
-      'Publish release #801 waits for its turn to merge',
-    ])
-    assert.deepStrictEqual(errandCardLines([tool(['checks', 'review'], 'tag')], null), ['Tag #801 waits for checks and a review'])
+  it('on hold, says why, its own pull request as “it” and the person as “you”', () => {
+    const held = (reason: string | null) => notMergedWords(merge({ paused: true, reason }), '#773')
+    assert.strictEqual(held(null), 'Not merged: it’s on hold.')
+    assert.strictEqual(held('PR #773 went back to a draft after the person asked.'), 'Not merged: it went back to a draft after you asked.')
+    assert.strictEqual(
+      held('GitHub refused to merge PR #773: a review is required.'),
+      'Not merged: GitHub refused to merge it: a review is required.',
+    )
+    assert.strictEqual(held('octocat asked for changes on PR #7731.'), 'Not merged: octocat asked for changes on PR #7731.')
   })
 
-  it('with no waits it goes next, and an MCP tool reads as its own name', () => {
-    assert.deepStrictEqual(errandCardLines([tool([], 'mcp__github__create_release')], null), ['Create release #801 next'])
-    // A wait with nothing plain in it says nothing.
-    assert.deepStrictEqual(errandCardLines([tool(['https://example.com/x'])], null), ['Publish release #801 next'])
+  it('one after a merge that is stuck says nothing of its own, and isn’t on its way', () => {
+    const after = merge({ blocked: true })
+    assert.isNull(notMergedWords(after, '#773'))
+    assert.isNull(notMergedWords({ ...after, paused: true, reason: 'GitHub refused to merge PR #5.' }, '#773'))
+    assert.isFalse(mergeGoes(after))
+    assert.isFalse(carriesMerge([after], pull()))
   })
 })
 

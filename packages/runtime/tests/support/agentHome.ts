@@ -7,7 +7,7 @@ import { agentServers } from '@althar/provider-adapters'
 import type { SyncIo } from '../../src/agents/tools/mcpSync'
 
 /*
- * A home of a test's own for the person's agents' settings, never the real
+ * A workspace of a test's own for the person's agents' settings, never the real
  * `~/.claude.json`, `~/.codex` or `~/.config/opencode`; and fakes of Claude
  * Code's and Codex's own commands, which write their files as the agents do
  * and keep what they were asked. One told to fail says so as the agent would.

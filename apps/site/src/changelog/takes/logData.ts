@@ -11,6 +11,7 @@ export { PUBLISHED } from '../../content/published'
 
 /** The pictures the highlights are shown with (LogPictures.tsx). */
 export type Picture =
+  | 'eventAutomations'
   | 'steady'
   | 'design'
   | 'home'
@@ -42,6 +43,14 @@ export interface Highlight {
  * opens the page, so its entry shows the rest and keeps the lead's lines.
  */
 export const HIGHLIGHTS: Record<string, readonly Highlight[]> = {
+  '0.13.0': [
+    {
+      title: 'Automations, supercharged',
+      why: 'An automation no longer waits for a time of day. A pull request opens, new commits land, main goes red, a bug is filed: sixteen events on your code host and tracker each start one, and it gets to work before you’ve looked.',
+      picture: 'eventAutomations',
+      covers: [0, 1, 6],
+    },
+  ],
   // A quieter release: its headline is the polish, and it stands for no one line.
   '0.12.0': [
     {

@@ -18,7 +18,7 @@
     "./computerBridge": "./src/kit/bridges/computerBridge.ts",
     "./pullRequestReview": "./src/workflow/changes/pullRequestReview.ts",
     "./privateFiles": "./src/kit/files/privateFiles.ts",
-    "./workerHome": "./src/api/workerHome/index.ts",
+    "./workerWorkspace": "./src/api/workerWorkspace/index.ts",
     "./installs": "./src/agents/installs/installs.ts",
     "./windowActions": "./src/api/clients/windowActions.ts",
     "./repositories": "./src/workspace/projects/repositoriesFound.ts"
@@ -55,6 +55,7 @@
     "sharp": "^0.35.5"
   },
   "devDependencies": {
+    "@althar/client-store": "workspace:*",
     "@althar/testing": "workspace:*",
     "@effect/vitest": "4.1.7",
     "@types/js-yaml": "^4.0.9",

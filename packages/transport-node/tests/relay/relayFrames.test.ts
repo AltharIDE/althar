@@ -17,7 +17,7 @@ import {
 import { isStrongKey } from '../../src/relay/ed25519'
 import { relayBackoff } from '../../src/relay/relayLink'
 
-/** The vectors the relay, the home and Althar Cloud are all tested against (apps/relay/PROTOCOL.md). */
+/** The vectors the relay, the workspace and Althar Cloud are all tested against (apps/relay/PROTOCOL.md). */
 const vectors = Schema.decodeUnknownSync(
   Schema.Struct({
     keys: Schema.Struct({ home: Schema.Struct({ seed: Schema.String, publicKey: Schema.String }) }),

@@ -33,7 +33,7 @@ describe('where what is asked goes', () => {
     expect(onChange).toHaveBeenLastCalledWith(null)
   })
 
-  it('offers no chat on no project on a home that isn’t this computer', async () => {
+  it('offers no chat on no project on a workspace that isn’t this computer', async () => {
     const onChange = vi.fn()
     render(<PlacePick value="kestrel" projects={PROJECTS} onChange={onChange} />)
     await userEvent.click(screen.getByRole('button', { name: 'Where it goes: Kestrel' }))

@@ -17,6 +17,13 @@ export const SocketAllowed = Context.Reference<boolean>('@althar/contracts/Socke
  */
 export const AdminOnly = Context.Reference<boolean>('@althar/contracts/AdminOnly', { defaultValue: () => false })
 
+/**
+ * Only a window on the computer the runtime runs on may make it: what is that computer's own, as an editor opened there,
+ * a browser opened for a sign-in, its disk measured, or its Althar account. Never a client on another computer, the
+ * person's window paired with a workspace included, which has its own computer for these.
+ */
+export const HereOnly = Context.Reference<boolean>('@althar/contracts/HereOnly', { defaultValue: () => false })
+
 /** The lane a call runs in when its request says it's in the background (`LANE_HEADER`): behind, or as it comes. */
 export const Lane = Context.Reference<'immediate' | 'background'>('@althar/contracts/Lane', { defaultValue: () => 'immediate' })
 
@@ -26,12 +33,17 @@ export const IsCommand = Context.Reference<boolean>('@althar/contracts/IsCommand
 /** Enforced by the runtime for each connection, including streaming calls. */
 export class ClientAuthority extends RpcMiddleware.Service<ClientAuthority>()('@althar/contracts/ClientAuthority', { error: ApiError }) {}
 
-/** A call's rules. Unsaid, a socket may not make it, any of the person's clients may, and it is answered as it comes. */
+/**
+ * A call's rules. Unsaid, a socket may not make it, any of the person's clients may, their window paired with a
+ * workspace on another computer too, and it is answered as it comes.
+ */
 export interface Rules {
   /** A socket may make it: a window on another computer, a phone's link through one, an agent's. */
   readonly socket?: true
   /** Only the person's own clients may make it (`AdminOnly`). */
   readonly admin?: true
+  /** Only a window on the runtime's own computer may make it (`HereOnly`); never said with `socket`. */
+  readonly here?: true
   /**
    * One of the store's large reads, which the window's feed reads again on almost every change and which hold the
    * runtime's thread while they run: put behind when its request says nobody waits on it. A read that waits on a process
@@ -48,6 +60,7 @@ export const ruled = <Tag extends string, P extends Schema.Top, S extends Schema
   rpc
     .annotate(SocketAllowed, rules.socket === true)
     .annotate(AdminOnly, rules.admin === true)
+    .annotate(HereOnly, rules.here === true)
     .annotate(Lane, rules.lane ?? 'immediate')
 
 export const call = <const Tag extends string, P extends Schema.Struct.Fields, S extends Schema.Top>(

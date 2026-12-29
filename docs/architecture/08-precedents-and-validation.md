@@ -169,7 +169,7 @@ adopting its builder or workflow files as a correctness substrate.
 | Workflow semantics | Task/session oriented | Durable lifecycle | Controller loop | YAML DAG/loops | Versioned graph, attempts, repair, patch validation |
 | Integrations | Broad host/product surface | Git/PR oriented | Tool/runtime integrations | MCP and workflow steps | Typed connectors plus MCP with separate authority |
 | Skills | Provider/tool dependent | Limited/not central | Agent prompts/tools | First-class skill concept | Open skill packages with frozen resolution |
-| Collaboration | Remote/org product | Daemon and clients | Hosted/server options | Server/product workflows | Each project has one home, local, on a server or in the cloud, and many clients |
+| Collaboration | Remote/org product | Daemon and clients | Hosted/server options | Server/product workflows | Each project has one workspace, local, on a server or in the cloud, and many clients |
 | Differentiator | Parallel agent workspaces | Supervision through publication | Agent/runtime isolation | Workflow authoring | Durable evidence, decisions, knowledge, and authority |
 
 No reference system eliminates the need for Althar's domain. Several can
@@ -233,15 +233,15 @@ state; the links below lead there.
 14. **Knowledge claims and scope**
     Provenance, authority, visibility, validity, contradiction, revocation.
 
-15. **Project homes and worker leases**
-    Where a project's one home runs ([the shape](../plans/shape.md)), moving it,
+15. **Project workspaces and worker leases**
+    Where a project's one workspace runs ([the shape](../plans/shape.md)), moving it,
     worker leases and fencing, artifact/secret movement.
 
 The decision documents record what was decided and why; they don't
 duplicate these documents. Beyond this list, the
 coordinator ([ADR-004](../decisions/coordinator.md#always-on)),
 briefing agents ([ADR-005](../decisions/agents.md#briefs-and-switching-agent-or-model)),
-workspaces ([ADR-006](../decisions/workspaces-and-runs.md#worktree)), permission
+workspaces ([ADR-006](../decisions/folders-and-runs.md#worktree)), permission
 routing ([ADR-007](../decisions/what-agents-may-do.md#how-a-request-reaches-althar)),
 and the build standard
 ([ADR-008](../decisions/foundations.md#recorded-facts-are-complete-behaviour-may-start-simple)) are

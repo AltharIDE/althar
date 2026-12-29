@@ -115,6 +115,7 @@ const spawnGit = (
   input: string | undefined,
   first: boolean,
   base64 = false,
+  max = MAX_OUTPUT,
 ): {
   readonly result: Effect.Effect<GitProcessResult>
   readonly timeout: (milliseconds: number) => GitProcessResult
@@ -130,7 +131,7 @@ const spawnGit = (
     detached: process.platform !== 'win32',
     env: environmentIn(cwd, env),
     ...(input === undefined ? {} : { input }),
-    max: MAX_OUTPUT,
+    max,
     first,
     // A fetch or a push waits on the network, in a lane of its own: never what a read of the repository waits behind.
     network: reachesRemote(args),
@@ -243,9 +244,17 @@ export const gitExactly = (cwd: string, ...args: ReadonlyArray<string>): Effect.
 export const gitWithInput = (cwd: string, input: string, ...args: ReadonlyArray<string>): Effect.Effect<string, GitFailed> =>
   run(60_000, cwd, args, {}, false, input)
 
-/** A blob's bytes, as base64, every byte as it was: a picture at a commit, which text would spoil. */
-export const blobBase64 = (cwd: string, object: string): Effect.Effect<string, GitFailed> =>
-  runProcess(60_000, cwd, ['cat-file', 'blob', object], {}, undefined, true).pipe(
+/** A blob's bytes, as base64, every byte as it was: a picture at a commit, which text would spoil. `most` is how many bytes it may have, where it may have more than any other answer of git's. */
+export const blobBase64 = (cwd: string, object: string, most?: number): Effect.Effect<string, GitFailed> =>
+  runProcess(
+    60_000,
+    cwd,
+    ['cat-file', 'blob', object],
+    {},
+    undefined,
+    true,
+    most === undefined ? MAX_OUTPUT : Math.max(MAX_OUTPUT, Math.ceil(most / 3) * 4),
+  ).pipe(
     Effect.flatMap((result) =>
       result.error === null
         ? Effect.succeed(result.stdout)
@@ -283,9 +292,28 @@ export const patchIdsOf = (cwd: string, commits: ReadonlyArray<string>) =>
 /** What every git command in an effect runs with besides, as `untouched` sets it for a folder someone else works in. */
 const Untouched = Context.Reference<Readonly<Record<string, string>>>('@althar/runtime/git/Untouched', { defaultValue: () => ({}) })
 
+/** What a Mac's own `git` says where the Command Line Tools it stands for aren't installed. */
+const NO_TOOLS = /xcode-select: |invalid active developer path/
+
+/**
+ * The system this computer runs, where a command failed as there is no git on it: none was found to start, though the
+ * folder it was to start in is there (for one that's gone the system says the same), or a Mac's stands for tools it lacks.
+ */
+export const noGit = (
+  failure: { readonly code: unknown; readonly stderr: string },
+  folderThere: boolean,
+  platform: NodeJS.Platform = process.platform,
+): 'macos' | 'windows' | 'linux' | undefined => {
+  const missing = failure.code === 'ENOENT' ? folderThere : platform === 'darwin' && NO_TOOLS.test(failure.stderr)
+  if (!missing) return undefined
+  return platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : 'linux'
+}
+
 /** A git command's failure as GitFailed: what it said, and how it ended. */
-const failedWith = (args: ReadonlyArray<string>, cwd: string, result: GitProcessResult) =>
-  new GitFailed({
+const failedWith = (args: ReadonlyArray<string>, cwd: string, result: GitProcessResult) => {
+  const there = existsSync(gitIn(cwd, args).cwd ?? cwd)
+  const missing = noGit({ code: result.error?.code, stderr: result.stderr }, there)
+  return new GitFailed({
     args: [...args],
     cwd,
     stderr: result.stderr.trim(),
@@ -293,7 +321,10 @@ const failedWith = (args: ReadonlyArray<string>, cwd: string, result: GitProcess
     ...(result.code === undefined ? {} : { code: result.code }),
     ...(result.signal === undefined ? {} : { signal: result.signal }),
     ...(result.timedOut === undefined ? {} : { timedOut: result.timedOut, timeout: result.timeout }),
+    ...(missing === undefined ? {} : { missing }),
+    ...(there ? {} : { gone: true }),
   })
+}
 
 const runOnce = (
   timeout: number,
@@ -384,11 +415,12 @@ const runProcess = (
   env: Readonly<Record<string, string>>,
   input: string | undefined,
   base64 = false,
+  max = MAX_OUTPUT,
 ): Effect.Effect<GitProcessResult> =>
   // What git says when asked straight out can't be looked at again without asking it again: an answer that waits on it isn't kept.
   Effect.flatMap(Effect.all([Untouched, Foreground, noteUnsure(`git ${args[0] ?? ''}`)]), ([aside, first]) =>
     Effect.acquireUseRelease(
-      Effect.sync(() => spawnGit(cwd, args, { ...aside, ...env }, input, first, base64)),
+      Effect.sync(() => spawnGit(cwd, args, { ...aside, ...env }, input, first, base64, max)),
       (running) =>
         Effect.race(
           running.result,
@@ -1216,6 +1248,12 @@ export const onHead = (cwd: string, commit: string) =>
 
 /** Where Althar keeps, by branch, the commit it last pushed of it: evidence the branch is published that git's own refs don't have. */
 export const PUSHED = 'refs/althar/pushed/'
+
+/**
+ * Where Althar keeps, by branch, the head publishing found wholly in the branch it goes into, here or as its destination had it:
+ * that head has nothing of its own to merge, and a commit after it does.
+ */
+export const IN_TARGET = 'refs/althar/in-target/'
 
 /**
  * Pushes HEAD to a branch of a remote by URL, never forced, unless `lease`

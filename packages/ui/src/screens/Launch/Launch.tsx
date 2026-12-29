@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { cx } from '../../lib/dom/cx'
+import { TakesFocus } from '../../lib/dom/focusQuietly'
 import { reducedMotion } from '../../lib/motion/motion'
 import type { RootProps } from '../../lib/dom/props'
 import { useTheme } from '../../lib/dom/theme'
@@ -18,7 +19,7 @@ import s from './Launch.module.css'
  * piece by piece: whatever is marked `data-arrive`, and the children of
  * whatever is marked `data-arrive-each`, top to bottom. Those arrivals are
  * the compositor's animations, so they stay smooth while the window is busy.
- * The home and the first-run Start mark theirs; a new screen marks its own.
+ * The workspace and the first-run Start mark theirs; a new screen marks its own.
  * Once it starts to open, what is behind takes the pointer and the keys.
  *
  * It plays once a launch. `quick` opens at once, with the mark set and gone
@@ -238,7 +239,7 @@ export function Launch({ ready, quick = false, onDone, children, className, ...r
   return (
     <div ref={root} className={cx(s.launch, className)} {...rest}>
       <div ref={behind} className={s.behind} inert={!opened}>
-        {children}
+        <TakesFocus value={opened}>{children}</TakesFocus>
       </div>
       {!done && (
         // Decoration: what it opens onto is what reads, once it is there.

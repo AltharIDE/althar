@@ -13,6 +13,7 @@
     "fix": "vp check --fix",
     "test": "vp test run",
     "test:coverage": "vp test run --coverage",
+    "test:commits": "vp test run --config vite.real.config.ts tests/real/commits.test.ts",
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {

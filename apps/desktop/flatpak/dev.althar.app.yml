@@ -15,7 +15,8 @@ separate-locales: false
 # The permission to talk to org.freedesktop.Flatpak is broad: it can run
 # commands on the host, which the app uses to reach the person's tools.
 # Project folders enter via the document portal; the host bridge is not a
-# sandbox boundary.
+# sandbox boundary. Keeping the computer awake while work runs asks the
+# Inhibit portal, which needs no permission (main/attention/inhibit.ts).
 finish-args:
   - --share=network
   - --socket=wayland

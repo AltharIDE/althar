@@ -1,15 +1,21 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { AutomationRunState } from '@althar/ui/foundations'
 
 import { usualLead } from '../../../../src/renderer/features/automations/lead'
 import { blankDefinition } from '../../../../src/renderer/features/automations/useAutomations'
 import {
+  comesIn,
+  endsFor,
   endsInPullRequest,
   endsValueOf,
   endsWords,
+  FIRST_WORK,
+  firstOf,
   inOrder,
   knownDefinition,
+  labelledOf,
+  labelOf,
   limitWords,
   markOf,
   minuteChoices,
@@ -17,6 +23,7 @@ import {
   nextShort,
   nextSlot,
   nextWords,
+  onlyOf,
   runAt,
   runStateOf,
   runWords,
@@ -24,15 +31,27 @@ import {
   sameStep,
   scheduleOf,
   standingOf,
+  startedBy,
   text,
   timeOf,
+  triggerOf,
   weeklyOf,
-  whenChoices,
+  whenStarts,
   whenValueOf,
   whenWords,
   workOf,
+  workOn,
+  wrongOf,
 } from '../../../../src/renderer/features/automations/words'
 import { agents, automationRun, automationSummary, card, definition, items } from '../../../fixtures'
+
+/* Every weekday at 9:00, as a new one starts. */
+const FIRST = { every: 'week', days: [1, 2, 3, 4, 5], at: '09:00' } as const
+const BUG = labelledOf({ match: 'is', value: 'bug' })
+
+/** What a start offers, on a schedule. */
+const choicesOf = (schedule: Parameters<typeof whenStarts>[0], start = 'time') =>
+  whenStarts(schedule).find((one) => one.value === start)?.choices ?? []
 
 /* Times on this Mac's clock: Tuesday 29 September 2026, at noon. */
 const local = (day: number, hours: number, minutes = 0) => new Date(2026, 8, day, hours, minutes)
@@ -50,7 +69,7 @@ describe('when an automation runs, in words', () => {
   })
 
   it('offers the presets, and the schedule it is on where it is none of them', () => {
-    expect(whenChoices({ every: 'week', days: [1], at: '09:00' }).map((choice) => choice.value)).toEqual([
+    expect(choicesOf({ every: 'week', days: [1], at: '09:00' }).map((choice) => choice.value)).toEqual([
       'weekdays',
       'daily',
       'monday',
@@ -60,7 +79,7 @@ describe('when an automation runs, in words', () => {
     ])
     const own = { every: 'week' as const, days: [6, 7] as const, at: '10:00' }
     expect(whenValueOf(own)).toBe('own')
-    expect(whenChoices(own).at(-1)).toEqual({ value: 'own', label: 'Every weekend at 10:00' })
+    expect(choicesOf(own)[6]).toEqual({ value: 'own', label: 'Every weekend at 10:00' })
     expect(scheduleOf('own', own)).toBe(own)
     expect(scheduleOf('friday', own)).toEqual({ every: 'week', days: [5], at: '16:00' })
   })
@@ -74,17 +93,123 @@ describe('when an automation runs, in words', () => {
     expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, { every: 'week', days: [1], at: '10:00' })).toBe(false)
   })
 
-  it('says a schedule of a kind a newer home has as a newer kind, and sends back no definition on it', () => {
+  it('says a schedule of a kind a newer workspace has as a newer kind, and sends back no definition on it', () => {
     const unknown = { every: 'unknown' } as const
     expect(whenWords(unknown)).toBe('A newer kind of schedule')
     expect(whenValueOf(unknown)).toBe('own')
-    expect(whenChoices(unknown).at(-1)).toEqual({ value: 'own', label: 'A newer kind of schedule' })
+    expect(choicesOf(unknown)[6]).toEqual({ value: 'own', label: 'A newer kind of schedule' })
     // Two it doesn't know it can't tell apart; one it knows is another.
     expect(sameSchedule(unknown, unknown)).toBe(true)
     expect(sameSchedule(unknown, { every: 'hour', minute: 0 })).toBe(false)
     expect(sameSchedule({ every: 'week', days: [1], at: '09:00' }, unknown)).toBe(false)
     expect(knownDefinition({ ...definition(), schedule: unknown })).toBeNull()
     expect(knownDefinition(definition())).toEqual(definition())
+  })
+
+  it('offers what starts it first, a time or what an event happens to, each with only its own; a label asked for by the one that needs it', () => {
+    expect(whenStarts(FIRST).map((start) => [start.value, start.label, start.timed ?? false])).toEqual([
+      ['time', 'On a schedule', true],
+      ['pullRequest', 'A pull request', false],
+      ['branch', 'The default branch', false],
+      ['issue', 'An issue', false],
+    ])
+    const values = (start: string) => choicesOf(FIRST, start).map((choice) => choice.value)
+    expect(values('pullRequest')).toEqual([
+      'pullRequestOpened',
+      'reviewRequested',
+      'pullRequestPushed',
+      'checksFailed',
+      'pullRequestConflicted',
+      'pullRequestApproved',
+      'changesRequested',
+      'pullRequestCommented',
+      'mentioned',
+      'pullRequestMerged',
+      'pullRequestClosed',
+    ])
+    expect(values('branch')).toEqual(['branchPushed', 'branchChecksFailed'])
+    expect(values('issue')).toEqual(['issueOpened', 'issueAssigned', 'issueLabeled'])
+    expect(choicesOf(FIRST, 'pullRequest')[3]).toEqual({ value: 'checksFailed', label: 'has failing checks' })
+    expect(choicesOf(FIRST, 'issue').at(-1)).toEqual({ value: 'issueLabeled', label: 'gets a label', asks: 'label' })
+    // Which it is on, and what each begins on once picked.
+    expect(startedBy(FIRST)).toBe('time')
+    expect(startedBy({ every: 'unknown' })).toBe('time')
+    expect(startedBy({ every: 'mentioned' })).toBe('pullRequest')
+    expect(startedBy(BUG)).toBe('issue')
+    expect(['time', 'pullRequest', 'branch', 'issue'].map(firstOf)).toEqual([
+      FIRST,
+      { every: 'pullRequestOpened' },
+      { every: 'branchPushed' },
+      { every: 'issueOpened' },
+    ])
+    const failing = { every: 'checksFailed' } as const
+    expect(whenWords(failing)).toBe('When a pull request’s checks fail')
+    expect(whenValueOf(failing)).toBe('checksFailed')
+    expect(scheduleOf('branchPushed', FIRST)).toEqual({ every: 'branchPushed' })
+    expect(sameSchedule(failing, { every: 'checksFailed' })).toBe(true)
+    expect(sameSchedule(failing, { every: 'branchChecksFailed' })).toBe(false)
+    expect(sameSchedule(failing, FIRST)).toBe(false)
+    expect(sameSchedule({ every: 'hour', minute: 0 }, failing)).toBe(false)
+    // Another time starts from every weekday at 9:00, as from one every hour.
+    expect(timeOf(failing)).toEqual({ days: [1, 2, 3, 4, 5], at: '09:00' })
+  })
+
+  it('runs on an issue labelled as it says, its label compared exactly, by a part of it, or by a pattern', () => {
+    expect(labelledOf({ match: 'is', value: ' bug ' })).toEqual({ every: 'issueLabeled', label: 'bug' })
+    expect(labelOf(BUG)).toEqual({ match: 'is', value: 'bug' })
+    expect(labelOf(FIRST)).toBeUndefined()
+    expect(whenWords(BUG)).toBe('When an issue is labelled “bug”')
+    expect(whenValueOf(BUG)).toBe('issueLabeled')
+    const areas = labelledOf({ match: 'matches', value: '^area/' })
+    expect(areas).toEqual({ every: 'issueLabeled', label: '^area/', match: 'matches' })
+    expect(labelOf(areas)).toEqual({ match: 'matches', value: '^area/' })
+    expect(sameSchedule(BUG, labelledOf({ match: 'is', value: 'bug' }))).toBe(true)
+    expect(sameSchedule(BUG, labelledOf({ match: 'contains', value: 'bug' }))).toBe(false)
+    expect(sameSchedule(BUG, labelledOf({ match: 'is', value: 'docs' }))).toBe(false)
+  })
+
+  it('narrows an event by what it has, never a time, each change the whole schedule; what it has goes on to another event', () => {
+    const change = vi.fn()
+    expect(onlyOf(FIRST, change)).toBeUndefined()
+    const opened = { every: 'pullRequestOpened' } as const
+    const only = onlyOf(opened, change)
+    expect(only?.filters).toEqual([])
+    expect(only?.fields.map((field) => field.label)).toEqual(['Title', 'Author', 'Branch', 'Target branch'])
+    expect(only?.matches.map((match) => match.label)).toEqual(['contains', 'doesn’t contain', 'is', 'isn’t', 'matches regex'])
+    const fix = { field: 'title', match: 'matches', value: '^fix' } as const
+    const bot = { field: 'author', match: 'isNot', value: 'dependabot' } as const
+    only?.onChange([fix, bot, { field: 'newer', match: 'is', value: 'x' }])
+    const narrow = { ...opened, only: [fix, bot] }
+    expect(change).toHaveBeenLastCalledWith(narrow)
+    expect(sameSchedule(narrow, opened)).toBe(false)
+    expect(whenWords(narrow)).toBe('When a pull request opens, if its title matches /^fix/ and its author isn’t “dependabot”')
+    onlyOf(narrow, change)?.onChange([])
+    expect(change).toHaveBeenLastCalledWith(opened)
+    // Another event keeps what it can be narrowed by, and drops the rest.
+    expect(scheduleOf('checksFailed', narrow)).toEqual({ every: 'checksFailed', only: [fix, bot] })
+    expect(scheduleOf('issueOpened', narrow)).toEqual({ every: 'issueOpened', only: [fix] })
+    expect(scheduleOf('daily', narrow)).toEqual({ every: 'week', days: [1, 2, 3, 4, 5, 6, 7], at: '09:00' })
+  })
+
+  it('refuses a pattern that doesn’t read, and takes any other text as it is', () => {
+    expect(wrongOf({ match: 'matches', value: 'fix(' })).toBe('This isn’t a valid regex')
+    expect(wrongOf({ match: 'matches', value: '^(fix|feat)' })).toBeUndefined()
+    expect(wrongOf({ match: 'contains', value: 'fix(' })).toBeUndefined()
+  })
+
+  it('marks what starts it: a time, a pull request, the default branch or an issue; and knows those that run as something happens', () => {
+    expect(triggerOf(FIRST)).toBe('time')
+    expect(triggerOf({ every: 'hour', minute: 0 })).toBe('time')
+    expect(triggerOf({ every: 'unknown' })).toBe('time')
+    expect(triggerOf({ every: 'pullRequestOpened' })).toBe('pullRequests')
+    expect(triggerOf({ every: 'mentioned' })).toBe('pullRequests')
+    expect(triggerOf({ every: 'branchPushed' })).toBe('branch')
+    expect(triggerOf({ every: 'issueAssigned' })).toBe('issues')
+    expect(triggerOf(BUG)).toBe('issues')
+    expect(comesIn({ every: 'pullRequestOpened' })).toBe(true)
+    expect(comesIn(BUG)).toBe(true)
+    expect(comesIn(FIRST)).toBe(false)
+    expect(comesIn({ every: 'unknown' })).toBe(false)
   })
 
   it('starts Another time from the schedule’s days and time, or every weekday at 9:00 for one every hour, and makes a weekly one', () => {
@@ -217,6 +342,16 @@ describe('where an automation stands', () => {
       dot: 'on',
     })
     expect(standingOf({ ...one, nextAt: null }, false, NOON)).toMatchObject({ words: 'On', status: 'On' })
+    // On as something happens, it has no next time: it watches for it.
+    const coming = { ...one, nextAt: null, schedule: { every: 'checksFailed' as const } }
+    expect(standingOf(coming, false, NOON)).toEqual({
+      tone: 'quiet',
+      paused: false,
+      words: 'Watching',
+      status: 'Watching',
+      dot: 'on',
+    })
+    expect(standingOf({ ...coming, state: 'paused', pausedBy: 'person' }, false, NOON)).toMatchObject({ words: 'Paused' })
   })
 
   it('lists the one that paused itself first, and none deleted; and says when one waits on the person', () => {
@@ -237,11 +372,35 @@ describe('what each run does', () => {
     expect(workOf('ready', { kind: 'task', review: reviewer, end: null })).toEqual({ kind: 'task', review: reviewer, end: 'ready' })
     expect(workOf('none', { kind: 'review' })).toEqual({ kind: 'task', review: null, end: null })
     expect(workOf('review', { kind: 'task', review: reviewer, end: 'draft' })).toEqual({ kind: 'review' })
-    expect(endsWords({ kind: 'task', review: null, end: null })).toBe('Nothing leaves this Mac')
-    expect(endsWords({ kind: 'review' })).toBe('Review each new pull request')
+    expect(endsWords({ kind: 'task', review: null, end: null }, FIRST)).toBe('Nothing leaves this Mac')
+    expect(endsWords({ kind: 'review' }, FIRST)).toBe('Review each new pull request')
+    expect(endsWords({ kind: 'review' }, { every: 'checksFailed' })).toBe('Review the pull request')
     expect(endsInPullRequest({ kind: 'task', review: null, end: 'draft' })).toBe(true)
     expect(endsInPullRequest({ kind: 'task', review: null, end: null })).toBe(false)
     expect(endsInPullRequest({ kind: 'review' })).toBe(false)
+  })
+
+  it('offers a review where a run can be one: at a time, of each new pull request; as something happens to one, of it', () => {
+    const values = (schedule: Parameters<typeof endsFor>[0]) => endsFor(schedule).map((end) => end.value)
+    expect(values(FIRST)).toEqual(['none', 'draft', 'ready', 'review'])
+    expect(endsFor(FIRST).at(-1)?.label).toBe('Review each new pull request')
+    expect(values({ every: 'pullRequestOpened' })).toEqual(['none', 'draft', 'ready', 'review'])
+    expect(endsFor({ every: 'pullRequestMerged' }).at(-1)?.label).toBe('Review the pull request')
+    expect(values({ every: 'branchChecksFailed' })).toEqual(['none', 'draft', 'ready'])
+    expect(values(BUG)).toEqual(['none', 'draft', 'ready'])
+  })
+
+  it('keeps what a run does on a new schedule where it can, a review’s choices only where they hold', () => {
+    const scoped = { kind: 'review', reviewRequested: true, newPushes: true } as const
+    const task = { kind: 'task', review: null, end: 'draft' } as const
+    expect(workOn(FIRST, scoped)).toBe(scoped)
+    expect(workOn({ every: 'pullRequestOpened' }, scoped)).toBe(scoped)
+    expect(workOn({ every: 'checksFailed' }, scoped)).toEqual({ kind: 'review' })
+    // On the default branch or an issue a run can only be a task: a new one's.
+    expect(workOn({ every: 'branchPushed' }, scoped)).toEqual(FIRST_WORK)
+    expect(workOn(BUG, { kind: 'review' })).toEqual({ kind: 'task', review: null, end: null })
+    expect(workOn(BUG, task)).toBe(task)
+    expect(workOn({ every: 'checksFailed' }, task)).toBe(task)
   })
 
   it('tells leads apart by agent, model and effort', () => {
@@ -255,6 +414,7 @@ describe('what each run does', () => {
   it('says its limits in words, with its pull requests where it opens them', () => {
     expect(limitWords(definition()).map(([name]) => name)).toEqual([
       'Pull requests to review',
+      'Review new pushes',
       'Allow everything',
       'Stops after',
       'If the Mac is asleep',
@@ -271,11 +431,29 @@ describe('what each run does', () => {
       ['Open pull requests', 'Five at most'],
     ])
     expect(limitWords(definition())).toContainEqual(['Pull requests to review', 'Every pull request'])
+    expect(limitWords(definition())).toContainEqual(['Review new pushes', 'Off'])
+    expect(limitWords(definition({ work: { kind: 'review', newPushes: true } }))).toContainEqual(['Review new pushes', 'On'])
     expect(limitWords(definition({ work: { kind: 'review', reviewRequested: true } }))).toContainEqual([
       'Pull requests to review',
       'Only those that ask for my review',
     ])
     expect(limitWords(definition())).toContainEqual(['Allow everything', `On. ${text.allowEverythingNote}`])
+    // One that runs as something happens finds what happened while the computer slept once it wakes: nothing to say of it.
+    expect(limitWords(definition({ schedule: { every: 'pullRequestOpened' } })).map(([name]) => name)).toEqual([
+      'Pull requests to review',
+      'Review new pushes',
+      'Allow everything',
+      'Stops after',
+      'Agent places',
+      'If it fails',
+    ])
+    // A review of the one pull request something happened to has no choice of which, or of new pushes.
+    expect(limitWords(definition({ schedule: { every: 'checksFailed' } })).map(([name]) => name)).toEqual([
+      'Allow everything',
+      'Stops after',
+      'Agent places',
+      'If it fails',
+    ])
   })
 
   it('offers how long a run may work, with the time it has where it is none of them', () => {

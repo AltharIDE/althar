@@ -268,8 +268,8 @@ its own kind.
 
 A review that runs code is a review whose Access moved: "Run it" is the
 person's word, from the buttons under its reach line or to its lead, whose
-`run_it` only relays it. How far is kept on the review's workspace
-(`workspaces.trust`), and the lead starts afresh in the role that gives it,
+`run_it` only relays it. How far is kept on the review's folder
+(`folders.trust`), and the lead starts afresh in the role that gives it,
 told to run its tests and its app.
 
 - **The team's own pull request** runs at once, trusted as their code:
@@ -294,8 +294,8 @@ told to run its tests and its app.
 ### Any task can review a pull request
 
 `add_review` gives a task with work of its own a read-only copy of a related
-pull request's head beside its worktree, a workspace of its own
-(`workspaces.reviewing`), which its lead drafts a review of with
+pull request's head beside its worktree, a folder of its own
+(`folders.reviewing`), which its lead drafts a review of with
 `draft_review`, as a review task's lead does. The task stays its work's: it
 isn't a review task on its card, and posting the review doesn't settle it.
 

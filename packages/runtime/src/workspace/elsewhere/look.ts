@@ -12,7 +12,7 @@ import { type Recorded, readStores } from './stores'
 
 /*
  * What other tools left for a project's repositories on this computer
- * (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"):
+ * (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"):
  * every worktree git knows for each repository that isn't its checkout or
  * Althar's own, with what it holds; the setups other tools keep in it; and
  * the conversations Claude Code and Codex had in it or its worktrees.

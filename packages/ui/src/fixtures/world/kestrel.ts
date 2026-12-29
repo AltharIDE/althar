@@ -260,7 +260,7 @@ export const ALLOWED: readonly AllowedItem[] = [
     cmd: 'rg -n "partnerId" src/logging/',
     by: AllowedBy.Lead,
     lead: OPUS,
-    why: 'read-only, inside the workspace',
+    why: 'read-only, inside the folder',
   },
   {
     id: 'a3',

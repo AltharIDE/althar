@@ -28,7 +28,7 @@ describe('the host', () => {
           secrets: Secrets.memory(),
           busy: { machine: ROOMY },
         })
-        assert.match(host.homeId, /^home_/)
+        assert.match(host.workspaceId, /^home_/)
         assert.isAbove(host.toolPort, 0)
 
         // A project the host opens on its own word, as an operator does, and one a window opens by the grant the host gave it.

@@ -36,7 +36,7 @@ import { Instance } from '../../store/instance/instance'
 import type { ItemContent } from '../../store/threads/itemContent'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { outward } from '../../store/records/outward'
-import type { ErrandRecord } from './errandWords'
+import { type ErrandRecord, mergeGoes } from './errandWords'
 import { change, fact, timestamp } from '../../store/records/records'
 import { addItem } from '../../store/threads/threads'
 import { ActionNotPerformed, ToolRefused } from '../../kit/errors/toolErrors'
@@ -204,30 +204,97 @@ export const errandLines = (projectId: string, taskId?: string) =>
     )
   })
 
+/** A kept merge as a pull request's card reads it: its record, the errand it is a step of, and the head it merges, once bound. */
+export interface KeptMerge extends ErrandRecord {
+  readonly errandId: string
+  readonly head: string | null
+  readonly messageId: string
+}
+
+/** Of a task, one errand, or the merges of one pull request: by its address, or its task's while the step names only the task. */
+type ErrandsOf = { readonly taskId: string } | { readonly errandId: string } | { readonly pullRequest: string; readonly ofTask: string }
+
 /**
- * Open and paused errands' waiting steps for one task, as records, for its card to say in its own words (`errandCardLines`):
- * with why one is paused, and where a merge stands as the merge line last read it (its `stands` note).
+ * Open and paused errands' waiting steps, as records, for a card to say in its own words (`errandCardLines`, `notMergedWords`):
+ * with why one is paused, whether its task's results have come, and where a merge stands as the merge line last noted it
+ * (`stands`), with why where it can't go on, and whether a step before it in its errand keeps it from going on (`blocked`).
  */
-export const errandRecords = (projectId: string, of: { readonly taskId: string } | { readonly errandId: string }) =>
+const keptSteps = (of: ErrandsOf) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const rows = yield* sql<{ state: string; reason: string | null; tool: string; target: string; waits: string; stands: string | null }>`
-    SELECT e.state, e.reason, s.tool, s.target, s.waits,
-      (SELECT json_extract(o.payload, '$.state') FROM observations o WHERE o.subject_type = 'merge_line'
-        AND o.subject_id = e.id || '/' || s.step_key AND o.kind = 'stands' ORDER BY o.rowid DESC LIMIT 1) AS stands
-    FROM errands e
-    JOIN errand_steps s ON s.errand_id = e.id WHERE e.project_id = ${projectId} AND e.state IN ('open', 'paused')
-      AND s.state = 'waiting' AND ${'taskId' in of ? sql`s.task_id = ${of.taskId}` : sql`e.id = ${of.errandId}`}
+    const asked = (step: string) =>
+      'taskId' in of
+        ? sql`${sql(`${step}.task_id`)} = ${of.taskId}`
+        : 'errandId' in of
+          ? sql`${sql(`${step}.errand_id`)} = ${of.errandId}`
+          : sql`${sql(`${step}.tool`)} = 'merge_pull_request' AND (lower(${sql(`${step}.target`)}) = ${of.pullRequest.toLowerCase()}
+              OR (${sql(`${step}.task_id`)} = ${of.ofTask} AND ${sql(`${step}.target`)} LIKE 'task:%'))`
+    // Each errand with a step asked for, all it still has to do: what comes before a merge decides whether the merge is on its way.
+    const rows = yield* sql<{
+      id: string
+      projectId: string
+      messageId: string
+      state: string
+      reason: string | null
+      tool: string
+      target: string
+      head: string | null
+      says: string | null
+      request: string
+      waits: string
+      stands: string | null
+      asked: number
+    }>`
+    SELECT e.id, e.project_id, e.message_id, e.state, e.reason, s.tool, s.target, s.head, s.says, s.request, s.waits,
+      (SELECT o.payload FROM observations o WHERE o.subject_type = 'merge_line'
+        AND o.subject_id = e.id || '/' || s.step_key AND o.kind = 'stands' ORDER BY o.rowid DESC LIMIT 1) AS stands,
+      (${asked('s')}) AS asked
+    FROM errands e JOIN errand_steps s ON s.errand_id = e.id
+    WHERE e.state IN ('open', 'paused') AND s.state = 'waiting'
+      AND e.id IN (SELECT a.errand_id FROM errand_steps a WHERE a.state = 'waiting' AND ${asked('a')})
     ORDER BY e.created_at, e.rowid, s.position`
-    return rows.map((r): ErrandRecord => ({
-      tool: r.tool,
-      target: r.target,
-      paused: r.state === 'paused',
-      reason: r.reason,
-      stands: r.stands,
-      waits: (JSON.parse(r.waits) as Array<{ kind: string; target: string }>).map((w) => ({ kind: w.kind, target: w.target })),
-    }))
+    const standsIn = (payload: string | null) =>
+      payload === null ? undefined : (JSON.parse(payload) as { readonly state?: string; readonly why?: string; readonly url?: string })
+    // The errands whose next steps so far don't all go on by themselves as merges: what comes after in them waits for that.
+    const held = new Set<string>()
+    const kept: Array<KeptMerge> = []
+    for (const r of rows) {
+      const waits = waitsOf(r)
+      const stands = standsIn(r.stands)
+      // What the line noted is about one of its task's pull requests, where it names one: not said of the others.
+      const about = !('pullRequest' in of) || stands?.url === undefined || stands.url.toLowerCase() === of.pullRequest.toLowerCase()
+      const record = {
+        errandId: r.id,
+        tool: r.tool,
+        target: r.target,
+        head: r.head,
+        messageId: r.messageId,
+        paused: r.state === 'paused',
+        reason: r.reason,
+        stands: stands?.state ?? null,
+        ...(about && stands?.why !== undefined ? { why: stands.why } : {}),
+        ...(waits.some((wait) => taskEventWaitKinds.includes(wait.kind))
+          ? { due: (yield* taskWaitStatus(r.projectId, waits)).state === 'ready' }
+          : {}),
+        // After a step that isn't a merge on its way (a tag, an approval, a merge held or stuck), it isn't on its way either: what
+        // holds its errand is said of that step, never as this one's. Nor is one held for another of its task's pull requests.
+        ...(held.has(r.id) || (!about && r.state === 'paused') ? { blocked: true } : {}),
+        says: r.says,
+        request: JSON.parse(r.request) as Readonly<Record<string, unknown>>,
+        waits,
+      } satisfies KeptMerge
+      if (!mergeGoes(record)) held.add(r.id)
+      if (r.asked === 1) kept.push(record)
+    }
+    return kept
   })
+
+/** What a task or an errand still has to do, for a task's card. */
+export const errandRecords = (of: { readonly taskId: string } | { readonly errandId: string }) =>
+  Effect.map(keptSteps(of), (kept): ReadonlyArray<ErrandRecord> => kept)
+
+/** The merges still kept of a pull request of a task's, its task's own that names no pull request yet included, oldest first. */
+export const mergesKept = (pullRequest: string, ofTask: string) => keptSteps({ pullRequest, ofTask })
 
 export class Errands extends Context.Service<
   Errands,

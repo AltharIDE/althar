@@ -10,7 +10,7 @@ import type { Places } from './places'
 
 /*
  * Whether another process has a conversation brought in from Claude Code or
- * Codex open now (DEV-264; docs/decisions/workspaces-and-runs.md, "Bringing
+ * Codex open now (DEV-264; docs/decisions/folders-and-runs.md, "Bringing
  * in other tools' work"). A conversation brought in carries on in Althar
  * from where it stood; one still open in a terminal, or in another app,
  * carries on there too, and the two split, each missing the other's turns.

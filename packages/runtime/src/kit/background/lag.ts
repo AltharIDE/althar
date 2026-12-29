@@ -70,8 +70,8 @@ export const watchLag = (
     )
   })
 
-/** The window's calls that wait by design: `Watch` is its feed of changes, whose reads wait for the next. */
-const WAITING = new Set(['Watch'])
+/** The window's calls that wait by design: `Watch` and `WatchFrom` are its feed of changes, whose reads wait for the next. */
+const WAITING = new Set(['Watch', 'WatchFrom'])
 
 /** A window's call that took longer than `SLOW_CALL`, said with its name and how long, where the lag log is on. */
 export const slowCall = <A, E, R>(name: Effect.Effect<string>, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>

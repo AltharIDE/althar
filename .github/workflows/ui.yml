@@ -11,6 +11,7 @@ on:
       [
         'packages/ui/**',
         'packages/words/**',
+        'packages/documents/**',
         'package.json',
         'bun.lock',
         'vite.config.ts',

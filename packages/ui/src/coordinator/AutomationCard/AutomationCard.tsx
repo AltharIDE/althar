@@ -1,20 +1,22 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { type Words, words } from '@althar/words'
 
 import { inOrder } from '../../lib/dom/inOrder'
-import { Icon, type IconName } from '../../foundations/Icon/Icon'
+import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
+import { halfWritten, useHalfWritten } from '../../lib/dom/halfWritten'
 import type { RootProps } from '../../lib/dom/props'
+import { useUnsent, type Went } from '../../lib/dom/unsent'
 import { Rhythm } from '../../lib/dom/rhythm'
-import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { AskAnswered, AskCard, AskFoot, AskNote } from '../../primitives/Ask/Ask'
 import { Button } from '../../primitives/Button/Button'
-import { Field, FieldArea, FieldError } from '../../primitives/Field/Field'
+import { FieldArea, FieldError } from '../../primitives/Field/Field'
 import { KeyValues } from '../../primitives/KeyValues/KeyValues'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
-import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
-import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
+import { type AutomationLabel, type AutomationMatch, type AutomationOnly, type AutomationStart, AutomationWhen } from './AutomationWhen'
+import { Pick } from './Pick'
+import { Row, Was } from './Row'
 import l from '../TaskLaunch/TaskLaunch.module.css'
 import s from './AutomationCard.module.css'
 
@@ -24,7 +26,7 @@ import s from './AutomationCard.module.css'
  * automation's own page, where it is how you change it. The plan card's own
  * frame, head and foot, with the automation's mark (a turning clock) where a
  * task's card names the task, so it reads at once as not a task. Its rows:
- * when it runs, who leads each run, who reviews it, and what it ends in;
+ * when it runs, and what narrows that (AutomationWhen), who leads each run, who reviews it, and what it ends in;
  * what the coordinator changed shows what it was, struck through. In the
  * conversation its foot says where it stands and offers what it can do
  * there; on its page it drops its kicker and its name, its prompt is its
@@ -39,6 +41,8 @@ export interface AutomationChoice {
   label: string
   /** Quieter words after it in the menu. */
   hint?: string
+  /** It is on a label, asked for beside it as it is picked, and nothing is chosen until it has one (`onLabelChange`). */
+  asks?: 'label'
 }
 
 /** Days of the week and a time, as "Another time…" sets them: days as ISO numbers them, 1 for Monday; the time on a 24-hour clock, 09:00. */
@@ -83,21 +87,37 @@ export type AutomationCardProps = RootProps<
     /** Changed, and still on: the change holds from its next run (`next`). Otherwise a changed one waits to be turned on again. */
     holds?: boolean
     /** A new prompt, from Edit and Done on its page. Without it, there is no Edit. */
-    onPromptChange?: (prompt: string) => void
+    onPromptChange?: (prompt: string) => Went
     /** The prompt is a field from the start, ready to type, each change said at once: a new automation's. */
     writing?: boolean
     /** The prompt being written says nothing, and must: said under its field, which is marked invalid. */
     promptMissing?: boolean
-    /** When it runs: the choices, the one it is on, and what it was. */
-    when: readonly AutomationChoice[]
+    /** When it runs: what can start it, with the choices of each; the choice it is on; and the whole of it in words, which it says where it can't be changed. */
+    when: readonly AutomationStart[]
     whenValue: string
+    whenWords: string
     onWhenChange?: (value: string) => void
+    /** Another start was picked, by its value: the consumer says which of its choices it is on from then. Without it, only the choices of the one it is on. */
+    onStartChange?: (start: string) => void
     /** When it runs next, in words: tomorrow at 9:00. */
     next?: string
     whenWas?: string
     /** Days and a time of the person's own, from "Another time…", starting from these. Without it, the menu doesn't offer one. */
     time?: AutomationTime
     onTimeChange?: (time: AutomationTime) => void
+    /** The label it is on, where its choice asks for one, and how one can be compared. */
+    label?: AutomationLabel
+    labelMatches?: readonly AutomationMatch[]
+    /** The choice that asks for a label, chosen with it, or its label changed. */
+    onLabelChange?: (label: AutomationLabel) => void
+    /** What narrows the event it runs on. */
+    only?: AutomationOnly
+    /** Why what a label or a filter is compared with won't do, in a sentence: a pattern that doesn't read. */
+    wrong?: (label: AutomationLabel) => string | undefined
+    /** Whether when it runs is half written, so what is kept isn't what the card shows: what turns it on elsewhere asks for the rest first (`whenAsked`). */
+    onUnfinished?: (unfinished: boolean) => void
+    /** It was asked to turn on while half written: each part says what it lacks. */
+    whenAsked?: boolean
     /** Who leads each run, and reviews it: the consumer's model picker. */
     picker: (pick: AutomationPick) => ReactNode
     leadWas?: string
@@ -117,177 +137,11 @@ export type AutomationCardProps = RootProps<
     onOpen?: () => void
     /** Something it was asked to do is on its way. */
     busy?: boolean
+    /** What is half written in it is kept under this name while it isn't drawn, its own among every card's. */
+    memory?: string
     text?: Partial<AutomationCardText>
   }
 >
-
-const DAYS = [1, 2, 3, 4, 5, 6, 7] as const
-
-/** An old value, struck through, said as what it was. */
-function Was({ value, t }: { value: string; t: AutomationCardText }) {
-  return (
-    <s className={s.was}>
-      <VisuallyHidden>{t.was} </VisuallyHidden>
-      {value}
-    </s>
-  )
-}
-
-/** A row of the card: its mark, its name, who or what, a note, and an action at its end. */
-function Row({ icon, label, who, why, act }: { icon: IconName; label: string; who: ReactNode; why?: ReactNode; act?: ReactNode }) {
-  return (
-    <li className={s.row}>
-      <span className={s.rowIcon}>
-        <Icon name={icon} size={13} />
-      </span>
-      <span className={s.label}>{label}</span>
-      <span className={s.who}>{who}</span>
-      <span className={s.why}>{why}</span>
-      <span className={s.act}>{act}</span>
-    </li>
-  )
-}
-
-/** One of a few words, from a menu drawn as the plan card's pickers are; without a way to change it, the words alone. */
-function Pick({
-  label,
-  value,
-  options,
-  onChange,
-  another,
-  onAnother,
-}: {
-  label: string
-  value: string
-  options: readonly AutomationChoice[]
-  onChange?: (value: string) => void
-  /** A last item that opens something of its own. */
-  another?: string
-  onAnother?: () => void
-}) {
-  const shown = options.find((option) => option.value === value)?.label ?? value
-  // Picking "Another time…" takes focus on to what it opens, not back to the button.
-  const away = useRef(false)
-  if (onChange === undefined) return <span className={s.plain}>{shown}</span>
-  return (
-    <Menu
-      label={label}
-      width={300}
-      returnFocus={() => {
-        const back = !away.current
-        away.current = false
-        return back
-      }}
-      trigger={
-        <ActionButton className={s.pick} trailingIcon="chevronD">
-          {shown}
-        </ActionButton>
-      }
-    >
-      <MenuRadioGroup label={label} value={value} onChange={onChange}>
-        {options.map((option) => (
-          <MenuRadioItem key={option.value} value={option.value} {...(option.hint === undefined ? {} : { hint: option.hint })}>
-            {option.label}
-          </MenuRadioItem>
-        ))}
-      </MenuRadioGroup>
-      {another !== undefined && onAnother !== undefined && (
-        <>
-          <MenuSeparator />
-          <MenuItem
-            onSelect={() => {
-              away.current = true
-              onAnother()
-            }}
-          >
-            {another}
-          </MenuItem>
-        </>
-      )}
-    </Menu>
-  )
-}
-
-/** Days and a time of the person's own, set in place under When: a toggle for each day, the time, and Done. */
-function AnotherTime({
-  start,
-  onSet,
-  onCancel,
-  t,
-}: {
-  start: AutomationTime
-  onSet: (time: AutomationTime) => void
-  onCancel: () => void
-  t: AutomationCardText
-}) {
-  const [days, setDays] = useState<readonly number[]>(start.days)
-  const [at, setAt] = useState(start.at)
-  const [missing, setMissing] = useState(false)
-  const first = useRef<HTMLButtonElement>(null)
-  const errorId = useId()
-  useEffect(() => {
-    first.current?.focus()
-  }, [])
-  const toggle = (day: number) => {
-    const next = days.includes(day) ? days.filter((one) => one !== day) : [...days, day].toSorted((a, b) => a - b)
-    setDays(next)
-    if (next.length > 0) setMissing(false)
-  }
-  return (
-    <li
-      className={s.another}
-      /* its Escape, not a panel's round it */
-      data-own-escape=""
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return
-        event.preventDefault()
-        event.stopPropagation()
-        onCancel()
-      }}
-    >
-      <div role="group" aria-label={t.days} aria-describedby={missing ? errorId : undefined} className={s.days}>
-        {DAYS.map((day, i) => (
-          <button
-            key={day}
-            ref={i === 0 ? first : undefined}
-            type="button"
-            className={s.day}
-            aria-pressed={days.includes(day)}
-            aria-label={t.dayNames[i]}
-            onClick={() => toggle(day)}
-          >
-            {t.dayShort[i]}
-          </button>
-        ))}
-      </div>
-      <span className={s.at} aria-hidden="true">
-        {t.at}
-      </span>
-      <Field type="time" aria-label={t.time} className={s.time} value={at} onChange={(event) => setAt(event.target.value)} required />
-      <span className={s.anotherEnd}>
-        <LinkButton onClick={onCancel}>{t.cancel}</LinkButton>
-        <Button
-          size="small"
-          onClick={() => {
-            if (days.length === 0) {
-              setMissing(true)
-              first.current?.focus()
-              return
-            }
-            if (at !== '') onSet({ days, at })
-          }}
-        >
-          {t.set}
-        </Button>
-      </span>
-      {missing && (
-        <span className={s.anotherError}>
-          <FieldError id={errorId}>{t.noDays}</FieldError>
-        </span>
-      )}
-    </li>
-  )
-}
 
 /** The prompt: its words, or a field to change them in; one that says nothing where it must is said under its field. */
 function Prompt({
@@ -295,26 +149,35 @@ function Prompt({
   kept,
   writing,
   missing,
+  memory,
   onPromptChange,
   t,
 }: {
   prompt: string
+  memory?: string
   kept: boolean
   writing: boolean
   missing: boolean
-  onPromptChange?: (prompt: string) => void
+  onPromptChange?: (prompt: string) => Went
   t: AutomationCardText
 }) {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(prompt)
+  const [again] = useState(() => halfWritten<string>(memory))
+  const [editing, setEditing] = useState(again !== undefined)
+  const [draft, setDraft] = useState(again ?? prompt)
+  useHalfWritten(memory, editing && draft !== prompt ? draft : undefined)
+  // One that didn't go through is there again to edit.
+  const [unsent, follow] = useUnsent()
   // Done on a blank prompt keeps it open, saying why.
   const [blank, setBlank] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
   const edit = useRef<HTMLButtonElement>(null)
   const errorId = useId()
   const was = useRef(editing)
+  // Come back to, it takes no focus from where the person is.
+  const quiet = useRef(again !== undefined)
   useEffect(() => {
-    if (editing || writing) field.current?.focus()
+    if (quiet.current) quiet.current = false
+    else if (editing || writing) field.current?.focus()
     // Done gives focus back to Edit.
     else if (was.current) edit.current?.focus()
     was.current = editing
@@ -331,7 +194,7 @@ function Prompt({
           value={prompt}
           invalid={missing}
           aria-describedby={missing ? errorId : undefined}
-          onChange={(event) => onPromptChange(event.target.value)}
+          onChange={(event) => void onPromptChange(event.target.value)}
         />
         {missing && <FieldError id={errorId}>{t.promptMissing}</FieldError>}
       </div>
@@ -371,7 +234,7 @@ function Prompt({
                 field.current?.focus()
                 return
               }
-              if (draft.trim() !== prompt.trim()) onPromptChange(draft.trim())
+              if (draft.trim() !== prompt.trim()) follow(draft.trim(), onPromptChange(draft.trim()))
               setEditing(false)
             }}
           >
@@ -389,7 +252,7 @@ function Prompt({
           <LinkButton
             ref={edit}
             onClick={() => {
-              setDraft(prompt)
+              setDraft(unsent ?? prompt)
               setEditing(true)
             }}
           >
@@ -407,16 +270,26 @@ export function AutomationCard({
   prompt,
   stage,
   holds = false,
+  memory,
   onPromptChange,
   writing = false,
   promptMissing = false,
   when,
   whenValue,
+  whenWords,
   onWhenChange,
+  onStartChange,
   next,
   whenWas,
   time,
   onTimeChange,
+  label,
+  labelMatches,
+  onLabelChange,
+  only,
+  wrong,
+  onUnfinished,
+  whenAsked = false,
   picker,
   leadWas,
   review,
@@ -436,7 +309,18 @@ export function AutomationCard({
 }: AutomationCardProps) {
   const t = { ...automationCardText, ...text }
   const [limitsShown, setLimitsShown] = useState(false)
-  const [another, setAnother] = useState(false)
+  // When it runs is half written: turned on or tried from here, it says what it lacks first.
+  const [unfinished, setUnfinished] = useState(false)
+  const [asked, setAsked] = useState(false)
+  if (asked && !unfinished) setAsked(false)
+  const said = useCallback(
+    (now: boolean) => {
+      setUnfinished(now)
+      onUnfinished?.(now)
+    },
+    [onUnfinished],
+  )
+  const once = (then: () => void) => () => (unfinished ? setAsked(true) : then())
   const kept = stage === 'kept'
   return (
     <div className={cx(l.launch, s.card, className)} data-rhythm={Rhythm.Card} {...rest}>
@@ -455,42 +339,31 @@ export function AutomationCard({
           kept={kept}
           writing={writing}
           missing={promptMissing}
+          {...(memory === undefined ? {} : { memory })}
           t={t}
           {...(onPromptChange === undefined ? {} : { onPromptChange })}
         />
       </div>
       <ol className={s.rows}>
-        <Row
-          icon="clock"
-          label={t.when}
-          who={
-            <Pick
-              label={t.whenMenu}
-              value={whenValue}
-              options={when}
-              {...(onWhenChange === undefined ? {} : { onChange: onWhenChange })}
-              {...(onTimeChange === undefined || time === undefined ? {} : { another: t.another, onAnother: () => setAnother(true) })}
-            />
-          }
-          why={
-            whenWas !== undefined ? (
-              <Was value={whenWas} t={t} />
-            ) : next !== undefined ? (
-              t.next(t.untimed(next, when.find((option) => option.value === whenValue)?.label ?? whenValue))
-            ) : undefined
-          }
+        <AutomationWhen
+          starts={when}
+          value={whenValue}
+          said={whenWords}
+          asked={asked || whenAsked}
+          onUnfinished={said}
+          t={t}
+          {...(onWhenChange === undefined ? {} : { onChange: onWhenChange })}
+          {...(onStartChange === undefined ? {} : { onStart: onStartChange })}
+          {...(time === undefined ? {} : { time })}
+          {...(onTimeChange === undefined ? {} : { onTimeChange })}
+          {...(label === undefined ? {} : { label })}
+          {...(labelMatches === undefined ? {} : { labelMatches })}
+          {...(onLabelChange === undefined ? {} : { onLabelChange })}
+          {...(only === undefined ? {} : { only })}
+          {...(wrong === undefined ? {} : { wrong })}
+          {...(whenWas === undefined ? {} : { was: whenWas })}
+          {...(next === undefined ? {} : { next })}
         />
-        {another && time !== undefined && onTimeChange !== undefined && (
-          <AnotherTime
-            start={time}
-            t={t}
-            onCancel={() => setAnother(false)}
-            onSet={(chosen) => {
-              setAnother(false)
-              onTimeChange(chosen)
-            }}
-          />
-        )}
         <Row
           icon="agents"
           label={t.lead}
@@ -549,7 +422,7 @@ export function AutomationCard({
             </Button>
           )}
           {stage === 'proposed' && onTryOnce !== undefined && (
-            <Button variant="quiet" onClick={onTryOnce} disabled={busy}>
+            <Button variant="quiet" onClick={once(onTryOnce)} disabled={busy}>
               {t.tryOnce}
             </Button>
           )}
@@ -560,7 +433,7 @@ export function AutomationCard({
                 </Button>
               )
             : onTurnOn !== undefined && (
-                <Button onClick={onTurnOn} busy={busy}>
+                <Button onClick={once(onTurnOn)} busy={busy}>
                   {stage === 'changed' ? t.update : t.turnOn}
                 </Button>
               )}

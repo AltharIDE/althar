@@ -12,7 +12,7 @@ import { MenuGroup, MenuItem, MenuSeparator } from '../src/primitives/Menu/Menu'
 import { Spinner } from '../src/primitives/Spinner/Spinner'
 import { Home, type HomeNeed } from '../src/screens/Home/Home'
 import { cx } from '../src/lib/dom/cx'
-import { type Computer, type ComputerId, homeProjects, type Need } from './data'
+import { type Computer, type ComputerId, workspaceProjects, type Need } from './data'
 import s from './workbench.module.css'
 
 /* What the three directions share: a computer's Home and a project's screen, its calls, the menu of computers and its chip. */
@@ -23,10 +23,10 @@ export type Link = 'up' | 'down' | 'back'
 /** What was said to a call answered where it is. */
 export type Answers = Readonly<Record<string, 'Allowed' | 'Denied'>>
 
-/** A computer's name as the window says it: this one's by the system, a home's by its own. */
+/** A computer's name as the window says it: this one's by the system, a workspace's by its own. */
 export const nameOf = (computer: Computer) => (computer.kind === 'local' ? device.This : computer.name)
 
-/** One call, as the home's line draws it: a permission answered in place, anything else opening its task. */
+/** One call, as the workspace's line draws it: a permission answered in place, anything else opening its task. */
 function line(need: Need, answers: Answers, onAnswer: (id: string, said: 'Allowed' | 'Denied') => void, onOpen: () => void): ReactNode {
   const said = answers[need.id]
   return (
@@ -78,7 +78,7 @@ export const needsOf = (
 export const waitingOf = (needs: ReadonlyArray<Need>, answers: Answers) => needs.filter((need) => answers[need.id] === undefined).length
 
 /** A computer's Home, as the app draws it: what waits on you there, what runs and what the loop did, and its projects. */
-export function ComputerHome({
+export function ComputerWorkspace({
   computer,
   answers,
   onAnswer,
@@ -102,7 +102,7 @@ export function ComputerHome({
       running={computer.running}
       since={computer.since}
       looked={computer.looked}
-      projects={homeProjects(computer).map((p) => ({
+      projects={workspaceProjects(computer).map((p) => ({
         ...p,
         yours: computer.needs.filter((n) => n.project.seed === p.id && answers[n.id] === undefined).length,
       }))}
@@ -167,7 +167,7 @@ export function ProjectScreen({
   )
 }
 
-/** The menu of computers: this one and each home, with where each is and how it stands, then connecting and managing them. */
+/** The menu of computers: this one and each workspace, with where each is and how it stands, then connecting and managing them. */
 export function ComputerItems({
   computers,
   current,
@@ -202,10 +202,10 @@ export function ComputerItems({
       </MenuGroup>
       <MenuSeparator />
       <MenuItem icon="plus" onSelect={() => undefined}>
-        Connect a home…
+        Connect a workspace…
       </MenuItem>
       <MenuItem icon="gear" onSelect={() => undefined}>
-        Manage homes…
+        Manage workspaces…
       </MenuItem>
     </>
   )

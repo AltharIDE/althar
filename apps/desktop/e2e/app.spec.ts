@@ -89,7 +89,7 @@ test('makes the first project of a repository it found, starts a task, and talks
     await page.screenshot({ path: 'test-results/model-picker.png', animations: 'disabled' })
     await page.getByRole('radio', { name: 'High' }).click()
     await page.keyboard.press('Escape')
-    await expect(page.getByText('Effort changed to high.')).toBeVisible()
+    await expect(page.getByText('Changed the effort to high')).toBeVisible()
 
     // An edit inside the worktree: the project's rules allow it without asking.
     await say(page, 'tool')

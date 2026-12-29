@@ -53,12 +53,12 @@ const interrupted = (working: string, bare: string, github: FakeService, later =
       (rows) => rows[0]?.state === 'succeeded',
     )
     yield* until(sessions.busy(card!.threadId), (busy) => !busy)
-    const [workspace] = yield* sql<{ id: string; path: string; branch: string }>`
-      SELECT id, path, branch FROM workspaces WHERE task_id = ${card!.taskId}`
+    const [folder] = yield* sql<{ id: string; path: string; branch: string }>`
+      SELECT id, path, branch FROM folders WHERE task_id = ${card!.taskId}`
     const [run] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${card!.taskId} ORDER BY created_at, rowid LIMIT 1`
-    assert.isDefined(workspace)
+    assert.isDefined(folder)
     assert.isDefined(run)
-    const { id, path, branch } = workspace!
+    const { id, path, branch } = folder!
 
     // The old pull request was squash-merged, so its follow-up must cherry-pick onto the host's new main.
     const clone = mkdtempSync(join(tmpdir(), 'althar-ship-merge-'))
@@ -84,13 +84,13 @@ const interrupted = (working: string, bare: string, github: FakeService, later =
       const original = git(path, 'rev-parse', 'HEAD')
       const incomplete = `${branch}-2`
 
-      // Model the durable crash window: intent saved, git moved, workspace transaction not committed.
+      // Model the durable crash window: intent saved, git moved, folder transaction not committed.
       yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships', json(${JSON.stringify({
         from: { [path]: previous },
         heads: { [id]: accepted },
         rebranching: { [id]: { fromBranch: branch, fromHead: original, branch: incomplete } },
       })})) WHERE id = ${run!.id}`
-      yield* sql`UPDATE workspaces SET held_at = ${yield* timestamp} WHERE id = ${id}`
+      yield* sql`UPDATE folders SET held_at = ${yield* timestamp} WHERE id = ${id}`
       yield* sql`UPDATE tasks SET state = 'open' WHERE id = ${card!.taskId}`
       git(path, 'fetch', '-q', bare, 'main')
       const onto = git(path, 'rev-parse', 'FETCH_HEAD')
@@ -282,7 +282,7 @@ describe('an interrupted Ship branch move', () => {
           const [saved] = yield* sql<{ branch: string; intent: string | null; head: string }>`
             SELECT w.branch, json_extract(r.parameters, ${`$.ships.rebranching."${task.id}"`}) AS intent,
               json_extract(r.parameters, ${`$.ships.heads."${task.id}"`}) AS head
-            FROM workspaces w JOIN runs r ON r.id = ${task.input.runId} WHERE w.id = ${task.id}`
+            FROM folders w JOIN runs r ON r.id = ${task.input.runId} WHERE w.id = ${task.id}`
           assert.strictEqual(saved?.branch, next!.source)
           assert.isNull(saved?.intent)
           assert.strictEqual(git(task.path, 'rev-parse', `${saved!.head}^{tree}`), git(bare, 'rev-parse', `${next!.source}^{tree}`))

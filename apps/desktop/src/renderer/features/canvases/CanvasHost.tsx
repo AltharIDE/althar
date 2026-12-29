@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 
 import type { CanvasAnchor, CanvasBoards, CanvasDetail, CanvasVersionFacts } from '@althar/contracts'
 import { CommentBox } from '@althar/ui/browser'
+import { FileViewer } from '@althar/ui/files'
 import { Room } from '@althar/ui/foundations'
 import { CanvasPagePlace, CanvasPanel, type CanvasPanelComment, CanvasPicture, Markdown } from '@althar/ui/thread'
 
@@ -14,6 +15,7 @@ import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
 import { type CanvasSpot, canvasPlace, drop, gather, rewrite, savePageComment, useComments } from '../../shared/composer/comments'
+import { artifactKind, viewedCanvas } from '../../shared/files/shown'
 import { useCovered } from '../browser/cover'
 import { boardsOfText, pinsOf, useGround } from './boards'
 import { DownloadCanvas } from './DownloadCanvas'
@@ -26,7 +28,8 @@ import { SaveCanvas } from './SaveCanvas'
  * workbench: the kit's CanvasPanel, with what is on it drawn by its kind. A
  * document is Althar's own Markdown, its mermaid blocks diagrams; a diagram
  * alone is drawn the same way; an SVG and a picture are pictures, so no
- * script in them runs; a page is a view of its own the main process lays
+ * script in them runs; a PDF, a workbook or a film is in the viewer every
+ * file opens in; a page is a view of its own the main process lays
  * over the panel's place, at the version's address, in the project's canvas
  * partition. A version the person reads stays while a newer one is
  * published, unless it follows the latest (opened by the agent at work
@@ -120,6 +123,8 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
   const version = detail.data === undefined ? null : shownVersion(detail.data, open)
   const latest = detail.data?.versions.at(-1)?.number ?? 0
   const kind = version?.kind ?? 'markdown'
+  // A file shows in the viewer, which reads it itself.
+  const filed = version !== null && artifactKind(version) === 'file'
   // A canvas of boards' entry is read too: its pages and boards are what its bar steps through.
   const drawsText = kind === 'markdown' || kind === 'mermaid' || kind === 'svg' || kind === 'boards'
   const text = useQuery({
@@ -171,9 +176,9 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
     version !== null &&
     (kind === 'html' || kind === 'boards'
       ? loaded === version.number
-      : kind === 'picture' || kind === 'svg'
+      : (kind === 'picture' && !filed) || kind === 'svg'
         ? pictured === version.number
-        : text.data !== undefined)
+        : filed || text.data !== undefined)
   const see = useSeeCanvas()
   useEffect(() => {
     if (there && summary !== undefined && version !== null) see(summary, version.number)
@@ -322,7 +327,7 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
       onClose={onClose}
       {...(onBack === undefined ? {} : { onBack })}
       {...(actionsIn === undefined
-        ? { chip: { ...(toArtifact === undefined ? {} : { onOpen: toArtifact }), drawnByView } }
+        ? { chip: { ...(toArtifact === undefined ? {} : { onOpen: toArtifact }), drawnByView, apart: filed } }
         : { actionsIn })}
       {...(summary === undefined || version === null || error !== undefined || !inRoom
         ? {}
@@ -578,6 +583,7 @@ function Drawn({
     case 'svg':
       return <CanvasPicture src={svgAddress(text)} alt={version.title} onLoad={onPicture} />
     case 'picture':
+      if (artifactKind(version) === 'file') return <FileViewer file={viewedCanvas(canvasId, version)} />
       return <CanvasPicture src={pictureUrl(version.entrySha256)} alt={version.title} onLoad={onPicture} />
     case 'html':
       return <CanvasPage threadId={threadId} target={{ projectId, canvasId, version: version.number, manifest: version.manifest }} />

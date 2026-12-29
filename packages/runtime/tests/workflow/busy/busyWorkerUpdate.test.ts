@@ -22,9 +22,8 @@ import { onTestClock, repository, runtime, until } from '../../support/support'
 
 /*
  * A worker asked to update updates before its next task, and waits for nothing that can't end on its own: a lead at rest
- * there, its turn over and waiting on the person, lets its session go, so its task's folder brings its work home and closes
- * and the worker is told. What is said to the lead after starts it again once the worker is back on its new release; a
- * task started meanwhile waits for it, as it does once the update has started.
+ * there lets its session go. Its next message can reopen the folder while another task holds the update. A new task
+ * waits until the update is over.
  */
 
 const workerId = 'wrk_' + '8'.repeat(32)
@@ -112,9 +111,8 @@ const readiness = {
 } as const
 
 describe('a worker asked to update', () => {
-  it.effect('lets a lead at rest there go, keeps new work off it, and starts the lead again once it is back', () => {
-    // Where its update stands, as its home's pool says it: waiting while something holds it there, as the folder of a lead
-    // at rest does, and taking no new task meanwhile.
+  it.effect('resumes an idle task after its stream closed while another task’s terminal holds the update', () => {
+    // The pool reports a pending update while another task's terminal stays open.
     let update: WorkerUpdate | undefined
     const asked = () => update?.state === 'asked' || update?.state === 'waiting'
     const opened: Array<string> = []
@@ -128,16 +126,18 @@ describe('a worker asked to update', () => {
           connected: true,
           sideBySide: true,
           busy: asked(),
-          ...(asked() ? { updating: true } : {}),
+          ...(asked() ? { updating: true, updateWaitsFor: [{ worktree: 'another-task', why: 'commands' as const }] } : {}),
           ...(update === undefined ? {} : { update }),
           capacity,
           providers: ['codex'],
           projectIds: [],
         },
       ],
+      // The release task ran here before. Its stream is gone, only the other task's terminal remains.
+      resumeOf: (id, folder) => (id === workerId && opened.includes(folder) ? 'ready' : undefined),
       open: (request) =>
         Effect.gen(function* () {
-          opened.push(request.workspaceId)
+          opened.push(request.folderId)
           const path = repository()
           const transport = yield* fakeWorker(path, stopped)
           return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }
@@ -150,14 +150,13 @@ describe('a worker asked to update', () => {
         const sessions = yield* Sessions
         const busy = yield* Busy
 
-        // A lead on the worker asks the person something, and its turn ends: at rest, its session and folder still open.
-        const first = yield* start(projectId, 'Resolve the conflict', 'Merge main in. [lead:wait-for-person]')
-        yield* askedPerson(first.taskId)
+        // The release step finished. The task is still open, at rest between turns.
+        const first = yield* start(projectId, 'Bump Althar desktop', 'Write release notes. [lead:finish]')
+        yield* until(attempt(first.taskId), (rows) => rows.at(-1)?.state === 'succeeded')
         yield* until(sessions.onTasks, (all) => all.some((one) => one.threadId === first.threadId && !one.turnRunning))
         assert.lengthOf(opened, 1)
 
-        // The person asks the worker to update. Nothing works there: the lead at rest lets its session go, so its folder
-        // closes and the update needn't wait on it.
+        // The person asks the worker to update. The lead at rest lets its session go.
         update = { state: 'waiting' }
         yield* until(sessions.running(first.threadId), Option.isNone)
         yield* until(
@@ -171,16 +170,26 @@ describe('a worker asked to update', () => {
         yield* until(busy.waitsForWorker, (now) => now.get(second.taskId) === workerId)
         assert.lengthOf(opened, 1, 'nothing new opens there while it waits to update')
 
-        // Back on its new release: the person's answer starts the lead again there, and the task that waited starts too.
-        update = { state: 'done', version: '0.3.5' }
-        yield* busy.wake
-        const body = 'Keep both sides.'
+        // No stream of this task remains. The other task's terminal could be open indefinitely.
+        // A message must reach a fresh session in that same folder without a second update request.
+        const body = 'Include the ACP bump in this release too.'
         yield* sessions.send({
           envelope: yield* Runtime.envelope('thread.send', { threadId: first.threadId, body }),
           threadId: first.threadId,
           body,
         })
-        yield* until(sessions.running(first.threadId), Option.isSome)
+        const sql = yield* SqlClient.SqlClient
+        yield* until(
+          sql<{ state: string }>`SELECT state FROM user_inputs WHERE thread_id = ${first.threadId} AND body = ${body}`,
+          (rows) => rows[0]?.state === 'delivered',
+        )
+        assert.lengthOf(opened, 2)
+        assert.strictEqual(opened[1], opened[0])
+        assert.isTrue((yield* busy.waitsForWorker).has(second.taskId))
+
+        // Once the update goes through, the new task gets its turn too.
+        update = { state: 'done', version: '0.3.5' }
+        yield* busy.wake
         yield* until(
           Effect.sync(() => opened.length),
           (count) => count === 3,

@@ -53,7 +53,7 @@ export const PlansApi = RpcGroup.make(
     'StartPlan',
     {
       planId: Schema.String,
-      /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before it started (PlacePlan). */
+      /** Where it runs: a worker, any free one, or null for the workspace; absent, where it was placed before it started (PlacePlan). */
       workerId: Schema.optional(Schema.NullOr(WorkerSelection)),
     },
     Schema.Void,
@@ -63,7 +63,7 @@ export const PlansApi = RpcGroup.make(
   command('HoldPlan', { planId: Schema.String }, Schema.Boolean, { socket: true }),
   /**
    * Where a planned task runs once it starts (ADR-103), chosen as it counts down or is held: a worker, any free worker, or null
-   * for the home. Its countdown starts it there. Whether it was held: one counting down that the place can't take now is.
+   * for the workspace. Its countdown starts it there. Whether it was held: one counting down that the place can't take now is.
    * Started already, its first step waiting for room on the home (held back, or every agent busy) or for its checkout, it
    * leaves the home's line and starts on the worker now, checked as a start is.
    */
@@ -78,8 +78,13 @@ export const PlansApi = RpcGroup.make(
     Schema.Boolean,
     { socket: true },
   ),
-  /** Holds a task the coordinator is drafting, by its draft's key: its plan comes held, even one that would start at once. */
-  command('HoldDraft', { threadId: Schema.String, key: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * Holds a task the coordinator is drafting, by its draft's key, and by its task where the window knows it (the turn that
+   * drafted it may have ended, and its draft gone, by then): its plan comes held, even one that would start at once.
+   */
+  command('HoldDraft', { threadId: Schema.String, key: Schema.String, taskId: Schema.optional(Schema.String) }, Schema.Void, {
+    socket: true,
+  }),
   /** Changes who does a planned task's steps, or skips one, before it starts. */
   command(
     'ChangePlan',

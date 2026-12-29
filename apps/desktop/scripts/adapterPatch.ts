@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /*
- * The workspace patches Claude Code's adapter (the repository's `patches/`,
+ * The folder patches Claude Code's adapter (the repository's `patches/`,
  * applied by bun), so a refusal of a permission says why in the refused
  * call's own result. The packaged app's adapters are
  * npm's, which knows nothing of bun's patches, so packaging applies the same

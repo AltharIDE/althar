@@ -6,26 +6,26 @@ import { Icon } from '@althar/ui/foundations'
 import { Button } from '@althar/ui/primitives'
 import { words } from '@althar/words'
 
-import type { OwnSkill, ServerHere } from '../../../../homes/homes'
+import type { OwnSkill, ServerHere } from '../../../../workspaces/workspaces'
 import { messageOf } from '../../../data/client'
 import { useServices } from '../../../data/Services'
 import { device } from '../../../shared/words/device'
-import { useHomeName } from '../../../shared/words/homeName'
+import { useWorkspaceName } from '../../../shared/words/workspaceName'
 import s from '../setting/Settings.module.css'
 import type { useAgentTools } from './useAgentTools'
 
 /*
- * A home is another computer, often another account, so the MCP servers and
+ * A workspace is another computer, often another account, so the MCP servers and
  * skills the person's agents have here aren't there, and a task on the home
  * went without what a task here has. A window on the home names, at the head
  * of its MCP servers and of its skills, those this computer has that the
- * home hasn't, and adds them there in one press: a server into the home's
+ * workspace hasn't, and adds them there in one press: a server into the workspace's
  * agents' own settings as this computer's agents keep it, which main adds
- * once the person says so in a dialog of the system's (main/homes/servers.ts),
- * saying which variables the home needs set too; a skill added here from
+ * once the person says so in a dialog of the system's (main/workspaces/servers.ts),
+ * saying which variables the workspace needs set too; a skill added here from
  * GitHub, staged there at the commit the person approved here and approved
  * only where its files are the very ones approved here (their tree's hash),
- * so a commit GitHub now gives otherwise isn't. Added, the home's
+ * so a commit GitHub now gives otherwise isn't. Added, the workspace's
  * list has them and the line goes. Nothing shows in this computer's own
  * window, or where nothing's missing.
  */
@@ -38,7 +38,7 @@ export const fromThisComputerText = {
     servers: (count: number, home: string) => w.missing.servers(count, device.this, home),
     skills: (count: number, home: string) => w.missing.skills(count, device.this, home),
   },
-  /** The variables the home needs set too, where a server reads one; nothing where none does. */
+  /** The variables the workspace needs set too, where a server reads one; nothing where none does. */
   servers: (servers: ReadonlyArray<ServerHere>, home: string) =>
     servers
       .filter((one) => one.reads.length > 0)
@@ -49,7 +49,7 @@ export const fromThisComputerText = {
 /** The names a line shows before it counts the rest. */
 const SHOWN = 8
 
-/** What this computer has that the home hasn't, by name. */
+/** What this computer has that the workspace hasn't, by name. */
 export const missingOn = <A extends { readonly name: string }>(
   here: ReadonlyArray<A>,
   there: ReadonlyArray<{ readonly name: string }>,
@@ -59,7 +59,7 @@ export const missingOn = <A extends { readonly name: string }>(
 }
 
 /**
- * The home's agents a server is added to: those signed in there, where they'll run it. Where none is yet, OpenCode's,
+ * The workspace's agents a server is added to: those signed in there, where they'll run it. Where none is yet, OpenCode's,
  * whose settings Althar writes without its program: every role gets a server from any one agent's settings.
  */
 export const addedTo = (agents: ReadonlyArray<{ readonly id: string; readonly signedIn?: boolean }>): ReadonlyArray<SyncedAgent> => {
@@ -73,7 +73,7 @@ interface Added {
   readonly failed: ReadonlyArray<string>
 }
 
-/** Each in turn, as each writes the home's store: those added, and what went wrong with any, in words. */
+/** Each in turn, as each writes the workspace's store: those added, and what went wrong with any, in words. */
 const inTurn = <A extends { readonly name: string }>(all: ReadonlyArray<A>, each: (one: A) => Promise<string | null>) =>
   all.reduce<Promise<Added>>(
     (before, one) =>
@@ -84,11 +84,11 @@ const inTurn = <A extends { readonly name: string }>(all: ReadonlyArray<A>, each
     Promise.resolve({ added: [], failed: [] }),
   )
 
-/** What this computer has, read for a window on a home; nothing in this computer's own window. */
+/** What this computer has, read for a window on a workspace; nothing in this computer's own window. */
 const useHere = <A,>(key: string, read: (() => Promise<ReadonlyArray<A>>) | undefined): ReadonlyArray<A> => {
   const { client } = useServices()
   const remote = client.connection !== undefined && read !== undefined
-  const here = useQuery({ queryKey: ['homes', key], queryFn: () => read?.() ?? Promise.resolve([]), enabled: remote })
+  const here = useQuery({ queryKey: ['workspaces', key], queryFn: () => read?.() ?? Promise.resolve([]), enabled: remote })
   return remote ? (here.data ?? []) : []
 }
 
@@ -107,7 +107,7 @@ function Line({
   about: (names: ReadonlyArray<string>) => string
   add: (names: ReadonlyArray<string>) => Promise<Added>
 }) {
-  const { name: home } = useHomeName()
+  const { name: home } = useWorkspaceName()
   const [adding, setAdding] = useState<ReadonlyArray<string>>([])
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set())
   const [failed, setFailed] = useState<string | null>(null)
@@ -151,7 +151,7 @@ function Line({
 }
 
 /**
- * At the head of a home's MCP servers: this computer's the home's agents don't have, by name. Main adds them, after the
+ * At the head of a workspace's MCP servers: this computer's the workspace's agents don't have, by name. Main adds them, after the
  * person says so in a dialog of the system's, so what their settings write out never reaches this window.
  */
 export function ServersFromThisComputer({
@@ -162,8 +162,8 @@ export function ServersFromThisComputer({
   agents: ReadonlyArray<{ readonly id: string; readonly signedIn?: boolean }>
 }) {
   const { host } = useServices()
-  const { name: home } = useHomeName()
-  const here = useHere<ServerHere>('this-computer-servers', host.homes?.thisComputerServers)
+  const { name: home } = useWorkspaceName()
+  const here = useHere<ServerHere>('this-computer-servers', host.workspaces?.thisComputerServers)
   const missing =
     model.tools === undefined
       ? []
@@ -171,7 +171,7 @@ export function ServersFromThisComputer({
           here,
           model.tools.servers.filter((one) => one.repository === null),
         )
-  const adds = host.homes?.addThisComputerServers
+  const adds = host.workspaces?.addThisComputerServers
   return (
     <Line
       missing={missing.map((one) => one.name)}
@@ -192,7 +192,7 @@ export function ServersFromThisComputer({
   )
 }
 
-/** At the head of a home's skills: those added here from GitHub that the home hasn't, each at the commit approved here. */
+/** At the head of a workspace's skills: those added here from GitHub that the workspace hasn't, each at the commit approved here. */
 export function SkillsFromThisComputer({
   there,
   reload,
@@ -201,7 +201,7 @@ export function SkillsFromThisComputer({
   reload: () => void
 }) {
   const { client, host } = useServices()
-  const here = useHere<OwnSkill>('this-computer-skills', host.homes?.thisComputerSkills)
+  const here = useHere<OwnSkill>('this-computer-skills', host.workspaces?.thisComputerSkills)
   // The person's own there: one of a project's repositories of the same name isn't the same skill.
   const missing =
     there === undefined

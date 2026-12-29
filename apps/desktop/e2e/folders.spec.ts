@@ -100,7 +100,7 @@ test('a finished task’s folder goes from Settings, its work still reads, and i
     let kept: string
     try {
       const path = database
-        .prepare(`SELECT w.path FROM workspaces w JOIN tasks k ON k.id = w.task_id
+        .prepare(`SELECT w.path FROM folders w JOIN tasks k ON k.id = w.task_id
           WHERE k.title = ? AND w.state = 'ready' AND w.access = 'write' AND w.kind IS NULL AND w.made_by IS NULL`)
         .get(TITLE)?.path
       if (typeof path !== 'string') throw new Error(`No writable worktree for ${TITLE}`)

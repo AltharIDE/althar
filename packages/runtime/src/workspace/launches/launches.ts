@@ -42,6 +42,7 @@ import { endedHow, installedAsLocked, runSpec } from './runProcess'
 import { originsOf, shotOf, shotWords, VIEWPORT } from '../../store/artifacts/screenshots'
 import { ASIDE_BUILDS, becomeTask, buildsAs } from '../tasks/scratch'
 import { Setups } from './setups'
+import { workerTornDown } from './teardowns'
 import { defineTool, POOL } from '../../store/tools/toolDefinition'
 import { type ToolAccess, ToolServer } from '../../agents/tools/toolServer'
 import { ToolRefused } from '../../kit/errors/toolErrors'
@@ -135,7 +136,7 @@ interface Launch {
   readonly directory: { readonly dev: number; readonly ino: number }
   readonly startedAt: string
   readonly close: Effect.Effect<void>
-  /** The leader of its local process group, if it runs on this home. */
+  /** The leader of its local process group, if it runs on this workspace. */
   readonly pid: number | null
   readonly workerId: string | null
   readonly preview?: {
@@ -179,7 +180,7 @@ const kinds: Partial<Record<Carried<'LaunchRefused'>['why'], LaunchRefused['why'
   unfetched: 'fetch',
 }
 
-/** Refused by its code, in its words; what names this computer, or what a worker or a fetch said, in the home's (`said`). */
+/** Refused by its code, in its words; what names this computer, or what a worker or a fetch said, in the workspace's (`said`). */
 const launchRefused = (code: Omit<Carried<'LaunchRefused'>, '_tag'>, said?: string) => {
   const full: Carried<'LaunchRefused'> = { _tag: 'LaunchRefused', ...code }
   return new LaunchRefused({ why: kinds[code.why] ?? 'elsewhere', code: full, message: saidOf(full, said) })
@@ -360,7 +361,7 @@ export class Launches extends Context.Service<
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             const [task] = yield* sql<{ taskId: string; projectId: string }>`
-              SELECT w.task_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              SELECT w.task_id, t.project_id FROM folders w JOIN tasks t ON t.id = w.task_id
               WHERE w.path = ${worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
             if (task === undefined) return null
             const workerId = yield* taskWorker(task.taskId)
@@ -380,13 +381,15 @@ export class Launches extends Context.Service<
           ),
         ),
       )
+      // A teardown a worker ran as it let a task's folder go that didn't go through: said in its thread, as one here is.
+      config.workers?.tornOn?.((workerId, torn) => Effect.runPromise(workerTornDown(workerId, torn).pipe(provide)))
       // What a task's folder on its worker had that never came here, set aside there as it opened again: said in its thread.
       config.workers?.setAsideOn?.((kept) =>
         Effect.runPromise(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             const [lead] = yield* sql<{ threadId: string; projectId: string }>`
-              SELECT h.id AS thread_id, t.project_id FROM workspaces w JOIN tasks t ON t.id = w.task_id
+              SELECT h.id AS thread_id, t.project_id FROM folders w JOIN tasks t ON t.id = w.task_id
               JOIN threads h ON h.task_id = t.id AND h.kind = 'task'
               WHERE w.path = ${kept.worktree} AND w.device_id = ${instance.deviceId} AND w.access = 'write'`
             if (lead === undefined) return
@@ -487,7 +490,7 @@ export class Launches extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const rows = yield* sql<{ bindingId: string; path: string }>`
-            SELECT binding_id, path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'`
+            SELECT binding_id, path FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'`
           return new Map(rows.map((row) => [row.bindingId, row.path]))
         })
 
@@ -810,7 +813,7 @@ export class Launches extends Context.Service<
           if (taskId === null) return {}
           const sql = yield* SqlClient.SqlClient
           const own = yield* sql<{ path: string }>`
-            SELECT path FROM workspaces WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND kind IS NULL
+            SELECT path FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND kind IS NULL
               AND made_by IS NULL AND state = 'ready'`
           const found = own.find(({ path }) => folder === path || folder.startsWith(path + sep))
           return found === undefined ? {} : composeEnvOf(dirname(found.path))
@@ -1503,8 +1506,8 @@ export class Launches extends Context.Service<
               r.dropped_at IS NULL AND r.task_id IS NOT NULL AND r.command IS NOT NULL
                 AND (${one} IS NULL OR r.task_id = ${one})
                 AND coalesce((SELECT a.kind FROM actors a WHERE a.id = r.kept_by_actor_id), '') <> 'person'
-                AND EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = r.task_id AND w.access = 'write' AND w.reviewing IS NULL)
-                AND NOT EXISTS (SELECT 1 FROM workspaces w
+                AND EXISTS (SELECT 1 FROM folders w WHERE w.task_id = r.task_id AND w.access = 'write' AND w.reviewing IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM folders w
                   WHERE w.task_id = r.task_id AND w.access = 'write' AND w.reviewing IS NULL AND w.state <> 'cleaned')`
             const gone = yield* sql<{
               id: string

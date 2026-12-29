@@ -14,7 +14,7 @@ Use the smallest design that supports current behavior. Add an abstraction when 
 
 ### Types and boundaries
 
-Write hand-authored application, package, test, configuration, and script code in TypeScript (`.ts` or `.tsx`) with strict compiler settings, except the Rust worker supervisor and sandbox execution agent decided in [Foundations](docs/decisions/foundations.md#remote-connections-and-native-workers). Their versioned worker wire contract is Protobuf, with generated TypeScript and Rust bindings. This does not authorize rewriting the home or desktop in Rust. Avoid `any`, unchecked casts, non-null assertions, and suppression comments. If one is necessary, explain the invariant and keep it local.
+Write hand-authored application, package, test, configuration, and script code in TypeScript (`.ts` or `.tsx`) with strict compiler settings, except the Rust worker supervisor and sandbox execution agent decided in [Foundations](docs/decisions/foundations.md#remote-connections-and-native-workers). Their versioned worker wire contract is Protobuf, with generated TypeScript and Rust bindings. This does not authorize rewriting the workspace or desktop in Rust. Avoid `any`, unchecked casts, non-null assertions, and suppression comments. If one is necessary, explain the invariant and keep it local.
 
 Validate untrusted values at runtime, including files, network responses, provider output, and persisted data. Types alone do not validate them.
 
@@ -92,7 +92,7 @@ ADR-001 is recorded here. Later decisions are one file each in [`docs/decisions/
 - [ADR-003](docs/decisions/foundations.md#the-shell-and-the-runtime) — 2026-09-28: Electron shell, with the runtime in a utility process
 - [ADR-004](docs/decisions/coordinator.md#always-on) — 2026-09-28: The coordinator is an agent session with Althar's tools
 - [ADR-005](docs/decisions/agents.md#briefs-and-switching-agent-or-model) — 2026-09-28: Althar briefs every agent, and a switch hands over everything
-- [ADR-006](docs/decisions/workspaces-and-runs.md#worktree) — 2026-09-28: A git worktree per task
+- [ADR-006](docs/decisions/folders-and-runs.md#worktree) — 2026-09-28: A git worktree per task
 - [ADR-007](docs/decisions/what-agents-may-do.md#how-a-request-reaches-althar) — 2026-09-28: Every permission request reaches Althar
 - [ADR-008](docs/decisions/foundations.md#recorded-facts-are-complete-behaviour-may-start-simple) — 2026-09-28: Shortcuts in behaviour, never in recorded facts
 - [ADR-009](docs/decisions/foundations.md#effect-on-the-runtime-side) — 2026-09-28: Effect on the runtime side

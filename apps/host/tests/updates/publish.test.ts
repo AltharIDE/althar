@@ -53,7 +53,7 @@ describe('signed host release production', () => {
     await expect(packageRelease(options, dependencies)).rejects.toThrow('already holds a release manifest')
   })
 
-  it('signs a worker’s own release beside the home’s, where it has a worker to carry, and checks what it says it is', async () => {
+  it('signs a worker’s own release beside the workspace’s, where it has a worker to carry, and checks what it says it is', async () => {
     const root = temporary()
     const pair = generateKeyPairSync('ed25519')
     const signingKey = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
@@ -106,7 +106,7 @@ describe('signed host release production', () => {
     expect(worker.manifest).toMatchObject({ product: 'worker', sequence: 4, version: releaseInfo().version })
     expect(worker.manifest.archive.url).toBe(`https://releases.example/host-v0.1.0/${result.worker.archive.split('/').at(-1)}`)
     await inspectArchive(result.worker.archive, worker.manifest)
-    // The home's says nothing of what it is, as before, so verifiers from before take it as theirs.
+    // The workspace's says nothing of what it is, as before, so verifiers from before take it as theirs.
     expect(authenticateRelease(readFileSync(result.manifest), [publicKey], releaseInfo().arch).manifest.product).toBeUndefined()
     expect(ran.some((args) => args.at(-1) === 'version' && args[0]?.endsWith('dist/althar-worker.js'))).toBe(true)
     // A worker release that says another version than it is signed for isn't signed.

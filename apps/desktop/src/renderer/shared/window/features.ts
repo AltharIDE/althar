@@ -17,7 +17,7 @@ const never = () => () => {}
  */
 export const useFeatures = (): FeatureFlags => useFeaturesOf(useServices().host)
 
-/** As `useFeatures`, from a host given, where what draws them has no services around it, as the homes' dialogs. */
+/** As `useFeatures`, from a host given, where what draws them has no services around it, as the workspaces' dialogs. */
 export const useFeaturesOf = (host: Pick<Host, 'features'>): FeatureFlags => {
   const said = useSyncExternalStore(host.features?.onChange ?? never, () => JSON.stringify(host.features?.now() ?? ALL_OFF))
   return useMemo(() => flagsIn(JSON.parse(said)), [said])

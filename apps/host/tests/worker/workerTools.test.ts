@@ -5,7 +5,15 @@ import { join } from 'node:path'
 import { c } from 'tar'
 import { describe, expect, it } from 'vitest'
 
-import { installTool, installTools, platformHere, satisfies, type ToolFetch, type ToolPlatform } from '../../src/worker/workerTools'
+import {
+  anyTool,
+  installTool,
+  installTools,
+  platformHere,
+  satisfies,
+  type ToolFetch,
+  type ToolPlatform,
+} from '../../src/worker/workerTools'
 import { temporary } from '../support'
 
 /*
@@ -272,6 +280,16 @@ describe('installing a tool', () => {
     await installTools(root, ['bun@1.3', 'uv@0.13.10'], (text) => said.push(text))
     expect(said).toEqual([`path\t${join(root, 'bun', '1.3.5', 'bin')}\n`, `path\t${join(root, 'uv', '0.13.10', 'bin')}\n`])
     expect(platformHere()).toMatchObject({ arch: process.arch === 'arm64' ? 'arm64' : 'x64' })
+  })
+
+  it('takes any version for an MCP server’s program: the newest there, with no network, else the newest release', async () => {
+    const root = temporary()
+    for (const version of ['0.9.1', '0.13.10']) mkdirSync(join(root, 'uv', version, 'bin'), { recursive: true })
+    const { fetcher, asked } = servers({})
+    expect(await anyTool(root, 'uv', fetcher)).toBe(join(root, 'uv', '0.13.10', 'bin'))
+    expect(asked).toEqual([])
+    await expect(anyTool(root, 'node', fetcher)).rejects.toThrow()
+    expect(asked, 'Node’s newest LTS').toEqual(['https://nodejs.org/dist/index.json'])
   })
 
   it('stops at the first it can’t install, saying which and why', async () => {

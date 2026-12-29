@@ -73,14 +73,14 @@ const runsOn = {
     }
   },
   note: (home: string) => `The setup and lead run on the worker, the review on ${home}.`,
-  /** The home, until the window has read which it is: a remote window mustn't say This Mac meanwhile. */
-  home: 'This home',
-  homeSaid: 'this home',
-  useHome: 'Use this home',
-  /** Before the home has said which workers this computer has: never read here, the read on its way or failed. */
-  reading: 'Reading this home’s workers…',
-  unread: 'Couldn’t read this home’s workers. Trying again.',
-  /** As last read, not yet confirmed by the home since this view showed: none taken until it is. */
+  /** The workspace, until the window has read which it is: a remote window mustn't say This Mac meanwhile. */
+  workspace: 'This workspace',
+  workspaceSaid: 'this workspace',
+  useHome: 'Use this workspace',
+  /** Before the workspace has said which workers this computer has: never read here, the read on its way or failed. */
+  reading: 'Reading this workspace’s workers…',
+  unread: 'Couldn’t read this workspace’s workers. Trying again.',
+  /** As last read, not yet confirmed by the workspace since this view showed: none taken until it is. */
   checking: 'Checking…',
   unconfirmed: 'Can’t check it now',
 }

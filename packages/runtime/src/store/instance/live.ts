@@ -1,4 +1,4 @@
-import type { PlanUsage as PlanUsageView, WatchEvent } from '@althar/contracts'
+import type { LiveLaneEvent, PlanUsage as PlanUsageView, PresencePlace } from '@althar/contracts'
 import type { SessionEvent } from '@althar/provider-adapters'
 
 import type { Draft } from '../threads/drafts'
@@ -11,9 +11,10 @@ import { listeners } from '../../kit/background/listeners'
 
 /*
  * What is happening now, for clients that watch: every event an agent
- * streams, and the runtime's own turns, sessions and questions for the
- * person. It is not the record, which is in the store; a client that missed
- * something reads the store and the change feed.
+ * streams, who is looking at what (store/instance/presence.ts), and the
+ * runtime's own turns, sessions and questions for the person. It is not the
+ * record, which is in the store; a client that missed something reads the
+ * store and the change feed.
  */
 
 /**
@@ -50,6 +51,14 @@ export type LiveEvent =
   | { readonly _tag: 'PlanUsage'; readonly usage: PlanUsageView }
   /** This computer's Althar account changed: who is signed in, or why they aren't (connections/cloudAccount.ts). Nothing of it. */
   | { readonly _tag: 'CloudAccount' }
+  /** Where a connection's person is looking now, by the connection; null once it went (store/instance/presence.ts). */
+  | {
+      readonly _tag: 'Presence'
+      readonly id: string
+      readonly actorId: string
+      readonly deviceId: string
+      readonly at: PresencePlace | null
+    }
   | {
       readonly _tag: 'SessionStarted'
       readonly threadId: string
@@ -119,14 +128,14 @@ export type LiveEvent =
       readonly setAside?: { readonly title: string; readonly decision: 'allow' | 'reject' }
     }
 
-/** What a watch is sent of what happens now, beside the store's changes, which come by their cursor. */
-export type Watched = Exclude<WatchEvent, { readonly _tag: 'Changed' }>
+/** What a watch is sent of what happens now, beside the store's changes, which come by their places in the logs: the live lane. */
+export type Watched = LiveLaneEvent
 
 /**
  * What a client watching is sent of an event: an agent's message or thought
  * as far as it has streamed, a command's output, how full an agent's context
- * is, that its commands changed, and what the runtime sends whole as it changes. Nothing of the rest,
- * which is the runtime's own.
+ * is, that its commands changed, who is looking at what, and what the runtime
+ * sends whole as it changes. Nothing of the rest, which is the runtime's own.
  */
 export const watchedOf = (event: LiveEvent): Watched | undefined => {
   switch (event._tag) {
@@ -159,6 +168,8 @@ export const watchedOf = (event: LiveEvent): Watched | undefined => {
       return { _tag: 'CloudAccount' }
     case 'Drafting':
       return { _tag: 'Drafting', threadId: event.threadId, drafts: event.drafts }
+    case 'Presence':
+      return { _tag: 'Presence', id: event.id, actorId: event.actorId, deviceId: event.deviceId, at: event.at }
     default:
       return undefined
   }
@@ -173,6 +184,8 @@ export const watchedKey = (event: Watched): string => {
     case 'Launches':
     case 'Terminals':
       return `${event._tag}:${event.projectId}`
+    case 'Presence':
+      return `${event._tag}:${event.id}`
     case 'PlanUsage':
     case 'CloudAccount':
       return event._tag
@@ -225,7 +238,7 @@ export const SENT_KEPT = 64
  */
 export const deltasFor = () => {
   const sent = new Map<string, number>()
-  return (event: WatchEvent): WatchEvent | undefined => {
+  return (event: Watched): Watched | undefined => {
     if (event._tag !== 'Streaming') return event
     const before = sent.get(event.itemId)
     sent.delete(event.itemId)

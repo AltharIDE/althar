@@ -1,10 +1,12 @@
-import { defineConfig } from 'vite-plus'
+import { configDefaults, defineConfig } from 'vite-plus'
 import { testing } from '@althar/testing/vitest'
 
 export default defineConfig({
   test: {
     ...testing('medium'),
     include: ['tests/**/*.test.ts'],
+    // tests/real runs by hand against this computer's disk (vite.real.config.ts).
+    exclude: [...configDefaults.exclude, 'tests/real/**'],
     environment: 'node',
     coverage: {
       include: ['src/**/*.ts'],

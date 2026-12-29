@@ -363,11 +363,12 @@ describe('Copilot’s quota as an account’s usage', () => {
 /**
  * A stand-in for the server Copilot's SDK drives: JSON-RPC, each message after a header with its length in bytes. It
  * answers the SDK's handshake, then the quota (or refuses, or stops, or says nothing, or what it was asked, or the home,
- * or more on stderr than a pipe holds first).
+ * or more on stderr than a pipe holds first, or only once its own question is answered).
  */
-const COPILOT_SERVER = (mode: 'answer' | 'legacy' | 'refuse' | 'exit' | 'silent' | 'asked' | 'home' | 'chatty') => `
+const COPILOT_SERVER = (mode: 'answer' | 'legacy' | 'refuse' | 'exit' | 'silent' | 'asked' | 'home' | 'chatty' | 'waits') => `
 const mode = ${JSON.stringify(mode)}
 const asked = []
+let quota
 let said = Buffer.alloc(0)
 const say = (message, split) => {
   const text = JSON.stringify({ jsonrpc: '2.0', ...message })
@@ -384,6 +385,11 @@ process.stdin.on('data', (chunk) => {
     if (said.length < at + 4 + length) return
     const message = JSON.parse(said.subarray(at + 4, at + 4 + length).toString())
     said = said.subarray(at + 4 + length)
+    // The answer to its own question, refused as the SDK refuses one it has no handler for: only then the quota.
+    if (message.id === 'proxy') {
+      if (message.error?.code === -32601) say({ id: quota, result: ${JSON.stringify(QUOTA)} })
+      continue
+    }
     asked.push(message.method + ' ' + JSON.stringify(message.params))
     if (message.method === 'connect')
       say(mode === 'legacy' ? { id: message.id, error: { code: -32601, message: 'Unhandled method connect' } } : { id: message.id, result: { ok: true, protocolVersion: 3 } })
@@ -393,6 +399,10 @@ process.stdin.on('data', (chunk) => {
     if (mode === 'refuse') say({ id: message.id, error: { code: -32603, message: 'Not signed in – run “copilot login”.' } }, '–')
     else if (mode === 'asked') say({ id: message.id, error: { message: asked.join(' | ') } })
     else if (mode === 'home') say({ id: message.id, error: { message: process.env.COPILOT_HOME } })
+    else if (mode === 'waits') {
+      quota = message.id
+      say({ id: 'proxy', method: 'network.resolveProxy', params: { url: 'https://api.github.com/copilot_internal/user' } })
+    }
     else {
       // A request of its own first, with the same id as the question: never taken for its answer.
       say({ id: message.id, method: 'host.ready', params: {} })
@@ -423,6 +433,10 @@ describe('asking the server Copilot’s SDK drives', () => {
 
   it('is answered by a server that says more on stderr than a pipe holds, which nothing reads', async () => {
     expect((await readAgentUsage(copilot('chatty'), { timeout: 5_000, now: () => NOW })).kind).toBe('usage')
+  })
+
+  it('refuses a question of the server’s own, as the SDK does, so a server that waits on its answer goes on', async () => {
+    expect((await readAgentUsage(copilot('waits'), { now: () => NOW })).kind).toBe('usage')
   })
 
   it('asks a server from before the handshake all the same', async () => {

@@ -38,7 +38,7 @@ export let datesIn: string | undefined
 
 /**
  * Reads in English whatever is in use, for what is compared with words another process said in English, as an older
- * home's refusal is. `read` must not wait on anything: the words are the in-use ones again as it returns.
+ * workspace's refusal is. `read` must not wait on anything: the words are the in-use ones again as it returns.
  */
 export const inEnglish = <T>(read: () => T): T => {
   const was = words

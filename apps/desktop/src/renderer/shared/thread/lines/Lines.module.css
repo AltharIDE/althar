@@ -1,0 +1,20 @@
+/* the whole of a thing, at its line's size */
+.said {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.said > p {
+  margin: 0;
+  color: var(--t-3);
+  overflow-wrap: anywhere;
+}
+/* a summary is an agent's own words, and can be long */
+.summary {
+  max-height: 360px;
+  overflow-y: auto;
+  color: var(--t-2);
+  font-size: 13px;
+  line-height: 1.55;
+}

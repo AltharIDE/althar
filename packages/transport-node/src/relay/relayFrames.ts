@@ -5,7 +5,7 @@ import { Schema } from 'effect'
 import { isStrongKey } from './ed25519'
 
 /*
- * What a home's link and the relay say to each other outside HTTP/2
+ * What a workspace's link and the relay say to each other outside HTTP/2
  * (apps/relay/PROTOCOL.md, sections 3.1 to 3.4): the hello and its answer
  * before HTTP/2 starts, and the messages on the control stream after. Each is
  * a frame: a four-byte big-endian length, then that much UTF-8 JSON, at most
@@ -97,7 +97,7 @@ export type RelayWelcome = typeof RelayWelcome.Type
 export const RelayRefused = Schema.Struct({ type: Schema.Literal('refused'), reason: Reason })
 export const RelayAnswer = Schema.Union([RelayWelcome, RelayRefused])
 
-/** What the relay says on the control stream. A type the home doesn't know is ignored, so either side can add some. */
+/** What the relay says on the control stream. A type the workspace doesn't know is ignored, so either side can add some. */
 /** An instant as the protocol writes every one (PROTOCOL.md 3.1): UTC, to the millisecond at most. Anything else is malformed. */
 const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/))
 export const RelayExpiring = Schema.Struct({ type: Schema.Literal('expiring'), notAfter: Instant })
@@ -106,14 +106,14 @@ export const RelayDraining = Schema.Struct({ type: Schema.Literal('draining') })
 export const RelayDisplaced = Schema.Struct({ type: Schema.Literal('displaced'), at: Schema.optional(Instant) })
 
 const KnownRefusal = Schema.Literals(['protocol', 'pass', 'expired', 'revoked', 'region', 'proof', 'trust', 'busy'])
-/** Why the relay turned a link away (PROTOCOL.md 3.2); `other` for a reason this home doesn't know yet. */
+/** Why the relay turned a link away (PROTOCOL.md 3.2); `other` for a reason this workspace doesn't know yet. */
 export type RelayRefusal = typeof KnownRefusal.Type | 'other'
 export const relayRefusal = (reason: string): RelayRefusal => {
   const known = Schema.decodeUnknownOption(KnownRefusal)(reason)
   return known._tag === 'Some' ? known.value : 'other'
 }
 
-/** A home's relay key, from the raw 32 bytes of its Ed25519 private key; the caller clears its copy. */
+/** A workspace's relay key, from the raw 32 bytes of its Ed25519 private key; the caller clears its copy. */
 export interface RelayKey {
   readonly privateKey: KeyObject
   /** Its public half, as a pass names it: unpadded base64url of the raw 32 bytes. */

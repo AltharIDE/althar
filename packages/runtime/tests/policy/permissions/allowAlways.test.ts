@@ -118,7 +118,7 @@ const separateLead = Effect.gen(function* () {
   yield* policies.set(projectId, { permissions: 'ask', allowEverything: false }, instance.personId)
   const sessionId = yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
   yield* until(turns(created.threadId), (rows) => rows.length >= 1 && rows.every(finished))
-  const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${created.taskId}`
+  const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
   let hook: ((projectId: ProjectId, real: typeof policies) => Effect.Effect<unknown>) | undefined
   // Fresh: the runtime has its own, built already.
   const separate = yield* Layer.build(
@@ -152,7 +152,7 @@ const separateLead = Effect.gen(function* () {
           taskId: created.taskId,
           sessionId,
           meanings: { rejectAndContinue: ['decline'], rejectAndStop: ['cancel'], allowScopes: { allow_once: 'once' } },
-          rules: { role: 'task', context: { worktree: workspace?.path ?? '', defaultBranch: 'main' } },
+          rules: { role: 'task', context: { worktree: folder?.path ?? '', defaultBranch: 'main' } },
         },
         {
           sessionId: 'fake',

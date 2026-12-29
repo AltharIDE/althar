@@ -89,7 +89,7 @@ describe('a change reviewing a related pull request', () => {
       const said = yield* callTool(access, 'add_review', { pull_request: '#2' })
       assert.include(said, 'reviews PR #2 now, beside its own work')
       const [own, copy] = yield* sql<{ access: string; path: string; reviewing: string | null }>`
-        SELECT access, path, reviewing FROM workspaces WHERE task_id = ${card.taskId} ORDER BY created_at, rowid`
+        SELECT access, path, reviewing FROM folders WHERE task_id = ${card.taskId} ORDER BY created_at, rowid`
       assert.strictEqual(copy?.access, 'read')
       assert.isNotNull(copy?.reviewing ?? null)
       // Beside the task's worktree, at the pull request's head, detached.

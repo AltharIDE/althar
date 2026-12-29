@@ -27,7 +27,7 @@ export interface AgentsAtOnceModel {
   readonly failed: boolean
   /** A number of the person's own; null goes back to the default. */
   readonly set: (count: number | null) => void
-  /** Whether the window's home takes a number from it: one on another computer from before it did doesn't. */
+  /** Whether the window's workspace takes a number from it: one on another computer from before it did doesn't. */
   readonly canSet: boolean
 }
 

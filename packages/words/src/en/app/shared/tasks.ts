@@ -4,7 +4,7 @@ import { formats } from '../../../formats'
 
 const { list, number, plural } = formats('en-GB')
 
-/** A step of git’s a checkout is part way through, as far as the home names it (contracts’ CheckoutMidway). */
+/** A step of git’s a checkout is part way through, as far as the workspace names it (contracts’ CheckoutMidway). */
 type Midway = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'am' | 'unknown'
 
 /** Why a task waits for the person’s checkout, as far as its words say it (contracts’ CheckoutWait). */
@@ -150,7 +150,7 @@ const steps = {
   because: (by: string, why: string) => `${by}: ${why}`,
 }
 
-/** A step of git's, as it is said: `git am` by its name, and one a newer home names that this window doesn't know, plainly. */
+/** A step of git's, as it is said: `git am` by its name, and one a newer workspace names that this window doesn't know, plainly. */
 const stepOf = (midway: Midway) => (midway === 'unknown' ? 'step of git’s' : midway === 'am' ? 'git am' : midway)
 
 /** The files git doesn't track that it won't switch the checkout over, in a few words: the one, or how many. */

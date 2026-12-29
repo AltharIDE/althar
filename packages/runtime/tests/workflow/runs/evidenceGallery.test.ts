@@ -29,9 +29,9 @@ describe('the durable visual collection', () => {
         sessionId: 'none',
         taskId: made.taskId,
       }
-      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${made.taskId}`
+      const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${made.taskId}`
       const bytes = RECORDING_GIF
-      writeFileSync(join(workspace?.path ?? '', 'opening.gif'), bytes)
+      writeFileSync(join(folder?.path ?? '', 'opening.gif'), bytes)
       yield* callTool(lead, 'finish_step', {
         summary: 'The panel opens.',
         built: 'A panel.',

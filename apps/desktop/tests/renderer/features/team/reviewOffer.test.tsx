@@ -6,8 +6,8 @@ import { ApiError, type BoardTask } from '@althar/contracts'
 
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { ReviewOfferOf } from '../../../../src/renderer/features/team/ReviewOfferOf'
-import { card, change, fakeClient } from '../../../fixtures'
-import { servicesFor, withServices } from '../../../render'
+import { card, change, changed, fakeClient } from '../../../fixtures'
+import { servicesFor, storeSettled, withServices } from '../../../render'
 
 /*
  * A review a lead or the coordinator offered a task (`offer_review`), as the person asked to harden a prototype: a quiet line of the
@@ -97,7 +97,7 @@ describe('a review offered in the thread', () => {
 describe('a review offer answered', () => {
   it('says what came of it from the press, though the card is read again with the offer before the runtime answers', async () => {
     let answer: () => void = () => undefined
-    const { client } = fakeClient({ declineReview: vi.fn(() => new Promise<void>((resolve) => (answer = resolve))) })
+    const { client, emit, cursor } = fakeClient({ declineReview: vi.fn(() => new Promise<void>((resolve) => (answer = resolve))) })
     vi.mocked(client.getBoard).mockResolvedValue({ cursor: 1, tasks: [offered()], calls: [], settledTotal: 0 })
     const services = servicesFor(client)
     render(
@@ -109,10 +109,11 @@ describe('a review offer answered', () => {
     expect(client.declineReview).toHaveBeenCalledWith({ taskId: 'r' })
     expect(screen.getByText('No review.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'No thanks' })).toBeNull()
-    // Read again before the answer, the card still offers it: the line stays as answered.
+    // Read again before the answer, as the card changes, it still offers it: the line stays as answered.
     vi.mocked(client.getBoard).mockClear()
-    await act(() => services.cache.refetchQueries({ queryKey: ['board'] }))
-    expect(client.getBoard).toHaveBeenCalled()
+    act(() => emit(changed('card', 'r', null, OFFER.projectId)))
+    await waitFor(() => expect(client.getBoard).toHaveBeenCalled())
+    await storeSettled(services, cursor(), { projectId: OFFER.projectId })
     expect(screen.getByText('No review.')).toBeTruthy()
     await act(async () => answer())
   })

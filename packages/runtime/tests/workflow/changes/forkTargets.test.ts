@@ -122,8 +122,8 @@ const taskToPullRequest = (working: string, body = `Add a retry. ${TASK}`) =>
     const projectId = yield* ask(working, body, pushByHand)
     const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change != null)
     const taskId = ready?.taskId ?? ''
-    const [workspace] = yield* (yield* SqlClient.SqlClient)<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-    return { projectId, taskId, here: workspace?.path ?? '', url: ready?.change?.url }
+    const [folder] = yield* (yield* SqlClient.SqlClient)<{ path: string }>`SELECT path FROM folders WHERE task_id = ${taskId}`
+    return { projectId, taskId, here: folder?.path ?? '', url: ready?.change?.url }
   })
 
 /** One more commit on the task's branch, sent by the Push button: it goes where its pull request's branch is. */

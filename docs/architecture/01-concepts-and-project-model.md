@@ -3,7 +3,7 @@
 ## Purpose
 
 This document introduces the durable concepts that the rest of the architecture
-builds on: projects, the coordinator, repositories, devices, workspaces, tasks,
+builds on: projects, the coordinator, repositories, devices, folders, tasks,
 leads and steps, runs, conversations, and collaboration.
 
 The key decision is:
@@ -96,7 +96,7 @@ Shared identity and device-local location are distinct:
 | `RepositoryBinding` | Project authority | Binding ID, role, normalized remote fingerprints, provider repository ID where available, allowed subpaths, default base-ref policy | Local paths and credentials |
 | `RepositoryLocation` | One device or runner | Binding ID, host ID, existing or managed path, observed remotes, access capabilities, last verification | Shared authority |
 | `Workspace` | One task, one binding, one device | Concrete worktree, access mode, base commit, branch/ref, ownership, cleanup policy | Project identity |
-| `WorkspaceSnapshot` | One moment in a workspace | The commit or tree the workspace held, and why it was taken (a node starting or ending, a switch, an interrupt) | Cross-repository atomicity claim |
+| `FolderSnapshot` | One moment in a folder | The commit or tree the folder held, and why it was taken (a node starting or ending, a switch, an interrupt) | Cross-repository atomicity claim |
 
 ```mermaid
 flowchart LR
@@ -104,8 +104,8 @@ flowchart LR
     Binding --> LocationA["RepositoryLocation · device A"]
     Binding --> LocationB["RepositoryLocation · device B"]
     Task -->|"requires 0..n"| Binding
-    Task --> Workspace1["Workspace · repo A · this device"]
-    Task --> Workspace2["Workspace · repo B · this device"]
+    Task --> Workspace1["Folder · repo A · this device"]
+    Task --> Workspace2["Folder · repo B · this device"]
     Workspace1 --> Binding
     Workspace2 --> Binding
     Attempt["Node attempt"] -.->|"snapshots"| Workspace1
@@ -275,11 +275,11 @@ project again.
 
 ### Existing working copies
 
-An existing clone is an input source, not the default execution workspace,
+An existing clone is an input source, not the default execution folder,
 unless a task works Local (below). Althar prepares a Git worktree per task in
 a folder it owns,
 `~/Althar/<project>/<task>/<repository>` by default, with a root that can
-be changed per project ([ADR-006](../decisions/workspaces-and-runs.md#worktree)).
+be changed per project ([ADR-006](../decisions/folders-and-runs.md#worktree)).
 Opening the task's folder in an editor shows all its repositories together.
 It never:
 
@@ -288,13 +288,13 @@ It never:
 - resets their working tree;
 - removes their worktree, but for a finished task's folder once its wait
   is up, its branch kept, and only where nothing in it exists nowhere
-  else ([ADR-056](../decisions/workspaces-and-runs.md#finished-tasks-folders));
+  else ([ADR-056](../decisions/folders-and-runs.md#finished-tasks-folders));
 - rewrites remotes;
 - initializes Git without a separate explicit action.
 
 A task may work **Local** instead, in each of its repositories' own clone
 here, where the person works, as a project's default or the coordinator's
-choice for a task ([ADR-091](../decisions/workspaces-and-runs.md#local)).
+choice for a task ([ADR-091](../decisions/folders-and-runs.md#local)).
 That relaxes the first rule, and only it: as its first step begins, a Local
 task makes its branch where it starts and checks it out, one task at a time,
 and once it is settled the checkout goes back to the branch it was on. It
@@ -309,7 +309,7 @@ and recorded, replayed as a plain script, which copies files such as `.env`
 too; before one is recorded, the install its lockfile names, which never
 changes the lockfile. Nobody writes setup config by hand; a lead fixes and
 records it again when it fails
-([setting up a task's folder](../decisions/workspaces-and-runs.md#setting-up-a-tasks-folder),
+([setting up a task's folder](../decisions/folders-and-runs.md#setting-up-a-tasks-folder),
 [03](03-agent-runtime-and-auth.md#setting-up-a-worktree)).
 
 A planned task's worktree is on its own branch from the start. A plain task's,
@@ -319,7 +319,7 @@ set up the same way, with a scratch folder (`.althar/scratch`) that ignores
 everything in it for what its lead throws away. Its branch's name is planned
 as any task's, and Althar makes the branch where the lead first changes the
 repository, with that work on it, as its turn ends or as it reports
-(`workspaces.branched_at`;
+(`folders.branched_at`;
 [ADR-035](../decisions/tasks.md#kinds-read-from-what-a-task-has)), so
 nothing is lost. The lead stays in the same folder and session, the branch
 stays on this Mac, and the task stays plain until the person asks its lead to
@@ -332,7 +332,7 @@ the choice is made.
 
 For the MVP, writable source bindings are Git repositories. A plain directory
 can be attached read-only as an artifact/source reference later, but making it
-a mutable workspace would discard base-revision and change-provenance
+a mutable folder would discard base-revision and change-provenance
 guarantees.
 
 ## Multi-repository tasks and runs
@@ -368,19 +368,19 @@ The preflight resolves all required bindings on one host:
 - requested ref and resolved commit;
 - dirty or moved-source condition;
 - credential and provider availability;
-- expected workspace strategy;
+- expected folder strategy;
 - read/write/tool grants;
 - user-visible cost or authority escalation.
 
 If a required binding is unresolved, the run does not partially start. The user
 can map, clone, remove the requirement, or choose another capable host.
 
-A task has one workspace per participating repository on each device,
+A task has one folder per participating repository on each device,
 created when its first run is admitted there. Every run, attempt and agent of
 the task on that device shares it: the lead, its steps, and any agent that
 takes the task over after a switch. Parallel steps in v1 only read, so one
-workspace per repository is enough. A workspace snapshot records which commit
-or tree the workspace held when each node attempt started and ended, at a
+folder per repository is enough. A folder snapshot records which commit
+or tree the folder held when each node attempt started and ended, at a
 switch and at an interrupt, so what each step saw can always be found again.
 
 Run admission copies the task's repository requirements onto the run, so
@@ -424,7 +424,7 @@ artifact.
 The MVP assigns an entire run to one host. Splitting a graph across machines
 would require:
 
-- leases and fencing held by the project's home;
+- leases and fencing held by the project's workspace;
 - artifact and secret movement policy;
 - cross-host cancellation;
 - partial-connectivity semantics;
@@ -481,7 +481,7 @@ it can clone the source. Sharing metadata does not upload its contents.
 ### Same repository in several projects
 
 Keep distinct binding IDs and project policies. A device may point them to the
-same source location, while each run still receives its own managed workspace.
+same source location, while each run still receives its own managed folder.
 
 ## Core lifetimes
 
@@ -495,7 +495,7 @@ same source location, while each run still receives its own managed workspace.
 | `Run` | A task is submitted under a workflow and policy | Logical outcome chosen; suspended meanwhile while its task is stopped or abandoned |
 | `RunAttempt` | Execution or retry is admitted | Succeeded, failed, cancelled, interrupted |
 | `Workspace` | A task's first run is admitted on a device | Retained, published, or cleaned with the task |
-| `WorkspaceSnapshot` | A node attempt starts or ends, a switch, an interrupt | Immutable |
+| `FolderSnapshot` | A node attempt starts or ends, a switch, an interrupt | Immutable |
 | `WorkflowExecution` | A workflow version is materialized for a run | Completed, cancelled, failed |
 | `NodeAttempt` | A node is scheduled or retried | Succeeded, failed, cancelled, uncertain |
 | `ProviderSession` | An adapter starts or resumes provider work | Provider terminal, lost, or superseded |
@@ -627,7 +627,7 @@ live beneath a project while keeping the MVP product coherent.
 
 1. A user opens repository A, adds repository B, and creates one task that may
    write A but only read B. The preflight, the run's copy of the requirements,
-   and each workspace's access mode preserve that distinction.
+   and each folder's access mode preserve that distinction.
 2. A collaborator opens the project without access to B. They can read allowed
    decisions and evidence, but cannot start the task or infer another user's
    path.
@@ -645,7 +645,7 @@ live beneath a project while keeping the MVP product coherent.
    and hands the task to a lead; it does not edit the repository itself.
 8. The user switches a task's lead to another agent mid-task. Nothing changes
    until they next write to it; then the new agent continues in the same
-   workspace, from a brief with what they wrote, and the task's history keeps
+   folder, from a brief with what they wrote, and the task's history keeps
    both sessions.
 
 ## Explicit non-goals

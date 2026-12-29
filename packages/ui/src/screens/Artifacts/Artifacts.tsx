@@ -6,6 +6,7 @@ import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
 import { keys, modKey, primaryDown } from '../../foundations/keys'
 import { cx } from '../../lib/dom/cx'
+import { useKeptRow } from '../../lib/dom/keptRow'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { Dialog } from '../../primitives/Dialog/Dialog'
@@ -14,6 +15,7 @@ import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Kbd } from '../../primitives/Kbd/Kbd'
 import { Menu, MenuCheckboxItem, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
+import { Skeleton } from '../../primitives/Skeleton/Skeleton'
 import { Segmented } from '../../primitives/Segmented/Segmented'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { type CanvasKind, canvasKindWords } from '../../thread/Canvas/canvas'
@@ -90,6 +92,7 @@ const GLYPHS: Readonly<Record<CanvasKind, IconName>> = {
   mermaid: 'canvas',
   svg: 'canvas',
   picture: 'image',
+  file: 'file',
   html: 'globe',
   boards: 'boards',
 }
@@ -158,13 +161,14 @@ const DRAWING_OF: Readonly<Record<CanvasKind, () => ReactNode>> = {
   mermaid: Diagram,
   svg: Chart,
   picture: Picture,
+  file: Document,
 }
 
 /** Three rows of six, each row shifted two along, so no column repeats down the wall. */
 const WALL = Array.from({ length: 18 }, (_, i) => DRAWINGS[(i * 5 + Math.floor(i / 6) * 2) % DRAWINGS.length]!)
 
 /** The order the kinds are offered in, where the project has them. */
-const KINDS: ReadonlyArray<CanvasKind> = ['boards', 'html', 'markdown', 'mermaid', 'svg', 'picture']
+const KINDS: ReadonlyArray<CanvasKind> = ['boards', 'html', 'markdown', 'mermaid', 'svg', 'picture', 'file']
 
 /** Numbers and times start newest or largest first; words start at A. */
 const FIRST_DESCENDING: ReadonlySet<SortKey> = new Set(['versions', 'comments', 'updated'])
@@ -276,6 +280,10 @@ export type ArtifactsProps = RootProps<
     onFilter?: (filter: ArtifactsFilter) => void
     /** The artifact open, drawn by the host: it takes the view. */
     open?: ReactNode
+    /** The read hasn't answered yet: with none to show, placeholders show, rather than the empty state. */
+    loading?: boolean
+    /** A read gave no answer (it failed): with none to show, neither placeholders nor the empty state, which would say there are none. */
+    unanswered?: boolean
     error?: string
     headingLevel?: HeadingLevel
     text?: Partial<ArtifactsText>
@@ -294,6 +302,8 @@ export function Artifacts({
   filter: givenFilter,
   onFilter,
   open,
+  loading = false,
+  unanswered = false,
   error,
   headingLevel = 1,
   text,
@@ -466,7 +476,13 @@ export function Artifacts({
           )}
         </header>
         {error !== undefined && <p className={s.error}>{error}</p>}
-        {none ? (
+        {none && loading ? (
+          <div className={s.cards} aria-hidden="true" data-testid="artifacts-loading">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} shape="sheet" height={200} />
+            ))}
+          </div>
+        ) : none && unanswered ? null : none ? (
           <div className={s.empty}>
             <div className={s.wall} aria-hidden="true">
               {WALL.map((Drawing, i) => (
@@ -583,11 +599,10 @@ function Spotlight({
   const list = useId()
   const [focused, setFocused] = useState(false)
   const [away, setAway] = useState(false)
-  const [at, setAt] = useState(0)
   const typing = words.trim() !== ''
   // Nothing found drops nothing: the cards say so, once.
   const open = focused && typing && !away && found.length > 0
-  const lit = Math.min(at, Math.max(found.length - 1, 0))
+  const { at: lit, moveTo, toFirst } = useKeptRow(found.map((row) => row.id))
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const field = input.current
@@ -604,7 +619,7 @@ function Spotlight({
   const type = (next: string) => {
     onWords(next)
     setAway(false)
-    setAt(0)
+    toFirst()
   }
   return (
     <span
@@ -642,10 +657,10 @@ function Spotlight({
               }
             } else if (event.key === 'ArrowDown') {
               event.preventDefault()
-              setAt(Math.min(lit + 1, found.length - 1))
+              moveTo(Math.min(lit + 1, found.length - 1))
             } else if (event.key === 'ArrowUp') {
               event.preventDefault()
-              setAt(Math.max(lit - 1, 0))
+              moveTo(Math.max(lit - 1, 0))
             } else if (event.key === 'Enter' && found[lit] !== undefined) {
               event.preventDefault()
               onOpen(found[lit])
@@ -674,7 +689,7 @@ function Spotlight({
               role="option"
               aria-selected={i === lit}
               className={s.foundRow}
-              onMouseMove={() => setAt(i)}
+              onMouseMove={() => moveTo(i)}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onOpen(row)}
             >

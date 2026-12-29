@@ -4,9 +4,9 @@ import type { StuckStep } from '../api/shared'
 import { READY_WORDS, type ReadyKind, readyKindWord, type ReadyWord } from './waiting'
 
 /*
- * Which sentence a notification's body is, and what it places: a nudge carries it beside the body it says in the home's
- * language (`AttentionEvent`'s `copy`), so the app says it in its own. A newer home may send a sentence an older app
- * doesn't know, or a fact it doesn't read: that app says the body as the home wrote it (`nudgeWordsOf` answers nothing).
+ * Which sentence a notification's body is, and what it places: a nudge carries it beside the body it says in the workspace's
+ * language (`AttentionEvent`'s `copy`), so the app says it in its own. A newer workspace may send a sentence an older app
+ * doesn't know, or a fact it doesn't read: that app says the body as the workspace wrote it (`nudgeWordsOf` answers nothing).
  */
 
 type Step = StuckStep['step']
@@ -133,7 +133,7 @@ export const nudgeCopyOf = (wire: NudgeCopyWire | undefined): NudgeCopy | undefi
   }
 }
 
-/** A notification's body in the language in use, from the sentence a home sent; its body as the home wrote it where this app doesn't know that sentence. */
+/** A notification's body in the language in use, from the sentence a workspace sent; its body as the workspace wrote it where this app doesn't know that sentence. */
 export const nudgeBodyOf = (event: { readonly body: string; readonly copy?: NudgeCopyWire | undefined }): string => {
   const copy = nudgeCopyOf(event.copy)
   return copy === undefined ? event.body : nudgeWords(copy)
