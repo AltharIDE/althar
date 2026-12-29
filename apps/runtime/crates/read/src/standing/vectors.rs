@@ -2,11 +2,11 @@
 //! (`apps/runtime/compare/cardVectors.test.ts`).
 
 use althar_git::address::parse_remote;
+use althar_rt_place::errands::step_words::{plain_reason, step_words, waits_words};
 use serde_json::{Value, json};
 
-use super::errand_words::{Errand, carries_merge, errand_card_lines, not_merged_words};
+use super::errand_words::{Errand, carries_merge, errand_card_lines, not_merged_words, said_step};
 use super::pull_page::new_pull_request_link;
-use super::step_words::{Step, plain_reason, step_words, waits_words};
 use crate::json::{is_true, text, text_or_none};
 use crate::merge_needs::{needs_of, rules_of};
 
@@ -39,7 +39,7 @@ fn its_errands_are_said_as_the_typescript_says_them() {
     for vector in vectors(include_str!("../../tests/vectors/cardErrands.json")) {
         let (name, given, said) = (&vector["name"], &vector["input"], &vector["output"]);
         if let Some(reason) = given.as_str() {
-            assert_eq!(*said, plain_reason(reason), "{name}");
+            assert_eq!(*said, plain_reason(Some(reason)), "{name}");
             continue;
         }
         let errands: Vec<Errand> = given["errands"]
@@ -49,18 +49,13 @@ fn its_errands_are_said_as_the_typescript_says_them() {
             .map(errand)
             .collect();
         let (change, first) = (given["change"].as_object(), &errands[0]);
-        let step = Step {
-            tool: &first.tool,
-            target: &first.target,
-            says: first.says.as_deref(),
-            request: &first.request,
-        };
+        let step = said_step(first);
         let ours = json!({
             "lines": errand_card_lines(&errands, change, is_true(given, "queueShown")),
             "carries": carries_merge(&errands, change),
             "notMerged": not_merged_words(first, "#773"),
             "step": step_words(&step),
-            "waits": waits_words(&first.waits),
+            "waits": waits_words(&step),
         });
         assert_eq!(*said, ours, "{name}: {given}");
     }

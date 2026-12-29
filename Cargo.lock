@@ -258,6 +258,7 @@ dependencies = [
  "getrandom 0.4.3",
  "jiff 1.1.1",
  "junction",
+ "regex",
  "reqwest",
  "rusqlite",
  "rustix",
@@ -281,6 +282,7 @@ dependencies = [
  "althar-kit",
  "althar-record",
  "althar-rt-place",
+ "althar-rt-sessions",
  "althar-rt-store",
  "althar-rules",
  "althar-tools",
@@ -298,14 +300,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-rt-sessions"
+version = "0.0.0"
+dependencies = [
+ "althar-agents",
+ "althar-domain",
+ "althar-git",
+ "althar-kit",
+ "althar-record",
+ "althar-rt-place",
+ "althar-rt-store",
+ "althar-rules",
+ "althar-wire",
+ "base64 0.22.1",
+ "futures-util",
+ "getrandom 0.4.3",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "althar-rt-store"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-domain",
  "althar-git",
  "althar-kit",
  "althar-record",
  "althar-rules",
+ "base64 0.22.1",
  "futures-util",
  "regex",
  "rusqlite",
@@ -315,6 +344,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -359,6 +389,7 @@ dependencies = [
  "althar-rt-read",
  "althar-rt-store",
  "althar-rt-workflow",
+ "althar-rules",
  "althar-wire",
  "base64 0.22.1",
  "jiff 1.1.1",

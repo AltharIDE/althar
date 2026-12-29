@@ -1,0 +1,36 @@
+# The runtime's sessions layer (docs/plans/native/runtime.md, 1.2; packages/runtime/src/sessions): what a session's agent
+# is told, what is said to it and what of it needs no agent running. The sessions themselves come after.
+[package]
+name = "althar-rt-sessions"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+althar-agents = { path = "../agents" }
+althar-domain = { path = "../domain" }
+althar-git = { path = "../git" }
+althar-kit = { path = "../kit" }
+althar-record = { path = "../record" }
+althar-rt-place = { path = "../place" }
+althar-rt-store = { path = "../store" }
+althar-rules = { path = "../rules" }
+althar-wire = { path = "../../../../packages/contracts/rust" }
+futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

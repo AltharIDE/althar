@@ -25,7 +25,7 @@
     "./testing": "./src/api/testing/index.ts"
   },
   "scripts": {
-    "check": "vp check && bun scripts/checkSourceSize.ts && bun scripts/rustErrors.ts --check",
+    "check": "vp check && bun scripts/checkSourceSize.ts && bun scripts/rustErrors.ts --check && bun scripts/rustCards.ts --check",
     "fix": "vp check --fix",
     "test": "vp test run",
     "probe:tools": "bun scripts/probeTools.ts",

@@ -11,13 +11,14 @@
 
 use std::path::{Path, PathBuf};
 
-use althar_domain::{AggregateType, ThreadItemKind};
+use althar_domain::AggregateType;
 use althar_git::Git;
 use althar_kit::background::KeyedLock;
 use althar_kit::errors::{ErrorCode, TaskRefusal};
 use althar_kit::files::real_path;
 use althar_record::{Fact, Ledger, Writing, fields, set};
-use althar_rt_store::items::{ItemLinks, ItemPlace, add_item};
+use althar_rt_store::content;
+use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 use rusqlite::Connection;
@@ -338,11 +339,10 @@ fn say(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> {
     let Some(thread) = thread else {
         return Ok(());
     };
-    let content = fields! {
+    let content = content!(Notice;
         "source" => "runtime", "severity" => "info", "title" => BACK_WORDS, "description" => None::<String>, "role" => "folder"
-    };
-    let place = ItemPlace::of(&thread.project_id, &thread.id);
-    let links = ItemLinks::default();
-    add_item(writing, &place, ThreadItemKind::Notice, &content, &links)?;
+    );
+    let place = At::of(&thread.project_id, &thread.id);
+    add_item(writing, &place, &content)?;
     Ok(())
 }

@@ -501,29 +501,90 @@
       "owed": "Finding a call's project in the store (projectOf's reads) comes with the reads a member's connection makes."
     },
     "packages/runtime/tests/policy/permissions/allowAlways.test.ts": {
-      "rust": ["apps/runtime/crates/rules/src/always.rs"],
-      "owed": "All but the rule an always answer keeps comes with permissions (R3)."
+      "rust": [
+        "apps/runtime/crates/rules/src/always.rs",
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "An agent hearing each answer over its own protocol, and a change of the rules made by the window's SetProjectRules, come with sessions and changes (R3, R4)."
     },
     "packages/runtime/tests/policy/permissions/allowEverything.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "A task's agents at work meanwhile come with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/judgedEdits.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json"],
+      "owed": "The judging session itself comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/permissionEdges.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json", "apps/runtime/crates/place/tests/vectors/judge.json"],
+      "owed": "The judging session itself, its model, its account and its process, comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/permissionJudge.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": [
+        "apps/runtime/crates/place/tests/judge.rs",
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/place/tests/permission_edges.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json", "apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "The judging session itself, its model, its limits, its time and its process, comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/permissions/questions.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": [
+        "apps/runtime/crates/rules/src/questions.rs",
+        "apps/runtime/crates/rules/tests/vectors.rs",
+        "apps/runtime/crates/place/tests/permissions.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "An agent asking over its own protocol, across a restart and its task's stop, comes with sessions and runs (R3)."
     },
     "packages/runtime/tests/policy/permissions/questionsKept.test.ts": {
-      "owed": "It runs the whole runtime: it comes with permissions and questions (R3)."
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs", "apps/runtime/crates/place/tests/permission_edges.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
+      "owed": "Telling the agent that starts next comes with sessions (R3)."
     },
     "packages/runtime/tests/policy/policies.test.ts": {
-      "owed": "A project's rules as the store keeps them come with settings and policies (R2)."
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"]
+    },
+    "packages/runtime/tests/policy/permissions/judgeVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/judge.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/judge.json", "apps/runtime/crates/place/tests/vectors/tally.json"]
+    },
+    "packages/runtime/tests/policy/permissions/permissionVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/permissions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"]
+    },
+    "packages/runtime/tests/policy/conventionVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"]
+    },
+    "packages/runtime/tests/policy/policyVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"]
+    },
+    "packages/runtime/tests/policy/reviewInstructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"],
+      "owed": "A reviewer's brief comes with the briefs (R3)."
+    },
+    "packages/runtime/tests/policy/plansAndReviews.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/policies.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/policies.json"],
+      "owed": "A plan started once its countdown is over comes with runs (R3)."
+    },
+    "packages/runtime/tests/policy/instructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/instructions.rs", "apps/runtime/crates/place/tests/policies.rs"],
+      "owed": "A lead and a coordinator told them again as they change come with sessions (R3)."
+    },
+    "packages/runtime/tests/policy/conventions.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/conventions.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/conventions.json"],
+      "owed": "The names as a task's change keeps them, by its repository, come with changes (R4)."
     },
     "packages/runtime/tests/agents/tools/toolListing.test.ts": {
       "rust": ["apps/runtime/crates/tools/tests/listing.rs"],
@@ -603,188 +664,344 @@
       "rust": ["apps/runtime/crates/read/tests/presets.rs", "apps/runtime/crates/place/src/preset_parts.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/planPresets.json"]
     },
-    "packages/runtime/tests/agents/accounts/accountVectors.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    "packages/runtime/tests/store/threads/agentActivity.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/items.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/items.json"],
+      "owed": "What a screen reads of a kept compaction is the reads' (apps/runtime/crates/read)."
     },
-    "packages/runtime/tests/agents/accounts/accounts.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs", "apps/runtime/crates/place/src/agents/accounts/homes.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"],
-      "owed": "What needs a session under way comes with sessions (R3)."
+    "packages/runtime/tests/store/threads/recorderEdges.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json"],
+      "owed": "What it says under a call to a server that was down is held; who tells it which were comes with sessions (R3)."
     },
-    "packages/runtime/tests/agents/accounts/signInEnding.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    "packages/runtime/tests/store/threads/threads.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"],
+      "owed": "Its cases of streaming that end as a scope closes come with sessions, which close it (R3); those of the registry, the platform and the feed are held where those are (kit, agents, record)."
     },
-    "packages/runtime/tests/agents/accounts/accountSignIns.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    "packages/runtime/tests/store/threads/threadTranscript.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadStore.json"]
     },
-    "packages/runtime/tests/agents/accounts/accountSignInsTwo.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    "packages/runtime/tests/store/threads/threadCompatibility.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/items.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/items.json"],
+      "owed": "What the screens read of older content is the reads' (apps/runtime/crates/read)."
     },
-    "packages/runtime/tests/agents/accounts/signInHere.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    "packages/runtime/tests/store/threads/drafts.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json"]
     },
-    "packages/runtime/tests/agents/accounts/copilotAuth.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/copilot.rs"]
+    "packages/runtime/tests/store/threads/issueChangeWords.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json"],
+      "owed": "The answers the tools give of a proposed change (its card, what was left off) come with the tools that propose one (R4)."
     },
-    "packages/runtime/tests/agents/accounts/copilotCliSignIn.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs", "apps/runtime/crates/place/src/agents/accounts/host.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    "packages/runtime/tests/store/threads/lastMessage.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"],
+      "owed": "The turn that is told to say it again comes with turns (R3)."
     },
-    "packages/runtime/tests/agents/accounts/copilotSignIn.test.ts": {
-      "rust": [
-        "apps/runtime/crates/place/tests/agents/accounts.rs",
-        "apps/runtime/crates/place/tests/agents/copilot.rs",
-        "apps/runtime/crates/place/tests/agents/signing_in.rs"
-      ],
-      "owed": "Running a task on Althar's own Copilot comes with sessions (R3)."
+    "packages/runtime/tests/store/threads/missingMcpLine.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/thread_words.rs", "apps/runtime/crates/store/tests/thread_store.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/threadWords.json", "apps/runtime/crates/store/tests/vectors/threadStore.json"]
     },
-    "packages/runtime/tests/agents/accounts/planUsage.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    "packages/runtime/tests/store/threads/storeBefore.test.ts": {
+      "owed": "It reads a store an older release left through the migrations, which are the TypeScript's own SQL: apps/runtime/crates/record runs them, with no case of this one."
     },
-    "packages/runtime/tests/agents/accounts/planUsageVectors.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    "packages/runtime/tests/store/artifacts/diagnostics.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/tool_words.rs", "apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/toolWords.json", "apps/runtime/crates/store/tests/vectors/recorder.json"]
     },
-    "packages/runtime/tests/agents/accounts/limitWordsEdges.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    "packages/runtime/tests/store/artifacts/handed.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/tool_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/toolWords.json"],
+      "owed": "What a screen reads of pictures and files is the reads'; keeping nothing where a file can't be written has no Rust case."
     },
-    "packages/runtime/tests/agents/accounts/limits.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "holding a step until the reset, asking the person and handing on need sessions; which account, agent and model work goes to is here"
+    "packages/runtime/tests/store/artifacts/handedEdges.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs", "apps/runtime/crates/store/tests/tool_words.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json", "apps/runtime/crates/store/tests/vectors/toolWords.json"]
     },
-    "packages/runtime/tests/agents/accounts/limitWords.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"],
-      "owed": "the words in a thread, with the sessions that say them"
+    "packages/runtime/tests/store/artifacts/evidence.test.ts": {
+      "owed": "Evidence comes with the steps that hand it (R4)."
     },
-    "packages/runtime/tests/agents/accounts/limitsElsewhere.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "carrying a step on, with the sessions"
+    "packages/runtime/tests/store/artifacts/evidenceWords.test.ts": {
+      "owed": "Evidence comes with the steps that hand it (R4)."
     },
-    "packages/runtime/tests/agents/accounts/limitsFreshReading.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/place/tests/agents/usage.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json", "apps/runtime/crates/place/tests/vectors/plan-usage.json"],
-      "owed": "asking the plan again before a hand-on, with the sessions"
+    "packages/runtime/tests/store/artifacts/canvasLook.test.ts": {
+      "owed": "Looking at a canvas comes with the canvas's tools (R4)."
     },
-    "packages/runtime/tests/agents/accounts/steering.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "starting, waiting and asking, with the workflow; the room each account has is here"
+    "packages/runtime/tests/store/tools/mcpThread.test.ts": {
+      "rust": ["apps/runtime/crates/store/tests/recorder.rs"],
+      "vectors": ["apps/runtime/crates/store/tests/vectors/recorder.json"],
+      "owed": "What a screen reads of a kept call is the reads'."
     },
-    "packages/runtime/tests/agents/accounts/accountStrategies.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "keeping a conversation on its account as it starts, with the sessions"
+    "packages/runtime/tests/store/words/words.test.ts": {
+      "owed": "A pull request's words come with changes (R4)."
     },
-    "packages/runtime/tests/agents/accounts/signedOutStart.test.ts": {
-      "owed": "with the sessions, whose start it is"
+    "packages/runtime/tests/store/words/pushFailure.test.ts": {
+      "owed": "A push's words come with changes (R4)."
     },
-    "packages/runtime/tests/agents/models/modelVectors.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
-    },
-    "packages/runtime/tests/agents/models/modelNameVectors.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
-    },
-    "packages/runtime/tests/agents/models/accountModels.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "running a step on an account that offers its model, with the sessions"
-    },
-    "packages/runtime/tests/agents/models/modelChoice.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/place/tests/agents/model_names.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json", "apps/runtime/crates/place/tests/vectors/model-names.json"],
-      "owed": "the agents' own tools that name a model, with the tools"
-    },
-    "packages/runtime/tests/agents/models/modelFactsList.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs", "apps/runtime/crates/place/src/agents/models/facts.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
-    },
-    "packages/runtime/tests/agents/models/modelGone.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "asking again and handing on as a start fails, with the sessions"
-    },
-    "packages/runtime/tests/agents/models/modelMaker.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
-    },
-    "packages/runtime/tests/agents/models/modelRooms.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
-    },
-    "packages/runtime/tests/agents/models/modelless.test.ts": {
-      "owed": "with the sessions, whose starts and restarts they are"
-    },
-    "packages/runtime/tests/agents/models/models.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "a session's own model and effort as it starts and changes, with the sessions"
-    },
-    "packages/runtime/tests/agents/models/modelsUsable.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
-    },
-    "packages/runtime/tests/agents/models/presetModels.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
-      "owed": "applying a preset to a plan, with the plans"
-    },
-    "packages/runtime/tests/agents/models/presetWords.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
-    },
-    "packages/runtime/tests/agents/installs/installVectors.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
-    },
-    "packages/runtime/tests/agents/installs/installs.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
-    },
-    "packages/runtime/tests/agents/installs/installsNpm.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
-    },
-    "packages/runtime/tests/agents/installs/installsPinned.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
-    },
-    "packages/runtime/tests/agents/installs/installsUnpack.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
-    },
-    "packages/runtime/tests/agents/installs/catalogVectors.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/catalog.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/catalog.json"]
-    },
-    "packages/runtime/tests/agents/installs/agentCatalog.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/catalog.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/catalog.json"],
-      "owed": "the check that passes, a scenario once the runtime serves it"
-    },
-    "packages/runtime/tests/agents/installs/localCauseVectors.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"]
-    },
-    "packages/runtime/tests/agents/installs/localWords.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"]
-    },
-    "packages/runtime/tests/agents/installs/localCause.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
-      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"],
-      "owed": "the steps held, told and carried on, and the coordinator asked to fix it, with the runs"
+    "packages/runtime/tests/store/words/errorWords.test.ts": {
+      "owed": "An error's words are @althar/words', which each client says by its code; what the runtime says itself comes with sessions (R3)."
     },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/briefVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/newsVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/briefCalls.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/briefEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "The words are held; a person's switch heard in a first turn comes with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/briefsCapacityGitEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/git/tests/git/repositories.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "Its cases of git beyond what the briefs read come with the reads that use them, and those of moving work to an agent with room with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/compact.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "Its line is held; the compaction itself comes with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/coordinatorBrief.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/coordinatorIssueNews.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/coordinatorNews.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"],
+      "owed": "What it is told is held; that a turn takes it once, and what the coordinator's tools file, come with turns (R3) and trackers (R4)."
+    },
+    "packages/runtime/tests/sessions/briefs/coordinatorRecordedNews.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/handover.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs", "apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json", "apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "Its briefs and when a compaction is due are held; compacting a session, and the project's notes kept by its tools, come with sessions (R3) and the coordinator (R4)."
+    },
+    "packages/runtime/tests/sessions/briefs/handoverEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/leadHandover.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "When a compaction is due is held; the rest is sessions' and turns' (R3)."
+    },
+    "packages/runtime/tests/sessions/briefs/reviewBriefSince.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/takeoverEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "What it is told is held; images sent with a switch and a full window answered come with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/wordVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"]
+    },
+    "packages/runtime/tests/sessions/leadVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"]
+    },
+    "packages/runtime/tests/sessions/readingVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/reading.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/reading.json"]
+    },
+    "packages/runtime/tests/sessions/reading.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/reading.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/reading.json"]
+    },
+    "packages/runtime/tests/sessions/standInRead.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs", "apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"]
+    },
+    "packages/runtime/tests/sessions/standIn.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
+      "owed": "Who stands in, until when and what is said are held; standing in and leading again come with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/teamLead.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/leads.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/leads.json"],
+      "owed": "Who leads as the record says is held; choosing a lead and a session acknowledging it come with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/input/inputVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json"]
+    },
+    "packages/runtime/tests/sessions/input/inputBatches.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/batches.rs"]
+    },
+    "packages/runtime/tests/sessions/input/messageAdmission.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "When a message is taken now is held; what a sent message then does comes with sessions (R3)."
+    },
+    "packages/runtime/tests/sessions/input/files.test.ts": {
+      "rust": [
+        "apps/runtime/crates/sessions/tests/inputs.rs",
+        "apps/runtime/crates/kit/tests/files.rs",
+        "apps/runtime/crates/sessions/tests/briefs.rs"
+      ],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "What goes with a message is kept, copied and linked; sending it, and a task drafted or started from it, come with sessions (R3) and the coordinator (R4)."
+    },
+    "packages/runtime/tests/sessions/input/sentFiles.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json"]
+    },
+    "packages/runtime/tests/sessions/input/sentImages.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/inputs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json"]
+    },
+    "packages/runtime/tests/sessions/input/images.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/inputs.rs", "apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/inputs.json", "apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "Which images a message keeps and the words for those an agent doesn't get are held; sending them comes with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/input/sessionImages.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "The words are held; reading a turn's images for its agent comes with turns (R3)."
+    },
+    "packages/runtime/tests/sessions/input/heldForPerson.test.ts": {
+      "owed": "What a running session and its turns do comes with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/turns/steeringVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/steering.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/steering.json"]
+    },
+    "packages/runtime/tests/sessions/turns/steering.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/steering.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/steering.json"],
+      "owed": "Its session, and the turn stopped where the agent doesn't take the words, come with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/turns/turnTimes.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"],
+      "owed": "What the tools of a turn took is held; keeping a turn's times and reading them come with turns (R3) and the reads."
+    },
+    "packages/runtime/tests/connections/errands/errandVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/errands.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]
+    },
+    "packages/runtime/tests/connections/errands/errandNotes.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/errands.rs", "apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json", "apps/runtime/crates/read/tests/vectors/cardErrands.json"],
+      "owed": "What a card says of a step, its waits and why it is held is held; the notes in a thread come with errands (R4)."
+    },
+    "packages/runtime/tests/connections/errands/errandNotesHoles.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/errands.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/errands.json"]
+    },
+    "packages/runtime/tests/connections/errands/errandWords.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"]
+    },
+    "packages/runtime/tests/connections/errands/errandWaits.test.ts": {
+      "owed": "Which steps nothing watches comes with keeping errands (R4)."
+    },
+    "packages/runtime/tests/connections/errands/errandTaskWaits.test.ts": {
+      "owed": "An errand's waits come with keeping errands (R4)."
+    },
+    "packages/runtime/tests/connections/errands/errandHeld.test.ts": {
+      "owed": "Keeping, holding and closing errands come with them (R4)."
+    },
+    "packages/runtime/tests/connections/errands/errandsUsageThreadsEdges.test.ts": {
+      "owed": "Keeping and doing errands comes with them (R4), its reads of threads and usage with the reads."
+    },
+    "packages/runtime/tests/kit/files/fileVectors.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/files.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/files.json"]
+    },
+    "packages/runtime/tests/kit/files/separators.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/files.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/files.json"]
+    },
+    "packages/runtime/tests/workspace/projects/repositoryInstructions.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/repository_instructions.rs"]
+    },
+    "packages/runtime/tests/kit/files/attachments.test.ts": {
+      "rust": ["apps/runtime/crates/kit/tests/files.rs"],
+      "vectors": ["apps/runtime/crates/kit/tests/vectors/files.json"]
+    },
+    "packages/runtime/tests/sessions/turns/turnTimesEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/words.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/words.json"]
+    },
+    "packages/runtime/tests/sessions/turns/undoVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"]
+    },
+    "packages/runtime/tests/sessions/turns/turnUndo.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"],
+      "owed": "What is put back once is held; a session that waits for it before it starts, and a running turn refused, come with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/turns/turnUndoSafety.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"],
+      "owed": "The refusal in the command line's words comes with the command line (R5)."
+    },
+    "packages/runtime/tests/sessions/turns/turnSnapshots.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/turn_files.rs"]
+    },
+    "packages/runtime/tests/sessions/goalVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/goals.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"]
+    },
+    "packages/runtime/tests/sessions/goals.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/goals.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"],
+      "owed": "Its moves, rounds and words are held; the rounds a session runs, its lead started or lost, and the command that sets one come with sessions and turns (R3)."
+    },
+    "packages/runtime/tests/sessions/stateVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/state.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/state.json"]
+    },
+    "packages/runtime/tests/sessions/stalls/stallVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stall_watch.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/stalls.json"]
+    },
+    "packages/runtime/tests/sessions/stalls/stallWatch.test.ts": {
+      "rust": [
+        "apps/runtime/crates/sessions/tests/stall_watch.rs",
+        "apps/runtime/crates/sessions/tests/stalls.rs",
+        "apps/runtime/crates/kit/src/machine/tree.rs"
+      ],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/stalls.json"]
+    },
+    "packages/runtime/tests/sessions/stalls/stallWatchEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stall_watch.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/stalls.json"]
+    },
+    "packages/runtime/tests/sessions/stalls/stalls.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
+      "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns, and a step's call for the person with the runs (R3)."
+    },
+    "packages/runtime/tests/sessions/stalls/stallEdges.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
+      "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns (R3)."
     },
     "packages/connectors/tests/checks/access.test.ts": {
       "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
@@ -1012,15 +1229,6 @@
       "rust": ["apps/runtime/crates/read/src/looked.rs"],
       "owed": "Cards come to what the TypeScript says, however far behind they are written, held by apps/runtime/compare/cards.test.ts; a card that fails and is tried again in a while isn't held by a test of its own, nor one an agent at work moves (R3)."
     },
-    "packages/runtime/tests/connections/errands/errandWords.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
-      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"]
-    },
-    "packages/runtime/tests/connections/errands/errandNotes.test.ts": {
-      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
-      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"],
-      "owed": "What a card says of a step, its waits and why it is held is held; the notes in a thread come with errands (R4)."
-    },
     "packages/runtime/tests/workspace/worktrees/worktreeRepair.test.ts": {
       "rust": [
         "apps/runtime/crates/place/tests/worktrees/main.rs",
@@ -1068,6 +1276,186 @@
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/src/worktrees/other_tasks_words.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/folders.json"],
       "owed": "A task's change, its words and the paths two share are held; the tools that say them to a lead, and the heads-up of two that overlap, come with sessions (R3)."
+    },
+    "packages/runtime/tests/agents/accounts/accountVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    },
+    "packages/runtime/tests/agents/accounts/accounts.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs", "apps/runtime/crates/place/src/agents/accounts/homes.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"],
+      "owed": "What needs a session under way comes with sessions (R3)."
+    },
+    "packages/runtime/tests/agents/accounts/signInEnding.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    },
+    "packages/runtime/tests/agents/accounts/accountSignIns.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    },
+    "packages/runtime/tests/agents/accounts/accountSignInsTwo.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    },
+    "packages/runtime/tests/agents/accounts/signInHere.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/signing_in.rs"]
+    },
+    "packages/runtime/tests/agents/accounts/copilotAuth.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/copilot.rs"]
+    },
+    "packages/runtime/tests/agents/accounts/copilotCliSignIn.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/accounts.rs", "apps/runtime/crates/place/src/agents/accounts/host.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/accounts.json"]
+    },
+    "packages/runtime/tests/agents/accounts/copilotSignIn.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/agents/accounts.rs",
+        "apps/runtime/crates/place/tests/agents/copilot.rs",
+        "apps/runtime/crates/place/tests/agents/signing_in.rs"
+      ],
+      "owed": "Running a task on Althar's own Copilot comes with sessions (R3)."
+    },
+    "packages/runtime/tests/agents/accounts/planUsage.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    },
+    "packages/runtime/tests/agents/accounts/planUsageVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    },
+    "packages/runtime/tests/agents/accounts/limitWordsEdges.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
+    },
+    "packages/runtime/tests/agents/accounts/limits.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "holding a step until the reset, asking the person and handing on need sessions; which account, agent and model work goes to is here"
+    },
+    "packages/runtime/tests/agents/accounts/limitWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"],
+      "owed": "the words in a thread, with the sessions that say them"
+    },
+    "packages/runtime/tests/agents/accounts/limitsElsewhere.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "carrying a step on, with the sessions"
+    },
+    "packages/runtime/tests/agents/accounts/limitsFreshReading.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json", "apps/runtime/crates/place/tests/vectors/plan-usage.json"],
+      "owed": "asking the plan again before a hand-on, with the sessions"
+    },
+    "packages/runtime/tests/agents/accounts/steering.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "starting, waiting and asking, with the workflow; the room each account has is here"
+    },
+    "packages/runtime/tests/agents/accounts/accountStrategies.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "keeping a conversation on its account as it starts, with the sessions"
+    },
+    "packages/runtime/tests/agents/accounts/signedOutStart.test.ts": {
+      "owed": "with the sessions, whose start it is"
+    },
+    "packages/runtime/tests/agents/models/modelVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
+    },
+    "packages/runtime/tests/agents/models/modelNameVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
+    },
+    "packages/runtime/tests/agents/models/accountModels.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "running a step on an account that offers its model, with the sessions"
+    },
+    "packages/runtime/tests/agents/models/modelChoice.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/place/tests/agents/model_names.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json", "apps/runtime/crates/place/tests/vectors/model-names.json"],
+      "owed": "the agents' own tools that name a model, with the tools"
+    },
+    "packages/runtime/tests/agents/models/modelFactsList.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs", "apps/runtime/crates/place/src/agents/models/facts.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
+    },
+    "packages/runtime/tests/agents/models/modelGone.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "asking again and handing on as a start fails, with the sessions"
+    },
+    "packages/runtime/tests/agents/models/modelMaker.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
+    },
+    "packages/runtime/tests/agents/models/modelRooms.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
+    },
+    "packages/runtime/tests/agents/models/modelless.test.ts": {
+      "owed": "with the sessions, whose starts and restarts they are"
+    },
+    "packages/runtime/tests/agents/models/models.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "a session's own model and effort as it starts and changes, with the sessions"
+    },
+    "packages/runtime/tests/agents/models/modelsUsable.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
+    },
+    "packages/runtime/tests/agents/models/presetModels.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "applying a preset to a plan, with the plans"
+    },
+    "packages/runtime/tests/agents/models/presetWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
+    },
+    "packages/runtime/tests/agents/installs/installVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/installs.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/installsNpm.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/installsPinned.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/installsUnpack.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/catalogVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/catalog.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/catalog.json"]
+    },
+    "packages/runtime/tests/agents/installs/agentCatalog.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/catalog.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/catalog.json"],
+      "owed": "the check that passes, a scenario once the runtime serves it"
+    },
+    "packages/runtime/tests/agents/installs/localCauseVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"]
+    },
+    "packages/runtime/tests/agents/installs/localWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"]
+    },
+    "packages/runtime/tests/agents/installs/localCause.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"],
+      "owed": "the steps held, told and carried on, and the coordinator asked to fix it, with the runs"
     }
   }
 }

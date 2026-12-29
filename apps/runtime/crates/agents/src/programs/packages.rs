@@ -7,27 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::json;
-
-/// A path without the `\\?\` Windows puts before a real one, which no program is started by.
-fn plain(path: PathBuf) -> PathBuf {
-    if cfg!(windows)
-        && let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\"))
-        && rest.as_bytes().get(1) == Some(&b':')
-    {
-        return PathBuf::from(rest);
-    }
-    path
-}
-
-/// `fs.realpathSync(path)`.
-pub(crate) fn real_or(path: &Path) -> std::io::Result<PathBuf> {
-    std::fs::canonicalize(path).map(plain)
-}
-
-/// As `real_or`, none where there is none.
-pub(crate) fn real(path: &Path) -> Option<PathBuf> {
-    real_or(path).ok()
-}
+pub(crate) use crate::paths::{real, real_or};
 
 /// The folder of a package as the code in `from` finds it: in the nearest `node_modules` up from there, by its real path.
 pub(crate) fn package_from(from: &Path, name: &str) -> Option<PathBuf> {

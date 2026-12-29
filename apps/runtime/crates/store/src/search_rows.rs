@@ -9,6 +9,7 @@ use althar_rules::paths::Paths;
 
 use crate::acts::ActError;
 use crate::reads::{ReadError, first, rows};
+use crate::system::paths;
 use rusqlite::Connection;
 
 /// How much of each kind of text a row keeps: enough to be found by, never a whole log pasted in.
@@ -32,15 +33,6 @@ struct SearchRow {
 fn keep<S: AsRef<str>>(parts: &[S]) -> String {
     let parts: Vec<&str> = parts.iter().map(AsRef::as_ref).collect();
     js::slice_to(&parts.join("\n"), KEPT)
-}
-
-/// This system's paths; none of what is asked of them reads the folder the process works in.
-fn paths() -> Paths {
-    if cfg!(windows) {
-        Paths::windows("", Vec::new())
-    } else {
-        Paths::posix("/")
-    }
 }
 
 /// A file a tool call names, as the task knows it (`fileOf`): inside one of its worktrees, from there; with several, under
@@ -112,6 +104,23 @@ pub fn index_task(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> 
         ),
     )?;
     Ok(())
+}
+
+/// Writes the row of the task a thread is of, its own or a step's; nothing for the coordinator's (`indexThread`).
+pub fn index_thread(writing: &Writing<'_>, thread_id: &str) -> Result<(), ActError> {
+    let task: Option<Option<String>> = writing.read(|connection| {
+        first(
+            connection,
+            "SELECT task_id FROM threads WHERE id = ?1",
+            [thread_id],
+            |row| row.get(0),
+        )
+        .map_err(ActError::from)
+    })?;
+    match task.flatten() {
+        Some(task_id) => index_task(writing, &task_id),
+        None => Ok(()),
+    }
 }
 
 /// A task as its row starts from it.

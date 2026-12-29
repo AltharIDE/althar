@@ -34,33 +34,41 @@ on:
       - 'packages/connectors/src/products/links.ts'
       - 'packages/runtime-conformance/**'
       - 'packages/runtime/scripts/**'
+      - 'packages/runtime/src/agents/models/**'
       - 'packages/runtime/src/agents/tools/mcpSync.ts'
       - 'packages/runtime/src/api/testing/**'
       - 'packages/runtime/src/agents/tools/toolServer.ts'
       - 'packages/runtime/src/connections/codeHosts/mergeNeeds.ts'
-      - 'packages/runtime/src/connections/errands/errandNotes.ts'
-      - 'packages/runtime/src/connections/errands/errandWords.ts'
+      - 'packages/runtime/src/connections/errands/**'
       - 'packages/runtime/src/kit/**'
       - 'packages/runtime/src/policy/**'
-      - 'packages/runtime/src/store/artifacts/diagnostics.ts'
-      - 'packages/runtime/src/store/artifacts/evidence.ts'
+      - 'packages/runtime/src/sessions/**'
+      - 'packages/runtime/src/store/artifacts/**'
       - 'packages/runtime/src/store/instance/clientContext.ts'
+      - 'packages/runtime/src/store/instance/reserve.ts'
+      - 'packages/runtime/src/store/plans/**'
       - 'packages/runtime/src/store/records/**'
+      - 'packages/runtime/src/store/threads/**'
       - 'packages/runtime/src/store/tools/**'
+      - 'packages/runtime/src/workspace/projects/repositoryInstructions.ts'
       - 'packages/runtime/tests/agents/tools/inPlaceVectors.test.ts'
       - 'packages/runtime/tests/agents/tools/tool*'
-      - 'packages/runtime/src/store/threads/cards.ts'
-      - 'packages/runtime/src/store/threads/threads.ts'
+      - 'packages/runtime/tests/connections/errands/errandVectors.test.ts'
       - 'packages/runtime/src/store/words/**'
       - 'packages/runtime/src/workspace/projects/projects.ts'
       - 'packages/runtime/src/workspace/projects/startsFrom.ts'
       - 'packages/runtime/src/workspace/worktrees/**'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
+      - 'packages/runtime/tests/sessions/**/*Vectors.test.ts'
+      - 'packages/runtime/tests/store/threads/*Vectors.test.ts'
       - 'packages/runtime/tests/store/tools/mcpActs.test.ts'
+      - 'packages/runtime/tests/store/tools/toolWordVectors.test.ts'
       - 'packages/runtime/tests/store/words/gitWordVectors.test.ts'
       - 'packages/runtime/tests/support/heldRules.ts'
       - 'packages/runtime/tests/support/rule*.ts'
+      - 'packages/runtime/tests/support/sessionSeeds.ts'
+      - 'packages/runtime/tests/support/storeVectors.ts'
       - 'packages/runtime/tests/support/tool*.ts'
       - 'packages/runtime/tests/workspace/tasks/automationWords.test.ts'
       - 'packages/runtime/tests/workspace/worktrees/vectors/**'
@@ -114,10 +122,33 @@ jobs:
         working-directory: packages/domain
       - run: bunx vitest run tests/kit/time/slotVectors.test.ts tests/kit/errors/codeVectors.test.ts tests/kit/git/vectors tests/store/words/gitWordVectors.test.ts tests/workspace/worktrees/vectors tests/agents/tools/inPlaceVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
+      # What each card of a thread keeps, and what the store writes of a thread (packages/runtime/tests/support/storeVectors.ts).
+      - run: bun scripts/rustCards.ts --check
+        working-directory: packages/runtime
+      - run: >-
+          bunx vitest run tests/store/threads/itemVectors.test.ts tests/store/threads/recorderVectors.test.ts
+          tests/store/threads/threadStoreVectors.test.ts tests/store/threads/threadWordVectors.test.ts
+          tests/store/tools/toolWordVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
       # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts).
       - run: >-
           bunx vitest run tests/policy/rules tests/policy/permissions/callAccess.test.ts tests/store/tools/mcpActs.test.ts
           tests/workspace/tasks/automationWords.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # A project's rules, its conventions, and each request and question from asked to answered, over a store the test makes.
+      - run: >-
+          bunx vitest run tests/policy/policyVectors.test.ts tests/policy/conventionVectors.test.ts
+          tests/policy/permissions/permissionVectors.test.ts tests/policy/permissions/judgeVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
+      # Every word a session or a turn is sent, what an errand says of itself, and what goes with a message, over stores and
+      # repositories the tests make (packages/runtime/tests/support/sessionSeeds.ts).
+      - run: >-
+          bunx vitest run tests/sessions/briefs/briefVectors.test.ts tests/sessions/briefs/newsVectors.test.ts
+          tests/sessions/input/inputVectors.test.ts tests/sessions/leadVectors.test.ts tests/sessions/readingVectors.test.ts
+          tests/sessions/turns/steeringVectors.test.ts tests/sessions/wordVectors.test.ts
+          tests/sessions/turns/undoVectors.test.ts tests/sessions/goalVectors.test.ts tests/sessions/stateVectors.test.ts
+          tests/sessions/stalls/stallVectors.test.ts
+          tests/connections/errands/errandVectors.test.ts tests/kit/files/fileVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       - run: bunx vitest run tests/vectors --maxWorkers=1
         working-directory: packages/provider-adapters
@@ -139,7 +170,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
-      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-rt-store -p althar-rt-place -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:
         shell: bash

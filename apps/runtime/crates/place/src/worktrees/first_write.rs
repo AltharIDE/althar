@@ -12,7 +12,7 @@ use althar_git::{Git, GitFailed};
 use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_store::cards::{off_scratch, touch_card};
 use althar_rt_store::evidence::{Handed, handed_as, handed_pictures};
-use althar_rt_store::items::{ItemPlace, add_note};
+use althar_rt_store::items::{At, add_note};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::search_rows::index_task;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
@@ -303,7 +303,7 @@ fn keep(
     }
     // Althar's own housekeeping, kept with the lead's work.
     if let (false, Some((one, _))) = (made, switched.branched.first()) {
-        let place = ItemPlace::of(&one.project_id, &one.thread_id);
+        let place = At::of(&one.project_id, &one.thread_id);
         add_note(writing, &place, &switched.title(already), Some("aside"))?;
     }
     index_task(writing, task_id)

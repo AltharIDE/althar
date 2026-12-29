@@ -154,9 +154,12 @@ const take = (step: Step, folder: string, answers: { now: Answers }) =>
 const rows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   return {
-    readings: yield* sql.unsafe('SELECT account_id, agent_id, source, plan, windows, observed_at FROM plan_usage_readings ORDER BY rowid')
-      .values,
-    weeks: yield* sql.unsafe('SELECT account_id, used_percent, resets_at, observed_at FROM plan_usage_weeks ORDER BY rowid').values,
+    readings: yield* sql.unsafe(
+      'SELECT account_id, agent_id, source, plan, windows, observed_at FROM plan_usage_readings ORDER BY (SELECT a.rowid FROM agent_accounts a WHERE a.id = account_id), observed_at, rowid',
+    ).values,
+    weeks: yield* sql.unsafe(
+      'SELECT account_id, used_percent, resets_at, observed_at FROM plan_usage_weeks ORDER BY (SELECT a.rowid FROM agent_accounts a WHERE a.id = account_id), observed_at, rowid',
+    ).values,
     settings: yield* sql.unsafe('SELECT key, value, updated_at FROM settings ORDER BY key').values,
   }
 })

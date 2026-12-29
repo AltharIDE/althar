@@ -78,6 +78,21 @@ pub enum Failure {
     Unknown,
 }
 
+impl Failure {
+    /// Its name, as the record keeps it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UsageLimit => "usage_limit",
+            Self::ContextFull => "context_full",
+            Self::SessionLost => "session_lost",
+            Self::AuthRequired => "auth_required",
+            Self::InvalidRequest => "invalid_request",
+            Self::Transient => "transient",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// A request to the agent failed.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AgentRequestFailed {

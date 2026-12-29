@@ -341,8 +341,8 @@ async fn reads_the_plans_as_the_typescript_does() {
         let all = json!({
             "steps": each,
             "rows": {
-                "readings": ground.rows("SELECT account_id, agent_id, source, plan, windows, observed_at FROM plan_usage_readings ORDER BY rowid").await,
-                "weeks": ground.rows("SELECT account_id, used_percent, resets_at, observed_at FROM plan_usage_weeks ORDER BY rowid").await,
+                "readings": ground.rows("SELECT account_id, agent_id, source, plan, windows, observed_at FROM plan_usage_readings ORDER BY (SELECT a.rowid FROM agent_accounts a WHERE a.id = account_id), observed_at, rowid").await,
+                "weeks": ground.rows("SELECT account_id, used_percent, resets_at, observed_at FROM plan_usage_weeks ORDER BY (SELECT a.rowid FROM agent_accounts a WHERE a.id = account_id), observed_at, rowid").await,
                 "settings": ground.rows("SELECT key, value, updated_at FROM settings ORDER BY key").await,
             },
         });

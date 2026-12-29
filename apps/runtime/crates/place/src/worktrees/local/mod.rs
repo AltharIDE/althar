@@ -21,13 +21,14 @@ mod spots;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use althar_domain::{AggregateType, ThreadItemKind};
+use althar_domain::AggregateType;
 use althar_git::{Git, GitFailed};
 use althar_kit::background::KeyedLock;
 use althar_record::json::Json;
 use althar_record::ledger::Set;
 use althar_record::{Fact, Ledger, Writing, fields};
-use althar_rt_store::items::{ItemLinks, ItemPlace, add_item};
+use althar_rt_store::content;
+use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 use futures_util::future::BoxFuture;
@@ -89,13 +90,12 @@ impl Said {
     }
 
     fn write(&self, writing: &Writing<'_>, spot: &Spot) -> Result<(), ActError> {
-        let content = fields! {
+        let content = content!(Notice;
             "source" => "runtime", "severity" => "info", "title" => self.title.as_str(),
             "description" => self.description.as_deref(), "role" => "folder"
-        };
-        let place = ItemPlace::of(&spot.project_id, &spot.thread_id);
-        let links = ItemLinks::default();
-        add_item(writing, &place, ThreadItemKind::Notice, &content, &links)?;
+        );
+        let place = At::of(&spot.project_id, &spot.thread_id);
+        add_item(writing, &place, &content)?;
         Ok(())
     }
 }

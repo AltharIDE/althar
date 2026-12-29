@@ -7,7 +7,7 @@ import { vectors } from '@althar/testing/vectors'
 import { mcpNameOf, plainTitle } from '@althar/contracts'
 import { taskOfChange, threadOfChange } from '../../../packages/persistence-sqlite/src/writes/changeOf'
 import { words } from '../../../packages/words/src'
-import { backgroundOf, headlineOf } from '../../../packages/runtime/src/policy/permissions/questions'
+import { backgroundOf, headlineOf, reasonOf } from '../../../packages/runtime/src/policy/permissions/questions'
 import { shortCommand } from '../../../packages/runtime/src/policy/rules/shellCommands'
 
 /*
@@ -100,6 +100,36 @@ describe('what Rust works out as the TypeScript does', () => {
           `${server}/${name}`,
         )
     for (const title of new Set(titles)) vector(title, title, { named: mcpNameOf(title) ?? null, plain: plainTitle(title) })
+    kept()
+  })
+
+  it('why a question is asked, from what was said before it', () => {
+    const { vector, kept } = vectors(join(crates, 'rules/tests/vectors/why.json'))
+    const long = 'It could keep every answer it gives in one place and also a table for each kind of them, whichever you like best'
+    const cases: ReadonlyArray<readonly [string | undefined, ReadonlyArray<string>]> = [
+      [undefined, []],
+      ['', []],
+      ['I looked. Two would do.', []],
+      ['Two would do.\n\nWhich one?', ['Which one?']],
+      ['Two would do.\n \t\nWhich one\n\n', ['Which one']],
+      ['Two would do.\n\nWhich one?\n\nOr none?', []],
+      ['Never this.\n\nThis one:\n- `a`\n- **b**\n\nWhich one?', []],
+      ['a\r\n\r\nb', []],
+      ['a\u2028\u2028b\u00a0\n\u00a0\nc?', []],
+      [`${long}. ${long}.`, []],
+      [`${long}! ${long}; so there: it is`, []],
+      [`${long}, ${long}`, []],
+      ['x'.repeat(200), []],
+      ['x'.repeat(201), []],
+      [`${'x'.repeat(198)} ${'y'.repeat(30)}`, []],
+      [`${'x'.repeat(199)} ${'y'.repeat(30)}`, []],
+      [`One.  Two. ${'😀 '.repeat(99)}.`, []],
+      [`One. ${'😀'.repeat(120)}`, []],
+      [`A. ${'b'.repeat(196)}.`, []],
+      [`A. ${'b'.repeat(197)}.`, []],
+    ]
+    for (const [said, asked] of cases)
+      vector(said ?? 'nothing', { said: said ?? null, asked }, reasonOf(said, asked) ?? null)
     kept()
   })
 

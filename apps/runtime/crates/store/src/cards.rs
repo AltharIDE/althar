@@ -2,12 +2,13 @@
 //! only the task's id, and what it shows is read from the task, so touching the item tells watching clients to read it
 //! again.
 
-use althar_domain::{AggregateType, ThreadItemKind};
+use althar_domain::AggregateType;
 use althar_record::{Change, Fact, Writing, fields, set};
 
 use crate::acts::ActError;
+use crate::content;
 use crate::instance::Instance;
-use crate::items::{ItemLinks, ItemPlace, add_item, add_note};
+use crate::items::{At, add_item, add_note};
 use crate::reads::first;
 
 /// Tells watching clients the task's card changed, where it has one, so they read it again.
@@ -65,15 +66,8 @@ pub fn post_card(writing: &Writing<'_>, project_id: &str, task_id: &str) -> Resu
         return touch_card(writing, task_id);
     }
     if let Some(thread_id) = coordinator_of(writing, project_id)? {
-        let place = ItemPlace::of(project_id, &thread_id);
-        let content = fields! { "taskId" => task_id };
-        add_item(
-            writing,
-            &place,
-            ThreadItemKind::Task,
-            &content,
-            &ItemLinks::default(),
-        )?;
+        let place = At::of(project_id, &thread_id);
+        add_item(writing, &place, &content!(Task; "taskId" => task_id))?;
     }
     Ok(())
 }
@@ -114,7 +108,7 @@ pub fn left_asides(writing: &Writing<'_>, project_id: &str, task_id: &str) -> Re
         .map_err(ActError::from)
     })?;
     if let (Some(thread_id), Some(title)) = (coordinator_of(writing, project_id)?, title) {
-        let place = ItemPlace::of(project_id, &thread_id);
+        let place = At::of(project_id, &thread_id);
         add_note(
             writing,
             &place,
@@ -204,7 +198,7 @@ pub fn off_scratch(
         } else {
             "On the board now: it has a pull request."
         };
-        let place = ItemPlace::of(&chat.project_id, thread_id);
+        let place = At::of(&chat.project_id, thread_id);
         add_note(writing, &place, title, Some("aside"))?;
     }
     // Its card is worked out again, as when the person moves it (`shelve`): off Scratch, it waits on its board like any task.

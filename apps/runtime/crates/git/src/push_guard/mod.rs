@@ -48,6 +48,14 @@ impl Guards {
         *made = Some(guard.clone());
         Ok(guard)
     }
+
+    /// The hooks folder where it is made already: with none, no git runs the guard yet, and nothing needs a pass.
+    pub fn made(&self) -> Option<Guard> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// Writes the folder: the guard, every hook, and nothing in its passes yet. It stays for as long as anything may run its

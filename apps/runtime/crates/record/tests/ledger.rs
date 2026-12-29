@@ -329,6 +329,27 @@ async fn rolls_back_what_failed_and_tells_nobody() {
 }
 
 #[tokio::test]
+async fn does_what_waits_for_a_write_once_it_is_kept_and_never_where_it_isnt() {
+    let home = home(MovePolicy::refusing()).await;
+    let told = Arc::new(AtomicUsize::new(0));
+    for (id, kept) in [("task_1", 1), ("task_1", 1), ("task_2", 2)] {
+        let (tells, seen) = (told.clone(), told.clone());
+        let before = told.load(Ordering::SeqCst);
+        let wrote = home.ledger.write(None, move |writing| {
+            writing.once_kept(move || {
+                tells.fetch_add(1, Ordering::SeqCst);
+            });
+            // The same id twice is refused, after it was asked for.
+            task(writing, id, TaskState::Open)?;
+            assert_eq!(seen.load(Ordering::SeqCst), before);
+            Ok::<_, WriteError>(())
+        });
+        let _ = wrote.await;
+        assert_eq!(told.load(Ordering::SeqCst), kept);
+    }
+}
+
+#[tokio::test]
 async fn answers_a_retry_from_its_receipt_and_refuses_its_id_with_another_command() {
     let home = home(MovePolicy::refusing()).await;
     let once = |envelope: Envelope, title: &'static str| {

@@ -1,7 +1,7 @@
 # The runtime's place layer (docs/plans/native/runtime.md, 1.2): agents, policy, connections and the workspace, one crate
-# since they import each other (packages/runtime/src/{agents,policy,connections,workspace}). So far the person's
-# settings and instructions, a project's own facts, the workspace's folders (checkouts, worktrees and diffs), and the
-# agents' accounts, models and programs.
+# since they import each other (packages/runtime/src/{agents,policy,connections,workspace}). So far the person's settings
+# and instructions, a project's own facts, what an agent is told and allowed, the workspace's folders (checkouts, worktrees
+# and diffs), and the agents' accounts, models and programs.
 [package]
 name = "althar-rt-place"
 version = "0.0.0"
@@ -29,6 +29,7 @@ futures-util = { workspace = true, features = ["std"] }
 getrandom.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
+regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -2,10 +2,12 @@
 //! errandWords.ts): built from what Althar knows of each, its tool, its waits and the pull request it acts on.
 
 use althar_kit::js::{length, patterns, slice_to, trim};
+use althar_rt_place::errands::step_words::{
+    SaidStep, Wait, known_wait, plain_reason, step_words, waits_words,
+};
 use serde_json::Value;
 
-use super::step_words::{Step, plain_reason, step_words, waits_words};
-use crate::json::text;
+use crate::json::{text, text_or_none};
 use crate::merge_needs::{Change, goes_by_itself};
 
 patterns! {
@@ -58,6 +60,21 @@ pub struct Errand {
     pub says: Option<String>,
     pub request: Value,
     pub waits: Vec<Value>,
+}
+
+/// An errand's step as the person reads it: a wait Althar has no words for isn't one a card says.
+pub fn said_step(errand: &Errand) -> SaidStep {
+    let waits = errand.waits.iter().map(|wait| Wait {
+        kind: text(wait, "kind").to_owned(),
+        says: text_or_none(wait, "says").map(str::to_owned),
+    });
+    SaidStep {
+        tool: errand.tool.clone(),
+        target: errand.target.clone(),
+        says: errand.says.clone(),
+        request: errand.request.clone(),
+        waits: waits.filter(known_wait).collect(),
+    }
 }
 
 /// A pull request's or issue's number from its address, in its host's words: GitLab's merge requests are !, the rest #.
@@ -346,11 +363,7 @@ pub fn not_merged_words(errand: &Errand, short: &str) -> Option<String> {
     if !errand.paused {
         return errand.why.clone();
     }
-    let why = as_it(
-        &plain_reason(errand.reason.as_deref().unwrap_or_default()),
-        short,
-        true,
-    );
+    let why = as_it(&plain_reason(errand.reason.as_deref()), short, true);
     Some(if why.is_empty() {
         "Not merged: it’s on hold.".to_owned()
     } else {
@@ -424,17 +437,13 @@ fn other_line(errand: &Errand) -> Option<String> {
     if says.is_none_or(|says| trim(says).is_empty()) && !known {
         return None;
     }
-    let what = step_words(&Step {
-        tool: &errand.tool,
-        target: &errand.target,
-        says,
-        request: &errand.request,
-    });
+    let step = said_step(errand);
+    let what = step_words(&step);
     // A wait already over isn't said, nor one of a kind Althar has no words for.
     let waits = if errand.due == Some(true) {
         String::new()
     } else {
-        waits_words(&errand.waits)
+        waits_words(&step)
     };
     let line = if errand.paused {
         format!("{what} on hold")
