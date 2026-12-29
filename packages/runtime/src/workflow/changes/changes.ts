@@ -133,6 +133,10 @@ export class Changes extends Context.Service<
     nothingBuilt(taskId: string): Effect.Effect<boolean, unknown>
     /** The task's repositories whose last pull request merged or closed with commits after it: what a next pull request would have. */
     unshipped(taskId: string, options?: { readonly kept?: boolean }): Effect.Effect<ReadonlyArray<Unshipped>, unknown>
+    /** Records each of the task's worktrees on its next pull request's branch that a stop kept from the record, before anything is read of them. */
+    takeUp(taskId: string): Effect.Effect<void, unknown>
+    /** Refuses where a folder of the task's is on another branch than its change's, so what is counted there isn't the change's. */
+    onItsBranches(taskId: string): Effect.Effect<void, unknown>
     /**
      * Whether the task's change is in Althar's hands (ADR-040), as `handsOf`
      * says: null where it isn't; else how often its checks failed, whether
@@ -854,6 +858,8 @@ export class Changes extends Context.Service<
         retarget,
         stillMoving,
         takeUp,
+        takeUpIn,
+        onItsBranches,
         askToward,
         checkToward,
         towardSettled,
@@ -875,6 +881,9 @@ export class Changes extends Context.Service<
           return editOnHost
         },
         follow,
+        get holdBeforePush(): ChangePublishingDependencies['holdBeforePush'] {
+          return holdBeforePush
+        },
         hostOfRemotes,
         instance,
         get issueKeyOf(): ChangePublishingDependencies['issueKeyOf'] {
@@ -1146,6 +1155,7 @@ export class Changes extends Context.Service<
         scope,
         sentTo,
         sessions,
+        takeUpIn,
         worktreeOf,
       })
       const {
@@ -1849,6 +1859,8 @@ export class Changes extends Context.Service<
           ),
         nothingBuilt: (taskId) => provide(nothingBuiltOf(taskId)),
         unshipped: (taskId, options) => provide(unshippedOf(taskId, options?.kept === true)),
+        takeUp: (taskId) => provide(takeUpIn(taskId)),
+        onItsBranches: (taskId) => provide(onItsBranches(taskId)),
         inHands: (taskId) => provide(handsOf(taskId)),
         fixing: (taskId) =>
           provide(

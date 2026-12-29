@@ -1,20 +1,27 @@
+import { readdir } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+
 import type { ProjectId } from '@althar/domain'
+import { cleanUp } from '@althar/provider-adapters'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { Store } from './changeRecords'
+import { onItsBranch } from './itsBranch'
+import { NoChangeToOpen } from '../../kit/errors/errors'
 import { ALTHAR, type Committer } from '../../kit/git/commitIdentity'
-import { branchExists, commitOf, currentBranch, git, gitOutcome, gitOutcomeWith, gitWith, isUnder } from '../../kit/git/git'
+import { commitOf, currentBranch, git, gitOutcome, gitOutcomeWith, gitWith, isUnder } from '../../kit/git/git'
 import { there } from '../../kit/git/standsOn'
 import type { InstanceInfo } from '../../store/instance/instance'
 import { change, fact } from '../../store/records/records'
 import { indexTask } from '../../store/threads/searchRows'
 import { carriedTo } from '../../workspace/workers/workerPush'
-import { midwayOf } from '../../workspace/worktrees/checkouts'
 
 /*
- * A worktree's move onto the branch its next pull request goes on (ADR-034): the commits picked there, and what is kept of
- * the move in git until the record has it, so one cut short between the two is taken up where it stopped.
+ * A worktree's move onto the branch its next pull request goes on (ADR-034). The branch is made off to the side, in a worktree
+ * of Althar's own, and the folder goes to it in one step of git's once all of it is there: one that conflicts, that git can't
+ * sign or that a stop cuts short leaves the folder and its branch as they were. What is kept of it in git is only that the
+ * branch is Althar's, until the record has it.
  */
 
 const lines = (said: string) => said.split('\n').filter((line) => line !== '')
@@ -45,15 +52,94 @@ export const pickOnto = (path: string, commits: ReadonlyArray<string>, as: Commi
     return null
   })
 
-/** Where a move is marked while it is made, by its worktree and the branch it goes to: a commit whose words are its `Move`. */
-const MOVING = 'refs/althar/moving/'
+/** Where Althar makes a branch off to the side, in its clone's own git folder, by the worktree it is for. */
+const ASIDE = 'althar-moving'
 
-/** A move onto a next pull request's branch: what to record of it, and which commits it takes. */
+const asideIn = (path: string) => Effect.map(git(path, 'rev-parse', '--git-common-dir'), (common) => join(resolve(path, common), ASIDE))
+
+/** Clears a worktree made off to the side, whatever a stop left of it: nothing but Althar's own picks is in one. */
+const clearAside = (path: string, at: string) =>
+  Effect.gen(function* () {
+    if (!(yield* there(at))) return
+    yield* gitOutcome(path, 'worktree', 'remove', '--force', '--force', at)
+    yield* cleanUp(at, 'where a next branch was made')
+  })
+
+/** Clears what a stop left off to the side in a clone. */
+export const clearAsides = (path: string) =>
+  Effect.gen(function* () {
+    const aside = yield* asideIn(path)
+    const left = yield* Effect.promise(() => readdir(aside).catch((): string[] => []))
+    for (const one of left) yield* clearAside(path, join(aside, one))
+  })
+
+/**
+ * Makes commits on `start` off to the side of a folder: `make` is given a worktree of Althar's own there, detached. No file is
+ * written out in it but those a pick changes: git takes one that isn't there as it was.
+ */
+export const madeAside = <A, E, R>(
+  folder: { readonly folderId: string; readonly path: string },
+  start: string,
+  make: (at: string) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const { path } = folder
+    const at = join(yield* asideIn(path), folder.folderId)
+    yield* clearAside(path, at)
+    return yield* Effect.gen(function* () {
+      // Forced, as git may still have one by that name whose folder went.
+      yield* git(path, 'worktree', 'add', '--force', '--force', '--detach', '--no-checkout', at, start)
+      yield* git(at, 'read-tree', 'HEAD')
+      return yield* make(at)
+    }).pipe(Effect.ensuring(clearAside(path, at)))
+  })
+
+/**
+ * The commit of the default branch (`tip`, as its host has it now) that a branch has merged in with what merged in it
+ * (`shipped`, its last pull request's head); null where it has none, and its commits are to go on the default branch. One
+ * merged since is as good as the newest: the branch's own is then all it has beside it, conflicts it settled included.
+ */
+export const broughtIn = (path: string, source: string, tip: string, shipped: string) =>
+  Effect.gen(function* () {
+    if (yield* isUnder(path, tip, source)) return tip
+    const { stdout: met } = yield* gitOutcome(path, 'merge-base', tip, source)
+    if (met === '' || (yield* isUnder(path, met, shipped))) return null
+    const both = yield* gitOutcome(path, 'merge-tree', '--write-tree', '--no-messages', met, shipped)
+    const tree = yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${met}^{tree}`)
+    return both.code === 0 && tree.code === 0 && both.stdout.split('\n')[0] === tree.stdout ? met : null
+  })
+
+/**
+ * The files a branch's merges settled by hand, beside what git would have made of them by itself: picking its commits would
+ * leave that behind. Null where every merge is git's own. One git can't make again is taken as settled by hand.
+ */
+export const settledByHand = (path: string, range: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const files = new Set<string>()
+    let any = false
+    for (const line of lines(yield* git(path, 'rev-list', '--merges', '--parents', ...range))) {
+      const [merge = '', ...parents] = line.split(' ')
+      const made = parents.length === 2 ? yield* gitOutcome(path, 'merge-tree', '--write-tree', '--no-messages', ...parents) : null
+      const known = made !== null && made.code <= 1
+      const beside = known
+        ? yield* git(path, '-c', 'core.quotePath=false', 'diff', '--name-only', made.stdout.split('\n')[0] ?? '', `${merge}^{tree}`)
+        : yield* git(path, '-c', 'core.quotePath=false', 'diff-tree', '-c', '-r', '--name-only', '--no-commit-id', merge)
+      if (known && beside === '') continue
+      any = true
+      for (const file of lines(beside)) files.add(file)
+    }
+    return any ? [...files] : null
+  })
+
+/** Where a folder's next branch is marked as Althar's, by the folder and that branch, from just before it goes there until the record has it. */
+const SWITCHING = 'refs/althar/switching/'
+
+/** A move onto a next pull request's branch, as it is to be recorded. */
 const Move = Schema.Struct({
-  /** The commit the branch starts from. */
-  started: Schema.String,
-  /** The commits after it on the old branch go on the new one. */
-  after: Schema.String,
+  /** The commit the folder's branch is on, which it is read from. */
+  source: Schema.String,
+  /** The commit the new branch is made at. */
+  made: Schema.String,
   /** The worktree's base from then on. */
   base: Schema.NullOr(Schema.String),
   /** The pull request it follows. */
@@ -61,51 +147,44 @@ const Move = Schema.Struct({
   /** How many commits it is for. */
   commits: Schema.Number,
 })
-type Move = typeof Move.Type
+export type Move = typeof Move.Type
 
 const decodeMove = Schema.decodeUnknownEffect(Schema.fromJsonString(Move))
 
 /** A worktree under a move, as its record has it still. */
-interface Moving {
+export interface Moving {
   readonly projectId: ProjectId
   readonly taskId: string
-  readonly threadId: string
   readonly folderId: string
   readonly path: string
   readonly branch: string
 }
 
-export const makeBranchMoves = (dependencies: {
-  readonly instance: InstanceInfo
-  readonly committerIn: (
-    path: string,
-    to?: { readonly projectId: ProjectId; readonly threadId: string },
-  ) => Effect.Effect<Committer, unknown, Store>
-}) => {
-  const { instance, committerIn } = dependencies
-
-  const marksOf = (folder: { readonly folderId: string; readonly path: string }) =>
-    Effect.map(git(folder.path, 'for-each-ref', '--format=%(refname) %(contents:subject)', `${MOVING}${folder.folderId}/`), (listed) =>
-      lines(listed).map((line) => {
-        const at = line.indexOf(' ')
-        const mark = line.slice(0, at)
-        return { mark, fresh: mark.slice(`${MOVING}${folder.folderId}/`.length), said: line.slice(at + 1) }
-      }),
-    )
-
-  /** Marks a move about to be made: its branch isn't there yet, and what it takes and starts from is held by the mark. */
-  const markMove = (folder: Pick<Moving, 'folderId' | 'path'>, fresh: string, source: string, move: Move) =>
+export const makeBranchMoves = (instance: InstanceInfo) => {
+  /** The branches marked as a folder's next, each with its move. */
+  const marksOf = (folder: Pick<Moving, 'folderId' | 'path'>) =>
     Effect.gen(function* () {
-      const parents = [...new Set([move.started, source])].flatMap((commit) => ['-p', commit])
-      const mark = yield* gitWith(ALTHAR, folder.path, 'commit-tree', ...parents, '-m', JSON.stringify(move), `${move.started}^{tree}`)
-      yield* git(folder.path, 'update-ref', `${MOVING}${folder.folderId}/${fresh}`, mark)
+      const under = `${SWITCHING}${folder.folderId}/`
+      const listed = lines(yield* git(folder.path, 'for-each-ref', '--format=%(refname) %(contents:subject)', under))
+      return yield* Effect.forEach(listed, (line) =>
+        Effect.map(decodeMove(line.slice(line.indexOf(' ') + 1)), (move) => ({ fresh: line.slice(under.length, line.indexOf(' ')), move })),
+      )
     })
 
-  const unmarkMove = (folder: Pick<Moving, 'folderId' | 'path'>, fresh: string) =>
-    Effect.asVoid(gitOutcome(folder.path, 'update-ref', '-d', `${MOVING}${folder.folderId}/${fresh}`))
+  const mark = (moving: Moving, fresh: string, move: Move) =>
+    Effect.gen(function* () {
+      const parents = [...new Set([move.made, move.source])].flatMap((commit) => ['-p', commit])
+      const kept = yield* gitWith(ALTHAR, moving.path, 'commit-tree', ...parents, '-m', JSON.stringify(move), `${move.made}^{tree}`)
+      yield* git(moving.path, 'update-ref', `${SWITCHING}${moving.folderId}/${fresh}`, kept)
+    })
+
+  const unmark = (moving: Moving, fresh: string) =>
+    Effect.asVoid(gitOutcome(moving.path, 'update-ref', '-d', `${SWITCHING}${moving.folderId}/${fresh}`))
+
+  const tipOf = (path: string, branch: string) => commitOf(path, `refs/heads/${branch}`).pipe(Effect.orElseSucceed(() => null))
 
   /** Records a worktree as moved onto its next pull request's branch, with `also` in the same transaction. */
-  const recordMoved = (moving: Moving, fresh: string, move: Move, also: Effect.Effect<void, unknown, Store> = Effect.void) =>
+  const record = (moving: Moving, fresh: string, move: Move, also: Effect.Effect<void, unknown, Store> = Effect.void) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       // What the workspace took of a worker for the old branch is where the worker's later work goes on from on this one.
@@ -128,106 +207,114 @@ export const makeBranchMoves = (dependencies: {
       )
     })
 
-  /** Commits by who wrote them, when and their words, which a pick keeps however its change came out: each with its id. */
-  const named = (path: string, range: ReadonlyArray<string>) =>
-    Effect.map(git(path, 'log', '--no-merges', '--format=%H%x1f%an%x1f%ae%x1f%at%x1f%B%x1e', ...range), (listed) =>
-      listed
-        .split('\x1e')
-        .map((entry) => entry.trim())
-        .filter((entry) => entry !== '')
-        .map((entry): readonly [string, string] => [entry.slice(0, entry.indexOf('\x1f')), entry.slice(entry.indexOf('\x1f') + 1).trim()]),
-    )
-
   /**
-   * Whether all a new branch has beside where it started is what the move picked: each commit on the old branch too, by its
-   * change, and none a merge. Then going back to the old one loses nothing. Just after it was picked (`now`), one whose change
-   * came out otherwise beside what is there is known by its name; later, it may be one its lead amended.
+   * Lets go of a branch the record isn't to have: the folder goes back to its own. Where something was committed on the new one
+   * already it stays there, marked, and the record has it the next time.
    */
-  const isPickedAlone = (path: string, branch: string, tip: string, move: Move, now: boolean) =>
+  const goBack = (moving: Moving, fresh: string, move: Move) =>
     Effect.gen(function* () {
-      if ((yield* git(path, 'rev-list', '--merges', '-n', '1', `${move.started}..${tip}`)) !== '') return false
-      const both = `refs/heads/${branch}...${tip}`
-      const others = lines(yield* git(path, 'rev-list', '--right-only', '--cherry-pick', both, `^${move.started}`))
-      if (others.length === 0 || !now) return others.length === 0
-      const taken = new Set((yield* named(path, [`${move.after}..refs/heads/${branch}`])).map(([, name]) => name))
-      return (yield* named(path, ['--no-walk', ...others])).every(([, name]) => taken.has(name))
-    })
-
-  /** What of the old branch a new one is still to have, oldest first: neither there by its change, nor picked and changed there since. */
-  const stillToPick = (path: string, branch: string, tip: string, move: Move) =>
-    Effect.gen(function* () {
-      const both = `refs/heads/${branch}...${tip}`
-      const left = lines(yield* git(path, 'rev-list', '--reverse', '--no-merges', '--left-only', '--cherry-pick', both, `^${move.after}`))
-      if (left.length === 0) return left
-      const picked = new Set((yield* named(path, [`${move.started}..${tip}`])).map(([, name]) => name))
-      const names = new Map(yield* named(path, ['--no-walk', ...left]))
-      return left.filter((commit) => !picked.has(names.get(commit) ?? ''))
+      const { path, branch } = moving
+      const alone = (yield* tipOf(path, fresh)) === move.made
+      const on = yield* currentBranch(path)
+      if (on === fresh && !alone) return
+      if (on === fresh) yield* git(path, 'checkout', '-q', branch)
+      // Not one a folder is on, which git keeps.
+      if (alone) yield* gitOutcome(path, 'branch', '-q', '-D', fresh)
+      yield* unmark(moving, fresh)
     })
 
   /**
-   * Takes up the moves cut short in a worktree between git's switch and the record of it. Where the new branch has nothing but
-   * what the move picked, the worktree goes back to the branch the record has and the new one goes, for the next try to make
-   * again. Where anything was committed there since, or merged into it, the move is finished: what it hadn't picked yet
-   * follows, and the record says the new branch. Where that conflicts it stays marked, on the new branch, and so does one on
-   * neither branch, or with a step of git's under way that isn't the move's. Null once none is left, else the files it
-   * conflicts in, none where it is for its lead to finish something first. `now` is one that didn't go through just then.
+   * Puts a folder on the branch made for its next pull request, in one step of git's, and records it, with `also`. Only from
+   * its own branch, at the commit the new one was made from: what was committed meanwhile is on neither. Where git won't, as
+   * over a file the person has there, or the record fails, the folder is where it was and the new branch goes.
    */
-  const takeUp = (folderId: string, now = false): Effect.Effect<ReadonlyArray<string> | null, unknown, Store> =>
+  const moveOnto = (moving: Moving, fresh: string, move: Move, also?: Effect.Effect<void, unknown, Store>) =>
+    Effect.gen(function* () {
+      const { taskId, path, branch } = moving
+      const stands = Effect.gen(function* () {
+        if ((yield* tipOf(path, branch)) !== move.source) return yield* new NoChangeToOpen({ taskId, why: 'working' })
+      })
+      yield* mark(moving, fresh, move)
+      yield* onItsBranch(taskId, moving)
+      yield* stands
+      yield* git(path, 'checkout', '-q', '-b', fresh, move.made)
+      yield* stands
+      yield* record(moving, fresh, move, also)
+      yield* unmark(moving, fresh)
+    }).pipe(Effect.onError(() => Effect.ignore(goBack(moving, fresh, move))))
+
+  /**
+   * Takes up a move of a folder's that a stop cut short: on its new branch, all that was left of it is the record, which has it
+   * now, whatever was done there since; on its own still, it never moved, and the new branch goes. On any other it waits
+   * until the folder is back on one of the two.
+   */
+  const takeUp = (folderId: string): Effect.Effect<void, unknown, Store> =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [folder] = yield* sql<Moving & { readonly state: string }>`
-            SELECT w.id AS folder_id, w.project_id, w.task_id, t.id AS thread_id, w.path, w.branch, w.state
-            FROM folders w JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task' WHERE w.id = ${folderId}`
-      if (folder === undefined || !(yield* there(folder.path))) return null
-      const { path, branch } = folder
-      for (const { fresh, said } of yield* marksOf(folder)) {
-        // Recorded already, never made, or its folder another change's since, as its lead's own branch is: the mark alone is left.
-        if (fresh === branch || folder.state !== 'ready' || !(yield* branchExists(path, fresh))) {
-          yield* unmarkMove(folder, fresh)
+            SELECT id AS folder_id, project_id, task_id, path, branch, state FROM folders WHERE id = ${folderId} AND task_id IS NOT NULL`
+      if (folder === undefined || !(yield* there(folder.path))) return
+      for (const { fresh, move } of yield* marksOf(folder)) {
+        // Recorded already, or its folder another change's since: the mark alone is left.
+        if (fresh === folder.branch || folder.state !== 'ready') {
+          yield* unmark(folder, fresh)
           continue
         }
-        const move = yield* decodeMove(said)
-        const on = yield* currentBranch(path)
-        if (on !== fresh && on !== branch) return []
-        const midway = yield* midwayOf(path)
-        if (midway !== null) {
-          if (midway !== 'cherry-pick' || on !== fresh || !(yield* isUnder(path, 'CHERRY_PICK_HEAD', `refs/heads/${branch}`))) return []
-          yield* git(path, 'cherry-pick', '--abort')
-        }
-        const tip = yield* commitOf(path, `refs/heads/${fresh}`)
-        if (yield* isPickedAlone(path, branch, tip, move, now)) {
-          if (on === fresh) yield* git(path, 'checkout', '-q', branch)
-          // Only as it was read: a commit made on it meanwhile keeps it, and the move is finished the next time.
-          yield* git(path, 'update-ref', '-d', `refs/heads/${fresh}`, tip)
-          yield* unmarkMove(folder, fresh)
+        const on = yield* currentBranch(folder.path)
+        if (on !== fresh && on !== folder.branch) continue
+        // Its own branch went on since, with commits the new one hasn't: the new one is a branch like any other.
+        if (on === fresh && (yield* tipOf(folder.path, folder.branch)) !== move.source) {
+          yield* unmark(folder, fresh)
           continue
         }
-        if (on !== fresh) yield* git(path, 'checkout', '-q', fresh)
-        const rest = yield* stillToPick(path, branch, tip, move)
-        const conflicted = rest.length === 0 ? null : yield* pickOnto(path, rest, yield* committerIn(path, folder))
-        if (conflicted !== null) return conflicted
-        yield* recordMoved(folder, fresh, move)
-        yield* unmarkMove(folder, fresh)
-        return null
+        if (on !== fresh) {
+          yield* goBack(folder, fresh, move)
+          continue
+        }
+        yield* record(folder, fresh, move)
+        yield* unmark(folder, fresh)
+        return
       }
-      return null
     })
 
-  /** Whether a move cut short is still marked in a worktree. */
-  const isMoving = (folder: Pick<Moving, 'folderId' | 'path'>) => Effect.map(marksOf(folder), (marks) => marks.length > 0)
+  const worktreesOf = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      return yield* sql<{ id: string; path: string; branch: string }>`
+            SELECT id, path, branch FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId} AND access = 'write'
+              AND state = 'ready' AND branched_at IS NOT NULL ORDER BY created_at, rowid`
+    })
 
-  /** The worktrees a move was under way in as Althar stopped, each with its task: a clone's worktrees share its marks. */
+  /** Takes up each move of a task's that a stop cut short, before anything of it is counted, sent or followed. */
+  const takeUpIn = (taskId: string) =>
+    Effect.flatMap(worktreesOf(taskId), (all) => Effect.forEach(all, ({ id }) => takeUp(id), { discard: true }))
+
+  /** Refuses a task a folder of which is on another branch than its change's: what is there isn't the change's to count. */
+  const onItsBranches = (taskId: string) =>
+    Effect.flatMap(worktreesOf(taskId), (all) => Effect.forEach(all, (one) => onItsBranch(taskId, one), { discard: true }))
+
+  /**
+   * The worktrees a move was under way in as Althar stopped, each with its task: a clone's worktrees share its marks. What was
+   * being made off to the side goes, and so does the mark of a folder the record has no more, or as gone.
+   */
   const stillMoving = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const clones = yield* sql<{ path: string }>`
           SELECT DISTINCT path FROM repository_locations WHERE device_id = ${instance.deviceId} AND state = 'ready'`
-    const marked = new Set<string>()
-    for (const { path } of clones)
-      for (const mark of (yield* gitOutcome(path, 'for-each-ref', '--format=%(refname)', MOVING)).stdout.split('\n'))
-        if (mark !== '') marked.add(mark.slice(MOVING.length).split('/')[0] ?? '')
-    if (marked.size === 0) return []
-    return yield* sql<{ id: string; taskId: string }>`SELECT id, task_id FROM folders WHERE ${sql.in('id', [...marked])}`
+    const moving = new Map<string, string>()
+    for (const { path } of clones) {
+      if (!(yield* there(path))) continue
+      yield* Effect.ignore(clearAsides(path))
+      for (const one of lines((yield* gitOutcome(path, 'for-each-ref', '--format=%(refname)', SWITCHING)).stdout)) {
+        const id = one.slice(SWITCHING.length).split('/')[0] ?? ''
+        const [folder] = yield* sql<{ taskId: string }>`
+              SELECT task_id FROM folders WHERE id = ${id} AND state = 'ready' AND task_id IS NOT NULL`
+        if (folder === undefined) yield* gitOutcome(path, 'update-ref', '-d', one)
+        else moving.set(id, folder.taskId)
+      }
+    }
+    return [...moving].map(([id, taskId]) => ({ id, taskId }))
   })
 
-  return { isMoving, markMove, recordMoved, stillMoving, takeUp, unmarkMove }
+  return { moveOnto, onItsBranches, stillMoving, takeUp, takeUpIn }
 }

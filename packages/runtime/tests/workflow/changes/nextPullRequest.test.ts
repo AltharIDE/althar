@@ -28,11 +28,11 @@ import { fakeConnectors, HOST, hosted, notices, runtime, until } from '../../sup
  * it, whose task isn't done yet.
  */
 
-const runtimeWith = (github: FakeService, database = ':memory:') =>
+const runtimeWith = (github: FakeService) =>
   Queries.layer.pipe(
     Layer.provideMerge(
       runtime(
-        database,
+        ':memory:',
         {},
         {
           connectors: fakeConnectors({ github }),
@@ -203,7 +203,6 @@ describe('a task’s next pull request, from its worktree as it is', () => {
       assert.strictEqual(git(task.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'althar/add-a-retry')
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), head)
       assert.strictEqual(git(task.path, 'branch', '--list', 'althar/add-a-retry-2'), '')
-      assert.strictEqual(git(task.path, 'for-each-ref', 'refs/althar/moving'), '')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -260,112 +259,6 @@ describe('a task’s next pull request, from its worktree as it is', () => {
       assert.strictEqual(git(task.path, 'rev-parse', 'althar/add-a-retry'), mine)
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), main)
     }).pipe(Effect.provide(runtimeWith(github)))
-  })
-})
-
-describe('a move onto the next pull request’s branch, cut short before it is recorded', () => {
-  const on = (path: string) => git(path, 'rev-parse', '--abbrev-ref', 'HEAD')
-
-  it.live('is put back at once where the record fails, and made again at the next press', () => {
-    const { working, bare, github } = onGitHub()
-    return Effect.gen(function* () {
-      const task = yield* merged(working, bare, github)
-      const head = commitIn(task.path, 'slider.txt', 'Slider')
-      yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
-      const sql = yield* SqlClient.SqlClient
-      yield* sql`CREATE TRIGGER stop BEFORE UPDATE OF branch ON folders BEGIN SELECT RAISE(ABORT, 'stopped here'); END`
-      yield* Effect.flip((yield* Runs).publish(task.taskId))
-      assert.deepStrictEqual([on(task.path), git(task.path, 'rev-parse', 'HEAD')], ['althar/add-a-retry', head])
-      assert.strictEqual(git(task.path, 'for-each-ref', 'refs/althar/moving', 'refs/heads/althar/add-a-retry-2'), '')
-      yield* sql`DROP TRIGGER stop`
-      yield* (yield* Runs).publish(task.taskId)
-      assert.strictEqual(github.changes[1]?.source, 'althar/add-a-retry-2')
-      assert.strictEqual(git(task.path, 'log', '-1', '--format=%s', 'althar/add-a-retry-2'), 'Slider')
-      assert.strictEqual(git(task.path, 'for-each-ref', 'refs/althar/moving'), '')
-    }).pipe(Effect.provide(runtimeWith(github)))
-  })
-
-  /** A worktree as a stop between git's switch and the record of it left it: marked as the move marks it, one commit picked. */
-  const cutShort = (bare: string, task: { readonly path: string; readonly folderId: string }) => {
-    const [old, fresh] = ['althar/add-a-retry', 'althar/add-a-retry-2']
-    git(task.path, 'fetch', '-q', bare, 'main')
-    const started = git(task.path, 'rev-parse', 'FETCH_HEAD')
-    const move = { started, after: git(task.path, 'rev-parse', `${old}~2`), base: started, follows: null, commits: 2 }
-    const mark = git(task.path, 'commit-tree', '-p', started, '-p', old, '-m', JSON.stringify(move), `${started}^{tree}`)
-    git(task.path, 'update-ref', `refs/althar/moving/${task.folderId}/${fresh}`, mark)
-    git(task.path, 'checkout', '-q', '-b', fresh, started)
-    git(task.path, 'cherry-pick', `${old}~1`)
-  }
-
-  /** A task two commits after its merged pull request, in a runtime that then stops. */
-  const stopped = (working: string, bare: string, github: FakeService, database: string) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const task = yield* merged(working, bare, github)
-        commitIn(task.path, 'slider.txt', 'Slider')
-        commitIn(task.path, 'warmer.txt', 'Warmer')
-        yield* until(cards(task.projectId), (all) => all[0]?.phase === 'ready' && all[0].unshipped != null)
-        const sql = yield* SqlClient.SqlClient
-        const [folder] = yield* sql<{ id: string }>`SELECT id FROM folders WHERE task_id = ${task.taskId}`
-        return { ...task, folderId: folder?.id ?? '' }
-      }).pipe(Effect.provide(runtimeWith(github, database))),
-    )
-
-  const takenUp = (path: string) =>
-    until(
-      Effect.sync(() => git(path, 'for-each-ref', 'refs/althar/moving')),
-      (left) => left === '',
-    )
-
-  it.live('is put back as Althar next starts, where nothing but its picks is there', () => {
-    const { working, bare, github } = onGitHub()
-    const database = join(mkdtempSync(join(tmpdir(), 'althar-moving-')), 'althar.sqlite')
-    return Effect.gen(function* () {
-      const task = yield* stopped(working, bare, github, database)
-      cutShort(bare, task)
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* takenUp(task.path)
-          assert.strictEqual(on(task.path), 'althar/add-a-retry')
-          assert.strictEqual(git(task.path, 'branch', '--list', 'althar/add-a-retry-2'), '')
-          yield* until(cards(task.projectId), (all) => all[0]?.unshipped?.commits === 2)
-        }).pipe(Effect.provide(runtimeWith(github, database))),
-      )
-    })
-  })
-
-  it.live('is finished as Althar next starts, where its lead went on there, with nothing of either lost', () => {
-    const { working, bare, github } = onGitHub()
-    const database = join(mkdtempSync(join(tmpdir(), 'althar-moving-')), 'althar.sqlite')
-    return Effect.gen(function* () {
-      const task = yield* stopped(working, bare, github, database)
-      cutShort(bare, task)
-      // Its lead merged what main took meanwhile there, settling a conflict by hand, and went on.
-      const clone = mkdtempSync(join(tmpdir(), 'althar-main-'))
-      execFileSync('git', ['clone', '-q', bare, clone])
-      commitIn(clone, 'slider.txt', 'Main’s slider')
-      git(clone, 'push', '-q', 'origin', 'main')
-      git(task.path, 'fetch', '-q', bare, 'main')
-      assert.throws(() => git(task.path, 'merge', '-q', 'FETCH_HEAD'))
-      writeFileSync(join(task.path, 'slider.txt'), 'Settled by hand\n')
-      git(task.path, 'commit', '-q', '-a', '-m', 'Merge main')
-      commitIn(task.path, 'after.txt', 'After')
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* takenUp(task.path)
-          assert.strictEqual(on(task.path), 'althar/add-a-retry-2')
-          const subjects = git(task.path, 'log', '--first-parent', '-4', '--format=%s')
-          assert.strictEqual(subjects, 'Warmer\nAfter\nMerge main\nSlider')
-          assert.strictEqual(readFileSync(join(task.path, 'slider.txt'), 'utf8'), 'Settled by hand\n')
-          const sql = yield* SqlClient.SqlClient
-          const [folder] = yield* sql<{ branch: string }>`SELECT branch FROM folders WHERE id = ${task.folderId}`
-          assert.strictEqual(folder?.branch, 'althar/add-a-retry-2')
-          yield* (yield* Runs).publish(task.taskId)
-          assert.strictEqual(github.changes[1]?.source, 'althar/add-a-retry-2')
-          assert.strictEqual(git(bare, 'log', '-1', '--format=%s', 'althar/add-a-retry-2'), 'Warmer')
-        }).pipe(Effect.provide(runtimeWith(github, database))),
-      )
-    })
   })
 })
 

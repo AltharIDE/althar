@@ -1,91 +1,17 @@
-import { identify } from '@althar/testing'
-import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-
-import { type FakeService, makeFakeService } from '@althar/connectors/testing'
-import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
-import { Connections } from '../../../src/connections/connections'
 import type { NoChangeToOpen } from '../../../src/kit/errors/errors'
-import { Instance } from '../../../src/store/instance/instance'
-import { Plans } from '../../../src/workflow/plans/plans'
-import { Projects } from '../../../src/workspace/projects/projects'
-import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
-import * as Runtime from '../../../src/runtime'
-import { endTurn, fakeConnectors, HOST, hosted, runtime, until } from '../../support/support'
+import { endTurn, until } from '../../support/support'
+import { commitIn, git, onGitHub, runtimeWith, worked } from '../../support/workedTask'
 
 /*
  * A change whose folder is on another branch than its own: another change's its lead started there with git, or a colleague's
  * checked out to look at it. What is there never goes up as this change's.
  */
-
-const git = (cwd: string, ...args: Array<string>) =>
-  execFileSync('git', ['-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', ...args], { cwd })
-    .toString()
-    .trim()
-
-const commitIn = (path: string, file: string, message: string) => {
-  writeFileSync(join(path, file), `${message}\n`)
-  git(path, 'add', '-A')
-  git(path, 'commit', '-q', '-m', message)
-  return git(path, 'rev-parse', 'HEAD')
-}
-
-const onGitHub = () => {
-  const { working, bare } = hosted()
-  const github = makeFakeService({ pushUrl: () => bare })
-  github.addRepository(['meridian', 'api'])
-  identify(working, 'Fake', 'fake@althar.test')
-  return { working, bare, github }
-}
-
-/** `reports`: how long after a lead's turn what it did with git is followed. */
-const runtimeWith = (github: FakeService, reports: Duration.Duration = Duration.millis(1)) =>
-  Queries.layer.pipe(
-    Layer.provideMerge(
-      runtime(':memory:', {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), idle: { reports } }),
-    ),
-  )
-
-/** A task whose work is done, ending as given, with its folder and its card. */
-const worked = (working: string, end: 'draft' | 'none') =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    const instance = yield* Instance
-    const plans = yield* Plans
-    const projects = yield* Projects
-    const queries = yield* Queries
-    yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
-    const { projectId } = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
-    const { taskId, threadId } = yield* projects.createTask({
-      envelope: yield* Runtime.envelope('task.create', {}),
-      projectId,
-      title: 'Add a retry',
-      description: 'Add a retry. [lead:finish] [lead:edit]',
-      draft: true,
-    })
-    const planId = yield* plans.propose({
-      projectId: projectId as ProjectId,
-      taskId,
-      steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
-      reason: null,
-      actorId: instance.personId,
-      end,
-    })
-    yield* plans.start(planId, instance.personId)
-    const card = Effect.map(Effect.orDie(queries.coordinator(projectId)), (snapshot) =>
-      snapshot.items.flatMap((item) => (item.kind === 'task' ? [item.content] : [])),
-    )
-    yield* until(card, (all) => all[0]?.phase === 'ready' && (end === 'none' || all[0].change !== null))
-    const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${taskId}`
-    return { taskId, threadId, card, ...(folder ?? assert.fail('no folder')) }
-  })
 
 /** What the lead's turn did with git, followed as it ends: a folder's branches and how each stands. */
 const followed = (task: { readonly taskId: string; readonly threadId: string }) =>
@@ -165,6 +91,51 @@ describe('a folder on a branch checked out to look at it', () => {
       yield* (yield* Runs).publish(task.taskId)
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', task.branch), 'Its own')
       assert.strictEqual(git(bare, 'tag'), '')
+    }).pipe(Effect.provide(runtimeWith(github, Duration.hours(1))))
+  })
+
+  it.live('sends the change’s own commit alone where the folder is switched as its pull request opens', () => {
+    let meanwhile: (() => void) | undefined
+    const { working, bare, github } = onGitHub({
+      waitsFor: (method) =>
+        Effect.sync(() => {
+          if (method === 'repository') meanwhile?.()
+        }),
+    })
+    return Effect.gen(function* () {
+      const task = yield* worked(working, 'none')
+      commitIn(task.path, 'retry.txt', 'Its own')
+      meanwhile = () => {
+        meanwhile = undefined
+        git(task.path, 'checkout', '-q', '-b', 'fix-login', 'main')
+        commitIn(task.path, 'login.txt', 'A colleague’s')
+      }
+      yield* (yield* Runs).publish(task.taskId)
+      assert.isUndefined(meanwhile)
+      assert.deepStrictEqual(
+        github.changes.map((change) => change.source),
+        [task.branch],
+      )
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', task.branch), 'Its own')
+    }).pipe(Effect.provide(runtimeWith(github, Duration.hours(1))))
+  })
+})
+
+describe('a pull request opened while its lead is at a turn', () => {
+  it.live('waits for Ship with what that turn has committed', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* worked(working, 'none')
+      const pushed = git(bare, 'rev-parse', task.branch)
+      // A turn the person's words began, under way still, from where its branch stood then.
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE turn_deliveries SET state = 'delivered', ended_at = NULL,
+        heads = (SELECT json_object(id, ${git(task.path, 'rev-parse', 'HEAD')}) FROM folders WHERE task_id = ${task.taskId})
+        WHERE thread_id = ${task.threadId}`
+      commitIn(task.path, 'tweak.txt', 'A tweak')
+      assert.deepInclude(yield* Effect.flip((yield* Runs).publish(task.taskId)), { _tag: 'ShipRefused', why: 'held' })
+      assert.lengthOf(github.changes, 0)
+      assert.strictEqual(git(bare, 'rev-parse', task.branch), pushed)
     }).pipe(Effect.provide(runtimeWith(github, Duration.hours(1))))
   })
 })

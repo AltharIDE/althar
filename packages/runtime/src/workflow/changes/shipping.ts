@@ -144,6 +144,7 @@ export interface ChangeShippingDependencies {
   readonly scope: Scope.Scope
   readonly sentTo: (projectId: string, url: string) => Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>
   readonly sessions: Sessions['Service']
+  readonly takeUpIn: (taskId: string) => Effect.Effect<void, unknown, Store>
   readonly worktreeOf: (
     taskId: string,
     url: string,
@@ -1390,6 +1391,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const followBranches = (taskId: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      // Althar's own branch for its next pull request, which a stop kept from the record, is no change of its lead's.
+      yield* dependencies.takeUpIn(taskId)
       const rows = yield* sql<{
         id: string
         projectId: ProjectId
