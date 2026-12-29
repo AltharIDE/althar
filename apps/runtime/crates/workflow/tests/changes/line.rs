@@ -31,10 +31,12 @@ const FAILED: &str = "Not merged: its checks failed.";
 const PUSHED: &str = "Not merged: new commits were pushed after you pressed.";
 
 type States = Arc<Mutex<HashMap<String, CheckState>>>;
+/// What ran on a commit, by name, each passed: over what `States` says.
+type Ran = Arc<Mutex<HashMap<String, Vec<&'static str>>>>;
 
 /// What the host is held at, by its call's name, until it is let on.
 #[derive(Clone)]
-struct Held {
+pub struct Held {
     at: &'static str,
     on: Arc<AtomicBool>,
     waiting: Arc<AtomicUsize>,
@@ -42,7 +44,7 @@ struct Held {
 }
 
 impl Held {
-    fn at(at: &'static str) -> Self {
+    pub fn at(at: &'static str) -> Self {
         Self {
             at,
             on: Arc::default(),
@@ -51,7 +53,7 @@ impl Held {
         }
     }
 
-    fn options(&self) -> FakeServiceOptions {
+    pub fn options(&self) -> FakeServiceOptions {
         let held = self.clone();
         FakeServiceOptions {
             waits_for: Some(Arc::new(move |method| {
@@ -68,23 +70,23 @@ impl Held {
         }
     }
 
-    fn hold(&self) {
+    pub fn hold(&self) {
         self.on.store(true, Ordering::SeqCst);
     }
 
-    async fn is_reached(&self) {
+    pub async fn is_reached(&self) {
         while self.waiting.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
     }
 
-    fn let_on(&self) {
+    pub fn let_on(&self) {
         self.on.store(false, Ordering::SeqCst);
         self.gate.close();
     }
 }
 
-fn github() -> FakeServiceOptions {
+pub fn github() -> FakeServiceOptions {
     FakeServiceOptions::of(Product::GitHub)
 }
 
@@ -98,20 +100,26 @@ fn auto_at_head() -> FakeServiceOptions {
     }
 }
 
-struct Lined {
-    stage: Stage,
+pub struct Lined {
+    pub stage: Stage,
     checks: States,
+    pub ran: Ran,
 }
 
 impl Lined {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         Self::on(github()).await
     }
 
     /// The task's pull request on a host as `options` say it, its checks running, and its project's repository known there.
-    async fn on(options: FakeServiceOptions) -> Self {
+    pub async fn on(options: FakeServiceOptions) -> Self {
         let checks: States = Arc::default();
-        let of = |sha: &str, checks: &States| {
+        let ran: Ran = Arc::default();
+        let of = |sha: &str, checks: &States, ran: &Ran| {
+            if let Some(names) = ran.lock().unwrap().get(sha) {
+                let passed = |name: &&str| FakeCheck::new(*name, CheckState::Passed);
+                return Some(names.iter().map(passed).collect());
+            }
             let state = checks.lock().unwrap().get(sha).copied();
             Some(vec![FakeCheck::new(
                 "test",
@@ -119,9 +127,10 @@ impl Lined {
             )])
         };
         let (its, others) = (checks.clone(), checks.clone());
+        let (named, on_others) = (ran.clone(), ran.clone());
         let stage = Stage::on(FakeServiceOptions {
-            checks_for: Some(Arc::new(move |_, sha| of(sha, &its))),
-            checks_on: Some(Arc::new(move |sha| of(sha, &others))),
+            checks_for: Some(Arc::new(move |_, sha| of(sha, &its, &named))),
+            checks_on: Some(Arc::new(move |sha| of(sha, &others, &on_others))),
             ..options
         })
         .await;
@@ -133,24 +142,24 @@ impl Lined {
             id("repo", 1),
         ));
         stage.line.begin();
-        let lined = Self { stage, checks };
+        let lined = Self { stage, checks, ran };
         lined.checks_are(CheckState::Running);
         lined
     }
 
-    fn checks_are(&self, state: CheckState) {
+    pub fn checks_are(&self, state: CheckState) {
         self.set(&seen("a"), state);
     }
 
-    fn set(&self, sha: &str, state: CheckState) {
+    pub fn set(&self, sha: &str, state: CheckState) {
         self.checks.lock().unwrap().insert(sha.to_owned(), state);
     }
 
-    fn pressed(&self, press: &str) -> Pressed {
+    pub fn pressed(&self, press: &str) -> Pressed {
         self.pressed_on(1, TASK, press)
     }
 
-    fn pressed_on(&self, number: u64, task: &str, press: &str) -> Pressed {
+    pub fn pressed_on(&self, number: u64, task: &str, press: &str) -> Pressed {
         Pressed {
             project_id: PROJECT.to_owned(),
             task_id: task.to_owned(),
@@ -159,35 +168,35 @@ impl Lined {
         }
     }
 
-    async fn settled(&self) {
+    pub async fn settled(&self) {
         self.stage.home.background.settled().await;
     }
 
-    async fn press(&self, press: &str) {
+    pub async fn press(&self, press: &str) {
         let pressed = self.pressed(press);
         self.stage.line.press(pressed, seen("a")).await.unwrap();
         self.settled().await;
     }
 
-    async fn refusal(&self, pressed: Pressed, head: &str) -> String {
+    pub async fn refusal(&self, pressed: Pressed, head: &str) -> String {
         let refused = self.stage.line.press(pressed, head.to_owned()).await;
         refused.unwrap_err().says()
     }
 
-    async fn leave(&self) {
+    pub async fn leave(&self) {
         let left = self.stage.line.unpress(self.pressed("leave"), None);
         left.await.unwrap();
         self.settled().await;
     }
 
-    async fn sweep(&self) {
+    pub async fn sweep(&self) {
         let background = &self.stage.home.background;
         background.tick("MergeLine.tick").await.unwrap();
         self.settled().await;
     }
 
     /// Where a task's card says its pull request's merge stands, but for the errand it waits in, whose id is made anew.
-    async fn shown_on(&self, task: &str) -> Value {
+    pub async fn shown_on(&self, task: &str) -> Value {
         let read = self
             .stage
             .queries
@@ -208,20 +217,20 @@ impl Lined {
         green
     }
 
-    async fn shown(&self) -> Value {
+    pub async fn shown(&self) -> Value {
         self.shown_on(TASK).await
     }
 
-    fn errands(&self) -> Vec<String> {
+    pub fn errands(&self) -> Vec<String> {
         self.stage.column(ERRAND)
     }
 
-    fn merged(&self) -> Vec<(u64, MergedHow)> {
+    pub fn merged(&self) -> Vec<(u64, MergedHow)> {
         self.stage.merges()
     }
 
     /// Whether its host has it in its queue, or set to merge by itself.
-    async fn is_held(&self) -> bool {
+    pub async fn is_held(&self) -> bool {
         let host = self.stage.host.adapter().host.unwrap();
         let path = ["meridian".to_owned(), "api".to_owned()];
         let repository = host.repository(&path).await.unwrap();
@@ -230,7 +239,7 @@ impl Lined {
         change.queued == Some(true) || change.auto_merge == Some(true)
     }
 
-    fn note(&self, payload: &Value) {
+    pub fn note(&self, payload: &Value) {
         let url = self.pressed("").url.to_lowercase();
         self.stage.run(&format!(
             "INSERT INTO observations (id, project_id, subject_type, subject_id, kind, payload, source, observed_at)
@@ -240,11 +249,11 @@ impl Lined {
     }
 }
 
-fn waits(press: &str) -> Value {
+pub fn waits(press: &str) -> Value {
     json!({ "state": "waiting", "head": seen("a"), "press": press })
 }
 
-fn back(reason: &str, press: &str) -> Value {
+pub fn back(reason: &str, press: &str) -> Value {
     json!({ "state": "sent_back", "reason": reason, "press": press })
 }
 
@@ -434,10 +443,8 @@ async fn red_in_the_queue_it_is_taken_out_of_it_or_said_to_merge_there_still() {
         let still = "GitHub still has it set to merge: take it out on GitHub.";
         assert_eq!(on.is_held().await, refuses);
         assert_eq!(ended.ends_with(still), refuses, "{ended}");
-        assert!(
-            ended.starts_with("cancelled Not merged: its checks failed"),
-            "{ended}"
-        );
+        let not = ended.starts_with("cancelled Not merged: its checks failed");
+        assert_eq!(not, !refuses, "{ended}");
     }
 }
 
@@ -693,28 +700,6 @@ async fn the_next_in_line_waits_for_the_first_to_land_then_starts_from_the_branc
     line.unpress(behind, None).await.unwrap();
     on.settled().await;
     assert_eq!(on.errands(), ["done ", "done "]);
-}
-
-#[tokio::test]
-async fn a_merge_whose_answer_was_lost_is_never_asked_for_twice() {
-    let mut on = Lined::new().await;
-    on.stage.host.read_back_later();
-    on.checks_are(CheckState::Passed);
-    on.press("one").await;
-    let lost = FakeFailure {
-        after: 0,
-        ..FakeFailure::default()
-    };
-    on.stage.host.fail_next("merge", Reason::Unreachable, lost);
-    on.sweep().await;
-    on.stage.starts_again().await;
-    on.stage.line.begin();
-    for _ in 0..3 {
-        on.sweep().await;
-    }
-    let calls = on.stage.host.calls();
-    let asked = calls.iter().filter(|call| *call == "merge").count();
-    assert_eq!(asked, 1);
 }
 
 #[tokio::test]

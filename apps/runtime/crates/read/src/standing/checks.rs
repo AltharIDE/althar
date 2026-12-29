@@ -563,16 +563,18 @@ pub fn appearing(
     url: &str,
     head: &str,
 ) -> Result<bool, ReadError> {
-    let pushed = pushed_unread(facts.connection, (task_id, url, head), false)?;
+    let pushed = pushed_unread(facts.connection, (task_id, url, head), false, None)?;
     Ok(pushed.is_some_and(|pushed| facts.is_within(Some(&pushed), APPEAR)))
 }
 
 /// When a head whose checks may still show was pushed; none where they were found unreadable, or where its repository isn't
-/// known to have any: from the checks heard on its pull requests, or `known`.
+/// known to have any: from the checks heard on its pull requests, or `known`. One no push was recorded of is new from
+/// `first_seen`, where that's said.
 pub fn pushed_unread(
     connection: &Connection,
     (task_id, url, head): (&str, &str, &str),
     known: bool,
+    first_seen: Option<String>,
 ) -> Result<Option<String>, ReadError> {
     let found: Option<(Option<String>, bool, bool)> = first(
         connection,
@@ -589,7 +591,7 @@ pub fn pushed_unread(
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     Ok(match found {
-        Some((pushed, false, has)) if has || known => pushed,
+        Some((pushed, false, has)) if has || known => pushed.or(first_seen),
         _ => None,
     })
 }

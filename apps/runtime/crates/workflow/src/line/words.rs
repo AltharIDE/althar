@@ -11,6 +11,14 @@ use crate::errands::taking::Now;
 
 pub const FAILED: &str = "Not merged: its checks failed.";
 const CANCELLED: &str = "Not merged: its checks were cancelled.";
+/// Why one its host won't let go of would have come back: it isn't said not to be merged, as its host may still merge it.
+pub fn still_set(why: &str, host: &str) -> String {
+    let said = why.strip_prefix("Not merged: ").unwrap_or(why);
+    let (first, rest) = said.split_at(said.chars().next().map_or(0, char::len_utf8));
+    let first = first.to_uppercase();
+    format!("{first}{rest} {host} still has it set to merge: take it out on {host}.")
+}
+
 const QUEUE: &str = "Not merged: the merge queue sent it back.";
 pub const PUSHED: &str = "Not merged: new commits were pushed after you pressed.";
 pub const HELD: &str = "Not merged: commits wait for Ship.";
@@ -110,7 +118,8 @@ pub fn stands(seen: &Look, first: bool) -> &'static str {
         Next::Red { .. } => "red",
         Next::Held => "held",
         Next::Conflict => "conflict",
-        Next::Withdraw => "withdraw",
+        // Its host has it until it lets go.
+        Next::Withdraw => "wait",
     }
 }
 
@@ -118,6 +127,12 @@ pub fn stands(seen: &Look, first: bool) -> &'static str {
 /// other kept merge's card says beside Merge. None where it goes on.
 pub fn not_merged(seen: &Look, branch: &str) -> Option<String> {
     let said = match seen.next {
+        Next::Red { .. } if !seen.missing.is_empty() => {
+            let names = seen.missing.join(", ");
+            return Some(format!(
+                "Not merged: {names} didn’t run on its latest commits."
+            ));
+        }
         Next::Red { queue: true, .. } => QUEUE,
         Next::Red {
             cancelled: true, ..
@@ -146,6 +161,13 @@ pub fn row(seen: &Look) -> (&'static str, Option<String>) {
     match seen.next {
         Next::Settle if seen.now == Now::Done => ("merged", None),
         Next::Settle => ("sent_back", why()),
+        Next::Red { .. } if !seen.missing.is_empty() => {
+            let names = seen.missing.join(", ");
+            let why = format!(
+                "Didn’t run on its latest commits: {names}. It goes back in once they pass."
+            );
+            ("sent_back", Some(why))
+        }
         Next::Red { queue, cancelled } => {
             let why = if queue {
                 "The merge queue sent it back. This head waits for you to put it back."
@@ -158,7 +180,11 @@ pub fn row(seen: &Look) -> (&'static str, Option<String>) {
         }
         Next::Held => ("waiting", why()),
         Next::Conflict => ("conflict", Some("Its task’s lead settles it.".to_owned())),
-        Next::Withdraw => ("sent_back", Some(seen.why.clone())),
+        Next::Withdraw => {
+            let its = host_name(seen.host.as_ref());
+            let why = format!("{its} has it set to merge: Althar is taking it out.");
+            ("queued", Some(why))
+        }
         Next::Stuck { passing } => {
             let why = match passing {
                 true => "Couldn’t be brought up to date just now. Trying again in a few minutes.",
@@ -167,7 +193,14 @@ pub fn row(seen: &Look) -> (&'static str, Option<String>) {
             ("sent_back", Some(why.to_owned()))
         }
         Next::Enqueue | Next::Wait(On::Queue | On::AutoMerge) => ("queued", None),
-        Next::Merge | Next::Auto | Next::Wait(On::Merging) => ("merging", None),
+        Next::Wait(On::Merging) => {
+            let its = host_name(seen.host.as_ref());
+            (
+                "merging",
+                Some(format!("Waiting for {its} to say it merged.")),
+            )
+        }
+        Next::Merge | Next::Auto => ("merging", None),
         Next::Wait(On::Checks | On::ChecksStarting) => ("checks", None),
         Next::Update | Next::Behind | Next::Wait(On::Commits) => ("waiting", None),
     }

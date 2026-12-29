@@ -18,10 +18,12 @@ use super::entries::{Entry, entries_of, is_ready};
 use super::look::{Look, Next};
 use super::news::Wakes;
 use super::notes::{Notes, note};
-use super::words::{not_merged, row, stands};
+use super::reporting::is_held;
+use super::words::{not_merged, row, stands, still_set};
 use crate::errands::seen_in;
 use crate::errands::taking::Now;
 use crate::failed::Failed;
+use crate::outward::lost;
 
 /// What a sweep goes through: the merges to look at, in order, with those whose task's results have come; and the lines there
 /// are.
@@ -185,6 +187,12 @@ impl Line {
             title: Some(seen.change.title.clone()),
         };
         going.stands.insert(entry.errand_id.clone(), shown);
+        // Already in the host's hands, and to end or step out of line: taken out there first, and only then said not merged.
+        if seen.next == Next::Withdraw {
+            return self
+                .withdraw((project_id, entry), &seen, paused, going)
+                .await;
+        }
         // Pausing an errand cannot undo a merge the host already accepted. That is read until its end, even behind an earlier row,
         // but the pause is kept and no new step taken on its behalf.
         if let Some(flight) = flight {
@@ -222,7 +230,6 @@ impl Line {
             return self.send_back(project_id, entry, &why).await;
         }
         match seen.next {
-            Next::Withdraw => self.withdraw(project_id, entry, &seen).await?,
             Next::Settle => {
                 let said = seen.answer.as_deref().unwrap_or(seen.said()).to_owned();
                 if seen.now == Now::Done {
@@ -236,7 +243,7 @@ impl Line {
             Next::Red { .. } | Next::Conflict | Next::Stuck { .. } => {
                 self.say_stopped(project_id, entry, &seen, wakes).await?;
             }
-            Next::Held => {}
+            Next::Held | Next::Withdraw => {}
             Next::Update => {
                 going.held = true;
                 self.bring_up(project_id, entry, &seen).await?;
@@ -251,22 +258,59 @@ impl Line {
         Ok(())
     }
 
-    /// Already in the host's hands, pushed to or red since: taken out there first, and only then said sent back; where the host
-    /// won't let go, said so, with where to take it out.
-    async fn withdraw(&self, project_id: &str, entry: &Entry, seen: &Look) -> Result<(), Failed> {
+    /// Has its host let go of one that is to end or step out of line, and only then says it wasn't merged. Where the host didn't
+    /// answer it is asked again next time; where it won't let go, that is said.
+    async fn withdraw(
+        &self,
+        (project_id, entry): (&str, &Entry),
+        seen: &Look,
+        paused: bool,
+        going: &mut Going,
+    ) -> Result<(), Failed> {
+        let queued = seen.ways.queue.is_some();
+        let word = stands(seen, entry.request.now);
+        self.stand_at(project_id, entry, word, None).await?;
         let out = seen.host.leave_queue(&seen.repository, &seen.change).await;
-        let still = !out.is_ok_and(|out| out.queued != Some(true) && out.auto_merge != Some(true));
-        let id = format!("withdrawn:{}", seen.head().unwrap_or("null"));
+        if let Err(failed) = &out
+            && lost(failed)
+        {
+            tracing::info!(%failed, number = %entry.request.number, "Could not take a merge out of its host’s hands yet");
+            going.held |= !queued;
+            return Ok(());
+        }
+        let still = !out.is_ok_and(|out| !is_held(&out));
+        let why = match still {
+            true => still_set(&seen.why, host_name(seen.host.as_ref())),
+            false => seen.why.clone(),
+        };
+        let shown = Stands {
+            state: if still { "queued" } else { "sent_back" },
+            reason: Some(why.clone()),
+            title: Some(seen.change.title.clone()),
+        };
+        going.stands.insert(entry.errand_id.clone(), shown);
+        let pressed = entry.pressed && !paused;
+        // An agent's goes on being read, and asked for, until its host lets go; a press goes back to the person.
+        if still && !pressed {
+            going.held |= !queued;
+            return self
+                .stand_at(project_id, entry, "withdraw", Some(why))
+                .await;
+        }
+        let head = seen.head().unwrap_or("null");
+        let id = format!("withdrawn:{head}:{}", self.timestamp());
         let said = fields! { "reason" => seen.why.as_str(), "merged" => false };
         self.note(project_id, entry.step(), "flight_settled", id, said)
             .await?;
         if !still {
             self.errands.let_go(project_id, &entry.target).await?;
-            return self.send_back(project_id, entry, &seen.why).await;
         }
-        let (why, host) = (&seen.why, host_name(seen.host.as_ref()));
-        let why = format!("{why} {host} still has it set to merge: take it out on {host}.");
-        self.send_back(project_id, entry, &why).await
+        if pressed {
+            return self.send_back(project_id, entry, &why).await;
+        }
+        // What it ends for is read again now nothing is in flight, and said as any other's is.
+        self.poke.offer(());
+        Ok(())
     }
 
     /// A step that can be taken: a press's by Althar, now; an agent's by its thread's turn, told so again each hour it isn't

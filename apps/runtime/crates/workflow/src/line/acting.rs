@@ -100,6 +100,7 @@ impl Line {
             .errands
             .take(&entry.errand_id, &entry.step_key, &mut merging)
             .await;
+        let went = taken.is_ok();
         if let Err(why) = taken {
             // Ended or refused on the way, as a push or the host can: their next press puts it back.
             if let Some(back) = merging.back {
@@ -109,7 +110,11 @@ impl Line {
         }
         // Said where its card reads it.
         self.say_sent_back(project_id, entry).await?;
-        self.poke.offer(());
+        // The line goes on at once where the step was taken, or the press ended. Refused and still waiting, it is the next turn's.
+        let waits = |one: &Entry| one.errand_id == entry.errand_id && one.open;
+        if went || !self.entries(project_id).await?.iter().any(waits) {
+            self.poke.offer(());
+        }
         Ok(())
     }
 

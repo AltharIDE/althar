@@ -2030,7 +2030,7 @@
       "scenarios": ["packages/runtime-conformance/scenarios/stacks.ts"]
     },
     "packages/runtime/tests/coordinator/mergeWhenGreen.test.ts": {
-      "rust": ["apps/runtime/crates/workflow/tests/changes/line.rs"],
+      "rust": ["apps/runtime/crates/workflow/tests/changes/line.rs", "apps/runtime/crates/workflow/tests/changes/line_waits.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/mergeLine.ts"]
     },
     "packages/runtime/tests/coordinator/mergeLine.test.ts": {

@@ -20,7 +20,8 @@ use althar_rt_store::{ActError, ReadError};
 
 use super::entries::Request;
 use super::notes::Notes;
-use super::press::{Pressed, Said, last_of, letting_go, say, say_if};
+use super::press::{Pressed, Said, last_of, letting_go, say, say_if, subject};
+use super::reporting::is_held;
 use super::words::{HELD, PUSHED, STACKED, UNSENT, astray};
 use super::{Line, MergeLine};
 use crate::changes::merging::LeftOut;
@@ -31,6 +32,8 @@ use crate::failed::{Failed, refused};
 
 /// How long after a stop cut a Don't merge short it is still done.
 const LET_GO_WITHIN: i64 = 60 * 60_000;
+
+const UNREACHED: &str = "Althar couldn’t reach its host to take it out: if it was set to merge there, it may still merge.";
 
 /// The task's own pull request at `url`, as its link keeps it: a press acts only on that, never on another of the project's
 /// named beside some task, so its Ship hold and its card are that task's.
@@ -151,7 +154,7 @@ impl MergeLine {
             let kept = its.locks.with_lock(&pressed.project_id, keeping).await;
             // Said to this press only while it is still the person's last word: a newer press, or Don't merge, isn't overwritten.
             if let Err(failed) = kept {
-                its.say_or_log(&pressed, "asked", failed.says()).await;
+                its.not_kept(&pressed, failed.says()).await;
             }
             its.poke.offer(());
         });
@@ -276,6 +279,39 @@ impl Line {
         if let Err(error) = self.say_press(pressed, (was, "sent_back"), said).await {
             tracing::warn!(%error, "Could not say what became of a press");
         }
+    }
+
+    /// A press that wasn't kept, said why. Where a Don't merge came before it, its host lets go too, or that is said: nothing
+    /// is to merge it now.
+    async fn not_kept(&self, pressed: &Pressed, mut why: String) {
+        let its = subject(&pressed.url);
+        let left = self.notes_on(its).await.is_ok_and(|notes| {
+            let before = |note: &&super::notes::Note| {
+                note.text("state") == Some("asked") && note.text("press") != Some(&pressed.press_id)
+            };
+            let before = notes.all("press").rfind(before);
+            let before = before.map_or(0, |note| note.row);
+            notes.last("let_go").is_some_and(|note| note.row > before)
+        });
+        if left {
+            // It calls off no errand of anyone's: none is named by a press's id.
+            let none = Some(pressed.press_id.as_str());
+            let letting = self.let_go(pressed, none);
+            let still = match self.locks.with_lock(&pressed.project_id, letting).await {
+                Ok(still) => still,
+                Err(failed) => {
+                    tracing::warn!(why = %failed.says(), "Could not take a pull request out of its queue");
+                    Some(UNREACHED.to_owned())
+                }
+            };
+            if let Some(still) = still {
+                why = format!(
+                    "{} {still}",
+                    why.strip_prefix("Not merged: ").unwrap_or(&why)
+                );
+            }
+        }
+        self.say_or_log(pressed, "asked", why).await;
     }
 
     /// Where the project's pull request at an address is.
@@ -436,34 +472,40 @@ impl Line {
     /// Has the host let go of a pull request the person's Don't merge is on, behind it.
     fn let_go_behind(self: &Arc<Self>, pressed: Pressed, errand: Option<String>) {
         let its = self.clone();
-        self.background.finish("MergeLine.unpress", &self.scope, async move {
-            let letting = async {
-                let letting = contained(Box::pin(its.let_go(&pressed, errand.as_deref())));
-                let still = match letting.await {
-                    Some(Ok(still)) => still,
-                    // Not reached at all: the host may still have it set to merge, which is said, not only logged.
-                    failed => {
-                        let why = failed.and_then(Result::err).map(|failed| failed.to_string());
-                        tracing::warn!(why, "Could not take a pull request out of its queue");
-                        Some("Althar couldn’t reach its host to take it out: if it was set to merge there, it may still merge.".to_owned())
+        self.background
+            .finish("MergeLine.unpress", &self.scope, async move {
+                let letting = async {
+                    let letting = contained(Box::pin(its.let_go(&pressed, errand.as_deref())));
+                    let still = match letting.await {
+                        Some(Ok(still)) => still,
+                        // Not reached at all: the host may still have it set to merge, which is said, not only logged.
+                        failed => {
+                            let why = failed
+                                .and_then(Result::err)
+                                .map(|failed| failed.to_string());
+                            tracing::warn!(why, "Could not take a pull request out of its queue");
+                            Some(UNREACHED.to_owned())
+                        }
+                    };
+                    let noted = pressed.clone();
+                    let noting = move |writing: &Writing<'_>| {
+                        // What the host does after is said to this Don't merge, only while it is the person's last word.
+                        if let Some(reason) = still {
+                            let said = Said {
+                                reason: Some(reason),
+                                ..Said::default()
+                            };
+                            say_if(writing, &noted, ("left", "sent_back"), said)?;
+                        }
+                        letting_go(writing, &noted, "gone")
+                    };
+                    if let Err(error) = its.ledger.write(None, noting).await {
+                        tracing::warn!(%error, "Could not say what became of a Don’t merge");
                     }
                 };
-                let noted = pressed.clone();
-                let noting = move |writing: &Writing<'_>| {
-                    // What the host does after is said to this Don't merge, only while it is the person's last word.
-                    if let Some(reason) = still {
-                        let said = Said { reason: Some(reason), ..Said::default() };
-                        say_if(writing, &noted, ("left", "sent_back"), said)?;
-                    }
-                    letting_go(writing, &noted, "gone")
-                };
-                if let Err(error) = its.ledger.write(None, noting).await {
-                    tracing::warn!(%error, "Could not say what became of a Don’t merge");
-                }
-            };
-            its.locks.with_lock(&pressed.project_id, letting).await;
-            its.poke.offer(());
-        });
+                its.locks.with_lock(&pressed.project_id, letting).await;
+                its.poke.offer(());
+            });
     }
 
     /// Takes a pull request out of its host's queue, train or auto-merge, as Don't merge has it: why it may still merge there,
@@ -486,21 +528,13 @@ impl Line {
         for errand_id in waiting {
             self.errands.call_off_for_them(&errand_id).await?;
         }
-        let is_held = |change: &althar_connectors::model::ChangeRequest| {
-            change.state == ChangeState::Open
-                && (change.queued == Some(true) || change.auto_merge == Some(true))
-        };
         if !is_held(&change) {
             return Ok(None);
         }
-        // Another merge of it goes on, as its card says: it stays where that one wants it. And a press since is the person's word
-        // that it does, though its errand isn't kept yet.
+        // Another merge of it goes on, as its card says: it stays where that one wants it. A press since, still on its way, puts
+        // it back in itself once it is kept.
         let (its, there) = (pressed.clone(), change.url.clone());
         let goes_on = self.read(move |connection| {
-            let last = last_of(connection, &its.url)?;
-            if last.is_some_and(|last| last.state == "asked") {
-                return Ok(true);
-            }
             let task_id = its.task_id.as_str();
             for url in [its.url.as_str(), &there] {
                 let kept = kept_steps(connection, Of::PullRequest { url, task_id })?;
@@ -554,8 +588,7 @@ impl Line {
             if one.asked {
                 let said =
                     "Althar stopped before it could keep this. Press Merge when checks pass again.";
-                self.say_or_log(&one.pressed, "asked", said.to_owned())
-                    .await;
+                self.not_kept(&one.pressed, said.to_owned()).await;
             } else if one.recent {
                 self.let_go_behind(one.pressed, one.errand);
             } else {

@@ -22,6 +22,7 @@ mod news;
 mod notes;
 mod press;
 mod pressing;
+mod reporting;
 mod sweep;
 mod words;
 

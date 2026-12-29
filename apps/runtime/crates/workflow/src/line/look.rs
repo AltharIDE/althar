@@ -23,6 +23,7 @@ use althar_rt_store::reads::first;
 use super::Line;
 use super::entries::{Entry, is_ready};
 use super::notes::{Note, Notes, note};
+use super::reporting::is_held;
 use super::words::{FAILED, PUSHED, ordinal, queue_words, short};
 use crate::changes::merging::LeftOut;
 use crate::errands::taking::{By, Fresh, MAY_LAND_FOR, Now};
@@ -75,10 +76,10 @@ pub struct Look {
     pub now: Now,
     pub next: Next,
     pub why: String,
-    reason: Option<String>,
+    pub(super) reason: Option<String>,
     pub answer: Option<String>,
     /// Who moved its head since the person saw it.
-    by: Option<By>,
+    pub(super) by: Option<By>,
     pub name: String,
     pub host: Arc<dyn CodeHost>,
     pub repository: Repository,
@@ -86,15 +87,17 @@ pub struct Look {
     pub ways: MergeWays,
     /// The target's head it read, where it read one.
     pub base: Option<String>,
+    /// For one out of line for them: the checks that ran on its commits before and never on these.
+    pub missing: Vec<String>,
 }
 
 impl Look {
-    fn because(mut self, reason: impl Into<String>) -> Self {
+    pub(super) fn because(mut self, reason: impl Into<String>) -> Self {
         self.reason = Some(reason.into());
         self
     }
 
-    fn on(mut self, base: &str) -> Self {
+    pub(super) fn on(mut self, base: &str) -> Self {
         self.base = Some(base.to_owned());
         self
     }
@@ -122,17 +125,17 @@ impl Look {
 }
 
 /// A pull request as read from its host, for the look at it.
-struct Read {
-    name: String,
-    host: Arc<dyn CodeHost>,
-    repository: Repository,
-    change: ChangeRequest,
+pub(super) struct Read {
+    pub name: String,
+    pub host: Arc<dyn CodeHost>,
+    pub repository: Repository,
+    pub change: ChangeRequest,
     ways: MergeWays,
     by: Option<By>,
 }
 
 impl Read {
-    fn say(&self, now: Now, next: Next, why: impl Into<String>) -> Look {
+    pub fn say(&self, now: Now, next: Next, why: impl Into<String>) -> Look {
         Look {
             now,
             next,
@@ -146,6 +149,7 @@ impl Read {
             change: self.change.clone(),
             ways: self.ways.clone(),
             base: None,
+            missing: Vec::new(),
         }
     }
 
@@ -212,13 +216,13 @@ impl Read {
     }
 }
 
-const fn millis(of: Duration) -> i64 {
+pub const fn millis(of: Duration) -> i64 {
     of.as_millis() as i64
 }
 
 impl Line {
-    /// A step as it is now, in the line `line` has.
-    pub(super) async fn look(
+    /// The step read from its host, and where it stands in the line `line` has.
+    pub(super) async fn look_at(
         &self,
         project_id: &str,
         entry: &Entry,
@@ -253,7 +257,7 @@ impl Line {
         if let Some(ended) = self.ended(project_id, entry, &on).await? {
             return Ok(ended);
         }
-        if let Some(there) = self.with_its_host(entry, &on, notes.in_flight()).await? {
+        if let Some(there) = self.with_its_host((project_id, entry), &on, &notes).await? {
             return Ok(there);
         }
         if let Some(against) = objected(entry, &on).await {
@@ -284,17 +288,19 @@ impl Line {
                 .await?;
         }
         let counted = on.counted(&sum).await;
+        let there = self.first_there(project_id, entry, &head).await?;
+        let there = there.as_str();
         // The host's own queue or train: it tests and merges each in turn, so there is no slot of Althar's to hold.
         if on.ways.queue.is_some() {
             return self
-                .in_queue(project_id, entry, &on, (&sum, &counted))
+                .in_queue(project_id, entry, &on, (&sum, &counted, there))
                 .await;
         }
         // A red head holds no slot even when main has advanced: updating it would put ungreen work ahead of the next.
         if counted.outcome == Outcome::Failed {
             return Ok(on.red(&counted));
         }
-        self.in_line(project_id, (entry, line), &on, (&sum, &counted))
+        self.in_line(project_id, (entry, line), &on, (&sum, &counted, there))
             .await
     }
 
@@ -340,10 +346,11 @@ impl Line {
     /// One its host has a merge of in hand, or that was pushed to since it was asked for, or went back to a draft.
     async fn with_its_host(
         &self,
-        entry: &Entry,
+        (project_id, entry): (&str, &Entry),
         on: &Read,
-        merging: Option<&Note>,
+        notes: &Notes,
     ) -> Result<Option<Look>, Failed> {
+        let merging = notes.in_flight();
         let (name, host) = (&on.name, host_name(on.host.as_ref()));
         let auto = on.change.auto_merge;
         // A press's merge the host holds already, in its queue or by auto-merge, still merges only the head the person saw,
@@ -366,30 +373,47 @@ impl Line {
                 return Ok(Some(out.because(why)));
             }
         }
-        // An accepted merge occupies its slot until the host says how it ended. A timeout is not proof that a write did not
-        // happen: neither an old check nor a newly reordered entry can free the slot underneath it.
+        // An accepted merge occupies its slot until the host says how it ended, or for as long as it may still land: read open
+        // after that, and in no queue of the host's, it never will. Asked for again then, once; a second time without an answer
+        // it ends, so what is behind it goes on. Auto-merge the host doesn't say the state of may still wait for its checks.
+        let is_lapsed = |merging: &Note| {
+            on.ways.queue.is_none()
+                && !is_held(&on.change)
+                && !merging.is("auto")
+                && !merging.is_within(self.now(), millis(MAY_LAND_FOR))
+        };
+        let lapsed = merging.filter(|merging| is_lapsed(merging));
+        let merging = merging.filter(|_| lapsed.is_none());
+        if let Some(lapsed) = lapsed {
+            let id = format!("lapsed:{}", lapsed.row);
+            let said = fields! { "reason" => "not landed", "merged" => false, "lapsed" => true };
+            self.note(project_id, entry.step(), "flight_settled", id, said)
+                .await?;
+        }
+        let times = notes.all("flight_settled").filter(|note| note.is("lapsed"));
+        if merging.is_none() && times.count() + usize::from(lapsed.is_some()) > 1 {
+            let reason = format!(
+                "{host} was asked twice to merge {name} and it didn’t land, so it isn’t asked again."
+            );
+            let over = on.over(Now::Ended, reason);
+            return Ok(Some(Look { by: None, ..over }));
+        }
         if let (None, Some(merging)) = (on.ways.queue, merging) {
             if merging.is("auto") && auto == Some(false) {
                 let reason = format!("Auto-merge was turned off for {name} on {host}.");
                 return Ok(Some(on.over(Now::Ended, reason)));
             }
-            let uncertain = !merging.is_within(self.now(), millis(MAY_LAND_FOR));
-            let (now, waits, why, reason) = if auto == Some(true) {
+            let (waits, why, reason) = if auto == Some(true) {
                 let server = on.ways.server.as_deref().unwrap_or(host);
                 let reason = format!(
                     "Auto-merge is on for {name}: {server} merges it once its checks pass."
                 );
-                (Now::Waiting, On::AutoMerge, "auto-merge on", reason)
-            } else if uncertain {
-                let reason = format!(
-                    "{host} has not confirmed whether {name}’s merge ended. Its slot stays held until it can be read back."
-                );
-                (Now::Unknown, On::Merging, "merging", reason)
+                (On::AutoMerge, "auto-merge on", reason)
             } else {
                 let reason = format!("{name} is merging: it is done once a read shows it landed.");
-                (Now::Waiting, On::Merging, "merging", reason)
+                (On::Merging, "merging", reason)
             };
-            let waiting = on.say(now, Next::Wait(waits), why).because(reason);
+            let waiting = on.say(Now::Waiting, Next::Wait(waits), why).because(reason);
             return Ok(Some(Look {
                 by: None,
                 ..waiting
@@ -419,7 +443,7 @@ impl Line {
         project_id: &str,
         entry: &Entry,
         on: &Read,
-        (sum, counted): (&ChecksSum, &CheckFailures),
+        (sum, counted, there): (&ChecksSum, &CheckFailures, &str),
     ) -> Result<Look, Failed> {
         let (name, branch, change) = (&on.name, &entry.branch, &on.change);
         let words = queue_words(&on.ways);
@@ -484,13 +508,20 @@ impl Line {
             let waiting = on.say(Now::Waiting, Next::Wait(On::Checks), "checks running");
             return Ok(waiting.because(format!("{name}’s checks are running.")));
         }
-        if sum.outcome == Outcome::None && self.appearing(entry, on, &notes).await? {
+        if sum.outcome == Outcome::None && self.appearing(entry, on, (&notes, there)).await? {
             let waiting = on.say(
                 Now::Waiting,
                 Next::Wait(On::ChecksStarting),
                 "checks starting",
             );
             return Ok(waiting.because(format!("{name}’s checks haven’t started after its push.")));
+        }
+        let checks = (sum, there);
+        if let Some(waiting) = self
+            .unreported((project_id, entry), on, checks, None)
+            .await?
+        {
+            return Ok(waiting);
         }
         let why = format!("green: it goes in {branch}’s {words}");
         Ok(on.say(Now::Absent, Next::Enqueue, why))
@@ -502,7 +533,7 @@ impl Line {
         project_id: &str,
         (entry, line): (&Entry, &[Entry]),
         on: &Read,
-        (sum, counted): (&ChecksSum, &CheckFailures),
+        (sum, counted, there): (&ChecksSum, &CheckFailures, &str),
     ) -> Result<Look, Failed> {
         let (name, branch) = (&on.name, &entry.branch);
         let holding = self.ahead(project_id, entry, line).await?;
@@ -562,7 +593,9 @@ impl Line {
         if sum.outcome == Outcome::None {
             let updated = notes.last("updated");
             let lately = updated.is_some_and(|note| note.is_within(now, millis(CHECKS_APPEAR)));
-            if self.appearing(entry, on, &notes).await? || (on.by == Some(By::Althar) && lately) {
+            if self.appearing(entry, on, (&notes, there)).await?
+                || (on.by == Some(By::Althar) && lately)
+            {
                 let waiting = on.say(
                     Now::Waiting,
                     Next::Wait(On::ChecksStarting),
@@ -572,6 +605,11 @@ impl Line {
                     format!("{name}’s checks haven’t started since it was brought up to date.");
                 return Ok(waiting.on(&base).because(reason));
             }
+        }
+        let checks = (sum, there);
+        let unreported = self.unreported((project_id, entry), on, checks, Some(&base));
+        if let Some(waiting) = unreported.await? {
+            return Ok(waiting);
         }
         // A press merges only the head the person saw: where auto-merge takes no head (Data Center's takes no version of it), a
         // press merges plainly, at its version, once green.
@@ -618,13 +656,21 @@ impl Line {
     }
 
     /// Whether its head's checks may still be to come after its push.
-    async fn appearing(&self, entry: &Entry, on: &Read, notes: &Notes) -> Result<bool, ReadError> {
+    async fn appearing(
+        &self,
+        entry: &Entry,
+        on: &Read,
+        (notes, there): (&Notes, &str),
+    ) -> Result<bool, ReadError> {
         let (Some(task), Some(head)) = (entry.task_id.clone(), on.change.head_sha.clone()) else {
             return Ok(false);
         };
         let (url, known) = (on.change.url.clone(), notes.last("checks_seen").is_some());
+        let there = there.to_owned();
         let pushed = self
-            .read(move |connection| pushed_unread(connection, (&task, &url, &head), known))
+            .read(move |connection| {
+                pushed_unread(connection, (&task, &url, &head), known, Some(there))
+            })
             .await?;
         let since = pushed
             .and_then(|at| date_parse(&at))
