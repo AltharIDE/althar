@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 pub const STARTS: i64 = 1_793_610_000_000;
 
 pub const DEVICE: &str = "dev_00000000000000000000000000000001";
+/// The launch.
+pub const LAUNCH: &str = "rt_00000000000000000000000000000001";
 pub const PERSON: &str = "act_00000000000000000000000000000001";
 
 /// The cases of a file of vectors: each its name, what it is given and what comes of it.
@@ -81,7 +83,8 @@ impl Ground {
             env,
             ..Computer::here()
         };
-        let packages = std::path::PathBuf::from("/nowhere");
+        // Empty, unless a test puts the agents' own programs there.
+        let packages = kept.path().join("packages");
         let registry = Registry::new(computer.clone(), Adapters::new("node", packages)).unwrap();
         let accounts = (said["noRoot"] != true).then(|| format!("{at}/accounts"));
         let base = Base {
@@ -90,7 +93,11 @@ impl Ground {
             instance: Arc::new(instance()),
             agents: Agents::new(registry.agents().iter().cloned()),
             computer: Arc::new(computer),
-            roots: Arc::new(Roots { accounts }),
+            launch: Arc::from(LAUNCH),
+            roots: Arc::new(Roots {
+                accounts,
+                probe: Some(format!("{at}/probe")),
+            }),
             spawner: Arc::new(Lanes::new()),
             background: Background::new(clock.shared()),
             scope: Arc::new(Scope::new()),
@@ -113,6 +120,37 @@ impl Ground {
     /// Its store's file.
     pub fn store(&self) -> std::path::PathBuf {
         self.kept.path().join("althar.db")
+    }
+
+    /// Puts Claude Code's and Codex's own programs where Althar brings them, so each is here to be started.
+    pub fn with_programs(&self) {
+        let arch = &self.base.computer.arch;
+        let target = match arch.as_str() {
+            "arm64" => "aarch64-unknown-linux-musl",
+            _ => "x86_64-unknown-linux-musl",
+        };
+        let packages = [
+            ("@agentclientprotocol/claude-agent-acp".to_owned(), None),
+            ("@anthropic-ai/claude-agent-sdk".to_owned(), None),
+            (
+                format!("@anthropic-ai/claude-agent-sdk-linux-{arch}"),
+                Some("claude".to_owned()),
+            ),
+            ("@agentclientprotocol/codex-acp".to_owned(), None),
+            ("@openai/codex".to_owned(), None),
+            (
+                format!("@openai/codex-linux-{arch}"),
+                Some(format!("vendor/{target}/bin/codex")),
+            ),
+        ];
+        for (name, program) in packages {
+            let folder = self.kept.path().join("packages/node_modules").join(name);
+            place(&folder, "package.json", Some("{}"));
+            if let Some(program) = program {
+                place(&folder, &program, Some("#!/bin/sh\n"));
+                runs(&folder.join(program));
+            }
+        }
     }
 
     /// As a runtime started again has it: what ran in the background before is over.
@@ -160,9 +198,14 @@ fn place(at: &Path, path: &str, holds: Option<&str>) {
     }
     std::fs::write(&there, holds).unwrap();
     if path.starts_with("bin/") {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(there, std::fs::Permissions::from_mode(0o755)).unwrap();
+        runs(&there);
     }
+}
+
+/// Lets a file be run.
+fn runs(file: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Puts a case's rows in its store, past the ledger and what a table refers to: a seed is what is there already.
@@ -249,6 +292,19 @@ pub fn said(value: &Value, folder: &str) -> Value {
     }
     out.push_str(rest);
     serde_json::from_str(&out).unwrap()
+}
+
+/// Every number as JavaScript has them: one kind, so 40 and 40.0 are the same.
+pub fn numbers(value: Value) -> Value {
+    match value {
+        Value::Number(number) => json!(number.as_f64()),
+        Value::Array(all) => all.into_iter().map(numbers).collect(),
+        Value::Object(fields) => {
+            let fields = fields.into_iter();
+            Value::Object(fields.map(|(name, value)| (name, numbers(value))).collect())
+        }
+        other => other,
+    }
 }
 
 /// That a case came out as the vector says, and where it didn't.

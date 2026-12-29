@@ -27,13 +27,13 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::accounts::copilot;
-use crate::support::{Ground, refusal, said, same, vectors};
+use crate::support::{Ground, numbers, refusal, said, same, vectors};
 
 const VECTORS: &str = include_str!("../vectors/plan-usage.json");
 
 /// The sources as a case says they answer, and what was asked of them.
 #[derive(Default)]
-struct Told {
+pub struct Told {
     folder: String,
     answers: Mutex<Value>,
     asked: Mutex<Vec<String>>,
@@ -350,19 +350,6 @@ async fn reads_the_plans_as_the_typescript_does() {
         windows_read(&mut mine);
         windows_read(&mut output);
         same(&name, &numbers(mine), &numbers(output));
-    }
-}
-
-/// Every number as JavaScript has them: one kind, so 40 and 40.0 are the same.
-fn numbers(value: Value) -> Value {
-    match value {
-        Value::Number(number) => json!(number.as_f64()),
-        Value::Array(all) => all.into_iter().map(numbers).collect(),
-        Value::Object(fields) => {
-            let fields = fields.into_iter();
-            Value::Object(fields.map(|(name, value)| (name, numbers(value))).collect())
-        }
-        other => other,
     }
 }
 

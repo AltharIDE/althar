@@ -14,50 +14,15 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::first;
 use althar_wire::generated::{PresetParts, PresetTuning};
 
-use crate::preset_parts::{of_plan, parts_json};
+use crate::preset_parts::{self, BuiltIn, of_plan, parts_json};
 
 /// The kind it is refused by, where it isn't there.
 const KIND: &str = "preset";
 
-/// A preset Althar has built in, as far as tuning it reads it: its id, its name and its brief.
-struct BuiltIn {
-    id: &'static str,
-    name: &'static str,
-    brief: &'static str,
-}
-
-const BUILT_IN: [BuiltIn; 5] = [
-    BuiltIn {
-        id: "builtin:chat",
-        name: "Chat",
-        brief: "",
-    },
-    BuiltIn {
-        id: "builtin:change",
-        name: "Change",
-        brief: "",
-    },
-    BuiltIn {
-        id: "builtin:small-change",
-        name: "Small change",
-        brief: "",
-    },
-    BuiltIn {
-        id: "builtin:review",
-        name: "Review a PR",
-        brief: "",
-    },
-    BuiltIn {
-        id: "builtin:prototype",
-        name: "Prototype",
-        brief: "A prototype: show the idea working, quickly. Its effort follows its size.",
-    },
-];
-
 /// The built-in preset of an id, or of a name however it is written.
-fn built_in(id: &str) -> Result<&'static BuiltIn, ActError> {
+fn built_in(id: &str) -> Result<BuiltIn, ActError> {
     let named = js::trim(id).to_lowercase();
-    (BUILT_IN.iter())
+    (preset_parts::built_in().into_iter())
         .find(|one| one.id == id || one.name.to_lowercase() == named)
         .ok_or_else(|| ActError::not_found(KIND, id))
 }
@@ -120,7 +85,8 @@ pub fn tune(writing: &Writing<'_>, id: &str, tuning: &PresetTuning) -> Result<()
         let value = value.as_ref()?.as_deref().map(js::trim)?;
         (!value.is_empty()).then(|| value.to_owned())
     };
-    let brief = (tuning.brief.as_deref().map(js::trim)).filter(|brief| *brief != preset.brief);
+    let brief =
+        (tuning.brief.as_deref().map(js::trim)).filter(|brief| *brief != preset.parts.brief);
     let kept = fields! {
         "lead" if said(&tuning.lead),
         "reviewer" if said(&tuning.reviewer),

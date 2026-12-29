@@ -3,7 +3,9 @@
 //! is what Althar keeps of it, and what it makes of the two.
 
 pub mod accounts;
+pub mod installs;
 pub mod models;
+pub mod reaching;
 
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -83,6 +85,9 @@ fn unknown_agent(id: &str) -> ActError {
 pub struct Roots {
     /// The folders it makes for accounts; none where it can make none.
     pub accounts: Option<String>,
+    /// Where an agent is asked its models, where the system's temporary folder isn't the one the device sees too (a
+    /// Flatpak's).
+    pub probe: Option<String>,
 }
 
 /// What these modules stand on. Cloning it shares it.
@@ -94,6 +99,8 @@ pub struct Base {
     pub reads: Reads,
     /// Which workspace this is.
     pub instance: Arc<Instance>,
+    /// This launch's id.
+    pub launch: Arc<str>,
     /// The agents there are.
     pub agents: Agents,
     /// This computer, and the environment Althar runs in.

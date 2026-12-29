@@ -74,7 +74,12 @@ const fake = <A>(value: unknown) => value as A
 export const definitions: ReadonlyArray<AgentDefinition> = Object.values(agents)
 
 /** Runs `work` over a new store and folder; what it gives, as JSON, with ids and the folder said as above. */
-export const overGround = <A, E, R>(ground: Ground, work: (folder: string) => Effect.Effect<A, E, R>) =>
+export const overGround = <A, E, R>(
+  ground: Ground,
+  work: (folder: string) => Effect.Effect<A, E, R>,
+  /** How an agent is reached; none is, where the case asks none anything. */
+  reach: (agentId: string) => AgentEntry['transport'] = () => () => fake<ReturnType<AgentEntry['transport']>>(undefined),
+) =>
   Effect.gen(function* () {
     const folder = yield* Effect.acquireRelease(
       Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'althar-agent-vectors-')))),
@@ -106,7 +111,7 @@ export const overGround = <A, E, R>(ground: Ground, work: (folder: string) => Ef
     )
     const list: ReadonlyArray<AgentEntry> = definitions.map((definition) => ({
       definition,
-      transport: () => fake<ReturnType<AgentEntry['transport']>>(undefined),
+      transport: reach(definition.id),
     }))
     const store = Layer.mergeAll(
       Ledger.layer,

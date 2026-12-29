@@ -21,7 +21,6 @@ import { DEVICE, type Ground, overGround, STARTS } from '../../support/agentVect
  */
 
 const { vector, kept } = vectors(new URL('../../../../../apps/runtime/crates/place/tests/vectors/accounts.json', import.meta.url))
-afterAll(kept)
 
 /** What is done: an account named by its place among all there ever were, removed ones too, in the order they were made. */
 type Step =
@@ -127,7 +126,9 @@ const HOMES = {
 const signsOut = '#!/bin/sh\nexit 0\n'
 const refuses = '#!/bin/sh\nexit 3\n'
 
-describe('accounts, as vectors', () => {
+describe.skipIf(process.platform === 'win32')('accounts, as vectors', () => {
+  afterAll(kept)
+
   case_(
     'an agent has its usual account from the first time it is asked for, and only once',
     {

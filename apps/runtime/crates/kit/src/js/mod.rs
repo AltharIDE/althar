@@ -5,6 +5,10 @@
 pub mod pattern;
 
 use std::cmp::Ordering;
+use std::sync::LazyLock;
+
+use icu_collator::options::CollatorOptions;
+use icu_collator::{Collator, CollatorBorrowed};
 
 pub use pattern::{Pattern, patterns};
 
@@ -32,6 +36,20 @@ pub fn slice_to(text: &str, end: usize) -> String {
     taken
 }
 
+/// `text.slice(from, to)`, both counted from its start in UTF-16 units; a character it cuts in half reads as in
+/// [`slice_to`].
+pub fn slice(text: &str, from: usize, to: usize) -> String {
+    let units = text.encode_utf16();
+    let taken: Vec<u16> = units.skip(from).take(to.saturating_sub(from)).collect();
+    String::from_utf16_lossy(&taken)
+}
+
+/// `text.slice(-units)`: its last units.
+pub fn slice_last(text: &str, units: usize) -> String {
+    let all = length(text);
+    slice(text, all.saturating_sub(units), all)
+}
+
 /// What JavaScript takes as white space: its white space and line terminators (`\s`, `trim`).
 pub fn is_space(character: char) -> bool {
     matches!(
@@ -57,6 +75,23 @@ pub fn trim(text: &str) -> &str {
 /// wrote, whose order is their language's.
 pub fn compare_plain(a: &str, b: &str) -> Ordering {
     a.cmp(b)
+}
+
+/// How `toSorted()` orders two texts: by their UTF-16 units.
+pub fn by_units(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+/// How `a.localeCompare(b)` orders two texts: by ICU's root order, which is English's. The TypeScript goes by the
+/// computer's language, whose order of the letters names are written in is nearly always the same.
+pub fn by_language(a: &str, b: &str) -> Ordering {
+    static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> =
+        LazyLock::new(|| Collator::try_new(Default::default(), CollatorOptions::default()).ok());
+    match &*COLLATOR {
+        Some(collator) => collator.compare(a, b),
+        // Its data is compiled in, so there is always one; by their units otherwise.
+        None => by_units(a, b),
+    }
 }
 
 /// `Date.parse(text)` of a time as Althar writes them (`2026-11-01T10:00:00.000Z`), in milliseconds; none where it is
@@ -152,5 +187,21 @@ mod tests {
         ] {
             assert_eq!(date_parse(not), None, "{not}");
         }
+    }
+
+    #[test]
+    fn orders_text_as_javascript_does() {
+        // By units a character past the first plane comes before U+FF5E, though its code point is larger.
+        assert_eq!(by_units("😀", "～"), Ordering::Less);
+        let mut names = [
+            "b", "B", "a-b", "a/b", "a_b", "ab", "A", "é", "f", "10", "9",
+        ];
+        names.sort_by(|a, b| by_language(a, b));
+        assert_eq!(
+            names,
+            [
+                "10", "9", "A", "a_b", "a-b", "a/b", "ab", "b", "B", "é", "f"
+            ]
+        );
     }
 }

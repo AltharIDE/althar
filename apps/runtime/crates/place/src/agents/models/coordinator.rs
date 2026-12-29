@@ -1,0 +1,122 @@
+//! The same coordinator for conversation and permission judgments (packages/runtime/src/agents/models/coordinatorChoice.ts):
+//! its last choice here, else the last agent used, of those not turned off.
+
+use althar_agents::registry::Agent;
+use althar_agents::sign_in::SignInStatus;
+use althar_record::Lane;
+use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, ReadError};
+
+use super::preferences::{agents_off, blocked_models};
+use crate::agents::accounts::limits::Limits;
+
+/// The agent a project's coordinator runs on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coordinator {
+    /// Its thread.
+    pub thread_id: String,
+    /// The agent.
+    pub agent_id: String,
+    /// Its name.
+    pub agent_name: String,
+    /// The model; none for its own default.
+    pub model: Option<String>,
+    /// The effort; none for its own.
+    pub effort: Option<String>,
+    /// It can run here.
+    pub available: bool,
+}
+
+struct Last {
+    agent_id: String,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+const OF: &str = "SELECT agent_id, model, effort FROM provider_sessions WHERE thread_id = ?1
+    ORDER BY started_at DESC, rowid DESC LIMIT 1";
+const ANY: &str = "SELECT agent_id, model, effort FROM provider_sessions
+    ORDER BY started_at DESC, rowid DESC LIMIT 1";
+
+/// The one to suggest for a project; none where every agent is turned off.
+pub async fn suggested_coordinator(
+    limits: &Limits,
+    project_id: &str,
+) -> Result<Option<Coordinator>, ActError> {
+    let base = limits.base();
+    let of = [project_id.to_owned(), base.instance.person_id.to_string()];
+    let read = base.reads.run(Lane::Interactive, move |connection| {
+        let thread = first(
+            connection,
+            "SELECT id FROM threads WHERE project_id = ?1 AND kind = 'coordinator' AND owner_actor_id = ?2",
+            [&of[0], &of[1]],
+            |row| row.get::<_, String>(0),
+        )?;
+        let thread = thread.ok_or_else(|| ReadError::not_found("project", &of[0]))?;
+        let last = |row: &rusqlite::Row<'_>| {
+            Ok(Last {
+                agent_id: row.get(0)?,
+                model: row.get(1)?,
+                effort: row.get(2)?,
+            })
+        };
+        let last = match first(connection, OF, [&thread], last)? {
+            Some(here) => Some(here),
+            None => first(connection, ANY, [], last)?,
+        };
+        Ok((thread, last, agents_off(connection)?))
+    });
+    let (thread_id, last, off) = read.await?;
+    let sign_ins = &limits.parts().sign_ins;
+    // Never one the person turned off. Where the last is off, the first of the rest that can run here (installed, and not
+    // signed out), in the agents' order; with none, the first not off, which says it isn't available. One the person left on
+    // is kept as it was, available or not, as the judge then asks the person rather than another model.
+    let mut on = base.agents.all();
+    on.retain(|agent| !off.contains(&agent.id));
+    let last_off = last
+        .as_ref()
+        .is_some_and(|last| off.contains(&last.agent_id));
+    let was = |agent: &&std::sync::Arc<Agent>| {
+        last.as_ref().is_some_and(|last| last.agent_id == agent.id)
+    };
+    let mut entry = on.iter().find(was);
+    // Where none of the rest can run, the one named is a fallback that failed those checks: never said to be available.
+    let mut failed = false;
+    if last_off {
+        entry = None;
+        for agent in &on {
+            if limits.is_installed(agent).await
+                && sign_ins.of(&agent.id, false).await != SignInStatus::SignedOut
+            {
+                entry = Some(agent);
+                break;
+            }
+        }
+        failed = entry.is_none();
+    }
+    let Some(agent) = entry.or_else(|| on.first()) else {
+        return Ok(None);
+    };
+    let status = sign_ins.of(&agent.id, false).await;
+    let id = agent.id.clone();
+    let blocked = base.reads.run(Lane::Interactive, move |connection| {
+        blocked_models(connection, &id)
+    });
+    let blocked = blocked.await?;
+    let again = last.filter(|last| {
+        let is_blocked = last
+            .model
+            .as_ref()
+            .is_some_and(|model| blocked.contains(model));
+        last.agent_id == agent.id && !is_blocked
+    });
+    let (model, effort) = again.map_or((None, None), |last| (last.model, last.effort));
+    Ok(Some(Coordinator {
+        thread_id,
+        agent_id: agent.id.clone(),
+        agent_name: agent.name.clone(),
+        model,
+        effort,
+        available: !failed && status != SignInStatus::SignedOut,
+    }))
+}

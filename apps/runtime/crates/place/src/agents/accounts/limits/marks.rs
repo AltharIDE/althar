@@ -1,7 +1,7 @@
 //! Whether an account is out of usage now, until when, and how much room its plan has left, by what the store kept of it.
 
 use althar_agents::dates::{date_parse, iso};
-use althar_agents::usage::{WindowKind, left_of, stops_work, tightest_window};
+use althar_agents::usage::{UsageWindow, WindowKind, left_of, stops_work, tightest_window};
 use althar_kit::clock::iso_of_millis;
 use althar_record::json::Json;
 use althar_rt_store::ReadError;
@@ -191,26 +191,51 @@ fn recovered(
         }))
 }
 
-/// An account's room, from the windows PlanUsage last kept for it, for a model where one is named: a window past its reset
-/// has started again. None where nothing is read.
-pub fn room_of(
-    connection: &Connection,
-    agent_id: &str,
-    account_id: &str,
-    model: Option<&str>,
-    now: i64,
-) -> Result<Option<Room>, ReadError> {
-    let Some((windows, _)) = reading(connection, account_id)? else {
-        return Ok(None);
-    };
-    let windows = kept_windows(&windows)?;
-    let windows: Vec<_> = windows.into_iter().map(|one| one.window).collect();
-    Ok(tightest_window(&windows, now, model).map(|tightest| Room {
-        agent_id: agent_id.to_owned(),
-        account_id: account_id.to_owned(),
-        left_percent: left_of(tightest),
-        resets_at: tightest.resets_at.clone(),
-        kind: tightest.kind,
-        label: tightest.label.clone(),
-    }))
+/// What the store kept of an account's usage: whether it is out, and its plan's windows as last read, by which its room is
+/// told for any model.
+#[derive(Clone, Debug, Default)]
+pub struct Marks {
+    agent_id: String,
+    account_id: String,
+    /// Out now.
+    pub out: Option<Out>,
+    /// None where nothing is read.
+    windows: Option<Vec<UsageWindow>>,
+}
+
+impl Marks {
+    /// Those of an account.
+    pub fn of(
+        connection: &Connection,
+        agent_id: &str,
+        account_id: &str,
+        now: i64,
+    ) -> Result<Self, ReadError> {
+        let windows = match reading(connection, account_id)? {
+            Some((windows, _)) => {
+                let kept = kept_windows(&windows)?.into_iter();
+                Some(kept.map(|one| one.window).collect())
+            }
+            None => None,
+        };
+        Ok(Self {
+            agent_id: agent_id.to_owned(),
+            account_id: account_id.to_owned(),
+            out: out_of(connection, agent_id, account_id, now)?,
+            windows,
+        })
+    }
+
+    /// Its room, for a model where one is named: a window past its reset has started again. None where nothing is read.
+    pub fn room(&self, model: Option<&str>, now: i64) -> Option<Room> {
+        let tightest = tightest_window(self.windows.as_ref()?, now, model)?;
+        Some(Room {
+            agent_id: self.agent_id.clone(),
+            account_id: self.account_id.clone(),
+            left_percent: left_of(tightest),
+            resets_at: tightest.resets_at.clone(),
+            kind: tightest.kind,
+            label: tightest.label.clone(),
+        })
+    }
 }

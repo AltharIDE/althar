@@ -28,7 +28,6 @@ import { type Ground, overGround } from '../../support/agentVectors'
  */
 
 const { vector, kept } = vectors(new URL('../../../../../apps/runtime/crates/place/tests/vectors/plan-usage.json', import.meta.url))
-afterAll(kept)
 
 /** What the sources answer from here on: an agent's channel by its id, an endpoint by its own. */
 interface Answers {
@@ -287,7 +286,9 @@ const OUT: ReadonlyArray<Step> = [
   ],
 ]
 
-describe('plan usage, as vectors', () => {
+describe.skipIf(process.platform === 'win32')('plan usage, as vectors', () => {
+  afterAll(kept)
+
   case_(
     'Codex’s windows, read from its app-server, kept, and read again in their time',
     ['codex'],

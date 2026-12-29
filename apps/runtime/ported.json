@@ -652,6 +652,95 @@
       "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"]
     },
+    "packages/runtime/tests/agents/accounts/limits.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "holding a step until the reset, asking the person and handing on need sessions; which account, agent and model work goes to is here"
+    },
+    "packages/runtime/tests/agents/accounts/limitWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/plan-usage.json"],
+      "owed": "the words in a thread, with the sessions that say them"
+    },
+    "packages/runtime/tests/agents/accounts/limitsElsewhere.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "carrying a step on, with the sessions"
+    },
+    "packages/runtime/tests/agents/accounts/limitsFreshReading.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/place/tests/agents/usage.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json", "apps/runtime/crates/place/tests/vectors/plan-usage.json"],
+      "owed": "asking the plan again before a hand-on, with the sessions"
+    },
+    "packages/runtime/tests/agents/accounts/steering.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "starting, waiting and asking, with the workflow; the room each account has is here"
+    },
+    "packages/runtime/tests/agents/accounts/accountStrategies.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "keeping a conversation on its account as it starts, with the sessions"
+    },
+    "packages/runtime/tests/agents/accounts/signedOutStart.test.ts": {
+      "owed": "with the sessions, whose start it is"
+    },
+    "packages/runtime/tests/agents/models/modelVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
+    },
+    "packages/runtime/tests/agents/models/modelNameVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
+    },
+    "packages/runtime/tests/agents/models/accountModels.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "running a step on an account that offers its model, with the sessions"
+    },
+    "packages/runtime/tests/agents/models/modelChoice.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs", "apps/runtime/crates/place/tests/agents/model_names.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json", "apps/runtime/crates/place/tests/vectors/model-names.json"],
+      "owed": "the agents' own tools that name a model, with the tools"
+    },
+    "packages/runtime/tests/agents/models/modelFactsList.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs", "apps/runtime/crates/place/src/agents/models/facts.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
+    },
+    "packages/runtime/tests/agents/models/modelGone.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "asking again and handing on as a start fails, with the sessions"
+    },
+    "packages/runtime/tests/agents/models/modelMaker.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/model_names.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/model-names.json"]
+    },
+    "packages/runtime/tests/agents/models/modelRooms.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
+    },
+    "packages/runtime/tests/agents/models/modelless.test.ts": {
+      "owed": "with the sessions, whose starts and restarts they are"
+    },
+    "packages/runtime/tests/agents/models/models.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "a session's own model and effort as it starts and changes, with the sessions"
+    },
+    "packages/runtime/tests/agents/models/modelsUsable.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
+    },
+    "packages/runtime/tests/agents/models/presetModels.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"],
+      "owed": "applying a preset to a plan, with the plans"
+    },
+    "packages/runtime/tests/agents/models/presetWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
+    },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     },

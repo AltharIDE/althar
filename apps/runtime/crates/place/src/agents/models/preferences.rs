@@ -2,10 +2,27 @@
 //! packages/runtime/src/agents/models/preferences.ts): the agents they turned off as a whole and the models they switched
 //! off, and a model's default effort, which a session on it starts at unless the plan or the person picks another.
 
-use althar_record::{WriteError, Writing, sql};
+use althar_domain::AggregateType;
+use althar_record::{Change, WriteError, Writing, sql};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use rusqlite::Connection;
+
+/// Writes what the person prefers of an agent and its models, and tells the windows of it.
+pub fn prefer(
+    writing: &Writing<'_>,
+    agent_id: &str,
+    write: impl FnOnce(&Writing<'_>) -> Result<(), WriteError>,
+) -> Result<(), WriteError> {
+    write(writing)?;
+    writing.notify(&Change {
+        project_id: None,
+        aggregate_type: AggregateType::ModelPreference,
+        aggregate_id: agent_id,
+        revision: 1,
+    })?;
+    Ok(())
+}
 
 /// The models of an agent the person switched off (ADR-015), by the agent's ids for them.
 pub fn blocked_models(connection: &Connection, agent_id: &str) -> Result<Vec<String>, ReadError> {

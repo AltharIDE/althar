@@ -115,7 +115,6 @@ dependencies = [
  "althar-kit",
  "base64 0.22.1",
  "futures-util",
- "icu_collator",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -131,6 +130,7 @@ name = "althar-kit"
 version = "0.0.0"
 dependencies = [
  "futures-util",
+ "icu_collator",
  "jiff 1.1.1",
  "libc",
  "regex",
@@ -250,7 +250,9 @@ dependencies = [
  "althar-web",
  "althar-wire",
  "futures-util",
+ "getrandom 0.4.3",
  "jiff 1.1.1",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
