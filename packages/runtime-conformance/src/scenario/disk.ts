@@ -22,6 +22,26 @@ const mode = (bits: number) => (bits & 0o777).toString(8)
 const digest = (bytes: Uint8Array) =>
   bytes.length <= 400 ? Buffer.from(bytes).toString('utf8') : createHash('sha256').update(bytes).digest('hex')
 
+/**
+ * An index of git's kept beside its repositories, as what it stages: the rest of it is when git looked at each file, and
+ * which one that is on this disk. None where a file is no index, or one written in a way git doesn't by default.
+ */
+export const stagedIn = (bytes: Buffer): ReadonlyArray<string> | null => {
+  if (bytes.length < 12 || bytes.toString('latin1', 0, 4) !== 'DIRC' || bytes.readUInt32BE(4) !== 2) return null
+  const staged: Array<string> = []
+  let at = 12
+  for (let left = bytes.readUInt32BE(8); left > 0; left -= 1) {
+    const end = bytes.indexOf(0, at + 62)
+    const stage = (bytes.readUInt16BE(at + 60) >> 12) & 3
+    staged.push(
+      `${bytes.readUInt32BE(at + 24).toString(8)} ${bytes.toString('hex', at + 40, at + 60)} ${stage} ${bytes.toString('utf8', at + 62, end)}`,
+    )
+    // Each is padded with one to eight zeros, to a whole eight bytes.
+    at += (end - at + 8) & ~7
+  }
+  return staged
+}
+
 /** What git says at `path`, or that it won't. */
 const said = (home: Home, path: string, ...args: ReadonlyArray<string>) => {
   try {
@@ -61,7 +81,8 @@ export const diskOf = (home: Home): Readonly<Record<string, unknown>> => {
       return
     }
     if (!found.isDirectory()) {
-      disk[at] = `${mode(found.mode)} ${digest(readFileSync(path))}`
+      const bytes = readFileSync(path)
+      disk[at] = { mode: mode(found.mode), holds: stagedIn(bytes) ?? digest(bytes) }
       return
     }
     disk[at] = `folder ${mode(found.mode)}`
