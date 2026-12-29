@@ -1,8 +1,8 @@
-import { agents } from '@althar/provider-adapters'
+import { agents, heldFor } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 
 import { COMPACT } from '../../src/sessions/briefs/compact'
-import { asTold, heldFor } from '../../src/sessions/state'
+import { asTold } from '../../src/sessions/state'
 
 /*
  * What keeps an agent asking, from the registry, as a session starts and a

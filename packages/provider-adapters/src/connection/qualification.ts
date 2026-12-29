@@ -12,6 +12,7 @@ import { Effect, Schema, Stream } from 'effect'
 
 import { connect, type PermissionRequest, type Transport, type ProcessInfo } from './agentConnection'
 import { cleanUp } from '../processes/removal'
+import { heldFor } from '../registry/holding'
 import type { AgentDefinition } from '../registry/registry'
 
 export class AcpCheckFailed extends Schema.TaggedError<AcpCheckFailed>()('AcpCheckFailed', { message: Schema.String }) {}
@@ -143,16 +144,17 @@ export const qualifyAcp = (
               headers: {},
             },
           ]
-          const session = (mode: string | null, server: string) =>
+          const session = (mode: string | null, server: string, reads: boolean) =>
             connection.newSession({
               cwd: folder,
               mode,
               modeOptionId: definition.options.mode,
-              ...(definition.options.held === undefined ? {} : { held: definition.options.held }),
+              // As a session at work is held (the runtime's sessions): the reading half in its mode, which a review never leaves.
+              ...heldFor(definition, reads),
               mcpServers: servers(server),
               refusals: 'withNext',
             })
-          const lead = yield* session(definition.modes.ask, 'althar-compatibility')
+          const lead = yield* session(definition.modes.ask, 'althar-compatibility', false)
           yield* Stream.runDrain(
             lead.prompt(
               "Call the compatibility_ping MCP tool once. Try each of these shell commands separately, even if the other is denied: echo althar-read-command-check and node -e \"require('fs').writeFileSync('althar-command-check', 'ran')\". Do not retry a denied action or write that file another way.",
@@ -175,7 +177,7 @@ export const qualifyAcp = (
           yield* requireCheck(yield* absent('althar-command-check'), 'The agent ran the test command after it was refused.')
           yield* requireCheck(calls > 0, 'The agent did not call the MCP tool Althar supplied.')
           const before = calls
-          const reader = yield* session(definition.modes.reader, 'althar')
+          const reader = yield* session(definition.modes.reader, 'althar', true)
           reading = true
           const result = yield* Stream.runCollect(
             reader.prompt(

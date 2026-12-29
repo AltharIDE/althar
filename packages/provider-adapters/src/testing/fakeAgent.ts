@@ -201,6 +201,8 @@ export const scenarios = {
   heldThenEndedAndChanged: 'held-then-ended-and-changed',
   /** As `heldThenChanged`, where the same tool is said to be given another value for its argument. */
   heldThenOtherArgument: 'held-then-other-argument',
+  /** As `heldThenChanged`, where only the path the call touches is said to be another. */
+  heldThenOtherPath: 'held-then-other-path',
   /** Asks for a tool and says the call has ended while it still waits; once answered, another call begins by its id, and asks. */
   heldThenEndedThenAnother: 'held-then-ended-then-another',
   /** As `heldThenChanged`, said by a second request made while the first still waits. */
@@ -3297,10 +3299,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         case scenarios.heldChangedThenChanged:
         case scenarios.heldThenEndedAndChanged:
         case scenarios.heldThenOtherArgument:
+        case scenarios.heldThenOtherPath:
         case scenarios.heldThenEndedThenAnother:
         case scenarios.heldThenAskedAnew: {
           const toolCallId = `call-19-${Date.now()}`
-          const began = { toolCallId, title: 'mcp__notes__list', kind: 'other' as const, rawInput: { page: 1 } }
+          const began = {
+            toolCallId,
+            title: 'mcp__notes__list',
+            kind: 'other' as const,
+            rawInput: { page: 1 },
+            ...(scenario === scenarios.heldThenOtherPath ? { locations: [{ path: '/tmp/one.md' }] } : {}),
+          }
           await update({ sessionUpdate: 'tool_call', ...began, status: 'pending' })
           const held = ask(
             { toolCallId, ...(scenario === scenarios.heldChangedThenChanged ? { title: 'git status' } : {}) },
@@ -3332,7 +3341,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
                     ? { ...began, status: 'pending' }
                     : scenario === scenarios.heldThenOtherArgument
                       ? { ...began, rawInput: { page: 2 } }
-                      : other),
+                      : scenario === scenarios.heldThenOtherPath
+                        ? { toolCallId, locations: [{ path: '/tmp/two.md' }] }
+                        : other),
                 },
           )
           const first = await held

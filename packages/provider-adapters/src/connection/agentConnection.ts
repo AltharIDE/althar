@@ -24,7 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { type CallSaid, heardOf, overtakes, personsCallOf, replacesArguments, type Said, streams } from '../servers/callSaid'
+import { type CallSaid, heardOf, overtakes, personsCallOf, replacesArguments, replacesPaths, type Said, streams } from '../servers/callSaid'
 import { altharToolOf, type McpCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
@@ -546,13 +546,13 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       return found
     }
 
-    /** The requests about each call still being decided, by session and call: what each was shown of its arguments, and how it is refused. */
-    const undecided = new Map<string, Set<{ readonly shown: unknown; readonly refuse: () => void }>>()
+    /** The requests about each call still being decided, by session and call: what each was shown of its arguments and paths, and how it is refused. */
+    const undecided = new Map<string, Set<{ readonly shown: PermissionRequest; readonly refuse: () => void }>>()
     /** The calls that ended while a request about them was still being decided: forgotten once the last of those is. */
     const endedUndecided = new Set<string>()
     /**
      * What is known of a call once a message has said its part. Where that makes it something else than was asked about, or
-     * the same tool given other arguments, what is still being decided is refused at once, so no answer to what it was lets
+     * the same tool given other arguments or paths, what is still being decided is refused at once, so no answer to what it was lets
      * through what it became. A call that never was an MCP call is held to neither (`servers/callSaid.ts`).
      */
     const heardNow = (key: string, own: Said, asks: boolean): CallSaid => {
@@ -560,8 +560,11 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const heard = heardOf(before, own, names, asks)
       calls.set(key, heard)
       const overtaken = overtakes(before, heard)
+      const streamed = !asks && streams(names)
+      const replaced = ({ rawInput, paths }: PermissionRequest) =>
+        replacesArguments(rawInput, own.input, streamed) || replacesPaths(paths, own.locations, streamed)
       for (const { shown, refuse } of [...(undecided.get(key) ?? [])])
-        if (overtaken || (heard.call !== undefined && replacesArguments(shown, own.input, !asks && streams(names)))) refuse()
+        if (overtaken || (heard.call !== undefined && replaced(shown))) refuse()
       return heard
     }
 
@@ -629,7 +632,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         dropped.abort()
       }
       const deciding = undecided.get(callKey) ?? new Set()
-      const undecidedHere = { shown: request.rawInput, refuse }
+      const undecidedHere = { shown: request, refuse }
       undecided.set(callKey, deciding.add(undecidedHere))
       // A decision that fails is a rejection: nothing runs that Althar did not allow.
       return Effect.runPromiseWith(context)(options.onPermission(request), { signal: dropped.signal })

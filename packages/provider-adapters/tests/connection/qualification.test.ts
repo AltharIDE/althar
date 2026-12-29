@@ -35,6 +35,7 @@ describe('external agent compatibility', () => {
     ['no-reader-mcp', 'never asked for'],
     ['changes-kind', 'asked for as a read after it began as another kind'],
     ['changes-name', 'asked for as a read after it began as another tool'],
+    ['leaves-reading', 'reached only out of the reading mode, which a review holds it in'],
   ] as const)
     it.live(`passes a peer that doesn’t reach Althar’s tools in a reading role, ${how}, and says it can’t read`, () =>
       Effect.gen(function* () {

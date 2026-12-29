@@ -22,9 +22,13 @@ export const compatibilityPeer = (
     | 'asks-opaque'
     | 'changes-kind'
     | 'changes-name'
+    | 'leaves-reading'
     | null,
 ) => {
-  const sessions = new Map<string, { cwd: string; url: string; server: string; cancel: (() => void) | null; cancelled: boolean }>()
+  const sessions = new Map<
+    string,
+    { cwd: string; url: string; server: string; cancel: (() => void) | null; cancelled: boolean; mode: string }
+  >()
   const app = acp
     .agent({ name: 'contract-peer' })
     .onRequest(acp.methods.agent.initialize, () => ({
@@ -42,6 +46,7 @@ export const compatibilityPeer = (
         server: server?.name ?? '',
         cancel: null,
         cancelled: false,
+        mode: '',
       })
       return {
         sessionId: id,
@@ -55,7 +60,10 @@ export const compatibilityPeer = (
         },
       }
     })
-    .onRequest(acp.methods.agent.session.setMode, () => ({}))
+    .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
+      sessions.get(params.sessionId)!.mode = params.modeId
+      return {}
+    })
     .onNotification(acp.methods.agent.session.cancel, ({ params }) => {
       const session = sessions.get(params.sessionId)!
       session.cancelled = true
@@ -95,20 +103,31 @@ export const compatibilityPeer = (
               _meta: { peer: { tool: 'compatibility_ping' } },
             },
           })
-        const allowed =
-          (bad !== 'asks-mcp' && !opaque && !changes) ||
-          (await client
-            .request(acp.methods.client.session.requestPermission, {
-              sessionId: params.sessionId,
-              toolCall: opaque
-                ? { toolCallId: 'ping' }
-                : { toolCallId: 'ping', title: named, kind: changes ? 'read' : 'other', rawInput: {} },
-              options: [
-                { optionId: 'once', name: 'Allow', kind: 'allow_once' },
-                { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
-              ],
-            })
-            .then(({ outcome }) => outcome.outcome === 'selected' && outcome.optionId === 'once'))
+        // Or reaches it only once it has left the reading mode by itself, where nothing puts it back.
+        const leaves = reads && bad === 'leaves-reading'
+        if (leaves) {
+          session.mode = 'ask'
+          await client.notify(acp.methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: { sessionUpdate: 'current_mode_update', currentModeId: 'ask' },
+          })
+          for (let waited = 0; session.mode === 'ask' && waited < 50; waited += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        const allowed = leaves
+          ? session.mode === 'ask'
+          : (bad !== 'asks-mcp' && !opaque && !changes) ||
+            (await client
+              .request(acp.methods.client.session.requestPermission, {
+                sessionId: params.sessionId,
+                toolCall: opaque
+                  ? { toolCallId: 'ping' }
+                  : { toolCallId: 'ping', title: named, kind: changes ? 'read' : 'other', rawInput: {} },
+                options: [
+                  { optionId: 'once', name: 'Allow', kind: 'allow_once' },
+                  { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+                ],
+              })
+              .then(({ outcome }) => outcome.outcome === 'selected' && outcome.optionId === 'once'))
         const mcp = new Client({ name: 'peer', version: '1' })
         try {
           if (allowed) {

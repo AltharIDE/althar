@@ -89,17 +89,27 @@ const servedIn = (meta: unknown): Served | undefined => {
   return typeof name === 'string' && name !== '' ? { name, source: server?.['source'] } : undefined
 }
 
-/** Whether a title is one an agent gives a call to this tool. */
-const titles = (title: string, call: McpCall) => {
+/** The same server and the same tool, each by itself, for a title that says where one ends and the other begins. */
+const apart = (one: McpCall, other: McpCall) => written(one.server) === written(other.server) && one.tool === other.tool
+
+/**
+ * Whether a title is one an agent gives a call to this tool. `name` is the tool's whole name, where Claude Code's bridge says
+ * it: the bridge titles a call by it as `server: tool`, parted at its first `__` even where that is in the server's own name.
+ */
+const titles = (title: string, call: McpCall, name?: string) => {
+  if (title === `${call.server}: ${call.tool}` || title === `${call.server}_${call.tool}`) return true
+  const parted = name === undefined ? undefined : fromTitle(name)
+  if (parted !== undefined && title === `${parted.server}: ${parted.tool}`) return true
   const read = fromTitle(title)
-  return title === `${call.server}: ${call.tool}` || title === `${call.server}_${call.tool}` || (read !== undefined && like(read, call))
+  // A whole name says no more of where its server ends than the call's own does; `mcp.server.tool` does.
+  return read !== undefined && (title.startsWith('mcp__') ? like(read, call) : apart(read, call))
 }
 
 /** Whether a title, in a form agents title an MCP call by, names another than this one. Any other words only describe it. */
-const titlesAnother = (title: string, call: McpCall) => {
+const titlesAnother = (title: string, call: McpCall, name: string | undefined) => {
+  if (titles(title, call, name)) return false
   const [, server, tool] = /^([\w.-]+): ([\w.-]+)$/.exec(title) ?? []
-  const named = fromTitle(title) ?? (server === undefined || tool === undefined ? undefined : { server, tool })
-  return named !== undefined && !titles(title, call) && !like(named, call)
+  return fromTitle(title) !== undefined || (server !== undefined && tool !== undefined && !apart({ server, tool }, call))
 }
 
 /** Whether the server Claude Code says serves a call is another than the one it had, or than the one its tool's name says. */
@@ -137,6 +147,7 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   // Beside the tool's name from a bridge that doesn't shape the input, the input is the tool's own arguments, whatever they are.
   const restated = bridge?.call !== undefined && names !== 'input'
   const title = own.title?.trim() ?? ''
+  const served = names === 'meta' ? servedIn(own.meta) : undefined
   if (own.input !== undefined && own.input !== null && !restated) {
     const shaped = mcpCallInInput(own.input)
     if (shaped === undefined ? known.byInput === true : !exactly(shaped, call)) return 'call'
@@ -148,14 +159,16 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
     if (names === 'envelope' && own.kind !== 'other') return 'call'
   }
   // Beside the tool's own name, a title may be any words but another call's name.
-  if (names === 'meta' && restated) {
-    if (titlesAnother(title, call)) return 'call'
-  } else if (title !== '' && title !== said && !titles(title, call)) {
+  // The server said with it says where the name parts, for the title it began with too.
+  const toServer = served === undefined ? call : servedAs(call, { claudeCode: { mcpServer: served } })
+  const name = tool ?? known.tool
+  if (names === 'meta' && (restated || title === '')) {
+    if (titlesAnother(title === '' ? said : title, toServer, name)) return title === '' ? 'server' : 'call'
+  } else if (title !== '' && title !== said && !titles(title, toServer, name)) {
     // As it opens, a title may be only words beside a call named elsewhere, but not on a bridge that titles each by its tool.
     const strict = names === 'input' || names === 'envelope'
     if (known.call !== undefined || strict || fromTitle(title) !== undefined) return 'call'
   }
-  const served = names === 'meta' ? servedIn(own.meta) : undefined
   return served !== undefined && servedElsewhere(known.server, served, call) ? 'server' : undefined
 }
 
@@ -185,12 +198,14 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     (kept.call === undefined && (named === undefined || names === 'input') && mcpCallInInput(own.input) !== undefined)
   const { title, kind, rawInput, locations } = kept
   // A part of the input it was asked about with, sent late, takes nothing from it.
-  const late = !asks && kept.asked === true && rawInput !== undefined && streams(names) && !replacesArguments(rawInput, own.input, true)
+  const streamed = !asks && kept.asked === true && streams(names)
+  const late = streamed && rawInput !== undefined && !replacesArguments(rawInput, own.input, true)
+  const latePaths = streamed && locations !== undefined && !replacesPaths(pathsIn(locations), own.locations, true)
   return {
     ...(own.title ? { title: own.title } : title === undefined ? {} : { title }),
     ...(own.kind != null ? { kind: own.kind } : kind === undefined ? {} : { kind }),
     ...(own.input != null && !late ? { rawInput: own.input } : rawInput === undefined ? {} : { rawInput }),
-    ...(own.locations != null ? { locations: own.locations } : locations === undefined ? {} : { locations }),
+    ...(own.locations != null && !latePaths ? { locations: own.locations } : locations === undefined ? {} : { locations }),
     ...(call === undefined ? {} : { call: server === undefined ? call : servedAs(call, { claudeCode: { mcpServer: server } }) }),
     ...(byBridge ? { named: true } : {}),
     ...(byInput ? { byInput: true } : {}),
@@ -228,6 +243,15 @@ export const replacesArguments = (shown: unknown, now: unknown, streamed: boolea
   if (!isRecord(asked) || !isRecord(now)) return !isDeepStrictEqual(asked, now)
   if (!streamed && Object.keys(asked).some((key) => !(key in now))) return true
   return Object.entries(now).some(([key, value]) => !(key in asked) || !isDeepStrictEqual(asked[key], value))
+}
+
+const pathsIn = (locations: CallSaid['locations'] | null): ReadonlyArray<string> => (locations ?? []).map(({ path }) => path)
+
+/** As `replacesArguments`, of the paths a request being decided showed: one it didn't show, or one left out but as a part streamed late. */
+export const replacesPaths = (shown: ReadonlyArray<string>, now: Said['locations'], streamed: boolean): boolean => {
+  if (now === undefined || now === null) return false
+  const paths = pathsIn(now)
+  return paths.some((path) => !shown.includes(path)) || (!streamed && shown.some((path) => !paths.includes(path)))
 }
 
 /** The call to one of the person's servers a call is, for the rules and the thread: none where it only reads as one of Althar's. */

@@ -139,6 +139,24 @@ describe('a call said to be something else', () => {
       ).toEqual([undefined, true, true])
   })
 
+  const named = (tool: string, server?: string) => ({
+    claudeCode: { toolName: `mcp__${tool}`, ...(server === undefined ? {} : { mcpServer: { name: server, source: 'user' } }) },
+  })
+
+  it('is changed by the server a request reports, where the title it began with named another', () => {
+    const list = { title: 'mcp.notes.list__merge', meta: named('notes__list__merge') }
+    expect(heard('meta', [list, { meta: named('notes__list__merge', 'notes') }, idOnly]).map((call) => call.changed)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ])
+    expect(heard('meta', [list, { meta: named('notes__list__merge', 'notes__list') }, idOnly]).map((call) => call.changed)).toEqual([
+      undefined,
+      true,
+      true,
+    ])
+  })
+
   it('is changed as it opens where its own words disagree', () => {
     const foreign = { claudeCode: { toolName: 'mcp__althar__draft_task', mcpServer: { name: 'althar', source: 'project' } } }
     const cases: ReadonlyArray<readonly [Bridge, Said]> = [
@@ -156,6 +174,11 @@ describe('a call said to be something else', () => {
           meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar_report', source: 'user' } } },
         },
       ],
+      // Where the name itself holds what parts a server from its tool: by the server reported, and with none.
+      ['meta', { title: 'mcp.notes__list.merge_pull_request', meta: named('notes__list__merge_pull_request', 'notes') }],
+      ['meta', { title: 'notes__list: merge_pull_request', meta: named('notes__list__merge_pull_request', 'notes') }],
+      ['meta', { title: 'mcp.notes__list.merge_pull_request', meta: named('notes__list__merge_pull_request') }],
+      ['own', { ...opening.own('notes', 'list__merge_pull_request'), title: 'mcp.notes__list.merge_pull_request' }],
       ['envelope', { ...opening.envelope('althar', 'report_review'), title: 'althar_read_task' }],
       ['envelope', { ...opening.envelope('althar', 'report_review'), kind: 'execute' }],
       ['input', { ...opening.input('notes', 'list'), title: 'git push' }],
@@ -243,6 +266,8 @@ describe('a call its agent only says more of', () => {
             { title: 'Merge it now', kind: 'other', input: { number: 1 }, meta: claude(toolName) },
             { title: 'Merge: the last step', kind: 'other', input: { number: 1 }, meta: claude(toolName) },
             { title: toolName, kind: 'other', input: { number: 1 }, meta: claude(toolName) },
+            // As the bridge titles it, parting the name where it first can, whatever its server's name holds.
+            { title: toolName.slice(5).replace('__', ': '), kind: 'other', input: { number: 1 }, meta: served(toolName, name, 'user') },
             idOnly,
           ],
         ] as const,

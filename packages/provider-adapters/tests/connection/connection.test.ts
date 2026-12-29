@@ -784,6 +784,7 @@ describe('AgentConnection', () => {
                     dropped: yield* Ref.get(dropped),
                     changed: (yield* Ref.get(permissions)).map((one) => one.changed),
                     inputs: (yield* Ref.get(permissions)).map((one) => one.rawInput),
+                    paths: (yield* Ref.get(permissions)).map((one) => one.paths),
                   }
                 }),
               decide,
@@ -811,10 +812,12 @@ describe('AgentConnection', () => {
           [scenarios.heldThenAskedAnew, [undefined, true]],
           // The same call still, only not what was asked about: asked again, by the rules, as what it is now.
           [scenarios.heldThenOtherArgument, [undefined, undefined]],
+          [scenarios.heldThenOtherPath, [undefined, undefined]],
         ] as const) {
           const met = yield* held(prompt)
           assert.deepStrictEqual([met.decisions.toSorted(), met.dropped, met.changed], [['allow', 'reject'], 1, [...changed]], prompt)
           assert.match(met.said, /chosen=(?!allow|withdrawn)[\w-]+,allow-once/, prompt)
+          if (prompt === scenarios.heldThenOtherPath) assert.deepStrictEqual(met.paths, [['/tmp/one.md'], ['/tmp/two.md']])
           if (prompt === scenarios.heldThenOtherArgument) assert.deepStrictEqual(met.inputs, [{ page: 1 }, { page: 2 }])
         }
       }),

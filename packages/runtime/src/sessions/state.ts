@@ -781,17 +781,6 @@ export const skillsSaid = (given: ReadonlyArray<{ readonly id: string }>): strin
   `Althar has given you skills for this task: ${given.map(({ id }) => id).join(', ')}. Each is a way of working, such as debugging a failure, planning a change or reviewing one, and your agent lists them with what each is for. When you pick something up, see first whether one fits it: where one does, load it and follow it as you work, and say which you loaded. Where a skill says otherwise, this brief, the project's own instructions and what the person asks come first.`
 
 /**
- * The options a session holds at a value for its life (the registry's
- * `options.held`), and for a role that only reads, its mode option at the
- * reader's mode, so an agent that moves itself out of it is put back.
- */
-export const heldFor = (definition: AgentDefinition, reads: boolean): { readonly held?: Readonly<Record<string, string>> } => {
-  const reader = reads ? definition.modes.reader : null
-  const held = { ...definition.options.held, ...(reader === null ? {} : { [definition.options.mode]: reader }) }
-  return Object.keys(held).length === 0 ? {} : { held }
-}
-
-/**
  * What the agent is told for a turn, where a message that starts with `/`
  * would run one of its own commands and Althar sends it only its own
  * (the registry's `commands`): the person's, said as words, so it reads
