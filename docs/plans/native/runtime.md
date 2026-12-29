@@ -216,7 +216,7 @@ Several of `.github/measures.json`'s counts become structural. Each lifecycle's 
 ### 1.7 Processes, PTYs, git, file watching
 
 - **Agents' processes.** Each runs in a process group of its own, started with an allowlisted environment, stopped in stages (TERM, a grace period, then KILL on the group), and recorded as `launching` before the spawn. On Windows, Job Objects come straight from `windows-sys`, which **drops the C# keeper** that `provider-adapters/src/processes/keeper.ts` compiles at first use. macOS's process reader uses libproc rather than the small reader built at first use. Linux CPU groups and background priority port as they are (`processTrees.ts`, `resourceGroups.ts`).
-- **PTYs.** Terminals move from `node-pty` 1.1.0 to `portable-pty` (ConPTY on Windows). The worker's `rustix` PTY code (`apps/worker/src/agent_terminal.rs`) is Linux-only and is the reference for Linux behaviour.
+- **PTYs.** Terminals move from `node-pty` 1.1.0 to a small module of our own, `apps/runtime/crates/kit/src/machine/terminal`: `rustix` on Linux and macOS, ConPTY through `windows-sys` on Windows. The plan was `portable-pty`, set aside for three reasons. Its reads and writes block, so each terminal would hold threads on every system, and on Unix a thread held in a read keeps the terminal open past its closing, and its shell with it; ours is read without a thread there, and only Windows, whose pipes can't be waited on otherwise, has threads. How a terminal starts out, how its shell is told and stopped, and which program is in front are kept as `node-pty` has them, which we would write ourselves beside the crate anyway. And both crates are in the runtime already, so nothing new is trusted. What it costs is about 600 lines of ours, with the `unsafe` ConPTY needs. The worker's `rustix` PTY code (`apps/worker/src/agent_terminal.rs`) is Linux-only and was the reference for Linux behaviour.
 - **git.** Keep running the git command-line program, as now: hooks off, credential helpers, worktrees, `merge-tree`, LFS, and the guard hooks folder. gix might later serve hot reads, such as refs and `cat-file`, behind the same kit.
 - **File watching.** **The runtime watches no files today**: there is no `fs.watch`, chokidar or `@parcel/watcher` anywhere in it. It polls instead: output every half second for what an agent left running, index stamps for `refStamps`. Nothing to port. Keep polling.
 - **Other native dependencies:**
@@ -477,7 +477,7 @@ Tasks 1 to 4 run in parallel. Task 5 needs 1 and 2, and task 4's clock and regis
    - Linux: the Flatpak's `flatpak-spawn` bridges (`onDevice`, `CODEX_PATH`) and CPU group delegation.
 4. **Today's native dependencies:**
    - `node:sqlite` → rusqlite: pin SQLite at least at Node 24's version, with FTS5.
-   - `node-pty` → `portable-pty`; `sharp` → `image`; `worker_threads` → threads.
+   - `node-pty` → our own on `rustix` and `windows-sys` (1.7); `sharp` → `image`; `worker_threads` → threads.
    - `@simplewebauthn` → `webauthn-rs` (MPL-2.0) or our own: the licence is a decision.
    - The keychain stays the shell's.
    - File watching: there is none to port.
