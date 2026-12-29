@@ -29,6 +29,9 @@ const gated = {
   },
 } as const
 const TASK = '$worktrees/books/round-it'
+/** A run nobody started, and a preview's connection nobody opened. */
+const NONE = `proc_${'0'.repeat(32)}`
+const SOCKET = `pvs_${'0'.repeat(32)}`
 const opened: Scenario['steps'] = [
   { call: 'GrantWorkspaceFolder', with: { path: '$made.books' }, keep: 'folder' },
   { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'books' },
@@ -47,6 +50,9 @@ export const runs: ReadonlyArray<Scenario> = [
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, repository: 'ledger' }, command: 'run' },
       { call: 'ReadLaunchOutput', with: { id: '$run.id' }, until: 'ready on' },
       { call: 'ListLaunches', with: { projectId: BOOKS }, until: 'localhost:4123' },
+      // One here is opened where it answers, not through Althar.
+      { call: 'ReadLaunchPreview', with: { projectId: BOOKS, id: '$run.id', path: '/', method: 'HEAD' }, refused: true },
+      { call: 'OpenLaunchPreviewSocket', with: { projectId: BOOKS, id: '$run.id' }, refused: true },
       // Asked for again, it is the one going, which two would want the port of.
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, repository: 'Ledger' }, as: 'device' },
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null } },
@@ -96,6 +102,13 @@ export const runs: ReadonlyArray<Scenario> = [
       { call: 'ClearLaunch', with: { id: 'proc_missing' } },
       { call: 'ReadLaunchOutput', with: { id: 'proc_missing' }, refused: true },
       { call: 'ListLaunches', with: { projectId: 'proj_missing' } },
+      // Only what runs on a worker has a preview, and only what one opened is read, written or ended.
+      { call: 'ReadLaunchPreview', with: { projectId: BOOKS, id: NONE, path: '/', method: 'GET' }, refused: true },
+      { call: 'OpenLaunchPreviewSocket', with: { projectId: BOOKS, id: NONE }, refused: true },
+      { call: 'ReadLaunchPreviewSocket', with: { socket: SOCKET }, refused: true },
+      { call: 'WriteLaunchPreviewSocket', with: { socket: SOCKET, data: 'YWJj' }, refused: true },
+      { call: 'WriteLaunchPreviewSocket', with: { socket: SOCKET, data: 'YWJj' }, refused: true, as: 'device' },
+      { call: 'CloseLaunchPreviewSocket', with: { socket: SOCKET } },
       { call: 'GetRunnableRefs', with: { projectId: BOOKS } },
       { call: 'RemoveProject', with: { projectId: BOOKS } },
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, repository: 'ledger' }, refused: true },

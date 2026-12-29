@@ -42,7 +42,7 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly keep?: string
   /** An agent's turn goes on past it, waiting for words in it (`steered`). */
   readonly during?: true
-  /** Asked again until its answer says this, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. */
+  /** Asked again until its answer says this, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. Of a stream, it is listened to until it says this, and what it said up to there is compared; one that isn't to say anything, to its end. */
   readonly until?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true
