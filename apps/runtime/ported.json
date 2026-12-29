@@ -415,6 +415,9 @@
       "rust": ["apps/runtime/crates/place/tests/worktrees/work_kept.rs", "apps/runtime/crates/kit/src/files/mod.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"]
     },
+    "packages/runtime/tests/kit/git/submodules.test.ts": {
+      "rust": ["apps/runtime/crates/git/tests/git/submodules.rs"]
+    },
     "packages/runtime/tests/kit/git/worktreeLinks.test.ts": {
       "rust": ["apps/runtime/crates/git/tests/git/links.rs"],
       "vectors": ["apps/runtime/crates/git/tests/vectors/parsers.json"]
@@ -1956,7 +1959,7 @@
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/setups.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/setups.ts"],
-      "owed": "One run as a folder goes, or is moved to Local, and what is said of it are held; a change dropped or put together, a terminal’s and a lead’s stack, one a worker ran and one a lead records come with those."
+      "owed": "One run as a folder goes, or is moved to Local, with its setup still under way or Althar stopping meanwhile, and what is said of it are held; a change dropped or put together, a terminal’s and a lead’s stack, one a worker ran and one a lead records come with those."
     },
     "packages/runtime/tests/workspace/launches/keptRuns.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/setups/main.rs", "apps/runtime/crates/place/tests/setups/words.rs"],
