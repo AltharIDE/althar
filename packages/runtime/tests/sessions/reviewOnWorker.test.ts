@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 
@@ -18,7 +19,7 @@ import { Plans } from '../../src/workflow/plans/plans'
 import { Projects } from '../../src/workspace/projects/projects'
 import { Queries } from '../../src/read/queries/queries'
 import { reviewCopyOf } from '../../src/workspace/worktrees/reviewCopy'
-import { briefOf } from '../support/conflictsSupport'
+import { briefOf, git } from '../support/conflictsSupport'
 import * as Runtime from '../../src/runtime'
 import { items, launches, repository, sessionMetas, runtime, until, withWork } from '../support/support'
 
@@ -71,6 +72,8 @@ const onWorker = (reviewerThere: boolean) => {
   const asked = {
     leads: [] as Array<string>,
     reviewers: [] as Array<{ providerId: string; worktree: string; copy: string; directory: string }>,
+    /** Where the worker has each reviewer's copy: a folder of its own, never the workspace's. */
+    copies: [] as Array<string>,
   }
   const workers: NonNullable<RuntimeOptions['workers']> = {
     list: () => [worker(reviewerThere)],
@@ -80,7 +83,10 @@ const onWorker = (reviewerThere: boolean) => {
     },
     openReviewer: (input) => {
       asked.reviewers.push({ providerId: input.providerId, worktree: input.worktree, copy: input.copy, directory: input.directory })
-      return remoteAgent(input.copy, input.toolPort)
+      const there = join(mkdtempSync(join(tmpdir(), 'althar-worker-')), 'review')
+      cpSync(input.copy, there, { recursive: true })
+      asked.copies.push(there)
+      return remoteAgent(there, input.toolPort)
     },
     // Its work is all on the workspace already: nothing to send.
     pushFrom: () => Effect.succeed('here' as const),
@@ -95,12 +101,21 @@ const cards = (projectId: string) =>
   })
 
 /** A task with a review, placed on the worker, started: done once its card is ready. */
-const reviewedOnWorker = (reviewer: string) =>
+const reviewedOnWorker = (reviewer: string, within?: string) =>
   Effect.gen(function* () {
     const projects = yield* Projects
     const instance = yield* Instance
     const plans = yield* Plans
-    const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+    const sql = yield* SqlClient.SqlClient
+    const path = repository()
+    if (within !== undefined) {
+      mkdirSync(join(path, within), { recursive: true })
+      writeFileSync(join(path, within, 'README.md'), '# Within\n')
+      git(path, 'add', '.')
+      git(path, 'commit', '-q', '-m', 'Within')
+    }
+    const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path })
+    if (within !== undefined) yield* sql`UPDATE repository_bindings SET folder = ${within} WHERE project_id = ${project.projectId}`
     const title = 'Check the build [lead:edit] [lead:finish] [review:pass]'
     const task = yield* projects.createTask({
       envelope: yield* Runtime.envelope('task.create', {}),
@@ -120,7 +135,6 @@ const reviewedOnWorker = (reviewer: string) =>
       reason: null,
     })
     yield* plans.start(id, instance.personId, workerId)
-    const sql = yield* SqlClient.SqlClient
     const reviews = sql<{ thread: string; agent: string }>`
     SELECT t.id AS thread, s.agent_id AS agent FROM threads t JOIN provider_sessions s ON s.thread_id = t.id
     WHERE t.task_id = ${task.taskId} AND t.kind = 'step'`
@@ -145,12 +159,28 @@ describe('a task’s review on its worker', () => {
       assert.isFalse(said.some((item) => String(item.content.title ?? '').startsWith('Reviewing on the workspace')))
       // It starts there without the branch's own agent settings and hooks.
       const meta = sessionMetas.findLast((one) => one.role === 'reader')
-      assert.deepStrictEqual(meta?.options?.withoutRepositorySettings, { folders: [reviewCopyOf(lead)] })
+      assert.deepStrictEqual(meta?.options?.withoutRepositorySettings, { folders: asked.copies })
       // Its brief sends it to the copy it starts in there, never to a path of the workspace's, which the worker hasn't.
       const brief = yield* briefOf(step)
       assert.include(brief, 'The change is in the repository you start in')
       assert.notInclude(brief, reviewCopyOf(lead))
       assert.notInclude(brief, lead)
+    }).pipe(Effect.provide(withWorkers(workers)))
+  })
+
+  it.live('reads the instructions of a project’s folder and its repository by the worker’s own paths', () => {
+    const { asked, workers } = onWorker(true)
+    return Effect.gen(function* () {
+      const { lead } = yield* reviewedOnWorker('claude-code', 'apps/web')
+      assert.deepStrictEqual(
+        asked.reviewers.map((one) => [one.copy, one.directory]),
+        [[reviewCopyOf(lead), 'apps/web']],
+      )
+      const [there] = asked.copies
+      const meta = sessionMetas.findLast((one) => one.role === 'reader')
+      assert.deepStrictEqual(meta?.options?.withoutRepositorySettings, {
+        folders: [there!, join(there!, 'apps'), join(there!, 'apps', 'web')],
+      })
     }).pipe(Effect.provide(withWorkers(workers)))
   })
 

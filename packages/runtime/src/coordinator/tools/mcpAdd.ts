@@ -5,6 +5,7 @@ import {
   keeperOf,
   runsOf,
   sameServer,
+  setUpOf,
   type ServerSpec,
   SYNCED_AGENTS,
   type SyncedAgent,
@@ -112,6 +113,7 @@ export const serverDetail = (
       return {
         name,
         runs: runsOf(mask(spec)),
+        setUp: setUpOf(spec),
         files: [file],
         tools: probed.tools,
         toolsWhy: probed.tools === null ? probed.why : null,

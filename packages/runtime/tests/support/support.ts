@@ -244,7 +244,11 @@ export const definition = (
   // options, above), as an added directory, in its environment (`launched` below); the rest none.
   skills: registry[id as AgentId]?.skills ?? null,
   // Each may lead a review of a pull request, as the registry's agent of the same id says it.
-  ...(registry[id as AgentId] !== undefined && registry[id as AgentId].reviewing === undefined ? {} : { reviewing: {} }),
+  ...(registry[id as AgentId] === undefined
+    ? { reviewing: { outside: true as const } }
+    : registry[id as AgentId].reviewing === undefined
+      ? {}
+      : { reviewing: registry[id as AgentId].reviewing?.outside === true ? { outside: true as const } : {} }),
   // Whether it starts in a repository without its own settings, as the registry's agent of the same id says it.
   ...(registry[id as AgentId]?.withoutRepositoryOnWorker === true ? { withoutRepositoryOnWorker: true as const } : {}),
   knownGaps: [],

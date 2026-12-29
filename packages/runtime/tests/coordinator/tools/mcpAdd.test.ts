@@ -452,7 +452,9 @@ describe('a server opened out', () => {
       const off = yield* serverDetail('docs', projectId, { read, ask })
       assert.strictEqual(off.toolsWhy, 'It isn’t turned on here, so Althar hasn’t run it.')
       assert.deepStrictEqual(asked, [])
-      yield* serverDetail('docs', projectId, { ask })
+      // Its mark is of the set-up its lines show, as its row's is.
+      assert.strictEqual((yield* serverDetail('docs', projectId, { ask })).setUp, row?.setUp)
+      assert.notStrictEqual(off.setUp, row?.setUp)
       assert.deepStrictEqual(asked, ['docs-mcp'])
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
   })

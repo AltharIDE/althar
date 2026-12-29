@@ -133,6 +133,8 @@ export const ServerDetail = Schema.Struct({
   name: Schema.String,
   /** What it runs, in a line: its address or its command. */
   runs: Schema.String,
+  /** A repository's own server: the mark of the set-up `files` shows, as its row's `setUp`, for turning it on from here. */
+  setUp: Schema.optional(Schema.String),
   files: Schema.Array(ToolFile),
   /** How many tools it offers, from Althar's own check; null where that couldn't be read. */
   tools: Schema.NullOr(Schema.Int),
@@ -241,7 +243,7 @@ export const ToolsApi = RpcGroup.make(
       roles: Schema.Array(ToolRole),
       projectId: Schema.NullOr(Schema.String),
       repository: Schema.optional(Schema.NullOr(Schema.String)),
-      /** For a repository's own server turned on: its row's `setUp`. Refused where the file says another by now, or it is absent. */
+      /** For a repository's own server turned on: the `setUp` of its row, or of its detail where that is on show. Refused where the file says another by now, or it is absent. */
       setUp: Schema.optional(Schema.String),
     },
     Schema.Void,

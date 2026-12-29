@@ -531,14 +531,20 @@ describe('the agent registry', () => {
   it('lets Althar’s own Copilot agent lead a review of outside code before it is trusted fully, and the Copilot CLI after', () => {
     assert.isDefined(agents['copilot-direct'].reviewing)
     assert.isUndefined(agents.copilot.reviewing)
+    // Every agent that leads one before then; Codex leads a review, and an outside author's once it is trusted fully.
+    assert.deepStrictEqual(
+      Object.values(agents)
+        .filter((agent) => agent.reviewing?.outside === true)
+        .map((agent) => agent.id)
+        .toSorted(),
+      ['claude-code', 'copilot-direct', 'opencode'],
+    )
+    assert.isDefined(agents.codex.reviewing)
   })
 
   it('holds every agent that can lead a review as one, Codex included', () => {
-    // Any agent leads a review (the person's note of 11 Nov): none is marked as unable to.
-    for (const id of ['claude-code', 'opencode', 'codex'] as const) {
-      assert.isDefined(agents[id].reviewing)
-      assert.notProperty(agents[id].reviewing ?? {}, 'outside')
-    }
+    // Any agent leads a review (the person's note of 11 Nov); an outside author's waits for some until it is trusted fully (above).
+    for (const id of ['claude-code', 'opencode', 'codex'] as const) assert.isDefined(agents[id].reviewing)
     // Codex's shell network is open; its own sandbox still decides when it asks.
     assert.isTrue(JSON.parse(agents.codex.sessionEnv?.({}, {}).CODEX_CONFIG ?? '{}')['sandbox_workspace_write.network_access'])
   })

@@ -28,7 +28,14 @@ export interface AgentToolsModel {
   readonly error: string | null
   /** A call to a command under way that the person waits on: adding or removing a server. */
   readonly busy: boolean
-  readonly setRoles: (kind: 'server' | 'skill', name: string, roles: ReadonlyArray<ToolRole>, repository?: string | null) => void
+  /** `seen`: a repository's own server's set-up, where more of it than its row is on show; else its row's. */
+  readonly setRoles: (
+    kind: 'server' | 'skill',
+    name: string,
+    roles: ReadonlyArray<ToolRole>,
+    repository?: string | null,
+    seen?: string,
+  ) => void
   readonly setInProject: (kind: 'server' | 'skill', name: string, projectId: string, on: boolean) => void
   readonly setSync: (kind: 'server' | 'skill', on: boolean, takeBack: boolean) => void
   readonly keep: (kind: 'server' | 'skill', agent: SyncedAgent, name: string, out: boolean) => void
@@ -130,11 +137,11 @@ export const useAgentTools = (options: { readonly check?: boolean; readonly setu
     reload,
     error,
     busy,
-    setRoles: (kind, name, roles, repository = null) => {
-      // A repository's own server is turned on as the row the person sees sets it up: another by now is refused, and read again.
+    setRoles: (kind, name, roles, repository = null, seen) => {
+      // A repository's own server is turned on as what the person sees sets it up: another by now is refused, and read again.
       const setUp =
         kind === 'server' && repository !== null
-          ? query.data?.servers.find((row) => row.name === name && row.repository === repository)?.setUp
+          ? (seen ?? query.data?.servers.find((row) => row.name === name && row.repository === repository)?.setUp)
           : undefined
       shown(kind, name, repository, (row) => ({ ...row, roles: [...roles] }))
       after(client.setToolRoles({ kind, name, roles, projectId: null, repository, ...(setUp === undefined ? {} : { setUp }) }))

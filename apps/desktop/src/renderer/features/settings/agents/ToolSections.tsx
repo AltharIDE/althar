@@ -126,7 +126,8 @@ function ServerOpened({
       {...(detail.isError ? { filesError: messageOf(detail.error), onRetryFiles: () => void detail.refetch() } : {})}
       tools={detail.data?.tools ?? null}
       onBack={back}
-      onRoles={(roles: readonly ToolRoleId[]) => model.setRoles('server', name, roles, repository)}
+      // As the file on show here sets it up, which its row may have read again since.
+      onRoles={(roles: readonly ToolRoleId[]) => model.setRoles('server', name, roles, repository, detail.data?.setUp)}
       onProject={(project, on) => model.setInProject('server', name, project, on)}
       {...(own
         ? {

@@ -25374,6 +25374,16 @@
         "runs": {
           "type": "string"
         },
+        "setUp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tools": {
           "anyOf": [
             {

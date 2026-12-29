@@ -399,12 +399,14 @@ export interface AgentDefinition<Id extends string = string> {
    * How it is held as the lead of a review of someone else's pull request
    * (docs/architecture/06), beyond its reader mode and `sessionMeta`.
    * `env`, what its environment adds over `withoutOwnTools`' (which it is
-   * given) so that nothing of the repository's own config, hooks or plugins
-   * loads. Any agent leads a review (the person's note of 11 Nov): one whose
-   * sandbox runs commands without asking runs them there. One without this
-   * leads an outside author's pull request once the person trusts it fully.
+   * given) to hold back the repository's own hooks, config and plugins. Any agent leads a review (the person's note of 11 Nov): one whose
+   * sandbox runs commands without asking runs them there. `outside`,
+   * that it starts without any of the repository's own config, hooks and
+   * plugins, so it may lead an outside author's pull request; any other leads
+   * one once the person trusts it fully.
    */
   readonly reviewing?: {
+    readonly outside?: true
     readonly env?: (own: Readonly<Record<string, string>>) => Readonly<Record<string, string>>
   }
   /**
@@ -1421,7 +1423,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     shellFolder: claudeShellFolder,
     // As a review's lead it is held by its session's settings alone (claudeReads, untrusted): no settings file or hook of the
     // repository's or the person's loads, and offline its web tools are denied.
-    reviewing: {},
+    reviewing: { outside: true },
     permissionJudge: { sessionMeta: claudeJudges },
     knownGaps: [
       'Starts in whatever mode the user set in Claude Code, which may be bypassPermissions, so Althar always sets the mode.',
@@ -1568,7 +1570,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
     knownGaps: [
       'Its shell carries the person’s code-host sign-in, so a command Codex reads as safe runs without reaching Althar; a command it does not (a merge, a release, a post) asks Althar first. Commands Althar’s own rules can’t read still run, as ADR-097 allows.',
       "Shell networking is open. The project's web switch controls native search and page opening separately.",
-      "codex-acp marks every session folder trusted, so a repository's own `.codex` config and hooks apply; a review's lead has hooks off, and a task's reviewer starts outside the repository.",
+      "codex-acp marks every session folder trusted, so a repository's own `.codex` config and hooks apply; a review's lead has hooks off and leads an outside author's pull request once it is trusted fully, and a task's reviewer starts outside the repository.",
       'The adapter holds usage limits but sends them nowhere over ACP (/status prints text); Althar asks the Codex app-server for them (`usage.ts`).',
       "Beside Althar's skills it loads the person's own from the shared `skills` folder and `~/.agents/skills`, as it always does.",
     ],
@@ -1741,7 +1743,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
         ]),
       ]
     },
-    reviewing: { env: openCodeReviewing },
+    reviewing: { outside: true, env: openCodeReviewing },
     /* Its config's `skills.paths`, each searched for every `SKILL.md` below it (OpenCode 1.19.0), beside its own config; its task tool runs subagents. */
     skills: {
       layout: 'plain',

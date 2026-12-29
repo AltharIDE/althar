@@ -249,9 +249,10 @@ its own kind.
   the pull request's scripts there: offline for an outside author's, writing
   nothing, held by the OS sandbox. That is the sandbox doing its job, not a
   reason to refuse the agent (the person's note of 11 Nov). An outside
-  author's pull request starts on an agent with `reviewing` in the registry,
-  which Althar starts without the repository's hooks and settings; any other
-  leads it once the person trusts the pull request fully.
+  author's pull request starts on an agent with `reviewing.outside` in the
+  registry, which Althar starts without the repository's hooks and settings
+  (Claude Code, OpenCode and Althar's own Copilot agent); any other, Codex
+  included, leads it once the person trusts the pull request fully.
 - **An outside author's pull request stays offline.** An outside author is
   someone on a fork, or someone the host doesn't name a member or
   collaborator. The review's commands reach no network, and none of the
@@ -471,7 +472,7 @@ what goes.
 
 ## Changes
 
-- 28 Dec 2026: an outside author's pull request starts on an agent with `reviewing` in the registry, and on any other once it is trusted fully; Run safely loads none of its agent settings or hooks; and a task's reviewer starts without those of the branch it reviews.
+- 28 Dec 2026: an outside author's pull request starts on an agent with `reviewing.outside` in the registry, and on any other, Codex included, once it is trusted fully; Run safely loads none of its agent settings or hooks; and a task's reviewer starts without those of the branch it reviews.
 - 6 Dec 2026: every reviewer is given the repository's own review instructions, `REVIEW.md` and `.althar/review.md` from its default branch, and its report or draft names them ([The repository's review instructions](#the-repositorys-review-instructions), DEV-319).
 
 - 20 Nov 2026: GitLab review posting publishes the summary and inline comments together from draft notes. Existing unpublished notes stay private until their author handles them.

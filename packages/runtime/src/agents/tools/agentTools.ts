@@ -225,35 +225,24 @@ const repositoryRoles = (roles: Roles, spec: ServerSpec, project: string, projec
 export const repositoryServerOn = (spec: ServerSpec, projectId: string) =>
   Effect.map(readRoles, (roles) => repositoryRoles(roles, spec, projectId, projectId).length > 0)
 
-/**
- * The project's repositories' own servers a role was given, which it no longer is for being set up another way than the
- * person turned on: each with its set-up's mark and what it runs now, for its session to say so rather than start without a word.
- */
-export const changedRepositoryServers = (role: ToolRole, projectId: string) =>
-  Effect.gen(function* () {
-    const roles = yield* readRoles
-    return (yield* repositoryServersOf(projectId)).flatMap((spec) => {
-      const key = toolKey(spec.name, projectId)
-      const chosen = rolesOf(roles, 'server', key, projectId, [])
-      return chosen.includes(role) && repositoryRoles(roles, spec, projectId, projectId).length === 0
-        ? [{ name: spec.name, setUp: setUpOf(spec), runs: runsOf(mask(spec)) }]
-        : []
-    })
-  }).pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<{ readonly name: string; readonly setUp: string; readonly runs: string }>)))
+/** A repository's own server a role was given, set up another way than the person turned on: its name, its set-up's mark and what it runs now. */
+export interface ChangedServer {
+  readonly name: string
+  readonly setUp: string
+  readonly runs: string
+}
 
 /**
  * Says the repository's own servers a session started without for being set up another way since the person turned them on
- * (`changedRepositoryServers`), but for those of a name it was `given`: a quiet line for each server's set-up, once in a thread.
+ * as its servers were chosen (`sessionServers`): a quiet line for each server's set-up, once in a thread.
  */
 export const sayChangedServers = (
   place: ItemPlace,
-  role: ToolRole,
-  given: ReadonlyArray<string>,
+  changed: ReadonlyArray<ChangedServer>,
   /** Its agent, as the line names it. */
   agent: string,
 ) =>
   Effect.gen(function* () {
-    const changed = (yield* changedRepositoryServers(role, place.projectId)).filter((one) => !given.includes(one.name))
     if (changed.length === 0) return
     const sql = yield* SqlClient.SqlClient
     const notices = yield* sql<{ content: string }>`
@@ -1056,17 +1045,20 @@ export const expandedSpec = (spec: ServerSpec): ServerSpec => {
  * Then the project's repositories' own, those the person turned on for the
  * role as they are set up now (`repositoryRoles`), read from the project's own checkouts; `ownRepository` false gives
  * none of them, for a review of a pull request from outside the project.
+ * `changed`, those left out for being set up another way since they were
+ * turned on for the role, from the same read of the file.
  */
-export const serversFor = (role: ToolRole, projectId: string, http: boolean, ownRepository = true) =>
+export const sessionServers = (role: ToolRole, projectId: string, http: boolean, ownRepository = true) =>
   Effect.gen(function* () {
     const config = yield* RuntimeConfig
-    if (config.agentConfigs === undefined) return []
+    if (config.agentConfigs === undefined) return { given: [], changed: [] }
     // A session starting is when its agent reads its settings: the person's agents are brought in step meanwhile, not waited on.
     yield* Effect.forkDetach(refresh(ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)))
     const roles = yield* readRoles
     const home = { homeDir: config.agentConfigs.homeDir, env: config.agentConfigs.env ?? process.env }
     const seen = new Set<string>()
     const given: Array<McpServer> = []
+    const changed: Array<ChangedServer> = []
     // The programs of every server this project's sessions get, whatever the role, as they start them: what its workers
     // look for ahead of a start.
     const programs: Array<string> = []
@@ -1088,8 +1080,15 @@ export const serversFor = (role: ToolRole, projectId: string, http: boolean, own
         // One of the person's own of the same name is theirs: a session gets one server by a name.
         if (seen.has(spec.name)) continue
         seen.add(spec.name)
-        give(spec, repositoryRoles(roles, spec, projectId, projectId))
+        const its = repositoryRoles(roles, spec, projectId, projectId)
+        give(spec, its)
+        if (its.length === 0 && rolesOf(roles, 'server', toolKey(spec.name, projectId), projectId, []).includes(role))
+          changed.push({ name: spec.name, setUp: setUpOf(spec), runs: runsOf(mask(spec)) })
       }
     config.workers?.wantServerPrograms?.(programs)
-    return given
-  }).pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<McpServer>)))
+    return { given, changed }
+  }).pipe(Effect.catch(() => Effect.succeed({ given: [] as ReadonlyArray<McpServer>, changed: [] as ReadonlyArray<ChangedServer> })))
+
+/** The servers alone a session of this role is given (`sessionServers`). */
+export const serversFor = (role: ToolRole, projectId: string, http: boolean, ownRepository = true) =>
+  Effect.map(sessionServers(role, projectId, http, ownRepository), ({ given }) => given)

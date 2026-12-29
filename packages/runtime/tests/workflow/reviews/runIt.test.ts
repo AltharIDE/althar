@@ -175,12 +175,14 @@ describe('Run it', () => {
       )
       const sessions = yield* Sessions
       yield* sessions.stop(task.threadId)
-      // Its lead changed for one that waits for the pull request to be trusted fully, as Copilot's CLI does.
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(sessions.start({ threadId: task.threadId, agentId: 'copilot' }))))
+      // Its lead changed for one that waits for the pull request to be trusted fully, as Codex and Copilot's CLI do.
+      sessionsAsked.length = 0
+      for (const agentId of ['codex', 'copilot'])
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(sessions.start({ threadId: task.threadId, agentId }))))
       const said = (yield* items(task.threadId)).map((item) => JSON.stringify(item))
       assert.isTrue(said.some((one) => one.includes('once you trust it fully') && one.includes('Choose another agent for this review')))
       // It never got a session there.
-      assert.isFalse(sessionsAsked.some((one) => one.agentId === 'copilot'))
+      assert.isFalse(sessionsAsked.some((one) => one.agentId === 'copilot' || one.agentId === 'codex'))
       // Althar's own Copilot agent starts, still untrusted and offline.
       yield* sessions.start({ threadId: task.threadId, agentId: 'copilot-direct' })
       assert.isTrue(sessionsAsked.some((one) => one.agentId === 'copilot-direct'))

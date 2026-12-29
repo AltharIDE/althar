@@ -9,11 +9,11 @@ import { SqlClient } from 'effect/sql'
 
 import {
   agentTools,
-  changedRepositoryServers,
   repositoryServerOn,
   repositoryServersOf,
   sayChangedServers,
   serversFor,
+  sessionServers,
   setToolInProject,
   setToolRoles,
 } from '../../../src/agents/tools/agentTools'
@@ -60,6 +60,10 @@ const chosen = (
     const row = (yield* agentTools(null)).servers.find((one) => one.name === name && one.repository === repository)
     yield* setToolRoles('server', name, roles, projectId, repository, row?.setUp)
   })
+
+/** The repository's own servers a session of the role is left without, as its servers are chosen. */
+const changedFor = (role: 'lead' | 'reviewer', projectId: string) =>
+  Effect.map(sessionServers(role, projectId, true), ({ changed }) => changed)
 
 const openProject = (path: string) =>
   Effect.gen(function* () {
@@ -261,7 +265,7 @@ describe('a repository’s own servers', () => {
         [['docs-mcp', '--serve']],
       )
       assert.isTrue(yield* on)
-      assert.deepStrictEqual(yield* changedRepositoryServers('lead', projectId), [])
+      assert.deepStrictEqual(yield* changedFor('lead', projectId), [])
 
       // The same name, set up another way since: its command, its arguments, its environment or its address. None of them
       // is what the person turned on, so none is given.
@@ -276,16 +280,16 @@ describe('a repository’s own servers', () => {
         assert.isFalse(yield* on)
         assert.deepStrictEqual((yield* row)?.roles, [])
         assert.deepStrictEqual(
-          (yield* changedRepositoryServers('lead', projectId)).map((one) => one.name),
+          (yield* changedFor('lead', projectId)).map((one) => one.name),
           ['docs'],
         )
         // Not said to a role it was never chosen for.
-        assert.deepStrictEqual(yield* changedRepositoryServers('reviewer', projectId), [])
+        assert.deepStrictEqual(yield* changedFor('reviewer', projectId), [])
       }
       // What it runs now is what its tile and the line about it say.
       says({ ...first, command: 'docs-other' })
       assert.strictEqual((yield* row)?.about, 'docs-other --serve')
-      assert.strictEqual((yield* changedRepositoryServers('lead', projectId))[0]?.runs, 'docs-other --serve')
+      assert.strictEqual((yield* changedFor('lead', projectId))[0]?.runs, 'docs-other --serve')
 
       // Back as it was chosen, the choice holds again: it was of that set-up, in whatever order its file writes it.
       says({ args: ['--serve'], env: { DOCS_TOKEN: '${DOCS_TOKEN}' }, command: 'docs-mcp' })
@@ -300,7 +304,7 @@ describe('a repository’s own servers', () => {
         (yield* given).map((one) => (one.type === 'stdio' ? [one.command, ...one.args] : [])),
         [['docs-next', '--stdio']],
       )
-      assert.deepStrictEqual(yield* changedRepositoryServers('lead', projectId), [])
+      assert.deepStrictEqual(yield* changedFor('lead', projectId), [])
 
       // A choice for one project alone isn't carried to another set-up by a choice for all.
       yield* chosen('docs', ['lead'], projectId, projectId)
@@ -399,13 +403,18 @@ describe('a repository’s own servers', () => {
       yield* chosen('docs', ['lead'], projectId)
       yield* chosen('notes', ['lead'], projectId)
       const said = Effect.gen(function* () {
-        yield* sayChangedServers({ projectId: projectId as ProjectId, threadId }, 'lead', [], 'Claude Code')
+        yield* sayChangedServers({ projectId: projectId as ProjectId, threadId }, yield* changedFor('lead', projectId), 'Claude Code')
         return (yield* items(threadId)).filter((item) => item.kind === 'notice').map((item) => String(item.content.title))
       })
       const both = ['docs', 'notes'].map((name) => `Claude Code started without the repository’s ${name} server.`)
       assert.deepStrictEqual(yield* said, [])
       says('hu')
       assert.deepStrictEqual(yield* said, both)
+      assert.deepStrictEqual(yield* said, both)
+      // Said as its servers were chosen, whatever the file says by the time it has started.
+      const changed = yield* changedFor('lead', projectId)
+      says('en')
+      yield* sayChangedServers({ projectId: projectId as ProjectId, threadId }, changed, 'Claude Code')
       assert.deepStrictEqual(yield* said, both)
       // Another set-up, whose line reads as the last one's did.
       says('de')
