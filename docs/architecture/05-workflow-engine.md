@@ -277,7 +277,7 @@ stateDiagram-v2
     abandoned --> open: reopened
     abandoned --> draft: reopened, its plan never started
     abandoned --> done: its pull requests merged on the host after all
-    done --> open: its lead goes back to work on it
+    done --> open: its lead goes back to work on it, or a Ship of it begins
     open --> done: a round of work made nothing new, or its next pull request merged
 ```
 
@@ -404,6 +404,17 @@ quick task's round offers none. Between turns a round takes no place among the a
 ([ADR-032](../decisions/scheduling.md#how-many-agents-work-at-once)). Whenever an
 agent on a task is in a turn, starting, or waiting for a place, its card says
 Running, whatever the task was.
+
+A **Ship** of a merged task opens it again too, in the write that admits its
+run: a step that waits for a place, a reset or the connection is only looked
+at on a task that isn't settled. The task is done again once nothing of it is
+left to merge. A Ship nothing would carry on is put right as Althar starts.
+One with no step yet, as Althar stopped just after admitting it, is cancelled.
+So is one an earlier Althar left waiting to begin on a task still done. Each
+is said in the thread, with nothing sent and its commits still held for the
+next Ship. One left there waiting to go on, after a restart or for its lead to
+settle its review, finishes that review with its task open, and sends nothing:
+the person ships again. One at work as Althar stopped goes on as asked.
 
 ### A quick task's first write, and making it a change
 
