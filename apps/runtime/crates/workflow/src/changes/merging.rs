@@ -38,6 +38,16 @@ pub(super) enum After {
     Taken(Link),
 }
 
+/// The commits here that a merge of a pull request as it stands would leave out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftOut {
+    Nothing,
+    /// They wait for Ship.
+    ForShip,
+    /// Althar was to send them, and hasn't.
+    Unsent,
+}
+
 fn moved() -> Failed {
     ErrorCode::ChangedSinceSeen { what: None }.into()
 }
@@ -110,16 +120,31 @@ impl Listening {
         self.merge_one(&on, head, without_queue, after).await
     }
 
-    /// Refuses one with commits here that merging it as it stands would leave out: those that wait for Ship, which Ship alone
-    /// sends, and those the project's rules have Althar send, which its lead's turn left. Where the rules leave a push to the
-    /// person, their Merge is their word for it without them.
+    /// Refuses one with commits here that merging it as it stands would leave out.
     async fn leaves_nothing(&self, on: &Reached) -> Result<(), Failed> {
+        match self.left_out(on).await? {
+            LeftOut::Nothing => Ok(()),
+            LeftOut::ForShip => {
+                let why = ShipRefusal::Held;
+                Err(ErrorCode::ShipRefused { why }.into())
+            }
+            LeftOut::Unsent => {
+                let what = Some(ChangedSinceSeenWhat::Branch);
+                Err(ErrorCode::ChangedSinceSeen { what }.into())
+            }
+        }
+    }
+
+    /// The commits here that merging one as it stands would leave out: those that wait for Ship, which Ship alone sends, and
+    /// those the project's rules have Althar send, which its lead's turn left. Where the rules leave a push to the person,
+    /// their Merge is their word for it without them.
+    pub(super) async fn left_out(&self, on: &Reached) -> Result<LeftOut, Failed> {
         let (task_id, url) = (on.link.task_id.as_str(), on.seen.url());
         let Some(folder) = self.worktree_of(task_id, url).await? else {
-            return Ok(());
+            return Ok(LeftOut::Nothing);
         };
         if !folder.path.exists() {
-            return Ok(());
+            return Ok(LeftOut::Nothing);
         }
         let (project, at) = (on.link.project_id.clone(), url.to_owned());
         let sent = self
@@ -132,11 +157,10 @@ impl Listening {
             _ => None,
         };
         if folder.held_at.is_some() {
-            let why = ShipRefusal::Held;
-            return match count {
-                Some(0) => Ok(()),
-                _ => Err(ErrorCode::ShipRefused { why }.into()),
-            };
+            return Ok(match count {
+                Some(0) => LeftOut::Nothing,
+                _ => LeftOut::ForShip,
+            });
         }
         // One Althar can't send as it is waits for the person, as does what is on another branch in its folder.
         if count.unwrap_or_default() == 0
@@ -144,10 +168,9 @@ impl Listening {
             || self.branch_in(&folder.path).await?.as_deref() != Some(folder.branch.as_str())
             || !self.sends(task_id, &on.link.project_id).await?
         {
-            return Ok(());
+            return Ok(LeftOut::Nothing);
         }
-        let what = Some(ChangedSinceSeenWhat::Branch);
-        Err(ErrorCode::ChangedSinceSeen { what }.into())
+        Ok(LeftOut::Unsent)
     }
 
     /// Whether Althar would send what the task's lead left on its branch: its project's rules say so, and neither its lead, at a

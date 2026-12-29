@@ -220,6 +220,20 @@ impl Listening {
         }
     }
 
+    /// Where a task's pull request is to go, where merging it into `target` would leave its work out of there.
+    pub(super) async fn strays_from(
+        &self,
+        (task_id, url): (&str, &str),
+        target: &str,
+    ) -> Result<Option<String>, ReadError> {
+        let (task, url) = (task_id.to_owned(), url.to_owned());
+        let device = self.instance.device_id.clone();
+        let reading =
+            self.read(move |connection| destination_of(connection, &device, (&task, &url)));
+        let to = reading.await?.filter(|to| to.strays(target));
+        Ok(to.map(|to| to.into))
+    }
+
     /// Each of the task's merged pull requests whose work isn't where it is to go, in words. Where its branch is there by git's
     /// word, however it went in, it isn't one.
     pub(super) async fn astray(

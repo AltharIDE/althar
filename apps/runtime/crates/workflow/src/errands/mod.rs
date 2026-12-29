@@ -156,6 +156,35 @@ impl Errands {
         self.end(errand_id, State::Paused, reason).await
     }
 
+    /// Its host was read as no longer set to do what was asked of it at `target`, so a merge it had only taken didn't land: asked
+    /// for again, it is asked anew rather than waited for.
+    pub async fn let_go(&self, project_id: &str, target: &str) -> Result<(), ActError> {
+        let (project, target) = (project_id.to_owned(), target.to_owned());
+        let settling = move |writing: &Writing<'_>| {
+            let taken: Vec<(String, String)> = seen_in(writing, |connection| {
+                rows(
+                    connection,
+                    "SELECT id, work_item_id FROM mutation_receipts WHERE project_id = ?1 AND target = ?2 AND operation = ?3
+                        AND state = 'uncertain' AND json_extract(response, '$.pending') = 1",
+                    [project.as_str(), &target, taking::MERGE],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })?;
+            for (receipt, work) in taken {
+                let at = writing.timestamp()?;
+                writing.change(
+                    &receipt,
+                    &set!("mutation_receipts"; "state" => "failed".to_owned()),
+                )?;
+                let work_failed =
+                    set!("work_items"; "state" => "failed".to_owned(), "updated_at" => at);
+                writing.change(&work, &work_failed)?;
+            }
+            Ok::<_, ActError>(())
+        };
+        self.ledger.write(None, settling).await
+    }
+
     async fn end(&self, errand_id: &str, state: State, reason: &str) -> Result<(), ActError> {
         let (id, reason) = (errand_id.to_owned(), reason.to_owned());
         let system = self.instance.system_id.clone();
