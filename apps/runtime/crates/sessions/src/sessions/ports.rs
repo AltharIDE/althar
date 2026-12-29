@@ -200,6 +200,22 @@ pub trait AgentsHere: Send + Sync {
     fn reached_its_limit<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, ()>;
 }
 
+/// Which threads an agent can run on. While this runtime hasn't all that follows from some threads' turns, nothing starts
+/// on those and nothing is said to them: each is refused, by the part it needs (`ReadError::Owed`), before anything is done.
+pub trait MayRun: Send + Sync {
+    fn may_run<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Result<(), ActError>>;
+}
+
+/// Every thread.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AnyThread;
+
+impl MayRun for AnyThread {
+    fn may_run<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), ActError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// Skills laid out for a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GivenSkills {

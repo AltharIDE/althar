@@ -126,6 +126,7 @@ fn slept_on(
 impl Core {
     /// A session started where its model runs, the thread saying where that isn't where it was asked for: its id.
     pub(super) async fn start(self: &Arc<Self>, starts: Starts) -> Result<String, SessionError> {
+        self.may_run.may_run(&starts.asked.thread_id).await?;
         let (asked, said) = self.routed(starts.asked.clone(), false).await?;
         let starts = Starts { asked, ..starts };
         let session = match self.start_locked(starts.clone()).await {

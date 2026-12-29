@@ -35,11 +35,15 @@ fn project() -> String {
 
 /// The `launch`th launch over a profile at `file`, as far as what follows an end needs: made there where there is none.
 async fn home(file: &Path, launch: u32) -> Home {
-    followed(file, launch, |_| &[]).await
+    followed(file, launch, |_, _| &[]).await
 }
 
 /// As [`home`], with the reactions each kind of end has.
-async fn followed(file: &Path, launch: u32, by: fn(EndKind) -> &'static [&'static str]) -> Home {
+async fn followed(
+    file: &Path,
+    launch: u32,
+    by: fn(&End, Option<&str>) -> &'static [&'static str],
+) -> Home {
     let store = Store::open(Options::file(file)).unwrap();
     let clock = SteppedClock::at(NOW + i64::from(launch));
     let reads = clock.shared();
@@ -381,8 +385,8 @@ async fn owed_by_a_launch_that_stopped_is_given_again_first_in_order_and_once() 
 }
 
 /// The person's words are followed by one reaction and turns' ends by two, as far as the next test goes.
-fn by_two(kind: EndKind) -> &'static [&'static str] {
-    match kind {
+fn by_two(end: &End, _: Option<&str>) -> &'static [&'static str] {
+    match end.kind() {
         EndKind::TurnEnded => &["Test.here", "Test.elsewhere"],
         _ => &["Test.here"],
     }
@@ -426,6 +430,55 @@ async fn what_a_reaction_not_here_yet_follows_too_stays_owed() {
     third.stop().await;
 }
 
+/// Turns' ends on a coordinator's thread are followed by less than on any other's.
+#[tokio::test]
+async fn follows_whole_what_ends_on_a_coordinators_thread_with_the_reactions_to_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.sqlite");
+    let first = home(&file, 1).await;
+    let made = first.ledger.write::<_, WriteError>(None, |writing| {
+        let by: String = writing.read::<_, WriteError>(|connection| {
+            Ok(connection.query_row("SELECT id FROM actors", [], |row| row.get(0))?)
+        })?;
+        let at = writing.timestamp()?;
+        writing.insert(&set!("threads"; "id" => "thr_00000000000000000000000000000009".to_owned(), "project_id" => project(), "kind" => "coordinator".to_owned(), "owner_actor_id" => by, "created_at" => at))
+    });
+    made.await.unwrap();
+    let on = |turn_id: &str, why: Option<&str>| {
+        End::TurnEnded(TurnEnd {
+            thread_id: "thr_00000000000000000000000000000009".to_owned(),
+            error_class: why.map(str::to_owned),
+            ..ended(turn_id, "completed")
+        })
+    };
+    drop(first.owe(on("c1", None)).await);
+    drop(first.owe(on("c2", Some("usage_limit"))).await);
+    drop(first.owe(turn("t1")).await);
+    first.stop().await;
+
+    let (second, heard) = (followed(&file, 2, End::followed_by).await, Heard::default());
+    let takes = [EndKind::TurnEnded];
+    listen(&second, "Coordinator.unplanned", &takes, &heard, &opened());
+    second.follow_ups.resume().await;
+    // This launch's own: out of usage, another agent may be to take the thread over.
+    second.end(on("c3", None)).await;
+    second.end(on("c4", Some("usage_limit"))).await;
+    second.end(session("s1", "completed")).await;
+    second.background.settled().await;
+    assert_eq!(
+        second.kept().await,
+        [
+            "c1 done 2",
+            "c2 claimed 1",
+            "t1 claimed 1",
+            "c3 done 1",
+            "c4 claimed 1",
+            "s1 claimed 1",
+        ]
+    );
+    second.stop().await;
+}
+
 #[tokio::test]
 async fn marks_failed_what_it_cant_read_and_sweeps_what_was_done_a_week_ago() {
     let folder = tempfile::tempdir().unwrap();
@@ -443,7 +496,12 @@ async fn marks_failed_what_it_cant_read_and_sweeps_what_was_done_a_week_ago() {
     spoilt.await.unwrap();
     first.stop().await;
 
+    // Whose it is can't be read, so only a runtime with every reaction to a turn's end calls it failed.
     let second = home(&file, 2).await;
+    for name in EndKind::TurnEnded.followed_by() {
+        let takes = [EndKind::TurnEnded];
+        listen(&second, name, &takes, &Heard::default(), &opened());
+    }
     second.follow_ups.resume().await;
     second.background.settled().await;
     let unread = "t1 failed 1 What it keeps of what ended couldn’t be read.";

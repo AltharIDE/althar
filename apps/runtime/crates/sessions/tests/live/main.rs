@@ -8,6 +8,7 @@
 mod common;
 mod here;
 mod life;
+mod may_run;
 mod script;
 mod services;
 mod support;

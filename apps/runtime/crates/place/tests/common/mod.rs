@@ -148,7 +148,7 @@ pub fn asking(
         home.scope.child(),
         "rt_00000000000000000000000000000001".to_owned(),
         // Nothing follows from a call here, so what one owed is done at once.
-        |_| &[],
+        |_, _| &[],
     );
     let permissions = Permissions::new(asking::Parts {
         ledger: home.ledger.clone(),

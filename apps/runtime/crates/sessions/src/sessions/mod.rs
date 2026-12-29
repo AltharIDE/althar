@@ -60,7 +60,7 @@ use althar_tools::server::ToolServer;
 use self::calls::Calls;
 use self::fresh_copies::FreshCopies;
 use self::keeping::Keeper;
-use self::ports::{AgentsHere, AroundTurns, FoldersReady, Outfit, Times};
+use self::ports::{AgentsHere, AroundTurns, FoldersReady, MayRun, Outfit, Times};
 use self::recovering::Recovery;
 use self::running::Running;
 use crate::briefs::SessionBriefs;
@@ -99,6 +99,8 @@ pub struct Parts {
     pub agents: Arc<dyn AgentsHere>,
     pub outfit: Arc<dyn Outfit>,
     pub folders: Arc<dyn FoldersReady>,
+    /// The threads an agent can run on.
+    pub may_run: Arc<dyn MayRun>,
     /// What waits around a task's turns.
     pub around: Arc<dyn AroundTurns>,
     pub undo: TurnUndo,

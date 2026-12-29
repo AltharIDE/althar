@@ -144,6 +144,11 @@ impl Core {
         let core = self.clone();
         let recovering = async move {
             for one in core.recovery.threads() {
+                // What waits where no agent of this runtime's can run yet goes on waiting, for one whose can.
+                if let Err(error) = core.may_run.may_run(&one.thread_id).await {
+                    tracing::info!(%error, thread = one.thread_id, "What waited isn't carried on here");
+                    continue;
+                }
                 let session = Some(one.session_id.clone());
                 // A stop from here calls it off, though it hasn't the thread yet; one before took what waited away.
                 let (call, since) = core.calls.asked(&one.thread_id);

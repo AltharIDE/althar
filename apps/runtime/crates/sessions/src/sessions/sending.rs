@@ -411,6 +411,7 @@ impl Core {
     /// behind what is under way (`placement`).
     pub(super) async fn send(self: &Arc<Self>, message: Message) -> Result<Accepted, ActError> {
         let thread_id = message.thread_id.clone();
+        self.may_run.may_run(&thread_id).await?;
         self.batches.hold(&thread_id, self.accepts(message)).await
     }
 
