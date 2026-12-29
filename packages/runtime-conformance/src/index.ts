@@ -1,6 +1,6 @@
 export { type Accepted, accepted, compare, report } from './compare/compare'
 export type { Difference } from './compare/differences'
-export { owed, servedOnly } from './owed'
+export { owed, servedOnly } from './scenario/owed'
 export { CLOCK, processServer } from './process/processServer'
 export { buildPrograms, type Program, programAt, reference, typescript, underTest } from './process/programs'
 export { type Ran, run } from './scenario/run'
