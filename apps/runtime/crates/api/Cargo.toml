@@ -13,6 +13,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
 althar-protocol = { path = "../protocol" }
 althar-record = { path = "../record" }

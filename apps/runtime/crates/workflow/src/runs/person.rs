@@ -15,7 +15,7 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::follow_ups::{End, EndKind, FollowUps, PersonSaid};
 use althar_rt_store::reads::{ReadError, first, rows};
 
-use super::external_waits::external_wait_of;
+use althar_rt_store::external_waits::external_wait_of;
 
 /// Listens for what the person says, for as long as `scope` lasts. The turn that carries their words, and what ends one,
 /// come with the runs themselves.

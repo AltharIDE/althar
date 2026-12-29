@@ -1,13 +1,16 @@
 //! The board keeps up (packages/runtime/src/read/queries/cardWatcher.ts): as a change of a task is recorded, its card is
-//! brought up to it, with the calls it waits on, and where that came out different from the last time the feed said
-//! `card` changes once, so a window reads its boards, the home and the coordinator's cards again on that alone. A card
+//! worked out again, git asked, with the calls it waits on, and where that came out different from the last time the feed
+//! said `card` changes once, so a window reads its boards, the home and the coordinator's cards again on that alone. A card
 //! that came out different is written for the board's reads (`board_card_views`) in the transaction that says so.
 //!
-//! Its reads are the store's readers', woken once what the ledger wrote is committed. A card that can't be worked out here
-//! yet ([`ReadError::Owed`]) fails as one whose read fails does: nothing is said of it, it is tried again in a while, and
-//! how far the cards are written (`board_cards_as_of`) stays before what moved it, so the runtime that can works it out.
+//! It also looks again at what a read showed as it was before anything of it was looked at here ([`crate::looked`]), and at
+//! what time alone moves, as a wait that is over: said only where it came out otherwise than was shown.
+//!
+//! Its reads are the store's readers', woken once what the ledger wrote is committed. A card whose read fails is tried
+//! again in a while, and how far the cards are written (`board_cards_as_of`) stays before what moved it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use althar_domain::AggregateType;
@@ -15,13 +18,16 @@ use althar_kit::background::{Background, Closed, Queue, Scope};
 use althar_kit::clock::SharedClock;
 use althar_record::{Cause, Change, Ledger, WriteError, Writing, sql};
 use althar_rt_store::{Lane, ReadError};
+use futures_util::{StreamExt, stream};
 use rusqlite::Connection;
+use serde_json::Value;
 
 use crate::calls::{CallRow, call_rows};
 use crate::cards::Cards;
-use crate::moved::{Moving, cards_as_of, moving, tasks_moved};
+use crate::json::parse;
+use crate::moved::{Moving, cards_as_of, moving, others_moved, tasks_moved};
 use crate::objects::waiting;
-use crate::{Queries, Reading, feed};
+use crate::{Queries, feed};
 
 /// How long changes are gathered before the cards they moved are worked out again: a burst works each out once.
 const GATHER: Duration = Duration::from_millis(50);
@@ -31,6 +37,10 @@ const AS_OF_APART: i64 = 5_000;
 const FAILED_WAIT: Duration = Duration::from_secs(1);
 /// The longest it waits.
 const FAILED_WAIT_MOST: Duration = Duration::from_mins(5);
+/// How many cards are worked out at once: each may ask git.
+const AT_ONCE: usize = 4;
+/// How many that no change moved are looked at in a round, so one that did never waits long behind them.
+const LOOKED_AT: usize = 8;
 
 /// Why a round didn't come to its end.
 #[derive(Debug, thiserror::Error)]
@@ -43,34 +53,60 @@ enum RoundError {
 
 /// A card that couldn't be worked out: passed by until it is tried again, so one that keeps failing holds back no other's.
 struct Failing {
-    project_id: String,
     at: i64,
     wait: Duration,
     why: String,
+    /// What it was being worked out for.
+    due: Why,
+}
+
+/// Why a card is worked out, which says when the feed says it.
+#[derive(Clone, Debug)]
+enum Why {
+    /// A change moved it: said, unless it came out as it was last said.
+    Moved { project_id: String },
+    /// A read showed it so: said where it is otherwise.
+    Shown(Arc<str>),
+    /// Time, or what other tasks do, may have moved it: said where it came out otherwise than it was written.
+    Time,
+    /// A preset or its project's rules moved it, or it moved before this runtime opened: no change says so of it, nor does
+    /// this.
+    Quiet,
 }
 
 /// A card that came out different, or a project's own calls: what the feed says once.
-#[derive(Clone)]
 struct Said {
     /// The task, or the project whose own calls these are.
     id: String,
     project_id: String,
-    /// The task's card as its view keeps it; none for a project's, and for a task that is gone.
-    view: Option<String>,
-    /// All a window shows of it, by which the next time is told from this one; none for a task that is gone.
-    whole: Option<String>,
     cause: Option<Cause>,
 }
 
-/// What a round read.
-struct Read {
+/// What the feed said since a round before.
+struct Found {
     to: i64,
-    said: Vec<Said>,
-    /// The tasks whose cards came out, and those that didn't, each with its project.
-    came_out: Vec<String>,
-    failed: Vec<(String, String, ReadError)>,
-    /// Every card moved since they were last all written, where they were asked for and each came out.
-    standing: Option<Vec<(String, String)>>,
+    changes: Vec<Moving>,
+    /// The tasks it moved, each with its project, and those it moved with nothing said of them.
+    tasks: Vec<(String, String)>,
+    quiet: Vec<String>,
+    /// The projects a change of no task was in, each with its own calls as they are now.
+    calls: Vec<(String, String)>,
+}
+
+/// A task's card, worked out.
+struct Shown {
+    project_id: String,
+    /// It as its view keeps it, and as it was written before.
+    view: String,
+    before: Option<String>,
+    /// All a window shows of it, by which the next time is told from this one.
+    whole: String,
+    /// How far the feed was read.
+    to: i64,
+    until: Option<i64>,
+    settled: bool,
+    /// It says where it stands among other tasks, which moves with no change of its own.
+    among: bool,
 }
 
 struct Watcher {
@@ -79,9 +115,16 @@ struct Watcher {
     clock: SharedClock,
     /// How far the feed is read for what it moved.
     after: i64,
-    /// What was last said of each card, and of each project's own calls, by its id: nothing before this launch said it.
+    /// What was last said of each card, or a read showed of it, and of each project's own calls, by its id: nothing before
+    /// this launch said or showed it.
     said: HashMap<String, String>,
     failing: HashMap<String, Failing>,
+    /// The cards that moved before this runtime opened and aren't worked out since.
+    behind: BTreeSet<String>,
+    /// When each card whose wait is running would come out otherwise.
+    until: HashMap<String, i64>,
+    /// The cards that say where they stand among other tasks.
+    among: HashSet<String>,
     /// How many times this launch said a card changed.
     revision: i64,
     /// When it was last written how far every card is worked out, and how far.
@@ -97,6 +140,7 @@ pub fn watch_cards(
     grown: Queue<()>,
     after: i64,
 ) {
+    queries.reading.looked.watched(after, grown.clone());
     let mut watcher = Watcher {
         clock: queries.reading.clock.clone(),
         queries,
@@ -104,18 +148,26 @@ pub fn watch_cards(
         after,
         said: HashMap::new(),
         failing: HashMap::new(),
+        behind: BTreeSet::new(),
+        until: HashMap::new(),
+        among: HashSet::new(),
         revision: 0,
         written: None,
     };
     background.run("Queries.cards", scope, move |cards| async move {
         cards.claim(&grown);
-        let first = cards.round(watcher.begin()).await;
-        if let Err(error) = first {
-            tracing::warn!(error = %error, "Could not say how far the cards are written");
+        match cards.round(watcher.begin()).await {
+            Ok(()) if watcher.behind.is_empty() => {}
+            Ok(()) => {
+                grown.offer(());
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "Could not read how far the cards are written");
+            }
         }
         let mut stalled = FAILED_WAIT;
         loop {
-            // Woken by the record growing, or a card that failed being due again.
+            // Woken by the record growing, a card shown that is to be looked at again, or one's time come.
             let woken = match watcher.due() {
                 None => cards.listen(&grown).await,
                 Some(due) => cards.take_within(&grown, due).await.map(|_| ()),
@@ -128,7 +180,12 @@ pub fn watch_cards(
                 watcher.round().await
             });
             match round.await {
-                Ok(()) => stalled = FAILED_WAIT,
+                Ok(more) => {
+                    stalled = FAILED_WAIT;
+                    if more {
+                        grown.offer(());
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(error = %error, "Could not work out the cards that changed: they are tried again in a while");
                     cards.rest(stalled).await;
@@ -142,81 +199,254 @@ pub fn watch_cards(
 
 impl Watcher {
     /// Where no runtime said how far the cards are written, they stand for all there is: said, so what moves them from now
-    /// on is found.
+    /// on is found. Else what moved since is to be worked out.
     async fn begin(&mut self) -> Result<(), RoundError> {
-        let read = self
-            .queries
-            .read(Lane::Interactive, |connection, _| cards_as_of(connection));
-        if read.await?.is_none() {
-            let after = self.after;
-            self.ledger
-                .write(None, move |writing| put_as_of(writing, after))
-                .await?;
+        let after = self.after;
+        let read = self.queries.read(Lane::Interactive, move |connection, _| {
+            let Some(as_of) = cards_as_of(connection)? else {
+                return Ok(None);
+            };
+            let changes = moving(connection, as_of, after)?;
+            let mut behind: BTreeSet<String> =
+                tasks_moved(connection, &changes)?.into_keys().collect();
+            behind.extend(others_moved(connection, &changes)?.into_keys());
+            Ok(Some(behind))
+        });
+        match read.await? {
+            Some(behind) => self.behind = behind,
+            None => {
+                self.ledger
+                    .write(None, move |writing| put_as_of(writing, after))
+                    .await?;
+            }
         }
         Ok(())
     }
 
-    /// How long until the first card that failed is tried again.
+    /// How long until the first card that failed is tried again, or one's time comes.
     fn due(&self) -> Option<Duration> {
-        let first = self.failing.values().map(|failing| failing.at).min()?;
+        let failing = self.failing.values().map(|failing| failing.at);
+        let first = failing.chain(self.until.values().copied()).min()?;
         let left = first.saturating_sub(self.clock.now_millis());
         Some(Duration::from_millis(u64::try_from(left).unwrap_or(0)))
     }
 
-    async fn round(&mut self) -> Result<(), RoundError> {
-        let now = self.clock.now_millis();
-        let due = (self.failing.iter())
-            .filter(|(_, failing)| failing.at <= now)
-            .map(|(id, failing)| (id.clone(), failing.project_id.clone()))
-            .collect();
-        let waiting = (self.failing.iter())
-            .filter(|(_, failing)| failing.at > now)
-            .map(|(id, _)| id.clone())
-            .collect();
-        let after = self.after;
-        let last = self.said.clone();
-        let whole = (self.written).is_none_or(|(at, _)| now - at >= AS_OF_APART);
-        let read = self
-            .queries
-            .read(Lane::Interactive, move |connection, reading| {
-                read_round(connection, reading, after, due, &waiting, &last, whole)
-            })
-            .await?;
-        self.say(&read, now).await?;
-        for said in read.said {
-            match said.whole {
-                Some(whole) => self.said.insert(said.id, whole),
-                None => self.said.remove(&said.id),
+    /// The cards to work out now, each with why, the strongest reason of several; and whether more are left.
+    fn work(&mut self, found: &Found, now: i64) -> (Vec<(String, Why)>, bool) {
+        let mut work: BTreeMap<String, Why> = BTreeMap::new();
+        for (id, project_id) in &found.tasks {
+            let why = Why::Moved {
+                project_id: project_id.clone(),
             };
+            work.insert(id.clone(), why);
         }
-        for id in read.came_out {
-            self.failing.remove(&id);
+        for (id, failing) in &self.failing {
+            if failing.at <= now {
+                work.entry(id.clone())
+                    .or_insert_with(|| failing.due.clone());
+            }
         }
-        for (id, project_id, error) in read.failed {
-            self.failed(id, project_id, &error, now);
+        let looked = self.queries.reading.looked.clone();
+        let (shown, mut more) = looked.to_look_at(LOOKED_AT);
+        for (id, view) in shown {
+            work.entry(id).or_insert(Why::Shown(view));
         }
-        self.after = read.to;
-        Ok(())
+        let timed = self
+            .until
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| id.clone());
+        let among = self
+            .among
+            .iter()
+            .filter(|_| !found.changes.is_empty())
+            .cloned();
+        for id in timed.chain(among) {
+            work.entry(id).or_insert(Why::Time);
+        }
+        for id in &found.quiet {
+            work.entry(id.clone()).or_insert(Why::Quiet);
+        }
+        for id in self.behind.iter().take(LOOKED_AT) {
+            work.entry(id.clone()).or_insert(Why::Quiet);
+        }
+        more |= self.behind.len() > LOOKED_AT;
+        // One that failed waits its time, whatever else asks for it; what moved it meanwhile is kept.
+        for (id, failing) in &mut self.failing {
+            if failing.at > now
+                && let Some(why @ Why::Moved { .. }) = work.remove(id)
+            {
+                failing.due = why;
+            }
+        }
+        (work.into_iter().collect(), more)
     }
 
-    /// Writes what came out different and says it, in one transaction.
-    async fn say(&mut self, read: &Read, now: i64) -> Result<(), RoundError> {
-        let moved = read.said.clone();
-        let to = read.to;
-        let further = self.written.is_none_or(|(_, before)| to > before);
-        let standing = read.standing.clone().filter(|_| further);
-        if moved.is_empty() && standing.is_none() {
+    /// Whether more is left to look at.
+    async fn round(&mut self) -> Result<bool, RoundError> {
+        let now = self.clock.now_millis();
+        let after = self.after;
+        let found = self
+            .queries
+            .read(Lane::Interactive, move |connection, _| {
+                found(connection, after)
+            })
+            .await?;
+        let (work, more) = self.work(&found, now);
+        let shown: Vec<_> = stream::iter(work.into_iter().map(|(id, why)| {
+            let queries = self.queries.clone();
+            async move {
+                let lane = match why {
+                    Why::Moved { .. } => Lane::Interactive,
+                    _ => Lane::Background,
+                };
+                let task = id.clone();
+                let shown = queries.read_cards(lane, move |connection, reading| {
+                    card_shown(connection, &Cards::new(connection, reading)?, &task)
+                });
+                (id, why, shown.await)
+            }
+        }))
+        .buffered(AT_ONCE)
+        .collect()
+        .await;
+
+        let mut views: Vec<(String, String)> = Vec::new();
+        let mut said: Vec<Said> = Vec::new();
+        let mut whole: Vec<(String, Option<String>)> = Vec::new();
+        let mut out: Vec<(String, Option<Shown>)> = Vec::new();
+        let mut failed: Vec<(String, Why, ReadError)> = Vec::new();
+        for (id, why, shown) in shown {
+            let shown = match shown {
+                Ok(shown) => shown,
+                Err(error) => {
+                    failed.push((id, why, error));
+                    continue;
+                }
+            };
+            let last = self.said.get(&id);
+            let as_shown = matches!(why, Why::Shown(_));
+            let is_said = match (&why, &shown) {
+                (Why::Moved { .. }, Some(shown)) => last != Some(&shown.whole),
+                (Why::Moved { .. }, None) => true,
+                (Why::Shown(before), Some(shown)) => !same(before, &shown.view),
+                (Why::Time, Some(shown)) => shown.before.as_ref() != Some(&shown.view),
+                (Why::Quiet, _) | (_, None) => false,
+            };
+            if is_said {
+                let project_id = match (&shown, why) {
+                    (Some(shown), _) => shown.project_id.clone(),
+                    (None, Why::Moved { project_id }) => project_id,
+                    (None, _) => continue,
+                };
+                let of = |change: &Moving| change.task_id.as_ref() == Some(&id);
+                said.push(Said {
+                    id: id.clone(),
+                    project_id,
+                    cause: caused(&found.changes, of),
+                });
+                whole.push((id.clone(), shown.as_ref().map(|shown| shown.whole.clone())));
+            } else if let (Some(shown), None) = (&shown, last)
+                && as_shown
+                && shown.to == found.to
+            {
+                // A read showed it just so, and nothing was recorded meanwhile: a change that leaves it so is no news.
+                whole.push((id.clone(), Some(shown.whole.clone())));
+            }
+            if let Some(shown) = &shown
+                && shown.before.as_ref() != Some(&shown.view)
+            {
+                views.push((id.clone(), shown.view.clone()));
+            }
+            out.push((id, shown));
+        }
+        // And each project a change of no task was in, whose own calls it may have moved. Not yet worked out since Althar
+        // started, they are said changed: a window may hold calls read before, which a change now may have answered.
+        for (project_id, calls) in &found.calls {
+            if self.said.get(project_id) == Some(calls) {
+                continue;
+            }
+            let own = |change: &Moving| {
+                change.task_id.is_none() && change.project_id.as_ref() == Some(project_id)
+            };
+            said.push(Said {
+                id: project_id.clone(),
+                project_id: project_id.clone(),
+                cause: caused(&found.changes, own),
+            });
+            whole.push((project_id.clone(), Some(calls.clone())));
+        }
+        self.came_out(&out, now);
+        for (id, why, error) in failed {
+            self.failed(id, why, &error, now);
+        }
+        // Every card moved so far is written: said now and then.
+        let further = self
+            .written
+            .is_none_or(|(at, before)| now - at >= AS_OF_APART && found.to > before);
+        let all = self.behind.is_empty() && self.failing.is_empty();
+        let as_of = (further && all).then_some(found.to);
+        self.write(views, said, as_of).await?;
+        if let Some(to) = as_of {
+            self.written = Some((now, to));
+        }
+        for (id, whole) in whole {
+            match whole {
+                Some(whole) => self.said.insert(id, whole),
+                None => self.said.remove(&id),
+            };
+        }
+        let looked = &self.queries.reading.looked;
+        for (id, shown) in &out {
+            let view = shown.as_ref().map(|shown| shown.view.as_str());
+            let to = shown.as_ref().map_or(found.to, |shown| shown.to);
+            let settled = shown.as_ref().is_some_and(|shown| shown.settled);
+            let turns_at = shown
+                .as_ref()
+                .filter(|shown| !shown.among)
+                .and_then(|shown| shown.until);
+            looked.worked_out(id, view, (to, now), settled, turns_at);
+        }
+        self.after = found.to;
+        Ok(more)
+    }
+
+    /// What is known of the cards that came out: they fail no more, aren't behind, and when time moves each next.
+    fn came_out(&mut self, out: &[(String, Option<Shown>)], now: i64) {
+        for (id, shown) in out {
+            self.failing.remove(id);
+            self.behind.remove(id);
+            match shown.as_ref().and_then(|shown| shown.until) {
+                // Never at once again: what time moves is over by then.
+                Some(until) => self.until.insert(id.clone(), until.max(now + 1)),
+                None => self.until.remove(id),
+            };
+            if shown.as_ref().is_some_and(|shown| shown.among) {
+                self.among.insert(id.clone());
+            } else {
+                self.among.remove(id);
+            }
+        }
+    }
+
+    /// Writes what came out and says what the feed is to say, in one transaction.
+    async fn write(
+        &mut self,
+        views: Vec<(String, String)>,
+        said: Vec<Said>,
+        as_of: Option<i64>,
+    ) -> Result<(), RoundError> {
+        if views.is_empty() && said.is_empty() && as_of.is_none() {
             return Ok(());
         }
-        let as_of = standing.is_some();
         let first = self.revision;
-        self.revision += moved.len() as i64;
+        self.revision += said.len() as i64;
         self.ledger
             .write(None, move |writing| {
-                for (at, said) in moved.iter().enumerate() {
-                    if let Some(view) = &said.view {
-                        put_view(writing, &said.id, view)?;
-                    }
+                for (task_id, view) in &views {
+                    put_view(writing, task_id, view)?;
+                }
+                for (at, said) in said.iter().enumerate() {
                     let change = Change {
                         project_id: Some(&said.project_id),
                         aggregate_type: AggregateType::Card,
@@ -225,23 +455,17 @@ impl Watcher {
                     };
                     writing.notify_as(&change, said.cause.as_ref())?;
                 }
-                if let Some(standing) = standing {
-                    for (task_id, view) in &standing {
-                        put_view(writing, task_id, view)?;
-                    }
+                if let Some(to) = as_of {
                     put_as_of(writing, to)?;
                 }
                 Ok::<_, WriteError>(())
             })
             .await?;
-        if as_of {
-            self.written = Some((now, to));
-        }
         Ok(())
     }
 
     /// Why is said in the log once, and again only where it fails otherwise.
-    fn failed(&mut self, id: String, project_id: String, error: &ReadError, now: i64) {
+    fn failed(&mut self, id: String, due: Why, error: &ReadError, now: i64) {
         let why = error.to_string();
         let before = self.failing.remove(&id);
         if before.as_ref().is_none_or(|before| before.why != why) {
@@ -251,14 +475,77 @@ impl Watcher {
             (before.wait * 2).min(FAILED_WAIT_MOST)
         });
         let at = now + i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
-        let failing = Failing {
-            project_id,
-            at,
-            wait,
-            why,
-        };
-        self.failing.insert(id, failing);
+        self.until.remove(&id);
+        self.failing.insert(id, Failing { at, wait, why, due });
     }
+}
+
+/// What the feed said after a place in it.
+fn found(connection: &Connection, after: i64) -> Result<Found, ReadError> {
+    let to = feed::cursor(connection)?;
+    let changes = moving(connection, after, to)?;
+    let tasks = tasks_moved(connection, &changes)?;
+    let tasks = tasks
+        .into_iter()
+        .map(|(id, (project_id, _))| (id, project_id))
+        .collect();
+    let quiet = others_moved(connection, &changes)?.into_keys().collect();
+    let projects: BTreeSet<&String> = (changes.iter())
+        .filter(|change| change.task_id.is_none())
+        .filter_map(|change| change.project_id.as_ref())
+        .collect();
+    let mut calls = Vec::with_capacity(projects.len());
+    for project_id in projects {
+        let own = waiting(&call_rows(connection, Some(project_id))?, None);
+        calls.push((project_id.clone(), shown_as_text(&own)?));
+    }
+    Ok(Found {
+        to,
+        changes,
+        tasks,
+        quiet,
+        calls,
+    })
+}
+
+/// Whether two views say the same, whatever order their keys are in.
+fn same(a: &str, b: &str) -> bool {
+    a == b || parse(a) == parse(b)
+}
+
+/// A task's card, by its project, as its view keeps it and with its calls; none where the task is gone.
+fn card_shown(
+    connection: &Connection,
+    cards: &Cards<'_>,
+    task_id: &str,
+) -> Result<Option<Shown>, ReadError> {
+    let Some((project_id, row)) = cards.row(task_id)? else {
+        return Ok(None);
+    };
+    let Some(out) = cards.work_out(&row, true)? else {
+        return Ok(None);
+    };
+    let card = &out.card;
+    let among = out.is_among();
+    let settled = card.get("phase").is_some_and(|phase| phase == "settled");
+    let calls: Vec<CallRow> = call_rows(connection, Some(&project_id))?;
+    let its = shown_as_text(&waiting(&calls, Some(task_id)))?;
+    // Written by the TypeScript, the same card has its keys in another order: it stays as it is written.
+    let view = Value::Array(vec![out.card]).to_string();
+    let view = match &row.view {
+        Some(before) if same(before, &view) => before.clone(),
+        _ => view,
+    };
+    Ok(Some(Shown {
+        project_id,
+        whole: format!("{view}\n{its}"),
+        view,
+        before: row.view,
+        to: feed::cursor(connection)?,
+        until: out.until,
+        settled,
+        among,
+    }))
 }
 
 /// A card said changed is named as caused by the last command that moved it in this round's part of the feed, where one
@@ -273,134 +560,6 @@ fn caused(changes: &[Moving], of: impl Fn(&Moving) -> bool) -> Option<Cause> {
         actor_id,
         command_id: Some(command_id),
     })
-}
-
-fn read_round(
-    connection: &Connection,
-    reading: &Reading,
-    after: i64,
-    due: HashMap<String, String>,
-    passed_by: &BTreeSet<String>,
-    last: &HashMap<String, String>,
-    whole: bool,
-) -> Result<Read, ReadError> {
-    let to = feed::cursor(connection)?;
-    let changes = moving(connection, after, to)?;
-    let mut tasks = due;
-    for (id, (project_id, _)) in tasks_moved(connection, &changes)? {
-        if !passed_by.contains(&id) {
-            tasks.insert(id, project_id);
-        }
-    }
-    let cards = Cards::new(connection, &reading.instance)?;
-    // Each project's calls are read once, however many of its cards are worked out.
-    let mut calls: HashMap<String, Vec<CallRow>> = HashMap::new();
-    let mut read = Read {
-        to,
-        said: Vec::new(),
-        came_out: Vec::new(),
-        failed: Vec::new(),
-        standing: None,
-    };
-    for (id, moved_in) in tasks {
-        let shown = card_shown(connection, &cards, &mut calls, &id);
-        let (project_id, view, whole) = match shown {
-            Err(error) => {
-                read.failed.push((id, moved_in, error));
-                continue;
-            }
-            Ok(None) => (moved_in, None, None),
-            // Not yet said by this launch, one that stands as it was last said is no news either.
-            Ok(Some(shown)) if shown.as_said && !last.contains_key(&id) => {
-                read.came_out.push(id);
-                continue;
-            }
-            Ok(Some(shown)) => (shown.project_id, Some(shown.view), Some(shown.whole)),
-        };
-        read.came_out.push(id.clone());
-        if whole.is_some() && last.get(&id) == whole.as_ref() {
-            continue;
-        }
-        let cause = caused(&changes, |change| change.task_id.as_ref() == Some(&id));
-        read.said.push(Said {
-            id,
-            project_id,
-            view,
-            whole,
-            cause,
-        });
-    }
-    // And each project a change of no task was in, whose own calls it may have moved. Not yet worked out since Althar
-    // started, they are said changed: a window may hold calls read before, which a change now may have answered.
-    let projects: BTreeSet<&String> = (changes.iter())
-        .filter(|change| change.task_id.is_none())
-        .filter_map(|change| change.project_id.as_ref())
-        .collect();
-    for project_id in projects {
-        let own = waiting(calls_of(connection, &mut calls, project_id)?, None);
-        let whole = shown_as_text(&own)?;
-        if last.get(project_id) == Some(&whole) {
-            continue;
-        }
-        let own = |change: &Moving| {
-            change.task_id.is_none() && change.project_id.as_ref() == Some(project_id)
-        };
-        read.said.push(Said {
-            id: project_id.clone(),
-            project_id: project_id.clone(),
-            view: None,
-            whole: Some(whole),
-            cause: caused(&changes, own),
-        });
-    }
-    if whole {
-        read.standing = cards.all_moved()?;
-    }
-    Ok(read)
-}
-
-fn calls_of<'c>(
-    connection: &Connection,
-    calls: &'c mut HashMap<String, Vec<CallRow>>,
-    project_id: &str,
-) -> Result<&'c [CallRow], ReadError> {
-    if !calls.contains_key(project_id) {
-        calls.insert(
-            project_id.to_owned(),
-            call_rows(connection, Some(project_id))?,
-        );
-    }
-    Ok(calls.get(project_id).map_or(&[], Vec::as_slice))
-}
-
-/// A task's card, by its project, as its view keeps it and with its calls.
-struct Shown {
-    project_id: String,
-    view: String,
-    whole: String,
-    /// Whether it is as it was last said, by whichever launch.
-    as_said: bool,
-}
-
-/// A task's card; none where the task is gone.
-fn card_shown(
-    connection: &Connection,
-    cards: &Cards<'_>,
-    calls: &mut HashMap<String, Vec<CallRow>>,
-    task_id: &str,
-) -> Result<Option<Shown>, ReadError> {
-    let Some((project_id, row)) = cards.row(task_id)? else {
-        return Ok(None);
-    };
-    let (view, _) = cards.written(&row)?;
-    let its = waiting(calls_of(connection, calls, &project_id)?, Some(task_id));
-    let whole = format!("{view}\n{}", shown_as_text(&its)?);
-    Ok(Some(Shown {
-        project_id,
-        as_said: cards.as_said(&row, &view),
-        view,
-        whole,
-    }))
 }
 
 fn shown_as_text(calls: &[althar_wire::generated::HeardBoardCall]) -> Result<String, ReadError> {

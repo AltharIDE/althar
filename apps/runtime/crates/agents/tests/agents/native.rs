@@ -19,13 +19,13 @@ use althar_agents::native::{
 };
 use althar_agents::processes::Processes;
 use althar_agents::registry::PermissionMeanings;
-use althar_agents::secret::Secret;
 use althar_agents::system::Variables;
-use althar_agents::web::{Proxies, Web};
 use althar_kit::background::Background;
 use althar_kit::clock::SystemClock;
 use althar_kit::machine::groups::StopReport;
 use althar_kit::machine::reader::runs;
+use althar_web::Secret;
+use althar_web::Web;
 use futures_util::future::{BoxFuture, FutureExt as _, pending, ready};
 use serde_json::{Value, json};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
@@ -166,7 +166,7 @@ impl Working {
         records: Records,
         on_permission: Decides,
     ) -> Self {
-        let natives = Natives::new(processes, &Web::new(Proxies::of(&Variables::none())));
+        let natives = Natives::new(processes, &Web::new(Variables::none().proxies()));
         let records = Arc::new(records);
         let options = NativeOptions {
             processes: Some(records.clone()),

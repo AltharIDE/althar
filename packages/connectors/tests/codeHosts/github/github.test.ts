@@ -2,18 +2,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Logger } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { LISTING_KEPT_MS } from '../../../src/codeHosts/github/github'
 import {
-  checkRunState,
-  issueSearchOf,
-  leftQueueOf,
-  LISTING_KEPT_MS,
-  makeGitHub,
-  searchOf,
-  statusesOf,
-  tail,
-} from '../../../src/codeHosts/github/github'
-import {
-  fromOutside,
   type Issue,
   type IssueChange,
   type IssuePage,
@@ -22,6 +12,7 @@ import {
   type StatusCategory,
 } from '../../../src/model/model'
 import { type Route, type Sent, stubFetch, variablesOf } from '../../stub'
+import { checkRunState, fromOutside, issueSearchOf, leftQueueOf, makeGitHub, searchOf, statusesOf, tail } from '../../held'
 
 const API = 'https://api.github.com'
 const REPO = `${API}/repos/meridian/api`
@@ -3389,6 +3380,315 @@ describe('GitHub’s repositories, for cloning one or making one', () => {
       )
       assert.lengthOf(yield* host.repositories(), 1)
       assert.lengthOf(sent, 1)
+    }),
+  )
+})
+
+describe('GitHub’s merge queue, where what it says is short', () => {
+  const queued = (more: Record<string, unknown> = {}) => queueAnswer({ isMergeQueueEnabled: true, ...more })
+  const removed = (more: Record<string, unknown> = {}) =>
+    queued({
+      timelineItems: {
+        nodes: [{ reason: 'failed_checks', createdAt: '2026-10-01T12:00:00Z', beforeCommit: { oid: 'queue-sha' }, ...more }],
+      },
+    })
+  const run = (head_sha: string, created_at: string, more: Record<string, unknown> = {}) => ({
+    head_sha,
+    head_branch: 'refs/heads/gh-readonly-queue/main/pr-12-abc',
+    event: 'merge_group',
+    created_at,
+    ...more,
+  })
+  const OWN = `${REPO}/actions/runs?event=merge_group&head_sha=queue-sha&per_page=20&exclude_pull_requests=true`
+  const LISTED = `${REPO}/actions/runs?event=merge_group&per_page=100&created=${encodeURIComponent('<=2026-10-01T12:00:00Z')}&exclude_pull_requests=true`
+  const reading = (graphql: Route[2], routes: ReadonlyArray<Route> = []) =>
+    github([['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }], ['POST', `${API}/graphql`, graphql], ...routes])
+
+  it.effect('finds the build of a pull request it took out among the runs before, newest first, each commit read once', () =>
+    Effect.gen(function* () {
+      const notOurs: Route = ['GET', OWN, { json: { workflow_runs: [run('queue-sha', '', { head_branch: null })] } }]
+      const runs = [
+        run('older', '2026-10-01T10:00:00Z'),
+        run('newer', '2026-10-01T11:00:00Z'),
+        run('newer', '2026-10-01T11:00:01Z'),
+        run('later', '2026-10-01T13:00:00Z'),
+        run('abc', '2026-10-01T11:30:00Z'),
+        run('push', '2026-10-01T11:30:00Z', { event: 'push' }),
+      ]
+      const parents = (sha: string, ...of: ReadonlyArray<string>): Route => [
+        'GET',
+        `${REPO}/commits/${sha}`,
+        { json: { parents: of.map((one) => ({ sha: one })) } },
+      ]
+      const { host, sent } = reading(removed(), [
+        notOurs,
+        ['GET', LISTED, { json: { workflow_runs: runs } }],
+        parents('newer', 'main-sha'),
+        parents('older', 'main-sha', 'abc'),
+      ])
+      assert.deepInclude(yield* host.change(repository, 12, { queue: true }), { leftQueue: 'checks', queueSha: 'older', queueError: null })
+      assert.lengthOf(
+        sent.filter((one) => one.url.includes('/commits/')),
+        2,
+      )
+      // Kept as confirmed: read again, only the queue is asked about.
+      const before = sent.length
+      assert.deepInclude(yield* host.change(repository, 12, { queue: true }), { queueSha: 'older' })
+      assert.lengthOf(sent, before + 2)
+      // The removal's own commit, listed among them though not when asked for by itself.
+      const late = reading(removed(), [notOurs, ['GET', LISTED, { json: { workflow_runs: [run('queue-sha', '2026-10-01T10:00:00Z')] } }]])
+      assert.deepInclude(yield* late.host.change(repository, 12, { queue: true }), { queueSha: 'queue-sha' })
+      const none = reading(removed(), [notOurs, ['GET', LISTED, { json: { workflow_runs: [] } }]])
+      const without = yield* none.host.change(repository, 12, { queue: true })
+      assert.isNull(without.queueSha)
+      assert.include(without.queueError, 'No matching merge-group build')
+    }),
+  )
+
+  it.effect('takes the removal’s commit while GitHub limits the rate, and says what kept a build from being found', () =>
+    Effect.gen(function* () {
+      const limited = reading(removed(), [['GET', OWN, { status: 429, json: { message: 'Slow down' } }]])
+      assert.deepInclude(yield* limited.host.change(repository, 12, { queue: true }), { queueSha: 'queue-sha', queueError: null })
+      const odd = reading(removed(), [['GET', OWN, { json: { runs: [] } }]])
+      const unread = yield* odd.host.change(repository, 12, { queue: true })
+      assert.isNull(unread.queueSha)
+      assert.include(unread.queueError, "couldn't identify the merge-group build (invalid_response")
+      const refused = reading(removed(), [['GET', OWN, { status: 403, json: { message: 'No' } }]])
+      assert.include((yield* refused.host.change(repository, 12, { queue: true })).queueError, '(forbidden, 403): No')
+    }),
+  )
+
+  it.effect('says a pull request it hasn’t is not there, asked of the queue or of auto-merge', () =>
+    Effect.gen(function* () {
+      const { host } = github([
+        ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+        ['POST', `${API}/graphql`, { json: { data: { repository: { pullRequest: null } } } }],
+      ])
+      const open = yield* host.change(repository, 12)
+      for (const asked of [
+        host.merge(repository, open, { auto: true }),
+        host.enqueue!(repository, open),
+        host.leaveQueue!(repository, open),
+      ]) {
+        const error = yield* Effect.flip(asked)
+        assert.strictEqual(error.reason, 'not_found')
+        assert.include(error.message, 'No pull request #12 in meridian/api')
+      }
+    }),
+  )
+
+  it.effect('enters a queue only where the branch has one and it isn’t in it, and leaves only one it is in', () =>
+    Effect.gen(function* () {
+      const asking = (inQueue: boolean, enabled = true, autoMergeRequest: object | null = null) =>
+        github([
+          ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+          [
+            'POST',
+            `${API}/graphql`,
+            (request) => {
+              const said = JSON.stringify(request.body)
+              if (said.includes('mutation')) return { json: { data: {} } }
+              return said.includes('autoMergeRequest')
+                ? { json: { data: { repository: { autoMergeAllowed: true, pullRequest: { autoMergeRequest } } } } }
+                : queueAnswer({ isMergeQueueEnabled: enabled, isInMergeQueue: inQueue })
+            },
+          ],
+        ])
+      const mutations = (sent: ReadonlyArray<Sent>) =>
+        sent.flatMap((one) => /(enqueue|dequeue|enable|disable)PullRequest\w*/.exec(JSON.stringify(one.body ?? ''))?.[0] ?? [])
+      const none = asking(false, false)
+      const open = yield* none.host.change(repository, 12)
+      const refused = yield* Effect.flip(none.host.enqueue!(repository, open))
+      assert.include(refused.message, 'main has no merge queue')
+      const already = asking(true)
+      assert.deepInclude(yield* already.host.enqueue!(repository, open), { queued: true })
+      assert.deepStrictEqual(mutations(already.sent), [])
+      const leaving = asking(true, true, { enabledAt: '2026-10-01T09:00:00Z' })
+      assert.deepInclude(yield* leaving.host.leaveQueue!(repository, open), { queued: false, autoMerge: false })
+      assert.deepStrictEqual(mutations(leaving.sent), ['dequeuePullRequest', 'disablePullRequestAutoMerge'])
+      const out = asking(false)
+      yield* out.host.leaveQueue!(repository, open)
+      assert.deepStrictEqual(mutations(out.sent), [])
+      // GitHub that doesn't say how it stands is asked for its auto-merge, by the repository's first way or a plain merge.
+      const auto = asking(false)
+      for (const merges of [repository.merges, []])
+        assert.deepInclude(yield* auto.host.merge({ ...repository, merges }, open, { auto: true }), { autoMerge: true })
+      assert.deepStrictEqual(
+        auto.sent
+          .filter((one) => JSON.stringify(one.body ?? '').includes('mutation'))
+          .map((one) => (variablesOf(one) as { method: string }).method),
+        ['SQUASH', 'MERGE'],
+      )
+    }),
+  )
+
+  it.effect('finds it already in a queue turned on while GitHub refused a direct merge, and fails as refused where none was', () =>
+    Effect.gen(function* () {
+      const merging = (after: Record<string, unknown> | null) => {
+        let asked = 0
+        return github([
+          ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+          ['PUT', `${REPO}/pulls/12/merge`, { status: 405, json: { message: 'Not this way' } }],
+          ['POST', `${API}/graphql`, () => (asked++ === 0 ? queueAnswer() : after === null ? { status: 502 } : queueAnswer(after))],
+        ])
+      }
+      const inside = merging({ isMergeQueueEnabled: true, isInMergeQueue: true })
+      const open = yield* inside.host.change(repository, 12)
+      assert.deepInclude(yield* inside.host.merge(repository, open), { queued: true })
+      assert.isFalse(inside.sent.some((one) => JSON.stringify(one.body ?? '').includes('mutation')))
+      for (const after of [{ isMergeQueueEnabled: false }, null])
+        assert.include((yield* Effect.flip(merging(after).host.merge(repository, open))).message, 'Not this way')
+    }),
+  )
+})
+
+describe('GitHub, where a pull request or a check has little to it', () => {
+  const change = (more: Record<string, unknown> = {}) =>
+    Effect.map(github([['GET', `${REPO}/pulls/12`, { json: pull() }]]).host.change(repository, 12), (read) => ({ ...read, ...more }))
+  const check = (id: string) => ({ id, name: 'test', state: 'failed' as const, url: null, summary: null })
+
+  it.effect('has nothing of a pull request with no head, without asking', () =>
+    Effect.gen(function* () {
+      const { host, sent } = github([])
+      const headless = yield* change({ headSha: null })
+      assert.isFalse(yield* host.contains!(repository, headless, 'def'))
+      assert.isFalse(yield* host.madeFrom!(repository, headless, 'def'))
+      assert.lengthOf(sent, 0)
+    }),
+  )
+
+  it.effect('reads a job’s steps, its workflow at its commit and what it kept, and nothing for a check that isn’t a job', () =>
+    Effect.gen(function* () {
+      const JOB = `${REPO}/actions/jobs`
+      const file = (id: number, content: Record<string, unknown>): ReadonlyArray<Route> => [
+        ['GET', `${JOB}/${id}`, { json: { run_id: id * 10, head_sha: 'abc' } }],
+        ['GET', `${REPO}/actions/runs/${id * 10}`, { json: { path: '.github/workflows/check it.yml@refs/heads/main' } }],
+        ['GET', `${REPO}/contents/.github/workflows/check%20it.yml?ref=abc`, { json: content }],
+      ]
+      const { host, sent } = github([
+        ['GET', `${JOB}/1`, { json: { steps: [{ name: 'Set up', conclusion: 'success' }, { name: 'Test' }] } }],
+        ['GET', `${JOB}/2`, { json: { steps: null } }],
+        ...file(3, { content: Buffer.from('name: Vérifier\n').toString('base64'), encoding: 'base64' }),
+        [
+          'GET',
+          `${REPO}/check-runs/3/annotations?per_page=100`,
+          {
+            json: [
+              { path: 'a.ts', start_line: 3, message: 'No' },
+              { path: 'b', start_line: 1, message: 'Yes', title: '', annotation_level: 'notice' },
+            ],
+          },
+        ],
+        ['GET', `${REPO}/actions/runs/30/artifacts?per_page=100`, { json: { artifacts: [] } }],
+      ])
+      assert.deepStrictEqual(yield* host.checkSteps!(repository, check('run:1:github-actions')), [
+        { name: 'Set up', conclusion: 'success' },
+        { name: 'Test', conclusion: null },
+      ])
+      assert.deepStrictEqual(yield* host.checkSteps!(repository, check('run:2:github-actions')), [])
+      assert.deepStrictEqual(yield* host.checkWorkflow!(repository, check('run:3:github-actions')), {
+        path: '.github/workflows/check it.yml',
+        text: 'name: Vérifier\n',
+      })
+      assert.deepStrictEqual(yield* host.checkAnnotations!(repository, check('run:3:circleci')), [
+        { path: 'a.ts', line: 3, message: 'No' },
+        { path: 'b', line: 1, message: 'Yes', level: 'notice' },
+      ])
+      const asked = sent.length
+      assert.isNull(yield* host.checkSteps!(repository, check('run:4:circleci')))
+      assert.isNull(yield* host.checkWorkflow!(repository, check('status:4')))
+      assert.deepStrictEqual(yield* host.checkAnnotations!(repository, check('status:4')), [])
+      assert.deepStrictEqual(yield* host.checkArtifacts!(repository, check('run:4:circleci')), [])
+      assert.lengthOf(sent, asked)
+      // Too large for GitHub to give with its contents, or in no encoding Althar reads: none.
+      for (const content of [{ encoding: 'none' }, { content: 'x', encoding: 'utf-8' }])
+        assert.isNull(yield* github(file(3, content)).host.checkWorkflow!(repository, check('run:3:github-actions')))
+    }),
+  )
+
+  it.effect('names each run’s workflow by its commit, and none where the runs can’t be read or don’t have its suite', () =>
+    Effect.gen(function* () {
+      const sha = 'a'.repeat(40)
+      const checks = (runs: Route[2]) =>
+        github([
+          [
+            'GET',
+            `${REPO}/commits/${sha}/check-runs?per_page=100`,
+            {
+              json: {
+                total_count: 2,
+                check_runs: [
+                  {
+                    id: 1,
+                    name: 'test',
+                    status: 'completed',
+                    conclusion: 'success',
+                    app: { slug: 'github-actions' },
+                    check_suite: { id: 5 },
+                  },
+                  { id: 2, name: 'lint', status: 'queued', conclusion: null, app: { slug: 'github-actions' }, check_suite: { id: 6 } },
+                ],
+              },
+            },
+          ],
+          ['GET', `${REPO}/commits/${sha}/status?per_page=100`, { json: { statuses: [] } }],
+          ['GET', `${REPO}/actions/runs?head_sha=${sha}&per_page=100`, runs],
+        ]).host.checks(repository, sha)
+      const named = yield* checks({ json: { workflow_runs: [{ check_suite_id: 5, name: 'CI' }] } })
+      assert.deepStrictEqual(
+        named.map((one) => one.workflow),
+        ['CI', null],
+      )
+      assert.deepStrictEqual(
+        (yield* checks({ status: 403 })).map((one) => one.workflow),
+        [null, null],
+      )
+    }),
+  )
+})
+
+describe('GitHub’s boards and issues, where it says little of them', () => {
+  it.effect('has no boards where GitHub names no owner, skips one it hides, and has no field a GitHub issue hasn’t', () =>
+    Effect.gen(function* () {
+      const none = github([['POST', `${API}/graphql`, { json: { data: { repositoryOwner: null } } }]])
+      assert.deepStrictEqual(yield* none.host.choicesIn('meridian/api', 'project'), [])
+      const hiding = github([
+        [
+          'POST',
+          `${API}/graphql`,
+          { json: { data: { repositoryOwner: { projectsV2: { nodes: [null, { id: 'P', number: 1, title: 'Old', closed: true }] } } } } },
+        ],
+      ])
+      assert.deepStrictEqual(yield* hiding.host.choicesIn('meridian/api', 'project'), [])
+      for (const field of ['cycle', 'components'] as const)
+        assert.strictEqual((yield* Effect.flip(none.host.choicesIn('meridian/api', field))).reason, 'rejected')
+    }),
+  )
+
+  it.effect('finds issues of the account’s by their numbers, each asked who it is assigned to', () =>
+    Effect.gen(function* () {
+      const issue = (number: number, login: string) => ({
+        id: number,
+        node_id: `I_${number}`,
+        number,
+        title: 'An issue',
+        body: null,
+        html_url: `https://github.com/meridian/api/issues/${number}`,
+        state: 'open',
+        assignees: [{ id: number + 4, login }],
+        labels: [],
+        updated_at: '2026-10-01T08:00:00Z',
+      })
+      const { host } = github([
+        ['GET', `${API}/user`, { json: { id: 5, login: 'you', name: 'You' } }],
+        ['GET', `${REPO}/issues/1`, { json: issue(1, 'you') }],
+        ['GET', `${REPO}/issues/2`, { json: issue(2, 'ana') }],
+      ])
+      const found = yield* host.find({ state: 'open', mine: true, keys: ['#1', '#2'], container: 'meridian/api', limit: 10 })
+      assert.deepStrictEqual(
+        found.issues.map((one) => [one.ref, one.createdAt]),
+        [['meridian/api#1', undefined]],
+      )
     }),
   )
 })

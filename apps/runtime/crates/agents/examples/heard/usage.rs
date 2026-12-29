@@ -12,9 +12,9 @@ use althar_agents::usage::{
     Asking, UsageAccount, UsageReader, read_agent_usage, read_opencode_credentials,
     read_opencode_go_usage,
 };
-use althar_agents::web::{Proxies, Web};
 use althar_kit::background::Background;
 use althar_kit::machine::spawner::{Lanes, Spawner};
+use althar_web::Web;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -80,7 +80,7 @@ pub async fn answered(asked: Value, background: &Background, processes: &Process
             home,
             times,
         } => {
-            let web = Web::new(Proxies::of(&Variables::of_this_process()));
+            let web = Web::new(Variables::of_this_process().proxies());
             let reader = UsageReader::new(background, &web, Arc::clone(&spawner));
             let account = UsageAccount {
                 agent,

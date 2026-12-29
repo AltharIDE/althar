@@ -17,6 +17,7 @@ import {
   type Midway,
   overwrittenBy,
   readCheckout,
+  switched,
   switchRefused,
   takeCheckout,
   untrackedOf,
@@ -812,8 +813,7 @@ const commitMade = (spot: Spot, made: ReadonlyArray<string>) =>
   })
 
 /** Switches a checkout back to what it was on: its branch, or the commit it was detached at. */
-const switchTo = (path: string, was: Checkout) =>
-  was.branch !== null ? git(path, 'switch', '--quiet', was.branch) : git(path, 'switch', '--quiet', '--detach', was.head)
+const switchTo = (path: string, was: Checkout) => (was.branch !== null ? switched(path, was.branch) : switched(path, '--detach', was.head))
 
 /**
  * Moves a running change from its worktree to Local: what the worktree hasn't
@@ -872,17 +872,17 @@ export const moveToLocal = (taskId: string, change: string | null = null, consen
         // Then each switches: its worktree lets go of the branch, detached where it is, and the checkout takes it. Untracked
         // files hold nothing back, but git won't switch over one the branch has: refused, each goes back as it was, the move
         // waits, and no worktree has gone.
-        const switched: Array<{ readonly spot: Spot; readonly was: Checkout }> = []
+        const taken: Array<{ readonly spot: Spot; readonly was: Checkout }> = []
         for (const one of taking) {
-          yield* git(one.spot.path, 'switch', '--quiet', '--detach')
-          const tried = yield* Effect.result(git(one.spot.repository, 'switch', '--quiet', one.spot.branch))
+          yield* switched(one.spot.path, '--detach')
+          const tried = yield* Effect.result(switched(one.spot.repository, one.spot.branch))
           if (tried._tag === 'Success') {
-            switched.push(one)
+            taken.push(one)
             continue
           }
-          for (const back of [one, ...switched.toReversed()]) {
+          for (const back of [one, ...taken.toReversed()]) {
             if (back !== one) yield* switchTo(back.spot.repository, back.was)
-            yield* git(back.spot.path, 'switch', '--quiet', back.spot.branch)
+            yield* switched(back.spot.path, back.spot.branch)
           }
           const over = overwrittenBy(tried.failure)
           if (over.length === 0) return yield* tried.failure
@@ -891,7 +891,7 @@ export const moveToLocal = (taskId: string, change: string | null = null, consen
           return { kind: 'waits', why } as Moved
         }
         // Then each worktree goes, its branch in the checkout now, what its setup started outside it undone first.
-        for (const { spot, was } of switched) {
+        for (const { spot, was } of taken) {
           yield* tearDown(spot.id)
           yield* removeWorktree(spot.repository, spot.path)
           const returnsTo = was.branch ?? was.head

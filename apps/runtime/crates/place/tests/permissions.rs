@@ -208,6 +208,12 @@ impl Case {
         Json::from(waits)
     }
 
+    /// What was said before an ask is no word of it: a call that reached a device is said to need the person again.
+    fn hear_rest(&mut self) {
+        let said = self.listening.clear();
+        self.heard.extend(said.iter().map(event));
+    }
+
     fn call(&self, step: &Json) -> String {
         let call = self.calls.get(step.text_of("of").unwrap());
         call.map_or(NO_CALL, String::as_str).to_owned()
@@ -234,6 +240,7 @@ impl Case {
             ..of
         };
         let decides = self.permissions.decides(context);
+        self.hear_rest();
         let asking = decides(permission_request(step.get("request").unwrap()));
         let asking = tokio::spawn(async move { decided(&asking.await) });
         self.start(step.text_of("name").unwrap(), asking).await
@@ -246,6 +253,7 @@ impl Case {
             task_id: Some(TASK.to_owned()),
             session_id: part(step, "session").unwrap_or_else(|| SESSION.to_owned()),
         });
+        self.hear_rest();
         let asking = asks(read_as(step.get("question").unwrap()));
         let asking = tokio::spawn(async move { json(&asking.await) });
         self.start(step.text_of("name").unwrap(), asking).await
@@ -366,8 +374,7 @@ async fn plays(input: &Json, output: &Json) -> Vec<String> {
         after.push(case.step(step).await);
     }
     case.home.background.settled().await;
-    let rest = case.listening.clear();
-    case.heard.extend(rest.iter().map(event));
+    case.hear_rest();
     let mut mine = vec![
         ("after".to_owned(), Json::List(after)),
         (

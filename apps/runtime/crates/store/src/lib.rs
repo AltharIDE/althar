@@ -15,6 +15,8 @@ pub mod cpu;
 pub mod decided_from;
 pub mod device;
 pub mod drafts;
+pub mod evidence;
+pub mod external_waits;
 pub mod follow_ups;
 pub mod instance;
 pub mod items;

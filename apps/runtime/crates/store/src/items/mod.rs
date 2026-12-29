@@ -15,6 +15,6 @@ mod write;
 
 pub use content::{Content, names_a_field};
 pub use write::{
-    Added, AltharCall, At, Links, ToolItem, add_item, add_linked, keep_althar_call, move_to_end,
-    tool_item, update_item, update_quietly,
+    Added, AltharCall, At, Links, ToolItem, add_item, add_linked, add_note, keep_althar_call,
+    move_to_end, tool_item, update_item, update_quietly,
 };

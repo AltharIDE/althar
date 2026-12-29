@@ -11,8 +11,8 @@ use reqwest::{Method, Request, Url};
 
 use super::super::{Failed, Initiator};
 use super::{CopilotInput, CopilotResponse, CopilotSend};
-use crate::secret::Secret;
-use crate::web::{NoReply, Web, bearer, header_value};
+use althar_web::Secret;
+use althar_web::{NoReply, Web, bearer, header_value};
 
 /// How long an answer's head has to come.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(45);

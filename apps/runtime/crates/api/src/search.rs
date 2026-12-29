@@ -1,0 +1,99 @@
+//! The `search` area's reads of code (packages/runtime/src/api/search.ts): the files a thread names, and what a task
+//! changed. Each reads where to look from the record, then git and the disk once the reader is given back.
+
+use althar_rt_place::worktrees::code::{read_code as code_of, read_code_image};
+use althar_rt_place::worktrees::task_findings::findings_rows;
+use althar_rt_read::code::{self, code_found, code_roots, diff_of, said_at, works};
+use althar_rt_read::worktrees::worktrees_of;
+use althar_wire::generated::{
+    CodeText, FileDiff, FindCodePayload, FindCodeSuccess, GetFileDiffPayload,
+    GetTaskFindingsPayload, ReadCodePayload, TaskFindings,
+};
+use althar_wire::server::Answered;
+
+use crate::errors::read_failed;
+use crate::{Asked, lane};
+
+/// `FindCode`.
+pub async fn find_code(
+    (services, caller, payload): Asked<FindCodePayload>,
+) -> Answered<FindCodeSuccess> {
+    let FindCodePayload {
+        thread_id,
+        messages,
+        ..
+    } = payload;
+    let queries = &services.queries;
+    let found = queries.read(lane(&caller), move |connection, reading| {
+        let works = works(connection, reading, &thread_id)?;
+        let said = said_at(connection, &works, &thread_id, &messages)?;
+        Ok((works, said, messages))
+    });
+    let (works, said, messages) = found.await.map_err(read_failed("FindCode"))?;
+    Ok(code_found(&queries.git, works, &said, messages).await)
+}
+
+/// `ReadCode`: a file as text, or a picture whole.
+pub async fn read_code((services, caller, payload): Asked<ReadCodePayload>) -> Answered<CodeText> {
+    let ReadCodePayload {
+        thread_id,
+        path,
+        commit,
+        line,
+        image,
+        ..
+    } = payload;
+    let queries = &services.queries;
+    let found = queries.read(lane(&caller), move |connection, reading| {
+        works(connection, reading, &thread_id)
+    });
+    let works = found.await.map_err(read_failed("ReadCode"))?;
+    let (git, place) = (&queries.git, code_roots(&queries.git, works).await);
+    let read = if image == Some(true) {
+        read_code_image(git, &place, &path).await
+    } else {
+        code_of(git, &place, &path, commit.as_deref(), line).await
+    };
+    read.map_err(read_failed("ReadCode"))
+}
+
+/// `GetFileDiff`.
+pub async fn get_file_diff(
+    (services, caller, payload): Asked<GetFileDiffPayload>,
+) -> Answered<FileDiff> {
+    let GetFileDiffPayload {
+        task_id,
+        path,
+        untouched,
+        ..
+    } = payload;
+    let queries = &services.queries;
+    let of = task_id.clone();
+    let found = queries.read(lane(&caller), move |connection, reading| {
+        worktrees_of(connection, &reading.instance, &of)
+    });
+    let failed = read_failed("GetFileDiff");
+    let worktrees = found.await.map_err(&failed)?;
+    let untouched = untouched == Some(true);
+    let diff = diff_of(&queries.git, &worktrees, &task_id, &path, untouched);
+    diff.await.map_err(failed)
+}
+
+/// `GetTaskFindings`.
+pub async fn get_task_findings(
+    (services, caller, payload): Asked<GetTaskFindingsPayload>,
+) -> Answered<TaskFindings> {
+    let queries = &services.queries;
+    let found = queries.read(lane(&caller), move |connection, reading| {
+        let GetTaskFindingsPayload {
+            task_id, review, ..
+        } = &payload;
+        let worktrees = worktrees_of(connection, &reading.instance, task_id)?;
+        let found = findings_rows(connection, task_id, review.as_deref())?;
+        Ok((worktrees, found))
+    });
+    let failed = read_failed("GetTaskFindings");
+    let (worktrees, found) = found.await.map_err(&failed)?;
+    let placed = code::findings(&queries.git, worktrees, found);
+    placed.await.map_err(failed)
+}

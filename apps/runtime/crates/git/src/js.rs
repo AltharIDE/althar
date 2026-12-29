@@ -1,7 +1,8 @@
 //! JavaScript's rules for text, where what the TypeScript made of git's words was made by them and the same must come of
 //! it here: what `trim` and `\s` take as space, where a line ends for `^` and `$`, how long a text is, and how two order.
 
-pub(crate) use althar_kit::js::{by_language, by_units};
+pub use althar_kit::js::by_language;
+pub(crate) use althar_kit::js::by_units;
 
 /// What JavaScript takes as white space (`\s`, `trim`): its white space and its line terminators.
 pub(crate) fn is_space(c: char) -> bool {

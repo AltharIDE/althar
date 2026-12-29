@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 use super::latch::Latch;
 use super::queue::{Closed, Queue, Taken, Waiting};
 use super::scope::Scope;
+use super::startup::AfterOpen;
 use crate::clock::{SharedClock, SystemClock};
 
 /// Whether what a round or a piece of work gave back is a failure, and what it said: a round that fails ends a timer
@@ -502,6 +503,25 @@ impl Background {
         self.spawn(id, scope, work, |_| None)
     }
 
+    /// Starts one piece of work by name in `scope` once the first screen is shown, in one round. Until then nothing of it
+    /// is under way, so what waits for the runtime to settle doesn't wait for the screen; and from the moment it is shown,
+    /// it is.
+    pub fn after_open<F, T>(&self, name: &str, scope: &Scope, gate: AfterOpen, work: F) -> Work<T>
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Outcome + Send + 'static,
+    {
+        self.run(name, scope, move |looping| {
+            // Known before its task begins, so there is no moment the opening could go unseen.
+            looping.waits_for(&gate);
+            async move {
+                gate.opened().await;
+                looping.has_opened(&gate);
+                looping.round(work).await
+            }
+        })
+    }
+
     /// For tests: what runs, by name, in the order it was started, until it ends.
     pub fn running(&self) -> Vec<WorkInfo> {
         self.shared
@@ -743,6 +763,20 @@ impl Loop {
             id: self.id,
         };
         self.sleep(duration).await;
+    }
+
+    fn waits_for(&self, gate: &AfterOpen) {
+        if let Some(entry) = self.shared.lock().entries.get_mut(&self.id) {
+            entry.queues.push(Arc::new(gate.clone()));
+        }
+    }
+
+    /// The gate's opening is taken: held until its round begins, in the same step the gate is let go of.
+    fn has_opened(&self, gate: &AfterOpen) {
+        if let Some(entry) = self.shared.lock().entries.get_mut(&self.id) {
+            entry.queues.retain(|known| known.key() != gate.key());
+            entry.holding = true;
+        }
     }
 
     /// The queue is the loop's from now: what waits in it is its work.

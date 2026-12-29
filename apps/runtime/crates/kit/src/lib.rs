@@ -8,6 +8,7 @@
 //! - `errors`: the codes of the errors the runtime tells a client of, generated from the TypeScript.
 //! - `attachments`: the person's files and folders sent with a message, measured and copied.
 //! - `delimited`: CSV and TSV, a row at a time.
+//! - `files`: where a path really is, a file opened beneath a folder others change, and the disk a folder is on.
 //! - `js`: JavaScript's rules, where what the TypeScript kept or shows was made by them.
 
 pub mod attachments;
@@ -15,6 +16,7 @@ pub mod background;
 pub mod clock;
 pub mod delimited;
 pub mod errors;
+pub mod files;
 pub mod js;
 pub mod machine;
 pub mod time;

@@ -4,9 +4,10 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { makeGitHub, NO_QUEUE_KEPT_MS } from '../../../src/codeHosts/github/github'
+import { NO_QUEUE_KEPT_MS } from '../../../src/codeHosts/github/github'
 import type { Check, Repository } from '../../../src/model/model'
 import { type Route, stubFetch } from '../../stub'
+import { makeGitHub } from '../../held'
 
 /*
  * GitHub's answers that leave things out: a list's pull requests without

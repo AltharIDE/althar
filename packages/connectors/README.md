@@ -33,7 +33,7 @@ From `packages/connectors`:
 | Command | What it does |
 | --- | --- |
 | `bun run check` | Format, type-aware lint and type checks |
-| `bun run test` | The models' contracts against the fake, and each adapter against recorded answers |
+| `bun run test` | The models' contracts against the fake and every adapter over a stand-in for its service, and each adapter against recorded answers |
 | `bun run test:coverage` | The same, with the coverage gate: 90% of lines and branches |
 | `bun run test:real` | The contracts against real accounts, from tokens in the environment (see `tests/real/real.test.ts`). It opens and closes a pull request and comments on an issue, so it never runs in CI |
 | `bun run verify` | Check and coverage, as CI runs them |

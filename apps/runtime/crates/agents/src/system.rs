@@ -1,6 +1,7 @@
 //! The computer an agent runs on, as what depends on it is asked: its system, its processor, the environment Althar runs
 //! in and the person's home folder. Nothing here is read again behind a caller's back, so a test asks of another one.
 
+use althar_web::Proxies;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -122,6 +123,11 @@ impl Variables {
         self.kept(name)
             .and_then(|key| self.0.get(key))
             .map(String::as_str)
+    }
+
+    /// The proxies it names.
+    pub fn proxies(&self) -> Proxies {
+        Proxies::of(|name| self.get(name).map(str::to_owned))
     }
 
     /// A variable's value, where it isn't empty: `env.NAME || …`.

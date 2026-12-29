@@ -26,7 +26,7 @@ pub use request::copilot_request;
 use super::{Content, Failed, Initiator, NativeContent, NativeModel, NativeProvider, NativeReply};
 use super::{NativeRequest, Purpose};
 use crate::json::parse;
-use crate::web::NoReply;
+use althar_web::NoReply;
 
 patterns! {
     /// The codes a conversation too long for its model is refused by.

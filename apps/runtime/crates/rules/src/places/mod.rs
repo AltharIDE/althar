@@ -8,7 +8,7 @@ mod wildcard;
 
 pub use folders::cd_target;
 pub(crate) use folders::{Folder, Following, walk_folders};
-pub use secrets::{SECRET_PLACES, secret_command_reason};
+pub use secrets::{SECRET_PLACES, sandbox_secrets, secret_command_reason};
 pub(crate) use secrets::{
     command_reason, credential_reason, env_file, env_kept, secret_of, secret_reason,
 };

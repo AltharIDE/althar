@@ -71,16 +71,15 @@ const withoutNow = (answer: unknown) => {
 }
 
 /**
- * When the clock alone moves a card next: known of a card worked out in this run, which the Rust's never are yet, and
- * null of one read as it was last written.
+ * When the clock alone moves a card next: known of a card worked out in this run, git asked, and null of one read as it
+ * was last written, which each runtime comes to in its own time (`cards.test.ts` holds that they come to the same).
  */
 const withoutTurns = (answer: unknown) =>
   JSON.parse(JSON.stringify(answer), (key, value: unknown) => (key === 'turnsAt' ? 'when it turns' : value)) as unknown
 
 /**
- * Where a board, or a collection, stands in the record. The TypeScript writes down each card it works out, a change of its own, so its
- * record moves on as boards are asked for, and the Rust's, which writes nothing, doesn't: `onlyCards` holds that it is
- * cards alone.
+ * Where a board, or a collection, stands in the record. Each runtime writes down each card it works out, a change of its own, so its
+ * record moves on as boards are asked for: `onlyCards` holds that it is cards alone.
  */
 const withoutCursor = (answer: unknown) => {
   const { answered } = answer as { answered?: Record<string, unknown> }

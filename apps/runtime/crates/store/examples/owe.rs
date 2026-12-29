@@ -25,6 +25,7 @@ fn main() -> ExitCode {
         input_id: input.clone(),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
         .build()
         .expect("a runtime to owe on");
     match runtime.block_on(owe(PathBuf::from(database), project.clone(), said)) {

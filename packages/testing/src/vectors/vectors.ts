@@ -21,6 +21,17 @@ export interface Vectors {
 const written = (cases: ReadonlyArray<{ readonly name: string; readonly input: unknown; readonly output: unknown }>) =>
   `[\n${cases.map((one) => JSON.stringify(one)).join(',\n')}\n]\n`
 
+/** Where two files first differ, each in its own words: what a machine of another kind answered can't be seen from here. */
+const differ = (was: string, now: string) => {
+  const [before, after] = [was.split('\n'), now.split('\n')]
+  const line = before.findIndex((one, at) => one !== after[at])
+  const [one = '', other = ''] = [before[line === -1 ? before.length : line], after[line === -1 ? before.length : line]]
+  let at = 0
+  while (at < one.length && one[at] === other[at]) at += 1
+  const said = (text: string) => text.slice(Math.max(0, at - 80), at + 80)
+  return `${one.slice(0, 80)}\n  was: ${said(one)}\n  now: ${said(other)}`
+}
+
 /** Vectors kept in `file`, by its path or its URL. */
 export const vectors = (file: string | URL, env: NodeJS.ProcessEnv = process.env): Vectors => {
   const path = typeof file === 'string' ? file : fileURLToPath(file)
@@ -48,7 +59,7 @@ export const vectors = (file: string | URL, env: NodeJS.ProcessEnv = process.env
       }
       if (was !== now)
         throw new Error(
-          `${path} isn't what the TypeScript answers now: write it again with ALTHAR_WRITE_VECTORS=1, and make the Rust answer the same.`,
+          `${path} isn't what the TypeScript answers now: write it again with ALTHAR_WRITE_VECTORS=1, and make the Rust answer the same. First, ${differ(was, now)}`,
         )
     },
   }

@@ -14,18 +14,22 @@ workspace = true
 
 [dependencies]
 althar-domain = { path = "../domain" }
+althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
 althar-rules = { path = "../rules" }
 althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
+althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
 althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
+futures-util = { workspace = true, features = ["std"] }
 regex.workspace = true
 rusqlite.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 tracing.workspace = true
 unicode-normalization.workspace = true
 

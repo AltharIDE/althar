@@ -29,7 +29,7 @@ fn waiting(
     connection: &Connection,
     reading: &Reading,
 ) -> Result<(Vec<HomeTask>, Vec<CallRow>), ReadError> {
-    let tasks = Cards::new(connection, &reading.instance)?.home()?;
+    let tasks = Cards::new(connection, reading)?.home()?;
     Ok((tasks, call_rows(connection, None)?))
 }
 

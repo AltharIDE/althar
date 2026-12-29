@@ -349,7 +349,7 @@ impl Following {
         let made = self
             .services
             .queries
-            .read(Lane::Interactive, move |connection, reading| {
+            .read_cards(Lane::Interactive, move |connection, reading| {
                 objects_for(connection, reading, &batch, &wanted)
             });
         match made.await {

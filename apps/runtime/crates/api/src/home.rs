@@ -14,20 +14,22 @@ use crate::{Asked, lane};
 
 /// `ListProjects`.
 pub async fn list_projects((services, caller, _): Asked<()>) -> Answered<ProjectList> {
-    let read = services.queries.read(lane(&caller), home::project_list);
+    let read = services
+        .queries
+        .read_cards(lane(&caller), home::project_list);
     read.await.map_err(read_failed("ListProjects"))
 }
 
-/// `GetHome`. Asked for the cards as they were last written (`cached`) or worked out again, it gives those written: this
-/// runtime works none out, and refuses the call where one no longer stands.
+/// `GetHome`. Asked for the cards as they were last written (`cached`) or worked out again, it gives those written that
+/// stand: what git or the time moved of one since, the feed says as it is looked at again.
 pub async fn get_home(
     (services, caller, payload): Asked<GetHomePayload>,
 ) -> Answered<HomeSnapshot> {
     let device_id = caller.identity.device_id.clone();
     let read = services
         .queries
-        .read(lane(&caller), move |connection, reading| {
-            home::home(connection, reading, payload.since, &device_id)
+        .read_cards(lane(&caller), move |connection, reading| {
+            home::home(connection, reading, payload.since.clone(), &device_id)
         });
     read.await.map_err(read_failed("GetHome"))
 }
@@ -38,7 +40,7 @@ pub async fn get_board(
 ) -> Answered<BoardSnapshot> {
     let read = services
         .queries
-        .read(lane(&caller), move |connection, reading| {
+        .read_cards(lane(&caller), move |connection, reading| {
             board::board(connection, reading, &payload.project_id)
         });
     read.await.map_err(read_failed("GetBoard"))
@@ -50,7 +52,7 @@ pub async fn get_older_settled(
 ) -> Answered<GetOlderSettledSuccess> {
     let read = services
         .queries
-        .read(lane(&caller), move |connection, reading| {
+        .read_cards(lane(&caller), move |connection, reading| {
             let GetOlderSettledPayload {
                 project_id,
                 before,

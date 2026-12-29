@@ -179,7 +179,8 @@ const acp = (does: string, more: Partial<Extract<SignInQuestion, { readonly what
   says: `const { writeSync, closeSync, existsSync } = require('node:fs')
 keep({ temp: process.env.TMPDIR !== undefined && existsSync(process.env.TMPDIR), own: /althar-agent-/.test(process.env.TMPDIR) })
 ${lines(`if (method === 'initialize') say({ id, result: { protocolVersion: 1 } }); if (method === 'authenticate') { ${does} }`)}
-setInterval(() => {}, 1000)`,
+// Longer than any case, and no longer: a client that ends within its grace leaves one that was told to stop.
+setTimeout(() => {}, 15_000)`,
 })
 const answered = `setTimeout(() => say({ id, result: {} }), 60)`
 cases['Antigravity, its page on stderr'] = acp(`writeSync(2, ${JSON.stringify(`${PAGE}\n${PAGE}2\n`)}); ${answered}`)

@@ -3,8 +3,9 @@ import { Effect } from 'effect'
 
 import { ConnectorFailed } from '../../../src/http/errors'
 import type { Issue, IssuePage } from '../../../src/model/model'
-import { categoryOf, classified, madeAt, makeTrello, searchQuery } from '../../../src/trackers/trello/trello'
+import { categoryOf, classified } from '../../../src/trackers/trello/trello'
 import { type Route, stubFetch } from '../../stub'
+import { madeAt, makeTrello, searchQuery } from '../../held'
 
 /*
  * Trello against its own answers: those for public cards and a public member,
@@ -1294,6 +1295,21 @@ describe('Trello', () => {
       ])
       assert.deepStrictEqual(yield* tracker.comments(found, 0), [])
       assert.lengthOf(sent, 1)
+    }),
+  )
+
+  it.effect('reads a comment with no words, by a member with no name of their own', () =>
+    Effect.gen(function* () {
+      const { tracker } = trello([
+        [
+          'GET',
+          /\/actions\?filter=commentCard/,
+          { json: [{ id: 'a', date: '2026-10-11T09:00:00.000Z', data: {}, memberCreator: { id: 'mem1', username: 'taco' } }] },
+        ],
+      ])
+      assert.deepStrictEqual(yield* tracker.comments(found, 5), [
+        { author: { id: 'mem1', login: 'taco', name: null, bot: false }, body: '', at: '2026-10-11T09:00:00.000Z' },
+      ])
     }),
   )
 })

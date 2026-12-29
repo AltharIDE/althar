@@ -28,9 +28,9 @@ use crate::dates;
 use crate::json::{number_in, parse};
 use crate::paths::join;
 use crate::registry::PaidBy;
-use crate::secret::Secret;
 use crate::system::System;
-use crate::web::{NoReply, Web, bearer, header_value};
+use althar_web::Secret;
+use althar_web::{NoReply, Web, bearer, header_value};
 
 /// Why a read failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

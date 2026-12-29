@@ -68,6 +68,7 @@ describe.skipIf(github === '' || repo === '')('GitHub', () => {
       }).then((response) => response.json() as Promise<Record<string, unknown>>),
     )
   hostContract({
+    live: true,
     name: 'GitHub',
     host,
     path: repo.split('/'),
@@ -90,7 +91,7 @@ describe.skipIf(github === '' || repo === '')('GitHub', () => {
       }),
   })
   const issue = env('ALTHAR_GITHUB_ISSUE')
-  if (issue !== '') trackerContract({ name: 'GitHub', tracker: host, ref: issue })
+  if (issue !== '') trackerContract({ live: true, name: 'GitHub', tracker: host, ref: issue })
 })
 
 const gitlab = env('ALTHAR_GITLAB_TOKEN')
@@ -108,6 +109,7 @@ describe.skipIf(gitlab === '' || gitlabRepo === '')('GitLab', () => {
       }).then((response) => response.text()),
     )
   hostContract({
+    live: true,
     name: 'GitLab',
     host,
     path: gitlabRepo.split('/'),
@@ -129,7 +131,7 @@ describe.skipIf(gitlab === '' || gitlabRepo === '')('GitLab', () => {
       }),
   })
   const issue = env('ALTHAR_GITLAB_ISSUE')
-  if (issue !== '') trackerContract({ name: 'GitLab', tracker: host, ref: issue })
+  if (issue !== '') trackerContract({ live: true, name: 'GitLab', tracker: host, ref: issue })
 })
 
 const bitbucket = env('ALTHAR_BITBUCKET_TOKEN')
@@ -147,6 +149,7 @@ describe.skipIf(bitbucket === '' || bitbucketEmail === '' || bitbucketRepo === '
       }).then((response) => response.text()),
     )
   hostContract({
+    live: true,
     name: 'Bitbucket Cloud',
     host,
     path: bitbucketRepo.split('/'),
@@ -197,6 +200,7 @@ describe.skipIf(bitbucketDc === '' || bitbucketDcRepo === '' || bitbucketDcUrl =
       ).then((response) => response.text()),
     )
   hostContract({
+    live: true,
     name: 'Bitbucket Data Center',
     host,
     path: [project, slug],
@@ -225,6 +229,7 @@ const linear = env('ALTHAR_LINEAR_KEY')
 const linearIssue = env('ALTHAR_LINEAR_ISSUE')
 describe.skipIf(linear === '' || linearIssue === '')('Linear', () => {
   trackerContract({
+    live: true,
     name: 'Linear',
     tracker: makeLinear({
       fetch,
@@ -240,6 +245,7 @@ const jiraUrl = env('ALTHAR_JIRA_URL')
 const jiraIssue = env('ALTHAR_JIRA_ISSUE')
 describe.skipIf(jiraUrl === '' || env('ALTHAR_JIRA_TOKEN') === '' || jiraIssue === '')('Jira Cloud', () => {
   trackerContract({
+    live: true,
     name: 'Jira Cloud',
     tracker: makeJiraCloud({
       fetch,
@@ -255,6 +261,7 @@ const jiraDcUrl = env('ALTHAR_JIRA_DC_URL')
 const jiraDcIssue = env('ALTHAR_JIRA_DC_ISSUE')
 describe.skipIf(jiraDcUrl === '' || env('ALTHAR_JIRA_DC_TOKEN') === '' || jiraDcIssue === '')('Jira Data Center', () => {
   trackerContract({
+    live: true,
     name: 'Jira Data Center',
     tracker: makeJiraDataCenter({
       fetch,
@@ -271,6 +278,7 @@ const trelloToken = env('ALTHAR_TRELLO_TOKEN')
 const trelloCard = env('ALTHAR_TRELLO_CARD')
 describe.skipIf(trelloKey === '' || trelloToken === '' || trelloCard === '')('Trello', () => {
   trackerContract({
+    live: true,
     name: 'Trello',
     tracker: makeTrello({
       fetch,
@@ -286,6 +294,7 @@ const clickupToken = env('ALTHAR_CLICKUP_TOKEN')
 const clickupTask = env('ALTHAR_CLICKUP_TASK')
 describe.skipIf(clickupToken === '' || clickupTask === '')('ClickUp', () => {
   trackerContract({
+    live: true,
     name: 'ClickUp',
     tracker: makeClickUp({
       fetch,

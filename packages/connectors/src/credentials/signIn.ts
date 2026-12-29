@@ -62,6 +62,12 @@ const DeviceAnswer = Schema.Struct({
  */
 const ANSWERED_WITHIN = 30_000
 
+/**
+ * What a sign-in endpoint said that isn't an answer Althar reads: its first words, unless a token or a code may be among
+ * them, as one of another shape has.
+ */
+const said = (text: string) => (/token|code/i.test(text) ? 'The service’s answer couldn’t be read' : text.slice(0, 300))
+
 /** A form POST to a sign-in endpoint, its JSON answer read by `schema`, whatever its status (errors come in the body). */
 const post = <A>(product: Product, fetch: Fetch, url: string, form: Readonly<Record<string, string>>, schema: Schema.Codec<A, unknown>) =>
   Effect.gen(function* () {
@@ -80,7 +86,7 @@ const post = <A>(product: Product, fetch: Fetch, url: string, form: Readonly<Rec
       catch: (error) => new ConnectorFailed({ product, reason: 'unreachable', message: String(error) }),
     })
     if (response.status >= 500)
-      return yield* new ConnectorFailed({ product, reason: 'unreachable', status: response.status, message: text.slice(0, 300) })
+      return yield* new ConnectorFailed({ product, reason: 'unreachable', status: response.status, message: said(text) })
     return yield* Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => undefined }).pipe(
       Effect.flatMap((value) => Schema.decodeUnknownEffect(schema)(value)),
       Effect.mapError(
@@ -89,7 +95,7 @@ const post = <A>(product: Product, fetch: Fetch, url: string, form: Readonly<Rec
             product,
             reason: response.status === 401 ? 'unauthorized' : 'invalid_response',
             status: response.status,
-            message: text.slice(0, 300),
+            message: said(text),
           }),
       ),
     )

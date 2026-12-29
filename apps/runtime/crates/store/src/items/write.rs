@@ -10,6 +10,7 @@ use althar_record::{Change, Writing, fields, set};
 
 use super::Content;
 use crate::acts::ActError;
+use crate::content;
 use crate::reads::{first, rows};
 use crate::search_rows::index_thread;
 use crate::tools::moves::tool_call_moved;
@@ -21,6 +22,17 @@ pub struct At {
     pub thread_id: String,
     pub session_id: Option<String>,
     pub delivery_id: Option<String>,
+}
+
+impl At {
+    /// In a thread, of no agent's.
+    pub fn of(project_id: &str, thread_id: &str) -> Self {
+        Self {
+            project_id: project_id.to_owned(),
+            thread_id: thread_id.to_owned(),
+            ..Self::default()
+        }
+    }
 }
 
 /// What an item answers, and its id where the caller made it first, to keep what belongs to it before it is added.
@@ -41,6 +53,20 @@ pub struct Added {
 /// Adds an item at the end of the thread, with what its kind keeps.
 pub fn add_item(writing: &Writing<'_>, at: &At, content: &Content) -> Result<Added, ActError> {
     add_linked(writing, at, content, Links::default())
+}
+
+/// A line of Althar's own in a thread, of no weight: what it says, and how the thread draws it.
+pub fn add_note(
+    writing: &Writing<'_>,
+    at: &At,
+    title: &str,
+    role: Option<&str>,
+) -> Result<(), ActError> {
+    let content = content!(Notice;
+        "source" => "runtime", "severity" => "info", "title" => title, "role" if role
+    );
+    add_item(writing, at, &content)?;
+    Ok(())
 }
 
 /// Adds an item as [`add_item`] does, with what it answers.

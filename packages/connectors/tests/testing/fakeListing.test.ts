@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { makeFakeService } from '../../src/testing'
+import { makeFakeService } from '../held'
 
 /* What a test tells the fake of a pull request, a commit or an issue, it says as a host would: listing, reading and its checks. */
 

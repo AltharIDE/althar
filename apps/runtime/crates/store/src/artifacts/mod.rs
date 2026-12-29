@@ -33,6 +33,11 @@ impl Artifacts {
         std::fs::read(artifact_path(&self.root, sha256)).ok()
     }
 
+    /// The folder they are in, and the file in it a digest is kept in: none where the name is no digest's.
+    pub fn file(&self, sha256: &str) -> Option<(&Path, PathBuf)> {
+        is_digest(sha256).then(|| (self.root.as_path(), artifact_path(&self.root, sha256)))
+    }
+
     /// The bytes kept under a digest, as text ([`text_of`]).
     pub fn text(&self, sha256: &str) -> Option<String> {
         self.read(sha256).map(text_of)

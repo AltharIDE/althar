@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use althar_kit::background::{AfterOpen, after_open, startup};
+use althar_kit::background::{AfterOpen, Background, Scope, after_open, startup};
 use althar_kit::clock::{Clock, SteppedClock};
 use support::{aside, field, logged};
 
@@ -46,6 +46,30 @@ async fn starts_work_at_once_without_a_gate_and_once_the_first_screen_is_shown_w
     opener.open();
     assert!(waiting.join().await.done().is_some());
     assert!(ran.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn settles_while_work_waits_for_the_first_screen_and_not_once_it_is_shown() {
+    let background = Background::new(SteppedClock::at(0).shared());
+    let scope = Scope::new();
+    let ran = Arc::new(AtomicBool::new(false));
+    let work = |ran: Arc<AtomicBool>| async move {
+        tokio::task::yield_now().await;
+        ran.store(true, Ordering::SeqCst);
+    };
+    let (gate, opener) = AfterOpen::gate();
+    background.after_open("looks", &scope, gate, work(ran.clone()));
+    background.settled().await;
+    assert!(!ran.load(Ordering::SeqCst));
+    // Late, so settling waits for it only because its start is known from the moment the gate opens.
+    let _late = background.late(20);
+    opener.open();
+    background.settled().await;
+    assert!(ran.swap(false, Ordering::SeqCst));
+    background.after_open("looks", &scope, AfterOpen::immediate(), work(ran.clone()));
+    background.settled().await;
+    assert!(ran.load(Ordering::SeqCst));
+    scope.close().await;
 }
 
 #[tokio::test(flavor = "current_thread")]

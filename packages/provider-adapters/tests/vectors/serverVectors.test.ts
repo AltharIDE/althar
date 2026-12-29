@@ -255,7 +255,8 @@ const REPOSITORIES: Readonly<Record<string, Tree>> = {
 const SKILLS: Tree = {
   'one/b/SKILL.md': '---\nname: its-name\ndescription: "What it does: more"\n---\nWords',
   'one/a/SKILL.md': "---\r\ndescription: ''\r\nname: 'plain'\r\n---\r\n",
-  'one/B/SKILL.md': '---\nname: its-name\ndescription: a second of the name\n---\n',
+  // Before `b` in the order of bytes, and a folder of its own on a Mac's disk too.
+  'one/B2/SKILL.md': '---\nname: its-name\ndescription: a second of the name\n---\n',
   'one/none/SKILL.md': '---\ndescription: no name\n---\nname: late',
   'one/words/SKILL.md': 'name: nothing around it',
   'one/spaced/SKILL.md': '---\n name: indented\nname:\u00a0spaced\u2028name: not\n---\n',

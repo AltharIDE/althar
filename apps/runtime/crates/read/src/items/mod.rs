@@ -5,7 +5,7 @@
 //! itemContent.ts): a field of another shape is absent, and a list goes without an entry of another shape. So a content is
 //! read here field by field from its JSON, put together as the contract's, and held to the contract's type at the end.
 
-mod handed;
+pub(crate) mod handed;
 mod rows;
 mod shown;
 
@@ -450,7 +450,7 @@ fn linked_task(task: &Value) -> Option<Value> {
 fn step_result(kept: &Value) -> Result<Value, ReadError> {
     let null = Value::Null;
     let change = kept.get("change").unwrap_or(&null);
-    let change = change_of(change, text(change, "product"), false)?;
+    let change = change_of(change, text(change, "product"), false);
     let verdict = text_or_none(kept, "verdict");
     let findings = handed::entries(kept.get("findings")).iter().map(|finding| {
         let mut said_of = Object::new();

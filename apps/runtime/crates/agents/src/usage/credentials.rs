@@ -18,7 +18,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use super::pairs::{PathStep, TokenLocation};
 use super::string_finder::{Fed, StringFinder, extract_string};
 use crate::processes::sha256;
-use crate::secret::Secret;
+use althar_web::Secret;
 
 /// The string at a place in an account's home: none where the file or the field is not there, is not a string, or is not
 /// inside the home. It holds its thread while it reads.

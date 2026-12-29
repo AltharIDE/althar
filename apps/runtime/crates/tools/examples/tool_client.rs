@@ -53,6 +53,8 @@ fn params(asked: &Value) -> CallToolRequestParams {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    // Built beside the agents' client, `reqwest` has TLS with no provider of its own, and wants one though none is spoken here.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let mut clients: HashMap<String, Running> = HashMap::new();
     let mut calls: HashMap<String, RequestHandle<RoleClient>> = HashMap::new();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();

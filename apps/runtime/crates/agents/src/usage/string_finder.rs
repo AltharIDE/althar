@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::pairs::PathStep;
 use crate::json;
-use crate::secret::Secret;
+use althar_web::Secret;
 
 /// A key longer than this cannot be on a path, so it is not kept to compare.
 const LONGEST_KEY: usize = 128;

@@ -1000,6 +1000,289 @@
     "packages/runtime/tests/sessions/stalls/stallEdges.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/stalls.rs"],
       "owed": "Held over sessions the test stands in for; over an agent's own come with sessions and turns (R3)."
+    },
+    "packages/connectors/tests/checks/access.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/access.json"]
+    },
+    "packages/connectors/tests/codeHosts/bitbucket/bitbucket.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/bitbucket.json"]
+    },
+    "packages/connectors/tests/codeHosts/bitbucket/bitbucketCloudAnswers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/bitbucketCloudAnswers.json"]
+    },
+    "packages/connectors/tests/codeHosts/bitbucket/bitbucketRules.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/bitbucketRules.json"]
+    },
+    "packages/connectors/tests/codeHosts/branchUpdate.test.ts": {
+      "rust": [
+        "apps/runtime/crates/connectors/tests/connectors/copies.rs",
+        "apps/runtime/crates/connectors/tests/connectors/fakes.rs",
+        "apps/runtime/crates/connectors/tests/connectors/main.rs"
+      ],
+      "vectors": [
+        "apps/runtime/crates/connectors/tests/vectors/branchUpdate.json",
+        "apps/runtime/crates/connectors/tests/vectors/gitlab.json",
+        "apps/runtime/crates/connectors/tests/vectors/bitbucket.json"
+      ]
+    },
+    "packages/connectors/tests/codeHosts/github/github.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/github.json"]
+    },
+    "packages/connectors/tests/codeHosts/github/githubAnswers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/githubAnswers.json"]
+    },
+    "packages/connectors/tests/codeHosts/github/githubRules.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/githubRules.json"]
+    },
+    "packages/connectors/tests/codeHosts/gitlab/gitlab.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/gitlab.json"]
+    },
+    "packages/connectors/tests/codeHosts/gitlab/gitlabAnswers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/gitlabAnswers.json"]
+    },
+    "packages/connectors/tests/codeHosts/gitlab/gitlabRules.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/gitlabRules.json"]
+    },
+    "packages/connectors/tests/codeHosts/hostReviews.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/reviews.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/hostReviews.json"]
+    },
+    "packages/connectors/tests/codeHosts/releases.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/releases.json"]
+    },
+    "packages/connectors/tests/contract.adapters.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/contract.rs", "apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/contract.adapters.json"]
+    },
+    "packages/connectors/tests/contract.fake.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/contract.rs", "apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/contract.fake.json"]
+    },
+    "packages/connectors/tests/credentials/signIn.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs", "apps/runtime/crates/connectors/tests/connectors/limits.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/signIn.json"]
+    },
+    "packages/connectors/tests/http/http.test.ts": {
+      "rust": [
+        "apps/runtime/crates/connectors/tests/connectors/http.rs",
+        "apps/runtime/crates/connectors/tests/connectors/limits.rs",
+        "apps/runtime/crates/connectors/tests/connectors/web.rs"
+      ],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/http.json"]
+    },
+    "packages/connectors/tests/model/hosting.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/hosting.json"]
+    },
+    "packages/connectors/tests/model/issueQuery.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/issueQuery.json"]
+    },
+    "packages/connectors/tests/products/links.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/links.json"]
+    },
+    "packages/connectors/tests/products/productFacts.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/facts.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/productFacts.json"]
+    },
+    "packages/connectors/tests/products/products.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/products.json"]
+    },
+    "packages/connectors/tests/products/servers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/calls.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/servers.json"]
+    },
+    "packages/connectors/tests/real/real.test.ts": {
+      "owed": "Nothing: it calls real accounts, on demand"
+    },
+    "packages/connectors/tests/serviceApi/api.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/service.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/api.json"]
+    },
+    "packages/connectors/tests/serviceApi/issueAttachments.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/service.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/issueAttachments.json"]
+    },
+    "packages/connectors/tests/serviceApi/issueDiscussion.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/service.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/issueDiscussion.json"]
+    },
+    "packages/connectors/tests/testing/fakeChanges.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeChanges.json"]
+    },
+    "packages/connectors/tests/testing/fakeChecks.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/tokens.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeChecks.json"]
+    },
+    "packages/connectors/tests/testing/fakeFind.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeFind.json"]
+    },
+    "packages/connectors/tests/testing/fakeIssues.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs", "apps/runtime/crates/connectors/tests/connectors/tokens.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeIssues.json"]
+    },
+    "packages/connectors/tests/testing/fakeListing.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeListing.json"]
+    },
+    "packages/connectors/tests/testing/fakeReleases.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/fakes.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/fakeReleases.json"]
+    },
+    "packages/connectors/tests/trackers/clickup/clickup.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/clickup.json"]
+    },
+    "packages/connectors/tests/trackers/jira/jira.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/jira.json"]
+    },
+    "packages/connectors/tests/trackers/jira/jiraText.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/jiraText.json"]
+    },
+    "packages/connectors/tests/trackers/linear/linear.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/linear.json"]
+    },
+    "packages/connectors/tests/trackers/linear/linearResources.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/linearResources.json"]
+    },
+    "packages/connectors/tests/trackers/trackers.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/facts.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/productFacts.json"]
+    },
+    "packages/connectors/tests/trackers/trello/trello.test.ts": {
+      "rust": ["apps/runtime/crates/connectors/tests/connectors/main.rs"],
+      "vectors": ["apps/runtime/crates/connectors/tests/vectors/trello.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/code.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/readers.rs",
+        "apps/runtime/crates/place/tests/worktrees/reading.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json", "apps/runtime/crates/place/tests/vectors/readers.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/diffs.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/readers.rs",
+        "apps/runtime/crates/place/tests/worktrees/reading.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json", "apps/runtime/crates/place/tests/vectors/readers.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/fileBytes.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/reading.rs",
+        "apps/runtime/crates/place/src/worktrees/file_bytes.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/room.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/mending.rs"],
+      "owed": "What a folder needs, when it is refused, one brought back and one made are held; a review's copy comes with reviews (R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/worktreeRemoval.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/removing.rs", "apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/taskFindings.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/worktrees/task_findings.rs", "apps/runtime/crates/place/tests/worktrees/readers.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/readers.json"],
+      "owed": "What a review found is held, placed in its change, here and by apps/runtime/compare/code.test.ts; how a review's report is kept as findings, their titles with it, comes with reviews (R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/historyRewrite.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json", "apps/runtime/crates/place/tests/vectors/records.json"],
+      "owed": "Finding a base after a rewrite, and what records it, are held; Ship and merging that ask for it come with changes (R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/unknownBase.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/worktrees.json"],
+      "owed": "Where a review's change starts is held; what its lead and reviewer are told comes with briefs (R4)."
+    },
+    "packages/runtime/tests/read/queries/keptCards.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/looked.rs"],
+      "owed": "A card worked out from the record and git is held by apps/runtime/compare/cards.test.ts, and looked at again once it is shown and a while old. The Rust keeps none but as it is written, so what this says of the keeping has no part there; an agent at work moving a card comes with sessions (R3)."
+    },
+    "packages/runtime/tests/read/queries/boardKeepsUp.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/looked.rs"],
+      "owed": "Cards come to what the TypeScript says, however far behind they are written, held by apps/runtime/compare/cards.test.ts; a card that fails and is tried again in a while isn't held by a test of its own, nor one an agent at work moves (R3)."
+    },
+    "packages/runtime/tests/connections/errands/errandWords.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"]
+    },
+    "packages/runtime/tests/connections/errands/errandNotes.test.ts": {
+      "rust": ["apps/runtime/crates/read/src/standing/vectors.rs"],
+      "vectors": ["apps/runtime/crates/read/tests/vectors/cardErrands.json"],
+      "owed": "What a card says of a step, its waits and why it is held is held; the notes in a thread come with errands (R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/worktreeRepair.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/mending.rs",
+        "apps/runtime/crates/runtime/tests/program.rs",
+        "apps/runtime/crates/git/tests/git/links.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/worktreeRepairWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/worktrees/repair_words.rs"]
+    },
+    "packages/runtime/tests/workspace/worktrees/local.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/stays.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
+      "owed": "The checkout taken, asked about, given back and moved to and from is held; a Local plan's waits on its card, the coordinator's word and a task made come with tasks and sessions (R2, R3)."
+    },
+    "packages/runtime/tests/workspace/projects/workToward.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
+      "owed": "Which branch a task goes to, what it starts from and one pointed elsewhere before it starts are held; the project's setting, pull requests and release branches come with projects (R2) and changes (R4)."
+    },
+    "packages/runtime/tests/workspace/worktrees/plain.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
+      "owed": "A quick task's branch as its lead first writes, in one repository or several, is held; its turns, rounds, plans and moves come with tasks and sessions (R2, R3)."
+    },
+    "packages/runtime/tests/workflow/tasks/folderCleanup.test.ts": {
+      "rust": [
+        "apps/runtime/crates/place/tests/worktrees/main.rs",
+        "apps/runtime/crates/place/tests/worktrees/mending.rs",
+        "apps/runtime/crates/place/tests/worktrees/work_kept.rs"
+      ],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
+      "owed": "A folder brought back is held; what removes one, measures it and sets it up again comes with launches (R2)."
+    },
+    "packages/runtime/tests/workspace/worktrees/coordinatorCopies.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/coordinator.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/folders.json"]
+    },
+    "packages/runtime/tests/workspace/worktrees/coordinatorCopiesTakeover.test.ts": {
+      "owed": "Refreshes of one copy at once are held by apps/runtime/crates/place/tests/worktrees/coordinator.rs; a session taking over as a turn ends comes with sessions (R3)."
+    },
+    "packages/runtime/tests/workspace/worktrees/otherTasks.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/src/worktrees/other_tasks_words.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/folders.json"],
+      "owed": "A task's change, its words and the paths two share are held; the tools that say them to a lead, and the heads-up of two that overlap, come with sessions (R3)."
     }
   }
 }

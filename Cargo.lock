@@ -43,6 +43,7 @@ version = "0.0.0"
 dependencies = [
  "agent-client-protocol-schema",
  "althar-kit",
+ "althar-web",
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.4.3",
@@ -54,8 +55,6 @@ dependencies = [
  "rmcp",
  "rusqlite",
  "rustix",
- "rustls",
- "rustls-native-certs",
  "ryu-js",
  "serde",
  "serde_json",
@@ -70,7 +69,32 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "url",
- "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "althar-connectors"
+version = "0.0.0"
+dependencies = [
+ "althar-connectors",
+ "althar-kit",
+ "althar-web",
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "getrandom 0.4.3",
+ "jiff 1.1.1",
+ "regex",
+ "reqwest",
+ "ring",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -110,6 +134,7 @@ dependencies = [
  "jiff 1.1.1",
  "libc",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -184,6 +209,7 @@ name = "althar-rt-api"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-protocol",
  "althar-record",
@@ -228,9 +254,13 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "regex",
+ "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
+ "thiserror",
  "tokio",
  "tracing",
 ]
@@ -240,9 +270,11 @@ name = "althar-rt-read"
 version = "0.0.0"
 dependencies = [
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-record",
  "althar-rt-place",
+ "althar-rt-sessions",
  "althar-rt-store",
  "althar-rules",
  "althar-tools",
@@ -290,6 +322,7 @@ version = "0.0.0"
 dependencies = [
  "althar-agents",
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-record",
  "althar-rules",
@@ -380,6 +413,7 @@ dependencies = [
  "hyper-util",
  "regex",
  "rmcp",
+ "rustls",
  "ryu-js",
  "serde",
  "serde_json",
@@ -390,6 +424,21 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "althar-web"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
