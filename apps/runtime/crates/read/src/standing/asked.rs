@@ -15,6 +15,8 @@ use super::on_git::{
     Against, Ahead, AskedAgainst, AskedAhead, AskedOfTrees, OnTrees, against, ahead, on_trees,
 };
 use super::unshipped::{Building, Shipping, Unshipped, nothing_built, unshipped};
+use althar_rt_place::host_places::{Connected, Host, host_of};
+use althar_rt_place::worktrees::diffs::changed_files;
 use althar_rt_store::evidence::Handed;
 
 /// How many are asked at once: each may start git.
@@ -31,6 +33,16 @@ pub enum Question {
     NothingBuilt(Vec<Building>, Vec<Handed>),
     /// The commit a worktree is on.
     Head(PathBuf),
+    /// The code host each repository is on, by its remotes, given the connections here.
+    Hosts(Vec<Vec<String>>, Vec<Connected>),
+    /// The files a worktree changed since a commit.
+    Changed(PathBuf, String),
+    /// Whether a worktree's commit is in the branch its work goes into, here or as its remote has it.
+    IsIn {
+        path: PathBuf,
+        root: PathBuf,
+        branch: String,
+    },
     /// The branches a plan offers to work toward.
     Toward(Repository),
     /// Which folder a checkout is, whatever names it.
@@ -62,6 +74,9 @@ pub enum Answer {
     Unshipped(Unshipped),
     NothingBuilt(bool),
     Head(Option<String>),
+    Hosts(Vec<Option<Host>>),
+    /// Their paths, none where git failed.
+    Changed(Vec<String>),
     /// Its default branch, and those of its remote.
     Toward(String, Vec<String>),
     Checkout(String),
@@ -150,6 +165,20 @@ impl Asked {
         }
     }
 
+    pub fn hosts(&self, remotes: Vec<Vec<String>>, here: Vec<Connected>) -> Vec<Option<Host>> {
+        match self.of(Question::Hosts(remotes, here)) {
+            Some(Answer::Hosts(said)) => said,
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn changed(&self, path: PathBuf, since: String) -> Vec<String> {
+        match self.of(Question::Changed(path, since)) {
+            Some(Answer::Changed(said)) => said,
+            _ => Vec::new(),
+        }
+    }
+
     pub fn toward(&self, repository: Repository) -> (String, Vec<String>) {
         let default = repository.base.clone().unwrap_or_else(|| "main".to_owned());
         match self.of(Question::Toward(repository)) {
@@ -198,6 +227,22 @@ async fn answer(git: &Git, question: &Question) -> Answer {
             Answer::NothingBuilt(nothing_built(git, worktrees, pictures).await)
         }
         Question::Head(path) => Answer::Head(git.commit_of(path, "HEAD").await.ok()),
+        Question::Hosts(remotes, here) => {
+            let mut hosts = Vec::new();
+            for remotes in remotes {
+                hosts.push(host_of(git, here, remotes).await);
+            }
+            Answer::Hosts(hosts)
+        }
+        Question::Changed(path, since) => {
+            let files = changed_files(git, path, since).await.unwrap_or_default();
+            Answer::Changed(files.into_iter().map(|file| file.path).collect())
+        }
+        Question::IsIn { path, root, branch } => {
+            let head = git.commit_of(path, "HEAD").await.unwrap_or_default();
+            let is_in = !head.is_empty() && git.in_branch_or_its_remote(root, &head, branch).await;
+            Answer::Is(is_in)
+        }
         Question::Toward(repository) => {
             let (base, branches) = toward(git, repository).await;
             Answer::Toward(base, branches)

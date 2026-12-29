@@ -2,7 +2,7 @@
 //! packages/runtime/src/read/queries/standing.ts).
 
 pub mod asked;
-mod branches;
+pub(crate) mod branches;
 mod card;
 mod checks;
 mod conflict;
@@ -10,19 +10,20 @@ mod errand_words;
 mod errands;
 pub mod facts;
 pub mod line;
-mod links;
+pub(crate) mod links;
 mod local;
 pub mod on_board;
-mod on_git;
+pub(crate) mod on_git;
 mod parts;
+mod pictures;
 mod pull_page;
-mod reviews;
+pub(crate) mod reviews;
 mod runs;
 mod stands;
 mod stops;
 mod task;
 mod team;
-mod trees;
+pub(crate) mod trees;
 mod unshipped;
 #[cfg(test)]
 mod vectors;

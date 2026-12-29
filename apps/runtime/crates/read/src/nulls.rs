@@ -5,7 +5,7 @@
 
 use althar_wire::generated::{
     BoardTask, BoardTaskPlan, CanvasDetail, CanvasSummary, ChangeSummary, HeldForLimit, HomeTask,
-    TaskCard,
+    SmallChangeItemContent, TaskCard,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -90,6 +90,14 @@ impl SaysNulls for BoardTaskPlan {
 impl SaysNulls for ChangeSummary {
     fn say_nulls(&mut self, said: &Value) {
         keep(&mut self.extra, said, &["conflicts"]);
+    }
+}
+
+impl SaysNulls for SmallChangeItemContent {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["reviewer"]);
+        keep(&mut self.lead.extra, &said["lead"], &["effort"]);
+        part(&mut self.change, said, "change");
     }
 }
 

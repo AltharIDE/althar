@@ -215,6 +215,21 @@ pub fn first_hold(facts: &Facts<'_>, task_id: &str) -> Result<Option<String>, Re
     )
 }
 
+/// Whether the open pull request of a change that Althar follows doesn't have all its branch does.
+pub fn is_ahead_of_open(
+    facts: &Facts<'_>,
+    task_id: &str,
+    url: &str,
+    path: PathBuf,
+) -> Result<bool, ReadError> {
+    let links = links_of(facts.connection, task_id)?;
+    let Some(link) = links.iter().find(|link| link.url() == url) else {
+        return Ok(false);
+    };
+    let ahead = ahead(facts, link, path)?;
+    Ok(matches!(ahead, Some(Ahead::By(by)) if by > 0))
+}
+
 /// How many commits wait on the branches of a task's open pull requests that Althar follows (`shipToOpen`, unsent).
 pub fn ahead_of_open(facts: &Facts<'_>, task_id: &str) -> Result<u64, ReadError> {
     let mut count = 0;
@@ -307,6 +322,15 @@ pub fn pushing(facts: &Facts<'_>, task_id: &str) -> Result<Vec<(String, Pushing)
 
 /// What the task's branches have after their last pull request merged or closed (`unshippedOf`).
 pub fn unshipped(facts: &Facts<'_>, task_id: &str) -> Result<Unshipped, ReadError> {
+    let found = shipping(facts, task_id)?;
+    if found.is_empty() {
+        return Ok(Unshipped::default());
+    }
+    Ok(facts.asked.unshipped(found))
+}
+
+/// The task's worktrees that write, each with its last pull request.
+pub fn shipping(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadError> {
     let mut found = rows(
         facts.connection,
         "SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.remote_fingerprints AS remotes,
@@ -349,16 +373,13 @@ pub fn unshipped(facts: &Facts<'_>, task_id: &str) -> Result<Unshipped, ReadErro
             })
         },
     )?;
-    if found.is_empty() {
-        return Ok(Unshipped::default());
-    }
     if found.iter().any(|one| one.seen.is_none()) {
         let hosts = connected_hosts(facts)?;
         for one in found.iter_mut().filter(|one| one.seen.is_none()) {
             one.hosts.clone_from(&hosts);
         }
     }
-    Ok(facts.asked.unshipped(found))
+    Ok(found)
 }
 
 /// The code hosts this device's connections are to, by the names their addresses have.
