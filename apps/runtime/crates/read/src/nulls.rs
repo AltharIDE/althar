@@ -5,7 +5,7 @@
 
 use althar_wire::generated::{
     BoardTask, BoardTaskPlan, CanvasDetail, CanvasSummary, ChangeSummary, HeldForLimit, HomeTask,
-    TaskCard,
+    SessionSummary, SmallChangeItemContent, TaskCard, ThreadSnapshotTask,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -93,9 +93,44 @@ impl SaysNulls for ChangeSummary {
     }
 }
 
+impl SaysNulls for SmallChangeItemContent {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["reviewer"]);
+        keep(&mut self.lead.extra, &said["lead"], &["effort"]);
+        part(&mut self.change, said, "change");
+    }
+}
+
 impl SaysNulls for HeldForLimit {
     fn say_nulls(&mut self, said: &Value) {
         keep(&mut self.extra, said, &["accountId"]);
+    }
+}
+
+impl SaysNulls for SessionSummary {
+    fn say_nulls(&mut self, said: &Value) {
+        keep(&mut self.extra, said, &["nextLead", "standsIn"]);
+    }
+}
+
+impl SaysNulls for ThreadSnapshotTask {
+    fn say_nulls(&mut self, said: &Value) {
+        const TASK: [&str; 11] = [
+            "checksBack",
+            "conflictUnchecked",
+            "conflictUnsent",
+            "end",
+            "goal",
+            "handedBack",
+            "madeChangeAt",
+            "notInWorkspace",
+            "review",
+            "unshipped",
+            "workerId",
+        ];
+        keep(&mut self.extra, said, &TASK);
+        self.changes.say_nulls(&said["changes"]);
+        part(&mut self.waits, said, "waits");
     }
 }
 

@@ -89,6 +89,7 @@ pub static GITLAB_HOSTING: Hosting = Hosting {
     teams: false,
     branch_checks: false,
     own_verdicts: true,
+    pictures: |_, _| true,
     themed_pictures: false,
     merges_at_head: true,
     auto_merges_at_head: true,

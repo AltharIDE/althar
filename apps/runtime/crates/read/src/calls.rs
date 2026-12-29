@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::json::{decoded, is_true, parse, text, text_or_none, text_or_null};
 
 /// A call that waits, as the store has it (`callRows`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CallRow {
     pub id: String,
     pub kind: String,

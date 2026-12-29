@@ -145,6 +145,9 @@ struct Standing {
     at: String,
 }
 
+/// After every time there is, as they are written.
+const LAST: &str = "\u{ffff}";
+
 const PERSON: u8 = 0;
 const WORK: u8 = 1;
 const AUTOMATION: u8 = 3;
@@ -189,7 +192,8 @@ fn waiters(
                         "resume" | "answered" => "person",
                         _ => "underway",
                     };
-                    (order.to_owned(), since)
+                    // One that says no since waits from now: behind all that do.
+                    (order.to_owned(), since.or_else(|| Some(LAST.to_owned())))
                 }
                 "round" => {
                     let kept = parse(&row.get::<_, Option<String>>(4)?.unwrap_or_default());

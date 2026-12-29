@@ -11,6 +11,7 @@ use super::errand_words::{merge_goes, not_merged_words};
 use super::errands::{Of, kept_steps};
 use super::facts::Facts;
 use super::on_git::AskedAgainst;
+use super::pictures::on_changes;
 use crate::change::{PRODUCTS, change_of};
 use crate::json::{parse, text, text_or_none, text_or_null};
 use crate::merge_needs::{Change, with_pushed};
@@ -82,8 +83,10 @@ pub fn links(facts: &Facts<'_>, task_id: &str) -> Result<Links, ReadError> {
         .collect();
     if !changes.is_empty() {
         let pushing = pushing(facts, task_id)?;
+        let pictures = on_changes(facts, task_id)?;
         for change in &mut changes {
-            stands(facts, task_id, change, &pushing)?;
+            let pictures = pictures.get(said(change, "url")).cloned();
+            stands(facts, task_id, change, &pushing, pictures)?;
         }
     }
     Ok(Links {
@@ -114,6 +117,7 @@ fn stands(
     task_id: &str,
     change: &mut Change,
     pushing: &[(String, Pushing)],
+    pictures: Option<Value>,
 ) -> Result<(), ReadError> {
     let url = said(change, "url").to_owned();
     let open = state_of(change) == "open";
@@ -166,6 +170,9 @@ fn stands(
             held["ship"] = true.into();
         }
         change.insert("pushing".to_owned(), held);
+    }
+    if let Some(pictures) = pictures {
+        change.insert("screenshots".to_owned(), pictures);
     }
     let number = change
         .get("number")

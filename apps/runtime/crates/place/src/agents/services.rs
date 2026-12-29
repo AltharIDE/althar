@@ -74,6 +74,8 @@ pub struct AgentServices {
     pub plan_usage: PlanUsage,
     /// The models they offer.
     pub models: Models,
+    /// What is known of models: their prices, how well they do.
+    pub facts: ModelFacts,
     /// Where work can run now.
     pub limits: Limits,
     /// The agents a person connects.
@@ -178,7 +180,7 @@ impl AgentServices {
                 sign_ins: sign_ins.clone(),
                 rules: Arc::new(RulesKept(rules)),
                 models: models.clone(),
-                facts,
+                facts: facts.clone(),
                 installs: installs.clone(),
             },
         );
@@ -200,6 +202,7 @@ impl AgentServices {
             signing_in,
             plan_usage,
             models,
+            facts,
             limits,
             catalog,
             tools,

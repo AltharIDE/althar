@@ -33,6 +33,7 @@ pub static BITBUCKET_DC_HOSTING: Hosting = Hosting {
     teams: false,
     branch_checks: true,
     own_verdicts: true,
+    pictures: |_, _| false,
     themed_pictures: false,
     merges_at_head: true,
     auto_merges_at_head: false,

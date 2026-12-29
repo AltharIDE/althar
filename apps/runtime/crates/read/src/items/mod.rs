@@ -7,7 +7,7 @@
 
 pub(crate) mod handed;
 mod rows;
-mod shown;
+pub(crate) mod shown;
 
 use althar_record::json::Json;
 use althar_rt_store::ReadError;
