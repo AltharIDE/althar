@@ -138,9 +138,7 @@ export const commitsInSubmodules = (cwd: string, from: string | null): Effect.Ef
       const { at: folder, from: start } = next
       // Not known there, nothing is said of where it came from.
       const was =
-        start === null
-          ? []
-          : submodulesIn(yield* gitExactly(folder, 'ls-tree', '-r', '-z', start).pipe(Effect.orElseSucceed(() => '')))
+        start === null ? [] : submodulesIn(yield* gitExactly(folder, 'ls-tree', '-r', '-z', start).pipe(Effect.orElseSucceed(() => '')))
       for (const { commit } of was) came.add(commit)
       for (const { path } of yield* submodulesOf(folder)) {
         const there = join(folder, path)

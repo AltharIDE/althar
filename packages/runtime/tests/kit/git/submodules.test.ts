@@ -55,7 +55,7 @@ const project = () => {
   return task
 }
 
-describe('what a checkout’s submodules hold', { timeout: 30_000 }, () => {
+describe('what a checkout’s submodules hold', () => {
   it.live('is its files, new and changed, however git is told to ignore them', () =>
     Effect.gen(function* () {
       const task = project()
