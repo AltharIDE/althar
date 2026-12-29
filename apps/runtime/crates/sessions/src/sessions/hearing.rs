@@ -173,7 +173,7 @@ impl Core {
             .turn_ended_at
             .is_some_and(|ended| at - ended < trails);
         // Heard before its turn is recorded as ended, or just after, it is still the turn's.
-        if !begins && (now.turn_running || trailing) {
+        if !begins && (now.turn.is_some() || trailing) {
             return;
         }
         now.last.worked_at = Some(at);
@@ -299,7 +299,7 @@ impl Core {
             let mut now = running.now();
             // Claude Code may start a turn of its own now (ADR-022).
             now.last.worked_at = Some(at);
-            if !now.turn_running && end != BackgroundEnd::Stopped {
+            if now.turn.is_none() && end != BackgroundEnd::Stopped {
                 now.wake_at = Some(at);
             }
             // Stopped, it goes, whoever stopped it. Ended by itself, it stays, to say how.

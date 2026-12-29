@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use althar_agents::connection::{AgentInfo, Closed, Connection, ProcessInfo, Session};
 use althar_agents::registry::Agent;
@@ -16,18 +15,19 @@ use althar_record::fields;
 use althar_record::json::Json;
 use althar_rt_place::policy::permissions::RequestContext;
 use althar_rt_place::worktrees::on_disk;
-use althar_rt_store::items::recorder::{BetweenTurns, Recorder};
+use althar_rt_store::items::recorder::{BetweenTurns, ContextTrail, Recorder};
 use althar_rt_store::live::TurnStopper;
 use althar_tools::server::Granted;
 use tokio::sync::OnceCell;
 
 use super::Core;
 use super::left_running::{InHand, LeftRunning, still_busy};
-use super::ports::{Account, GivenSkills, Times};
+use super::ports::{Account, GivenSkills, Place, Times};
 use crate::lead_choice::LeadChoice;
 use crate::state::context::{ContextKept, LastUse, Occupied};
 use crate::state::limits::LEFT_STOPS_WITHIN;
 use crate::state::thread::{Brief, Starting, ThreadContext};
+use crate::turns::thread_moves::MovedLead;
 
 /// Why a session is stopped by whoever asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,25 +97,19 @@ pub enum Held {
     Recovery,
 }
 
-/// Who leads a session from its next turn.
+/// One input a turn was given, as it goes back to wait where the turn never had it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NextLead {
-    pub agent_id: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
+pub struct Given {
+    pub id: String,
+    /// It waits to go with another, and starts no turn of its own.
+    pub noted: bool,
+    /// It is the compaction the person asked for (`COMPACT`).
+    pub compacts: bool,
+    /// The person's own words, sent from their window or a paired device.
+    pub persons: bool,
 }
 
-impl From<NextLead> for LeadChoice {
-    fn from(next: NextLead) -> Self {
-        Self {
-            agent_id: next.agent_id,
-            model: next.model,
-            effort: next.effort,
-        }
-    }
-}
-
-/// The turn running.
+/// The turn running: from the moment its input is its own until its agent's work on it is over.
 pub struct TurnNow {
     pub id: String,
     /// Open once its prompt has reached the agent: before, there is nothing for an interrupt to stop.
@@ -125,20 +119,28 @@ pub struct TurnNow {
     /// What records its events, once it does.
     pub recording: Option<Recorder>,
     pub started_at: i64,
-    /// What it was given: its own input, and what was said in it since. Given back, it waits again.
-    pub inputs: Vec<String>,
-    /// Words may be said in it (`turns::steering`): not in a compaction.
+    /// What it was given: its own input, and what was said in it since.
+    pub inputs: Vec<Given>,
+    /// Words may be said in it (`turns::steering`): once its prompt goes out, and not in a compaction.
     pub steerable: bool,
-    /// It carries words of the person's.
+    /// What its agent says next goes after what was just said in it.
+    pub split: bool,
+    /// It carries something shown in the thread, which makes it the person's.
     pub by_person: bool,
+    /// It is a turn of Althar's own for the thread's goal.
+    pub goal_round: bool,
 }
 
 /// How a session stands now.
 #[derive(Default)]
 pub struct Now {
     pub turn: Option<TurnNow>,
-    /// A turn is being delivered, or prepared to be: `turn` is set for the part of it the agent has.
-    pub turn_running: bool,
+    /// A turn is being made ready: a lead chosen from here is taken up by the turn after it.
+    pub lead_held: bool,
+    /// The place kept for the turn about to begin, let go of as it does.
+    pub place: Option<Place>,
+    /// Since when its turn has asked for a place it hasn't been given.
+    pub asked_for_place: Option<i64>,
     pub stopping: bool,
     /// The first intent to stop it, which survives a crash while it is carried out and can't be replaced.
     pub stop_intent: Option<StopRequest>,
@@ -158,13 +160,19 @@ pub struct Now {
     pub last: LastUse,
     /// When something it left running ended between turns, if it hasn't spoken since.
     pub wake_at: Option<i64>,
-    pub next_lead: Option<NextLead>,
+    pub next_lead: Option<LeadChoice>,
+    /// It took its thread with a lead picked as it started, for its first turn to take up.
+    pub adopted_lead: bool,
+    /// Its agent was turned off, and its thread couldn't be handed on: tried once.
+    pub off_tried: bool,
     /// Its agent is being set to a model or effort now.
     pub setting_lead: bool,
     /// Another session is taking its place: it takes no turns until that is ready, or failed.
     pub handing_over: bool,
     /// Its folder moved under it: what is said next goes to a fresh session there.
     pub moved: bool,
+    /// The model and effort it starts afresh on there, where they were picked for it.
+    pub moved_lead: Option<MovedLead>,
     /// Its task is moving now: no turn starts until the move is over.
     pub moving: bool,
     /// An aside opened with + with nothing said in it yet: its brief waits for the person's first words.
@@ -173,8 +181,19 @@ pub struct Now {
     pub aside: Option<Aside>,
     /// What the agent last said its session cost.
     pub cost: Option<f64>,
-    /// How long its session took to start or be handed over, which only its first turn counts.
-    pub before: Option<(Duration, Starting)>,
+    /// What its next turn spent before it was delivered.
+    pub before: Spent,
+    /// Until when its account has nothing left, as its card was last told while its turn waits for that.
+    pub usage_out: Option<String>,
+}
+
+/// What a turn spends before it is delivered, in milliseconds: its session's start or handover, which only its first counts,
+/// and its wait for a place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+    pub session: i64,
+    pub starting: Option<Starting>,
+    pub place: i64,
 }
 
 /// What an aside's lead wasn't told.
@@ -206,6 +225,8 @@ pub struct Running {
     pub(super) wake: Queue<()>,
     /// Held while a turn is delivered, so stopping waits for the turn to be recorded.
     pub(super) delivering: tokio::sync::Mutex<()>,
+    /// Held while a turn's end is recorded and said: its session's own end is recorded after.
+    pub(super) finishing: Arc<tokio::sync::Mutex<()>>,
     pub(super) stop: Queue<StopRequest>,
     /// Open once the first stop intent's durable write has finished: a shutdown waits for it before it interrupts anything.
     pub(super) stop_recorded: Latch,
@@ -213,6 +234,8 @@ pub struct Running {
     /// What records what it says between turns.
     pub(super) between: BetweenTurns,
     pub(super) between_items: Recorder,
+    /// What its agent said of how full its context is, for each recorder of the session.
+    pub(super) trail: ContextTrail,
     pub(super) now: Mutex<Now>,
 }
 
@@ -237,14 +260,14 @@ impl Running {
 
     /// Whether its turn runs now.
     pub fn in_turn(&self) -> bool {
-        self.now().turn_running
+        self.now().turn.is_some()
     }
 
     /// Whether its agent is still at work, though its turn may have ended.
     pub fn is_busy(&self, now: i64, times: &Times) -> bool {
         let state = self.now();
         let hand = InHand {
-            turn_running: state.turn_running,
+            turn_running: state.turn.is_some(),
             background: &state.background,
             calls_open: state.calls_open.len(),
             worked_at: state.last.worked_at,
@@ -269,6 +292,19 @@ impl Running {
 }
 
 impl Now {
+    /// The person's word came: what was held for them goes with it.
+    pub fn words_came(&mut self) {
+        self.blocked = None;
+        if matches!(self.held, Some(Held::Transient | Held::Recovery)) {
+            self.held = None;
+        }
+    }
+
+    /// Whether an input is left aside until the person's own word.
+    pub fn is_blocked(&self, input_id: &str) -> bool {
+        (self.blocked.as_ref()).is_some_and(|blocked| blocked.contains(input_id))
+    }
+
     /// What it has to do or waits on that its agent isn't asked to compact beside.
     pub fn occupied(&self) -> Occupied {
         Occupied {

@@ -765,6 +765,14 @@ impl Loop {
         self.sleep(duration).await;
     }
 
+    /// Waits, inside a round, for what no work of the runtime's brings: an agent's next word, the person's answer in it, a
+    /// place among others. Meanwhile the loop is settled though a wake waits in one of its queues, and it is busy again in
+    /// the step the wait is over in, so the round it is in ends as one.
+    pub async fn outside<F: Future>(&self, waited_for: F) -> F::Output {
+        let _outside = Outside::of(&self.shared, self.id);
+        waited_for.await
+    }
+
     fn waits_for(&self, gate: &AfterOpen) {
         if let Some(entry) = self.shared.lock().entries.get_mut(&self.id) {
             entry.queues.push(Arc::new(gate.clone()));
@@ -930,6 +938,40 @@ impl Drop for Resting<'_> {
     fn drop(&mut self) {
         if let Some(entry) = self.shared.lock().entries.get_mut(&self.id) {
             entry.resting = entry.resting.saturating_sub(1);
+        }
+    }
+}
+
+/// A wait for what is outside the runtime, in a round of a loop's.
+struct Outside<'a> {
+    shared: &'a Shared,
+    id: u64,
+    /// Whether the round counted as under way as it began: only then does it again once this is over.
+    held: bool,
+}
+
+impl<'a> Outside<'a> {
+    fn of(shared: &'a Shared, id: u64) -> Self {
+        let mut state = shared.lock();
+        let State {
+            entries, changed, ..
+        } = &mut *state;
+        let held = entries.get_mut(&id).is_some_and(|entry| {
+            entry.resting += 1;
+            let held = entry.busy > 0;
+            entry.busy = entry.busy.saturating_sub(1);
+            held
+        });
+        change(changed);
+        Self { shared, id, held }
+    }
+}
+
+impl Drop for Outside<'_> {
+    fn drop(&mut self) {
+        if let Some(entry) = self.shared.lock().entries.get_mut(&self.id) {
+            entry.resting = entry.resting.saturating_sub(1);
+            entry.busy += u32::from(self.held);
         }
     }
 }

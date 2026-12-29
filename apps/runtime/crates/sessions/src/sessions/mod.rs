@@ -8,9 +8,12 @@
 mod activating;
 mod calls;
 mod connecting;
+mod delivering;
 pub mod errors;
+mod flushing;
 pub mod fresh_copies;
 mod hearing;
+mod interrupting;
 pub mod keeping;
 pub mod left_running;
 pub mod loading;
@@ -21,6 +24,8 @@ mod recovering;
 mod resuming;
 mod routing;
 pub mod running;
+pub mod sending;
+mod sent;
 mod service;
 pub mod start_words;
 mod starting;
@@ -36,8 +41,9 @@ use althar_agents::connection::Connector;
 use althar_agents::system::Variables;
 use althar_git::Git;
 use althar_git::push_guard::Guards;
-use althar_kit::background::{Background, KeyedLock, Scope};
+use althar_kit::background::{Background, KeyedLock, Latch, Scope};
 use althar_kit::machine::spawner::Spawner;
+use althar_kit::time::Zone;
 use althar_record::Ledger;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::policy::questions::Questions;
@@ -51,11 +57,14 @@ use althar_tools::server::ToolServer;
 use self::calls::Calls;
 use self::fresh_copies::FreshCopies;
 use self::keeping::Keeper;
-use self::ports::{AgentsHere, FoldersReady, Outfit, Times};
+use self::ports::{AgentsHere, AroundTurns, FoldersReady, Outfit, Times};
 use self::recovering::Recovery;
 use self::running::Running;
 use crate::briefs::SessionBriefs;
+use crate::input::batches::InputBatches;
+use crate::input::files::SentFiles;
 use crate::never_started::NeverStarted;
+use crate::turns::steering::Steering;
 use crate::turns::undo::TurnUndo;
 
 /// What the sessions are made of.
@@ -87,7 +96,15 @@ pub struct Parts {
     pub agents: Arc<dyn AgentsHere>,
     pub outfit: Arc<dyn Outfit>,
     pub folders: Arc<dyn FoldersReady>,
+    /// What waits around a task's turns.
+    pub around: Arc<dyn AroundTurns>,
     pub undo: TurnUndo,
+    /// The files the person sends, copied where their agents read them.
+    pub files: SentFiles,
+    /// The zone of the person's clock, asked for each time.
+    pub zone: Arc<dyn Fn() -> Zone + Send + Sync>,
+    /// A tracker's name as people know it, by its product.
+    pub tracker: Arc<dyn Fn(&str) -> String + Send + Sync>,
     pub times: Times,
     pub background: Background,
     /// Closed with the runtime, once `stop_all` has stopped every session.
@@ -109,6 +126,11 @@ pub(crate) struct Core {
     never_started: NeverStarted,
     /// Those let go of as they rested, whose next word starts them again.
     retired: Mutex<HashSet<String>>,
+    /// What the person and others send, taken a burst at a time.
+    batches: InputBatches,
+    steering: Steering,
+    /// The threads an undo takes back now: what is said to one waits for it.
+    undoing: Mutex<HashMap<String, Arc<Latch>>>,
     /// What waited in the threads as this launch began, for the sessions that end with a restart.
     recovery: Recovery,
 }

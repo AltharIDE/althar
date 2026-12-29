@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use althar_domain::{MovePolicy, SeededRandom};
 use althar_kit::background::{Background, Scope};
-use althar_kit::clock::SteppedClock;
+use althar_kit::clock::{Clock, SteppedClock};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::rusqlite::types::ValueRef;
@@ -52,20 +52,38 @@ impl Home {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, STANDARD.decode(bytes).unwrap()).unwrap();
         }
+        let home = Self::over(root, folder, STARTS, 7);
+        // A seed gives only the rows its case is about, not every row they stand on.
+        home.beside
+            .pragma_update(None, "foreign_keys", false)
+            .unwrap();
+        for statement in list(input.get("seed")) {
+            home.beside.execute_batch(text(statement)).unwrap();
+        }
+        home
+    }
+
+    /// The store as it stands now, as a computer that lost its power leaves it, over the same folder, which this one keeps:
+    /// nothing this one still writes reaches it.
+    pub fn as_it_stands(&self) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let kept = root.path().join("profile.sqlite");
+        self.beside
+            .execute("VACUUM INTO ?1", [kept.to_string_lossy()])
+            .unwrap();
+        Self::over(root, self.folder.clone(), self.clock.now_millis(), 11)
+    }
+
+    fn over(root: TempDir, folder: PathBuf, now: i64, seed: u64) -> Self {
         let filename = root.path().join("profile.sqlite");
         let store = Store::open(Options::file(&filename)).unwrap();
         let beside = Connection::open(&filename).unwrap();
-        // A seed gives only the rows its case is about, not every row they stand on.
-        beside.pragma_update(None, "foreign_keys", false).unwrap();
-        for statement in list(input.get("seed")) {
-            beside.execute_batch(text(statement)).unwrap();
-        }
-        let clock = SteppedClock::at(STARTS);
+        let clock = SteppedClock::at(now);
         let reads = clock.shared();
         let making = Making::random_by(
             Arc::new(move || reads.now_millis()),
             MovePolicy::refusing(),
-            SeededRandom::new(7),
+            SeededRandom::new(seed),
         );
         Self {
             ledger: Ledger::new(store, making, || {}),

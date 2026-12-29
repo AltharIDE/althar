@@ -105,6 +105,16 @@ impl Script {
         }
     }
 
+    /// Writes a role's next turn: its acts, in their order.
+    pub fn then(&self, role: &str, acts: Value) {
+        let mut played = self.played();
+        played
+            .turns
+            .entry(role.to_owned())
+            .or_default()
+            .push_back(acts);
+    }
+
     pub fn played(&self) -> MutexGuard<'_, Played> {
         locked(&self.played)
     }

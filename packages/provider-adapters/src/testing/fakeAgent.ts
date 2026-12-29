@@ -2357,7 +2357,8 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return await playTurn(session, role, scripted, prompted, script, {
           ...aloud,
           ask,
-          gone: () => connections.get(shared(client))?.close(),
+          // As a process of its own it exits, as closing its connection there would leave it running, saying nothing.
+          gone: () => (options.exit === undefined ? connections.get(shared(client))?.close() : options.exit()),
           serve: () => leaveRunning(params.sessionId, session, client, 'claude'),
         })
       // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).

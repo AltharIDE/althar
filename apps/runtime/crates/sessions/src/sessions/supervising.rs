@@ -76,6 +76,7 @@ impl Core {
         // What it asked the person stays for them: the answer goes to the agent on the thread next.
         self.questions.release(&running.session_id).await;
         let stop = self.let_go(running).await;
+        let _finished = running.finishing.lock().await;
         // A call it made as it went is withdrawn too, so none of them waits on a session that has ended.
         self.permissions.withdraw_all(&running.session_id).await;
         self.questions.release(&running.session_id).await;

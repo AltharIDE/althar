@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use althar_agents::connection::{Session, SessionEvent};
-use althar_agents::registry::StartingAt;
+use althar_agents::registry::{Agent, StartingAt};
 use althar_agents::servers::skills_in;
 use althar_domain::ProviderSessionState;
 use althar_kit::background::{Latch, Listening, Queue, Scope};
@@ -30,8 +30,9 @@ use super::calls::StartCall;
 use super::connecting::{Connected, Connecting};
 use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
 use super::keeping::Keeper;
-use super::running::{Aside, Now, Running, StopReason, StopRequest};
+use super::running::{Aside, Now, Running, Spent, StopReason, StopRequest};
 use crate::briefs::{AsideState, aside_state};
+use crate::lead_choice::LeadChoice;
 use crate::state::options::option_value;
 use crate::state::thread::{Brief, Starting, ThreadContext};
 use crate::state::words::{skills_said, up_front_said};
@@ -43,7 +44,7 @@ pub(super) struct Taking {
     /// Input an earlier session already dispatched, or that is held for the person.
     pub blocked: Option<HashSet<String>>,
     /// Who leads it from its first turn, where that was picked while it took over.
-    pub next_lead: Option<super::running::NextLead>,
+    pub next_lead: Option<LeadChoice>,
 }
 
 /// What a session's row says once it takes its thread.
@@ -149,6 +150,7 @@ impl Core {
         // Supervised from the moment its thread is its: whatever ends it from here is recorded by that.
         self.supervise(&running);
         self.hear(&running, events);
+        self.deliveries(&running);
         self.see_skills(&running).await;
         self.live.tell(LiveEvent::SessionStarted {
             thread_id: running.thread_id().to_owned(),
@@ -225,20 +227,14 @@ impl Core {
             .collect();
         let brief = briefed(taking.brief, up_front.as_ref(), aside.aside, &given);
         let scope = Arc::new(self.scope.child());
-        let lead = matches!(thread, ThreadContext::Task(_));
-        let place = Place {
-            at: At {
-                project_id: thread.project_id().to_owned(),
-                thread_id: thread.thread_id().to_owned(),
-                session_id: Some(connecting.session_id.clone()),
-                delivery_id: None,
-            },
-            folders: thread.folders().into_iter().map(str::to_owned).collect(),
-            sandboxed: request.sandbox.is_some(),
-            lead: lead.then(|| connecting.agent.name.clone()),
-            lead_id: lead.then(|| connecting.agent.id.clone()),
-        };
-        let between_items = Recorder::new(place, self.writes(&scope), ContextTrail::default());
+        let place = place_of(
+            &thread,
+            &connecting.agent,
+            &connecting.session_id,
+            request.sandbox.is_some(),
+        );
+        let trail = ContextTrail::default();
+        let between_items = Recorder::new(place, self.writes(&scope), trail.clone());
         let opened_at = self.now();
         let now = Now {
             brief: Some(brief),
@@ -253,7 +249,11 @@ impl Core {
             aside: aside.aside.then(|| Aside {
                 sandbox: up_front.as_ref().map(up_front_said),
             }),
-            before: Some((took, starting)),
+            before: Spent {
+                session: i64::try_from(took.as_millis()).unwrap_or(i64::MAX),
+                starting: Some(starting),
+                place: 0,
+            },
             ..Now::default()
         };
         let running = Running {
@@ -272,11 +272,13 @@ impl Core {
             let_go: tokio::sync::OnceCell::new(),
             wake: Queue::sliding(1),
             delivering: tokio::sync::Mutex::default(),
+            finishing: Arc::default(),
             stop: Queue::unbounded(),
             stop_recorded: Latch::default(),
             ended: Latch::default(),
             between: BetweenTurns::new(between_items.clone(), QUIET),
             between_items,
+            trail,
             now: Mutex::new(now),
         };
         (running, events)
@@ -366,6 +368,31 @@ impl Core {
         if let Err(error) = kept.await {
             tracing::warn!(%error, "Could not let go of a session that never took over");
         }
+    }
+}
+
+/// Where what a session's agent says goes, and what it says it in.
+fn place_of(thread: &ThreadContext, agent: &Agent, session_id: &str, sandboxed: bool) -> Place {
+    let lead = matches!(thread, ThreadContext::Task(_));
+    Place {
+        at: At {
+            project_id: thread.project_id().to_owned(),
+            thread_id: thread.thread_id().to_owned(),
+            session_id: Some(session_id.to_owned()),
+            delivery_id: None,
+        },
+        folders: thread.folders().into_iter().map(str::to_owned).collect(),
+        sandboxed,
+        lead: lead.then(|| agent.name.clone()),
+        lead_id: lead.then(|| agent.id.clone()),
+    }
+}
+
+impl Running {
+    /// Where what its agent says goes, between its turns.
+    pub(super) fn place(&self) -> Place {
+        let sandboxed = self.request.sandbox.is_some();
+        place_of(&self.thread, &self.agent, &self.session_id, sandboxed)
     }
 }
 

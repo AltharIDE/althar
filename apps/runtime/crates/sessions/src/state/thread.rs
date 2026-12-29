@@ -315,6 +315,16 @@ pub enum Starting {
     Handover,
 }
 
+impl Starting {
+    /// Its name, as a turn's timings keep it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Handover => "handover",
+        }
+    }
+}
+
 /// Why a session's brief is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {

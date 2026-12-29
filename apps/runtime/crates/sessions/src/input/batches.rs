@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use althar_kit::background::{Background, KeyedLock, Latch, Scope};
+use althar_kit::background::{Background, KeyedLock, Latch, Loop, Scope};
 use tokio::sync::Notify;
 
 /// A burst ends after this much quiet, once every message's attachments have been prepared.
@@ -111,13 +111,14 @@ impl InputBatches {
         *batch.state() = (1, shared.now());
         batches.insert(thread_id.to_owned(), Arc::clone(&batch));
         drop(batches);
-        let over = over(
+        let (of, thread, ours) = (
             Arc::clone(&self.0),
             thread_id.to_owned(),
             Arc::clone(&batch),
         );
+        let over = move |looping| async move { over(looping, of, thread, ours).await };
         let name = "InputBatches.over";
-        shared.background.fork(name, &shared.scope, over);
+        shared.background.run(name, &shared.scope, over);
         Preparing { shared, batch }
     }
 
@@ -151,20 +152,27 @@ impl InputBatches {
 }
 
 /// Waits out a burst: quiet since its last message, and quiet still once what is done as it ends was.
-async fn over(shared: Arc<Shared>, thread_id: String, batch: Arc<Batch>) {
+async fn over(looping: Loop, shared: Arc<Shared>, thread_id: String, batch: Arc<Batch>) {
     loop {
         match batch.left(shared.now()) {
             None => batch.idle.notified().await,
             Some(left) if left > 0 => {
-                let left = Duration::from_millis(left.unsigned_abs());
-                shared.background.clock().sleep(left).await;
+                looping
+                    .sleep(Duration::from_millis(left.unsigned_abs()))
+                    .await;
             }
             Some(_) => {
-                (shared.flushed)(thread_id.clone()).await;
-                // Another message can arrive while the interruption is being acknowledged.
-                let mut batches = shared.batches();
-                if batch.left(shared.now()).is_some_and(|left| left <= 0) {
-                    batches.remove(&thread_id);
+                let ending = async {
+                    (shared.flushed)(thread_id.clone()).await;
+                    // Another message can arrive while the interruption is being acknowledged.
+                    let mut batches = shared.batches();
+                    let over = batch.left(shared.now()).is_some_and(|left| left <= 0);
+                    if over {
+                        batches.remove(&thread_id);
+                    }
+                    over.then_some(())
+                };
+                if looping.round(ending).await.is_some() {
                     break;
                 }
             }

@@ -229,6 +229,11 @@ impl SessionBriefs {
         self.task_brief_of(thread, why, true).await
     }
 
+    /// The agents by name and the models each offers ([`BriefNeeds::models`]).
+    pub(crate) async fn models(&self) -> Result<ModelNames, String> {
+        self.needs.models().await
+    }
+
     /// The whole brief of a lead whose aside became work, without its thread, which its session has.
     pub async fn work_brief(&self, thread: &TaskThread) -> Result<String, ReadError> {
         self.task_brief_of(thread, &Why::Start, false).await

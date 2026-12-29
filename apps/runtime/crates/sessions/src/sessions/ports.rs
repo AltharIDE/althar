@@ -198,6 +198,26 @@ pub trait AgentsHere: Send + Sync {
 
     /// The plan's windows as the agent said them with what it streams.
     fn heard<'a>(&'a self, account: &'a Account, windows: Vec<UsageWindow>) -> BoxFuture<'a, ()>;
+
+    /// Whether the person turned the agent off as a whole.
+    fn is_off<'a>(&'a self, agent_id: &'a str) -> BoxFuture<'a, Result<bool, ActError>>;
+
+    /// Until when an account has nothing left; none where it has usage.
+    fn out_until<'a>(
+        &'a self,
+        account: &'a Account,
+    ) -> BoxFuture<'a, Result<Option<String>, ActError>>;
+
+    /// When the window that leaves an agent nearly out resets; none where none does, or its account doesn't say.
+    fn nearly_out<'a>(
+        &'a self,
+        lead: &'a StandIn,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ActError>>;
+
+    /// A turn reached the account's limit, and its agent said no reset: its usage is read again, so the reset is known
+    /// before the limit is said. What it last read stays where it can't be.
+    fn reached_its_limit<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, ()>;
 }
 
 /// Skills laid out for a session.
@@ -302,6 +322,68 @@ pub trait FoldersReady: Send + Sync {
 
     /// Over once the task's folders are set up, or their setup failed: a lead's first turn waits for it.
     fn set_up<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, ()>;
+
+    /// How its folders were set up, for its lead's brief; none where there is nothing to say.
+    fn told<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, Option<String>>;
+}
+
+/// A lead's or a reviewer's turn, about to ask for a place among the agents at work here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaceAsked {
+    pub task_id: String,
+    pub thread_id: String,
+    pub session_id: String,
+    pub review: bool,
+    /// A helper's of the task's lead, by its own thread.
+    pub helper: bool,
+    /// The person started or switched to the agent: its first turn is theirs.
+    pub by_person: bool,
+}
+
+/// A place kept for a turn that is about to begin: let go of as it does, when its session counts by itself, or as it turns
+/// out not to.
+pub type Place = Box<dyn Send + Sync>;
+
+/// A turn that carries what the person said to a task's lead.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersonsTurn {
+    pub task_id: String,
+    pub thread_id: String,
+    pub session_id: String,
+    pub turn_id: String,
+}
+
+/// What stands around a task's turns: the places agents take on this computer, and what its runs keep as a turn begins.
+pub trait AroundTurns: Send + Sync {
+    /// A place for it, where there is one now. None waits for one: `Sessions::wake` says there may be, and it asks again,
+    /// keeping its turn in the line.
+    fn place(&self, asked: PlaceAsked) -> BoxFuture<'_, Option<Place>>;
+
+    /// A lead's turn is about to go out: what the person committed by hand since its last is held before it reads anything,
+    /// so it can't commit on top of it first.
+    fn lead_turn<'a>(&'a self, task_id: &'a str, thread_id: &'a str) -> BoxFuture<'a, ()>;
+
+    /// What the person said is in a turn of a task's lead: where its worktrees stand is kept, so what it commits can wait for
+    /// Ship.
+    fn persons_turn(&self, turn: PersonsTurn) -> BoxFuture<'_, ()>;
+}
+
+/// Turns with nothing around them: each has a place at once.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Alone;
+
+impl AroundTurns for Alone {
+    fn place(&self, _: PlaceAsked) -> BoxFuture<'_, Option<Place>> {
+        Box::pin(async { Some(Box::new(()) as Place) })
+    }
+
+    fn lead_turn<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    fn persons_turn(&self, _: PersonsTurn) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// How long things of a session take, as a test makes them short.

@@ -54,6 +54,12 @@ pub struct Says {
     pub held: Option<Arc<Latch>>,
     /// A program started in the agent's place, with its arguments: one that isn't there, or that never answers.
     pub instead: Option<(String, Vec<String>)>,
+    /// The agents turned off, by their ids.
+    pub off: Vec<String>,
+    /// Until when an account, by its agent's id, has nothing left.
+    pub out: HashMap<String, String>,
+    /// The accounts read again after a turn reached their limit, by their agents' ids.
+    pub limited: Vec<String>,
 }
 
 pub struct FakeAgents {
@@ -344,6 +350,34 @@ impl AgentsHere for FakeAgents {
     }
 
     fn heard<'a>(&'a self, _: &'a Account, _: Vec<UsageWindow>) -> BoxFuture<'a, ()> {
+        ready(())
+    }
+
+    fn is_off<'a>(&'a self, agent_id: &'a str) -> BoxFuture<'a, Result<bool, ActError>> {
+        ready(Ok(
+            self.says(|says| says.off.iter().any(|off| off == agent_id))
+        ))
+    }
+
+    fn out_until<'a>(
+        &'a self,
+        account: &'a Account,
+    ) -> BoxFuture<'a, Result<Option<String>, ActError>> {
+        ready(Ok(
+            self.says(|says| says.out.get(&account.agent_id).cloned())
+        ))
+    }
+
+    fn nearly_out<'a>(
+        &'a self,
+        _: &'a StandIn,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ActError>> {
+        ready(Ok(None))
+    }
+
+    fn reached_its_limit<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, ()> {
+        self.says(|says| says.limited.push(account.agent_id.clone()));
         ready(())
     }
 }

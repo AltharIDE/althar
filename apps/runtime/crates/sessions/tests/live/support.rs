@@ -3,25 +3,33 @@
 //! the computer's time, and is waited for by what comes of it.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use althar_agents::connection::Connector;
+use althar_agents::connection::Decided;
 use althar_agents::processes::Processes;
 use althar_agents::system::Variables;
 use althar_git::push_guard::Guards;
-use althar_kit::background::Listening;
+use althar_kit::background::{Listening, Scope};
 use althar_kit::machine::spawner::Lanes;
+use althar_kit::time::Zone;
+use althar_record::Envelope;
 use althar_record::json::Json;
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
+use althar_rt_place::policy::permissions::{Answer, Permissions};
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::repository_instructions::Instructions;
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_sessions::briefs::{BriefNeeds, SessionBriefs};
+use althar_rt_sessions::input::batches::INPUT_QUIET;
+use althar_rt_sessions::input::files::SentFiles;
 use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
-use althar_rt_sessions::sessions::ports::{Bare, FoldersReady, Times, Waits};
+use althar_rt_sessions::sessions::ports::{Alone, Bare, FoldersReady, Times, Waits};
+use althar_rt_sessions::sessions::sending::{Accepted, Message, Sender};
 use althar_rt_sessions::sessions::{Asked, Parts, Sessions};
 use althar_rt_sessions::testing::{FakeAgents, Program};
 use althar_rt_sessions::turns::checkpoints::Checkpoints;
@@ -44,6 +52,8 @@ use crate::common::repositories::run_git;
 use crate::common::support::home::{Home, THREAD};
 use crate::script::Script;
 
+/// The person.
+pub const PERSON: &str = "act_00000000000000000000000000000001";
 /// The coordinator's thread.
 pub const COORDINATOR: &str = "thr_00000000000000000000000000000001";
 
@@ -110,6 +120,10 @@ impl FoldersReady for Nothing {
     fn set_up<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ()> {
         ready(()).boxed()
     }
+
+    fn told<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Option<String>> {
+        ready(None).boxed()
+    }
 }
 
 impl Host for Nothing {
@@ -143,12 +157,16 @@ pub struct Launched {
     pub agents: Arc<FakeAgents>,
     pub said: Listening<LiveEvent>,
     pub launch: Launch,
+    pub permissions: Permissions,
+    scope: Arc<Scope>,
 }
 
 pub struct Runtime {
     pub home: Home,
     pub script: Script,
     pub now: Launched,
+    /// The stores of the launches that crashed, whose folder it still works in.
+    before: Vec<Home>,
 }
 
 /// How the fake agent is started: from its sources, by Bun.
@@ -159,15 +177,20 @@ fn program(script: &Script) -> Program {
     Program {
         command: "bun".to_owned(),
         args: vec![main.to_string_lossy().into_owned()],
-        env: [("ALTHAR_FAKE_SCRIPT", script.path.to_string_lossy().as_ref())]
-            .into_iter()
-            .collect(),
+        env: [
+            ("ALTHAR_FAKE_SCRIPT", script.path.to_string_lossy().as_ref()),
+            ("ALTHAR_FAKE_STEERS", "1"),
+        ]
+        .into_iter()
+        .collect(),
         inherit: Vec::new(),
     }
 }
 
 async fn launched(home: &Home, script: &Script) -> Launched {
-    let (background, scope, ledger) = (&home.background, &home.scope, &home.ledger);
+    let (background, ledger) = (&home.background, &home.ledger);
+    let scope = Arc::new(home.scope.child());
+    let scope = &scope;
     let launch = Launch::begin(ledger, "0.0.0-test").await.unwrap();
     let instance = launch.instance.clone();
     let device_id = instance.device_id.clone();
@@ -176,6 +199,7 @@ async fn launched(home: &Home, script: &Script) -> Launched {
     let guards: Arc<Guards> = Arc::default();
     let (permissions, questions) =
         asking(home, live.clone(), Arc::new(NobodyJudges), guards.clone());
+    let asks = permissions.clone();
     let follow_ups = FollowUps::followed(
         ledger.clone(),
         background.clone(),
@@ -220,14 +244,14 @@ async fn launched(home: &Home, script: &Script) -> Launched {
         copies: FreshCopies::new(fresh_copies::Parts {
             copies: Copies::new(git(), home.clock.shared()),
             reads: reads.clone(),
-            device_id,
+            device_id: device_id.clone(),
             worktree_root,
             signed_in: None,
             background: background.clone(),
             scope: scope.child(),
         }),
         policies: policies.clone(),
-        briefs: SessionBriefs::new(instance, reads, policies, git(), Arc::new(Nothing)),
+        briefs: SessionBriefs::new(instance, reads.clone(), policies, git(), Arc::new(Nothing)),
         reserve: Reserve::new(
             background.clone(),
             scope,
@@ -242,7 +266,16 @@ async fn launched(home: &Home, script: &Script) -> Launched {
         agents: agents.clone(),
         outfit: Arc::new(Bare),
         folders: Arc::new(Nothing),
+        around: Arc::new(Alone),
         undo: TurnUndo::over(checkpoints, background.clone(), scope.clone()),
+        files: SentFiles {
+            reads: reads.clone(),
+            device_id: device_id.clone(),
+            coordinator_folder: Arc::new(|_| PathBuf::new()),
+            granted: Arc::new(|_| None),
+        },
+        zone: Arc::new(|| Zone::named("UTC")),
+        tracker: Arc::new(str::to_owned),
         // A model gone from its agent's list is asked for once more, at once.
         times: Times {
             model_wait: Waits {
@@ -256,6 +289,8 @@ async fn launched(home: &Home, script: &Script) -> Launched {
     };
     let said = live.listen();
     Launched {
+        permissions: asks,
+        scope: scope.clone(),
         sessions: Sessions::open(parts).await.unwrap(),
         agents,
         said,
@@ -280,7 +315,12 @@ impl Runtime {
         home.beside.execute_batch(&rows).unwrap();
         let script = Script::serve(home.root());
         let now = launched(&home, &script).await;
-        Self { home, script, now }
+        Self {
+            home,
+            script,
+            now,
+            before: Vec::new(),
+        }
     }
 
     /// The runtime started again over the same store, once this launch has quit.
@@ -288,6 +328,16 @@ impl Runtime {
         self.now.sessions.stop_all().await;
         self.now.launch.ended(&self.home.ledger).await.unwrap();
         self.now = launched(&self.home, &self.script).await;
+        self
+    }
+
+    /// The runtime started again over the same store, after this launch went with nothing said of its end.
+    pub async fn crash(mut self) -> Self {
+        let home = self.home.as_it_stands();
+        let before = std::mem::replace(&mut self.home, home);
+        self.now.scope.close().await;
+        self.now = launched(&self.home, &self.script).await;
+        self.before.push(before);
         self
     }
 
@@ -326,6 +376,84 @@ impl Runtime {
             done = doing => done,
             () = moving => unreachable!("time never ends"),
         }
+    }
+}
+
+/// A message of the person's to a thread, from their window, in a command of its own.
+pub fn message(thread_id: &str, body: &str) -> Message {
+    static SENT: AtomicU64 = AtomicU64::new(1);
+    let n = SENT.fetch_add(1, Ordering::Relaxed);
+    let envelope = Envelope {
+        command_id: format!("cmd_{n:032x}"),
+        command_type: "thread.send",
+        actor_id: PERSON.to_owned(),
+        on_behalf_of: None,
+        device_id: "dev_00000000000000000000000000000001".to_owned(),
+        aggregate_id: Some(thread_id.to_owned()),
+        payload: Json::Fields(Vec::new()),
+    };
+    Message {
+        sender: Sender::Window,
+        ..Message::of(envelope, thread_id, body)
+    }
+}
+
+impl Runtime {
+    /// Sends the task's lead a message of the person's, and lets the burst it is in end.
+    pub async fn say(&self, body: &str) -> Accepted {
+        self.sends(message(THREAD, body)).await
+    }
+
+    pub async fn sends(&self, message: Message) -> Accepted {
+        let accepted = self.sessions().send(message).await.unwrap();
+        self.home.clock.advance(INPUT_QUIET).await;
+        accepted
+    }
+
+    /// The thread's turns, once `count` of them have ended.
+    pub async fn turns(&self, count: usize) -> Vec<String> {
+        let ended = || {
+            let ended = "SELECT state || coalesce(':' || error_class, '') FROM turn_deliveries WHERE ended_at IS NOT NULL ORDER BY rowid";
+            let rows: Vec<Vec<String>> = serde_json::from_str(&self.rows(ended)).unwrap();
+            rows.into_iter().flatten().collect::<Vec<_>>()
+        };
+        // A failed prompt waits a moment for its agent's own end, which would be why.
+        let said = format!("{count} turns ended");
+        let over = until(&said, || ended().len() >= count);
+        self.as_time_goes(over).await;
+        self.settled().await;
+        ended()
+    }
+}
+
+impl Runtime {
+    /// The request that waits on the person, once one does.
+    pub async fn waiting(&self) -> String {
+        let open = || {
+            let open = "SELECT id FROM attention_requests WHERE state = 'open'";
+            let id = self.home.beside.query_row(open, [], |row| row.get(0));
+            id.ok()
+        };
+        until("a request waits", || open().is_some()).await;
+        self.settled().await;
+        open().unwrap()
+    }
+
+    /// Answers a request, as the person does from their window.
+    pub async fn answers(&self, attention_id: &str, decision: Decided) {
+        let answer = Answer {
+            envelope: Envelope {
+                command_type: "attention.answer",
+                aggregate_id: Some(attention_id.to_owned()),
+                ..message(THREAD, "").envelope
+            },
+            sender: None,
+            attention_id: attention_id.to_owned(),
+            decision,
+            reason: None,
+            always: None,
+        };
+        self.now.permissions.answer(answer).await.unwrap();
     }
 }
 
