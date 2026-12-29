@@ -128,6 +128,7 @@ import { describe as describePreset, presetsIn, resetPreset, tunePreset } from '
 import {
   callBegan,
   callEnded,
+  endingOf,
   discardedDrafts,
   drafted as draftMade,
   heldDraft,
@@ -1251,11 +1252,6 @@ export class Coordinator extends Context.Service<
             const key = `${call.toolCallId}@${yield* (yield* SecureRandom.SecureRandom).uuidV7()}`
             yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool, key))
           } else if (draftsBy.get(threadId)?.calls.has(call.toolCallId) !== true) return
-          else if (call.althar === null) {
-            // None of Althar's tools after all, by what its request says: nothing is being drafted by it.
-            yield* redraft(threadId, (drafts) => callEnded(drafts, call.toolCallId, false))
-            return
-          }
           const projectId = yield* coordinatorProject(threadId)
           if (projectId === null) return
           if (call.rawInput !== undefined) {
@@ -1282,13 +1278,14 @@ export class Coordinator extends Context.Service<
                 )
             }
           }
-          if (call.status === 'completed' || call.status === 'failed') {
+          const ok = endingOf(call)
+          if (ok !== undefined) {
             const ending = draftsBy.get(threadId)?.calls.get(call.toolCallId)
-            yield* redraft(threadId, (drafts) => callEnded(drafts, call.toolCallId, call.status === 'completed'))
+            yield* redraft(threadId, (drafts) => callEnded(drafts, call.toolCallId, ok))
             // A plan's call can fail after its plan was proposed (a preset that didn't apply): the plan is in, and its card.
             // Only a plan made says so: a task discarded before its call failed is no longer a draft, yet has none.
             const taskId =
-              call.status === 'failed' && ending?.tool === 'propose_plan'
+              !ok && ending?.tool === 'propose_plan'
                 ? (draftsBy.get(threadId)?.drafts.find((draft) => draft.key === ending.draft)?.taskId ?? null)
                 : null
             if (taskId !== null && (yield* planMade(taskId))) yield* redraft(threadId, (drafts) => plannedAnyway(drafts, taskId))
