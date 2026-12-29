@@ -97,6 +97,7 @@ import { TITLE_LENGTH } from '../../store/threads/taskTitle'
 import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { tearDown } from '../../workspace/launches/teardowns'
+import { midwayOf } from '../../workspace/worktrees/checkouts'
 import { removeWorktree } from '../../workspace/worktrees/removal'
 import { carriedTo, pushTaskTo } from '../../workspace/workers/workerPush'
 
@@ -751,6 +752,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       if (given.branched === 0) return { kind: 'nothing', left: [] } as const
       if (input.heads !== undefined && input.heads[given.folderId] === undefined) return { kind: 'nothing', left: [] } as const
       const pinned = input.heads?.[given.folderId]
+      // In the middle of a rebase, a merge or a cherry-pick, its head is neither what it was nor what it is to be.
+      if (pinned === undefined && (yield* there(given.path)) && (yield* midwayOf(given.path)) !== null)
+        return yield* new NoChangeToOpen({ taskId: input.taskId, why: 'working' })
       let task = pinned === undefined ? given : { ...given, acceptedHead: yield* acceptedHead(input.taskId, given.path, pinned) }
       // A fork's branch goes to the fork, whatever else its clone's remotes name, unless the project sends it to the repository
       // it was forked from; its pull request, where the project says.
