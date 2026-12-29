@@ -1705,7 +1705,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       return pushed
     })
 
-  const pushHere = (taskId: string) =>
+  const pushHere = (taskId: string, heads?: ReadonlyArray<{ readonly repository: string; readonly head: string }>) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [task] = yield* sql<{ projectId: ProjectId; threadId: string }>`
@@ -1713,8 +1713,15 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (task === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
       // Its own work is what is past its base: one a history rewrite pruned is found again first, or an empty branch reads as work.
       yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
-      const repositories = yield* sql<{ base: string; root: string; worktree: string; baseCommit: string | null; remotes: string }>`
-            SELECT coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.base_commit,
+      const repositories = yield* sql<{
+        slug: string
+        base: string
+        root: string
+        worktree: string
+        baseCommit: string | null
+        remotes: string
+      }>`
+            SELECT b.slug, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.base_commit,
               b.remote_fingerprints AS remotes
             FROM folders w
             JOIN repository_bindings b ON b.id = w.binding_id
@@ -1722,6 +1729,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.branched_at IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL)`
       const pushed: Array<{ branch: string; remote: string }> = []
+      const going: Array<{ repository: (typeof repositories)[number]; tip: string; remote: string; commits: number }> = []
       for (const repository of repositories) {
         // Only where the task's own work merged: a repository it left alone isn't its to push, whatever its branch holds.
         const [head = null] = yield* commitsOf(repository.worktree, ['HEAD'])
@@ -1731,12 +1739,20 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         const followed = yield* gitOutcome(repository.root, 'for-each-ref', '--format=%(upstream:short)', `refs/heads/${repository.base}`)
         if (followed.code !== 0 || followed.stdout === '') continue
         const remote = followed.stdout
-        const at = remote.indexOf('/')
         // What is sent is the branch's tip, which may be ahead of the task's head: guard that, not the head.
         // One it can't read is not pushed at all: the task's head in its place would send what the branch never held.
         const [tip] = yield* commitsOf(repository.root, [`refs/heads/${repository.base}`])
         if (tip === undefined || tip === null)
           return yield* Effect.die(new Error(`${repository.base} could not be read once the task merged into it`))
+        // All the branch holds goes, the person's own commits too: only what they saw does.
+        if (heads !== undefined && heads.find((seen) => seen.repository === repository.slug)?.head !== tip)
+          return yield* new ChangedSinceSeen({ taskId, what: 'branch' })
+        const counted = yield* gitOutcome(repository.root, 'rev-list', '--count', `${remote}..${tip}`)
+        going.push({ repository, tip, remote, commits: counted.code === 0 ? Number(counted.stdout) || 0 : 0 })
+      }
+      let commits = 0
+      for (const { repository, tip, remote, commits: ahead } of going) {
+        const at = remote.indexOf('/')
         yield* guardPush({
           projectId: task.projectId,
           taskId,
@@ -1761,13 +1777,17 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           ),
         )
         pushed.push({ branch: repository.base, remote })
+        commits += ahead
         yield* sessions.hostMoved(task.projectId)
       }
       if (pushed.length > 0)
         yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
           source: 'runtime',
           severity: 'info',
-          title: pushedWords(pushed.map((one) => one.branch)),
+          title: pushedWords(
+            pushed.map((one) => one.branch),
+            commits,
+          ),
         })
       return pushed
     })

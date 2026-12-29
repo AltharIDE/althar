@@ -22,6 +22,7 @@ use super::askable::{Askable, Asking};
 use super::heard::line;
 use super::local_merge::{
     InTheWay, Move, Moving, Plan, Refused, apply_merges, checked_out, plan_merge, undo_merge,
+    unhalve,
 };
 use super::settling::Here;
 use super::turns::Listening;
@@ -198,6 +199,16 @@ impl Naming {
             true => format!("{}’s {}", of.name, of.base),
             false => of.base.clone(),
         }
+    }
+
+    /// A checkout a merge that was stopped left half moved, with files in it that are neither as they were nor as it has them.
+    fn half_made(&self, of: &Repository, checkout: PathBuf, files: Vec<String>) -> Cant {
+        let stopped = InTheWay::Busy {
+            checkout,
+            files,
+            untracked: Vec::new(),
+        };
+        self.stopped(of, stopped)
     }
 
     fn stopped(&self, of: &Repository, stopped: InTheWay) -> Cant {
@@ -397,13 +408,18 @@ impl Listening {
             })
             .collect();
         let applied = apply_merges(&self.git, &moves).await;
-        if !matches!(applied, Ok(Ok(()))) {
+        // One left half made stays marked, so it is put back once it can be.
+        let left = matches!(applied, Ok(Err((_, Refused::CutShort { .. }))));
+        if !left && !matches!(applied, Ok(Ok(()))) {
             self.unmark_merge(task_id, merged.iter().copied()).await;
         }
         if let Err((at, refused)) = applied? {
             let (one, to) = (moving[at].0, &moving[at].1);
             return Err(match (refused, &to.checkout) {
                 (Refused::Stopped(stop), _) => naming.stopped(one, stop),
+                (Refused::CutShort { checkout, files }, _) => {
+                    naming.half_made(one, checkout, files)
+                }
                 (Refused::Git, Some(checkout)) => cant(MergeRefusal::Busy)
                     .about(checkout.display().to_string())
                     .going_into(naming.base(one), Vec::new()),
@@ -568,8 +584,11 @@ impl Listening {
             let seen = mark.merges.into_iter();
             return Ok(Some(seen.map(|one| (one.folder, one.seen)).collect()));
         }
+        let mut half_made = None;
         for (one, merge, tip, is_in) in there.iter().rev() {
-            if !is_in || *tip != merge.to {
+            // One git was stopped partway through has its branch where it was, and may have files moved.
+            let is_half = !is_in && *tip == merge.from;
+            if !is_half && (!is_in || *tip != merge.to) {
                 continue;
             }
             let to = Move {
@@ -584,9 +603,21 @@ impl Listening {
                 branch: &merge.base,
                 to: &to,
             };
-            if let Err(error) = undo_merge(git, back).await {
+            if is_half {
+                let files = unhalve(git, back).await?;
+                if let (false, Some(checkout)) = (files.is_empty(), &to.checkout) {
+                    let naming = Naming {
+                        several: all.len() > 1,
+                    };
+                    half_made = Some(naming.half_made(one, checkout.clone(), files));
+                }
+            } else if let Err(error) = undo_merge(git, back).await {
                 tracing::warn!(%error, "Could not put a branch back after a merge that stopped");
             }
+        }
+        // It stays marked until what is neither as it was nor as the merge has it is seen to.
+        if let Some(half_made) = half_made {
+            return Err(half_made.into());
         }
         self.unmark_merge(task_id, all.iter()).await;
         Ok(None)

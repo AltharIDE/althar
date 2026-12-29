@@ -1348,7 +1348,7 @@ pub fn call(w: &'static Words, path: &str, a: &'static [Value], at: &'static [Va
         "app.task.outputs.mergeHere" => each(w.app.task.outputs.merge_here(s(&a[0]), s(&a[1]))),
         "app.task.outputs.mergedAll" => each(w.app.task.outputs.merged_all(leak(list(&a[0], |v| args_merged(v))), s(&a[1]))),
         "app.task.outputs.merged" => each(w.app.task.outputs.merged(leak(list(&a[0], |v| args_merged(v))), s(&a[1]))),
-        "app.task.outputs.pushHere" => each(w.app.task.outputs.push_here(leak(list(&a[0], |v| args_merged(v))))),
+        "app.task.outputs.pushHere" => each(w.app.task.outputs.push_here(leak(list(&a[0], |v| args_merged(v))), n(&a[1]))),
         "app.task.outputs.newOn" => each(w.app.task.outputs.new_on(s(&a[0]), s(&a[1]))),
         "app.task.outputs.connectFor" => each(w.app.task.outputs.connect_for(s(&a[0]))),
         "app.task.shipControl.commits" => each(w.app.task.ship_control.commits(n(&a[0]))),

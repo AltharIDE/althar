@@ -1,5 +1,5 @@
 // Written by packages/contracts/scripts/rust.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, PostScreenshotsPayload to SavePresetSuccess.
+//! The wire's types, PostScreenshotsPayload to SavePresetPayload.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -952,6 +952,8 @@ impl Validate for PushFromWorkerPayload {
 pub struct PushHerePayload {
     #[serde(rename = "commandId")]
     pub command_id: CommandId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heads: Option<Vec<PushHerePayloadHead>>,
     #[serde(rename = "taskId")]
     pub task_id: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
@@ -960,6 +962,30 @@ pub struct PushHerePayload {
 }
 
 impl Validate for PushHerePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+/// Part of `PushHerePayload`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct PushHerePayloadHead {
+    pub head: String,
+    pub repository: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Validate for PushHerePayloadHead {
     fn admits(json: &Value) -> Result<(), Invalid> {
         if json.is_object() {
             Ok(())
@@ -3400,13 +3426,4 @@ impl Validate for SavePresetPayload {
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
-}
-
-/// What `SavePreset` answers.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct SavePresetSuccess {
-    pub name: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
 }

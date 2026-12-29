@@ -10,6 +10,7 @@ mod branch_moves;
 mod branches;
 pub mod checks;
 mod closing;
+mod cut_short;
 mod describing;
 mod destinations;
 pub mod follow_up_words;
@@ -383,14 +384,20 @@ impl Changes {
     }
 
     /// Pushes the default branches the task merged into here to the remotes they follow, as the person would.
-    pub async fn push_here(&self, cause: Cause, task_id: String) -> Result<(), Failed> {
+    /// `heads`: where the person saw each, by its repository's slug, refused where one has moved since.
+    pub async fn push_here(
+        &self,
+        cause: Cause,
+        task_id: String,
+        heads: Option<Vec<(String, String)>>,
+    ) -> Result<(), Failed> {
         self.asked(
             cause,
             "Changes.pushHere",
             task_id,
             move |of, task_id| async move {
                 let listening = &of.listening;
-                let pushing = listening.push_here(&task_id);
+                let pushing = listening.push_here(&task_id, heads.as_deref());
                 listening.branches.with_lock("", pushing).await
             },
         )

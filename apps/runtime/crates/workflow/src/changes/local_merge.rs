@@ -3,17 +3,21 @@
 //! and only then done, so a task of several repositories merges all of them or none. The merge is found without any working
 //! tree (`git merge-tree`), so nothing on disk changes for a merge that can't happen. The default branch then moves to it: as a
 //! ref, where no working tree has it checked out; or, where one does, by a fast-forward there, as strict as git's own: only
-//! while no file the merge changes has a change not committed there, and no file git doesn't track is where the merge puts one.
+//! while no file the merge changes has a change not committed there, and no file git doesn't track, ignored or not, is where the
+//! merge puts one.
 //! Changes to other files stay as they are, so the person's own work is never touched. A submodule's checkout never moves (the
 //! person runs `git submodule update`), so only those whose recorded commit the merge changes are read, and must be clean, at
 //! the commit recorded for them: any other is left alone, whatever its state, even one git can't read. Refs move first and
 //! checkouts last, since a checkout can still refuse; when one does, what moved is put back. Nothing is pushed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use althar_git::checkouts::Submodules;
 use althar_git::{Git, GitFailed};
+use althar_rt_place::worktrees::checkouts::KEEPING_IGNORED;
+
+use super::cut_short::{AS_LONG_AS_IT_TAKES, put_back};
 
 /// Where the branch goes: to the commit itself, or to a merge commit made for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +74,12 @@ pub enum Refused {
     Stopped(InTheWay),
     /// Git wouldn't move it.
     Git,
+    /// Git was stopped partway through moving the checkout, which couldn't be put back: these files are neither as they were
+    /// nor as the merge has them.
+    CutShort {
+        checkout: PathBuf,
+        files: Vec<String>,
+    },
 }
 
 /// A branch to move, in the repository at `root`.
@@ -212,7 +222,7 @@ async fn submodules_moved(
 }
 
 /// The mode git records a submodule by.
-const SUBMODULE: &str = "160000";
+pub(super) const SUBMODULE: &str = "160000";
 
 /// The commit a listing's first entry records for a submodule, its `column`: 2 in `git ls-tree -z`, 1 in `git ls-files -s -z`.
 fn recorded_in(listing: &str, column: usize) -> Option<&str> {
@@ -273,17 +283,25 @@ async fn check_submodules(
     Ok(None)
 }
 
-/// What stands between `checkout` and moving it, but for files git doesn't track, which a fast-forward leaves alone itself.
+/// What stands between `checkout` and moving it.
 async fn stops(
     git: &Git,
     root: &Path,
     checkout: &Path,
     between: [&str; 2],
 ) -> Result<Option<InTheWay>, GitFailed> {
-    match check_checkout(git, root, checkout, between).await {
-        Some(stops) => Ok(Some(stops)),
-        None => check_submodules(git, root, checkout, between).await,
+    if let Some(stops) = check_checkout(git, root, checkout, between).await {
+        return Ok(Some(stops));
     }
+    if let Some(stops) = check_submodules(git, root, checkout, between).await? {
+        return Ok(Some(stops));
+    }
+    let untracked = in_the_way(git, root, checkout, between).await?;
+    Ok((!untracked.is_empty()).then(|| InTheWay::Busy {
+        checkout: checkout.to_owned(),
+        files: Vec::new(),
+        untracked,
+    }))
 }
 
 /// What merging `head` into `branch` in the repository at `root` would do, with `message` for a merge commit. Nothing moves.
@@ -309,15 +327,6 @@ pub async fn plan_merge(
     if let Some(checkout) = &checkout {
         if let Some(stopped) = stops(git, root, checkout, between).await? {
             return Ok(Plan::Stopped(stopped));
-        }
-        // A fast-forward in a working tree won't overwrite a file git doesn't track there, where the merge puts one.
-        let untracked = in_the_way(git, root, checkout, between).await?;
-        if !untracked.is_empty() {
-            return Ok(Plan::Stopped(InTheWay::Busy {
-                checkout: checkout.clone(),
-                files: Vec::new(),
-                untracked,
-            }));
         }
     } else if let Some(checkout) = worked_on(git, root, branch).await? {
         return Ok(Plan::Stopped(at_work(checkout)));
@@ -404,25 +413,63 @@ async fn merge_of(
     };
     // Written as the person, or as Althar where git here would write a test's identity or no one.
     let who = git.committer_identity(root, git.environment()).await;
-    let made = ["commit-tree", &tree, "-p", tip, "-p", head, "-m", message];
+    let mut made = vec!["commit-tree", &tree, "-p", tip, "-p", head, "-m", message];
+    // Signed where the person's own commits here are: one that can't be is no merge.
+    if git.signs_commits(root).await {
+        made.push("-S");
+    }
     moving.to = git.git_with(who.env, root, made).await?;
     moving.fast_forward = false;
     moving.warning = who.warning;
     Ok(Ok(moving))
 }
 
-/// The files git doesn't track in `checkout` (ignored ones aside, which git replaces) where moving from `from` to `to` puts one.
+/// The files git doesn't track in `checkout`, the ones it ignores too, such as an `.env` of the person's, where moving from `from`
+/// to `to` puts one.
 async fn in_the_way(
     git: &Git,
     root: &Path,
     checkout: &Path,
     [from, to]: [&str; 2],
 ) -> Result<Vec<String>, GitFailed> {
-    let touched = touched_by(git, root, from, to).await?;
-    let untracked = ["ls-files", "--others", "--exclude-standard", "-z"];
-    let untracked = git.git(checkout, untracked).await?;
-    let there = paths(&untracked).filter(|path| touched.contains(path));
-    Ok(there.collect())
+    let added = [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--diff-filter=A",
+        "--ignore-submodules=all",
+        "-z",
+        from,
+        to,
+    ];
+    let added = git.exactly(root, added).await?;
+    // Only what is there is asked about: a list of all git ignores would be every package installed.
+    let there: BTreeSet<String> = paths(&added)
+        .filter_map(|path| there_at(checkout, &path))
+        .collect();
+    let mut found = Vec::new();
+    for some in there.into_iter().collect::<Vec<_>>().chunks(100) {
+        let mut args = vec!["--literal-pathspecs", "ls-files", "--others", "-z", "--"];
+        args.extend(some.iter().map(String::as_str));
+        found.extend(paths(&git.exactly(checkout, args).await?));
+    }
+    // A repository of its own there is left for git to refuse.
+    found.retain(|path| !path.ends_with('/'));
+    Ok(found)
+}
+
+/// What is on disk where a file at `path` goes: something at it, or a file where one of its folders would be.
+fn there_at(checkout: &Path, path: &str) -> Option<String> {
+    let folders = path.match_indices('/').map(|(at, _)| &path[..at]);
+    for folder in folders {
+        match std::fs::symlink_metadata(checkout.join(folder)) {
+            Err(_) => return None,
+            Ok(there) if !there.is_dir() => return Some(folder.to_owned()),
+            Ok(_) => {}
+        }
+    }
+    let there = std::fs::symlink_metadata(checkout.join(path));
+    there.is_ok().then(|| path.to_owned())
 }
 
 /// Moves the branch as planned: as a ref, only from where it was; or by a fast-forward in the working tree that has it.
@@ -439,10 +486,13 @@ async fn apply_merge(git: &Git, one: Moving<'_>) -> Result<(), GitFailed> {
                 "submodule.recurse=false",
                 "merge",
                 "--ff-only",
+                // The person's changes stay where they are, never stashed and put back.
+                "--no-autostash",
+                KEEPING_IGNORED,
                 "--quiet",
                 to,
             ];
-            git.git(checkout, args).await?;
+            git.git_within(AS_LONG_AS_IT_TAKES, checkout, args).await?;
         }
     }
     Ok(())
@@ -459,8 +509,31 @@ async fn still_on(git: &Git, checkout: &Path, branch: &str, at: &str) -> bool {
             .is_ok_and(|now| now == at)
 }
 
+/// Whether a fast-forward git failed at was made all the same: the checkout's branch is where it goes. A ref moves whole or not
+/// at all.
+async fn is_moved(git: &Git, one: Moving<'_>) -> bool {
+    match &one.to.checkout {
+        None => false,
+        Some(checkout) => still_on(git, checkout, one.branch, &one.to.to).await,
+    }
+}
+
+/// Puts back the files of a checkout a fast-forward stopped partway through left half moved: the files that are neither as they
+/// were nor as it has them, for which none is touched.
+pub async fn unhalve(git: &Git, one: Moving<'_>) -> Result<Vec<String>, GitFailed> {
+    let Move {
+        to, from, checkout, ..
+    } = one.to;
+    match checkout {
+        Some(checkout) if still_on(git, checkout, one.branch, from).await => {
+            put_back(git, checkout, [from, to]).await
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
 /// Puts a branch back where its plan found it, only while it's where the merge left it, and, in a checkout, nothing changed
-/// since in the files it moves. There it goes back as switching commits would, so the person's changes to other files, staged or
+/// since in the files it moves, nor is any git doesn't track where it puts one back. There it goes back as switching commits would, so the person's changes to other files, staged or
 /// not, stay exactly as they were.
 pub async fn undo_merge(git: &Git, one: Moving<'_>) -> Result<(), GitFailed> {
     let Move { to, from, .. } = one.to;
@@ -469,14 +542,25 @@ pub async fn undo_merge(git: &Git, one: Moving<'_>) -> Result<(), GitFailed> {
         git.git(one.root, back).await?;
         return Ok(());
     };
-    if !still_on(git, checkout, one.branch, to).await {
+    if !still_on(git, checkout, one.branch, to).await
+        || !in_the_way(git, one.root, checkout, [to, from])
+            .await?
+            .is_empty()
+    {
         return Ok(());
     }
     // A file only touched since, its content the same, isn't counted as changed.
     let refresh = ["update-index", "-q", "--refresh"];
     git.outcome(checkout, refresh).await;
     let files = ["read-tree", "-m", "-u", to, from];
-    git.git(checkout, files).await?;
+    let going = || git.git_within(AS_LONG_AS_IT_TAKES, checkout, files);
+    if let Err(failed) = going().await {
+        // One stopped partway back is made whole, and goes back from there.
+        if !put_back(git, checkout, [to, from]).await?.is_empty() {
+            return Err(failed);
+        }
+        going().await?;
+    }
     git.git(checkout, back).await?;
     Ok(())
 }
@@ -512,15 +596,30 @@ pub async fn apply_merges(
     let mut order: Vec<usize> = (0..moves.len()).collect();
     order.sort_by_key(|&at| moves[at].to.checkout.is_some());
     for (done, &at) in order.iter().enumerate() {
-        if apply_merge(git, moves[at]).await.is_ok() {
+        if apply_merge(git, moves[at]).await.is_ok() || is_moved(git, moves[at]).await {
             continue;
         }
+        let halved = unhalve(git, moves[at]).await;
         for &back in order[..done].iter().rev() {
             if let Err(error) = undo_merge(git, moves[back]).await {
                 tracing::warn!(%error, "Could not put a branch back after another couldn’t be merged");
             }
         }
-        return Ok(Err((at, Refused::Git)));
+        return Ok(Err((at, cut_short(halved, moves[at]))));
     }
     Ok(Ok(()))
+}
+
+/// Why a move git failed at didn't happen: refused, and its checkout as it was; or stopped partway, and left so.
+fn cut_short(halved: Result<Vec<String>, GitFailed>, one: Moving<'_>) -> Refused {
+    let files = match halved {
+        Ok(files) if files.is_empty() => return Refused::Git,
+        Ok(files) => files,
+        Err(error) => {
+            tracing::warn!(%error, "Could not put back a checkout a merge may have half moved");
+            Vec::new()
+        }
+    };
+    let checkout = one.to.checkout.clone().unwrap_or_default();
+    Refused::CutShort { checkout, files }
 }

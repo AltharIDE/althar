@@ -20,3 +20,9 @@ export const mergeHereLabel = (here: ReadonlyArray<TaskRepositoryHere>, beside =
 /** The heads it merges, as last read: none where a repository's branch couldn't be read, which then can't be merged. */
 export const headsOf = (here: ReadonlyArray<TaskRepositoryHere>) =>
   here.flatMap((repository) => (repository.head === null ? [] : [{ repository: repository.repository, head: repository.head }]))
+
+/** Where a task's merged branches are as the person sees them, for a push of them to send only that: none where its workspace doesn't say. */
+export const tipsOf = (merged: ReadonlyArray<{ readonly repository: string; readonly tip?: string | undefined }>) => {
+  const heads = merged.flatMap(({ repository, tip }) => (tip === undefined ? [] : [{ repository, head: tip }]))
+  return heads.length === 0 ? {} : { heads }
+}

@@ -80,7 +80,7 @@ enum Begun {
 
 /// Whether a failure leaves it unknown if the service did it: the answer, not the request, was lost, or came back in a shape
 /// Althar couldn't read, which a service that did it may send as well as one that didn't.
-fn lost(failed: &ConnectorFailed) -> bool {
+pub(crate) fn lost(failed: &ConnectorFailed) -> bool {
     !failed.undone && matches!(failed.reason, Reason::Unreachable | Reason::InvalidResponse)
 }
 

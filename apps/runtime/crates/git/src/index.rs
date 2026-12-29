@@ -1,6 +1,7 @@
 //! What a worktree holds, read without touching it (packages/runtime/src/kit/git/git.ts, `untouched` and `treeOf`): on a
 //! copy of its index, so the agent's own staging, or the person's, stays as it was.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
@@ -90,6 +91,35 @@ impl Git {
         // was read.
         copy.folder.clean("where a worktree's tree was read").await;
         said
+    }
+
+    /// The files of `listed`, as `git update-index -z --index-info` reads them, that a worktree doesn't have as they are there:
+    /// as git itself compares them, by an index of their own, so what a file is written through, its line ends or a filter,
+    /// is no difference.
+    pub async fn unlike(&self, cwd: &Path, listed: String) -> Result<HashSet<String>, GitFailed> {
+        let info = ["update-index", "-z", "--index-info"];
+        if listed.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let folder = Aside::new(&self.environment().temporary(), "althar-index-")
+            .map_err(|said| GitFailed::telling(&info, cwd, said))?;
+        let index = folder.path().join("index");
+        let copy = IndexCopy { folder, index };
+        let read = async {
+            let making = Run::new(info).with(copy.env()).reading(listed);
+            self.run(cwd, making).await?;
+            // It says by its code that a file needs an update, which is what is read next.
+            let refresh = Run::new(["update-index", "-q", "--refresh"]).with(copy.env());
+            self.run_process(cwd, &refresh).await;
+            let differ = ["diff-files", "--name-only", "-z"];
+            self.run(cwd, Run::new(differ).with(copy.env()).exactly())
+                .await
+        };
+        let read = read.await;
+        copy.folder.clean("where files were compared").await;
+        let unlike = read?;
+        let unlike = unlike.split('\0').filter(|path| !path.is_empty());
+        Ok(unlike.map(str::to_owned).collect())
     }
 
     /// What a worktree holds, as a tree id: tracked and untracked files alike, ignored ones aside, so any edit changes

@@ -357,11 +357,13 @@ export class Changes extends Context.Service<
      * Pushes each default branch the task merged into here to the remote it
      * follows, with the person's own git sign-in (their keychain or SSH
      * agent), not a code host's: what they would run themselves. `stands`, as
-     * mergeHere's, once it holds the locks.
+     * mergeHere's, once it holds the locks. `heads`: where the person saw
+     * each, refused where one has moved since.
      */
     pushHere(
       taskId: string,
       stands?: Effect.Effect<unknown, unknown>,
+      heads?: ReadonlyArray<{ readonly repository: string; readonly head: string }>,
     ): Effect.Effect<ReadonlyArray<{ readonly branch: string; readonly remote: string }>, unknown>
     /** Has a task's worker push its branch, and takes it into the workspace's copy (workerPush.ts): refused with why where it can't. */
     pushFromWorker(taskId: string): Effect.Effect<void, unknown>
@@ -1998,8 +2000,8 @@ export class Changes extends Context.Service<
           ),
         mergeHere: (taskId, heads, stands = Effect.void) =>
           provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, mergeHere(taskId, heads))))),
-        pushHere: (taskId, stands = Effect.void) =>
-          provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, pushHere(taskId))))),
+        pushHere: (taskId, stands = Effect.void, heads) =>
+          provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, pushHere(taskId, heads))))),
         // Once at a time for a task, whoever looks.
         askRemotes: (taskId) =>
           Effect.suspend(() => {

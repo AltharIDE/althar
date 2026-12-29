@@ -561,12 +561,12 @@ export const MergedHere: Story = {
     ...CHANGE_BRANCH,
     state: ChangeState.Merged,
     note: 'Into main on this Mac. origin doesn’t have it yet.',
-    actions: <Button variant="signal">Push main to origin</Button>,
+    actions: <Button variant="signal">Push main to origin, 5 commits</Button>,
   },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByText('Into main on this Mac. origin doesn’t have it yet.')).toBeInTheDocument()
-    await expect(c.getByRole('button', { name: 'Push main to origin' })).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Push main to origin, 5 commits' })).toBeInTheDocument()
   },
 }
 

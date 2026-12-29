@@ -106,12 +106,15 @@ const outputs = {
     if (merged.every((one) => one.remote === null)) return `Into ${into} on ${where}.`
     return `Into ${into}, and pushed to ${remotes}.`
   },
-  pushHere: (merged: ReadonlyArray<Merged>) => {
+  /** All the branch holds goes, the person's own commits too, so how many is said before it does: `n`, in all. */
+  pushHere: (merged: ReadonlyArray<Merged>, n: number) => {
     const behind = merged.filter((one) => one.ahead > 0 && one.remote !== null)
     const [only] = behind
-    return behind.length === 1 && only !== undefined
-      ? `Push ${only.branch} to ${only.remote?.slice(0, only.remote.indexOf('/')) ?? ''}`
-      : 'Push to each remote'
+    const to =
+      behind.length === 1 && only !== undefined
+        ? `Push ${only.branch} to ${only.remote?.slice(0, only.remote.indexOf('/')) ?? ''}`
+        : 'Push to each remote'
+    return `${to}, ${plural(n, { one: '1 commit', other: `${number(n)} commits` })}`
   },
   resolve: 'Ask the lead to resolve it',
   /** A repository only on this computer, put on a host from its card: the menu of where. */

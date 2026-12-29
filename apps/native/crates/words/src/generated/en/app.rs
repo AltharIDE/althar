@@ -9303,10 +9303,11 @@ pub(crate) mod task_outputs {
     }
 
     /// `app.task.outputs.pushHere`
-    pub(crate) fn outputs_push_here(merged: &[Merged<'_>]) -> String {
+    pub(crate) fn outputs_push_here(merged: &[Merged<'_>], n: f64) -> String {
         let behind = merged.iter().filter(|item| { let item = *item; let one = item; (one.ahead > 0.0) && (!(one.remote.is_none())) }).collect::<Vec<_>>();
         let only = js::get(behind.as_slice(), 0.0);
-        return if (((behind.len() as f64)) == 1.0) && (!(only.is_none())) { format!("Push {} to {}", only.unwrap().branch, match (only.unwrap().remote).map(|v_1| js::slice(v_1, 0.0, Some(js::index_of((only.unwrap().remote).unwrap_or_default(), "/")))) { Some(v_2) => v_2, None => String::from("") }) } else { String::from("Push to each remote") };
+        let to = if (((behind.len() as f64)) == 1.0) && (!(only.is_none())) { format!("Push {} to {}", only.unwrap().branch, match (only.unwrap().remote).map(|v_1| js::slice(v_1, 0.0, Some(js::index_of((only.unwrap().remote).unwrap_or_default(), "/")))) { Some(v_2) => v_2, None => String::from("") }) } else { String::from("Push to each remote") };
+        return format!("{}, {}", to, match crate::formats::EN_GB.plural(n) { Plural::One => String::from("1 commit"), _ => format!("{} commits", crate::formats::EN_GB.number(n)), });
     }
 
     /// `app.task.outputs.pushTo`
