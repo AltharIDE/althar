@@ -129,8 +129,7 @@ describe('what Rust works out as the TypeScript does', () => {
       [`A. ${'b'.repeat(196)}.`, []],
       [`A. ${'b'.repeat(197)}.`, []],
     ]
-    for (const [said, asked] of cases)
-      vector(said ?? 'nothing', { said: said ?? null, asked }, reasonOf(said, asked) ?? null)
+    for (const [said, asked] of cases) vector(said ?? 'nothing', { said: said ?? null, asked }, reasonOf(said, asked) ?? null)
     kept()
   })
 
@@ -202,7 +201,15 @@ describe('what Rust works out as the TypeScript does', () => {
       const slug = slugify(name, 'project')
       const taken = [slug, `${slug}-2`, `${slug}-4`]
       const ink = inkFor(name, [])
-      const said = { slug, folder: slugify(name, ''), taken, free: freeSlug(slug, taken), role: roleFor(name), ink, inked: inkFor(name, [ink]) }
+      const said = {
+        slug,
+        folder: slugify(name, ''),
+        taken,
+        free: freeSlug(slug, taken),
+        role: roleFor(name),
+        ink,
+        inked: inkFor(name, [ink]),
+      }
       vector(name === '' ? 'nothing' : name, name, said)
     }
     kept()

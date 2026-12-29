@@ -167,7 +167,7 @@ fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// When finished tasks' folders go: Smart, unless the person chose otherwise.
-fn wait_kept(connection: &Connection) -> Result<FolderWait, ReadError> {
+pub fn wait_kept(connection: &Connection) -> Result<FolderWait, ReadError> {
     let kept = "SELECT value FROM settings WHERE key = ?1";
     let kept: Option<String> = first(connection, kept, [KEY], |row| row.get(0))?;
     let chosen = [

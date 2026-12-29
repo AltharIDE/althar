@@ -120,4 +120,22 @@ export const presets: ReadonlyArray<Scenario> = [
       { call: 'SetToolInProject', with: { kind: 'skill', name: 'never pressed', projectId: 'proj_missing', on: true } },
     ],
   },
+  {
+    name: 'which roles get a server, everywhere and in one project',
+    seed: 'opened',
+    steps: [
+      { call: 'ListProjects', keep: 'listed' },
+      { call: 'SetToolRoles', with: { kind: 'server', name: 'books', roles: ['lead', 'reviewer'], projectId: null }, command: 'both' },
+      { call: 'SetToolRoles', with: { kind: 'server', name: 'books', roles: ['lead', 'reviewer'], projectId: null }, command: 'both' },
+      {
+        call: 'SetToolRoles',
+        with: { kind: 'server', name: 'books', roles: ['coordinator'], projectId: '$listed.projects.1.id' },
+        as: 'device',
+      },
+      { do: 'advance', ms: 60_000 },
+      { call: 'SetToolRoles', with: { kind: 'server', name: 'books', roles: [], projectId: null, repository: 'ledger' } },
+      { call: 'SetToolRoles', with: { kind: 'server', name: 'books', roles: ['lead'], projectId: null, repository: null } },
+      { call: 'SetToolInProject', with: { kind: 'server', name: 'books', projectId: '$listed.projects.1.id', on: true } },
+    ],
+  },
 ]

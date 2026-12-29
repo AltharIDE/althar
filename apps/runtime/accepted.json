@@ -8,6 +8,11 @@
     {
       "at": "answers › * GetTaskFolders.answer.disk.*",
       "reason": "What the computer's disk holds as each asks, which whatever else writes to it moves."
+    },
+    {
+      "at": "feed › 7 SetTaskResolveConflicts.*",
+      "scenario": "what one task does of conflicts and of a review after its merge",
+      "reason": "A settled card a board just showed, which the change leaves as it was: the TypeScript says it the first time all the same."
     }
   ]
 }

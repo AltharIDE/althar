@@ -12,6 +12,7 @@ mod home;
 mod keeps;
 mod launches;
 mod marks;
+mod plans;
 mod presets;
 mod projects;
 mod receipts;
@@ -33,6 +34,7 @@ use althar_protocol::Caller;
 use althar_record::Ledger;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::permissions::Permissions;
+use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::found::HomeFolders;
 use althar_rt_place::projects::grants::Grants;
@@ -81,6 +83,8 @@ pub struct Services {
     pub commands: Arc<ApiCommands>,
     /// Every session's requests for leave, and what of them waits on the person.
     pub permissions: Permissions,
+    /// The projects' rules, as they stand.
+    pub policies: Policies,
     /// The projects, as what they are made of is read with git and changed.
     pub projects: Projects,
     /// What makes the projects' tasks, each with its worktrees.

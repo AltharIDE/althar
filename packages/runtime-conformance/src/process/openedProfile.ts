@@ -160,3 +160,27 @@ export const openedProfile = (): Promise<string> =>
       }),
     ),
   )
+
+/**
+ * A profile written into beside the runtime, opened once more by the TypeScript one: with no word of how far its cards were
+ * read, each is worked out again, so every one kept says what its record does now.
+ */
+export const lookedAtAgain = (profile: string, ids: string): Promise<string> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const db = new DatabaseSync(join(profile, 'althar.sqlite'))
+        db.exec('UPDATE board_cards_as_of SET cursor = 0')
+        db.close()
+        const home = homeOn(profile, DAY_BEFORE)
+        const runtime = yield* openedOn(home, ids)
+        const client = yield* runtime.connect()
+        for (const project of (yield* client.ListProjects()).projects) yield* client.GetBoard({ projectId: project.id })
+        yield* runtime.settled
+        yield* Effect.promise(() => indexed(home.profile))
+        yield* Effect.sync(() => readWhole(home.profile))
+        yield* runtime.stop
+        return home.profile
+      }),
+    ),
+  )

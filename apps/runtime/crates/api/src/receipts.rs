@@ -14,7 +14,8 @@ const MAX_DEPTH: usize = 64;
 /// What a command answered, as its receipt keeps it.
 pub fn encoded(answer: &Value, gives: Gives) -> String {
     let data = match gives {
-        Gives::Nothing => typed("undefined", Json::Null),
+        Gives::Plain if answer.is_null() => typed("undefined", Json::Null),
+        Gives::Plain => value(answer, &[]),
         Gives::Fields(order) => value(answer, order),
     };
     fields! { "version" => 1_i64, "data" => data }.text()
@@ -100,8 +101,12 @@ mod tests {
     #[test]
     fn keeps_what_the_typescript_keeps() {
         assert_eq!(
-            encoded(&Value::Null, Gives::Nothing),
+            encoded(&Value::Null, Gives::Plain),
             r#"{"version":1,"data":{"type":"undefined","value":null}}"#
+        );
+        assert_eq!(
+            encoded(&json!(true), Gives::Plain),
+            r#"{"version":1,"data":true}"#
         );
         let answer = json!({ "a": [1, null], "id": "x", "other": { "on": true } });
         let kept = encoded(&answer, Gives::Fields(&["id", "a", "absent"]));

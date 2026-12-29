@@ -51,4 +51,45 @@ export const rules: ReadonlyArray<Scenario> = [
       { call: 'GetBoard', with: { projectId: '$listed.projects.1.id' } },
     ],
   },
+  {
+    name: 'a project’s rules, changed from two windows and read back',
+    seed: 'opened',
+    steps: [
+      { call: 'ListProjects', keep: 'listed' },
+      { call: 'GetProjectRules', with: { projectId: '$listed.projects.1.id' }, keep: 'rules' },
+      { call: 'GetProjectRules', with: { projectId: 'proj_00000000000000000000000000000000' }, refused: true },
+      {
+        call: 'SetProjectRules',
+        with: { projectId: '$listed.projects.1.id', never: ['force-push', 'deploy'], alwaysAsk: ['speak'] },
+        command: 'lists',
+      },
+      {
+        call: 'SetProjectRules',
+        with: { projectId: '$listed.projects.1.id', never: ['force-push', 'deploy'], alwaysAsk: ['speak'] },
+        command: 'lists',
+      },
+      { do: 'advance', ms: 60_000 },
+      { call: 'SetProjectRules', with: { projectId: '$listed.projects.1.id', expectedRevision: 1, pushCommits: false }, refused: true },
+      { call: 'SetProjectRules', with: { projectId: '$listed.projects.1.id', end: 'ready', pushCommits: false }, as: 'device' },
+      {
+        call: 'SetProjectRules',
+        with: {
+          projectId: '$listed.projects.1.id',
+          commands: [
+            { pattern: 'npm publish', decision: 'never' },
+            { pattern: 'make', decision: 'allow', match: 'exact' },
+          ],
+          branchPattern: 'people/{slug}',
+          sandbox: { hosts: { added: ['example.com'], removed: [] } },
+        },
+      },
+      // On already, it looks at no task's folder.
+      { call: 'SetProjectRules', with: { projectId: '$listed.projects.1.id', resolveConflicts: true, usageLimit: 'wait' } },
+      { call: 'SetProjectRules', with: { projectId: '$listed.projects.1.id', resolveConflicts: false, accountStrategy: 'first' } },
+      { call: 'SetProjectRules', with: { projectId: '$listed.projects.1.id', trustedBots: ['Renovate[bot]'], allowEverything: false } },
+      { call: 'SetProjectRules', with: { projectId: '$listed.projects.1.id', pushCommits: false }, as: 'actor' },
+      { call: 'GetProjectRules', with: { projectId: '$listed.projects.1.id' } },
+      { call: 'GetProjectRules', with: { projectId: '$listed.projects.0.id' }, as: 'device' },
+    ],
+  },
 ]

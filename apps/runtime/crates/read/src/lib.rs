@@ -19,6 +19,7 @@ pub mod change;
 pub mod code;
 pub mod collections;
 pub mod devices;
+pub mod documents;
 pub mod feed;
 pub mod files;
 pub mod finder;

@@ -5,11 +5,12 @@ use std::ffi::OsString;
 
 use althar_domain::{OsRandom, Random};
 use althar_kit::clock::{SharedClock, SystemClock};
+use althar_kit::machine::size::Size;
 
 #[cfg(feature = "testing")]
 use crate::testing::{
     TEST_CONTROL,
-    stand::{Stand, StandError},
+    stand::{MACHINE, Stand, StandError, machine_in},
 };
 
 /// Why there is no ground to start on.
@@ -27,6 +28,8 @@ pub struct Ground {
     pub clock: SharedClock,
     /// What its ids are random by.
     pub random: Box<dyn Random + Send>,
+    /// The computer it is on, as how many agents work at once is worked out from it.
+    pub machine: Size,
     /// What moves both, where a harness holds the runtime.
     #[cfg(feature = "testing")]
     pub stand: Option<Stand>,
@@ -38,6 +41,7 @@ impl Ground {
         Self {
             clock: SystemClock::shared(),
             random: Box::new(OsRandom),
+            machine: Size::here(),
             #[cfg(feature = "testing")]
             stand: None,
         }
@@ -48,7 +52,11 @@ impl Ground {
     pub fn read(variable: impl Fn(&str) -> Option<OsString>) -> Result<Self, GroundError> {
         #[cfg(feature = "testing")]
         if let Some(start) = variable(TEST_CONTROL).filter(|start| !start.is_empty()) {
-            return Ok(Stand::of(&start.to_string_lossy())?);
+            let machine = variable(MACHINE).map(|named| named.to_string_lossy().into_owned());
+            return Ok(Ground {
+                machine: machine_in(machine.as_deref()),
+                ..Stand::of(&start.to_string_lossy())?
+            });
         }
         Ok(Self::computer())
     }

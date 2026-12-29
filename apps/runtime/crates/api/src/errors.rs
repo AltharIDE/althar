@@ -4,9 +4,10 @@
 
 use althar_git::GitFailed;
 use althar_kit::errors::{
-    ChangedSinceSeenWhat, CommandRefusedWhy, DocumentRefusedWhy, ErrorCode as Code, FolderRefusal,
-    GitSystem, Gone, InstructionsRefusedWhy, LaunchRefusedWhy, NoteRefusedWhy, PresetRefusedWhy,
-    ProjectRefusal, RepositoryRefusedWhy, TaskRefusal, gone,
+    ChangedSinceSeenWhat, ChangesClosedState, CommandRefusedWhy, DocumentRefusedWhy,
+    DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone, InstructionsRefusedWhy,
+    LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal,
+    RepositoryRefusedWhy, ReviewDraftClosedState, RuleOnAnotherListList, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_store::{ActError, ReadError};
@@ -255,6 +256,57 @@ fn code_words(code: &Code) -> Option<String> {
                     return Some(table.name_taken(name.as_deref().unwrap_or_default()));
                 }
                 PresetRefusedWhy::Unknown => return None,
+            }
+        }
+        Code::RulesChanged => general.rules_changed,
+        Code::RuleOnAnotherList {
+            pattern,
+            exact,
+            list,
+        } => match list {
+            RuleOnAnotherListList::Unknown => return None,
+            list => return Some(general.rule_on_another_list(pattern, list.as_str(), *exact)),
+        },
+        Code::DraftClosed { state } => {
+            let table = &errors.host.draft_closed;
+            match state {
+                None => general.draft_closed,
+                Some(DraftClosedState::Filed) => table.filed,
+                Some(DraftClosedState::Discarded) => table.discarded,
+                Some(DraftClosedState::Filing) => table.filing,
+                Some(DraftClosedState::Unknown) => return None,
+            }
+        }
+        Code::ChangesClosed { state } => {
+            let table = &errors.host.changes_closed;
+            match state {
+                None => general.changes_closed,
+                Some(ChangesClosedState::Applied) => table.applied,
+                Some(ChangesClosedState::Discarded) => table.discarded,
+                Some(ChangesClosedState::Applying) => table.applying,
+                Some(ChangesClosedState::Unknown) => return None,
+            }
+        }
+        Code::ReviewDraftClosed { state } => {
+            let table = &errors.host.review_draft_closed;
+            match state {
+                None => general.review_draft_closed,
+                Some(ReviewDraftClosedState::Posted) => table.posted,
+                Some(ReviewDraftClosedState::Discarded) => table.discarded,
+                Some(ReviewDraftClosedState::Posting) => table.posting,
+                Some(ReviewDraftClosedState::Unknown) => return None,
+            }
+        }
+        Code::MergeReviewRefused { why } => {
+            let table = &errors.work.merge_review_refused;
+            match why {
+                MergeReviewRefusedWhy::NoneWaiting => table.none_waiting,
+                MergeReviewRefusedWhy::NoLead => table.no_lead,
+                MergeReviewRefusedWhy::TaskGone => table.task_gone,
+                MergeReviewRefusedWhy::NoReviewer => table.no_reviewer,
+                MergeReviewRefusedWhy::SavedWaiting => table.saved_waiting,
+                MergeReviewRefusedWhy::Merged => table.merged,
+                MergeReviewRefusedWhy::Unknown => return None,
             }
         }
         Code::InstructionsRefused {

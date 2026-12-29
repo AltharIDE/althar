@@ -31,14 +31,14 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\p{L}\p{N}]"));
 static BETWEEN: LazyLock<Regex> = LazyLock::new(|| pattern(r"[^\p{L}\p{N}]+"));
 static MARKS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\p{M}"));
 
-fn pattern(text: &str) -> Regex {
+pub(crate) fn pattern(text: &str) -> Regex {
     Regex::new(text).unwrap_or_else(|error| panic!("a pattern here that doesn't compile: {error}"))
 }
 
 /// What a person typed, as the index reads it: each word as the start of a word, every one of them needed. Each is quoted,
 /// so nothing typed is read as the index's own syntax; a word with no letter or digit in it finds nothing and is left out.
 /// None where nothing is left.
-fn match_of(text: &str) -> Option<String> {
+pub(crate) fn match_of(text: &str) -> Option<String> {
     let words = text.split(is_space).filter(|word| WORD.is_match(word));
     let quoted = |word: &str| format!("\"{}\"*", word.replace('"', "\"\""));
     let words: Vec<String> = words.take(WORDS).map(quoted).collect();
@@ -101,8 +101,8 @@ struct Found {
 }
 
 /// What a found task's phase is worked out from (`phaseRead`).
-struct Standing {
-    state: String,
+pub(crate) struct Standing {
+    pub state: String,
     created_at: String,
     kept: bool,
     made_in_turn: bool,
@@ -116,7 +116,7 @@ struct Standing {
 }
 
 impl Standing {
-    fn read(row: &Row<'_>, from: usize) -> rusqlite::Result<Self> {
+    pub fn read(row: &Row<'_>, from: usize) -> rusqlite::Result<Self> {
         Ok(Self {
             state: row.get(from)?,
             created_at: row.get(from + 1)?,
@@ -134,7 +134,7 @@ impl Standing {
 
     /// Where it stands, as its card's phase is worked out, from the store alone (`phaseOf`): what git would add isn't read
     /// for a search. No agent works in this runtime, so none is at a turn on it.
-    fn phase(&self, now: i64) -> TaskPhase {
+    pub fn phase(&self, now: i64) -> TaskPhase {
         let phase = self.ready_or_not(now);
         // Finished and kept for later by the person, as its card says.
         if phase == TaskPhase::Ready && self.kept {
@@ -180,6 +180,11 @@ impl Standing {
         }
     }
 }
+
+/// What `sql/foundTasks.sql` reads of a task `k` beside it.
+pub(crate) const PHASE_JOINS: &str = "LEFT JOIN threads ch ON ch.id = (SELECT h.id FROM threads h WHERE h.project_id = k.project_id AND h.kind = 'coordinator' LIMIT 1)
+        LEFT JOIN task_plans p ON p.id = (SELECT id FROM task_plans WHERE task_id = k.id AND state IN ('proposed', 'accepted') ORDER BY proposed_at DESC LIMIT 1)
+        LEFT JOIN runs n ON n.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)";
 
 /// The tasks still in the window: the rest of a search is read only for those shown.
 const LIVE: &str = "JOIN tasks k ON k.id = r.task_id JOIN projects o ON o.id = k.project_id AND o.archived_at IS NULL";
@@ -269,9 +274,7 @@ fn read(
         FROM {from}
         {LIVE}
         JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-        LEFT JOIN threads ch ON ch.id = (SELECT h.id FROM threads h WHERE h.project_id = k.project_id AND h.kind = 'coordinator' LIMIT 1)
-        LEFT JOIN task_plans p ON p.id = (SELECT id FROM task_plans WHERE task_id = k.id AND state IN ('proposed', 'accepted') ORDER BY proposed_at DESC LIMIT 1)
-        LEFT JOIN runs n ON n.id = (SELECT id FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1)
+        {PHASE_JOINS}
         WHERE {whose}",
         marked(1),
         marked(2),

@@ -20,8 +20,9 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, devices, folders, home, keeps, launches, marks, presets, projects, repositories,
-    rules as project_rules, search, settings, task_folders, tasks, threads, workspace,
+    Services, devices, folders, home, keeps, launches, marks, plans, presets, projects,
+    repositories, rules as project_rules, search, settings, task_folders, tasks, threads,
+    workspace,
 };
 
 /// The API, as far as it is served.
@@ -78,7 +79,7 @@ macro_rules! served {
     (@ command($($field:literal),*) $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
         command::<calls::$call, _>($services, $caller, $payload, {
             let fields: &'static [&'static str] = &[$($field),*];
-            if fields.is_empty() { Gives::Nothing } else { Gives::Fields(fields) }
+            if fields.is_empty() { Gives::Plain } else { Gives::Fields(fields) }
         }, $handler)
     };
     (@ $kind:ident() $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
@@ -116,6 +117,7 @@ served! {
     answer ListTasks => projects::list_tasks;
     answer GetPins => projects::get_pins;
     answer GetProjectPulse => projects::get_project_pulse;
+    answer GetProjectRules => project_rules::get_project_rules;
     answer GetProjectNotes => projects::get_project_notes;
     answer GetProjectTracker => projects::get_project_tracker;
     answer FindProjects => repositories::find_projects;
@@ -128,6 +130,9 @@ served! {
     answer GrantWorkspaceFolder => folders::grant_workspace_folder;
     answer PlaceRepository => folders::place;
     answer MakeRepository => folders::make;
+    answer GetSettings => settings::get_settings;
+    answer GetSettingChanges => settings::get_setting_changes;
+    answer GetPlaces => plans::get_places;
     answer GetInstructions => projects::get_instructions;
     answer GetAutomations => projects::get_automations;
     answer GetAutomation => projects::get_automation;
@@ -135,6 +140,8 @@ served! {
     answer GetCanvas => projects::get_canvas;
     answer ReadCanvasText => projects::read_canvas_text;
     answer SearchTasks => projects::search_tasks;
+    answer GetSearchDocuments => search::get_search_documents;
+    answer GetSearchFiles => search::get_search_files;
     answer FindCode => search::find_code;
     answer ReadCode => search::read_code;
     answer GetFileDiff => search::get_file_diff;
@@ -142,6 +149,7 @@ served! {
     answer PlaceInTask => launches::place_in_task;
     answer PlaceOfCode => launches::place_of_code;
     answer GetTaskFindings => search::get_task_findings;
+    answer GetLineComments => search::get_line_comments;
     answer ListClientDevices => projects::list_client_devices;
     command SetInstructions => settings::set_instructions;
     command SetCoAuthor => settings::set_co_author;
@@ -203,8 +211,26 @@ served! {
     command RemovePreset => presets::remove_preset;
     command DeclinePresetOffer => presets::decline_preset_offer;
     command SetUsageLimit => project_rules::set_usage_limit;
+    command SetProjectRules gives(
+        "projectId", "revision", "permissions", "allowEverything", "alwaysAsk", "never", "alwaysAllow", "commands", "end",
+        "worksIn", "resolveConflicts", "pushCommits", "postScreenshots", "trustedBots", "suggestedBots", "leadsReachWeb",
+        "usageLimit", "rotateAccounts", "accountStrategy", "onlyAccounts", "branchPattern", "titlePattern", "moveIssues",
+        "linkIssues", "afterMergeReview", "repositoryFiles", "conventions", "sandbox", "tally", "pattern", "decision",
+        "match", "from", "login", "name", "writeSkills", "writeOpenSpec", "pushProtected", "repository", "branch", "title",
+        "template", "hosts", "edits", "added", "removed", "kind", "asked", "allowed", "refused", "workedAround"
+    ) => project_rules::set_project_rules;
     command SetProjectAccounts => project_rules::set_project_accounts;
     command SetTaskAllowEverything => project_rules::set_task_allow_everything;
+    command SetTaskResolveConflicts => plans::set_task_resolve_conflicts;
+    command SetReviewAfterMerge => plans::set_review_after_merge;
+    command HoldPlan => plans::hold_plan;
+    command HoldDraft => plans::hold_draft;
+    command DiscardReviewDraft => plans::discard_review_draft;
+    command DiscardIssueDraft => plans::discard_issue_draft;
+    command DiscardIssueChanges => plans::discard_issue_changes;
+    command UndoTheModelMove => plans::undo_the_model_move;
+    command LineOldestFirst => plans::line_oldest_first;
+    command SetToolRoles => settings::set_tool_roles;
     command SetToolInProject => settings::set_tool_in_project;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;

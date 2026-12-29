@@ -218,6 +218,7 @@ dependencies = [
  "althar-rt-read",
  "althar-rt-store",
  "althar-rt-workflow",
+ "althar-rules",
  "althar-wire",
  "althar-words",
  "futures-util",

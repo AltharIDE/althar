@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { openedProfile, startupOpened } from './openedProfile'
+import { waitingProfile } from './waitingProfile'
 
 /*
  * The profiles a run starts on, each made once for the process and copied for every runtime, so the ids of what is in
@@ -16,6 +17,8 @@ const makers = {
   startup: startupOpened,
   /** One the TypeScript runtime opened: two projects, tasks open, abandoned and set aside, notes, a canvas and two presets. */
   opened: openedProfile,
+  /** The same, with what agents would have left waiting on the person: plans, drafts, changes to an issue, a model moved. */
+  waiting: waitingProfile,
 } satisfies Readonly<Record<string, ((folder: string) => Promise<string>) | undefined>>
 
 export type Seed = keyof typeof makers

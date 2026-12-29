@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use althar_kit::machine::at_once::{MOST, at_once_for};
 use althar_kit::machine::size::Size;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
@@ -14,8 +15,6 @@ use serde_json::{Value, json};
 use super::runs::waiting;
 use crate::json::{parse, text_or_none};
 
-/// The most at once, by default or by the person.
-const MOST: u64 = 16;
 /// The setting that says how many, where the person did.
 const KEY: &str = "agents_at_once";
 
@@ -36,18 +35,12 @@ struct Holder {
 /// Who holds the places, and how many there are: read once for a read's cards.
 pub struct Places {
     holders: Vec<Holder>,
-    count: u64,
+    count: i64,
     asides: HashSet<String>,
 }
 
-/// How a machine's cores and memory say how many tasks may be at work at once (packages/runtime/src/kit/machine/atOnce.ts).
-fn by_machine(machine: Size) -> u64 {
-    let gigabytes = (machine.memory + (1 << 29)) >> 30;
-    let by_cores = machine.cores as u64 * 2 / 5;
-    by_cores.min(gigabytes.saturating_sub(4) / 3).clamp(1, MOST)
-}
-
-pub fn places(connection: &Connection) -> Result<Places, ReadError> {
+/// Read on `machine`.
+pub fn places(connection: &Connection, machine: Size) -> Result<Places, ReadError> {
     let asides: HashSet<String> = rows(
         connection,
         "SELECT id FROM tasks WHERE shelf = 'scratch'",
@@ -63,7 +56,7 @@ pub fn places(connection: &Connection) -> Result<Places, ReadError> {
         |row| row.get(0),
     )?;
     let own = own
-        .and_then(|own| own.parse::<u64>().ok())
+        .and_then(|own| own.parse::<i64>().ok())
         .map(|own| own.clamp(1, MOST));
     let under = rows(connection, include_str!("../sql/onItsWay.sql"), [], |row| {
         Ok(Holder {
@@ -89,7 +82,7 @@ pub fn places(connection: &Connection) -> Result<Places, ReadError> {
     }
     Ok(Places {
         holders,
-        count: own.unwrap_or_else(|| by_machine(Size::here())),
+        count: own.unwrap_or_else(|| at_once_for(machine).count),
         asides,
     })
 }
@@ -321,24 +314,4 @@ pub fn place_of(
         continues: !lined.contains(task_id),
         reordered,
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_machine_says_how_many_at_once() {
-        let at_once = |cores, gigabytes: u64| {
-            by_machine(Size {
-                cores,
-                memory: gigabytes << 30,
-            })
-        };
-        assert_eq!(at_once(1, 2), 1);
-        assert_eq!(at_once(8, 16), 3);
-        assert_eq!(at_once(10, 32), 4);
-        assert_eq!(at_once(12, 12), 2);
-        assert_eq!(at_once(128, 512), 16);
-    }
 }

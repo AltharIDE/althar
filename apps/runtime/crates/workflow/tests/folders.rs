@@ -18,6 +18,7 @@ use althar_git::{Git, Parts};
 use althar_kit::background::AfterOpen;
 use althar_kit::errors::ErrorCode;
 use althar_kit::files::Disk;
+use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::json::Json;
 use althar_rt_place::going::NothingGoes;
@@ -145,6 +146,7 @@ impl Yard {
             worktree_root: trees.clone(),
             artifacts: Artifacts::new(root.join("artifacts")),
             app_version: String::new(),
+            machine: Size::here(),
         };
         let reading = Reading::new(instance.clone(), config, home.clock.shared());
         let queries = Queries::new(

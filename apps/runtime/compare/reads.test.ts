@@ -234,6 +234,7 @@ const settings = (runtimes: Both, projects: ReadonlyArray<string>) =>
       yield* same(runtimes, 'ListTasks', (client) => client.ListTasks({ projectId }), withoutCursor)
       yield* same(runtimes, 'GetPins', (client) => client.GetPins({ projectId }))
       yield* same(runtimes, 'GetProjectPulse', (client) => client.GetProjectPulse({ projectId }))
+      yield* same(runtimes, 'GetProjectRules', (client) => client.GetProjectRules({ projectId }))
       yield* same(runtimes, 'GetProjectNotes', (client) => client.GetProjectNotes({ projectId }))
       yield* same(runtimes, 'GetProjectTracker', (client) => client.GetProjectTracker({ projectId }))
       yield* same(runtimes, 'GetInstructions', (client) => client.GetInstructions({ projectId }))

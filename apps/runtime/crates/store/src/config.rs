@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use althar_kit::machine::size::Size;
+
 use crate::artifacts::Artifacts;
 
 /// The runtime's options, as its host gave them.
@@ -14,4 +16,6 @@ pub struct Config {
     pub artifacts: Artifacts,
     /// The Althar this is, as the app says it.
     pub app_version: String,
+    /// The computer how many agents work at once is worked out from.
+    pub machine: Size,
 }

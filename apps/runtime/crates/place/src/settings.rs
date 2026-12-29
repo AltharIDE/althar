@@ -12,9 +12,9 @@ use althar_record::{Change, WriteError, Writing, fields, sql};
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::rows;
 use althar_wire::generated::{
-    AccountStrategy, AfterMergeRule, AppSettingsRunOutside, AppSettingsSendMidTurn,
-    PlansAndReviewsRoundsOut, SealStyle, SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload,
-    ShipRoute, TaskEnd, UsageLimit,
+    self as wire, AccountStrategy, AfterMergeRule, AppSettingsCoAuthor, AppSettingsReviewSeal,
+    AppSettingsRunOutside, AppSettingsSendMidTurn, PlansAndReviewsRoundsOut, SealStyle,
+    SetNewProjectDefaultsPayload, SetPlansAndReviewsPayload, ShipRoute, TaskEnd, UsageLimit,
 };
 
 /// A setting's key, in its table.
@@ -30,6 +30,7 @@ const POST_TEAM: Key = Key("post_team_reviews");
 const RUN_OUTSIDE: Key = Key("run_outside");
 const SEND_MID_TURN: Key = Key("send_mid_turn");
 const SHIP_ROUTE: Key = Key("ship_route");
+const AUTOMATIONS_PAUSED: Key = Key("automations_paused");
 const COUNTDOWN: Key = Key("plan_countdown_seconds");
 const ROUNDS: Key = Key("review_rounds");
 const ROUNDS_OUT: Key = Key("review_rounds_out");
@@ -319,4 +320,93 @@ pub fn new_project_defaults(connection: &Connection) -> Result<NewProjectDefault
             without.after_merge_review,
         ),
     })
+}
+
+/// The trailer Althar adds to each commit while it is co-author (`coAuthorLine`).
+pub const CO_AUTHOR_LINE: &str =
+    "Co-authored-by: Althar <337922799+AltharAi@users.noreply.github.com>";
+
+/// The switches Settings shows beside how plans start and what new projects get.
+#[derive(Clone, Debug)]
+pub struct Switches {
+    pub co_author: AppSettingsCoAuthor,
+    pub review_seal: AppSettingsReviewSeal,
+    pub post_team_reviews: bool,
+    pub run_outside: AppSettingsRunOutside,
+    pub send_mid_turn: AppSettingsSendMidTurn,
+    /// The person's route for every Ship, where they chose one.
+    pub ship_route: Option<ShipRoute>,
+    /// Whether every automation is paused.
+    pub automations_paused: bool,
+}
+
+/// Each switch as it stands: what it is without a row where it has none, or one this release doesn't know.
+pub fn switches(connection: &Connection) -> Result<Switches, ReadError> {
+    let kept = kept(connection)?;
+    let of = |key: Key| kept.get(key.0);
+    let route = of(SHIP_ROUTE).and_then(|route| serde_json::from_str::<ShipRoute>(route).ok());
+    Ok(Switches {
+        co_author: AppSettingsCoAuthor {
+            on: is_on(of(CO_AUTHOR), true),
+            line: CO_AUTHOR_LINE.to_owned(),
+            extra: Default::default(),
+        },
+        review_seal: AppSettingsReviewSeal {
+            on: is_on(of(REVIEW_SEAL), true),
+            style: choice(
+                of(REVIEW_SEAL_STYLE),
+                SealStyle::ALL,
+                SealStyle::as_str,
+                SealStyle::Ring,
+            ),
+            extra: Default::default(),
+        },
+        post_team_reviews: is_on(of(POST_TEAM), false),
+        run_outside: choice(
+            of(RUN_OUTSIDE),
+            AppSettingsRunOutside::ALL,
+            AppSettingsRunOutside::as_str,
+            AppSettingsRunOutside::Ask,
+        ),
+        send_mid_turn: choice(
+            of(SEND_MID_TURN),
+            AppSettingsSendMidTurn::ALL,
+            AppSettingsSendMidTurn::as_str,
+            AppSettingsSendMidTurn::Queue,
+        ),
+        // Without what a newer release said beside it, which the TypeScript leaves out as it reads it.
+        ship_route: route.map(|route| ShipRoute {
+            extra: Default::default(),
+            ..route
+        }),
+        automations_paused: is_on(of(AUTOMATIONS_PAUSED), false),
+    })
+}
+
+impl From<PlansAndReviews> for wire::PlansAndReviews {
+    fn from(chosen: PlansAndReviews) -> Self {
+        Self {
+            countdown: i64::from(chosen.countdown),
+            rounds: i64::from(chosen.rounds),
+            rounds_out: chosen.rounds_out,
+            extra: Default::default(),
+        }
+    }
+}
+
+impl From<NewProjectDefaults> for wire::NewProjectDefaults {
+    fn from(chosen: NewProjectDefaults) -> Self {
+        Self {
+            usage_limit: chosen.usage_limit,
+            rotate_accounts: chosen.rotate_accounts,
+            account_strategy: chosen.account_strategy,
+            end: chosen.end,
+            push_commits: chosen.push_commits,
+            post_screenshots: chosen.post_screenshots,
+            resolve_conflicts: chosen.resolve_conflicts,
+            move_issues: chosen.move_issues,
+            after_merge_review: chosen.after_merge_review,
+            extra: Default::default(),
+        }
+    }
 }

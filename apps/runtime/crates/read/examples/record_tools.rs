@@ -13,6 +13,7 @@ use althar_git::environment::Environment;
 use althar_git::{Git, Parts};
 use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::clock::SystemClock;
+use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::{Options, Store};
 use althar_rt_read::tools::{handlers, session};
@@ -93,6 +94,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         worktree_root: profile.join("worktrees"),
         artifacts: Artifacts::new(profile.join("artifacts")),
         app_version: "0.0.0-test".to_owned(),
+        machine: Size::here(),
     };
     let reading = Reading::new(instance, config, SystemClock::shared());
     let git = Git::new(Parts {

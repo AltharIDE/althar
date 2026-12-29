@@ -104,7 +104,7 @@ impl Repository<'_> {
     }
 
     /// The package.json in a folder; none where it has none, or one that doesn't read.
-    fn manifest_in(&self, folder: &str) -> Option<Object> {
+    pub fn manifest_in(&self, folder: &str) -> Option<Object> {
         let text = self
             .disk
             .read(&self.paths.join(&[folder, "package.json"]))?;
