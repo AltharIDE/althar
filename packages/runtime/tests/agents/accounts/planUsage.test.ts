@@ -1780,10 +1780,10 @@ describe('the agents run over ACP', () => {
       const one = yield* vibe({ kind: 'windows', windows: [month] })
       assert.deepStrictEqual([one.fault, one.windows.map((window) => window.kind)], [null, ['monthly']])
       assert.isTrue(Option.isNone(yield* (yield* Limits).spent({ agentId: 'mistral-vibe', accountId: account!.id, model: null })))
-      // It couldn't say, or named no budget: the last figures stay, as old, also once read on the timer.
+      // It couldn't say, or didn't say whether it has any: the last figures stay, as old, also once read on the timer.
       for (const [said, words] of [
         [{ kind: 'failed', message: '_account/read didn’t answer in time.' }, 'No reply. Tries again soon.'],
-        [{ kind: 'none' }, 'Couldn’t read usage.'],
+        [{ kind: 'unknown' }, 'Couldn’t read usage.'],
       ] as const) {
         const old = yield* vibe(said)
         assert.deepStrictEqual(
@@ -1793,6 +1793,24 @@ describe('the agents run over ACP', () => {
         assert.isNotNull(old.observedAt)
       }
       assert.isNull((yield* vibe({ kind: 'windows', windows: [month] })).fault)
+      // A month all used holds work, also once an answer doesn't say; one that says there is no allowance ends it, in the store too.
+      const spent = Effect.map(
+        Effect.flatMap(Limits, (limits) => limits.spent({ agentId: 'mistral-vibe', accountId: account!.id, model: null })),
+        Option.isSome,
+      )
+      yield* vibe({ kind: 'windows', windows: [{ ...month, usedPercent: 100 }] })
+      assert.isTrue(yield* spent)
+      yield* vibe({ kind: 'unknown' })
+      assert.isTrue(yield* spent)
+      const gone = yield* vibe({ kind: 'none' })
+      assert.deepStrictEqual([gone.fault, gone.windows, gone.observedAt], [null, [], null])
+      assert.isNotEmpty(gone.noReading ?? '')
+      assert.isFalse(yield* spent)
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(yield* sql`SELECT windows FROM plan_usage_readings WHERE account_id = ${account!.id}`, [])
+      // Nothing is held any more to call old.
+      const after = yield* vibe({ kind: 'unknown' })
+      assert.deepStrictEqual([after.fault, after.windows], [null, []])
     }).pipe(Effect.provide(only('mistral-vibe', [], async () => assert.fail('Vibe has no endpoint to read')))),
   )
 

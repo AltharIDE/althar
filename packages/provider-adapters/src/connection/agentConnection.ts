@@ -1120,23 +1120,20 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         const sessionUsage = options.sessionUsage
         /**
          * Asks what the session's account has used, which spends nothing, and says what it answered, or that it couldn't: what
-         * was heard before is old then. An agent that has gone answered nothing of the account; one with no such request has none.
+         * was heard before is old then. An agent that has gone answered nothing of the account; one with no such request can't say.
          */
         const askUsage = (usage: NonNullable<AgentDefinition['sessionUsage']>) =>
           call(usage.method, (signal) =>
             connection.agent.request<unknown>(usage.method, { sessionId }, { cancellationSignal: signal }),
           ).pipe(
             Effect.timeout(Duration.seconds(15)),
-            Effect.map((answer): SessionUsageRead => {
-              const windows = usage.windows(answer)
-              return windows.length === 0 ? { kind: 'none' } : { kind: 'windows', windows }
-            }),
+            Effect.map((answer) => usage.read(answer)),
             Effect.catch((error): Effect.Effect<SessionUsageRead | undefined> =>
               Effect.succeed(
                 error._tag === 'AgentExited'
                   ? undefined
                   : error._tag === 'AgentRequestFailed' && error.failure === 'invalid_request'
-                    ? { kind: 'none' }
+                    ? { kind: 'unknown' }
                     : { kind: 'failed', message: error._tag === 'TimeoutError' ? `${usage.method} didn’t answer in time.` : error.message },
               ),
             ),

@@ -19,6 +19,7 @@ import {
   tightestWindow,
   usageFailureOf,
   usageSaid,
+  vibeAccountRead,
   vibeAccountWindows,
   windowKind,
 } from '../../src/usage/usage'
@@ -442,6 +443,36 @@ describe('Mistral Vibe’s account as an account’s usage', () => {
   it('is nothing where it has no budget to say', () => {
     for (const none of [null, {}, { status: 'unavailable', budget: null }, { budget: { usage_percentage: 'some' } }])
       expect(vibeAccountWindows(none), JSON.stringify(none)).toEqual([])
+  })
+
+  it('says the allowance is gone only where the answer does', () => {
+    const plan = (kind: string) => ({ kind, name: 'made up' })
+    const kindOf = (answer: unknown) => vibeAccountRead(answer).kind
+    expect(vibeAccountRead({ status: 'ready', plan: plan('chat'), budget })).toEqual({
+      kind: 'windows',
+      windows: vibeAccountWindows({ budget }),
+    })
+    // A key without the allowance has none.
+    for (const kind of ['api', 'mistral_code']) expect(kindOf({ status: 'ready', plan: plan(kind), budget: null }), kind).toBe('none')
+    // A plan's billing that couldn't be read, another provider's model, a refusal, and an answer Althar doesn't know.
+    for (const unsaid of [
+      { status: 'ready', plan: plan('chat'), budget: null },
+      { status: 'unavailable', plan: plan('chat'), budget: null },
+      { status: 'unavailable', plan: plan('api'), budget: null },
+      { status: 'unavailable', budget: null },
+      { status: 'ready', plan: plan('api'), budget: { usage_percentage: 'some' } },
+      { status: 'ready', plan: plan('new'), budget: null },
+      {},
+      null,
+    ])
+      expect(kindOf(unsaid), JSON.stringify(unsaid)).toBe('unknown')
+  })
+
+  it('is a sign-in that ended where Mistral refuses its key, or it has none', () => {
+    for (const status of ['unauthorized', 'missing_key']) {
+      const read = vibeAccountRead({ status, budget: null })
+      expect(read.kind === 'failed' && usageFailureOf(read.message).signedOut, status).toBe(true)
+    }
   })
 })
 

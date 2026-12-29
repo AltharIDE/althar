@@ -1083,9 +1083,24 @@ export class PlanUsage extends Context.Service<
                         if ((yield* signInNow(accountId)) === signIn) yield* keepUsage(accountId, next)
                       }),
                     )
+                  if (!isWindows(said) && said.kind === 'none') {
+                    // It has no allowance now: one heard before is gone, from the store too, and holds no work.
+                    const pair = planPairOf(agentId)
+                    yield* keep({
+                      agentId,
+                      source: null,
+                      plan: null,
+                      windows: [],
+                      observedAt: null,
+                      fault: null,
+                      paidBy: 'plan',
+                      noReading: (pair === undefined ? null : noReadingOf(pair)) ?? usageSaid.afterTurn,
+                    })
+                    return yield* tellSoon
+                  }
                   if (!isWindows(said) && said.kind !== 'windows') {
-                    // It had no budget to say, and none was heard before: nothing to call old.
-                    if (said.kind === 'none' && (before?.windows.length ?? 0) === 0) return
+                    // It didn't say whether it has an allowance, and none was heard before: nothing to call old.
+                    if (said.kind === 'unknown' && (before?.windows.length ?? 0) === 0) return
                     if (said.kind === 'failed') yield* logFailed(agentId, accountId, said.message)
                     const failure = said.kind === 'failed' ? usageFailureOf(said.message) : { signedOut: false, said: usageSaid.unknown }
                     yield* keep(

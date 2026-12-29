@@ -14,7 +14,7 @@ import { SECRET_PLACES, secretReadRules } from './secrets'
 import { codexHome, codexLogSaid } from '../failures/localCause'
 import { claudeShellFolder } from './shellFolder'
 import { openCodeProviderName, openCodeProviders } from '../usage/usageSources'
-import { type UsageChannel, type UsageWindow, vibeAccountWindows } from '../usage/usage'
+import { type SessionUsageRead, type UsageChannel, vibeAccountRead } from '../usage/usage'
 
 /*
  * Each agent is an entry here, not a code path (docs/architecture/03). The
@@ -441,10 +441,10 @@ export interface AgentDefinition<Id extends string = string> {
   readonly failsInText?: string
   /**
    * A request it answers of its own, beyond ACP, that says what the account of a session it has open has used (Vibe's
-   * `_account/read`, given the session's id): asked as each turn ends, spending nothing, and its windows heard as a
-   * session's own (`strategy.usage` `sessions`).
+   * `_account/read`, given the session's id): asked as each turn ends, spending nothing, and what its answer says
+   * heard as a session's own (`strategy.usage` `sessions`).
    */
-  readonly sessionUsage?: { readonly method: string; readonly windows: (answer: unknown) => ReadonlyArray<UsageWindow> }
+  readonly sessionUsage?: { readonly method: string; readonly read: (answer: unknown) => SessionUsageRead }
   /** What it does differently, for the support matrix. */
   readonly knownGaps: ReadonlyArray<string>
   /**
@@ -2091,7 +2091,7 @@ const cliAgents: Readonly<Record<Exclude<AgentId, 'copilot-direct'>, AgentDefini
       'Whether its web search asks under its newer harness is not yet checked.',
     ],
     /* Its month's allowance, and its week, asked of a session at its turn's end: opening one only to ask would start the person's own MCP servers. */
-    sessionUsage: { method: '_account/read', windows: vibeAccountWindows },
+    sessionUsage: { method: '_account/read', read: vibeAccountRead },
     strategy: { compacts: false, usage: 'sessions' },
   },
   /*

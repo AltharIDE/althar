@@ -22,7 +22,7 @@ import {
   WHY,
 } from '../../src/testing'
 import { agents } from '../../src/registry/registry'
-import { vibeAccountWindows } from '../../src/usage/usage'
+import { vibeAccountRead } from '../../src/usage/usage'
 import { type ContractSubject, type Decide, text, withConnection } from '../contract'
 
 // An agent with no refusal that carries its turn on beyond those it offers, so a refusal of its file edit stops its turn
@@ -1043,7 +1043,7 @@ describe('AgentConnection', () => {
   })
 
   describe('what a session says its account has used', () => {
-    const sessionUsage = { method: '_account/read', windows: vibeAccountWindows }
+    const sessionUsage = { method: '_account/read', read: vibeAccountRead }
     const after = (account?: (sessionId: string) => unknown) =>
       withConnection(
         { ...fake, transport: () => ({ _tag: 'InProcess', agent: fakeAgent(account === undefined ? {} : { account }) }), sessionUsage },
@@ -1077,12 +1077,13 @@ describe('AgentConnection', () => {
       }),
     )
 
-    it.live('says it named none, or couldn’t say, and fails no turn', () =>
+    it.live('says it has none, or that it couldn’t say, and fails no turn', () =>
       Effect.gen(function* () {
-        const none: SessionEvent[] = [{ _tag: 'SessionUsage', read: { kind: 'none' } }]
-        // One with no such request, then one with no budget to say.
-        assert.deepStrictEqual((yield* after()).heard, none)
-        assert.deepStrictEqual((yield* after(() => ({ status: 'unavailable', budget: null }))).heard, none)
+        const said = (kind: 'none' | 'unknown'): SessionEvent[] => [{ _tag: 'SessionUsage', read: { kind } }]
+        assert.deepStrictEqual((yield* after(() => ({ status: 'ready', plan: { kind: 'api' }, budget: null }))).heard, said('none'))
+        // One with no such request, then one whose account wasn't read.
+        assert.deepStrictEqual((yield* after()).heard, said('unknown'))
+        assert.deepStrictEqual((yield* after(() => ({ status: 'unavailable', budget: null }))).heard, said('unknown'))
         const [failed] = (yield* after(() => {
           throw new Error('Mistral answered 503')
         })).heard

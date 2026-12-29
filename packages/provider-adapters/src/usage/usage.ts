@@ -97,12 +97,13 @@ export type UsageRead =
 
 /**
  * What an agent answered, asked what the account of a session it has open has used (the registry's `sessionUsage`): every
- * window it has now, so one it no longer names is gone; `none` where it named no budget, which may be the model's or the
- * key's doing as well as the plan's; or that it couldn't say, in its own words, for the log.
+ * window it has now, so one it no longer names is gone; `none` where it said the account has no allowance, so none it had
+ * before counts; `unknown` where its answer doesn't say whether it has one; or that it failed, in its own words, for the log.
  */
 export type SessionUsageRead =
   | { readonly kind: 'windows'; readonly windows: ReadonlyArray<UsageWindow> }
   | { readonly kind: 'none' }
+  | { readonly kind: 'unknown' }
   | { readonly kind: 'failed'; readonly message: string }
 
 /**
@@ -468,8 +469,7 @@ export const copilotUserUsage = (result: unknown, now: Date): UsageRead => {
 /**
  * The windows in what Vibe answers of the account a session runs on (`AccountView`): the month's Vibe Code allowance, and
  * the week inside it where Mistral has one. With pay-as-you-go on, use past them is billed, not stopped (`soft`). None
- * where it has no budget to say: a plan without the allowance, a key that may not read it, or a model that isn't Mistral's.
- * One given with no reset never steers work (`soft`): only a turn reads it again, so all used it would hold every turn for
+ * where it names no budget: `vibeAccountRead` says what that means. One given with no reset never steers work (`soft`): only a turn reads it again, so all used it would hold every turn for
  * good. Where it does stop work, the turn's own error says so.
  */
 export const vibeAccountWindows = (result: unknown): ReadonlyArray<UsageWindow> => {
@@ -492,6 +492,26 @@ export const vibeAccountWindows = (result: unknown): ReadonlyArray<UsageWindow> 
     ...(week === undefined || week === null ? [] : window('weekly', week.usage_percentage, week.resets_at)),
     ...window('monthly', budget.usage_percentage, budget.reset_at),
   ]
+}
+
+/** The keys Vibe says have no allowance (`AccountPlanKind`): an API key, billed per use, and a Codestral one. */
+const VIBE_WITHOUT_ALLOWANCE: ReadonlyArray<unknown> = ['api', 'mistral_code']
+
+/**
+ * What Vibe's answer says of the account. With no budget in it, only a `ready` account on a key without the allowance is known
+ * to have none. A plan's budget is left out alike where Mistral's billing couldn't be read and where the plan has none, and
+ * an `unavailable` account wasn't read at all (another provider's model, a refusal, no answer): neither says it is gone.
+ */
+export const vibeAccountRead = (result: unknown): SessionUsageRead => {
+  const windows = vibeAccountWindows(result)
+  if (windows.length > 0) return { kind: 'windows', windows }
+  const account = record(result)
+  if (account?.status === 'unauthorized' || account?.status === 'missing_key')
+    return { kind: 'failed', message: `Vibe is not signed in to Mistral (${account.status}).` }
+  const unbudgeted = account?.budget === null || account?.budget === undefined
+  return account?.status === 'ready' && unbudgeted && VIBE_WITHOUT_ALLOWANCE.includes(record(account.plan)?.kind)
+    ? { kind: 'none' }
+    : { kind: 'unknown' }
 }
 
 export interface ReadUsageOptions {
