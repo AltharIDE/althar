@@ -62,6 +62,81 @@ const ran: ReadonlyArray<Put> = [
   },
 ]
 const task = { taskId: '$task.id' }
+/** A Ship an earlier Althar left under way on the task: at its review, which waits to begin where `waits`, or with no step yet. */
+const stranded = (id: string, waits: boolean): ReadonlyArray<Put> => {
+  const [projectId, digits] = ['$project.id', id.repeat(32)]
+  const under = { project_id: projectId }
+  const review: ReadonlyArray<Put> = [
+    {
+      into: 'nodes',
+      row: {
+        ...under,
+        id: `node_${digits}`,
+        execution_id: `wexe_${digits}`,
+        node_key: 'review',
+        type: 'agent',
+        added_in_revision: 1,
+        state: 'pending',
+        created_at: at,
+      },
+    },
+    {
+      into: 'node_attempts',
+      row: {
+        ...under,
+        id: `natt_${digits}`,
+        node_id: `node_${digits}`,
+        attempt_number: 1,
+        run_attempt_id: `ratt_${digits}`,
+        controller_generation: 1,
+        state: 'held',
+        hold_reason: 'machine_busy',
+        output: { place: { how: 'start' }, since: at },
+        admitted_at: at,
+      },
+    },
+  ]
+  return [
+    {
+      into: 'runs',
+      row: {
+        ...under,
+        id: `run_${digits}`,
+        task_id: '$task.id',
+        workflow_version_id: `wver_${'1'.repeat(32)}`,
+        policy_id: { lastOf: 'policies' },
+        state: 'running',
+        parameters: { steps: [{ key: 'implement', skipped: true }, { key: 'review' }, { key: 'publish' }], ships: { from: {}, heads: {} } },
+        created_at: at,
+      },
+    },
+    {
+      into: 'run_attempts',
+      row: {
+        ...under,
+        id: `ratt_${digits}`,
+        run_id: `run_${digits}`,
+        attempt_number: 1,
+        device_id: { lastOf: 'devices' },
+        controller_instance_id: { lastOf: 'runtime_instances' },
+        state: 'active',
+        started_at: at,
+      },
+    },
+    {
+      into: 'workflow_executions',
+      row: {
+        ...under,
+        id: `wexe_${digits}`,
+        run_id: `run_${digits}`,
+        workflow_version_id: `wver_${'1'.repeat(32)}`,
+        state: 'running',
+        created_at: at,
+      },
+    },
+    ...(waits ? review : []),
+  ]
+}
 /** The harness's GitHub has main as the person's folder does. */
 const started: ReadonlyArray<ByHand> = [
   { git: ['config', 'receive.denyCurrentBranch', 'ignore'], at: '$made.kestrel' },
@@ -179,6 +254,25 @@ export const pushes: ReadonlyArray<Scenario> = [
       { byHand: [{ git: ['commit', '-q', '--allow-empty', '-m', 'Main went on'], at: '$made.api' }] },
       { commitAt: worktree, keep: 'two' },
       { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
+    ],
+  },
+  {
+    name: 'a Ship left waiting on a merged task, and one cut short before its first step, ended as Althar starts with nothing sent',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      models,
+      { beside: ran },
+      { call: 'OpenChange', with: task },
+      ...merged(1),
+      { byHand: commits('b.txt', 'two') },
+      { beside: stranded('2', true) },
+      { relaunch: 'quit' },
+      { beside: stranded('3', false) },
+      { relaunch: 'crash' },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
     ],
   },
   {
