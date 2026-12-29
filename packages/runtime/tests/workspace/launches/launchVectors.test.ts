@@ -20,7 +20,13 @@ const { kept, vector: held } = vectors(FILE)
 
 /** As it goes out: half of a character, where a text is cut in one, is said as the mark for what can't be. */
 const vector = (name: string, input: unknown, output: unknown) =>
-  held(name, input, JSON.parse(JSON.stringify(output, (_, value: unknown) => (typeof value === 'string' ? value.toWellFormed() : value))))
+  held(
+    name,
+    input,
+    JSON.parse(
+      JSON.stringify(output, (_, value: unknown) => (typeof value === 'string' ? value.replace(/\p{Surrogate}/gu, '\ufffd') : value)),
+    ),
+  )
 
 const ESC = '\u001b'
 const PLATFORMS = ['darwin', 'linux', 'win32'] as const
