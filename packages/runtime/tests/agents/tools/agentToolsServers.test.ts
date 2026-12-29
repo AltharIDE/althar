@@ -426,8 +426,8 @@ describe('a repository’s own servers', () => {
         const shown = (yield* row)?.setUp
         rmSync(file)
         execFileSync('mkfifo', [file])
-        const choose = (roles: ReadonlyArray<'lead' | 'reviewer'>) =>
-          setToolRoles('server', 'docs', roles, null, projectId, shown, (write) => sql.withTransaction(write))
+        const choose = (roles: ReadonlyArray<'lead' | 'reviewer'>, project: string | null = null) =>
+          setToolRoles('server', 'docs', roles, project, projectId, shown, (write) => sql.withTransaction(write))
         const turningOn = yield* Effect.forkChild(choose(['lead', 'reviewer']), { startImmediately: true })
         // Neither reads the file nor waits for a transaction that does.
         yield* choose([]).pipe(Effect.timeout('5 seconds'))
@@ -436,6 +436,24 @@ describe('a repository’s own servers', () => {
         rmSync(file)
         writeFileSync(file, text)
         assert.deepStrictEqual((yield* row)?.roles, [])
+
+        // Off for every project, it stays off in one that was being turned on; and off in one, there while on for the rest.
+        const here = Effect.map(agentTools(projectId), (tools) => tools.servers.find((one) => one.name === 'docs')?.roles)
+        for (const [on, off, rest] of [
+          [projectId, null, []],
+          [null, projectId, ['lead']],
+        ] as const) {
+          rmSync(file)
+          execFileSync('mkfifo', [file])
+          const turning = yield* Effect.forkChild(choose(['lead'], on), { startImmediately: true })
+          yield* choose([], off).pipe(Effect.timeout('5 seconds'))
+          yield* Effect.promise(() => writeFile(file, text))
+          yield* Fiber.join(turning)
+          rmSync(file)
+          writeFileSync(file, text)
+          assert.deepStrictEqual((yield* row)?.roles, rest)
+          assert.deepStrictEqual(yield* here, [])
+        }
 
         // Nor is it given to a session that was starting as it was turned off, nor missed there.
         yield* chosen('docs', ['lead'], projectId)

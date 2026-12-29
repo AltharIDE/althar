@@ -148,8 +148,8 @@ const writeRoles = (change: (roles: Roles) => Roles) =>
       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
   })
 
-/** The latest choice under way for each server or skill, by its workspace's database. */
-const choices = new WeakMap<SqlClient.SqlClient, Map<string, symbol>>()
+/** The latest choice under way for each server or skill, for every project (`null`) and for one, by its workspace's database. */
+const choices = new WeakMap<SqlClient.SqlClient, Map<string, Map<string | null, symbol>>>()
 
 /**
  * Which roles get a server or skill. A repository's own server is chosen as it is set up now: what its `.mcp.json`
@@ -157,7 +157,8 @@ const choices = new WeakMap<SqlClient.SqlClient, Map<string, symbol>>()
  * the set-up the person saw as they chose (a row's `setUp`): turned on as another than the file has now, or as none, it
  * is refused, and so is one the file doesn't have, each leaving what was chosen before as it was. Turning it off is always
  * taken, and reads no file. `write` is how the choice is written, such as in a transaction that says it: the file is read
- * before it, never within. Of two choices for one server, the later stands, whichever's file is read first.
+ * before it, never within. Of two choices for one server, the later stands, whichever's file is read first: turned off for
+ * every project, it is off in one whose own choice was still under way.
  */
 export const setToolRoles = (
   kind: 'server' | 'skill',
@@ -172,11 +173,15 @@ export const setToolRoles = (
     const own = kind === 'server' && repository !== null
     const key = toolKey(name, repository)
     const sql = yield* SqlClient.SqlClient
-    const latest = choices.get(sql) ?? new Map<string, symbol>()
-    choices.set(sql, latest)
-    const at = `${kind} ${key} ${projectId ?? ''}`
+    const underWay = choices.get(sql) ?? new Map<string, Map<string | null, symbol>>()
+    choices.set(sql, underWay)
+    const at = `${kind} ${key}`
+    const latest = underWay.get(at) ?? new Map<string | null, symbol>()
+    underWay.set(at, latest)
     const mine = Symbol(at)
-    latest.set(at, mine)
+    // Off for every project clears each project's own choice, so those under way go too.
+    if (own && chosen.length === 0 && projectId === null) latest.clear()
+    latest.set(projectId, mine)
     const choose = Effect.gen(function* () {
       let mark: string | undefined
       if (own && chosen.length > 0) {
@@ -185,14 +190,16 @@ export const setToolRoles = (
         if (mark === undefined || seen !== mark)
           return yield* Effect.fail(codedError({ _tag: 'ServerRefused', why: mark === undefined ? 'not_in_repository' : 'changed', name }))
         // Chosen again, or turned off, while its file was read: that is what the person wants now.
-        if (latest.get(at) !== mine) return
+        if (latest.get(projectId) !== mine) return
       }
       yield* write(
         writeRoles((roles) => {
           const { runs, ...before } = (roles[kind][key] ?? {}) as Roles['server'][string]
-          // What was chosen for another set-up goes with it: no role of an earlier choice takes this one's. Turned off for
-          // every project, nothing of it is kept.
-          const kept = own && (chosen.length === 0 ? projectId === null : runs !== mark) ? {} : before
+          // What was chosen for another set-up goes with it: no role of an earlier choice takes this one's, and a project it
+          // is off in stays so. Turned off for every project, nothing of it is kept.
+          const off = Object.fromEntries(Object.entries(before.projects ?? {}).filter(([, roles]) => roles.length === 0))
+          const kept: Roles['server'][string] =
+            !own || (chosen.length === 0 ? projectId !== null : runs === mark) ? before : chosen.length === 0 ? {} : { projects: off }
           const held = mark ?? (projectId === null ? undefined : runs)
           return {
             ...roles,
@@ -212,7 +219,8 @@ export const setToolRoles = (
     yield* choose.pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          if (latest.get(at) === mine) latest.delete(at)
+          if (latest.get(projectId) === mine) latest.delete(projectId)
+          if (latest.size === 0 && underWay.get(at) === latest) underWay.delete(at)
         }),
       ),
     )

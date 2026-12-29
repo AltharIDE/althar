@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -35,67 +35,102 @@ const alive = (pid: number) => {
   }
 }
 
-describe('a server that runs as a command', () => {
+// Windows starts one through a launcher, which is Node's, so that start is tested on every computer.
+describe.each([...new Set([process.platform, 'win32'] as const)])('a server that runs as a command, started as on %s', (platform) => {
   beforeEach(forgetProbes)
+  const probed = (spec: ServerSpec, limits = PROBE_LIMITS) => probe(spec, limits, undefined, platform)
 
   it('counts its tools across their pages, answering what it asks first, with its environment given', async () => {
-    expect(await probe(stdio('pages'))).toEqual({ tools: 5 })
-    expect(await probe(stdio('pages', { FAKE_TOOLS: '7' }))).toEqual({ tools: 7 })
+    expect(await probed(stdio('pages'))).toEqual({ tools: 5 })
+    expect(await probed(stdio('pages', { FAKE_TOOLS: '7' }))).toEqual({ tools: 7 })
   })
 
   it('says the first words it wrote where it ended at its start', async () => {
-    expect(await probe(stdio('exits'))).toEqual({ tools: null, why: 'It didn’t start: fake: GITHUB_TOKEN isn’t set.' })
+    expect(await probed(stdio('exits'))).toEqual({ tools: null, why: 'It didn’t start: fake: GITHUB_TOKEN isn’t set.' })
   })
 
   it('says it answered with an error where it refused to start', async () => {
-    expect(await probe(stdio('refuses'))).toEqual({ tools: null, why: 'It didn’t start: Unsupported protocol version.' })
+    expect(await probed(stdio('refuses'))).toEqual({ tools: null, why: 'It didn’t start: Unsupported protocol version.' })
   })
 
   it('cuts a long error to a sentence, and says one in general words where it had none', async () => {
-    const long = await probe(stdio('long-error'))
+    const long = await probed(stdio('long-error'))
     if (long.tools !== null) throw new Error('it should not have counted this server')
     expect(long.why.endsWith('…')).toBe(true)
     // "It didn’t start: " and the 300 characters its sentence keeps, the last of them the ellipsis.
     expect(long.why.length).toBeLessThanOrEqual(320)
-    expect(await probe(stdio('blank-error'))).toEqual({ tools: null, why: 'It didn’t start: it answered with an error.' })
+    expect(await probed(stdio('blank-error'))).toEqual({ tools: null, why: 'It didn’t start: it answered with an error.' })
+  })
+
+  it('starts in its folder, with a path it or its environment names being that folder’s', async () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'althar-probe-checkout-'))
+    cpSync(SERVER, join(checkout, 'server.mjs'))
+    writeFileSync(join(checkout, 'preload.cjs'), "process.env.FAKE_TOOLS = '4'")
+    const spec: ServerSpec = {
+      name: 'own',
+      transport: 'stdio',
+      command: process.execPath,
+      args: ['./server.mjs'],
+      env: { NODE_OPTIONS: '--require ./preload.cjs' },
+      cwd: checkout,
+    }
+    expect(await probed(spec)).toEqual({ tools: 4 })
+  })
+
+  it.runIf(process.platform === 'win32')('counts the tools of one that a batch file starts, and stops it', async () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'althar probe & checkout '))
+    cpSync(SERVER, join(checkout, 'server.mjs'))
+    writeFileSync(join(checkout, 'serve.cmd'), '@"%NODE_HERE%" "%~dp0server.mjs" %*\r\n')
+    const pidFile = join(checkout, 'pid')
+    const env = { NODE_HERE: process.execPath, FAKE_PID_FILE: pidFile }
+    for (const command of ['./serve', './serve.cmd'])
+      expect(await probed({ name: 'batch', transport: 'stdio', command, args: ['pages'], env, cwd: checkout })).toEqual({ tools: 5 })
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+    await waitFor(
+      () => alive(pid),
+      (still) => !still,
+      'the server stopped',
+    )
   })
 
   it('says a command that can’t be started at all', async () => {
-    const bad = await probe({ name: 'bad', transport: 'stdio', command: process.execPath, args: ['a\u0000b'] })
+    const bad = await probed({ name: 'bad', transport: 'stdio', command: process.execPath, args: ['a\u0000b'] })
     if (bad.tools !== null) throw new Error('it should not have counted this server')
     expect(bad.why).toMatch(/^It didn’t start: /)
     // A folder can’t be run: neither a command that isn’t there nor one that starts and fails, but one that never ran.
     const folder = mkdtempSync(join(tmpdir(), 'althar-probe-folder-'))
-    const unrun = await probe({ name: 'folder', transport: 'stdio', command: folder })
+    const unrun = await probed({ name: 'folder', transport: 'stdio', command: folder })
     if (unrun.tools !== null) throw new Error('it should not have counted this server')
     expect(unrun.why).toMatch(/^It didn’t start: /)
     // Windows reports a folder as not found, as it does a missing command.
-    if (process.platform !== 'win32') expect(unrun.why).not.toContain('isn’t on this computer')
+    if (platform !== 'win32') expect(unrun.why).not.toContain('isn’t on this computer')
   })
 
   it('says a command that isn’t there', async () => {
-    const found = await probe({ name: 'gone', transport: 'stdio', command: 'althar-no-such-command-anywhere' })
+    const found = await probed({ name: 'gone', transport: 'stdio', command: 'althar-no-such-command-anywhere' })
     expect(found).toEqual({ tools: null, why: 'It didn’t start: althar-no-such-command-anywhere isn’t on this computer.' })
   })
 
   it('says the code or the signal where a command ended without a word', async () => {
     const exited = { name: 'exits', transport: 'stdio' as const, command: process.execPath, args: ['-e', 'process.exit(7)'] }
-    expect(await probe(exited)).toEqual({ tools: null, why: 'It didn’t start: it exited with code 7.' })
+    expect(await probed(exited)).toEqual({ tools: null, why: 'It didn’t start: it exited with code 7.' })
     // Windows ends a command by a signal as an exit, so there is nothing of a signal to say there.
-    if (process.platform !== 'win32') {
+    if (platform !== 'win32') {
       const stopped = {
         name: 'stopped',
         transport: 'stdio' as const,
         command: process.execPath,
         args: ['-e', "process.kill(process.pid, 'SIGTERM')"],
       }
-      expect(await probe(stopped)).toEqual({ tools: null, why: 'It didn’t start: it was stopped by SIGTERM.' })
+      expect(await probed(stopped)).toEqual({ tools: null, why: 'It didn’t start: it was stopped by SIGTERM.' })
     }
   })
 
   it('stops one that never answers, and what it started', async () => {
+    // Long enough for a slow computer to have started it, through a launcher too.
+    const limits = { ...PROBE_LIMITS, millis: 3_000 }
     const pidFile = join(mkdtempSync(join(tmpdir(), 'althar-probe-')), 'pid')
-    expect(await probe(stdio('hangs', { FAKE_PID_FILE: pidFile }), SHORT)).toEqual({ tools: null, why: 'It didn’t answer in 1 second.' })
+    expect(await probed(stdio('hangs', { FAKE_PID_FILE: pidFile }), limits)).toEqual({ tools: null, why: 'It didn’t answer in 3 seconds.' })
     const pid = Number(readFileSync(pidFile, 'utf8'))
     await waitFor(
       () => alive(pid),
@@ -105,20 +140,20 @@ describe('a server that runs as a command', () => {
   })
 
   it('reads past what isn’t JSON-RPC, and gives up on one that never answers', async () => {
-    expect(await probe(stdio('garbage'), SHORT)).toMatchObject({ tools: null, why: expect.stringMatching(/^It didn’t answer/) })
+    expect(await probed(stdio('garbage'), SHORT)).toMatchObject({ tools: null, why: expect.stringMatching(/^It didn’t answer/) })
   })
 
   it('reads no more than its limit of what a server writes', async () => {
-    expect(await probe(stdio('floods'))).toEqual({ tools: null, why: 'It said more than Althar reads before answering.' })
+    expect(await probed(stdio('floods'))).toEqual({ tools: null, why: 'It said more than Althar reads before answering.' })
   })
 
   it('says why it can’t ask a server-sent-events server, or one with no command', async () => {
-    expect(await probe({ name: 's', transport: 'sse', url: 'http://localhost/sse' })).toEqual({
+    expect(await probed({ name: 's', transport: 'sse', url: 'http://localhost/sse' })).toEqual({
       tools: null,
       why: 'It is a server-sent-events server, which Althar can’t ask.',
     })
-    expect(await probe({ name: 'n', transport: 'stdio' })).toEqual({ tools: null, why: 'It has no command.' })
-    expect(await probe({ name: 'n', transport: 'http' })).toEqual({ tools: null, why: 'It has no address.' })
+    expect(await probed({ name: 'n', transport: 'stdio' })).toEqual({ tools: null, why: 'It has no command.' })
+    expect(await probed({ name: 'n', transport: 'http' })).toEqual({ tools: null, why: 'It has no address.' })
   })
 
   it('keeps what it counted a minute, so opening a server again doesn’t start it again', async () => {
