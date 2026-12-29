@@ -197,7 +197,8 @@ function Example(
         dictation={{
           elapsed: seconds === null ? null : clock(seconds),
           levels: voice(tick),
-          interim: heard,
+          /* once it stops, what was heard is in the field */
+          interim: running ? heard : undefined,
           ...(at === undefined ? {} : { at }),
           kbd: '⌘⇧D',
           inputs,
