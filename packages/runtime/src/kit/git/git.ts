@@ -1326,6 +1326,9 @@ export const IN_TARGET = 'refs/althar/in-target/'
 /** Where Althar keeps, by worktree, the commit the person left out what came before (ADR-034): only what comes after counts. */
 export const LEFT_OUT = 'refs/althar/left-out/'
 
+/** Said with every push: what is named goes, and nothing the person's own config adds to theirs, their tags or their submodules' commits. */
+export const PUSH_ALONE = ['--no-follow-tags', '--recurse-submodules=no'] as const
+
 /**
  * Pushes HEAD to a branch of a remote by URL, never forced, unless `lease`
  * names the commit the branch must still be on there: then it replaces what
@@ -1352,6 +1355,7 @@ export const pushTo = (
       'push',
       '--quiet',
       '--no-verify',
+      ...PUSH_ALONE,
       ...(lease === undefined ? [] : [`--force-with-lease=refs/heads/${onto}:${lease}`]),
       target.url,
       `${commit}:refs/heads/${onto}`,

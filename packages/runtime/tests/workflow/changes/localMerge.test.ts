@@ -112,6 +112,37 @@ describe('merging a task here', () => {
     return { root, fork }
   }
 
+  it.live('pushes the branch alone, and says what went up where another repository’s remote refuses', () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'althar-folder-')))
+    const [api, web] = ['api', 'web'].map((name) => {
+      const root = join(folder, name)
+      mkdirSync(root)
+      git(root, 'init', '-q', '-b', 'main')
+      commit(root, 'README.md', `# ${name}\n`)
+      const bare = mkdtempSync(join(tmpdir(), 'althar-remote-'))
+      git(bare, 'init', '-q', '--bare', '-b', 'main')
+      git(root, 'remote', 'add', 'origin', bare)
+      return { root, bare }
+    }) as [{ root: string; bare: string }, { root: string; bare: string }]
+    writeFileSync(join(web.bare, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    // As a person may have it, for their own pushes: their tags go with their commits.
+    git(api.root, 'config', 'push.followTags', 'true')
+    return Effect.gen(function* () {
+      const { task, worktrees } = yield* taskIn([api.root, web.root], folder)
+      const heads = worktrees.map((one) => ({ repository: one.slug, head: commit(one.path, 'retry.ts', 'retry\n') }))
+      git(worktrees[0]?.path ?? '', 'tag', '-a', 'mine', '-m', 'Mine alone', 'HEAD~1')
+      const refused = yield* Effect.flip((yield* Changes).pushBranch(task.taskId, heads))
+      assert.deepInclude(refused, { _tag: 'PushRefused' })
+      const branch = git(worktrees[0]?.path ?? '', 'rev-parse', '--abbrev-ref', 'HEAD')
+      assert.strictEqual(git(api.bare, 'for-each-ref', '--format=%(refname)'), `refs/heads/${branch}`)
+      assert.strictEqual(git(web.bare, 'for-each-ref'), '')
+      assert.include(
+        (yield* notices(task.threadId)).map((notice) => notice.title),
+        `Pushed ${branch}.`,
+      )
+    }).pipe(Effect.provide(withQueries()))
+  })
+
   it.live('pushes a fork’s branch to the fork, though its default branch follows upstream', () => {
     const { root, fork } = forkWithPushingOff()
     return Effect.gen(function* () {

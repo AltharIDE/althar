@@ -76,6 +76,7 @@ import {
   logBetween,
   namedRemotes,
   onHead,
+  PUSH_ALONE,
   remoteOf,
   remoteTip,
   uncommittedFiles,
@@ -1571,49 +1572,65 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         if (heads.some((seen) => seen.repository === repository.slug))
           yield* onItsBranch(taskId, { path: repository.worktree, branch: repository.branch })
       const pushed: Array<{ branch: string; remote: string }> = []
+      const pushOne = (repository: (typeof repositories)[number], head: string) =>
+        Effect.gen(function* () {
+          if (!/^[0-9a-f]{7,64}$/.test(head)) return yield* new CantMerge({ taskId, why: 'changed', detail: '' })
+          const remote = yield* branchRemoteIn(repository.root, repository.base, repository.changeTarget)
+          if (remote === null) return
+          // Credited as every push is (connections/codeHosts/credit.ts): what the remote has already stays as it is.
+          const [there = null] = yield* commitsOf(repository.root, [`refs/remotes/${remote}/${repository.branch}`])
+          const { head: sent, settle } = yield* credited(repository.worktree, repository.branch, head, [repository.baseCommit, there])
+          // What the person saw, or what crediting made of it, still on the branch: a commit the lead made since isn't theirs to have seen.
+          if (!(yield* onHead(repository.worktree, head)) && !(yield* onHead(repository.worktree, sent)))
+            return yield* new CantMerge({ taskId, why: 'changed', detail: '' })
+          yield* guardPush({
+            projectId: task.projectId,
+            taskId,
+            remote: `${remote}/${repository.branch}`,
+            cwd: repository.worktree,
+            base: repository.baseCommit,
+            ref: repository.base,
+            head: sent,
+          })
+          yield* gitWithin(
+            60_000,
+            repository.worktree,
+            'push',
+            ...PUSH_ALONE,
+            '--',
+            remote,
+            `${sent}:refs/heads/${repository.branch}`,
+          ).pipe(
+            Effect.catchTag('GitFailed', (failed) =>
+              Effect.flatMap(hostOfRemotes(dependencies.remotesOf(repository)), (host) =>
+                refusal(taskId, `${remote}/${repository.branch}`, failed, host?.name),
+              ),
+            ),
+          )
+          yield* settle
+          // What the remote has now, as a fetch would say: git notes it itself only where the remote's fetch takes every branch.
+          // That is as good as asking it, at where the worktree is now.
+          yield* gitWithin(10_000, repository.root, 'update-ref', `refs/remotes/${remote}/${repository.branch}`, sent).pipe(Effect.ignore)
+          const [now = null] = yield* commitsOf(repository.worktree, ['HEAD'])
+          if (now !== null) remotesAsked.set(`${repository.worktree} ${repository.branch}`, now)
+          pushed.push({ branch: repository.branch, remote })
+          yield* sessions.hostMoved(task.projectId)
+        })
+      const say = Effect.suspend(() =>
+        addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: pushedWords(pushed.map((one) => one.branch)),
+        }),
+      )
       for (const repository of repositories) {
         const head = heads.find((seen) => seen.repository === repository.slug)?.head
-        if (head === undefined) continue
-        if (!/^[0-9a-f]{7,64}$/.test(head)) return yield* new CantMerge({ taskId, why: 'changed', detail: '' })
-        const remote = yield* branchRemoteIn(repository.root, repository.base, repository.changeTarget)
-        if (remote === null) continue
-        // Credited as every push is (connections/codeHosts/credit.ts): what the remote has already stays as it is.
-        const [there = null] = yield* commitsOf(repository.root, [`refs/remotes/${remote}/${repository.branch}`])
-        const { head: sent, settle } = yield* credited(repository.worktree, repository.branch, head, [repository.baseCommit, there])
-        // What the person saw, or what crediting made of it, still on the branch: a commit the lead made since isn't theirs to have seen.
-        if (!(yield* onHead(repository.worktree, head)) && !(yield* onHead(repository.worktree, sent)))
-          return yield* new CantMerge({ taskId, why: 'changed', detail: '' })
-        yield* guardPush({
-          projectId: task.projectId,
-          taskId,
-          remote: `${remote}/${repository.branch}`,
-          cwd: repository.worktree,
-          base: repository.baseCommit,
-          ref: repository.base,
-          head: sent,
-        })
-        yield* gitWithin(60_000, repository.worktree, 'push', '--', remote, `${sent}:refs/heads/${repository.branch}`).pipe(
-          Effect.catchTag('GitFailed', (failed) =>
-            Effect.flatMap(hostOfRemotes(dependencies.remotesOf(repository)), (host) =>
-              refusal(taskId, `${remote}/${repository.branch}`, failed, host?.name),
-            ),
-          ),
-        )
-        yield* settle
-        // What the remote has now, as a fetch would say: git notes it itself only where the remote's fetch takes every branch.
-        // That is as good as asking it, at where the worktree is now.
-        yield* gitWithin(10_000, repository.root, 'update-ref', `refs/remotes/${remote}/${repository.branch}`, sent).pipe(Effect.ignore)
-        const [now = null] = yield* commitsOf(repository.worktree, ['HEAD'])
-        if (now !== null) remotesAsked.set(`${repository.worktree} ${repository.branch}`, now)
-        pushed.push({ branch: repository.branch, remote })
-        yield* sessions.hostMoved(task.projectId)
+        // Refused at one after others went up, those are said all the same: they are on their remote.
+        if (head !== undefined)
+          yield* pushOne(repository, head).pipe(Effect.onError(() => (pushed.length === 0 ? Effect.void : Effect.ignore(say))))
       }
       if (pushed.length === 0) return yield* new NotFound({ kind: 'remote', id: taskId })
-      yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-        source: 'runtime',
-        severity: 'info',
-        title: pushedWords(pushed.map((one) => one.branch)),
-      })
+      yield* say
       return pushed
     })
 
@@ -1659,7 +1676,15 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           head: tip,
         })
         // As the person would push it: their remote, their branch there, their sign-in. A prompt for a password fails rather than waits.
-        yield* gitWithin(60_000, repository.root, 'push', '--', remote.slice(0, at), `${tip}:refs/heads/${remote.slice(at + 1)}`).pipe(
+        yield* gitWithin(
+          60_000,
+          repository.root,
+          'push',
+          ...PUSH_ALONE,
+          '--',
+          remote.slice(0, at),
+          `${tip}:refs/heads/${remote.slice(at + 1)}`,
+        ).pipe(
           Effect.catchTag('GitFailed', (failed) =>
             Effect.flatMap(hostOfRemotes(dependencies.remotesOf(repository)), (host) => refusal(taskId, remote, failed, host?.name)),
           ),
@@ -1805,7 +1830,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         act: () =>
           provide(
             // The very object read when asked, never the name again: one moved since doesn't go up in its place.
-            gitWithin(60_000, repository.root, 'push', '--', remote, `${object}:refs/tags/${tag}`).pipe(
+            gitWithin(60_000, repository.root, 'push', ...PUSH_ALONE, '--', remote, `${object}:refs/tags/${tag}`).pipe(
               Effect.andThen(sessions.hostMoved(repository.projectId)),
               Effect.as(`Pushed ${tag}, on ${commit.slice(0, 8)}, to ${remote}.`),
               Effect.catchTag('GitFailed', (failed) =>
@@ -1848,7 +1873,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         const decision = yield* sessions.askPermission(access.threadId, request)
         if (decision.decision !== 'allow')
           return `${tag} wasn't pushed: ${decision.reason ?? "the person didn't allow it"}. Don't push it another way.`
-        yield* gitWithin(60_000, repository.root, 'push', '--', remote, `refs/tags/${tag}:refs/tags/${tag}`)
+        yield* gitWithin(60_000, repository.root, 'push', ...PUSH_ALONE, '--', remote, `refs/tags/${tag}:refs/tags/${tag}`)
         yield* sessions.hostMoved(repository.projectId)
         yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'notice', {
           source: 'runtime',

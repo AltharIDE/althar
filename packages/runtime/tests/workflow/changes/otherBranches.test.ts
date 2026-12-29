@@ -45,14 +45,11 @@ const onGitHub = () => {
   return { working, bare, github }
 }
 
-const runtimeWith = (github: FakeService) =>
+/** `reports`: how long after a lead's turn what it did with git is followed. */
+const runtimeWith = (github: FakeService, reports: Duration.Duration = Duration.millis(1)) =>
   Queries.layer.pipe(
     Layer.provideMerge(
-      runtime(
-        ':memory:',
-        {},
-        { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), idle: { reports: Duration.millis(1) } },
-      ),
+      runtime(':memory:', {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), idle: { reports } }),
     ),
   )
 
@@ -161,10 +158,13 @@ describe('a folder on a branch checked out to look at it', () => {
       git(task.path, 'checkout', '-q', '--detach')
       const nowhere = (yield* Effect.flip((yield* Runs).publish(task.taskId))) as NoChangeToOpen
       assert.deepStrictEqual([nowhere.why, nowhere.on], ['elsewhere', undefined])
-      // Back on its own, it opens.
+      // Back on its own, it opens, and none of the person's tags go with it, as their own pushes may take them.
+      git(task.path, 'config', 'push.followTags', 'true')
+      git(task.path, 'tag', '-a', 'mine', '-m', 'Mine alone', `${task.branch}~1`)
       git(task.path, 'checkout', '-q', task.branch)
       yield* (yield* Runs).publish(task.taskId)
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', task.branch), 'Its own')
-    }).pipe(Effect.provide(runtimeWith(github)))
+      assert.strictEqual(git(bare, 'tag'), '')
+    }).pipe(Effect.provide(runtimeWith(github, Duration.hours(1))))
   })
 })

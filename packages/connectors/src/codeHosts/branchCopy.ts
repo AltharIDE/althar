@@ -150,7 +150,16 @@ const merging = async (dir: string, merge: CopyMerge): Promise<CopyMerged> => {
   // Plain: git refuses it unless it adds to the branch as the host has it, so another push meanwhile is never overwritten.
   const pushed = await git(
     dir,
-    ['push', '--quiet', '--no-verify', merge.into.target.url, `${head}:refs/heads/${merge.into.branch}`],
+    // Nothing beside the branch goes, whatever the person's own config adds to a push (`push.followTags`, `push.recurseSubmodules`).
+    [
+      'push',
+      '--quiet',
+      '--no-verify',
+      '--no-follow-tags',
+      '--recurse-submodules=no',
+      merge.into.target.url,
+      `${head}:refs/heads/${merge.into.branch}`,
+    ],
     signedIn(merge.into.target),
   )
   if (pushed.code === 0) return { outcome: 'updated', head }
