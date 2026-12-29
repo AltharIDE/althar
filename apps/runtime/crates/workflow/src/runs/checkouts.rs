@@ -12,7 +12,7 @@ use althar_kit::background::{Background, KeyedLock, Queue, Scope};
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Cause, Fact, Ledger, Writing, fields, set};
-use althar_rt_place::going::{Going, agents_on_record};
+use althar_rt_place::going::Going;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::local::{
     Local, MoveConsent, MoveWaiting, Moved, Settling, Spot, To, checkouts_held, moves_waiting,
@@ -165,18 +165,14 @@ impl Inner {
     /// which is what is looked at again, as the person commits or a task settles.
     async fn look(&self) -> Result<bool, ActError> {
         let device = self.instance.device_id.clone();
-        let (holding, agents) = self
+        let holding = self
             .reads
             .run(Lane::Background, move |connection| {
-                Ok::<_, ReadError>((
-                    settled_holding(connection, &device)?,
-                    agents_on_record(connection)?,
-                ))
+                settled_holding(connection, &device)
             })
             .await?;
         // Not while anything of its task is still at work: settling stops it first, read again under the checkout's lock.
-        let mut working = self.course.stopping();
-        working.extend(agents);
+        let working = self.course.stopping();
         for spot in holding {
             if working.contains(&spot.task_id) {
                 continue;
