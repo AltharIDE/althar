@@ -176,22 +176,37 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
 
   /**
    * Whether a session being replaced leaves undone what it was asked: it was about to begin it, its last turn failed, or the
-   * replacing itself cut that turn short (`cut`). One done, stopped by the person before, or given no turn yet leaves nothing;
+   * replacing itself cut that very turn short (`cut`, by `turnAt`; a compaction cut says nothing of the one before). One done, stopped by the person before, or given no turn yet leaves nothing;
    * nor does what went back to the queue, which asks for itself, or was taken back from there.
    */
-  const leftUndone = (previous: Running, cut: boolean) =>
+  const leftUndone = (previous: Running, cut?: string) =>
     Effect.gen(function* () {
       if (previous.brief !== undefined && previous.brief.waitsForWords !== true && previous.waitsForWords !== true) return true
       const sql = yield* SqlClient.SqlClient
-      const [last] = yield* sql<{ state: string; sessionId: string; back: number }>`
-        SELECT d.state, d.provider_session_id AS session_id,
+      const [last] = yield* sql<{ id: string; state: string; sessionId: string; back: number }>`
+        SELECT d.id, d.state, d.provider_session_id AS session_id,
           EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.delivery_id = d.id)
             AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN user_inputs u ON u.id = di.user_input_id
               WHERE di.delivery_id = d.id AND u.state NOT IN ${sql.in(UNREAD)}) AS back
         FROM turn_deliveries d
         WHERE d.thread_id = ${previous.thread.threadId} AND d.undone_at IS NULL AND d.prompt IS NOT ${COMPACT}
         ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
-      return last?.sessionId === previous.sessionId && last.back === 0 && (last.state === 'failed' || (cut && last.state !== 'completed'))
+      return (
+        last?.sessionId === previous.sessionId &&
+        last.back === 0 &&
+        (last.state === 'failed' || (last.id === cut && last.state !== 'completed'))
+      )
+    })
+
+  /** The turn a session is at, if any, a compaction too: none where the person asked it to stop, as that leaves nothing to go on with. */
+  const turnAt = (running: Running) =>
+    Effect.gen(function* () {
+      if (running.stoppedBy === 'person') return undefined
+      const sql = yield* SqlClient.SqlClient
+      const [turn] = yield* sql<{ id: string }>`
+        SELECT id FROM turn_deliveries WHERE provider_session_id = ${running.sessionId} AND state IN ('pending', 'delivered')
+        ORDER BY requested_at DESC, rowid DESC LIMIT 1`
+      return turn?.id
     })
 
   /** Why a chat's session was started afresh, in the words its brief carries it on with. */
@@ -885,5 +900,5 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return `Current Althar records after compaction. Earlier conversation is available through read_thread.\n\n${brief}`
     })
 
-  return { afterCompaction, asideState, briefFor, handoverBrief, leftUndone, openingBrief, reviewingOf, taskBrief }
+  return { afterCompaction, asideState, briefFor, handoverBrief, leftUndone, openingBrief, reviewingOf, taskBrief, turnAt }
 }

@@ -411,8 +411,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
 
   /**
    * A brief as its turn is made: a chat's carried on is written here, from the thread as it stands after the queue was read,
-   * so what the turn says itself is never in the thread so far too, and what its session was given goes after it. One that
-   * can't be written fails the turn before it is recorded, and stays for the next. Any other is written already.
+   * so what the turn says itself is never in the thread so far too, and what its session was given goes after it. Any other
+   * is written already.
    */
   const asItStands = (thread: ThreadContext, { carriesOn, ...brief }: Brief): Effect.Effect<Brief, SqlError.SqlError, Store> =>
     carriesOn === undefined || thread.role !== 'task'
@@ -420,6 +420,26 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       : dependencies
           .taskBrief(thread, carriesOn)
           .pipe(Effect.map((text) => ({ ...brief, text: [text, ...(brief.given ?? [])].join('\n\n') })))
+
+  /**
+   * A brief that couldn't be written as its turn was made: no turn goes out without it. What waits stays queued and the brief
+   * stays the session's, and the session is woken to try again, after a second at first and at most half a minute, since
+   * nothing in the thread says a turn failed that Try again could act on.
+   */
+  const briefAgain = (running: Running, cause: Cause.Cause<unknown>) =>
+    Effect.gen(function* () {
+      const failed = (running.briefFailed ?? 0) + 1
+      running.briefFailed = failed
+      yield* Effect.logWarning('Could not write a chat’s brief as its turn was made; trying again', cause)
+      yield* background.fork(
+        'Sessions.briefAgain',
+        Effect.andThen(
+          Effect.sleep(Duration.seconds(Math.min(30, 2 ** (failed - 1)))),
+          Effect.suspend(() => (running.stopping ? Effect.void : Effect.asVoid(Queue.offer(running.wake, undefined)))),
+        ),
+        running.scope,
+      )
+    })
 
   /** Whether its brief starts no turn by itself: an aside's opened with + and a chat's started again wait for a message or a goal. */
   const waitsToBeAsked = (running: Running) => running.waitsForWords === true || running.brief?.waitsForWords === true
@@ -581,7 +601,16 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         }
       })
       // A compaction says nothing of the brief: that is read with the next turn.
-      const briefOf = compacting || running.brief === undefined ? undefined : yield* asItStands(thread, running.brief)
+      const written = yield* Effect.exit(
+        compacting || running.brief === undefined ? Effect.succeed(undefined) : asItStands(thread, running.brief),
+      )
+      if (Exit.isFailure(written)) {
+        if (Cause.hasInterruptsOnly(written.cause)) return yield* Effect.failCause(written.cause)
+        yield* briefAgain(running, written.cause)
+        return false
+      }
+      running.briefFailed = undefined
+      const briefOf = written.value
       // Its copies of the repositories are fresh for each turn: made so as its last turn ended, while the person read and wrote,
       // or now, where they weren't; offline, it reads what it has.
       const copying = yield* Clock.currentTimeMillis

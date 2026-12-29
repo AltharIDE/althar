@@ -2396,7 +2396,7 @@ export class Sessions extends Context.Service<
             title: `Effort changed to ${(named?.name ?? input.effort).toLowerCase()}.`,
           })
         })
-      const { afterCompaction, asideState, handoverBrief, leftUndone, openingBrief, reviewingOf, taskBrief } = makeSessionBriefs({
+      const { afterCompaction, asideState, handoverBrief, leftUndone, openingBrief, reviewingOf, taskBrief, turnAt } = makeSessionBriefs({
         instance,
         policies,
         threads,
@@ -2526,7 +2526,7 @@ export class Sessions extends Context.Service<
                 Effect.catchTag('WorkerTaken', takenWords),
               )
               const brief = yield* Effect.gen(function* () {
-                const cut = previous?.turnRunning === true && previous.stoppedBy !== 'person'
+                const cut = previous === undefined ? undefined : yield* turnAt(previous)
                 if (previous !== undefined) yield* stopRunning(previous, { state: 'superseded', by: sessionId })
                 const options = yield* connected.agent.options
                 const to = optionValue(options, entry.definition.options.model)
@@ -2630,7 +2630,7 @@ export class Sessions extends Context.Service<
             const brief = yield* (
               thread.role === 'coordinator'
                 ? Effect.map(handoverBrief(thread), (text) => ({ text }))
-                : Effect.flatMap(leftUndone(previous, false), (goesOn) =>
+                : Effect.flatMap(leftUndone(previous), (goesOn) =>
                     openingBrief(thread, { kind: 'handover', lost: reason !== 'moved' }, goesOn),
                   )
             ).pipe(unlessCalledOff(call, previous.entry.definition.id))
