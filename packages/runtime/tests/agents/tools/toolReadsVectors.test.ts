@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { ToolRole } from '@althar/contracts'
 import { readInstalls, withInstall, writeInstalls } from '@althar/skills'
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
@@ -9,7 +10,7 @@ import { Effect } from 'effect'
 
 import { treeOf } from '../../../../provider-adapters/tests/vectors/stagedTree'
 import { clean, install, run } from '../../../../skills/tests/support'
-import { agentTools, heldSkillsFor, serversFor, type ToolRole } from '../../../src/agents/tools/agentTools'
+import { agentTools, heldSkillsFor, serversFor } from '../../../src/agents/tools/agentTools'
 import { forgetProbes } from '../../../src/agents/tools/mcpProbe'
 import { serverDetail } from '../../../src/coordinator/tools/mcpAdd'
 import { RuntimeConfig } from '../../../src/store/instance/config'
@@ -30,15 +31,18 @@ type Ask =
   | { readonly held: { readonly role: ToolRole; readonly project: string } }
   | { readonly detail: { readonly name: string; readonly repository: string | null } }
 
-const asked = (ask: Ask) => {
-  if ('shown' in ask) return agentTools(ask.shown)
-  if ('servers' in ask) return serversFor(ask.servers.role, ask.servers.project, ask.servers.http, ask.servers.own)
-  if ('held' in ask)
-    return Effect.map(heldSkillsFor(ask.held.role, ask.held.project), ({ names, agent }) => ({ names: [...names].toSorted(), agent }))
-  return serverDetail(ask.detail.name, ask.detail.repository).pipe(
-    Effect.catchTag('ServerRefused', ({ code }) => Effect.succeed({ refused: code })),
-  )
-}
+const asked = (ask: Ask) =>
+  Effect.gen(function* () {
+    if ('shown' in ask) return yield* agentTools(ask.shown)
+    if ('servers' in ask) return yield* serversFor(ask.servers.role, ask.servers.project, ask.servers.http, ask.servers.own)
+    if ('held' in ask) {
+      const { names, agent } = yield* heldSkillsFor(ask.held.role, ask.held.project)
+      return { names: [...names].toSorted(), agent }
+    }
+    return yield* serverDetail(ask.detail.name, ask.detail.repository).pipe(
+      Effect.catchTag('ServerRefused', ({ code }) => Effect.succeed({ refused: code })),
+    )
+  })
 
 const gave = (ground: Ground, asks: ReadonlyArray<Ask>) =>
   overGround(ground, (folder) =>
@@ -272,7 +276,10 @@ const cases: ReadonlyArray<readonly [name: string, ground: () => Ground | Promis
       seed: [
         ...project(1),
         chosen({
-          server: { linear: { all: ['reviewer'], projects: { [TWO]: ['lead'] } }, local: { all: ['lead', 'reviewer'], projects: { [ONE]: [] } } },
+          server: {
+            linear: { all: ['reviewer'], projects: { [TWO]: ['lead'] } },
+            local: { all: ['lead', 'reviewer'], projects: { [ONE]: [] } },
+          },
           skill: {},
         }),
       ],
@@ -323,7 +330,11 @@ const cases: ReadonlyArray<readonly [name: string, ground: () => Ground | Promis
     () => ({
       files: {
         [CLAUDE]: servers({
-          docs: { command: 'docs-mcp', args: ['--key', 'made-up-for-a-test', '--port=80'], env: { DOCS_TOKEN: 'made-up-for-a-test', MODE: 'x' } },
+          docs: {
+            command: 'docs-mcp',
+            args: ['--key', 'made-up-for-a-test', '--port=80'],
+            env: { DOCS_TOKEN: 'made-up-for-a-test', MODE: 'x' },
+          },
         }),
         'bin/docs-mcp': TWO_TOOLS,
       },
@@ -368,7 +379,17 @@ const cases: ReadonlyArray<readonly [name: string, ground: () => Ground | Promis
             unloaded('codex', '.agents/skills/notes/SKILL.md', 'It has no frontmatter.'),
             unloaded('codex', '.agents/skills/solo/SKILL.md', 'It has no frontmatter, so Codex leaves it out.'),
             { ...unloaded('codex', '.codex/skills/lonely/SKILL.md', 'Codex leaves it out: invalid YAML'), by: 'codex' },
-            { agent: 'claude', kind: 'hook', name: 'hooks.PreToolUse[0]', where: '~/.claude/settings.json', why: 'It never runs.', loads: false, by: null, at: AT, file: '$FOLDER/home/.claude/settings.json' },
+            {
+              agent: 'claude',
+              kind: 'hook',
+              name: 'hooks.PreToolUse[0]',
+              where: '~/.claude/settings.json',
+              why: 'It never runs.',
+              loads: false,
+              by: null,
+              at: AT,
+              file: '$FOLDER/home/.claude/settings.json',
+            },
             { kind: 'hook', name: 'half a part' },
           ],
         }),

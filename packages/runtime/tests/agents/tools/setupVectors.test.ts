@@ -139,7 +139,10 @@ const CODEX_SAYS: ReadonlyArray<string> = [
     listed([
       {
         cwd: '/tmp/x',
-        errors: [{ path: '/h/.agents/skills/bad/SKILL.md', message: 'missing field `description`' }, { path: 3, message: 'x' }],
+        errors: [
+          { path: '/h/.agents/skills/bad/SKILL.md', message: 'missing field `description`' },
+          { path: 3, message: 'x' },
+        ],
       },
     ]),
   ].join('\n'),

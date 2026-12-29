@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join } from 'node:path'
 
 /*
  * A run's own folder, and in it all a runtime and its agents touch: the profile, a copy of the seed's; the home their
@@ -44,7 +44,7 @@ export type ByHand =
 
 /** A folder made for a scenario, a repository or not. */
 export interface Folder {
-  /** What is in it, each file by its path there; one that ends in `/` is a folder. */
+  /** What is in it, each file by its path there; one that ends in `/` is a folder, and one of a script (`#!`) can be run. */
   readonly files?: Readonly<Record<string, string>>
   /** Links in it, each to a path beside it or in it. */
   readonly links?: Readonly<Record<string, string>>
@@ -67,6 +67,7 @@ const written = (path: string, files: Readonly<Record<string, string>> = {}) => 
     else {
       mkdirSync(dirname(join(path, name)), { recursive: true })
       writeFileSync(join(path, name), text)
+      if (text.startsWith('#!')) chmodSync(join(path, name), 0o755)
     }
   }
 }
@@ -95,8 +96,11 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
     '[user]\n\tname = Test\n\temail = test@althar.test\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n',
   )
   const env = {
-    PATH: process.env.PATH ?? '',
+    // A scenario's own programs, in its home's `bin`, before this computer's.
+    PATH: [join(inside('home'), 'bin'), process.env.PATH ?? ''].join(delimiter),
     HOME: inside('home'),
+    // The person's agents' settings are read there too, as the app reads them.
+    ALTHAR_AGENT_HOME: inside('home'),
     TMPDIR: inside('tmp'),
     SHELL: '/bin/sh',
     LANG: 'C.UTF-8',
