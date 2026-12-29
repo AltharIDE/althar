@@ -224,7 +224,7 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     let on = asked_on(services, &given.attention_id).await;
     let Some(on) = on.map_err(|error| asked.failed()(error.into()))? else {
         return Err(asked.failed()(
-            ReadError::not_found("attention request", &given.attention_id).into(),
+            ReadError::not_found("attention_request", &given.attention_id).into(),
         ));
     };
     if !on.coordinators {

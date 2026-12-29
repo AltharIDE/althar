@@ -234,14 +234,18 @@ impl Questions {
         }
     }
 
-    /// How an agent's connection asks, for a session's questions (`Asks`).
+    /// How an agent's connection asks, for a session's questions (`Asks`). Where its session is let go of first, the agent is
+    /// told nothing until its turn is: told that no one answered, it would carry on, and end a turn that was stopped.
     pub fn asks(&self, context: AskContext) -> Asks {
         let questions = self.clone();
         Arc::new(move |question: Question| {
             let (questions, context) = (questions.clone(), context.clone());
             Box::pin(async move {
                 let answer = questions.ask(context, question).await;
-                answer.unwrap_or(QuestionAnswer::Cancel)
+                match answer {
+                    Some(answer) => answer,
+                    None => std::future::pending().await,
+                }
             })
         })
     }
