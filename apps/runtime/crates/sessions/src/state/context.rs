@@ -79,7 +79,8 @@ impl ContextKept {
         }
     }
 
-    fn full(&self, thread: &ThreadContext) -> bool {
+    /// Whether its context is so full that it is to be compacted.
+    pub fn full(&self, thread: &ThreadContext) -> bool {
         context_full(self.used, matches!(thread, ThreadContext::Task(_)))
     }
 }

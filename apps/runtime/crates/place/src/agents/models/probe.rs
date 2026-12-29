@@ -175,6 +175,7 @@ impl Models {
             permissions: agent.permissions.clone(),
             fails_in_text: None,
             on_question: None,
+            on_spawn: None,
         });
         Ok(connecting.await?)
     }

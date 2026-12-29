@@ -97,6 +97,8 @@ export interface Playing {
   readonly given: { push(given: Script['given'][number]): unknown }
   readonly answered: { push(answered: Answered): unknown }
   readonly wrong: { push(wrong: string): unknown }
+  /** Told as an agent begins to wait for words in its turn (`steered`), all it said before heard by Althar, and as it is over. */
+  readonly waits?: (waiting: boolean) => Promise<void>
   /** Over once all it told is kept: what a turn told is there before Althar hears the turn end. */
   readonly kept?: () => Promise<void>
 }

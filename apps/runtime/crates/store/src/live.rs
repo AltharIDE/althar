@@ -8,6 +8,7 @@ use althar_agents::connection::SessionEvent;
 use althar_kit::background::{Listeners, Listening};
 
 use crate::follow_ups::{AsideMade, CallClosed, PersonSaid, SessionEnd, TurnEnd, TurnStart};
+use crate::presence::Present;
 
 /// Who stopped a turn that was interrupted, as whoever stopped it names itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,15 @@ pub enum LiveEvent {
         /// How much came before them.
         dropped: usize,
     },
+    /// What the session on a thread has left running, whole each time it changes.
+    Background {
+        /// Its thread.
+        thread_id: String,
+        /// Each, in the order they were started.
+        background: Arc<[LeftShown]>,
+    },
+    /// Where a connection's person is looking now, or that it went ([`crate::presence`]).
+    Presence(Present),
     /// A session took a thread.
     SessionStarted {
         /// The thread.
@@ -114,6 +124,25 @@ pub struct Streaming {
     pub agent_id: String,
     /// All of it so far.
     pub text: Arc<str>,
+}
+
+/// A command an agent left running, as a client is told of it (packages/runtime/src/workspace/launches/leftRunning.ts).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeftShown {
+    /// The agent's id for it.
+    pub id: String,
+    /// The whole command.
+    pub command: String,
+    /// What the agent says it does, where that isn't the command itself.
+    pub name: Option<String>,
+    /// The command as a line shows it: without the `cd` before it or the plumbing after.
+    pub label: String,
+    /// Where it answers, once its output says.
+    pub url: Option<String>,
+    /// When it was started.
+    pub started_at: String,
+    /// When it ended, where it did by itself, and its exit code where that is known.
+    pub ended: Option<(String, Option<i64>)>,
 }
 
 /// A call for the person, opened.

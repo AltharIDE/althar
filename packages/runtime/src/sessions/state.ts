@@ -412,6 +412,12 @@ export interface Running {
   recording: { readonly outputOf: (itemId: string) => OutputSoFar | undefined } | undefined
   /** Who stopped the turn running (`interrupt`), where it said: its end says so, and the person's in the thread. */
   stoppedBy: TurnStopper | undefined
+  /** The person's stop of the turn running: before its prompt goes out, or refused, it never goes, and what it held waits. */
+  calledOff?: CalledOff | undefined
+  /** The person's stop asked for with no turn begun: it calls off the next one, unless that gives something said since. */
+  stopNext?: (CalledOff & { readonly readied: boolean }) | undefined
+  /** How many stops its thread had been asked for as the person last said something to it. */
+  saidAt?: number | undefined
   /**
    * The ports its process tree listened on as its latest turn began, once
    * read: what a command it leaves running in that turn is told apart from
@@ -789,6 +795,11 @@ export const asTold = (definition: AgentDefinition, prompt: string): string =>
 export const INTERRUPTED = 'Interrupted by you.'
 
 /** A turn running that what is sent now may be said in (`Running.steered`). */
+/** Where a thread's line stood as the person asked its turn to stop, by its newest input's place: what was said by then waits. */
+export interface CalledOff {
+  readonly after: number
+}
+
 export interface SteeredTurn {
   readonly turnId: string
   /** What was said in it, in the order said, as the turn's own input is read where it goes back. */

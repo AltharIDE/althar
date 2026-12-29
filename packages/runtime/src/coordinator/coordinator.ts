@@ -461,6 +461,11 @@ export class Coordinator extends Context.Service<
       /** Written by Althar for the person, such as an answer to a question the coordinator asked before it went: not shown as their message. */
       readonly quiet?: boolean
     }): Effect.Effect<void, unknown>
+    /**
+     * Carries on what the person said to a coordinator no agent ever started on, as where the launch before this one stopped
+     * between their words and its start.
+     */
+    readonly carryOn: Effect.Effect<void>
     /** The person held a task while it was drafted, by its draft's key or its task: its plan comes held, or is held now. */
     holdDraft(threadId: string, key: string, actorId: ActorId, taskId?: string): Effect.Effect<void, unknown>
   }
@@ -546,19 +551,49 @@ export class Coordinator extends Context.Service<
               return yield* new CoordinatorUnavailable({ agentId: pick?.agentId ?? '', agentName: pick?.agentName ?? 'The agent' })
             // Queued first, so the coordinator's first turn is its brief with what the person said.
             if (input.quiet !== true) yield* sessions.send(input)
-            yield* sessions
-              .start({
-                threadId: input.threadId,
-                agentId: pick.agentId,
-                ...(pick.model === null ? {} : { model: pick.model }),
-                ...(pick.effort === null ? {} : { effort: pick.effort }),
-              })
-              // One started meanwhile, as a fresh session taking the conversation over does: what was said waits for it.
-              .pipe(Effect.catchTag('SessionRunning', () => Effect.void))
-            return
+            return yield* starts(input.threadId, pick)
           }
           yield* sessions.send(input)
         })
+
+      const starts = (
+        threadId: string,
+        pick: { readonly agentId: string; readonly model: string | null; readonly effort: string | null },
+      ) =>
+        sessions
+          .start({
+            threadId,
+            agentId: pick.agentId,
+            ...(pick.model === null ? {} : { model: pick.model }),
+            ...(pick.effort === null ? {} : { effort: pick.effort }),
+          })
+          // One started meanwhile, as a fresh session taking the conversation over does: what was said waits for it.
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag('SessionRunning', () => Effect.void),
+          )
+
+      /** The coordinators' threads the person's words wait on where no agent was ever started: one that had a session is the sessions'. */
+      const unstarted = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        return yield* sql<{ threadId: string; projectId: string }>`
+          SELECT t.id AS thread_id, t.project_id FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
+          WHERE t.kind = 'coordinator' AND t.waits_for_place IS NULL
+            AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+            AND EXISTS (SELECT 1 FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+              WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
+                AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device'))
+          ORDER BY t.rowid`
+      })
+
+      const carryOn = Effect.gen(function* () {
+        for (const { threadId, projectId } of yield* unstarted)
+          yield* Effect.gen(function* () {
+            const pick = yield* suggested(projectId)
+            // What waits is said to wait by its card, and goes once the person picks one that can run.
+            if (pick !== null && pick.available) yield* starts(threadId, pick)
+          }).pipe(Effect.catchCause((cause) => Effect.logWarning('What waited for a coordinator couldn’t start it', { threadId, cause })))
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read what waits for a coordinator', cause)))
 
       /* ---- The coordinator's tools ---- */
 
@@ -3988,6 +4023,7 @@ export class Coordinator extends Context.Service<
         thread: (projectId) => provide(thread(projectId)),
         suggested: (projectId) => provide(suggested(projectId)),
         say: (input) => provide(say(input)),
+        carryOn: Effect.asVoid(background.fork('Coordinator.carryOn', provide(carryOn), lifetime)),
         holdDraft: (threadId, key, actorId, taskId) => provide(holdDraft(threadId, key, actorId, taskId)),
         reading: (read) =>
           Effect.sync(() => {

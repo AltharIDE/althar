@@ -23,7 +23,7 @@ use super::start::{Abilities, NewSessionOptions, start};
 use super::steering::steers;
 use super::wire::{self, Input, Output, Tap};
 use super::{Asks, Checkpoint, Decides};
-use crate::failures::{AgentError, AgentExited, AgentRequestFailed, Failure};
+use crate::failures::{AgentError, AgentExited, AgentRequestFailed, AgentStartFailed, Failure};
 use crate::processes::{Capture, Exited, Owned, ProcessExit, Processes, SpawnOptions, Told};
 use crate::registry::{LaunchSpec, PermissionMeanings};
 
@@ -90,7 +90,13 @@ pub struct ConnectOptions {
     /// elicitation), so it asks in what it says or decides for itself. It is dropped if the agent withdraws the question
     /// or Althar cancels the turn, and not when the connection closes: a question waits on (ADR-021).
     pub on_question: Option<Asks>,
+    /// Told of the agent's process as soon as it runs, before anything is asked of it: a runtime that goes while an agent
+    /// is slow to answer has its record already. The connection goes on once it is over, and fails where it fails.
+    pub on_spawn: Option<Spawned>,
 }
+
+/// Hears of an agent's process as it is started, and why it can't go on.
+pub type Spawned = Box<dyn FnOnce(ProcessInfo) -> BoxFuture<'static, Result<(), String>> + Send>;
 
 /// The MCP servers an agent can reach.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -334,11 +340,11 @@ impl Connector {
             };
             gone.send_replace(Some(exit));
         };
-        background.fork("an agent's exit", work, going_away);
+        background.run("an agent's exit", work, |_| going_away);
         let tap = Tap::new(capture);
         let hears = Arc::new(Listening(client.clone()));
         let reads = wire::read(output, tap.clone(), rpc.clone(), out.clone(), hears);
-        background.fork("reading an agent", work, reads);
+        background.run("reading an agent", work, |_| reads);
         background.run("writing to an agent", work, |looping| async move {
             // Over with the connection, its queue shut down.
             let _ = wire::write(looping, input, tap, rpc, out).await;
@@ -365,6 +371,16 @@ impl Connector {
             }),
             leaving: self.leaving.clone(),
         };
+        if let (Some(told), Some(process)) = (options.on_spawn, connection.process.clone())
+            && let Err(reason) = told(process).await
+        {
+            connection.close().await;
+            let command = "The agent".to_owned();
+            return Err(AgentError::StartFailed(AgentStartFailed {
+                command,
+                reason,
+            }));
+        }
         let asked = initialize(client.on_question.is_some());
         match client.call("initialize", asked).await {
             Ok(initialized) => connection.info = AgentInfo::of(&initialized),

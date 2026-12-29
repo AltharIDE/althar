@@ -48,6 +48,8 @@ use crate::rules::{Headers, Refusal, Workspace, api_version_refusal, refused_by}
 /// background lane all connections share.
 #[derive(Clone, Debug)]
 pub struct Connection {
+    /// Its own id, no other's while the runtime runs: what is kept of it beside its calls is found by it.
+    pub id: Arc<str>,
     pub identity: ClientIdentity,
     pub workspace: Workspace,
     pub admin_listener: bool,
@@ -57,6 +59,8 @@ pub struct Connection {
 /// What a handler is told of the call it answers (the area traits' `Cx`).
 #[derive(Clone, Debug)]
 pub struct Caller {
+    /// Its connection's own id.
+    pub connection: Arc<str>,
     /// Who makes it, as the connection was taken: never from its payload.
     pub identity: ClientIdentity,
     /// The call's rules, its name among them.
@@ -526,6 +530,7 @@ fn start<H: Router<Caller>>(
     };
     let background = in_background(rules, &headers);
     let caller = Arc::new(Caller {
+        connection: connection.id.clone(),
         identity: connection.identity.clone(),
         rules,
         headers,

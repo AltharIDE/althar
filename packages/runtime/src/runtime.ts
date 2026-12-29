@@ -337,7 +337,10 @@ export const layer = (options: RuntimeLayerOptions) => {
         Context.get(services, Busy).launched,
         Effect.andThen(
           Context.get(services, FollowUps).resume,
-          Effect.andThen(Effect.andThen(sessions.recoverQueued, sessions.recoverGoals), Context.get(services, Shelves).catchUp),
+          Effect.andThen(
+            Effect.andThen(Effect.andThen(sessions.recoverQueued, Context.get(services, Coordinator).carryOn), sessions.recoverGoals),
+            Context.get(services, Shelves).catchUp,
+          ),
         ),
       )
     }),

@@ -10,14 +10,14 @@ import { Changes } from '../workflow/changes/changes'
 import { RetryRefused } from '../kit/errors/errors'
 import type { Instance } from '../store/instance/instance'
 import { Permissions } from '../policy/permissions/permissions'
-import { Questions } from '../policy/permissions/questions'
+import { answerTold, Questions } from '../policy/permissions/questions'
 import { Busy } from '../workflow/busy/busy'
-import * as Runtime from '../runtime'
 import { Coordinator } from '../coordinator/coordinator'
 import { Runs } from '../workflow/runs/runs'
 import { Tasks } from '../workflow/tasks/tasks'
 import { Sessions } from '../sessions/sessions'
 import { Queries } from '../read/queries/queries'
+import { FollowUps } from '../store/records/followUps'
 import { askToFix } from '../agents/installs/startCause'
 import { cancelWaitingTurn } from '../workflow/busy/upNextMoves'
 import type { ApiKit } from './kit'
@@ -44,6 +44,7 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
     const busy = yield* Busy
     const automations = yield* Automations
     const queries = yield* Queries
+    const followUps = yield* FollowUps
     return {
       StartSession: ({ threadId, agentId, model, effort }) =>
         api(
@@ -166,17 +167,23 @@ export const sessionsHandlers = ({ sender, callSender, callAnswersFrom, actorId,
                     }
                     const answered = yield* questions.answer({ envelope: said, sender: answersFrom, attentionId, answers })
                     if (answered.told) return
-                    // The coordinator that asked has gone: the answer is told to the one on its thread next.
-                    yield* coordinator.say({
-                      envelope: yield* Effect.provideContext(
-                        Runtime.envelope('thread.send', { threadId: answered.threadId, answered: attentionId }),
-                        context,
-                      ),
-                      threadId: answered.threadId,
-                      body: answered.body,
-                      disposition: 'after_current',
-                      quiet: true,
-                    })
+                    // The coordinator that asked has gone: the answer is told to the one on its thread next. Where that fails,
+                    // it stays owed with the answer, for the next launch; with none to start now, it is kept in its thread.
+                    const { owed } = answered
+                    const told = owed === undefined ? Effect.void : followUps.forgo(owed)
+                    yield* coordinator
+                      .say({
+                        envelope: yield* Effect.provideContext(answerTold(answered.threadId, attentionId), context),
+                        threadId: answered.threadId,
+                        body: answered.body,
+                        disposition: 'after_current',
+                        quiet: true,
+                      })
+                      .pipe(
+                        Effect.andThen(told),
+                        Effect.tapError((error) => ((error as { _tag?: string })._tag === 'CoordinatorUnavailable' ? told : Effect.void)),
+                        Effect.onError(() => (owed === undefined ? Effect.void : followUps.drop(owed))),
+                      )
                   })
                 : runs.answer({ envelope: said, sender: answersFrom, attentionId, answers })
             // A task's question is answered in the task's turn: stopping it comes first, and the question is withdrawn, or

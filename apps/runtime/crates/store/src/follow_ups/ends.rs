@@ -293,6 +293,28 @@ pub(super) fn counted(ends: &[EndKind]) -> String {
 }
 
 impl End {
+    /// The reactions of the whole runtime with something to do for this very end, where they are fewer than its kind's
+    /// ([`EndKind::followed_by`]): a coordinator's thread has no task, so nothing of a task's runs, changes, helpers, reviews
+    /// or place among the agents follows from its turns and its sessions.
+    pub fn followed_by(&self, of_thread: Option<&str>) -> &'static [&'static str] {
+        if of_thread != Some("coordinator") {
+            // A task's lead told what was answered may have ended since: its runs start it again to read it.
+            if matches!(self, Self::AttentionClosed(_)) {
+                return &["Situations.answered", "Runs.answered"];
+            }
+            return self.kind().followed_by();
+        }
+        match self {
+            // Its agent out of usage, another may take the thread over.
+            Self::TurnEnded(turn) if turn.error_class.as_deref() == Some("usage_limit") => {
+                &["Runs.followUp", "Coordinator.unplanned"]
+            }
+            Self::TurnEnded(_) => &["Coordinator.unplanned"],
+            Self::SessionEnded(_) | Self::TurnStarted(_) => &[],
+            _ => self.kind().followed_by(),
+        }
+    }
+
     /// Its kind.
     pub fn kind(&self) -> EndKind {
         match self {

@@ -10,6 +10,7 @@ use althar_rt_place::agents::models::names::{Named as Model, known_model_name};
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_sessions::briefs::compact::{ContextUsed, context_full};
 use althar_rt_sessions::input::admission::{UnderWay, accepting_of};
+use althar_rt_sessions::input::line_comments::{KeptLineComment, with_line_comments};
 use althar_rt_sessions::lead_choice::LeadChoice;
 use althar_rt_sessions::stand_in::StandIn;
 use althar_rt_sessions::state::prompt::{
@@ -26,6 +27,7 @@ use althar_rt_sessions::worker_wait::{Named, WorkerSystem, worker_name};
 use althar_rt_store::worker_wait::{
     WaitWords, WorkerHeld, WorkerHold, WorkerHolder, away_words, hold_words,
 };
+use althar_wire::generated::LineComment;
 use serde_json::{Value, json};
 
 use common::place::{part, read_as, same};
@@ -270,6 +272,16 @@ fn answered(does: &str, given: &Json) -> Value {
             json!(skills_said(
                 &given.iter().map(String::as_str).collect::<Vec<_>>()
             ))
+        }
+        "comments" => {
+            let comments: Vec<LineComment> = part(given, "comments").unwrap();
+            let kept = comments.into_iter().map(|comment| KeptLineComment {
+                comment,
+                tree: None,
+                head: None,
+            });
+            let kept: Vec<_> = kept.collect();
+            json!(with_line_comments(&field(given, "body"), &kept))
         }
         "full" => json!(context_full(context(given), is(given, "lead"))),
         "places" => places(given),

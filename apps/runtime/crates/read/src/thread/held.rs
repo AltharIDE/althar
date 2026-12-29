@@ -33,16 +33,3 @@ pub trait HeldSessions: Send + Sync {
     /// Who takes a thread over, while the session it was on is let go of for it.
     fn handing_over(&self, thread_id: &str) -> Option<LeadChoice>;
 }
-
-/// A runtime with no sessions of its own.
-pub struct NothingHeld;
-
-impl HeldSessions for NothingHeld {
-    fn on(&self, _: &str) -> Option<Held> {
-        None
-    }
-
-    fn handing_over(&self, _: &str) -> Option<LeadChoice> {
-        None
-    }
-}

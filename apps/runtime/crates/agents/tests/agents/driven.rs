@@ -430,6 +430,7 @@ pub async fn heard(case: Case, connector: &Connector, transport: Transport) -> V
         permissions: case.permissions,
         fails_in_text: case.fails_in_text,
         on_question,
+        on_spawn: None,
     });
     let mut steps = Vec::new();
     let mut between = Between::default();

@@ -128,6 +128,7 @@ async fn served<R: Router<Caller>>(
     let (client, server) = tokio::io::duplex(1 << 20);
     let (server_reader, server_writer) = tokio::io::split(server);
     let connection = Connection {
+        id: "one".into(),
         identity: identity(role, device),
         workspace: Workspace {
             person_id: PERSON.into(),

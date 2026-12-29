@@ -1,8 +1,9 @@
-import { knownModelName } from '@althar/contracts'
+import { knownModelName, type LineComment } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 
+import { withLineComments } from '../../src/connections/codeHosts/lineComments'
 import { contextFull } from '../../src/sessions/briefs/compact'
 import { acceptingOf } from '../../src/sessions/input/admission'
 import { forTask, type StandIn } from '../../src/sessions/standIn'
@@ -130,6 +131,40 @@ describe('what a turn says', () => {
     },
   )
   cases<string>('passed on by', passedOnOf, { 'no one': 'Look at this.', 'a lead of no title': 'The lead of “” passes this on:\n\nWords' })
+})
+
+describe('what the person says of a diff', () => {
+  const line = (path: string, code: LineComment['code'], more: Partial<LineComment> = {}): LineComment => ({
+    path,
+    side: 'new',
+    start: 12,
+    end: 12 + code.length - 1,
+    code,
+    note: 'Use the shared one.',
+    ...more,
+  })
+  const added = (text: string) => ({ kind: 'added' as const, text })
+  type Commented = { readonly body: string; readonly comments: ReadonlyArray<LineComment> }
+  cases<Commented>('comments', ({ body, comments }) => withLineComments(body, comments), {
+    none: { body: ' As it was. ', comments: [] },
+    'one of a line': { body: ' Look at this.\n', comments: [line('src/router.ts', [added('const limit = 5')])] },
+    'several, with no words of their own': {
+      body: ' \n',
+      comments: [
+        line('README', [added('Words'), { kind: 'context', text: 'More' }]),
+        line('.env', [added('A=1')], { note: ' \n' }),
+        line('a.b/c.TSX', [added('```ts'), added('a ```` b')]),
+        line('odd.no such', [added('')]),
+      ],
+    },
+    'on lines taken out': {
+      body: 'Why?',
+      comments: [
+        line('src/old.ts', [{ kind: 'removed', text: 'const wait = 1' }], { side: 'old', under: 2 }),
+        line('src/new.ts', [{ kind: 'removed', text: 'a' }, added('b'), { kind: 'context', text: '' }]),
+      ],
+    },
+  })
 })
 
 describe('what an agent is told of itself', () => {

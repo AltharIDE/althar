@@ -74,7 +74,7 @@ const codexVersion = () => {
 }
 
 /** The agents' commands in the home's `bin`: Claude Code's and Codex's in packages of theirs, whose versions are read. */
-const programs = {
+export const programs = {
   '~/programs': {
     files: {
       'claude/claude': CLAUDE,

@@ -5,9 +5,9 @@
 //! work item is done. A launch that stops before then leaves it owed, and the next, of either runtime, gives it again once
 //! every reaction listens, saying so (`after_restart`): those go first, in the order they were owed.
 //!
-//! While this runtime hasn't every reaction the TypeScript has to a kind of end ([`EndKind::followed_by`]), it takes none
-//! an earlier launch owed of that kind, and one of its own stays owed once the reactions here have had it: doing part of
-//! what follows and calling it done would lose the rest.
+//! While this runtime hasn't every reaction the TypeScript has to an end ([`End::followed_by`]), it takes none such an
+//! earlier launch owed, and one of its own stays owed once the reactions here have had it: doing part of what follows and
+//! calling it done would lose the rest.
 
 mod ends;
 
@@ -22,6 +22,7 @@ use std::time::Duration;
 use althar_domain::{Timestamp, kinds};
 use althar_kit::background::{Background, First, Latch, Scope, Work};
 use althar_kit::js;
+use althar_record::rusqlite::Connection;
 use althar_record::rusqlite::types::{Null, Value};
 use althar_record::{Ledger, WriteError, Writing, set, sql};
 use futures_util::FutureExt;
@@ -35,7 +36,7 @@ pub use ends::{
 };
 
 use crate::acts::ActError;
-use crate::reads::rows;
+use crate::reads::{first, rows};
 use crate::redact::redact;
 
 /// How long a launch holds what it owes: a lease nothing reads yet, as a launch's own is never taken from it, and an
@@ -77,8 +78,10 @@ pub struct Owed {
 struct Left {
     /// Its work item; none for an end owed nothing.
     id: Option<String>,
-    /// Every reaction there is to it was given it.
-    whole: bool,
+    end: End,
+    /// The reactions given it, by name; none where nothing follows from it after all. While one there is to it wasn't, it
+    /// stays owed.
+    given: Option<Vec<&'static str>>,
     going: Mutex<Going>,
 }
 
@@ -93,7 +96,6 @@ pub struct Given {
     /// Owed by an earlier launch, which stopped before all that follows from it was done: some of it may be done already.
     pub after_restart: bool,
     left: Arc<Left>,
-    end: End,
 }
 
 /// Work handed on once all that follows from its end is done: it would be marked done again, with what failed of it.
@@ -105,6 +107,9 @@ pub struct HandedOnLate {
     name: String,
     of: &'static str,
 }
+
+/// The reactions there are to an end, by the kind of thread it is on.
+type FollowedBy = fn(&End, Option<&str>) -> &'static [&'static str];
 
 type React = Box<dyn Fn(End, Given) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
@@ -131,7 +136,7 @@ struct Shared {
     launch_id: String,
     /// The runtime's threads, which work owed on the writer's is started on.
     handle: Handle,
-    followed_by: fn(EndKind) -> &'static [&'static str],
+    followed_by: FollowedBy,
     reactions: Mutex<Vec<Arc<Reaction>>>,
     /// Open once what an earlier launch owed has been given again.
     resumed: Latch,
@@ -155,17 +160,17 @@ impl Drop for Over {
 impl FollowUps {
     /// What this launch owes and what an earlier one did, its work in `scope`. It must be made within a tokio runtime.
     pub fn new(ledger: Ledger, background: Background, scope: Scope, launch_id: String) -> Self {
-        Self::followed(ledger, background, scope, launch_id, EndKind::followed_by)
+        Self::followed(ledger, background, scope, launch_id, End::followed_by)
     }
 
-    /// As [`FollowUps::new`], with the reactions each kind of end has named by `followed_by`, for a test of its own.
+    /// As [`FollowUps::new`], with the reactions each end has named by `followed_by`, for a test of its own.
     #[doc(hidden)]
     pub fn followed(
         ledger: Ledger,
         background: Background,
         scope: Scope,
         launch_id: String,
-        followed_by: fn(EndKind) -> &'static [&'static str],
+        followed_by: FollowedBy,
     ) -> Self {
         let sweeping = ledger.clone();
         background.every(
@@ -241,7 +246,8 @@ impl FollowUps {
     pub fn forgo(&self, owed: Owed) {
         self.done(Arc::new(Left {
             id: Some(owed.id.clone()),
-            whole: true,
+            end: owed.end.clone(),
+            given: None,
             going: Mutex::new(Going {
                 count: 0,
                 failed: Vec::new(),
@@ -302,18 +308,18 @@ impl FollowUps {
             if going.count == 0 {
                 return Err(HandedOnLate {
                     name: name.to_owned(),
-                    of: given.end.kind().one(),
+                    of: given.left.end.kind().one(),
                 });
             }
             going.count += 1;
         }
-        let (on, left, end) = (self.clone(), given.left.clone(), given.end.clone());
+        let (on, left) = (self.clone(), given.left.clone());
         let (named, after_restart) = (name.to_owned(), given.after_restart);
         let work = work.map(|done| done.map_err(|error| error.to_string()));
         // Stopped as the runtime closes, it goes no further than its await, and leaves what follows owed.
         let counted = async move {
             if let Err(why) = whole(work).await {
-                on.failed(&left, &named, &end, after_restart, &why);
+                on.failed(&left, &named, after_restart, &why);
             }
             on.ended(&left);
         };
@@ -323,10 +329,7 @@ impl FollowUps {
     /// At launch, once every reaction listens: what an earlier launch owed and didn't finish, given again. Until it has, and
     /// those are over for a reaction, nothing of this launch's runs for it.
     pub async fn resume(&self) {
-        let kinds: Vec<EndKind> = (EndKind::ALL.into_iter())
-            .filter(|kind| self.is_whole(*kind))
-            .collect();
-        match self.taken(kinds).await {
+        match self.taken().await {
             Ok(again) => {
                 for (id, end) in &again {
                     self.give(end, Some(id.clone()), true);
@@ -348,14 +351,14 @@ impl FollowUps {
         self.shared.resumed.open();
     }
 
-    /// What earlier launches owed of these kinds, this launch's now: one that stops before it is done leaves it to the next,
-    /// which counts another attempt.
-    async fn taken(&self, kinds: Vec<EndKind>) -> Result<Vec<(String, End)>, ActError> {
-        let launch_id = self.shared.launch_id.clone();
+    /// What earlier launches owed and this one has every reaction to, this launch's now: one that stops before it is done
+    /// leaves it to the next, which counts another attempt.
+    async fn taken(&self) -> Result<Vec<(String, End)>, ActError> {
+        let (on, launch_id) = (self.clone(), self.shared.launch_id.clone());
         self.shared
             .ledger
             .write(None, move |writing| {
-                let of = names(&kinds);
+                let of = names(&EndKind::ALL);
                 let owed: Vec<(String, String, String, i64)> =
                     writing.read::<_, ActError>(|connection| {
                         let owed = rows(
@@ -370,8 +373,22 @@ impl FollowUps {
                     })?;
                 let mut again = Vec::new();
                 for (id, kind, payload, attempts) in owed {
-                    let end = EndKind::of_str(&kind)
-                        .and_then(|kind| End::read(kind, &payload).ok());
+                    let kind_of = EndKind::of_str(&kind);
+                    let end = kind_of.and_then(|kind| End::read(kind, &payload).ok());
+                    let whole = match &end {
+                        Some(end) => {
+                            let given = on.names_of_takers(end.kind());
+                            writing.read(|connection| on.is_whole(connection, end, &given))?
+                        }
+                        // Whose it is can't be read: only a runtime with every reaction to its kind says so.
+                        None => kind_of.is_some_and(|kind| {
+                            let given = on.names_of_takers(kind);
+                            kind.followed_by().iter().all(|name| given.contains(name))
+                        }),
+                    };
+                    if !whole {
+                        continue;
+                    }
                     let (at, until) = held(writing)?;
                     let Some(end) = end else {
                         writing.change(&id, &set!("work_items";
@@ -406,12 +423,21 @@ impl FollowUps {
             .collect()
     }
 
-    /// Whether every reaction there is to a kind of end listens here.
-    fn is_whole(&self, kind: EndKind) -> bool {
-        let takers = self.takers(kind);
-        (self.shared.followed_by)(kind)
-            .iter()
-            .all(|name| takers.iter().any(|reaction| reaction.name == *name))
+    fn names_of_takers(&self, kind: EndKind) -> Vec<&'static str> {
+        self.takers(kind).iter().map(|taker| taker.name).collect()
+    }
+
+    /// Whether every reaction there is to an end is one of those `given` it.
+    fn is_whole(
+        &self,
+        connection: &Connection,
+        end: &End,
+        given: &[&str],
+    ) -> Result<bool, ActError> {
+        let of = "SELECT kind FROM threads WHERE id = ?1";
+        let kind: Option<String> = first(connection, of, [end.thread_id()], |row| row.get(0))?;
+        let followed_by = (self.shared.followed_by)(end, kind.as_deref());
+        Ok(followed_by.iter().all(|name| given.contains(name)))
     }
 
     /// Gives an end to every reaction listening now that takes it.
@@ -419,7 +445,8 @@ impl FollowUps {
         let takers = self.takers(end.kind());
         let left = Arc::new(Left {
             id,
-            whole: self.is_whole(end.kind()),
+            end: end.clone(),
+            given: Some(takers.iter().map(|taker| taker.name).collect()),
             going: Mutex::new(Going {
                 count: takers.len(),
                 failed: Vec::new(),
@@ -453,12 +480,11 @@ impl FollowUps {
             let given = Given {
                 after_restart,
                 left: left.clone(),
-                end: end.clone(),
             };
             // One that panics as it is asked is caught as one that panics while it works.
-            let asked = async { (taken.react)(end.clone(), given).await };
+            let asked = async { (taken.react)(end, given).await };
             if let Err(why) = whole(asked).await {
-                on.failed(&left, taken.name, &end, after_restart, &why);
+                on.failed(&left, taken.name, after_restart, &why);
             }
             on.ended(&left);
         };
@@ -501,8 +527,8 @@ impl FollowUps {
 
     /// A reaction, or the work it handed on, failed: said in the log with the follow-up and its thread, and kept on its work
     /// item. The end is done with it all the same, so it isn't given again.
-    fn failed(&self, left: &Left, name: &str, end: &End, after_restart: bool, why: &str) {
-        let said = line(why);
+    fn failed(&self, left: &Left, name: &str, after_restart: bool, why: &str) {
+        let (said, end) = (line(why), &left.end);
         tracing::warn!(
             followUp = left.id,
             thread = end.thread_id(),
@@ -517,36 +543,40 @@ impl FollowUps {
     /// Marked done, by name, as work of its own from the moment nothing of it is left, with what of it failed. One a
     /// reaction not here yet follows too stays owed.
     fn done(&self, left: Arc<Left>) {
-        let (Some(id), true) = (left.id.clone(), left.whole) else {
+        let Some(id) = left.id.clone() else {
             return;
         };
         let failed = locked(&left.going).failed.join("; ");
-        let ledger = self.shared.ledger.clone();
+        let (on, ledger) = (self.clone(), self.shared.ledger.clone());
         let _on = self.shared.handle.enter();
         self.shared
             .background
             .fork("FollowUps.done", &self.shared.scope, async move {
                 let done = ledger
                     .write(None, move |writing| {
+                        if let Some(given) = &left.given
+                            && !writing
+                                .read(|connection| on.is_whole(connection, &left.end, given))?
+                        {
+                            return Ok(());
+                        }
                         let failed = if failed.is_empty() {
                             Value::Null
                         } else {
                             Value::Text(failed)
                         };
-                        writing.change(
-                            &id,
-                            &set!("work_items";
-                                "state" => "done".to_owned(),
-                                "claimed_by_instance_id" => Null,
-                                "lease_expires_at" => Null,
-                                "last_error" => failed,
-                                "updated_at" => writing.timestamp()?,
-                            ),
-                        )
+                        let done = set!("work_items";
+                            "state" => "done".to_owned(),
+                            "claimed_by_instance_id" => Null,
+                            "lease_expires_at" => Null,
+                            "last_error" => failed,
+                            "updated_at" => writing.timestamp()?,
+                        );
+                        writing.change(&id, &done)?;
+                        Ok::<_, ActError>(())
                     })
                     .await;
                 if let Err(error) = done {
-                    let error: WriteError = error;
                     tracing::warn!(error = %error, "Could not mark what followed a change done");
                 }
             });
