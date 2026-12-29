@@ -139,7 +139,6 @@
     "TurnOnAutomation",
     "UndoAutomationChange",
     "UndoSettingChange",
-    "UndoTurn",
     "UnlinkCloudProvider",
     "UpdateWorker",
     "WatchAttention",

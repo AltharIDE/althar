@@ -2,7 +2,10 @@
 //! packages/contracts/src/words/errorWords.ts).
 
 use althar_kit::attachments::{FILE_BYTES, FOLDER_ENTRIES, MESSAGE_BYTES, MESSAGE_FILES};
-use althar_kit::errors::{ErrorCode as Code, FileRefusal, ImageRefusal, PersonRequiredWhy};
+use althar_kit::errors::{
+    ErrorCode as Code, FileRefusal, GoalRefusedWhy, ImageRefusal, PersonRequiredWhy, UndoRefusedWhy,
+};
+use althar_rt_sessions::goals::GOAL_LENGTH;
 use althar_rt_sessions::input::images::{IMAGE_BYTES, MESSAGE_IMAGES};
 use althar_words::args::{Image, Sent};
 use althar_words::words;
@@ -67,7 +70,53 @@ pub fn code_words(code: &Code) -> Option<String> {
                 FileRefusal::Unknown => None,
             };
         }
+        Code::GoalRefused { why } => return goal_refused(*why),
+        Code::UndoRefused { why, files } => return undo_refused(*why, files),
         _ => return None,
     };
     Some(said.to_owned())
+}
+
+fn goal_refused(why: GoalRefusedWhy) -> Option<String> {
+    let said = words().errors.workspace.goal_refused;
+    let said = match why {
+        GoalRefusedWhy::NotTask => said.not_task,
+        GoalRefusedWhy::Length => return Some(said.length(GOAL_LENGTH as f64)),
+        GoalRefusedWhy::Closed => said.closed,
+        GoalRefusedWhy::Attachments => said.attachments,
+        GoalRefusedWhy::Unknown => return None,
+    };
+    Some(said.to_owned())
+}
+
+/// Why a turn isn't undone, with the files it concerns after it.
+fn undo_refused(why: UndoRefusedWhy, files: &[String]) -> Option<String> {
+    let work = words().errors.work;
+    let said = work.undo_refused;
+    let said = match why {
+        UndoRefusedWhy::StopFirst => said.stop_first,
+        UndoRefusedWhy::NotUndoable => said.not_undoable,
+        UndoRefusedWhy::Busy => said.busy,
+        UndoRefusedWhy::SharedFolder => said.shared_folder,
+        UndoRefusedWhy::Unread => said.unread,
+        UndoRefusedWhy::NoCheckpoint => said.no_checkpoint,
+        UndoRefusedWhy::IncompleteCheckpoint => said.incomplete_checkpoint,
+        UndoRefusedWhy::FoldersMoved => said.folders_moved,
+        UndoRefusedWhy::EditedBetween => said.edited_between,
+        UndoRefusedWhy::Changed => said.changed,
+        UndoRefusedWhy::Outside => said.outside,
+        UndoRefusedWhy::FolderChanged => said.folder_changed,
+        UndoRefusedWhy::FileChanged => said.file_changed,
+        UndoRefusedWhy::Unchecked => said.unchecked,
+        UndoRefusedWhy::BranchChanged => said.branch_changed,
+        UndoRefusedWhy::Edited => said.edited,
+        UndoRefusedWhy::Staged => said.staged,
+        UndoRefusedWhy::Link => said.link,
+        UndoRefusedWhy::Unrestored => said.unrestored,
+        UndoRefusedWhy::InterruptedBranch => said.interrupted_branch,
+        UndoRefusedWhy::InterruptedFiles => said.interrupted_files,
+        UndoRefusedWhy::Unknown => return None,
+    };
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    Some(work.undo_files(said, &files))
 }

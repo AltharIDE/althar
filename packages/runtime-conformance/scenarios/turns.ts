@@ -44,6 +44,20 @@ export const turns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'an undo of a coordinator’s turn, and of a message that isn’t there, refused',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'They still are.' }]] },
+    steps: [
+      ...opened,
+      said('What are amounts in?'),
+      goesBy,
+      { call: 'UndoTurn', with: { itemId: '$last.said' }, refused: true },
+      { call: 'UndoTurn', with: { itemId: 'item_missing' }, refused: true },
+      said('Are they still?'),
+      goesBy,
+    ],
+  },
+  {
     name: 'what is said while an agent works, queued, taken back and said now',
     seed: 'opened',
     turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }, { say: 'And the tests.' }], [{ say: 'Rounded.' }]] },

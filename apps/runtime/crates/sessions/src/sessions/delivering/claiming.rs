@@ -10,7 +10,7 @@ use althar_record::{Fact, Writing, fields, set};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
-use super::super::Core;
+use super::super::{Core, locked};
 use super::super::running::{Running, TurnNow};
 use super::choosing::Input;
 use super::telling::Ready;
@@ -77,8 +77,10 @@ impl Core {
         let chosen = &ready.chosen;
         let (project_id, thread_id) = (running.project_id(), running.thread_id());
         let as_chosen = writing.read(|connection| {
-            // The whole burst again, with one whose attachments are still being prepared.
-            if self.batches.pending(thread_id)
+            // Not once an undo takes the thread back. The whole burst again, with one whose attachments are still being
+            // prepared.
+            if locked(&self.undoing).contains_key(thread_id)
+                || self.batches.pending(thread_id)
                 || (chosen.idle && !self.idle_can_start(connection, running)?)
                 || still_waits(connection, running)? != chosen.waited
             {

@@ -44,6 +44,7 @@ mod starting_over;
 mod stopping;
 mod supervising;
 pub mod switching;
+mod undoing;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

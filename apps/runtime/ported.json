@@ -1058,9 +1058,11 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"]
     },
     "packages/runtime/tests/sessions/turns/turnUndo.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],
-      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"],
-      "owed": "What is put back once is held; a session that waits for it before it starts, and a running turn refused, come with sessions and turns (R3)."
+      "rust": [
+        "apps/runtime/crates/sessions/tests/undo.rs",
+        "apps/runtime/crates/sessions/tests/live/undoing.rs"
+      ],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/undo.json"]
     },
     "packages/runtime/tests/sessions/turns/turnUndoSafety.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/undo.rs"],

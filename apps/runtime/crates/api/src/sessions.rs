@@ -14,6 +14,7 @@ use althar_rt_place::policy::permissions::Answer;
 use althar_rt_place::policy::questions::{Answered as Question, QuestionAnswered};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::{Asked, NotStarted};
+use althar_rt_sessions::turns::checkpoints::UndoError;
 use althar_rt_store::decided_from::Sender;
 use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
@@ -22,7 +23,7 @@ use althar_rules::always::AlwaysScope;
 use althar_wire::generated::{
     AlwaysScope as WireScope, AnswerPayload, AnswerPayloadDecision, AnswerQuestionPayload,
     ApiError, ClientRole, CompactContextPayload, InterruptPayload, StartSessionPayload,
-    StopSessionPayload, TryAgainPayload,
+    StopSessionPayload, TryAgainPayload, UndoTurnPayload, UndoTurnResult, UndoTurnResultMessage,
 };
 use althar_wire::server::{Answered, Failure};
 
@@ -129,6 +130,32 @@ pub async fn stop_session(asked: Commanded<StopSessionPayload>) -> Answered<()> 
     (run_here(&asked.services, thread_id).await).map_err(asked.failed())?;
     let stopped = asked.services.sessions.stop(thread_id);
     stopped.await.map_err(asked.failed())
+}
+
+/// `UndoTurn`: a turn of a task's, and the conversation after it. It starts nothing, so it is served wherever its lead runs.
+pub async fn undo_turn(asked: Commanded<UndoTurnPayload>) -> Answered<UndoTurnResult> {
+    let item_id = asked.payload.item_id.as_str();
+    let said = asked.envelope("thread.undo_turn", fields! { "itemId" => item_id });
+    let undone = asked.services.sessions.undo_turn(said, item_id).await;
+    let undone = undone.map_err(|error| {
+        asked.failed()(match error {
+            UndoError::Act(error) => error,
+            UndoError::Git(failed) => ReadError::from(failed).into(),
+        })
+    })?;
+    let given = undone.messages.into_iter().map(|one| UndoTurnResultMessage {
+        text: one.text,
+        links: one.links,
+        pictures: one.pictures,
+        files: one.files,
+        ..Default::default()
+    });
+    Ok(UndoTurnResult {
+        messages: given.collect(),
+        prompt: undone.prompt,
+        restored: undone.restored,
+        ..Default::default()
+    })
 }
 
 /// `TryAgain`.

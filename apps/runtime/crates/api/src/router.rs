@@ -330,6 +330,7 @@ served! {
     command TakeBack => sending::take_back;
     command Interrupt => sessions::interrupt;
     command StopSession => sessions::stop_session;
+    command UndoTurn gives("prompt", "restored", "messages", "text", "links", "pictures", "files") => sessions::undo_turn;
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
     command Answer => sessions::answer;
