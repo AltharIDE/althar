@@ -15,7 +15,7 @@ import { Queries } from '../../../src/read/queries/queries'
 import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
+import { fakeConnectors, HOST, hosted, items, repository, runtime, until } from '../../support/support'
 
 /*
  * A running task moves between a worktree and Local (a task is a conversation
@@ -146,6 +146,43 @@ describe('moving a running task', () => {
       assert.strictEqual(git(back.path, 'rev-parse', '--abbrev-ref', 'HEAD'), before.branch)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  it.live('leaves its worktree where a submodule in it holds what is nowhere else, not committed or pushed nowhere', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const path = repository()
+      const cloning = ['-c', 'protocol.file.allow=always', 'submodule']
+      git(path, ...cloning, 'add', '-q', repository(), 'library')
+      git(path, 'config', '-f', '.gitmodules', 'submodule.library.ignore', 'untracked')
+      git(path, ...as, 'commit', '-q', '-a', '-m', 'Use the library')
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path })
+      const made = (title: string) =>
+        Effect.gen(function* () {
+          const envelope = yield* Runtime.envelope('task.create', { title })
+          const task = yield* projects.createTask({ envelope, projectId: project.projectId, title })
+          git(task.worktree, ...cloning, 'update', '-q', '--init')
+          return task
+        })
+      const said = (threadId: string, why: string) =>
+        Effect.map(items(threadId), (all) =>
+          assert.isTrue(all.some((item) => item.kind === 'notice' && String(item.content.description).startsWith(`${why}. It is at `))),
+        )
+      // Changed there, and not committed: nothing of it can be committed in the project.
+      const changed = yield* made('Change the library')
+      writeFileSync(join(changed.worktree, 'library', 'README.md'), 'Changed\n')
+      assert.deepStrictEqual(yield* move(changed.taskId, 'checkout'), { kind: 'moved' })
+      assert.isTrue(existsSync(join(changed.worktree, 'library', 'README.md')))
+      yield* said(changed.threadId, 'library has uncommitted changes there')
+      assert.deepStrictEqual(yield* move(changed.taskId, 'worktree'), { kind: 'moved' })
+
+      const committed = yield* made('Commit in the library')
+      git(join(committed.worktree, 'library'), ...as, 'commit', '-q', '--allow-empty', '-m', 'Pushed nowhere')
+      git(committed.worktree, ...as, 'commit', '-q', '-a', '-m', 'Move the library on')
+      assert.deepStrictEqual(yield* move(committed.taskId, 'checkout'), { kind: 'moved' })
+      assert.isTrue(existsSync(join(committed.worktree, 'library', 'README.md')))
+      yield* said(committed.threadId, 'A submodule in it has commits pushed nowhere')
+    }).pipe(Effect.provide(runtime())),
+  )
 
   it.live('waits out of Local while the checkout has the person’s changes, and moves once they’re committed', () => {
     const { working, github } = onGitHub()

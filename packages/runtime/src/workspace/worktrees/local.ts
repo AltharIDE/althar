@@ -40,6 +40,7 @@ import {
   untrackedFiles,
 } from '../../kit/git/git'
 import { ALTHAR, committerIdentity } from '../../kit/git/commitIdentity'
+import { commitsInSubmodules, uncommittedWhole } from '../../kit/git/submodules'
 import { Instance } from '../../store/instance/instance'
 import { branchName, prepareWorktree, startCommitOf, towardHere } from '../projects/projects'
 import { startOf } from '../projects/startsFrom'
@@ -336,7 +337,7 @@ export const toWorktree = (spot: Spot) =>
   })
 
 /** What a worktree holds that would go with its folder, as its thread says it; null where nothing would. */
-const heldIn = (path: string) =>
+const heldIn = ({ path, baseCommit }: Pick<Spot, 'path' | 'baseCommit'>) =>
   Effect.gen(function* () {
     // Said outright, as a repository's config can have `status` leave new files and a submodule's changes out.
     const changed = yield* gitExactly(
@@ -348,14 +349,18 @@ const heldIn = (path: string) =>
       '--untracked-files=normal',
       '--ignore-submodules=none',
     )
-    const files = changed
+    const said = changed
       .split('\0')
       .filter((line) => line !== '')
       .map((line) => line.slice(3))
+    // And what a submodule's own config, or its not being checked out, keeps git from saying.
+    const files = said.length > 0 ? said : yield* uncommittedWhole(path)
     if (files.length > 0) return `${listed(files)} ${files.length === 1 ? 'has' : 'have'} uncommitted changes there`
     // `--all` would count this worktree's own HEAD.
     const commits = yield* git(path, 'rev-list', '--max-count=1', 'HEAD', '--not', '--glob=refs/*')
-    return commits === '' ? null : 'It has commits on no branch'
+    if (commits !== '') return 'It has commits on no branch'
+    // A worktree keeps its submodules' repositories for itself.
+    return (yield* commitsInSubmodules(path, baseCommit)) === 0 ? null : 'A submodule in it has commits pushed nowhere'
   })
 
 /**
@@ -369,7 +374,7 @@ const letGo = (spot: Spot) =>
   Effect.gen(function* () {
     if (!there(spot.path)) return null
     const unknown = 'Git couldn’t remove it'
-    const held = yield* heldIn(spot.path).pipe(Effect.orElseSucceed(() => unknown))
+    const held = yield* heldIn(spot).pipe(Effect.orElseSucceed(() => unknown))
     const why =
       held ??
       (yield* removeWorktree(spot.repository, spot.path).pipe(
@@ -829,6 +834,8 @@ const commitLeft = (spot: Spot) =>
   Effect.gen(function* () {
     if ((yield* uncommittedFiles(spot.path)).length === 0) return
     yield* git(spot.path, 'add', '-A')
+    // What a submodule hasn't committed isn't the project's to commit: it stays where it is, and the worktree with it.
+    if ((yield* git(spot.path, 'diff', '--cached', '--name-only', '--ignore-submodules=dirty', 'HEAD')) === '') return
     const message = 'Work in progress, as the task moved to Local'
     const { as, warning } = yield* committerIdentity(spot.path)
     if (warning !== null) yield* say(spot, warning)
