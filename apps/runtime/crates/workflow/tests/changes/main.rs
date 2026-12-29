@@ -10,6 +10,7 @@ mod closing;
 mod describing;
 mod listening;
 mod merged;
+mod merging;
 mod moved;
 mod moving;
 mod opening;

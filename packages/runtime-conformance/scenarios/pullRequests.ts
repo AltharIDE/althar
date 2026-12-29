@@ -32,6 +32,9 @@ const follows = (n: number, seen: Readonly<Record<string, unknown>> = {}): Put =
   return { into: 'external_links', row: { id: `xlink_${String(n).repeat(32)}`, ...on, ...named, ...kept } }
 }
 
+/** The person's Merge of one of the task's pull requests, at the head the harness's GitHub has it at. */
+const merging = (n: number) => ({ taskId: '$task.id', head: `head-${n}`, url: `https://github.test/kestrel/api/pull/${n}` })
+
 /** A round of the task's lead resolving the conflict its pull request has, or waiting on the checks of what it pushed. */
 const resolves = (n: number, state: 'resolving' | 'checking'): Put => {
   const at = '2026-12-01T09:00:00.000Z'
@@ -235,6 +238,44 @@ export const pullRequests: ReadonlyArray<Scenario> = [
       { do: 'advance', ms: 30_000 },
       { host: [{ act: 'push', number: 2 }] },
       { do: 'advance', ms: 30_000 },
+    ],
+  },
+  {
+    name: 'a task’s pull requests merged as the person says: refused, its head moved, a draft, and through its queue',
+    seed: 'fresh',
+    folders,
+    steps: [
+      { watch: [] },
+      { call: 'ConnectToken', with: { product: 'github', token }, keep: 'connection' },
+      {
+        host: [
+          { act: 'open', path, title: 'Retry checkout', author: 'sam', draft: true },
+          { act: 'open', path, title: 'Send receipts', author: 'sam' },
+        ],
+      },
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.api' }, keep: 'folder' },
+      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+      // What a lead left on its branch is the person's to push: what Althar does before a merge comes with sessions.
+      { call: 'SetProjectRules', with: { projectId: '$project.id', expectedRevision: 1, resolveConflicts: false, pushCommits: false } },
+      { call: 'CreateTask', with: { projectId: '$project.id', title: 'Retry checkout' }, keep: 'task' },
+      { watch: ['$task.threadId'] },
+      { call: 'Merge', with: merging(1), refused: true },
+      { beside: [follows(1, { draft: true }), follows(2)] },
+      { do: 'advance', ms: 30_000 },
+      { call: 'Merge', with: { ...merging(1), head: 'f'.repeat(40) }, refused: true },
+      { host: [{ act: 'fail', method: 'merge', reason: 'rejected' }] },
+      { call: 'Merge', with: merging(1), refused: true },
+      { call: 'Merge', with: merging(1), command: 'merge' },
+      { call: 'Merge', with: merging(1), command: 'merge' },
+      { call: 'Merge', with: merging(1) },
+      { do: 'advance', ms: 30_000 },
+      { host: [{ act: 'queues' }] },
+      { call: 'Merge', with: merging(2) },
+      { call: 'Merge', with: merging(2) },
+      { call: 'Merge', with: { ...merging(2), bypassQueue: true }, refused: true },
+      { host: [{ act: 'merge', number: 2 }] },
+      { do: 'advance', ms: 30_000 },
+      { call: 'Merge', with: merging(2) },
     ],
   },
   {

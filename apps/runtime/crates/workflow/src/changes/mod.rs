@@ -18,6 +18,7 @@ mod kept;
 pub mod lead;
 mod look;
 mod merged;
+pub mod merging;
 mod next_branch;
 mod open_change;
 mod opening;
@@ -320,6 +321,36 @@ impl Changes {
         self.asked(cause, "Changes.markReady", task_id, move |of, task_id| async move {
             of.listening.mark_ready(&task_id, url.as_deref()).await
         })
+        .await
+    }
+
+    /// Merges the task's pull request at the head the person saw, with those beneath it in its stack; `without_queue`, past its
+    /// target's merge queue. One merged is listened to a last time once the task is let go of.
+    pub async fn merge(
+        &self,
+        cause: Cause,
+        task_id: String,
+        (head, url): (String, Option<String>),
+        without_queue: bool,
+    ) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Changes.merge",
+            task_id,
+            move |of, task_id| async move {
+                let mut after = Vec::new();
+                let listening = &of.listening;
+                let merging =
+                    listening.merge((&task_id, &head), url.as_deref(), without_queue, &mut after);
+                let merged = merging.await;
+                for one in after {
+                    let its = of.clone();
+                    let following = async move { its.listening.after_merge(one).await };
+                    (listening.background).fork("Changes.afterMerge", &listening.scope, following);
+                }
+                merged
+            },
+        )
         .await
     }
 

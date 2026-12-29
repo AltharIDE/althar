@@ -1889,6 +1889,10 @@
       "rust": ["apps/runtime/crates/workflow/tests/changes/moving.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
       "owed": "Which branches a lead switched to become changes of their own as its turn ends, `followBranches`, comes with sessions."
+    },
+    "packages/runtime/tests/workflow/changes/changesMergeNeeds.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/merging.rs"],
+      "owed": "Merging past a queue is held; what merging needs, read again only as something happens on it, reaching the board as one list, isn't yet."
     }
   }
 }

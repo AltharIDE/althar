@@ -2,10 +2,13 @@
 
 use althar_wire::generated::{
     ClosePullRequestPayload, ClosePullRequestSuccess, MarkReadyPayload, MergeNotePayload,
-    MergeNoteSuccess, OpenChangePayload, PushBranchPayload, PushPayload, RefreshTaskPayload,
-    ReplacePullRequestPayload, StopListeningPayload,
+    MergeNoteSuccess, MergePayload, OpenChangePayload, PushBranchPayload, PushPayload,
+    RefreshTaskPayload, ReplacePullRequestPayload, StopListeningPayload,
 };
 use althar_wire::server::Answered;
+
+use althar_kit::errors::{ChangeRefusedWhy, ErrorCode};
+use althar_rt_store::ActError;
 
 use crate::commanded::Commanded;
 use crate::errors::change_failed;
@@ -84,6 +87,33 @@ pub async fn push_branch(asked: Commanded<PushBranchPayload>) -> Answered<()> {
     let heads = heads.into_iter().map(|one| (one.repository, one.head));
     let pushed = (asked.services.changes).push_branch(cause, task_id, heads.collect());
     pushed.await.map_err(change_failed(asked.caller.rules.tag))
+}
+
+/// `Merge`. With how what waits goes too, it is a Ship's, which comes with sessions.
+pub async fn merge(asked: Commanded<MergePayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let given = asked.payload;
+    let without_queue = given.bypass_queue == Some(true);
+    if given.how.is_some() {
+        let why = ChangeRefusedWhy::QueueHeld;
+        let failed = match without_queue {
+            true => ErrorCode::ChangeRefused {
+                why,
+                name: None,
+                repository: None,
+                repositories: None,
+                branch: None,
+                count: None,
+                most: None,
+            }
+            .into(),
+            false => ActError::owed("shipping what waits as a pull request merges"),
+        };
+        return Err(change_failed(asked.caller.rules.tag)(failed.into()));
+    }
+    let changes = &asked.services.changes;
+    let merged = changes.merge(cause, given.task_id, (given.head, given.url), without_queue);
+    merged.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `ClosePullRequest`.

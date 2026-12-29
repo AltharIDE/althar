@@ -46,7 +46,7 @@ pub fn id(kind: &str, number: u32) -> String {
 }
 
 /// A stage with #2 open from the second folder, stacked on #1.
-async fn stacked() -> Stage {
+pub async fn stacked() -> Stage {
     let stage = stage("toward) VALUES ('althar/round-up'", "/nowhere").await;
     let above = stage.host.add_pull_request(FakePullRequest {
         path: vec!["meridian".to_owned(), "api".to_owned()],

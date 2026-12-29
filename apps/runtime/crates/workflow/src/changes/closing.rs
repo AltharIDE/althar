@@ -8,7 +8,7 @@ use althar_record::json::Json;
 use althar_record::{Writing, fields, set, sql};
 use althar_rt_store::{ActError, content};
 
-use super::heard::show;
+use super::heard::{line, show};
 use super::keeping::{keep_seen, nothing_else};
 use super::kept::{settle_asked, stamp_merged};
 use super::reaching::Reached;
@@ -24,7 +24,7 @@ const SEEN: &str = "changeHost.seenNow";
 const NOT_DELETED: &str = "Althar couldn’t delete the branch. Its log has the details.";
 
 impl Reached {
-    fn action(&self, operation: &'static str, key: String, request: Json) -> Action {
+    pub(super) fn action(&self, operation: &'static str, key: String, request: Json) -> Action {
         Action {
             project_id: self.link.project_id.clone(),
             subject: ("external_link", self.link.id.clone()),
@@ -47,8 +47,18 @@ impl Listening {
         let (host, repository) = (on.host.as_ref(), &on.repository);
         let read = host.change(repository, on.seen.number(), false).await?;
         if read.state != ChangeState::Open {
-            return self.seen_now(&on, &read).await;
+            return self.seen_now(&on, &read, None).await;
         }
+        self.ready(&on, read).await.map(|_| ())
+    }
+
+    /// Marks an open one ready where its host has it as a draft, as `read` says, and keeps it so: it as its host has it then.
+    pub(super) async fn ready(
+        &self,
+        on: &Reached,
+        read: ChangeRequest,
+    ) -> Result<ChangeRequest, Failed> {
+        let (host, repository) = (on.host.as_ref(), &on.repository);
         // Marked ready on its host meanwhile, it is as the host has it. Put back in draft since it was marked ready here, marking
         // it again is another mark.
         let ready: ChangeRequest = if !read.draft {
@@ -63,11 +73,12 @@ impl Listening {
         let mut after = on.seen.clone();
         after.set("draft", ready.draft);
         after.set("state", word_of(ready.state));
-        let (link, system) = (on.link, self.instance.system_id.clone());
+        let (link, system) = (on.link.clone(), self.instance.system_id.clone());
         let keeping = move |writing: &Writing<'_>| {
             keep_seen(writing, &system, &link, &after, MARKED, nothing_else())
         };
-        Ok(self.ledger.write(None, keeping).await?)
+        self.ledger.write(None, keeping).await?;
+        Ok(ready)
     }
 
     /// Closes the task's pull request at `url` unmerged, as the person asked, through its host, and keeps what the host says
@@ -92,7 +103,7 @@ impl Listening {
             let asking = host.close_change(repository, &read);
             self.outside.act(closing, None, |_| true, asking).await?
         };
-        self.seen_now(&on, &closed).await?;
+        self.seen_now(&on, &closed, None).await?;
         if !delete_branch || closed.state != ChangeState::Closed {
             return Ok(None);
         }
@@ -112,8 +123,14 @@ impl Listening {
 
     /// A change as its host has it now, kept: said in the task's thread where it merged or closed since it was seen, and listened
     /// to no more; what the lead asked to push to it is closed, and a merge may settle its task. One merged is listened to until
-    /// what follows it is done: a stop, or a host that can't be asked just now, leaves that to the next look.
-    async fn seen_now(&self, on: &Reached, read: &ChangeRequest) -> Result<(), Failed> {
+    /// what follows it is done: a stop, or a host that can't be asked just now, leaves that to the next look. `said` is a line
+    /// beside it.
+    pub(super) async fn seen_now(
+        &self,
+        on: &Reached,
+        read: &ChangeRequest,
+        said: Option<String>,
+    ) -> Result<(), Failed> {
         let before = &on.seen;
         let mut after = before.clone();
         after.set("state", word_of(read.state));
@@ -135,6 +152,9 @@ impl Listening {
                 ChangeState::Closed => set!("external_links"; "listening" => 0),
             };
             keep_seen(writing, &system, &link, &seen, SEEN, with)?;
+            if let Some(said) = said {
+                show(writing, &link, &line(said))?;
+            }
             if seen.is_open() {
                 return Ok(());
             }

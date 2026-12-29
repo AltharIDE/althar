@@ -577,7 +577,12 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     inQueue.delete(number)
     autoMerging.delete(number)
     if (change.state !== 'open') return
-    update(number, { state: 'merged', mergeCommit: `merge-${number}` })
+    // Beside its head, where a host's own answer has it: what is kept of it is written so.
+    const { id, number: numbered, title, body, url, draft, source, target, headSha, ...rest } = change
+    const stands = { id, number: numbered, title, body, url, state: 'merged' as const, draft, source, target, headSha }
+    const at = changes.findIndex((one) => one.number === number)
+    changes[at] = { ...stands, mergeCommit: `merge-${number}`, ...rest, state: 'merged' }
+    update(number, {})
     historyOf(repositoryOf.get(number) ?? '', change.target).push(`merge-${number}`)
   }
 

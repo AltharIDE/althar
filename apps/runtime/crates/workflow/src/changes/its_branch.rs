@@ -22,7 +22,7 @@ impl Listening {
     }
 
     /// The branch a folder is on; none on none, as in the middle of a rebase.
-    async fn branch_in(&self, path: &Path) -> Result<Option<String>, Failed> {
+    pub(super) async fn branch_in(&self, path: &Path) -> Result<Option<String>, Failed> {
         let args = ["symbolic-ref", "--quiet", "HEAD"];
         let head = self.git.outcome(path, args).await;
         // On none git says nothing and ends with 1; anything else is git failing, which its own words say.
