@@ -205,6 +205,9 @@ export interface SessionTurnsDependencies {
 /** Why a turn failed whose answer the store had no room for. */
 const DISK_FULL = 'disk_full'
 
+/** From which failure in a row to write a brief the thread says so: the third, some three seconds on. One that passes isn't worth a word. */
+const BRIEF_FAILS_SAID = 3
+
 export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
   const {
     applyLead,
@@ -423,14 +426,26 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
 
   /**
    * A brief that couldn't be written as its turn was made: no turn goes out without it. What waits stays queued and the brief
-   * stays the session's, and the session is woken to try again, after a second at first and at most half a minute, since
-   * nothing in the thread says a turn failed that Try again could act on.
+   * stays the session's, and the session is woken to try again, after a second at first and at most half a minute, since no
+   * turn is recorded as failed that Try again could act on. One that lasts is said in the thread, once, so the person can
+   * tell what their message waits for.
    */
   const briefAgain = (running: Running, cause: Cause.Cause<unknown>) =>
     Effect.gen(function* () {
       const failed = (running.briefFailed ?? 0) + 1
       running.briefFailed = failed
       yield* Effect.logWarning('Could not write a chat’s brief as its turn was made; trying again', cause)
+      if (failed >= BRIEF_FAILS_SAID && running.briefFailedSaid !== true)
+        yield* addItem({ projectId: running.thread.projectId, threadId: running.thread.threadId, sessionId: running.sessionId }, 'notice', {
+          source: 'runtime',
+          severity: 'warning',
+          title: "Althar can't read this chat's history right now.",
+          description: `What waits here is still queued: ${running.entry.definition.name} would get it without the conversation so far. Althar keeps trying, and sends it once it can.`,
+        }).pipe(
+          Effect.andThen(Effect.sync(() => (running.briefFailedSaid = true))),
+          // Said with the next try instead, where the record can't be written either.
+          Effect.catchCause((said) => Effect.logWarning('Could not say a chat’s history can’t be read', said)),
+        )
       yield* background.fork(
         'Sessions.briefAgain',
         Effect.andThen(
@@ -610,6 +625,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         return false
       }
       running.briefFailed = undefined
+      running.briefFailedSaid = undefined
       const briefOf = written.value
       // Its copies of the repositories are fresh for each turn: made so as its last turn ended, while the person read and wrote,
       // or now, where they weren't; offline, it reads what it has.

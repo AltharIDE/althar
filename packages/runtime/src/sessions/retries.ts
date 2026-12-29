@@ -2,6 +2,7 @@ import type { ProjectId } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { COMPACT } from './briefs/compact'
 import type { Running } from './state'
 
 /* What Try again reads of a thread (`Sessions.tryAgain`): how its last turn or start ended, and whose words it would say again. */
@@ -24,12 +25,12 @@ const failedStartOf = (threadId: string) =>
     }
   })
 
-/** The thread's last turn, and whether Try again has anything to go on: a turn that failed, a session gone, or a start that failed. */
+/** The thread's last turn, whether it only compacted the agent's context, and whether Try again has anything to go on: a turn that failed, a session gone, or a start that failed. */
 export const retryOf = (threads: ReadonlyMap<string, Running>, threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [last] = yield* sql<{ id: string; state: string; projectId: ProjectId }>`
-      SELECT d.id, d.state, t.project_id FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+    const [last] = yield* sql<{ id: string; state: string; projectId: ProjectId; compacting: number }>`
+      SELECT d.id, d.state, t.project_id, d.prompt IS ${COMPACT} AS compacting FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
       WHERE d.thread_id = ${threadId} ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
     const [session] = yield* sql<{ id: string; state: string }>`
       SELECT id, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`

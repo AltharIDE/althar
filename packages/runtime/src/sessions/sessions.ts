@@ -3442,9 +3442,10 @@ export class Sessions extends Context.Service<
             return true
           }
           // A lost idle session, including an error kept by an older version: start afresh from the thread's record.
-          // One cut short goes on; after one that was done, a chat waits for what is asked next.
-          if (last?.state !== 'failed')
-            return yield* startLast(threadId, undefined, undefined, last !== undefined && last.state !== 'completed')
+          // One cut short goes on; after one that was done, a chat waits for what is asked next. A compaction asks for nothing of
+          // a chat's work, however it ended: tried again, it only compacts.
+          const goesOn = last !== undefined && last.state !== 'completed' && last.compacting === 0
+          if (last?.state !== 'failed') return yield* startLast(threadId, undefined, undefined, goesOn)
           const sql = yield* SqlClient.SqlClient
           // Its input, including news, unless it waits already, as after a usage limit or a lost connection. Tried again by
           // anyone but the person, what they said in it is held for them, and goes only at their own word.
@@ -3480,12 +3481,12 @@ export class Sessions extends Context.Service<
             running.deliveryHeld = null
             if (running.retryBrief !== undefined) running.brief = running.retryBrief
             // Asked to go on, as `startLast` is below: a chat's session that waited for the person's words waits no longer.
-            if (running.brief?.waitsForWords === true) {
+            if (goesOn && running.brief?.waitsForWords === true) {
               const { waitsForWords: _, ...brief } = running.brief
               running.brief = brief
             }
             yield* Queue.offer(running.wake, undefined)
-          } else return yield* startLast(threadId, undefined, undefined, true)
+          } else return yield* startLast(threadId, undefined, undefined, goesOn)
           return true
         })
 

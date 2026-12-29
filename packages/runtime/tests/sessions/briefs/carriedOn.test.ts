@@ -639,6 +639,98 @@ describe('a fresh session on a chat', () => {
     ).pipe(Effect.provideService(Tracer.Tracer, reads.tracer))
   })
 
+  it.live.each(CHATS)('leaves stopped what the person stopped on $chat, where a compaction after it is stopped and tried again', (kind) => {
+    const agent = script({
+      [kind.role]: [
+        [{ say: 'Basil likes the sun.' }],
+        [{ steered: 'takes' }],
+        // The compaction, still under way as its session is stopped.
+        [{ steered: 'takes' }],
+        [{ say: 'Thyme, then.' }],
+        [{ say: 'Unasked.' }],
+      ],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'delivered')
+        yield* runtime.client.Interrupt({ commandId: commandId(), threadId })
+        yield* turnIs(runtime, threadId, 'interrupted')
+        yield* runtime.client.CompactContext({ commandId: commandId(), threadId })
+        yield* turnIs(runtime, threadId, 'delivered')
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 3, 'what they stopped stays stopped')
+        yield* runtime.say(threadId, 'Never mind, thyme?')
+        yield* given(agent, 4)
+        carriesOn(agent.given[3]?.prompt, kind, ['Basil likes the sun.', 'And the mint?', 'Never mind, thyme?'])
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('only compacts again on $chat, where a compaction failed as its agent waits and is tried again', (kind) => {
+    const agent = script({
+      [kind.role]: [
+        [{ say: 'Basil likes the sun.' }],
+        [{ fail: 'signed-out' }],
+        [{ say: 'Compacted.' }],
+        [{ say: 'Mint prefers shade.' }],
+        [{ say: 'Unasked.' }],
+      ],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.client.CompactContext({ commandId: commandId(), threadId })
+        yield* turnIs(runtime, threadId, 'failed')
+        yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+        yield* given(agent, 3)
+        yield* runtime.settled
+        assert.deepStrictEqual(
+          agent.given.slice(1).map((turn) => turn.prompt),
+          ['/compact', '/compact'],
+        )
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* given(agent, 4)
+        carriesOn(agent.given[3]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    )
+  })
+
+  it.live('says once in the chat that its history can’t be read, where that lasts, and still sends what waits once it can', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }]] })
+    const reads = replays(4)
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        const told = runtime.sql(
+          (sql) => sql<{ title: string }>`
+            SELECT json_extract(content, '$.title') AS title FROM thread_items
+            WHERE thread_id = ${threadId} AND kind = 'notice' AND content LIKE '%history%'`,
+        )
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* until(Effect.sync(reads.count), (count) => count === 2)
+        assert.lengthOf(yield* told, 0, 'one that passes is not worth a word')
+        yield* until(told, (rows) => rows.length === 1)
+        assert.lengthOf(agent.given, 1)
+        yield* given(agent, 2)
+        yield* runtime.answered(threadId, 2)
+        assert.strictEqual(reads.count(), 5)
+        assert.lengthOf(yield* told, 1)
+        carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    ).pipe(Effect.provideService(Tracer.Tracer, reads.tracer))
+  })
+
   it.live.each(CHATS)('names the skills it was given to the agent that carries on $chat', (kind) => {
     const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }]] })
     return Effect.scoped(

@@ -447,6 +447,8 @@ export interface Running {
   waitsForWords?: boolean | undefined
   /** How many times running its brief couldn't be written as its turn was made: each waits longer before it is tried again. */
   briefFailed?: number | undefined
+  /** The thread says its history can't be read (`briefAgain`): once, until it can be again. */
+  briefFailedSaid?: boolean | undefined
   /** In a task of several changes, where each change's branch stood as its turn started: what it committed to each is counted from. */
   turnHeads?: ReadonlyArray<{ readonly name: string; readonly path: string; readonly head: string }> | undefined
   /** When its last turn ended, in milliseconds; null before its first. */
