@@ -785,18 +785,22 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const key = `${sessionId}\u0000${update.toolCallId}`
       // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
       const own = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput, locations: update.locations }
+      // Its id begins a call again once it ended: what is still being decided was asked about the one that ended, and nothing
+      // said of that one is said of this.
+      if (update.sessionUpdate === 'tool_call' && endedUndecided.delete(key)) {
+        for (const { refuse } of undecided.get(key) ?? []) refuse()
+        calls.delete(key)
+      }
       const heard = heardNow(key, own, false)
       // Said before the update itself, so a call that ends with it isn't taken to have gone through as Althar's.
       if (heard.changed === true) takeBack(sessionId, update.toolCallId, personsCallOf(heard))
       if (update.status === 'completed' || update.status === 'failed') {
-        // Kept while a request about it is still being decided, so its id begun again as something else is heard as that.
+        // Kept while a request about it is still being decided, which its id begun again refuses.
         if (undecided.has(key)) endedUndecided.add(key)
         else calls.delete(key)
         shownAs.delete(key)
         return heard.changed === true
       }
-      // Its id begins a call again: that one is kept until it ends.
-      if (update.sessionUpdate === 'tool_call') endedUndecided.delete(key)
       const shown =
         update.sessionUpdate === 'tool_call' && heard.changed !== true
           ? altharToolOf({ ...own, title: update.title }, names, offered)

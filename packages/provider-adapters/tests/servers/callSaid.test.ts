@@ -201,6 +201,48 @@ describe('a call said to be something else', () => {
       }
   })
 
+  it('is changed by a server another than its own by name, though Claude Code would write the two alike', () => {
+    const of = (bridge: Bridge, ...messages: ReadonlyArray<Said>) => heard(bridge, messages).map((call) => call.changed === true)
+    const pair = (server: string) => ({ mcp: { server, tool: 'list' } })
+    const also = (open: Said, more: object): Said => ({ ...open, meta: { ...(open.meta as object | undefined), ...more } })
+    // Said as such in two fields, each of them the name itself.
+    expect(of('input', also(opening.input('notes_v2', 'list'), pair('notes.v2')), idOnly)).toEqual([true, true])
+    expect(of('input', opening.input('notes_v2', 'list'), { meta: pair('notes.v2') })).toEqual([false, true])
+    expect(of('own', also(opening.own('notes.v2', 'list'), pair('notes_v2')))).toEqual([true])
+    expect(of('envelope', also(opening.envelope('notes.v2', 'list'), { althar: pair('notes_v2') }))).toEqual([true])
+    expect(of('by input', also(opening['by input']('notes_v2', 'list'), { claudeCode: { mcpServer: { name: 'notes.v2' } } }))).toEqual([
+      true,
+    ])
+    const marked = { ...opening.own('notes_v2', 'list'), input: { server: 'notes.v2', tool: 'list' } }
+    expect(of('own', also(marked, { is_mcp_tool_call: true }))).toEqual([true])
+    expect(of('by title', { title: 'Look', meta: { althar: pair('notes.v2'), ...pair('notes_v2') } })).toEqual([true])
+    // Beside a name Claude Code wrote, either may be the server's own; once one is said, another is another server.
+    for (const bridge of ['meta', 'by title'] as const) {
+      const written: Said = { title: 'mcp__notes_v2__list', kind: 'other', meta: { claudeCode: { toolName: 'mcp__notes_v2__list' } } }
+      expect(of(bridge, also(written, pair('notes.v2')), idOnly), bridge).toEqual([false, false])
+      expect(of(bridge, also(written, { ...pair('notes.v2'), althar: pair('notes_v2') })), bridge).toEqual([true])
+    }
+    const served: Said = {
+      title: 'notes_v2: list',
+      meta: { claudeCode: { toolName: 'mcp__notes_v2__list', mcpServer: { name: 'notes.v2', source: 'user' } } },
+    }
+    expect(of('meta', also(served, pair('notes.v2')), served, idOnly)).toEqual([false, false, false])
+    expect(of('meta', served, { meta: pair('notes_v2') })).toEqual([false, true])
+    expect(of('meta', also(served, pair('notes_v2')))).toEqual([true])
+    const other = { claudeCode: { toolName: 'mcp__notes_v2__list', mcpServer: { name: 'notes_v2', source: 'user' } } }
+    expect(of('meta', { title: 'notes.v2: list', meta: other })).toEqual([true])
+  })
+
+  it('keeps what a changed call last said for a retry by its id alone', () => {
+    const open: Said = {
+      ...opening.own('notes', 'list'),
+      input: { server: 'notes', tool: 'update' },
+      meta: { is_mcp_tool_call: true, althar: { mcp: { server: 'notes', tool: 'list' } } },
+    }
+    const [before, retry] = heard('own', [open, idOnly])
+    expect([retry!.rawInput, retry!.kind, overtakes(before!, retry!)]).toEqual([open.input, 'other', false])
+  })
+
   it('is changed for one of Althar’s own as for any other', () => {
     for (const bridge of ['meta', 'input', 'own', 'envelope'] as const)
       for (const [what, change] of Object.entries(changes)) {

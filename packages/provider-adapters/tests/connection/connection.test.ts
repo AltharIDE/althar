@@ -811,7 +811,9 @@ describe('AgentConnection', () => {
           [scenarios.heldThenChanged, [undefined, true]],
           [scenarios.heldChangedThenChanged, [true, true]],
           [scenarios.heldThenThirdName, [true, true]],
-          [scenarios.heldThenEndedAndChanged, [undefined, true]],
+          // Ended, and its id begun again: another call, judged by its own words alone.
+          [scenarios.heldThenEndedAndChanged, [undefined, undefined]],
+          [scenarios.heldThenEndedAndReopened, [undefined, undefined]],
           [scenarios.heldThenAskedAnew, [undefined, true]],
           // The same call still, only not what was asked about: asked again, by the rules, as what it is now.
           [scenarios.heldThenOtherArgument, [undefined, undefined]],
@@ -827,6 +829,14 @@ describe('AgentConnection', () => {
             changed.map((one) => one === true),
             prompt,
           )
+          if (prompt === scenarios.heldThenEndedAndReopened)
+            assert.deepStrictEqual(
+              [met.inputs, met.paths],
+              [
+                [{ page: 1 }, undefined],
+                [['/tmp/one.md'], []],
+              ],
+            )
           if (prompt === scenarios.heldThenOtherPath) assert.deepStrictEqual(met.paths, [['/tmp/one.md'], ['/tmp/two.md']])
           if (prompt === scenarios.heldThenOtherArgument) assert.deepStrictEqual(met.inputs, [{ page: 1 }, { page: 2 }])
         }

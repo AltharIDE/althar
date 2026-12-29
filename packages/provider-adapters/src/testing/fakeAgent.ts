@@ -199,6 +199,8 @@ export const scenarios = {
   claudeFewerAsk: 'claude-fewer-ask',
   /** As `heldThenChanged`, where the call is said to have ended first, and another begins by its id. */
   heldThenEndedAndChanged: 'held-then-ended-and-changed',
+  /** As `heldThenEndedAndChanged`, where the one that begins says only the same title, and is asked about by its id. */
+  heldThenEndedAndReopened: 'held-then-ended-and-reopened',
   /** As `heldThenChanged`, where the same tool is said to be given another value for its argument. */
   heldThenOtherArgument: 'held-then-other-argument',
   /** As `heldThenChanged`, where only the path the call touches is said to be another. */
@@ -3341,6 +3343,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         case scenarios.heldThenChanged:
         case scenarios.heldChangedThenChanged:
         case scenarios.heldThenEndedAndChanged:
+        case scenarios.heldThenEndedAndReopened:
         case scenarios.heldThenOtherArgument:
         case scenarios.heldThenOtherPath:
         case scenarios.heldThenEndedThenAnother:
@@ -3351,7 +3354,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             title: 'mcp__notes__list',
             kind: 'other' as const,
             rawInput: { page: 1 },
-            ...(scenario === scenarios.heldThenOtherPath ? { locations: [{ path: '/tmp/one.md' }] } : {}),
+            ...(scenario === scenarios.heldThenOtherPath || scenario === scenarios.heldThenEndedAndReopened
+              ? { locations: [{ path: '/tmp/one.md' }] }
+              : {}),
           }
           await update({ sessionUpdate: 'tool_call', ...began, status: 'pending' })
           const held = ask(
@@ -3373,11 +3378,12 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
             return ended()
           }
-          if (scenario === scenarios.heldThenEndedAndChanged)
+          const reopens = scenario === scenarios.heldThenEndedAndReopened
+          if (scenario === scenarios.heldThenEndedAndChanged || reopens)
             await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
           await update(
-            scenario === scenarios.heldThenEndedAndChanged
-              ? { sessionUpdate: 'tool_call', ...other, status: 'pending' }
+            scenario === scenarios.heldThenEndedAndChanged || reopens
+              ? { sessionUpdate: 'tool_call', ...(reopens ? { toolCallId, title: began.title } : other), status: 'pending' }
               : {
                   sessionUpdate: 'tool_call_update',
                   ...(scenario === scenarios.heldThenMore

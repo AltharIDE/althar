@@ -85,8 +85,8 @@ export const mcpCallInInput = (input: unknown): McpCall | undefined => {
 /** What an MCP call is called with: its input, or, where the input is the call itself, as Codex's bridge gives it, its `arguments`. */
 export const mcpArgumentsOf = (input: unknown): unknown => (mcpCallInInput(input) === undefined ? input : record(input)?.['arguments'])
 
-/** A server and tool said as such, `{ server, tool }`. */
-const pairIn = (value: unknown): McpCall | undefined => {
+/** A server and tool said as such, `{ server, tool }`: the server by any name, as its configuration gives it. */
+export const pairIn = (value: unknown): McpCall | undefined => {
   const { server, tool } = record(value) ?? {}
   return typeof server === 'string' && typeof tool === 'string' && server !== '' && TOOL.test(tool) ? { server, tool } : undefined
 }
