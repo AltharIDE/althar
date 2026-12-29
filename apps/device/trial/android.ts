@@ -1,11 +1,12 @@
 /*
- * The Android trial (DEV-164): the emulator on Linux, as Althar's workers have it, with scrcpy's server drawing and
- * driving it. It needs the Android SDK with an emulator and a system image, KVM, Java and Node 24:
+ * The Android trial (DEV-164): the emulator on Linux, as Althar's workers have it, drawn and driven two ways: by
+ * scrcpy's server, which encodes in the device, and by the emulator's own control, which gives the host its pictures. It needs the Android SDK with an emulator and a system image, KVM, Java and Node 24:
  *
  *   node apps/device/trial/android.ts <scrcpy-server> <its version> <system image> [folder for the results]
  */
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { connect as connect2 } from 'node:http2'
 import { type Socket, connect } from 'node:net'
 import { cpus, freemem, totalmem } from 'node:os'
 import { join, resolve as whole } from 'node:path'
@@ -80,7 +81,7 @@ const start = async (task: number, ...more: string[]) => {
   const name = `althar-trial-${task}`
   const log = join(out, `${name}.log`)
   const kept = openSync(log, 'w')
-  const child = spawn(join(sdk, 'emulator/emulator'), ['-avd', name, '-port', String(port), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'swiftshader', '-accel', 'on', '-memory', '2048', ...more], { stdio: ['ignore', kept, kept] })
+  const child = spawn(join(sdk, 'emulator/emulator'), ['-avd', name, '-port', String(port), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'swiftshader', '-accel', 'on', '-memory', '2048', '-grpc', String(port + 3_000), ...more], { stdio: ['ignore', kept, kept] })
   emulators.set(port, child)
   const booted = await timed(async () => {
     const until = performance.now() + 180_000
@@ -202,41 +203,149 @@ await part('a lead adds an item', async () => {
   await on(first, 'pull', '/sdcard/shot.png', join(out, 'android.png'))
   return { worked: after.value.includes('2 to buy') && after.value.includes('Creme'), readMs: [before.ms, again.ms, after.ms], tapMs: [focused.ms, added.ms], typeMs: typed.ms, screenshotMs: shot.ms }
 })
-await part('moving screen, 8 Mbit/s', async () => {
-  await go(first, 'motion')
-  return watch(first, 8_000_000)
-})
-await part('press to picture', async () => {
-  await go(first, 'flash')
-  const [width = 0, height = 0] = (await on(first, 'shell', 'wm', 'size')).match(/(\d+)x(\d+)/)!.slice(1).map(Number)
+
+/* The emulator's control (emulator_controller.proto) is gRPC: these are the few fields asked of it and read back, by number. */
+const varint = (value: number) => {
+  const bytes = []
+  for (; value > 127; value = Math.floor(value / 128)) bytes.push((value % 128) | 128)
+  return Buffer.from([...bytes, value])
+}
+const field = (number: number, value: number) => Buffer.concat([varint(number * 8), varint(value)])
+const inner = (number: number, value: Buffer) => Buffer.concat([varint(number * 8 + 2), varint(value.length), value])
+const framed = (message: Buffer) => {
+  const head = Buffer.alloc(5)
+  head.writeUInt32BE(message.length, 1)
+  return Buffer.concat([head, message])
+}
+/** The picture's bytes in an `Image`: its fourth field. */
+const pixelsOf = (message: Buffer) => {
+  let from = 0
+  const number = () => {
+    let value = 0
+    for (let scale = 1; ; scale *= 128) {
+      const byte = message[from++]!
+      value += (byte & 127) * scale
+      if (byte < 128) return value
+    }
+  }
+  while (from < message.length) {
+    const key = number()
+    if (key % 8 === 0) number()
+    else if (key % 8 === 2) {
+      const size = number()
+      if (key >> 3 === 4) return message.subarray(from, from + size)
+      from += size
+    } else return null
+  }
+  return null
+}
+const control = (port: number, width: number, height: number, heard: (pixels: Buffer, when: number) => void) => {
+  const session = connect2(`http://127.0.0.1:${port + 3_000}`)
+  session.on('error', (error) => console.log(`control: ${error.message}`))
+  const call = (name: string, message: Buffer) => {
+    const stream = session.request({ ':method': 'POST', ':path': `/android.emulation.control.EmulatorController/${name}`, 'content-type': 'application/grpc', te: 'trailers' })
+    stream.on('error', (error) => console.log(`${name}: ${error.message}`))
+    stream.on('trailers', (said) => {
+      if (said['grpc-status'] !== '0') console.log(`${name}: ${said['grpc-status']} ${said['grpc-message']}`)
+    })
+    stream.end(framed(message))
+    return stream
+  }
+  let parts: Buffer[] = []
+  let held = 0
+  // RGB, a byte a colour.
+  const pictures = call('streamScreenshot', Buffer.concat([field(1, 2), field(3, width), field(4, height)]))
+  pictures.on('data', (chunk: Buffer) => {
+    parts.push(chunk)
+    held += chunk.length
+    while (held >= 5) {
+      if (parts[0]!.length < 5) parts = [Buffer.concat(parts)]
+      const size = parts[0]!.readUInt32BE(1)
+      if (held < 5 + size) return
+      const all = Buffer.concat(parts)
+      const pixels = pixelsOf(all.subarray(5, 5 + size))
+      parts = [all.subarray(5 + size)]
+      held -= 5 + size
+      if (pixels !== null) heard(pixels, performance.now())
+    }
+  })
+  const touch = (x: number, y: number, pressure: number) => call('sendTouch', inner(1, Buffer.concat([field(1, x), field(2, y), field(3, 0), field(4, pressure)]))).resume()
+  return { touch, close: () => session.destroy() }
+}
+const sized = async (port: number, width: number, height: number, density: number) => {
+  await on(port, 'shell', 'wm', 'size', `${width}x${height}`)
+  await on(port, 'shell', 'wm', 'density', String(density))
+  await sleep(3_000)
+}
+const watchHost = async (port: number, width: number, height: number) => {
+  const pictures: number[] = []
+  let last: Buffer | null = null
+  const link = control(port, width, height, (pixels, when) => {
+    // The same picture given twice is no new one.
+    if (last === null || !last.equals(pixels)) pictures.push(when)
+    last = Buffer.from(pixels)
+  })
+  await sleep(2_000)
+  pictures.length = 0
+  await on(port, 'shell', 'dumpsys', 'gfxinfo', APP, 'reset')
+  await sleep(10_000)
+  const seen = [...pictures]
+  const drawn = Number((await on(port, 'shell', 'dumpsys', 'gfxinfo', APP)).match(/Total frames rendered: (\d+)/)?.[1])
+  link.close()
+  const gaps = seen.slice(1).map((when, i) => when - seen[i]!).sort((a, b) => a - b)
+  return { fps: seen.length / 10, appDrewFps: drawn / 10, gapP50: at(gaps, 0.5), gapP95: at(gaps, 0.95), gapMax: at(gaps, 1) }
+}
+/** A press to the first picture whose middle has the other colour. */
+const pressed = async (port: number, width: number, height: number) => {
+  let colour = ''
   let next: ((when: number) => void) | null = null
-  const stream = await open(first, 8_000_000, (_, when) => {
-    next?.(when)
-    next = null
+  const link = control(port, width, height, (pixels, when) => {
+    const middle = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 3
+    const now = pixels[middle]! > 200 && pixels[middle + 2]! < 60 ? 'red' : pixels[middle + 2]! > 200 && pixels[middle]! < 60 ? 'blue' : 'neither'
+    if (now !== colour && now !== 'neither') {
+      colour = now
+      next?.(when)
+      next = null
+    }
   })
   await sleep(2_500)
+  const started = colour
   const took: number[] = []
   let missed = 0
-  let early = 0
-  for (let i = 0; i < 15; i++) {
-    // The encoder says a still picture again for a moment, so a press waits until it has gone quiet.
-    let quiet = false
-    for (let waited = 0; !quiet && waited < 10; waited++) {
-      const spoke = new Promise<number>((resolve) => (next = resolve))
-      quiet = (await Promise.race([spoke, sleep(400, null)])) === null
-    }
-    if (!quiet) early++
+  for (let i = 0; i < 20; i++) {
     const changed = new Promise<number>((resolve) => (next = resolve))
     const from = performance.now()
-    stream.touch(0, width / 2, height / 2, width, height)
-    stream.touch(1, width / 2, height / 2, width, height)
+    link.touch(width / 2, height / 2, 1)
+    link.touch(width / 2, height / 2, 0)
     const when = await Promise.race([changed, sleep(2_000, null)])
     if (when === null) missed++
     else took.push(when - from)
+    await sleep(250)
   }
-  await stream.close()
+  link.close()
   took.sort((a, b) => a - b)
-  return { presses: 15, missed, neverQuiet: early, p50: at(took, 0.5), p95: at(took, 0.95), max: at(took, 1) }
+  return { started, presses: 20, missed, p50: at(took, 0.5), p95: at(took, 0.95), max: at(took, 1) }
+}
+const SIZES = [
+  [1080, 2400, 420],
+  [540, 1200, 210],
+] as const
+for (const [width, height, density] of SIZES) {
+  await part(`${width}x${height}, moving, encoded in the device`, async () => {
+    await sized(first, width, height, density)
+    await go(first, 'motion')
+    return watch(first, 4_000_000)
+  })
+  await part(`${width}x${height}, moving, from the host`, () => watchHost(first, width, height))
+  await part(`${width}x${height}, press to picture, from the host`, async () => {
+    await go(first, 'flash')
+    return pressed(first, width, height)
+  })
+}
+/* What encoding on the host would then cost, on all its cores with nothing else at work. */
+await part('encoding 540x1200 on the host', async () => {
+  const encoded = await timed(() => run('ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=540x1200:rate=30', '-frames:v', '600', '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-f', 'null', '-'))
+  return { fps: Math.round(600_000 / encoded.ms) }
 })
 await part('memory of one', () => memoryOf(first))
 await part('a second task', async () => {
@@ -247,8 +356,11 @@ await part('a second task', async () => {
 })
 await part('all moving at once', async () => {
   const ports = [...emulators.keys()]
-  for (const port of ports) await go(port, 'motion')
-  return { seen: await Promise.all(ports.map((port) => watch(port, 8_000_000))), memory: await Promise.all(ports.map(memoryOf)) }
+  for (const port of ports) {
+    await sized(port, 540, 1200, 210)
+    await go(port, 'motion')
+  }
+  return { seen: await Promise.all(ports.map((port) => watchHost(port, 540, 1200))), memory: await Promise.all(ports.map(memoryOf)) }
 })
 /* Shut down it saves where it stood, so the next start of the same task's is not a boot. */
 await part('started again from where it stood', async () => {
