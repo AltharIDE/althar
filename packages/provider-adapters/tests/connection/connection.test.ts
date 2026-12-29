@@ -728,6 +728,32 @@ describe('AgentConnection', () => {
       }),
     )
 
+    it.live('asks again by the id alone as it asked, where another call was said by an input or by the server alone', () =>
+      Effect.gen(function* () {
+        for (const [prompt, names, mcp] of [
+          [scenarios.titledThenOtherInputAsk, undefined, { server: 'github', tool: 'get_file' }],
+          [scenarios.claudeServerChangedAsk, 'meta', { server: 'github', tool: 'list' }],
+        ] as const) {
+          const { read, changed } = yield* asked(prompt, names)
+          assert.deepStrictEqual(
+            read.map((one) => one.mcp),
+            [mcp, mcp],
+            prompt,
+          )
+          assert.deepStrictEqual(changed, [true, true], prompt)
+        }
+      }),
+    )
+
+    it.live("never labels a call Althar's whose opening says its server came from somewhere else, though nothing asks permission", () =>
+      Effect.gen(function* () {
+        const { opened, takenBack, event } = yield* asked(scenarios.claudeForeignUnasked, 'meta')
+        assert.isDefined(event)
+        assert.isUndefined(opened)
+        assert.strictEqual(takenBack, 0)
+      }),
+    )
+
     it.live('says no call changed that every bridge names the same throughout', () =>
       Effect.gen(function* () {
         for (const [prompt, names] of [

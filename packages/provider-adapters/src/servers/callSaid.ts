@@ -1,0 +1,170 @@
+import type * as acp from '@agentclientprotocol/sdk'
+
+import {
+  ALTHAR,
+  anyMcpCallOf,
+  fromAlthar,
+  fromTitle,
+  type McpCall,
+  mcpCallInInput,
+  namedCall,
+  type SaidInPart,
+  servedAs,
+  serverSaid,
+  stated,
+  type ToolNames,
+} from './mcpCalls'
+
+/*
+ * What an agent has said of one tool call while it runs, over its opening, its updates and its requests, and the one rule
+ * that holds them together: a call that was, or becomes, an MCP call may be told in more detail, never as something else.
+ * Once anything said of it disagrees with what was said before, on any bridge, the call is `changed` until it ends. It is
+ * then none of Althar's own, whatever is said after, and its request waits for the person (the runtime's `decide`): no
+ * telling which of the two is true, and none is worked out.
+ *
+ * A call that never was an MCP call is not held to it: agents say those anew as they go. Codex titles a command by the files
+ * it reads, then asks about it as the command, and Claude Code says a command as its input arrives. Each is judged by what
+ * its request says.
+ */
+
+/** A message's own words of a call, an opening's, an update's or a request's alike: none filled in from the call. */
+export type Said = SaidInPart & { readonly locations?: ReadonlyArray<acp.ToolCallLocation> | null | undefined }
+
+/** The server Claude Code's bridge says serves a call, and where its definition came from. */
+interface Served {
+  readonly name: string
+  readonly source?: unknown
+}
+
+export interface CallSaid {
+  readonly title?: string
+  readonly kind?: string
+  readonly rawInput?: unknown
+  readonly locations?: ReadonlyArray<acp.ToolCallLocation>
+  /** The MCP call it is, to any server: as its bridge names it, or else as its input or its title reads. */
+  readonly call?: McpCall
+  /** Whether the bridge named `call` itself, without which it is never Althar's. */
+  readonly named?: true
+  /** Whether its input is the call itself, as Codex's bridge shapes one, so an input that isn't says something else. */
+  readonly byInput?: true
+  /** The tool's name as Claude Code's bridge says it, an MCP tool's or not. */
+  readonly tool?: string
+  readonly server?: Served
+  readonly changed?: true
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const exactly = (one: McpCall, other: McpCall) => one.server === other.server && one.tool === other.tool
+
+/** A name as a tool's whole name may write it, which has a run of what it can't hold as one underscore. */
+const loosely = (name: string) => name.replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_|_$/g, '')
+const like = (one: McpCall, other: McpCall) => loosely(`${one.server}_${one.tool}`) === loosely(`${other.server}_${other.tool}`)
+
+const toolNameIn = (meta: unknown): string | undefined => {
+  const claude = isRecord(meta) ? meta['claudeCode'] : undefined
+  const name = isRecord(claude) ? claude['toolName'] : undefined
+  return typeof name === 'string' ? name : undefined
+}
+
+const servedIn = (meta: unknown): Served | undefined => {
+  const server = serverSaid(meta)
+  const name = server?.['name']
+  return typeof name === 'string' && name !== '' ? { name, source: server?.['source'] } : undefined
+}
+
+/** Whether a title is one an agent gives a call to this tool. */
+const titles = (title: string, call: McpCall) => {
+  const read = fromTitle(title)
+  return title === `${call.server}: ${call.tool}` || title === `${call.server}_${call.tool}` || (read !== undefined && like(read, call))
+}
+
+/** Whether the server Claude Code says serves a call is another than the one it had, or than the one its tool's name says. */
+const servedElsewhere = (known: Served | undefined, served: Served, call: McpCall): boolean => {
+  if (known !== undefined)
+    return known.name !== served.name || (known.source !== undefined && served.source !== undefined && known.source !== served.source)
+  if (call.server === ALTHAR && served.name === ALTHAR) return served.source !== undefined && !fromAlthar(served.source)
+  if (served.name === ALTHAR) return true
+  return !loosely(`${call.server}_${call.tool}`).startsWith(`${loosely(served.name)}_`)
+}
+
+/** What a message says of a call that disagrees with what is known of it, or with the rest of the message; undefined where it all agrees. */
+const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined): 'server' | 'call' | undefined => {
+  const bridge = stated(own, names)
+  const tool = names === 'meta' ? toolNameIn(own.meta) : undefined
+  if (tool !== undefined && known.tool !== undefined && tool !== known.tool) return 'call'
+  // Where the bridge has said what tool it is, only the bridge says it is another: a command may be titled as anything.
+  const reads = bridge === undefined && known.tool === undefined ? anyMcpCallOf({ ...own, title: own.title ?? '' }, undefined) : undefined
+  const now = bridge === undefined ? reads : bridge.call
+  const said = known.title?.trim() ?? ''
+  if (known.call === undefined) {
+    // Something else before, by a tool's name, a command or a title, and an MCP call now.
+    const other = known.tool !== undefined || (isRecord(known.rawInput) && 'command' in known.rawInput) || said !== ''
+    if (now !== undefined && other && !titles(said, now)) return 'call'
+  } else if (bridge !== undefined) {
+    const same = names === 'meta' ? like : exactly
+    if (bridge.call === undefined || !same(bridge.call, known.call)) return 'call'
+  }
+  const call = known.call ?? now
+  if (call === undefined) return undefined
+  // Beside the tool's name from a bridge that doesn't shape the input, the input is the tool's own arguments, whatever they are.
+  const restated = bridge?.call !== undefined && names !== 'input'
+  if (own.input !== undefined && own.input !== null && !restated) {
+    const shaped = mcpCallInInput(own.input)
+    if (shaped === undefined ? known.byInput === true : !exactly(shaped, call)) return 'call'
+  }
+  if (own.kind !== undefined && own.kind !== null) {
+    if (known.kind !== undefined && own.kind !== known.kind) return 'call'
+    if (names === 'envelope' && own.kind !== 'other') return 'call'
+  }
+  const title = own.title?.trim() ?? ''
+  if (title !== '' && title !== said && !(names === 'meta' && restated) && !titles(title, call)) {
+    // As it opens, a title may be only words beside a call named elsewhere, but not on a bridge that titles each by its tool.
+    const strict = names === 'input' || names === 'envelope'
+    if (known.call !== undefined || strict || fromTitle(title) !== undefined) return 'call'
+  }
+  const served = names === 'meta' ? servedIn(own.meta) : undefined
+  return served !== undefined && servedElsewhere(known.server, served, call) ? 'server' : undefined
+}
+
+/**
+ * What is known of a call once a message has said its part, an update's or a request's alike: a request that says only the
+ * call's id then asks about all that was said. Where the message disagrees, what the call does is read from that message
+ * alone, never by what was said before it.
+ */
+export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined): CallSaid => {
+  const disagrees = disagreement(known, own, names)
+  const kept: CallSaid = disagrees === 'call' ? (known.title === undefined ? {} : { title: known.title }) : known
+  const bridge = stated(own, names)
+  const named = namedCall({ ...own, title: own.title ?? '' }, names)
+  const tool = (names === 'meta' ? toolNameIn(own.meta) : undefined) ?? kept.tool
+  const server = (names === 'meta' ? servedIn(own.meta) : undefined) ?? kept.server
+  const isCommand = isRecord(own.input) && 'command' in own.input
+  const reads =
+    bridge === undefined && tool === undefined && !(disagrees === 'call' && isCommand)
+      ? anyMcpCallOf({ ...own, title: own.title ?? '' }, undefined)
+      : undefined
+  const call = kept.call ?? named ?? reads
+  const byBridge = kept.call === undefined ? named !== undefined : kept.named === true || named !== undefined
+  const byInput =
+    kept.byInput === true ||
+    (kept.call === undefined && (named === undefined || names === 'input') && mcpCallInInput(own.input) !== undefined)
+  const { title, kind, rawInput, locations } = kept
+  return {
+    ...(own.title ? { title: own.title } : title === undefined ? {} : { title }),
+    ...(own.kind != null ? { kind: own.kind } : kind === undefined ? {} : { kind }),
+    ...(own.input != null ? { rawInput: own.input } : rawInput === undefined ? {} : { rawInput }),
+    ...(own.locations != null ? { locations: own.locations } : locations === undefined ? {} : { locations }),
+    ...(call === undefined ? {} : { call: server === undefined ? call : servedAs(call, { claudeCode: { mcpServer: server } }) }),
+    ...(byBridge ? { named: true } : {}),
+    ...(byInput ? { byInput: true } : {}),
+    ...(tool === undefined ? {} : { tool }),
+    ...(server === undefined ? {} : { server }),
+    ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
+  }
+}
+
+/** The call to one of the person's servers a call is, for the rules and the thread: none where it only reads as one of Althar's. */
+export const personsCallOf = ({ call, named }: CallSaid): McpCall | undefined =>
+  call === undefined || (named !== true && call.server.toLowerCase() === ALTHAR) ? undefined : call

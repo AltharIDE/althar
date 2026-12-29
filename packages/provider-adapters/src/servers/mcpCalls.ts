@@ -19,7 +19,7 @@ export interface McpCall {
 }
 
 /** The name Althar gives its own server in every session: exactly, as one a letter's case apart is someone else's. */
-const ALTHAR = 'althar'
+export const ALTHAR = 'althar'
 
 const NAME = /^[A-Za-z0-9_-]+$/
 const TOOL = /^[A-Za-z0-9_.-]+$/
@@ -92,7 +92,7 @@ const pairIn = (value: unknown): McpCall | undefined => {
 }
 
 /** The server Claude Code's bridge says serves a call, where it says one (`_meta.claudeCode.mcpServer`). */
-const serverSaid = (meta: unknown): Readonly<Record<string, unknown>> | undefined =>
+export const serverSaid = (meta: unknown): Readonly<Record<string, unknown>> | undefined =>
   record(record(record(meta)?.['claudeCode'])?.['mcpServer'])
 
 /**
@@ -136,43 +136,11 @@ export const namedCall = (said: SaidOfCall, names: ToolNames | undefined): McpCa
   }
 }
 
-/**
- * Whether what a request, or an update, itself says of whose tool a call is for disagrees with the call it follows, `known`:
- * one that says nothing of it is about that call, and one that says another thing leaves it none. `said` is the message's own
- * words, none filled in from the call.
- */
-export const disagrees = (said: SaidInPart, known: McpCall, names: ToolNames | undefined): boolean => {
-  const meta = record(said.meta)
-  const other = (call: McpCall | undefined) => call === undefined || call.server !== known.server || call.tool !== known.tool
-  const unmarked = meta?.['is_mcp_tool_call'] !== undefined && meta['is_mcp_tool_call'] !== true
-  switch (names) {
-    case 'meta': {
-      const toolName = record(meta?.['claudeCode'])?.['toolName']
-      return toolName !== undefined && other(typeof toolName === 'string' ? fromName(toolName) : undefined)
-    }
-    case 'input':
-      return unmarked || (said.input !== undefined && said.input !== null && other(mcpCallInInput(said.input)))
-    case 'own': {
-      const own = record(meta?.['althar'])?.['mcp']
-      return own !== undefined && other(pairIn(own))
-    }
-    case 'envelope':
-      return (
-        unmarked ||
-        (meta?.['mcp'] !== undefined && other(pairIn(meta['mcp']))) ||
-        (said.kind !== undefined && said.kind !== null && said.kind !== 'other') ||
-        (said.title !== undefined && said.title !== null && said.title !== '' && said.title !== `${known.server}_${known.tool}`)
-      )
-    default:
-      return false
-  }
-}
-
 /** What a message's own words say of a tool call, none filled in from the call: an update may leave any of it out. */
 export type SaidInPart = Partial<Omit<SaidOfCall, 'title'>> & { readonly title?: string | null | undefined }
 
 /** The call a bridge's own field for it says, whatever else the message says: undefined in it where what it says is no MCP call. */
-const stated = (said: SaidInPart, names: ToolNames | undefined): { readonly call: McpCall | undefined } | undefined => {
+export const stated = (said: SaidInPart, names: ToolNames | undefined): { readonly call: McpCall | undefined } | undefined => {
   const meta = record(said.meta)
   const mark = meta?.['is_mcp_tool_call']
   switch (names) {
@@ -196,52 +164,13 @@ const stated = (said: SaidInPart, names: ToolNames | undefined): { readonly call
   }
 }
 
-/**
- * Whether what a message says of whose tool a call is for conflicts with what was said of it before (`before`), or with
- * itself: a call it is true of once is none of Althar's for as long as it runs, whatever is said of it after
- * (`connection/agentConnection.ts`). A message that says nothing of it conflicts with nothing.
- */
-export const conflicts = (said: SaidInPart, before: McpCall | undefined, names: ToolNames | undefined): boolean => {
-  const own = stated(said, names)
-  const call = before ?? own?.call
-  if (call === undefined) return own !== undefined
-  const named = namedCall({ ...said, title: said.title ?? '' }, names)
-  if (disagrees(said, call, names) || (named !== undefined && (named.server !== call.server || named.tool !== call.tool))) return true
-  // Claude Code's request says the server beside the tool's name: one that isn't Althar's own, for a call named as Althar's.
-  const server = names === 'meta' && call.server === ALTHAR ? serverSaid(said.meta) : undefined
-  const source = server?.['source']
-  return server !== undefined && (server['name'] !== ALTHAR || (source !== undefined && !fromAlthar(source)))
-}
-
 /** The name forms agents title an MCP call with: `mcp__server__tool`, then Codex's older `mcp.server.tool`. */
-const fromTitle = (title: string): McpCall | undefined => {
+export const fromTitle = (title: string): McpCall | undefined => {
   const trimmed = title.trim()
   if (!trimmed.startsWith('mcp.')) return fromName(trimmed)
   const [, server = '', ...tool] = trimmed.split('.')
   const joined = tool.join('.')
   return NAME.test(server) && joined !== '' && TOOL.test(joined) ? { server, tool: joined } : undefined
-}
-
-/**
- * Whether a message says the call it follows, named or read as `call`, does something else now: by a kind of its own that the
- * call didn't have, by an input that is another call where the call was read by its input alone, or by a title that is neither what it was titled nor a name of that tool, as a command said by its title alone
- * is. Claude Code's bridge may title a call as it likes where the same message names the tool again. No kind of its own
- * tells a command from Codex's calls: its bridge gives those `execute` too.
- */
-export const actsOtherwise = (
-  said: SaidInPart,
-  known: { readonly title?: string; readonly kind?: string; readonly rawInput?: unknown; readonly called?: McpCall },
-  call: McpCall,
-  names: ToolNames | undefined,
-): boolean => {
-  const same = (other: McpCall | undefined) => other !== undefined && other.server === call.server && other.tool === call.tool
-  if (said.kind != null && said.kind !== 'other' && known.kind !== undefined && said.kind !== known.kind) return true
-  const byInput = known.called === undefined && mcpCallInInput(known.rawInput) !== undefined
-  if (byInput && said.input != null && !same(mcpCallInInput(said.input))) return true
-  const title = said.title?.trim() ?? ''
-  if (title === '' || title === known.title?.trim()) return false
-  if (names === 'meta' && same(namedCall({ ...said, title }, names))) return false
-  return title !== `${call.server}: ${call.tool}` && title !== `${call.server}_${call.tool}` && !same(fromTitle(title))
 }
 
 /** The MCP call a tool call reads as, by its input, its `_meta` and its title: what it does, never whose it is. */
@@ -286,7 +215,7 @@ export const mcpCallOf = (said: SaidOfCall, names: ToolNames | undefined): McpCa
 
 /** Where Claude Code says a server came from that its host, Althar's adapter, gave it. */
 const FROM_ALTHAR: ReadonlyArray<string> = ['sdk', 'dynamic']
-const fromAlthar = (source: unknown): boolean => typeof source === 'string' && FROM_ALTHAR.includes(source)
+export const fromAlthar = (source: unknown): boolean => typeof source === 'string' && FROM_ALTHAR.includes(source)
 
 /**
  * The tool of Althar's own server a permission request asks for, by its name there, which a role that only

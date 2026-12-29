@@ -24,20 +24,8 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import {
-  actsOtherwise,
-  altharToolOf,
-  anyMcpCallOf,
-  conflicts,
-  disagrees,
-  type McpCall,
-  mcpCallOf,
-  namedCall,
-  ownToolAsked,
-  type SaidInPart,
-  servedAs,
-  type ToolNames,
-} from '../servers/mcpCalls'
+import { type CallSaid, heardOf, personsCallOf } from '../servers/callSaid'
+import { altharToolOf, type McpCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -100,7 +88,7 @@ export interface PermissionRequest {
   /** The person's MCP server and tool it calls, where it is a call to one (`servers/mcpCalls.ts`). */
   readonly mcp?: McpCall
   /**
-   * Whether the agent said this call was one MCP tool, and then something else of it. It is read by what was said last, but no
+   * Whether the agent said two things of this call, one of them an MCP tool (`servers/callSaid.ts`). It is read by what was said last, but no
    * telling which is true: no rule lets it through, whatever it says, and it waits for the person.
    */
   readonly changed?: true
@@ -410,59 +398,6 @@ const SILENT_AFTER_REFUSAL =
 const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
 
 /**
- * What is remembered of a tool call while it runs. `called` is whose tool it is, as its bridge last named it, or as the message
- * that disagreed with that reads; `conflicted`, that something said of whose tool it is, by an update or a request, disagreed
- * with the rest: it is then none of Althar's until it ends, whatever is said after; `reads`, the MCP call
- * to any server it reads as where no bridge named it, which only shows what a later message changes; `changed`, that one did.
- */
-interface Remembered {
-  readonly title?: string
-  readonly kind?: string
-  readonly rawInput?: unknown
-  readonly locations?: ReadonlyArray<acp.ToolCallLocation>
-  readonly called?: McpCall
-  readonly conflicted?: true
-  readonly reads?: McpCall
-  readonly changed?: true
-}
-
-/**
- * What is remembered of a call, with a message's own words, an update's or a request's alike: what comes after is about the
- * call as last said. One that says nothing of whose tool it is leaves the name standing; one that disagrees takes the name
- * away, and the kind, input and paths said before it, so what it says the call does, a command it gives as its input or its title
- * among it, is never read by the tool the call began as.
- */
-const heardOf = (
-  known: Remembered,
-  own: SaidInPart & { readonly locations?: ReadonlyArray<acp.ToolCallLocation> | null | undefined },
-  names: ToolNames | undefined,
-): Remembered => {
-  const { called: before, title, kind, rawInput, locations } = known
-  const was = before ?? known.reads
-  const said = { ...own, title: own.title ?? '' }
-  const acts = was !== undefined && actsOtherwise(own, known, was, names)
-  const conflicted = known.conflicted === true || acts || conflicts(own, before, names)
-  const turned = acts || (before !== undefined && disagrees(own, before, names))
-  const kept = turned ? undefined : before
-  const isCommand = typeof own.input === 'object' && own.input !== null && 'command' in own.input
-  const called = namedCall(said, names) ?? kept ?? (conflicted && !isCommand ? mcpCallOf(said, undefined) : undefined)
-  const now = {
-    ...(own.title ? { title: own.title } : title === undefined ? {} : { title }),
-    ...(own.kind != null ? { kind: own.kind } : kind === undefined || turned ? {} : { kind }),
-    ...(own.input != null ? { rawInput: own.input } : rawInput === undefined || turned ? {} : { rawInput }),
-    ...(own.locations != null ? { locations: own.locations } : locations === undefined || turned ? {} : { locations }),
-  }
-  const reads = called ?? anyMcpCallOf({ title: now.title ?? '', input: now.rawInput }, undefined)
-  return {
-    ...now,
-    ...(called === undefined ? {} : { called }),
-    ...(conflicted ? { conflicted } : {}),
-    ...(reads === undefined ? {} : { reads }),
-    ...(turned || known.changed === true ? { changed: true as const } : {}),
-  }
-}
-
-/**
  * A permission request as Althar reads it. Whose tool it asks for is what the agent's bridge itself says, where `names`
  * says it speaks: on the request, or on the tool call the request follows, as Claude Code's and Codex's bridges name a call
  * when it begins and ask about it by its id (`heard`, the request's own words among it). Where any of it disagreed it is none
@@ -473,14 +408,11 @@ const permissionRequest = (
   params: acp.RequestPermissionRequest,
   names: ToolNames | undefined,
   offered: (tool: string) => boolean,
-  heard: Remembered,
+  heard: CallSaid,
 ): PermissionRequest => {
-  const { title, kind, _meta: meta, rawInput: input } = params.toolCall
-  const althar = heard.conflicted === true ? undefined : ownToolAsked(heard.called, meta, names, offered)
-  // A call that isn't Althar's own by everything its bridge says is someone else's: read by its tool and arguments, its server
-  // by the name the bridge says on the request. One that conflicted is read by no words left from before.
-  const named = heard.called ?? (heard.conflicted === true ? undefined : mcpCallOf({ title: title ?? '', kind, meta, input }, undefined))
-  const mcp = althar !== undefined || named === undefined ? undefined : names === 'meta' ? servedAs(named, meta) : named
+  const own = heard.changed !== true && heard.named === true
+  const althar = own ? ownToolAsked(heard.call, { claudeCode: { mcpServer: heard.server } }, names, offered) : undefined
+  const mcp = althar === undefined ? personsCallOf(heard) : undefined
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
@@ -536,7 +468,8 @@ interface Turn {
 
 /** What reaches a session from the agent, in the order it arrived. */
 type Inbound =
-  | { readonly _tag: 'Update'; readonly update: acp.SessionUpdate }
+  /** An update; `changed` where it says a call is something else than was said of it, itself included (`servers/callSaid.ts`). */
+  | { readonly _tag: 'Update'; readonly update: acp.SessionUpdate; readonly changed?: boolean }
   | {
       readonly _tag: 'Event'
       readonly event: SessionEvent
@@ -619,7 +552,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
     const answerPermission = (
       params: acp.RequestPermissionRequest,
       fromAgent: AbortSignal,
-      heard: Remembered,
+      heard: CallSaid,
     ): Promise<acp.RequestPermissionResponse> => {
       const request = permissionRequest(params, names, offered, heard)
       const callKey = `${params.sessionId}\u0000${params.toolCall.toolCallId}`
@@ -767,7 +700,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
      * A call is kept until it ends, or its session does: what it said, the
      * whole file of a write among it, is asked about only while it runs.
      */
-    const calls = new Map<string, Remembered>()
+    const calls = new Map<string, CallSaid>()
     /**
      * What the agent has said in its turn, by session: its words since its
      * last tool call, and the last it said before that. A question it asks
@@ -784,22 +717,27 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       said.set(sessionId, heard)
     }
 
-    const remember = (sessionId: string, update: acp.SessionUpdate) => {
-      if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
+    /** Remembers what an update says of a call; whether the call has been said to be two things by now. */
+    const remember = (sessionId: string, update: acp.SessionUpdate): boolean => {
+      if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return false
       const key = `${sessionId}\u0000${update.toolCallId}`
       // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
       const own = { title: update.title, kind: update.kind, meta: update._meta, input: update.rawInput, locations: update.locations }
       const heard = heardOf(calls.get(key) ?? {}, own, names)
       // Said before the update itself, so a call that ends with it isn't taken to have gone through as Althar's.
-      if (heard.conflicted === true) takeBack(sessionId, update.toolCallId, heard.called)
+      if (heard.changed === true) takeBack(sessionId, update.toolCallId, personsCallOf(heard))
       if (update.status === 'completed' || update.status === 'failed') {
         calls.delete(key)
         shownAs.delete(key)
-        return
+        return heard.changed === true
       }
-      const shown = update.sessionUpdate === 'tool_call' ? altharToolOf({ ...own, title: update.title }, names, offered) : undefined
+      const shown =
+        update.sessionUpdate === 'tool_call' && heard.changed !== true
+          ? altharToolOf({ ...own, title: update.title }, names, offered)
+          : undefined
       if (shown !== undefined) shownAs.set(key, shown)
       calls.set(key, heard)
+      return heard.changed === true
     }
     const described = (params: acp.RequestPermissionRequest): acp.RequestPermissionRequest => {
       const known = calls.get(`${params.sessionId}\u0000${params.toolCall.toolCallId}`)
@@ -830,9 +768,9 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
     const app = acp
       .client({ name: 'althar' })
       .onNotification(acp.methods.client.session.update, ({ params }) => {
-        remember(params.sessionId, params.update)
+        const changed = remember(params.sessionId, params.update)
         hear(params.sessionId, params.update)
-        receive(params.sessionId, { _tag: 'Update', update: params.update })
+        receive(params.sessionId, { _tag: 'Update', update: params.update, changed })
       })
       .onRequest(acp.methods.client.session.requestPermission, (request) =>
         options.permissions?.questions !== undefined && request.params.toolCall.toolCallId.startsWith(options.permissions.questions)
@@ -1125,10 +1063,10 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         const modeKey = sessionOptions.modeOptionId ?? 'mode'
         const heldMode = modeOption === undefined && legacyIds.length > 0 ? sessionOptions.held?.[modeKey] : undefined
 
-        /** What an update means here: the mode it changes, and a failure the agent reported in structured form. */
-        const interpret = (update: acp.SessionUpdate) =>
+        /** What an update means here: the mode it changes, and a failure the agent reported in structured form. A call it says two things of is shown as none of Althar's. */
+        const interpret = (update: acp.SessionUpdate, changed: boolean) =>
           Effect.gen(function* () {
-            const event = normalize(update, names, offered)
+            const event = normalize(update, names, changed ? () => false : offered)
             const events: Array<SessionEvent> = [event]
             const failsInText = options.failsInText
             if (event._tag === 'AgentMessage' && failsInText !== undefined && event.text.startsWith(failsInText)) {
@@ -1314,7 +1252,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               const turn = Option.getOrUndefined(yield* Ref.get(state.current))
               switch (inbound._tag) {
                 case 'Update':
-                  for (const event of yield* interpret(inbound.update)) yield* deliver(event)
+                  for (const event of yield* interpret(inbound.update, inbound.changed === true)) yield* deliver(event)
                   return
                 case 'Event':
                   if (turn !== undefined && inbound.refusedBecause !== undefined) turn.refusedBecause = inbound.refusedBecause

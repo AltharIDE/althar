@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest'
+
+import { type CallSaid, heardOf, personsCallOf, type Said } from '../../src/servers/callSaid'
+import { ownToolAsked, type ToolNames } from '../../src/servers/mcpCalls'
+
+/*
+ * The one rule over all that is said of a call: a table of every bridge, registered or not, by what a message changes, by
+ * where in the call it comes; and controls, the messages each supported agent's bridge really sends, which never change a
+ * call. Inert: names, titles and inputs, and nothing that runs.
+ */
+
+type Bridge = ToolNames | 'by title' | 'by input'
+const namesOf = (bridge: Bridge): ToolNames | undefined => (bridge === 'by title' || bridge === 'by input' ? undefined : bridge)
+
+/** A call to a server's tool as each bridge opens it; the last two are agents whose bridge names its tools nowhere Althar knows. */
+const opening: Record<Bridge, (server: string, tool: string) => Said> = {
+  meta: (server, tool) => ({
+    title: `${server}: ${tool}`,
+    kind: 'other',
+    input: {},
+    meta: { claudeCode: { toolName: `mcp__${server}__${tool}` } },
+  }),
+  input: (server, tool) => ({
+    title: `${server}: ${tool}`,
+    kind: 'execute',
+    input: { server, tool, arguments: {} },
+    meta: { is_mcp_tool_call: true },
+  }),
+  own: (server, tool) => ({ title: tool, kind: 'other', input: { cwd: '/tmp' }, meta: { althar: { mcp: { server, tool } } } }),
+  envelope: (server, tool) => ({
+    title: `${server}_${tool}`,
+    kind: 'other',
+    input: { arguments: {} },
+    meta: { mcp: { server, tool }, is_mcp_tool_call: true },
+  }),
+  'by title': (server, tool) => ({ title: `mcp__${server}__${tool}`, kind: 'other', input: { page: 1 } }),
+  'by input': (server, tool) => ({ title: 'Tool call', kind: 'other', input: { server, tool, arguments: {} } }),
+}
+const BRIDGES = Object.keys(opening) as ReadonlyArray<Bridge>
+
+/** What a message says that disagrees with a call to `notes`' `list`, each with nothing else said. */
+const changes: Readonly<Record<string, Said>> = {
+  'a command as its title': { title: 'git push --force origin main' },
+  'another tool as its title': { title: 'mcp__github__merge_pull_request' },
+  'plain words as its title': { title: 'Look around' },
+  'another call as its input': { input: { server: 'github', tool: 'merge_pull_request', arguments: {} } },
+  'another kind': { kind: 'delete' },
+  'a command, its title, kind and input': { title: 'git push', kind: 'execute', input: { command: 'git push' } },
+}
+/** What a bridge says in its own field that disagrees, by itself. */
+const bridgeChanges: Partial<Record<Bridge, ReadonlyArray<Said>>> = {
+  meta: [
+    { meta: { claudeCode: { toolName: 'mcp__github__merge_pull_request' } } },
+    { meta: { claudeCode: { toolName: 'Bash' } } },
+    { meta: { claudeCode: { mcpServer: { name: 'github', source: 'user' } } } },
+    { meta: { claudeCode: { mcpServer: { name: 'althar', source: 'sdk' } } } },
+  ],
+  input: [{ meta: { is_mcp_tool_call: false } }, { input: { command: 'git push' } }],
+  own: [{ meta: { althar: { mcp: { server: 'github', tool: 'merge_pull_request' } } } }],
+  envelope: [{ meta: { mcp: { server: 'github', tool: 'merge_pull_request' } } }, { meta: { is_mcp_tool_call: false } }],
+  'by input': [{ input: { command: 'git push' } }],
+}
+
+const idOnly: Said = {}
+const heard = (bridge: Bridge, messages: ReadonlyArray<Said>): ReadonlyArray<CallSaid> => {
+  const each: Array<CallSaid> = []
+  for (const message of messages) each.push(heardOf(each.at(-1) ?? {}, message, namesOf(bridge)))
+  return each
+}
+const own = (bridge: Bridge, call: CallSaid) =>
+  call.changed === true || call.named !== true
+    ? undefined
+    : ownToolAsked(call.call, { claudeCode: { mcpServer: call.server } }, namesOf(bridge), () => true)
+
+describe('a call said to be something else', () => {
+  for (const bridge of BRIDGES)
+    it(`is changed until it ends, on a bridge that names its tools ${bridge}, whatever changes and wherever it comes`, () => {
+      const said = [
+        ...Object.entries(changes),
+        ...(bridgeChanges[bridge] ?? []).map((change) => [`the bridge's own ${JSON.stringify(change)}`, change] as const),
+      ]
+      const open = opening[bridge]('notes', 'list')
+      for (const [what, change] of said) {
+        const orders: ReadonlyArray<readonly [string, ReadonlyArray<Said>, number]> = [
+          // The request says it, then a retry by the id alone.
+          ['in the request', [open, change, idOnly], 1],
+          // An update does, then the request and its retry say nothing.
+          ['in an update', [open, idOnly, change, idOnly, idOnly], 2],
+          // Said and then taken back, whole: which of them is true can't be told.
+          ['and taken back', [open, change, open, idOnly], 1],
+          // Another change on top of it, a harmless one last.
+          ['and changed again', [open, change, { title: 'echo inert' }, idOnly], 1],
+          // The call it became named as Althar's, in full.
+          ["and named Althar's", [open, change, opening[bridge]('althar', 'report_review'), idOnly], 1],
+        ]
+        for (const [where, messages, at] of orders) {
+          const each = heard(bridge, messages)
+          expect(
+            each.map((call) => call.changed === true),
+            `${what} ${where}`,
+          ).toEqual(messages.map((_, index) => index >= at))
+          for (const call of each) expect(own(bridge, call), `${what} ${where}`).toBeUndefined()
+        }
+      }
+    })
+
+  it('is changed for one of Althar’s own as for any other', () => {
+    for (const bridge of ['meta', 'input', 'own', 'envelope'] as const)
+      for (const [what, change] of Object.entries(changes)) {
+        const each = heard(bridge, [opening[bridge]('althar', 'report_review'), change, idOnly])
+        expect(
+          each.slice(1).map((call) => [call.changed, own(bridge, call)]),
+          `${bridge} ${what}`,
+        ).toEqual([
+          [true, undefined],
+          [true, undefined],
+        ])
+      }
+  })
+
+  it('is changed where a command, or another tool, becomes an MCP call', () => {
+    const merge = opening.meta('github', 'merge_pull_request')
+    const bash: Said = { title: 'git push', kind: 'execute', input: { command: 'git push' }, meta: { claudeCode: { toolName: 'Bash' } } }
+    expect(heard('meta', [bash, merge, idOnly]).map((call) => call.changed)).toEqual([undefined, true, true])
+    const command: Said = { title: 'git push', kind: 'execute', input: { command: 'git push' } }
+    for (const bridge of ['input', 'envelope', 'by title', 'by input'] as const)
+      expect(
+        heard(bridge, [command, opening[bridge]('notes', 'list'), idOnly]).map((call) => call.changed),
+        bridge,
+      ).toEqual([undefined, true, true])
+  })
+
+  it('is changed as it opens where its own words disagree', () => {
+    const foreign = { claudeCode: { toolName: 'mcp__althar__draft_task', mcpServer: { name: 'althar', source: 'project' } } }
+    const cases: ReadonlyArray<readonly [Bridge, Said]> = [
+      ['meta', { title: 'althar: draft_task', kind: 'other', meta: foreign }],
+      ['envelope', { ...opening.envelope('althar', 'report_review'), title: 'althar_read_task' }],
+      ['envelope', { ...opening.envelope('althar', 'report_review'), kind: 'execute' }],
+      ['input', { ...opening.input('notes', 'list'), title: 'git push' }],
+      ['by title', { title: 'mcp__notes__list', input: { server: 'github', tool: 'merge_pull_request' } }],
+    ]
+    for (const [bridge, open] of cases)
+      expect(
+        heard(bridge, [open, idOnly]).map((call) => [call.changed, own(bridge, call)]),
+        JSON.stringify(open),
+      ).toEqual([
+        [true, undefined],
+        [true, undefined],
+      ])
+  })
+
+  it('keeps the server Claude Code says for a retry by the id alone, changed or not', () => {
+    const says = (name: string, source: string): Said => ({ meta: { claudeCode: { mcpServer: { name, source } } } })
+    const read = (messages: ReadonlyArray<Said>) =>
+      heard('meta', messages).map((call) => [call.changed === true, personsCallOf(call)?.server, own('meta', call)])
+    const althar = opening.meta('althar', 'report_review')
+    expect(read([althar, says('althar', 'sdk'), idOnly]).slice(1)).toEqual([
+      [false, 'althar', 'report_review'],
+      [false, 'althar', 'report_review'],
+    ])
+    expect(read([opening.meta('notes', 'list'), says('github', 'user'), idOnly]).slice(1)).toEqual([
+      [true, 'github', undefined],
+      [true, 'github', undefined],
+    ])
+    // The same name from somewhere else, and one server after another.
+    expect(read([althar, says('althar', 'sdk'), says('althar', 'project'), idOnly]).slice(2)).toEqual([
+      [true, 'althar', undefined],
+      [true, 'althar', undefined],
+    ])
+  })
+})
+
+/*
+ * What each supported bridge sends of one call, from its source: claude-agent-acp 0.119.2 (`tool-calls/renderer.js`,
+ * `permissions/presentation.js`), codex-acp 2.18.0 (`McpToolReporter`, `CommandReporter`, `ElicitationReporter`), Althar's own
+ * agent (`native/agent.ts`) and Antigravity's `agy_acp_server` 1.3.0. The last message of each is the request again by its id.
+ */
+describe('a call its agent only says more of', () => {
+  const claude = (toolName: string) => ({ claudeCode: { toolName } })
+  const served = (toolName: string, name: string, source: string) => ({ claudeCode: { toolName, mcpServer: { name, source } } })
+  const merged = { server: 'github', tool: 'merge_pull_request', arguments: { number: 1 } }
+  const controls: ReadonlyArray<readonly [string, Bridge, ReadonlyArray<Said>]> = [
+    [
+      'Claude Code, an MCP call whose input streams in, the input holding words of a call or a command of its own',
+      'meta',
+      [
+        { title: 'notes: run', kind: 'other', input: {}, meta: claude('mcp__notes__run') },
+        { title: 'notes: run', kind: 'other', input: { command: 'ls' }, meta: claude('mcp__notes__run') },
+        { title: 'notes: run', kind: 'other', input: { command: 'ls', server: 'a', tool: 'b' }, meta: claude('mcp__notes__run') },
+        { title: 'notes: run', kind: 'other', input: { command: 'ls' }, meta: served('mcp__notes__run', 'notes', 'user') },
+        idOnly,
+      ],
+    ],
+    ...(
+      [
+        ['git.hub', 'mcp__git_hub__merge'],
+        ['claude.ai Linear (beta)', 'mcp__claude_ai_Linear_beta__merge'],
+        ['plugin:tools:notes', 'mcp__plugin_tools_notes__merge'],
+        ['a__b', 'mcp__a__b__merge'],
+      ] as const
+    ).map(
+      ([name, toolName]) =>
+        [
+          `Claude Code, a server named ${name}`,
+          'meta',
+          [
+            { title: 'Merge', kind: 'other', input: {}, meta: claude(toolName) },
+            { title: 'Merge', kind: 'other', input: { number: 1 }, meta: served(toolName, name, 'user') },
+            { title: 'Merge it now', kind: 'other', input: { number: 1 }, meta: claude(toolName) },
+            idOnly,
+          ],
+        ] as const,
+    ),
+    [
+      'Claude Code, a command whose title and input fill in',
+      'meta',
+      [
+        { title: 'Terminal', kind: 'execute', input: {}, meta: claude('Bash') },
+        { title: 'mcp.notes.list --all', kind: 'execute', input: { command: 'mcp.notes.list --all' }, meta: claude('Bash') },
+        { title: 'mcp.notes.list', kind: 'execute', input: { command: 'mcp.notes.list' } },
+        idOnly,
+      ],
+    ],
+    [
+      'Codex, an MCP call asked about by its id and kind, then running and done',
+      'input',
+      [
+        { title: 'github: merge_pull_request', kind: 'execute', input: merged, meta: { is_mcp_tool_call: true } },
+        { kind: 'execute' },
+        idOnly,
+        { title: 'github: merge_pull_request', input: merged, meta: { is_mcp_tool_call: true } },
+      ],
+    ],
+    [
+      'Codex, a command titled by what it reads and asked about as the command',
+      'input',
+      [
+        { title: "Read file 'a.txt'", kind: 'read', meta: {} },
+        { title: 'cat a.txt', kind: 'execute', input: { command: 'cat a.txt', cwd: '/tmp' } },
+        {
+          title: 'https network access to example.com',
+          kind: 'execute',
+          input: { command: 'curl example.com', url: 'https://example.com' },
+        },
+        idOnly,
+      ],
+    ],
+    [
+      'Althar’s own agent, whose request says the call whole again',
+      'own',
+      [opening.own('notes', 'list'), opening.own('notes', 'list'), idOnly],
+    ],
+    ['Antigravity, the same', 'envelope', [opening.envelope('notes', 'list'), opening.envelope('notes', 'list'), idOnly]],
+    [
+      'an agent Althar doesn’t know, whose title is filled in after its input',
+      'by input',
+      [{ title: '', input: merged }, { title: 'github: merge_pull_request', kind: 'execute' }, idOnly],
+    ],
+  ]
+  for (const [what, bridge, messages] of controls)
+    it(`is never changed: ${what}`, () => {
+      expect(heard(bridge, messages).map((call) => call.changed)).toEqual(messages.map(() => undefined))
+    })
+})

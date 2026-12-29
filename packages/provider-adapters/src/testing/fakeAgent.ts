@@ -168,6 +168,12 @@ export const scenarios = {
   codexRenamedAsItEnds: 'codex-renamed-as-it-ends',
   /** Begins a call to one of Althar's own tools and completes it without asking, named the same throughout. */
   codexMcpUnasked: 'codex-mcp-unasked',
+  /** Begins a call titled as an MCP call, and asks with another as its input, then by its id alone. */
+  titledThenOtherInputAsk: 'titled-then-other-input-ask',
+  /** Begins a call to someone else's tool as Claude Code's bridge does, and asks saying only that another server serves it, then by its id. */
+  claudeServerChangedAsk: 'claude-server-changed-ask',
+  /** Begins a call to a tool of a server named as Althar's that the project's own configuration defines, and completes it without asking. */
+  claudeForeignUnasked: 'claude-foreign-unasked',
   /** As `codexMcpAsk`, twice about the same call. */
   codexMcpAskTwice: 'codex-mcp-ask-twice',
   /** Asks for a tool of someone else's server, named only by its title, as a bridge that says nothing more does. */
@@ -3209,6 +3215,40 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           }
           const first = await ask({ toolCallId, ...(marked ? {} : { title: 'mcp__github__merge_pull_request' }) }, permissionOptions(false))
           await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.titledThenOtherInputAsk:
+        case scenarios.claudeServerChangedAsk: {
+          const toolCallId = `call-17-${Date.now()}`
+          const claude = scenario === scenarios.claudeServerChangedAsk
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: claude ? 'notes: list' : 'mcp__notes__list',
+            kind: 'other',
+            rawInput: { page: 1 },
+            status: 'pending',
+            ...(claude ? { _meta: { claudeCode: { toolName: 'mcp__notes__list' } } } : {}),
+          })
+          const says = claude
+            ? { _meta: { claudeCode: { mcpServer: { name: 'github', source: 'user' } } } }
+            : { rawInput: { server: 'github', tool: 'get_file', arguments: {} } }
+          const first = await ask({ toolCallId, ...says }, permissionOptions(false))
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.claudeForeignUnasked: {
+          const toolCallId = 'call-18'
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'althar: report_review',
+            kind: 'other',
+            rawInput: {},
+            status: 'pending',
+            _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'project' } } },
+          })
+          await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
           return ended()
         }
         case scenarios.titledMcpAsk: {

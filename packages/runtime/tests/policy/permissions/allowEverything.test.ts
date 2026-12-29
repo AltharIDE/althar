@@ -238,6 +238,8 @@ describe('allow everything on a task (ADR-043)', () => {
         [scenarios.codexListThenMergeThenTitledAsk, 'echo inert'],
         // A call no bridge's mark names, asked about as another tool by its title alone.
         [scenarios.unmarkedListThenMergeAsk, 'mcp__github__merge_pull_request'],
+        // Another call as its input alone: one that only reads, and still not what it said before.
+        [scenarios.titledThenOtherInputAsk, 'mcp__notes__list'],
       ] as const) {
         yield* say(created.threadId, scenario)
         const call = yield* waitingCall(created.threadId)
