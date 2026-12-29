@@ -84,11 +84,12 @@ const commonDirOf = (root: string): string | null => {
 /**
  * Whether what is at a folder is a worktree of the repository checked out at
  * `root`: another clone put in its place isn't, nor a folder whose `.git` is
- * gone, which git answers for from a repository above it, where there is one.
+ * gone, which git answers for from a repository above it, where there is one,
+ * nor a link to a worktree somewhere else.
  */
 export const isWorktreeOf = (folder: string, root: string): boolean => {
   try {
-    if (!lstatSync(join(folder, '.git')).isFile()) return false
+    if (!lstatSync(folder).isDirectory() || !lstatSync(join(folder, '.git')).isFile()) return false
   } catch {
     return false
   }
