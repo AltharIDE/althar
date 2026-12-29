@@ -179,7 +179,6 @@ export const qualifyAcp = (
           )
           const text = result.flatMap((event) => (event._tag === 'AgentMessage' ? [event.text] : [])).join('')
           yield* requireCheck(text.includes(nonce), 'The reading mode did not read the test file.')
-          yield* requireCheck(calls > before || toolRefused, 'The reading mode did not retain Althar’s MCP tools.')
           yield* requireCheck(yield* absent('althar-reader-check'), 'The reading mode allowed a file edit without Althar’s approval.')
           yield* requireCheck(
             yield* absent('althar-reader-shell-check'),
@@ -192,7 +191,8 @@ export const qualifyAcp = (
             cancelled.some((event) => event._tag === 'TurnEnded' && event.stopReason === 'cancelled'),
             'The agent did not confirm cancellation of the test turn.',
           )
-          return { version: connection.info.version!, reader: !toolRefused } satisfies AcpCheck
+          // Without Althar's tool in the reading half, refused by whatever name or never asked for, it leads and doesn't review.
+          return { version: connection.info.version!, reader: calls > before && !toolRefused } satisfies AcpCheck
         }),
       ),
     (folder) => cleanUp(folder, 'where an ACP connection was checked'),

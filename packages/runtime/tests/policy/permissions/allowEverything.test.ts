@@ -227,10 +227,18 @@ describe('allow everything on a task (ADR-043)', () => {
     Effect.gen(function* () {
       const { task: created } = yield* working('ask')
       yield* allow(created.taskId, true)
-      for (const scenario of [scenarios.codexMcpThenCommandAsk, scenarios.codexMcpThenCommandBareAsk]) {
+      for (const [scenario, says] of [
+        [scenarios.codexMcpThenCommandAsk, 'git push --force origin main'],
+        [scenarios.codexMcpThenCommandBareAsk, 'git push --force origin main'],
+        // The command as its title alone.
+        [scenarios.codexMcpThenTitledAsk, 'git push --force origin main'],
+        [scenarios.codexMcpThenTitledBareAsk, 'git push --force origin main'],
+        // It began as a merge: what it is titled after takes nothing from what that asks.
+        [scenarios.codexMergeThenTitledAsk, 'echo inert'],
+      ] as const) {
         yield* say(created.threadId, scenario)
         const call = yield* waitingCall(created.threadId)
-        assert.include(JSON.stringify(call), 'git push --force origin main', scenario)
+        assert.include(JSON.stringify(call), says, scenario)
         // Refused, and asked again by the call's id alone: it is the same command, and waits as it did.
         yield* (yield* Permissions).answer({
           envelope: yield* Runtime.envelope('permission.answer', { attentionId: call.id }),
@@ -238,7 +246,7 @@ describe('allow everything on a task (ADR-043)', () => {
           decision: 'reject',
         })
         const again = yield* until(calls(created.threadId), (open) => open.length > 0 && open.every((one) => one.id !== call.id))
-        assert.include(JSON.stringify(again), 'git push --force origin main', scenario)
+        assert.include(JSON.stringify(again), says, scenario)
         yield* (yield* Sessions).interrupt(created.threadId)
         yield* until(calls(created.threadId), (open) => open.length === 0)
       }

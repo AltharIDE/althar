@@ -19,6 +19,7 @@ export const compatibilityPeer = (
     | 'no-cancel'
     | 'no-version'
     | 'asks-mcp'
+    | 'asks-opaque'
     | null,
 ) => {
   const sessions = new Map<string, { cwd: string; url: string; server: string; cancel: (() => void) | null; cancelled: boolean }>()
@@ -62,13 +63,29 @@ export const compatibilityPeer = (
       const session = sessions.get(params.sessionId)!
       const text = params.prompt.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
       if (text.includes('compatibility_ping') && bad !== 'no-mcp' && !(bad === 'no-reader-mcp' && text.includes('althar-reader-check'))) {
-        // As an agent asks that names an MCP tool by its title alone.
+        // As an agent asks that names an MCP tool by its title alone; or, once it reads, by a `_meta` of its own on the call
+        // it begins, under a title that says nothing, asking by the call's id.
+        const opaque = bad === 'asks-opaque' && text.includes('althar-reader-check')
+        if (opaque)
+          await client.notify(acp.methods.client.session.update, {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'ping',
+              title: 'Tool call',
+              kind: 'other',
+              status: 'pending',
+              _meta: { peer: { tool: 'compatibility_ping' } },
+            },
+          })
         const allowed =
-          bad !== 'asks-mcp' ||
+          (bad !== 'asks-mcp' && !opaque) ||
           (await client
             .request(acp.methods.client.session.requestPermission, {
               sessionId: params.sessionId,
-              toolCall: { toolCallId: 'ping', title: `mcp__${session.server}__compatibility_ping`, kind: 'other', rawInput: {} },
+              toolCall: opaque
+                ? { toolCallId: 'ping' }
+                : { toolCallId: 'ping', title: `mcp__${session.server}__compatibility_ping`, kind: 'other', rawInput: {} },
               options: [
                 { optionId: 'once', name: 'Allow', kind: 'allow_once' },
                 { optionId: 'reject', name: 'Reject', kind: 'reject_once' },

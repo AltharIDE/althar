@@ -502,6 +502,8 @@ describe('AgentConnection', () => {
               /** The tool of Althar's own each request was read as asking for, in order. */
               each: requests.map((one) => one.althar),
               read: requests.map(({ mcp, kind, rawInput, paths }) => ({ mcp, kind, rawInput, paths })),
+              titles: requests.map((one) => one.title),
+              began: requests.map((one) => one.began?.call),
               opened: call?._tag === 'ToolCall' ? call.althar : undefined,
               takenBack: events.filter((event) => event._tag === 'ToolCallUpdate' && event.althar === null).length,
               // Whose it is by the time it was asked about: as it began, then as an update takes it back.
@@ -701,6 +703,22 @@ describe('AgentConnection', () => {
             paths: ['inert.txt'],
           }
           assert.deepStrictEqual(read, [command, command], prompt)
+        }
+      }),
+    )
+
+    it.live('reads no call by the tool it began as once its title alone says it is a command, and keeps what it began as', () =>
+      Effect.gen(function* () {
+        for (const [prompt, title, call] of [
+          [scenarios.codexMcpThenTitledAsk, 'git push --force origin main', { server: 'notes', tool: 'list' }],
+          [scenarios.codexMcpThenTitledBareAsk, 'git push --force origin main', { server: 'notes', tool: 'list' }],
+          [scenarios.codexMergeThenTitledAsk, 'echo inert', { server: 'github', tool: 'merge_pull_request' }],
+        ] as const) {
+          const { read, titles, began } = yield* asked(prompt, 'input')
+          const command = { mcp: undefined, kind: 'execute' as const, rawInput: undefined, paths: ['inert.txt'] }
+          assert.deepStrictEqual(read, [command, command], prompt)
+          assert.deepStrictEqual(titles, [title, title], prompt)
+          assert.deepStrictEqual(began, [call, call], prompt)
         }
       }),
     )

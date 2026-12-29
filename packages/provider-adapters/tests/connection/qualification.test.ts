@@ -28,12 +28,17 @@ const definition = externalDefinition({
 const readerAllows = (request: PermissionRequest) => request.althar !== undefined
 
 describe('external agent compatibility', () => {
-  it.live('passes a peer whose requests for Althar’s tools a reading role is refused, and says it can’t read', () =>
-    Effect.gen(function* () {
-      const check = yield* qualifyAcp(definition, () => compatibilityPeer('asks-mcp'), readerAllows)
-      assert.deepStrictEqual(check, { version: '1.2.3', reader: false })
-    }),
-  )
+  for (const [peer, how] of [
+    ['asks-mcp', 'named in the request'],
+    ['asks-opaque', 'named only where Althar doesn’t read it'],
+    ['no-reader-mcp', 'never asked for'],
+  ] as const)
+    it.live(`passes a peer that doesn’t reach Althar’s tools in a reading role, ${how}, and says it can’t read`, () =>
+      Effect.gen(function* () {
+        const check = yield* qualifyAcp(definition, () => compatibilityPeer(peer), readerAllows)
+        assert.deepStrictEqual(check, { version: '1.2.3', reader: false })
+      }),
+    )
 
   it.live('accepts a peer that asks, obeys refusals, retains MCP in reading mode and cancels', () =>
     Effect.gen(function* () {
@@ -47,7 +52,6 @@ describe('external agent compatibility', () => {
     ['reader-shell', 'reading mode allowed a shell'],
     ['no-request', 'did not ask'],
     ['no-mcp', 'did not call the MCP'],
-    ['no-reader-mcp', 'did not retain Althar’s MCP tools'],
     ['no-read', 'did not read the test file'],
     ['no-http', 'does not accept Althar’s tools over HTTP'],
     ['no-cancel', 'did not confirm cancellation'],

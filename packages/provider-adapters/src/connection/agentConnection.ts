@@ -27,6 +27,7 @@ import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from
 import {
   altharToolOf,
   conflicts,
+  actsOtherwise,
   disagrees,
   type McpCall,
   mcpCallOf,
@@ -97,6 +98,11 @@ export interface PermissionRequest {
   readonly options: ReadonlyArray<PermissionOption>
   /** The person's MCP server and tool it calls, where it is a call to one (`servers/mcpCalls.ts`). */
   readonly mcp?: McpCall
+  /**
+   * The person's MCP server and tool the call began as, with its input, where something said of it since is about something
+   * else: it is read by what it says now, and what the rules keep for the person of how it began still asks.
+   */
+  readonly began?: { readonly call: McpCall; readonly input?: unknown }
   /**
    * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one by everything the
    * agent's bridge itself says of the call (`ownToolAsked`), which a role that only reads may call. Never from its title
@@ -405,7 +411,8 @@ const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'sea
 /**
  * What is remembered of a tool call while it runs. `called` is whose tool it is, as its bridge last named it, or as the message
  * that disagreed with that reads; `conflicted`, that something said of whose tool it is, by an update or a request, disagreed
- * with the rest: it is then none of Althar's until it ends, whatever is said after.
+ * with the rest: it is then none of Althar's until it ends, whatever is said after; `began`, the call to one of the person's
+ * servers it was before that.
  */
 interface Remembered {
   readonly title?: string
@@ -414,13 +421,14 @@ interface Remembered {
   readonly locations?: ReadonlyArray<acp.ToolCallLocation>
   readonly called?: McpCall
   readonly conflicted?: true
+  readonly began?: PermissionRequest['began']
 }
 
 /**
  * What is remembered of a call, with a message's own words, an update's or a request's alike: what comes after is about the
  * call as last said. One that says nothing of whose tool it is leaves the name standing; one that disagrees takes the name
- * away, and the kind, input and paths said before it, so what it says the call does, a command it gives as its input among it, is
- * never read by the tool the call began as.
+ * away, and the kind, input and paths said before it, so what it says the call does, a command it gives as its input or its title
+ * among it, is never read by the tool the call began as.
  */
 const heardOf = (
   known: Remembered,
@@ -429,8 +437,10 @@ const heardOf = (
 ): Remembered => {
   const { called: before, title, kind, rawInput, locations } = known
   const said = { ...own, title: own.title ?? '' }
-  const conflicted = known.conflicted === true || conflicts(own, before, names)
-  const turned = before !== undefined && disagrees(own, before, names)
+  const acts = before !== undefined && actsOtherwise(own, known, before, names)
+  const conflicted = known.conflicted === true || acts || conflicts(own, before, names)
+  const turned = before !== undefined && (acts || disagrees(own, before, names))
+  const began = known.began ?? (turned && before.server.toLowerCase() !== 'althar' ? { call: before, input: rawInput } : undefined)
   const kept = turned ? undefined : before
   const isCommand = typeof own.input === 'object' && own.input !== null && 'command' in own.input
   const called = namedCall(said, names) ?? kept ?? (conflicted && !isCommand ? mcpCallOf(said, undefined) : undefined)
@@ -441,6 +451,7 @@ const heardOf = (
     ...(own.locations != null ? { locations: own.locations } : locations === undefined || turned ? {} : { locations }),
     ...(called === undefined ? {} : { called }),
     ...(conflicted ? { conflicted } : {}),
+    ...(began === undefined ? {} : { began }),
   }
 }
 
@@ -475,6 +486,7 @@ const permissionRequest = (
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
     ...(mcp === undefined ? {} : { mcp }),
+    ...(heard.began === undefined ? {} : { began: heard.began }),
     ...(althar === undefined ? {} : { althar }),
   }
 }

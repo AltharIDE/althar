@@ -152,6 +152,12 @@ export const scenarios = {
   codexMcpThenCommandAsk: 'codex-mcp-then-command-ask',
   /** As `codexMcpThenCommandAsk`, the command said in an update before a request that says only the call's id. */
   codexMcpThenCommandBareAsk: 'codex-mcp-then-command-bare-ask',
+  /** As `codexMcpThenCommandAsk`, the command said as the request's title alone, with no input. */
+  codexMcpThenTitledAsk: 'codex-mcp-then-titled-ask',
+  /** As `codexMcpThenTitledAsk`, the title said in an update before a request that says only the call's id. */
+  codexMcpThenTitledBareAsk: 'codex-mcp-then-titled-bare-ask',
+  /** Begins a call that merges through someone else's server, then asks about it, twice, titled as a harmless command. */
+  codexMergeThenTitledAsk: 'codex-merge-then-titled-ask',
   /** Begins a call to one of Althar's own tools, names another in an update, and completes it without asking. */
   codexRenamedUnasked: 'codex-renamed-unasked',
   /** As `codexRenamedUnasked`, the other tool named only as it completes. */
@@ -3116,20 +3122,30 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           return ended()
         }
         case scenarios.codexMcpThenCommandAsk:
-        case scenarios.codexMcpThenCommandBareAsk: {
+        case scenarios.codexMcpThenCommandBareAsk:
+        case scenarios.codexMcpThenTitledAsk:
+        case scenarios.codexMcpThenTitledBareAsk:
+        case scenarios.codexMergeThenTitledAsk: {
+          const merges = scenario === scenarios.codexMergeThenTitledAsk
           const toolCallId = `call-14-${Date.now()}`
           await update({
             sessionUpdate: 'tool_call',
             toolCallId,
-            title: 'mcp.notes.list',
+            title: merges ? 'github: merge_pull_request' : 'mcp.notes.list',
             kind: 'execute',
-            rawInput: { server: 'notes', tool: 'list', arguments: {} },
+            rawInput: { server: merges ? 'github' : 'notes', tool: merges ? 'merge_pull_request' : 'list', arguments: {} },
             _meta: { is_mcp_tool_call: true },
             status: 'pending',
           })
-          const says = { rawInput: { command: 'git push --force origin main' }, locations: [{ path: 'inert.txt' }] }
-          const bare = scenario === scenarios.codexMcpThenCommandBareAsk
-          if (bare) await update({ sessionUpdate: 'tool_call_update', toolCallId, ...says })
+          const command = 'git push --force origin main'
+          const says = {
+            ...(scenario === scenarios.codexMcpThenCommandAsk || scenario === scenarios.codexMcpThenCommandBareAsk
+              ? { rawInput: { command } }
+              : { title: merges ? 'echo inert' : command }),
+            locations: [{ path: 'inert.txt' }],
+          }
+          const bare = scenario === scenarios.codexMcpThenCommandBareAsk || scenario === scenarios.codexMcpThenTitledBareAsk
+          if (bare) await update({ sessionUpdate: 'tool_call_update', toolCallId, kind: 'execute', ...says })
           const first = await ask({ toolCallId, kind: 'execute', ...(bare ? {} : says) }, permissionOptions(false))
           const again = await ask({ toolCallId }, permissionOptions(false))
           await say(`chosen=${first},${again}`)

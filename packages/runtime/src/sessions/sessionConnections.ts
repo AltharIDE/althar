@@ -825,7 +825,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               failure: 'invalid_request',
               message:
                 definition.noReader === 'refused'
-                  ? `${definition.name} asks for Althar’s tools in a way Althar can’t recognize, so it can’t review. Choose another agent.`
+                  ? `The check of ${definition.name} couldn’t confirm that Althar’s tools work in its reading mode, so it can’t review. Choose another agent.`
                   : `${definition.name} needs a new compatibility check before it can review. Check it again in Settings, or choose another agent.`,
             })
           let agentCwd = cwdOf(thread)
