@@ -5,8 +5,8 @@ import { WAITING, waitingProfile } from './waitingProfile'
 
 /*
  * The profile of what waits on the person (waitingProfile.ts) as a runtime that stopped in the middle leaves it: a folder
- * being made, a review being posted, an issue being filed and one waiting to be, and a review posted whose task is open
- * still. What starts on it next settles each before it answers.
+ * being made, a review being posted, an issue being filed and one waiting to be. What starts on it next settles each
+ * before it answers.
  */
 
 const NEXT_YEAR = '2027-11-30T09:00:00.000Z'

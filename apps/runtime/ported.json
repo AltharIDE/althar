@@ -1311,9 +1311,9 @@
       "owed": "The project's setting, a task made where it is set, which branch a task goes to, what it starts from and one pointed elsewhere before it starts are held; pull requests and release branches come with changes (R4)."
     },
     "packages/runtime/tests/store/instance/instance.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/tasks.rs", "apps/runtime/crates/store/src/launch.rs"],
+      "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
-      "owed": "What a launch settles of its folders, sessions and turns is held; what comes with agents and workers is not (R2, R3)."
+      "owed": "A folder a launch left being made is held. What it settles of processes, sessions, turns and requests is ported (store/src/launch.rs) with no test of its own yet: that comes with sessions (R3)."
     },
     "packages/runtime/tests/coordinator/issueDrafts.test.ts": {
       "rust": ["apps/runtime/crates/workflow/src/drafts/left.rs"],
