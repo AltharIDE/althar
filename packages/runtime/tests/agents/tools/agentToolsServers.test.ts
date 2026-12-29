@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -11,6 +12,7 @@ import {
   changedRepositoryServers,
   repositoryServerOn,
   repositoryServersOf,
+  sayChangedServers,
   serversFor,
   setToolInProject,
   setToolRoles,
@@ -319,12 +321,6 @@ describe('a repository’s own servers', () => {
       assert.deepStrictEqual(yield* given, [])
       assert.isFalse(yield* on)
       assert.deepStrictEqual((yield* row)?.roles, [])
-
-      // One taken out of the file, then turned on: there is nothing to choose, so nothing is kept as chosen.
-      writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: {} }))
-      yield* chosen('docs', ['lead'], projectId, null)
-      says({ command: 'docs-other' })
-      assert.deepStrictEqual(yield* given, [])
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
   })
 
@@ -352,6 +348,68 @@ describe('a repository’s own servers', () => {
       says('docs-mcp')
       yield* setToolRoles('server', 'docs', [], null, projectId, 'other')
       assert.deepStrictEqual((yield* row)?.roles, [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
+  })
+
+  it.live('are refused where the file no longer has them, leaving what was chosen before', () => {
+    const { home, folder } = homeOf()
+    const own = repository()
+    const says = (servers: unknown) => writeFileSync(join(own, '.mcp.json'), JSON.stringify({ mcpServers: servers }))
+    const docs = { docs: { command: 'docs-mcp' } }
+    says(docs)
+    return Effect.gen(function* () {
+      const projectId = yield* openProject(own)
+      const row = Effect.map(agentTools(null), (tools) => tools.servers.find((one) => one.name === 'docs' && one.repository === projectId))
+      yield* chosen('docs', ['lead'], projectId, null)
+      const shown = (yield* row)?.setUp
+      // Taken out of the file after its tile was read, then pressed on, for every project or for one.
+      says({})
+      for (const project of [null, projectId]) {
+        const refused = yield* Effect.flip(setToolRoles('server', 'docs', ['reviewer'], project, projectId, shown))
+        assert.include(String((refused as Error).message), 'has no server named docs')
+      }
+      says(docs)
+      assert.deepStrictEqual((yield* row)?.roles, ['lead'])
+      // Turned off while it is out of the file, it is off once it is back.
+      says({})
+      yield* setToolRoles('server', 'docs', [], null, projectId, shown)
+      says(docs)
+      assert.deepStrictEqual((yield* row)?.roles, [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
+  })
+
+  it.live('are each said once for each set-up, where two run the same or one’s line reads the same', () => {
+    const { home, folder } = homeOf()
+    const own = repository()
+    const says = (DOCS_LANGUAGE: string) =>
+      writeFileSync(
+        join(own, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: Object.fromEntries(['docs', 'notes'].map((name) => [name, { command: 'serve', env: { DOCS_LANGUAGE } }])),
+        }),
+      )
+    return Effect.gen(function* () {
+      const projectId = yield* openProject(own)
+      const { threadId } = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Read the docs' }),
+        projectId,
+        title: 'Read the docs',
+      })
+      says('en')
+      yield* chosen('docs', ['lead'], projectId)
+      yield* chosen('notes', ['lead'], projectId)
+      const said = Effect.gen(function* () {
+        yield* sayChangedServers({ projectId: projectId as ProjectId, threadId }, 'lead', [], 'Claude Code')
+        return (yield* items(threadId)).filter((item) => item.kind === 'notice').map((item) => String(item.content.title))
+      })
+      const both = ['docs', 'notes'].map((name) => `Claude Code started without the repository’s ${name} server.`)
+      assert.deepStrictEqual(yield* said, [])
+      says('hu')
+      assert.deepStrictEqual(yield* said, both)
+      assert.deepStrictEqual(yield* said, both)
+      // Another set-up, whose line reads as the last one's did.
+      says('de')
+      assert.deepStrictEqual(yield* said, [...both, ...both])
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
   })
 

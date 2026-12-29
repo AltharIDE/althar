@@ -134,7 +134,8 @@ const writeRoles = (change: (roles: Roles) => Roles) =>
  * Which roles get a server or skill. A repository's own server is chosen as it is set up now: what its `.mcp.json`
  * says it runs is kept with the choice (`runs`), which holds only while it still says so (`repositoryRoles`). `seen` is
  * the set-up the person saw as they chose (a row's `setUp`): turned on as another than the file has now, or as none, it
- * is refused. Turning it off is always taken. One the file doesn't have is chosen as nothing.
+ * is refused, and so is one the file doesn't have, each leaving what was chosen before as it was. Turning it off is always
+ * taken.
  */
 export const setToolRoles = (
   kind: 'server' | 'skill',
@@ -147,8 +148,8 @@ export const setToolRoles = (
   Effect.gen(function* () {
     const own = kind === 'server' && repository !== null
     const spec = own ? (yield* repositoryServersOf(repository)).find((one) => one.name === name) : undefined
-    if (spec !== undefined && chosen.length > 0 && seen !== setUpOf(spec))
-      return yield* Effect.fail(codedError({ _tag: 'ServerRefused', why: 'changed', name }))
+    if (own && chosen.length > 0 && (spec === undefined || seen !== setUpOf(spec)))
+      return yield* Effect.fail(codedError({ _tag: 'ServerRefused', why: spec === undefined ? 'not_in_repository' : 'changed', name }))
     yield* writeRoles((roles) => {
       const key = toolKey(name, repository)
       const { runs, ...before } = (roles[kind][key] ?? {}) as Roles['server'][string]
@@ -226,7 +227,7 @@ export const repositoryServerOn = (spec: ServerSpec, projectId: string) =>
 
 /**
  * The project's repositories' own servers a role was given, which it no longer is for being set up another way than the
- * person turned on: each with what it runs now, for its session to say so rather than start without a word.
+ * person turned on: each with its set-up's mark and what it runs now, for its session to say so rather than start without a word.
  */
 export const changedRepositoryServers = (role: ToolRole, projectId: string) =>
   Effect.gen(function* () {
@@ -235,14 +236,14 @@ export const changedRepositoryServers = (role: ToolRole, projectId: string) =>
       const key = toolKey(spec.name, projectId)
       const chosen = rolesOf(roles, 'server', key, projectId, [])
       return chosen.includes(role) && repositoryRoles(roles, spec, projectId, projectId).length === 0
-        ? [{ name: spec.name, runs: runsOf(mask(spec)) }]
+        ? [{ name: spec.name, setUp: setUpOf(spec), runs: runsOf(mask(spec)) }]
         : []
     })
-  }).pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<{ readonly name: string; readonly runs: string }>)))
+  }).pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<{ readonly name: string; readonly setUp: string; readonly runs: string }>)))
 
 /**
  * Says the repository's own servers a session started without for being set up another way since the person turned them on
- * (`changedRepositoryServers`), but for those of a name it was `given`: a quiet line for each set-up, once in a thread.
+ * (`changedRepositoryServers`), but for those of a name it was `given`: a quiet line for each server's set-up, once in a thread.
  */
 export const sayChangedServers = (
   place: ItemPlace,
@@ -257,15 +258,16 @@ export const sayChangedServers = (
     const sql = yield* SqlClient.SqlClient
     const notices = yield* sql<{ content: string }>`
       SELECT content FROM thread_items WHERE thread_id = ${place.threadId} AND kind = 'notice'`
-    const said = new Set(notices.map(({ content }) => contentOf('notice', content)?.description))
-    for (const { name, runs } of changed) {
+    const said = notices.map(({ content }) => contentOf('notice', content)?.server)
+    for (const { name, setUp, runs } of changed) {
+      if (said.some((one) => one?.name === name && one.setUp === setUp)) continue
       const description = `Its .mcp.json isn’t known to be as it was when you turned it on. It now runs: ${runs}. Turn it on again in Settings to give it as it is now.`
-      if (said.has(description)) continue
       yield* addItem(place, 'notice', {
         source: 'runtime',
         severity: 'info',
         title: `${agent} started without the repository’s ${name} server.`,
         description,
+        server: { name, setUp },
       })
     }
   })
