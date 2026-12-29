@@ -62,9 +62,12 @@ pub(super) async fn root_at(git: &Git, path: &str) -> Result<Option<String>, Rea
     .await
 }
 
-/// The folder at `path` from `root`, a folder it is in, with `/` as git writes it, on Windows too.
+/// The folder at `path` from `root`, a folder it is in, with `/` as git writes it, on Windows too, where neither's case
+/// tells them apart.
 fn inside(root: &str, path: &str) -> String {
-    let within = path.strip_prefix(root).unwrap_or(path);
+    let same = |start: &str| start == root || cfg!(windows) && start.eq_ignore_ascii_case(root);
+    let within = path.split_at_checked(root.len());
+    let within = within.map_or(path, |(start, rest)| if same(start) { rest } else { path });
     within
         .replace(std::path::MAIN_SEPARATOR, "/")
         .trim_start_matches('/')

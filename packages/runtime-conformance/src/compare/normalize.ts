@@ -103,9 +103,11 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
 
 /**
  * Whether a field of an answer isn't compared but for being there: its place in that order, how the computer's disk
- * stands, or when a repository found there was last worked on, which its files' own times say.
+ * stands, or when a repository a call itself made or worked in was last worked on, which is the disk's own time. One the
+ * scenario made is dated on the minute (`workedOn`, process/home.ts), and compared.
  */
-export const isApart = (field: string, value: unknown) => isOrder(field, value) || field === 'disk' || field === 'worked'
+export const isApart = (field: string, value: unknown) =>
+  isOrder(field, value) || field === 'disk' || (field === 'worked' && Number(value) % 60_000 !== 0)
 
 type Fields = (value: object) => ReadonlyArray<[string, unknown]>
 

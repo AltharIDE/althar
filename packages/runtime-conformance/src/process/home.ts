@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -9,6 +10,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -75,6 +77,12 @@ const writable = (folder: string) => {
   for (const entry of readdirSync(folder, { withFileTypes: true })) if (entry.isDirectory()) writable(join(folder, entry.name))
 }
 
+/** Dates what git touches in a repository as it is used, each repository a minute after the one before: it says when it was last worked on. */
+const workedOn = (git: string, clock: string, place: number) => {
+  const at = new Date(Date.parse(clock) + place * 60_000)
+  for (const name of ['HEAD', 'index', 'logs/HEAD']) if (existsSync(join(git, name))) utimesSync(join(git, name), at, at)
+}
+
 /** A run's folder, its profile a copy of the one at `from`, or none yet. */
 export const homeOn = (from: string | undefined, clock: string): Home => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-run-')))
@@ -102,6 +110,7 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
     ALTHAR_CHOSEN_WORKTREES: '',
     ALTHAR_LOGS: inside('logs'),
   }
+  let repositories = 0
   return {
     root,
     profile,
@@ -131,6 +140,7 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
       for (const branch of made.branches ?? []) git('branch', branch)
       for (const [ref, at] of Object.entries(made.tracked ?? {})) git('update-ref', ref, at)
       written(path, made.after)
+      if (made.git !== undefined) workedOn(join(path, '.git'), clock, (repositories += 1))
       return path
     },
     byHand: (done) => {

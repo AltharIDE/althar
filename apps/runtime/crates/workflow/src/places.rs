@@ -2,10 +2,11 @@
 //! they are known with no agent at work and nothing waiting: which is all there is until sessions and runs are ported. Where
 //! the record says otherwise, both are refused rather than said wrong.
 
-use althar_kit::machine::at_once::{AtOnce, MOST, at_once_for};
+use althar_kit::machine::at_once::{AtOnce, at_once_for};
 use althar_kit::machine::size::Size;
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, sql};
+use althar_rt_read::standing::line::own;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 
@@ -17,13 +18,6 @@ pub struct Capacity {
     pub own: Option<i64>,
     /// What this machine is good for.
     pub machine: AtOnce,
-}
-
-/// The person's number as it is kept: only digits, held within what may be.
-fn own(kept: &str) -> Option<i64> {
-    let digits = !kept.is_empty() && kept.bytes().all(|byte| byte.is_ascii_digit());
-    // One too long to read is more than the most.
-    digits.then(|| kept.parse::<i64>().unwrap_or(MOST).clamp(1, MOST))
 }
 
 /// How many agents may work at once on `machine` (`atOnce`).
@@ -62,26 +56,4 @@ pub fn oldest_first(writing: &Writing<'_>, project_id: &str) -> Result<(), ActEr
         [project_id],
     )?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::own;
-
-    #[test]
-    fn keeps_the_persons_number_within_what_may_be() {
-        let kept = [
-            "",
-            "4",
-            "0",
-            "40",
-            "4.5",
-            " 4",
-            "-1",
-            "99999999999999999999",
-        ];
-        let read = kept.map(own);
-        let all = [None, Some(4), Some(1), Some(16), None, None, None, Some(16)];
-        assert_eq!(read, all);
-    }
 }

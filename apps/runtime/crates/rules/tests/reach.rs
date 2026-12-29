@@ -170,3 +170,26 @@ fn installs_a_repositorys_packages_with_the_manager_its_lockfile_names() {
     )]);
     assert_eq!(optional.as_deref(), Some("npm install --no-package-lock"));
 }
+
+/// A folder a link leads to is no project of the repository's, as a `Dirent` says it is no folder; a Podfile may be a link.
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_not_a_native_project() {
+    let at = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::create_dir(elsewhere.path().join("App.xcodeproj")).unwrap();
+    std::fs::write(elsewhere.path().join("Podfile"), "").unwrap();
+    let link = |to: std::path::PathBuf, name: &str| {
+        std::os::unix::fs::symlink(to, at.path().join(name)).unwrap();
+    };
+    let folder = at.path().to_str().unwrap();
+    let ios = || {
+        let commands = commands_in(folder, folder, Platform::MacOs, &Machine::local());
+        commands.iter().any(|command| command == "xcodebuild")
+    };
+    link(elsewhere.path().join("App.xcodeproj"), "App.xcodeproj");
+    link(elsewhere.path().to_owned(), "ios");
+    assert!(!ios());
+    link(elsewhere.path().join("Podfile"), "Podfile");
+    assert!(ios());
+}

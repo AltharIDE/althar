@@ -39,6 +39,13 @@ pub struct Places {
     asides: HashSet<String>,
 }
 
+/// The person's number as it is kept: only digits, held within what may be.
+pub fn own(kept: &str) -> Option<i64> {
+    let digits = !kept.is_empty() && kept.bytes().all(|byte| byte.is_ascii_digit());
+    // One too long to read is more than the most.
+    digits.then(|| kept.parse::<i64>().unwrap_or(MOST).clamp(1, MOST))
+}
+
 /// Read on `machine`.
 pub fn places(connection: &Connection, machine: Size) -> Result<Places, ReadError> {
     let asides: HashSet<String> = rows(
@@ -55,9 +62,7 @@ pub fn places(connection: &Connection, machine: Size) -> Result<Places, ReadErro
         [KEY],
         |row| row.get(0),
     )?;
-    let own = own
-        .and_then(|own| own.parse::<i64>().ok())
-        .map(|own| own.clamp(1, MOST));
+    let own = own.as_deref().and_then(self::own);
     let under = rows(connection, include_str!("../sql/onItsWay.sql"), [], |row| {
         Ok(Holder {
             agent: Agent {
@@ -314,4 +319,26 @@ pub fn place_of(
         continues: !lined.contains(task_id),
         reordered,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own;
+
+    #[test]
+    fn keeps_the_persons_number_within_what_may_be() {
+        let kept = [
+            "",
+            "4",
+            "0",
+            "40",
+            "4.5",
+            " 4",
+            "-1",
+            "99999999999999999999",
+        ];
+        let read = kept.map(own);
+        let all = [None, Some(4), Some(1), Some(16), None, None, None, Some(16)];
+        assert_eq!(read, all);
+    }
 }
