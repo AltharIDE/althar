@@ -22,7 +22,7 @@ export interface PlanWindow {
    * since, or that the provider gave no time. Absent: `until`.
    */
   resets?: string
-  /** The same in full, for hover: "Resets Fri 09:00 · in 2h 10m", "Reset at 14:00 · not checked since". */
+  /** The same in full, on hover or a press: "Resets Fri 09:00 · in 2h 10m", "Reset at 14:00 · not checked since". */
   resetsTitle?: string
   /** What stands where the bar would, for a window that has reset: "not checked since". */
   note?: string

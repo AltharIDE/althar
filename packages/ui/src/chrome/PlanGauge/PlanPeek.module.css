@@ -254,7 +254,7 @@ ul.windows {
 .window[data-tone='last'] .windowLeft {
   font-weight: 600;
 }
-/* when it resets, at the row's end: the time left, with the exact time on hover */
+/* when it resets, at the row's end: the time left, with the exact time on hover, or under the row once pressed */
 .windowUntil {
   min-width: 0;
   overflow: hidden;
@@ -263,6 +263,25 @@ ul.windows {
   white-space: nowrap;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+button.windowUntil {
+  min-height: 20px;
+  color: inherit;
+  transition: color var(--fast) var(--ease);
+}
+button.windowUntil:hover,
+button.windowUntil[aria-expanded='true'] {
+  color: var(--t-1);
+}
+.windowFull {
+  grid-column: 1 / -1;
+  padding-bottom: 4px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--t-2);
+}
+.windowFull[hidden] {
+  display: none;
 }
 /* reset since it was read: its phrase takes the room beside its label */
 .windowUnread {
@@ -290,7 +309,8 @@ ul.windows {
 
 @media (prefers-reduced-motion: reduce) {
   .agent,
-  .chev {
+  .chev,
+  button.windowUntil {
     transition: none;
   }
 }

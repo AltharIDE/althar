@@ -77,7 +77,10 @@ function Note({ icon, children, age }: { icon: IconName; children: string; age?:
   )
 }
 
+/** A window's row. Its end is short; hovered, or pressed, by the keyboard and touch too, it says the exact time in full. */
 function Window({ window, quiet, t }: { window: PlanWindow; quiet: boolean; t: PlanPeekText }) {
+  const [full, setFull] = useState(false)
+  const detail = useId()
   if (window.unread === true)
     return (
       <li className={cx(s.window, s.windowUnread)}>
@@ -93,8 +96,22 @@ function Window({ window, quiet, t }: { window: PlanWindow; quiet: boolean; t: P
       <span className={s.windowLabel}>{window.label}</span>
       <Bar left={window.left} t={t} {...(window.elapsed === undefined ? {} : { elapsed: window.elapsed })} />
       <span className={s.windowLeft}>{window.left === 0 ? t.shareOut : t.share(window.left)}</span>
-      <span className={s.windowUntil} title={window.resetsTitle}>
-        {window.resets ?? window.until ?? ''}
+      {window.resetsTitle === undefined ? (
+        <span className={s.windowUntil}>{window.resets ?? window.until ?? ''}</span>
+      ) : (
+        <button
+          type="button"
+          className={s.windowUntil}
+          title={window.resetsTitle}
+          aria-expanded={full}
+          aria-controls={detail}
+          onClick={() => setFull(!full)}
+        >
+          {window.resets ?? window.until ?? ''}
+        </button>
+      )}
+      <span id={detail} className={s.windowFull} hidden={!full}>
+        {full && window.resetsTitle}
       </span>
     </li>
   )

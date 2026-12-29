@@ -318,6 +318,15 @@ export const UnmeteredShown: Story = {
     await userEvent.click(page.getByRole('button', { name: /^Junie/ }))
     await expect(page.getByTitle('Out of usage. Resets Fri 09:00, in 2d 18h.')).toHaveTextContent('in 2d 18h')
     await expect(page.getByTitle(/no reset time given/)).toHaveTextContent('no reset time')
+    // The exact time, or the next check, by the keyboard and touch too: under its row once pressed.
+    const next = page.getByRole('button', { name: 'no reset time' })
+    await expect(page.queryByText(/tried again at 15:40/)).toBeNull()
+    next.focus()
+    await userEvent.keyboard('{Enter}')
+    await expect(next).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByText(/tried again at 15:40/)).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'in 2d 18h' }))
+    await expect(page.getByText('Out of usage. Resets Fri 09:00, in 2d 18h.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Hide those without usage' })).toBeInTheDocument()
     // Nothing to put right, and nothing to read: no line of why.
     await expect(page.queryAllByRole('alert')).toHaveLength(0)
