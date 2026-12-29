@@ -12,6 +12,9 @@ use crate::turns::times::ToolClock;
 /// The class of a turn the disk had no room for.
 pub(super) const DISK_FULL: &str = "disk_full";
 
+/// The class of a prompt its agent refused, at another still.
+const TURN_IN_PROGRESS: &str = "turn_in_progress";
+
 /// What a thread says of a turn Althar itself broke down in: which of its parts did is for the log.
 const BROKE_DOWN: &str = "Something went wrong in Althar in this turn.";
 
@@ -89,11 +92,23 @@ pub(super) struct Outcome {
     /// Why nothing more goes to its agent until what carries the work on says so, or the person does.
     pub held: Option<Held>,
     pub stopped_by: Option<TurnStopper>,
+    /// Where the thread's line stood as it was asked to stop (`TurnNow::stopped_after`).
+    pub stopped_after: Option<i64>,
     pub compacting: bool,
 }
 
+/// Who stopped a turn, and where the thread's line stood as they did.
+pub(super) type Stopped = (Option<TurnStopper>, Option<i64>);
+
 impl Outcome {
-    pub fn of(went: Went, compacting: bool, stopped_by: Option<TurnStopper>) -> Self {
+    pub fn of(mut went: Went, compacting: bool, (stopped_by, stopped_after): Stopped) -> Self {
+        // Refused, its agent never had it: stopped by the person meanwhile, it is called off as one that never went out,
+        // rather than tried again.
+        if went.error_class() == Some(TURN_IN_PROGRESS) && stopped_by == Some(TurnStopper::Person) {
+            went.prevented = true;
+            went.failed = None;
+            went.ended = None;
+        }
         let error_class = went.error_class();
         let cancelled = |ended: &Ended| ended.stop_reason == "cancelled";
         let state = if went.prevented && !went.broke {
@@ -117,6 +132,7 @@ impl Outcome {
             error_class,
             held,
             stopped_by,
+            stopped_after,
             compacting,
             went,
         }
@@ -127,9 +143,15 @@ impl Outcome {
         self.went.prevented && self.stopped_by == Some(TurnStopper::Person)
     }
 
+    /// Whether an input at `sequence` in the thread's line waits for the person's own word now: they called off the turn after
+    /// it was said.
+    pub fn calls_off(&self, sequence: i64) -> bool {
+        self.is_called_off() && self.stopped_after.is_none_or(|after| sequence <= after)
+    }
+
     /// The agent refused the prompt: nothing was delivered.
     pub fn is_refused(&self) -> bool {
-        self.error_class == Some("turn_in_progress")
+        self.error_class == Some(TURN_IN_PROGRESS)
     }
 
     /// The agent no longer has the session, as Claude Code's adapter drops one whose process died: nothing was delivered, so
@@ -164,5 +186,35 @@ impl Outcome {
             }
         }
         end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_agents::failures::TurnInProgress;
+
+    use super::*;
+
+    /// How a turn whose prompt its agent refused, at another still, ended.
+    fn refused(stopped_by: Option<TurnStopper>) -> Outcome {
+        let error = TurnInProgress {
+            session_id: "session".to_owned(),
+        };
+        let went = Went {
+            failed: Some(AgentError::TurnInProgress(error)),
+            ..Went::default()
+        };
+        Outcome::of(went, false, (stopped_by, Some(3)))
+    }
+
+    #[test]
+    fn a_refused_prompt_is_tried_again_unless_the_person_stopped_its_turn() {
+        let ended = refused(None);
+        assert_eq!((ended.state, ended.is_refused()), ("failed", true));
+        assert!(!ended.is_called_off());
+        let ended = refused(Some(TurnStopper::Person));
+        assert_eq!((ended.state, ended.is_refused()), ("interrupted", false));
+        assert_eq!(ended.error_class, None);
+        assert!(ended.calls_off(3) && !ended.calls_off(4));
     }
 }

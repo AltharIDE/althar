@@ -23,7 +23,8 @@ pub(super) struct Recoverable {
 }
 
 /// Only input never dispatched is replayable; an uncertain delivery belongs to the person or its workflow. The first intent
-/// to stop is recorded before anything of it is done, so a Stop holds even where a crash cut it short.
+/// to stop is recorded before anything of it is done, so a Stop holds even where a crash cut it short; what the person said
+/// after it, or after the session's end, is for an agent all the same.
 fn recoverable(connection: &Connection) -> Result<Vec<Recoverable>, ReadError> {
     rows(
         connection,
@@ -40,12 +41,17 @@ fn recoverable(connection: &Connection) -> Result<Vec<Recoverable>, ReadError> {
           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state IN ('running', 'suspended'))
           AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
             WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id AND f.type = 'provider_session.stop_requested'
+          AND ((
+            NOT EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id AND f.type = 'provider_session.stop_requested'
             AND (json_extract(f.payload, '$.state') <> 'completed' OR coalesce(json_extract(f.payload, '$.reason'), '') NOT IN ('shutdown', 'idle')))
-          AND ((s.state = 'completed' AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+            AND ((s.state = 'completed' AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
               AND f.type = 'provider_session.completed' AND json_extract(f.payload, '$.reason') IN ('shutdown', 'idle')))
             OR (s.state IN ('lost', 'failed') AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
-              AND f.type IN ('provider_session.lost', 'provider_session.failed') AND json_extract(f.payload, '$.reason') = 'runtime_restarted')))",
+              AND f.type IN ('provider_session.lost', 'provider_session.failed') AND json_extract(f.payload, '$.reason') = 'runtime_restarted'))))
+            OR (i.author_actor_id IN (SELECT a.id FROM actors a WHERE a.kind = 'person') AND i.sender_kind IN ('window', 'paired_device')
+              AND (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'user_input' AND f.aggregate_id = i.id)
+                > (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+                  AND f.type IN ('provider_session.stop_requested', 'provider_session.completed', 'provider_session.lost', 'provider_session.failed'))))",
         [],
         |row| {
             Ok(Recoverable {
@@ -156,7 +162,8 @@ impl Core {
                 drop(call);
                 if let Err(error) = started {
                     tracing::warn!(%error, thread = one.thread_id, "Could not resume queued input after restart");
-                    if !error.is_stopped() {
+                    // An agent another way started on the thread has what waited there.
+                    if !error.is_stopped() && core.on(&one.thread_id).is_none() {
                         core.say_waits(one).await;
                     }
                 }

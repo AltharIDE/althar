@@ -58,8 +58,10 @@ impl Core {
                 .ledger
                 .write(None, move |writing| core.claims(writing, &of, &ready));
             let claimed = claimed.await;
-            if claimed.is_err() {
-                running.now().turn = None;
+            match &claimed {
+                Err(_) => running.now().turn = None,
+                Ok(Some(_)) => running.now().stop_next = None,
+                Ok(None) => {}
             }
             claimed
         });
@@ -151,11 +153,15 @@ impl Core {
         })?;
         // It is the thread's turn in the same step, though its prompt goes out later: a stop from here finds it.
         let sent = Arc::new(Latch::default());
-        running.now().turn = Some(TurnNow {
+        let mut now = running.now();
+        let stop = now.stop_next.filter(|stop| chosen.is_called_off(*stop));
+        now.turn = Some(TurnNow {
             id: turn_id.clone(),
             prompt_sent: sent.clone(),
-            stop_asked: false,
-            stopped_by: None,
+            stop_asked: stop.is_some(),
+            // Althar's own look at an idle context is nothing the person said, which nothing of theirs waits for.
+            stopped_by: stop.and_then(|stop| stop.by).filter(|_| !chosen.idle),
+            stopped_after: stop.map(|stop| stop.after),
             out: false,
             recording: None,
             started_at: self.now(),
@@ -165,6 +171,7 @@ impl Core {
             by_person: matches!(running.thread, ThreadContext::Task(_)) && ready.is_shown(),
             goal_round: chosen.goal_round,
         });
+        drop(now);
         Ok(Some(Claimed {
             turn_id,
             model,

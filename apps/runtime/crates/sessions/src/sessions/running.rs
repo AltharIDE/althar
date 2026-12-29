@@ -22,6 +22,8 @@ use althar_tools::server::Granted;
 use tokio::sync::{OnceCell, watch};
 
 use super::Core;
+use super::delivering::Unended;
+use super::interrupting::StopNext;
 use super::laid_skills::LaidSkills;
 use super::left_running::{InHand, LeftRunning, still_busy};
 use super::ports::{Place, Times};
@@ -122,6 +124,9 @@ pub struct TurnNow {
     pub stop_asked: bool,
     /// Who stopped it, where they said: its end says so, and the person's in the thread.
     pub stopped_by: Option<TurnStopper>,
+    /// Where the thread's line stood as it was asked to stop, by its newest input's place: what was said by then, of a turn
+    /// that never went out, is let go only by words said after.
+    pub stopped_after: Option<i64>,
     /// Its prompt goes out, or has: a stop from here is its agent's to answer.
     pub out: bool,
     /// What records its events, once it does.
@@ -145,6 +150,13 @@ pub struct Now {
     pub turn: Option<TurnNow>,
     /// A turn is being made ready: a lead chosen from here is taken up by the turn after it.
     pub lead_held: bool,
+    /// A stop asked for while a turn was being made ready, which calls it off as it is claimed.
+    pub(super) stop_next: Option<StopNext>,
+    /// What a turn that broke down in Althar before its prompt went out was to give, by id: whatever wakes the session's
+    /// deliveries, only words said since send it, or the person trying again, as it may break down the same way.
+    pub broke_on: Option<HashSet<String>>,
+    /// A turn that is over whose end couldn't be recorded: recorded before anything else is given.
+    pub(super) unended: Option<Arc<Unended>>,
     /// The place kept for the turn about to begin, let go of as it does.
     pub place: Option<Place>,
     /// Since when its turn has asked for a place it hasn't been given.
@@ -152,6 +164,10 @@ pub struct Now {
     /// How many times in a row a turn couldn't be recorded as delivered, though there was room.
     pub unrecorded: u32,
     pub stopping: bool,
+    /// The person's stop is on its way to it.
+    pub leaving: bool,
+    /// What was last said to it that starts a turn: where it ends without having read it, an agent is started again on it.
+    pub said: Option<Said>,
     /// The first intent to stop it, which survives a crash while it is carried out and can't be replaced.
     pub stop_intent: Option<StopRequest>,
     pub held: Option<Held>,
@@ -362,6 +378,14 @@ impl Running {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
     }
+}
+
+/// Something said to a session, with the thread's stops as it was: one since calls off starting an agent on it.
+#[derive(Clone, Copy, Debug)]
+pub struct Said {
+    pub stops: u64,
+    /// The session was stopping.
+    pub stopping: bool,
 }
 
 impl Now {

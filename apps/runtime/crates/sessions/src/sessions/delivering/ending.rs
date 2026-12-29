@@ -64,6 +64,14 @@ pub(super) struct Ending {
     pub given: Vec<Given>,
 }
 
+/// A turn that is over, whose end is to be recorded, and what follows from that done.
+#[derive(Clone)]
+pub(in crate::sessions) struct Unended {
+    pub(super) ready: Arc<Ready>,
+    pub(super) spent: Spent,
+    pub(super) ending: Arc<Ending>,
+}
+
 impl Core {
     /// Ends a turn: whether what waits is to be looked at again at once.
     pub(super) async fn finish_turn(
@@ -96,13 +104,16 @@ impl Core {
             self.copies.after_turn(running.project_id());
         }
         let timings = self.timings(running, &turning, &went, ended_at).await;
-        let (given, stopped_by) = match over {
+        let (given, stopped) = match over {
             Some(TurnNow {
-                inputs, stopped_by, ..
-            }) => (inputs, stopped_by),
-            None => (Vec::new(), None),
+                inputs,
+                stopped_by,
+                stopped_after,
+                ..
+            }) => (inputs, (stopped_by, stopped_after)),
+            None => Default::default(),
         };
-        let outcome = Outcome::of(went, chosen.compacting, stopped_by);
+        let outcome = Outcome::of(went, chosen.compacting, stopped);
         {
             let mut now = running.now();
             now.held = outcome.held;
@@ -117,17 +128,69 @@ impl Core {
             outcome,
             given,
         });
-        let recorded = self.record_turn_end(running, &ending).await?;
-        let (ready, spent) = (&turning.ready, turning.spent);
-        self.settles(running, ready, spent, &ending, recorded).await;
+        let unended = Unended {
+            ready: turning.ready.clone(),
+            spent: turning.spent,
+            ending: ending.clone(),
+        };
+        self.records_end(running, unended).await?;
         let outcome = &ending.outcome;
         if outcome.is_lost() {
-            self.hand_over_lost(running, outcome.said.clone().unwrap_or_default());
             return Ok(false);
         }
         let again = chosen.idle || !(outcome.went.prevented || outcome.is_refused());
         let held = running.now().held == Some(Held::Recovery) || outcome.held.is_some();
         Ok(again && !held)
+    }
+
+    /// Records a turn's end, and does what there is to once it is. Where it can't be, it is kept to be recorded before
+    /// anything else is given (`ends_what_is_over`): until then the thread's turn would read as running.
+    pub(super) async fn records_end(
+        self: &Arc<Self>,
+        running: &Arc<Running>,
+        unended: Unended,
+    ) -> Result<(), ActError> {
+        let ending = &unended.ending;
+        let recorded = match self.record_turn_end(running, ending).await {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                running.now().unended = Some(Arc::new(unended));
+                return Err(error);
+            }
+        };
+        self.settles(running, &unended.ready, unended.spent, ending, recorded)
+            .await;
+        if ending.outcome.is_lost() {
+            self.hand_over_lost(running, ending.outcome.said.clone().unwrap_or_default());
+        }
+        Ok(())
+    }
+
+    /// Records the end of a turn that is over, where it couldn't be as it ended.
+    pub(super) async fn ends_what_is_over(
+        self: &Arc<Self>,
+        running: &Arc<Running>,
+    ) -> Result<(), ActError> {
+        let Some(unended) = running.now().unended.take() else {
+            return Ok(());
+        };
+        let finishing = running.finishing.clone().lock_owned().await;
+        let (core, of) = (self.clone(), running.clone());
+        // Whole, though its session ends meanwhile: that waits for it, as for any turn's end.
+        let ends = async move {
+            let _finishing = finishing;
+            // Its session's end records the turns left open too.
+            match core.is_open(&unended.ending.turn_id).await {
+                Ok(true) => core.records_end(&of, Unended::clone(&unended)).await,
+                Ok(false) => Ok(()),
+                Err(error) => {
+                    of.now().unended = Some(unended);
+                    Err(error)
+                }
+            }
+        };
+        let ends = (self.background).fork("Sessions.finishTurn", &self.closing, ends);
+        ends.join().await.done().unwrap_or(Ok(()))
     }
 
     /// What there is to do once a turn's end is recorded: what its agent never read goes back, its thread says what the person
@@ -334,10 +397,10 @@ impl Core {
             return Ok(Vec::new());
         }
         // Read of its record, with what was said in it as it went.
-        let given: Vec<Given> = writing.read(|connection| {
+        let given: Vec<(Given, i64)> = writing.read(|connection| {
             rows(
                 connection,
-                "SELECT i.id, i.body, i.sender_kind, a.kind FROM turn_delivery_inputs di
+                "SELECT i.id, i.body, i.sender_kind, a.kind, i.sequence FROM turn_delivery_inputs di
                 JOIN user_inputs i ON i.id = di.user_input_id JOIN actors a ON a.id = i.author_actor_id
                 WHERE di.delivery_id = ?1 AND i.state IN ('queued', 'noted', 'delivered') ORDER BY di.position",
                 [&ending.turn_id],
@@ -345,25 +408,26 @@ impl Core {
                     let (id, body): (String, String) = (row.get(0)?, row.get(1)?);
                     let (sender, author): (String, String) = (row.get(2)?, row.get(3)?);
                     let noted = ending.given.iter().any(|one| one.id == id && one.noted);
-                    Ok(Given {
+                    let given = Given {
                         noted,
                         compacts: body == COMPACT,
                         persons: is_persons_word(&author, &sender),
                         id,
-                    })
+                    };
+                    Ok((given, row.get(4)?))
                 },
             )
             .map_err(ActError::from)
         })?;
         let mut held_theirs = Vec::new();
-        for input in given {
+        for (input, sequence) in given {
             // A compaction isn't wanted of a fresh session.
             if outcome.is_lost() && input.compacts {
                 continue;
             }
             // What the person said, out of reach, is held for them, on the input: only their own word lets it go, whatever
             // else starts or resumes the thread meanwhile.
-            let called_off = outcome.is_called_off();
+            let called_off = outcome.calls_off(sequence);
             let theirs = input.persons && (called_off || outcome.held == Some(Held::Transient));
             let set = set!("user_inputs";
                 // A note goes back to being one: it still starts no turn of its own.
@@ -378,7 +442,39 @@ impl Core {
                 held_theirs.push(input.id);
             }
         }
+        if let Some(after) = outcome.stopped_after.filter(|_| outcome.is_called_off()) {
+            held_theirs.extend(self.hold_what_waits(writing, running, after)?);
+        }
         Ok(held_theirs)
+    }
+
+    /// What else the person had said as they called a turn off, waiting for the turn after it, waits for their word with it:
+    /// it would send what they stopped. By id.
+    fn hold_what_waits(
+        &self,
+        writing: &Writing<'_>,
+        running: &Running,
+        after: i64,
+    ) -> Result<Vec<String>, ActError> {
+        let waiting: Vec<String> = writing.read(|connection| {
+            rows(
+                connection,
+                "SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+                WHERE i.thread_id = ?1 AND i.state = 'queued' AND i.held_for_person = 0 AND i.sequence <= ?2
+                  AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')
+                ORDER BY i.sequence",
+                (running.thread_id(), after),
+                |row| row.get(0),
+            )
+            .map_err(ActError::from)
+        })?;
+        for id in &waiting {
+            let revision = writing.change(id, &set!("user_inputs"; "held_for_person" => 1))?;
+            let by = (self.instance.system_id.as_str(), None);
+            let kind = "user_input.requeued";
+            input_fact(writing, running.project_id(), id, revision, kind, by)?;
+        }
+        Ok(waiting)
     }
 
     /// What its agent never read of what it was told goes with the next turn: refused, or out of usage before it began. A

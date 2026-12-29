@@ -543,7 +543,8 @@
       "rust": [
         "apps/runtime/crates/rules/src/questions.rs",
         "apps/runtime/crates/rules/tests/vectors.rs",
-        "apps/runtime/crates/place/tests/permissions.rs"
+        "apps/runtime/crates/place/tests/permissions.rs",
+        "apps/runtime/crates/coordinator/tests/live/main.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/permissions.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
@@ -1790,6 +1791,10 @@
       ],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],
       "owed": "What waits behind a compaction, a place among those at work, and an owner found again after another failed to take over come with the runs and changing leads (R3, R4)."
+    },
+    "packages/runtime/tests/sessions/turns/stoppedMeanwhile.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/live/meanwhile.rs", "apps/runtime/crates/coordinator/tests/live/main.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"]
     },
     "packages/runtime/tests/sessions/turns/turnDelivery.test.ts": {
       "rust": [

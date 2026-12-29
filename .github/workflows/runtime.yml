@@ -235,10 +235,12 @@ jobs:
           ALTHAR_RUST_AGENT_CLIENT: ${{ github.workspace }}/target/debug/examples/heard
         run: bunx vitest run tests/vectors/heardLive.test.ts tests/vectors/scriptedLive.test.ts tests/vectors/usageLive.test.ts tests/vectors/signInLive.test.ts tests/vectors/nativeLive.test.ts --maxWorkers=1
       # Its sessions' own tests start the TypeScript's scripted agent, which Bun runs from its sources.
-      - name: The sessions with the fake agent as a process
+      - name: The sessions and the coordinators with the fake agent as a process
         run: |
           cargo clippy --locked -p althar-rt-sessions --features althar-rt-sessions/fake-agent --all-targets -- -D warnings
           cargo test --locked -p althar-rt-sessions --features althar-rt-sessions/fake-agent --test live
+          cargo clippy --locked -p althar-rt-coordinator --features althar-rt-coordinator/fake-agent --all-targets -- -D warnings
+          cargo test --locked -p althar-rt-coordinator --features althar-rt-coordinator/fake-agent --test live
       - name: The clients of the tool server hear one thing of either
         working-directory: packages/runtime
         env:

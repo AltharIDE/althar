@@ -13,8 +13,9 @@ use althar_rt_store::failures::Failure;
 use althar_rt_store::follow_ups::{End, Owed, SessionEnd};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::live::LiveEvent;
+use althar_rt_store::reads::first;
 use althar_rt_store::reserve::OutOfRoom as _;
-use althar_rt_store::{ActError, content};
+use althar_rt_store::{ActError, Lane, ReadError, content};
 
 use super::Core;
 use super::keeping::{CutShort, end_turns, process_gone, session_ended};
@@ -137,6 +138,53 @@ impl Core {
         if !told {
             self.tell_ended(running, &went.request);
         }
+        self.starts_on_what_was_said(running, &went.request, cut_short);
+    }
+
+    /// What was said to a session as it stopped is for an agent all the same, and so is what was said as its agent went by
+    /// itself between turns: one starts again on it, as it would had it been said once the session had ended. Not where the
+    /// person stopped it since, nor where a turn was cut short, whose thread offers the way on; and as the runtime closes, its
+    /// next launch finds it (`recovering`).
+    fn starts_on_what_was_said(
+        self: &Arc<Self>,
+        running: &Running,
+        request: &StopRequest,
+        cut_short: bool,
+    ) {
+        let ends = matches!(
+            request,
+            StopRequest::Lost | StopRequest::Completed(StopReason::Stopped | StopReason::Idle)
+        );
+        let said = running.now().said;
+        let Some(said) = said.filter(|said| ends && (said.stopping || !cut_short)) else {
+            return;
+        };
+        let (thread_id, since) = (running.thread_id().to_owned(), said.stops);
+        if self.calls.stopped_since(&thread_id, since) {
+            return;
+        }
+        let core = self.clone();
+        let starting = async move {
+            // Read as it was all the same, or taken back, nothing waits for an agent.
+            let waits = match core.waits_on(&thread_id).await {
+                Ok(waits) => waits,
+                Err(error) => {
+                    tracing::warn!(%error, "Could not read what waits on a thread");
+                    true
+                }
+            };
+            if !waits {
+                return;
+            }
+            match core.start_last(&thread_id, None, None, since).await {
+                Err(error) if !error.is_stopped() && core.on(&thread_id).is_none() => {
+                    tracing::warn!(%error, thread = thread_id, "Could not start an agent on what was said as the last one stopped");
+                }
+                _ => {}
+            }
+        };
+        self.background
+            .fork("Sessions.startAgain", &self.closing, starting);
     }
 
     /// Records how the session and its process ended, the turns it leaves open, and what follows from it. Ended as the
@@ -259,6 +307,16 @@ impl Core {
         if let Some(task) = running.thread.task_id().filter(|_| !closing) {
             self.touch_after(task.to_owned());
         }
+    }
+
+    /// Whether something said on a thread waits for an agent, and not for the person's own word.
+    async fn waits_on(&self, thread_id: &str) -> Result<bool, ReadError> {
+        let thread = thread_id.to_owned();
+        let read = self.reads.run(Lane::Interactive, move |connection| {
+            let waits = "SELECT 1 FROM user_inputs WHERE thread_id = ?1 AND state = 'queued' AND held_for_person = 0 LIMIT 1";
+            first(connection, waits, [thread], |row| row.get::<_, i64>(0))
+        });
+        Ok(read.await?.is_some())
     }
 
     /// Says on Live that it ended.

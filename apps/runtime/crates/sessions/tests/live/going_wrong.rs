@@ -17,15 +17,15 @@ use serde_json::json;
 use crate::common::support::home::THREAD;
 use crate::support::{COORDINATOR, Runtime, asked, message, until};
 
-const INPUTS: &str = "SELECT body, state, held_for_person FROM user_inputs ORDER BY sequence";
-const NOTICES: &str =
+pub const INPUTS: &str = "SELECT body, state, held_for_person FROM user_inputs ORDER BY sequence";
+pub const NOTICES: &str =
     "SELECT json_extract(content, '$.title'), json_extract(content, '$.severity') FROM thread_items
     WHERE kind = 'notice' ORDER BY sequence";
-const SESSIONS: &str = "SELECT agent_id, state FROM provider_sessions ORDER BY rowid";
+pub const SESSIONS: &str = "SELECT agent_id, state FROM provider_sessions ORDER BY rowid";
 
 /// What is around the turns of a test's tasks.
 #[derive(Default)]
-struct Around {
+pub struct Around {
     /// How many turns have begun.
     turns: AtomicUsize,
     /// The turn, by its number, that breaks down as it begins.
@@ -33,7 +33,7 @@ struct Around {
     /// The turn that waits as it begins, until it is let go.
     waits: usize,
     waiting: Latch,
-    go: Latch,
+    pub go: Latch,
     /// How many times a place was asked for.
     asked: AtomicUsize,
     /// There is no place for a turn now.
@@ -70,7 +70,8 @@ impl AroundTurns for Around {
     }
 }
 
-async fn led(around: &Arc<Around>) -> Runtime {
+/// The task's lead, its first turn over.
+pub async fn led(around: &Arc<Around>) -> Runtime {
     let runtime = Runtime::around(around.clone()).await;
     runtime.script.then("lead", json!([{ "say": "Ready." }]));
     runtime.lead().await;
@@ -249,6 +250,71 @@ async fn a_turn_that_breaks_down_as_it_begins_ends_and_what_was_said_waits() {
     );
 }
 
+/// A runtime whose lead's second turn broke down before its prompt went out, as `around` has it.
+async fn broken_down(around: &Arc<Around>) -> Runtime {
+    let runtime = led(around).await;
+    runtime.sends(message(THREAD, "Fix it")).await;
+    runtime
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_broken_turn_was_to_give_waits_though_its_deliveries_waited_for_the_words() {
+    let around = Arc::new(Around {
+        breaks: 2,
+        ..Around::default()
+    });
+    let runtime = led(&around).await;
+    let sessions = runtime.sessions();
+    // Its deliveries are at the wait for the burst's end already, whose own wake comes after they went on.
+    sessions.send(message(THREAD, "Fix it")).await.unwrap();
+    sessions.wake(THREAD);
+    runtime.settled().await;
+    runtime.home.clock.advance(INPUT_QUIET).await;
+    assert_eq!(runtime.turns(2).await, ["completed", "failed:unknown"]);
+    assert_eq!(around.turns.load(Ordering::SeqCst), 2);
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","queued",0]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_broken_turn_was_to_give_waits_for_the_next_word_whatever_wakes_its_deliveries() {
+    let around = Arc::new(Around {
+        breaks: 2,
+        ..Around::default()
+    });
+    let runtime = broken_down(&around).await;
+    assert_eq!(runtime.turns(2).await, ["completed", "failed:unknown"]);
+    for _ in 0..2 {
+        runtime.sessions().wake(THREAD);
+        runtime.settled().await;
+    }
+    assert_eq!(around.turns.load(Ordering::SeqCst), 2);
+    assert_eq!(runtime.script.played().prompts.len(), 1);
+    runtime.script.then("lead", json!([{ "say": "Both." }]));
+    runtime.say("Go on").await;
+    runtime.turns(3).await;
+    let played = runtime.script.played().prompts.clone();
+    assert_eq!(played.len(), 2);
+    for words in ["Fix it", "Go on"] {
+        assert_eq!(played[1].matches(words).count(), 1, "{}", played[1]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_broken_turn_was_to_give_goes_as_the_person_tries_it_again() {
+    let around = Arc::new(Around {
+        breaks: 2,
+        ..Around::default()
+    });
+    let runtime = broken_down(&around).await;
+    runtime.turns(2).await;
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    runtime.sessions().try_again(THREAD, true).await.unwrap();
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "failed:unknown", "completed"]);
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);
+    assert_eq!(runtime.script.played().prompts.len(), 2);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_whose_end_breaks_down_is_over_all_the_same() {
     let runtime = led(&Arc::default()).await;
@@ -346,7 +412,7 @@ async fn a_wait_for_a_place_counts_only_while_there_is_something_to_give() {
 }
 
 /// A runtime whose second turn waits as it begins, its prompt not out yet.
-async fn beginning(body: &str) -> (Runtime, Arc<Around>) {
+pub async fn beginning(body: &str) -> (Runtime, Arc<Around>) {
     let around = Arc::new(Around {
         waits: 2,
         ..Around::default()

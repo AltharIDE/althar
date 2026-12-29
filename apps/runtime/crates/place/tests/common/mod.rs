@@ -155,7 +155,7 @@ pub fn asking(
         reads: Reads::new(home.ledger.store().clone()),
         instance: coordinated.clone(),
         live: live.clone(),
-        follow_ups,
+        follow_ups: follow_ups.clone(),
         judges,
         git: git(),
         guards,
@@ -165,7 +165,14 @@ pub fn asking(
         scope: home.scope.child(),
     });
     let (background, scope) = (home.background.clone(), home.scope.child());
-    let questions = Questions::new(home.ledger.clone(), coordinated, live, background, scope);
+    let questions = Questions::new(
+        home.ledger.clone(),
+        coordinated,
+        live,
+        follow_ups,
+        background,
+        scope,
+    );
     (permissions, questions)
 }
 

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Core;
 use super::loading::in_live_project;
+use super::running::Said;
 use crate::briefs::compact::COMPACT;
 use crate::input::files::{InputFile, kept_id};
 use crate::input::images::InputImage;
@@ -430,6 +431,8 @@ impl Core {
             return Err(ActError::not_found("thread", thread_id));
         };
         let theirs = message.is_the_persons();
+        // A note waits for the agent's next turn, and Althar's news is no reason to start one that was stopped.
+        let starts = !message.note && !message.news;
         let (system_id, follow_ups) = (self.instance.system_id.clone(), self.follow_ups.clone());
         let kept = self.ledger.write(None, move |writing| {
             let mut newly = false;
@@ -456,9 +459,18 @@ impl Core {
         if !newly {
             return Ok(accepted);
         }
-        if let Some(running) = self.on(&thread_id) {
+        // In one step with whether its session still has the thread, which ending it takes away: it answers for what is said by
+        // then (`starts_on_what_was_said`).
+        let on = self.running();
+        if let Some(running) = on.get(&thread_id) {
             let mut now = running.now();
             now.last.touched_at = self.now();
+            if starts {
+                now.said = Some(Said {
+                    stops: self.calls.stops(&thread_id),
+                    stopping: now.stopping || now.leaving,
+                });
+            }
             // What was held for them goes with the person's word; a socket's message lets nothing go.
             if theirs {
                 now.words_came();

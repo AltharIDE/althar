@@ -238,15 +238,26 @@ dependencies = [
 name = "althar-rt-coordinator"
 version = "0.0.0"
 dependencies = [
+ "althar-agents",
  "althar-domain",
+ "althar-git",
  "althar-kit",
  "althar-record",
  "althar-rt-place",
  "althar-rt-sessions",
  "althar-rt-store",
+ "althar-rules",
+ "althar-tools",
+ "althar-web",
  "althar-wire",
+ "base64 0.22.1",
+ "futures-util",
  "regex",
+ "serde",
+ "serde_json",
  "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

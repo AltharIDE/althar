@@ -249,6 +249,10 @@ impl Sessions {
         let stopped = core.calls.stop(thread_id);
         // A stop also cancels a launch's recovery that hasn't taken the thread's lock yet.
         core.recovery.forget(thread_id);
+        // What is said from here is said after the stop, though the session has yet to hear of it.
+        if let Some(running) = core.on(thread_id) {
+            running.now().leaving = true;
+        }
         if stopped.holds {
             return Ok(());
         }

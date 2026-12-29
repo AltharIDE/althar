@@ -7,15 +7,14 @@ use std::time::Duration;
 
 use althar_kit::background::panic_said;
 use althar_rt_store::items::recorder::Recorder;
-use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane};
 use futures_util::FutureExt as _;
 
 use super::super::Core;
 use super::super::running::{Given, Running, Spent};
-use super::ending::Ending;
-use super::outcome::{Outcome, Went};
+use super::ending::{Ending, Unended};
+use super::outcome::{Outcome, Stopped, Went};
 use super::telling::Ready;
 
 /// How long an agent has to take the stop of a turn Althar no longer hears.
@@ -31,7 +30,7 @@ pub(super) struct Broken {
     out: bool,
     /// It was heard to its end.
     heard: bool,
-    stopped_by: Option<TurnStopper>,
+    stopped: Stopped,
     recording: Option<Recorder>,
 }
 
@@ -43,9 +42,10 @@ impl Broken {
             ready,
             turn_id,
             given: turn.map(|turn| turn.inputs.clone()).unwrap_or_default(),
-            out: turn.is_some_and(|turn| turn.out),
+            // Not known, it may have: what it gave is never given again by itself.
+            out: turn.is_none_or(|turn| turn.out),
             heard,
-            stopped_by: turn.and_then(|turn| turn.stopped_by),
+            stopped: turn.map_or((None, None), |turn| (turn.stopped_by, turn.stopped_after)),
             recording: turn.and_then(|turn| turn.recording.clone()),
         }
     }
@@ -92,6 +92,10 @@ impl Core {
             let mut now = running.now();
             now.turn = None;
             now.last.turn_ended_at = Some(self.now());
+            if !broken.out {
+                let given = broken.given.iter().map(|input| input.id.clone());
+                now.broke_on = Some(given.collect());
+            }
         }
         let (ready, out) = (&broken.ready, broken.out);
         if ready.copies.is_some() {
@@ -107,7 +111,7 @@ impl Core {
             received: out,
             ..Went::default()
         };
-        let outcome = Outcome::of(went, ready.chosen.compacting, broken.stopped_by);
+        let outcome = Outcome::of(went, ready.chosen.compacting, broken.stopped);
         let ending = Arc::new(Ending {
             end: outcome.end(running, &broken.turn_id),
             timings: None,
@@ -116,13 +120,16 @@ impl Core {
             outcome,
             given: broken.given,
         });
-        let recorded = self.record_turn_end(running, &ending).await?;
-        self.settles(running, ready, Spent::default(), &ending, recorded)
-            .await;
+        let unended = Unended {
+            ready: ready.clone(),
+            spent: Spent::default(),
+            ending,
+        };
+        self.records_end(running, unended).await?;
         Ok(out && running.now().held.is_none())
     }
 
-    async fn is_open(&self, turn_id: &str) -> Result<bool, ActError> {
+    pub(super) async fn is_open(&self, turn_id: &str) -> Result<bool, ActError> {
         let turn = turn_id.to_owned();
         let open = self.reads.run(Lane::Interactive, move |connection| {
             let open =

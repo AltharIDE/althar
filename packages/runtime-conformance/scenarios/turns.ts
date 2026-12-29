@@ -93,6 +93,22 @@ export const turns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a stop before the turn it is for has begun, whose words wait for the person’s next',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'Rounded, and tested.' }]] },
+    steps: [
+      ...opened,
+      said('What are amounts in?'),
+      goesBy,
+      said('Round them'),
+      { call: 'Interrupt', with: { threadId: coordinator } },
+      goesBy,
+      goesBy,
+      said('And test it'),
+      goesBy,
+    ],
+  },
+  {
     name: 'what a coordinator asks to run, allowed once, refused with a reason, and refused for good',
     seed: 'opened',
     turns: {
@@ -207,14 +223,7 @@ export const turns: ReadonlyArray<Scenario> = [
     name: 'a command a coordinator leaves running past its turn, which goes with its session',
     seed: 'opened',
     turns: { coordinator: [[{ serve: true }, { say: 'It runs.' }], [{ say: 'It still does.' }]] },
-    steps: [
-      ...opened,
-      said('Serve it'),
-      goesBy,
-      said('Does it run?'),
-      goesBy,
-      { call: 'StopSession', with: { threadId: coordinator } },
-    ],
+    steps: [...opened, said('Serve it'), goesBy, said('Does it run?'), goesBy, { call: 'StopSession', with: { threadId: coordinator } }],
   },
   {
     // With no turns written, the fake plays the scenario its prompt names.

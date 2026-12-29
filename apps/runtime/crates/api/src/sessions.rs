@@ -8,11 +8,11 @@
 use althar_agents::connection::{Decided, FieldAnswer};
 use althar_kit::errors::{ErrorCode as Code, PersonRequiredWhy};
 use althar_record::fields;
-use althar_record::json::{Json, sha256_hex};
+use althar_record::json::Json;
+use althar_rt_coordinator::saying::is_unavailable;
 use althar_rt_place::policy::permissions::Answer;
 use althar_rt_place::policy::questions::{Answered as Question, QuestionAnswered};
 use althar_rt_sessions::sessions::errors::SessionError;
-use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::{Asked, NotStarted};
 use althar_rt_store::decided_from::Sender;
 use althar_rt_store::live::TurnStopper;
@@ -270,19 +270,13 @@ pub async fn answer_question(asked: Commanded<AnswerQuestionPayload>) -> Answere
     if on.automation {
         return Ok(());
     }
-    // The coordinator that asked has gone: the answer is told to the one on its thread next. By an id made of the answer's
-    // own, so the answer sent again is told once.
-    let payload = fields! {
-        "threadId" => tell.thread_id.as_str(),
-        "answered" => given.attention_id.as_str(),
-    };
-    let mut said = asked.envelope("thread.send", payload);
-    let once = format!("answered:{}", asked.command_id);
-    said.command_id = format!("cmd_{}", &sha256_hex(&once)[..32]);
-    let message = Message {
-        quiet: true,
-        ..Message::of(said, &tell.thread_id, &tell.body)
-    };
-    let told = services.coordinator.say(message).await;
+    // The coordinator that asked has gone: the answer is told to the one on its thread next. Where that fails, it stays owed
+    // with the answer, for the next launch.
+    let coordinator = &services.coordinator;
+    let told = coordinator.tell_answer(&given.attention_id, &tell.thread_id, &tell.body);
+    let told = told.await;
+    if told.as_ref().err().is_none_or(is_unavailable) {
+        services.questions.has_told(*tell);
+    }
     told.map_err(session_failed(services, asked.caller.rules.tag))
 }

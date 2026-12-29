@@ -17,11 +17,12 @@ use althar_kit::background::{Background, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_kit::js;
 use althar_record::json::Json;
+use althar_record::rusqlite::Connection;
 use althar_record::rusqlite::types::Value;
 use althar_record::states::attention::open_attention;
 use althar_record::{Envelope, Fact, Ledger, Writing, fields, set};
 use althar_rt_store::decided_from::{DecidedFrom, Sender};
-use althar_rt_store::follow_ups::{CallClosed, Outcome};
+use althar_rt_store::follow_ups::{CallClosed, End, FollowUps, Outcome, Owed};
 use althar_rt_store::items::{At, Content, add_item, update_item};
 use althar_rt_store::live::{CallOpened, LiveEvent};
 use althar_rt_store::reads::first;
@@ -58,23 +59,26 @@ pub struct QuestionAnswered {
 }
 
 /// What answering came to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Answered {
     /// Told to the agent waiting on it, or told already.
     Told,
     /// To be told once there is a place among the agents at work here: nothing more to do now either way.
     Kept,
     /// To be told to the agent on the thread next.
-    ToTell(ToTell),
+    ToTell(Box<ToTell>),
 }
 
 /// An answer whose agent has gone, for the one on its thread next.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct ToTell {
     pub thread_id: String,
     pub task_id: Option<String>,
     pub project_id: String,
     pub body: String,
+    /// The telling of a coordinator's, owed with the answer: done with once it is told ([`Questions::has_told`]). Let go of
+    /// before, the next launch tells it.
+    owed: Option<Owed>,
 }
 
 struct Waiting {
@@ -87,6 +91,7 @@ struct Shared {
     ledger: Ledger,
     instance: Instance,
     live: Live,
+    follow_ups: FollowUps,
     background: Background,
     scope: Scope,
     /// The runtime's threads, which a question let go of is withdrawn on.
@@ -218,6 +223,7 @@ impl Questions {
         ledger: Ledger,
         instance: Instance,
         live: Live,
+        follow_ups: FollowUps,
         background: Background,
         scope: Scope,
     ) -> Self {
@@ -226,6 +232,7 @@ impl Questions {
                 ledger,
                 instance,
                 live,
+                follow_ups,
                 background,
                 scope,
                 handle: Handle::current(),
@@ -308,9 +315,24 @@ impl Questions {
     pub async fn answer(&self, given: QuestionAnswered) -> Result<Answered, ActError> {
         let shared = &self.shared;
         let (keep, attention_id) = (given.keep, given.attention_id.clone());
-        let kept = (shared.ledger)
+        let follow_ups = shared.follow_ups.clone();
+        let (kept, owed) = (shared.ledger)
             .write(Some(kept::cause_of(&given.envelope)), move |writing| {
-                answered(writing, &given)
+                let kept = answered(writing, &given)?;
+                // The coordinator that asked may have gone: that the one on its thread next is told is owed with the answer, as
+                // nobody can give it again. A task's is told by its runs, and Althar's own question to nobody.
+                let tells = kept.task_id.is_none() && !given.keep;
+                if !tells || kept.payload.text_of("automationId").is_some() {
+                    return Ok::<_, ActError>((kept, None));
+                }
+                let end = End::AttentionClosed(CallClosed {
+                    thread_id: kept.thread_id(),
+                    attention_id: given.attention_id.clone(),
+                    outcome: Outcome::Answered,
+                    set_aside: None,
+                });
+                let owed = follow_ups.owe(writing, &kept.project_id, end)?;
+                Ok((kept, Some(owed)))
             })
             .await?;
         shared.live.tell(LiveEvent::AttentionClosed(CallClosed {
@@ -323,7 +345,14 @@ impl Questions {
         if keep {
             return Ok(Answered::Kept);
         }
-        shared.told(&attention_id, kept)
+        shared.told(&attention_id, kept, owed)
+    }
+
+    /// An answer was told to the agent on its thread: nothing more of it is owed.
+    pub fn has_told(&self, told: ToTell) {
+        if let Some(owed) = told.owed {
+            self.shared.follow_ups.forgo(owed);
+        }
     }
 
     /// Tells an answer that was kept: to the agent waiting on it, or, gone, as what is told to the one on its thread next.
@@ -346,7 +375,7 @@ impl Questions {
             .await?;
         match kept {
             None => Ok(Answered::Told),
-            Some(kept) => self.shared.told(attention_id, kept),
+            Some(kept) => self.shared.told(attention_id, kept, None),
         }
     }
 
@@ -551,27 +580,31 @@ impl Shared {
     }
 
     /// Tells the agent waiting on an answer, unless its session went meanwhile; then what its thread is told next.
-    fn told(&self, attention_id: &str, kept: Kept) -> Result<Answered, ActError> {
-        let fields = fields_of(&kept.payload)?;
-        let answers = kept.payload.get("answers").unwrap_or(&Json::Null).text();
-        let answers: BTreeMap<String, FieldAnswer> =
-            serde_json::from_str(&answers).unwrap_or_default();
+    fn told(
+        &self,
+        attention_id: &str,
+        kept: Kept,
+        owed: Option<Owed>,
+    ) -> Result<Answered, ActError> {
+        let answers = answers_in(&kept.payload);
         let waiting = self.waiting().remove(attention_id);
         let reached = waiting.is_some_and(|waiting| {
             let content = question_content(&waiting.question, &answers);
             (waiting.tell.send(QuestionAnswer::Accept { content })).is_ok()
         });
         if reached {
+            if let Some(owed) = owed {
+                self.follow_ups.forgo(owed);
+            }
             return Ok(Answered::Told);
         }
-        let mut body = vec![EARLIER.to_owned()];
-        body.extend(answer_words(&fields, &answers));
-        Ok(Answered::ToTell(ToTell {
+        Ok(Answered::ToTell(Box::new(ToTell {
             thread_id: kept.thread_id(),
+            body: earlier_words(&kept.payload)?,
             task_id: kept.task_id,
             project_id: kept.project_id,
-            body: body.join("\n"),
-        }))
+            owed,
+        })))
     }
 
     /// Withdraws a question still open: the agent took it back, or its turn was stopped.
@@ -608,6 +641,33 @@ impl Shared {
             }
         }
     }
+}
+
+/// The person's answers, as a question's call keeps them.
+fn answers_in(payload: &Json) -> BTreeMap<String, FieldAnswer> {
+    let answers = payload.get("answers").unwrap_or(&Json::Null).text();
+    serde_json::from_str(&answers).unwrap_or_default()
+}
+
+/// What an agent that didn't ask is told of a question and its answer.
+pub fn earlier_words(payload: &Json) -> Result<String, ActError> {
+    let mut body = vec![EARLIER.to_owned()];
+    body.extend(answer_words(&fields_of(payload)?, &answers_in(payload)));
+    Ok(body.join("\n"))
+}
+
+/// What an answered question's call keeps, for its telling later (`earlier_words`); none where there is no such one.
+pub fn answered_question(
+    connection: &Connection,
+    attention_id: &str,
+) -> Result<Option<Json>, ReadError> {
+    let payload: Option<String> = first(
+        connection,
+        "SELECT payload FROM attention_requests WHERE id = ?1 AND kind = 'question' AND state = 'answered'",
+        [attention_id],
+        |row| row.get(0),
+    )?;
+    Ok(payload.map(|payload| Json::parse(&payload).unwrap_or(Json::Null)))
 }
 
 /// How an answer is told to an agent that didn't ask.

@@ -175,7 +175,7 @@ impl Core {
             // Said in the turn it is at, where its agent takes that, the turn goes on: held here, so no turn after it takes
             // the words meanwhile. Otherwise, or where the agent didn't take them, it is stopped, to be told them: that turn
             // alone, never a later one.
-            let turn = running.turn_to_stop(None);
+            let turn = running.turn_to_stop(None, None);
             if !self.steering.steer(Arc::new(steered)).await
                 && let Some(turn) = turn
             {

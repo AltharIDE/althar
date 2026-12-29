@@ -25,6 +25,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use futures_util::FutureExt as _;
 
 pub(super) use self::choosing::is_persons_word;
+pub(super) use self::ending::Unended;
 use super::Core;
 use super::ports::PlaceAsked;
 use super::running::{Held, Running};
@@ -143,6 +144,7 @@ impl Core {
         looping: &Loop,
         running: &Arc<Running>,
     ) -> Result<Next, ActError> {
+        self.ends_what_is_over(running).await?;
         // Since when it asks for a place, where it still does: what ends without one, as with what waited taken back, no longer
         // asks, and what comes later waits from its own time.
         let asked = running.now().asked_for_place.take();
@@ -158,7 +160,7 @@ impl Core {
                 now.before.session += waited;
             }
         }
-        if !self.lets_go(running).await? {
+        if !self.has_words_since(running).await? || !self.lets_go(running).await? {
             return Ok(Next::Woken);
         }
         if let Some(wait) = self.waits_for_usage(running).await? {
@@ -256,6 +258,7 @@ impl Core {
         let from = self.now();
         let goal = self.goal_of(running).await?;
         let Some(chosen) = self.choose(running, idle, goal).await? else {
+            running.now().stop_next = None;
             return Ok(false);
         };
         // Its agent turned off: no turn goes to it. What waits stays queued, for the agent turned on again or another the
@@ -301,6 +304,22 @@ impl Core {
             true => Next::Again,
             false => Next::Woken,
         })
+    }
+
+    /// Whether anything was said since a turn broke down before its prompt went out, where one did: what that turn was to give
+    /// goes only with it.
+    async fn has_words_since(&self, running: &Running) -> Result<bool, ReadError> {
+        let Some(broke) = running.now().broke_on.clone() else {
+            return Ok(true);
+        };
+        let waiting = self.queued_on(running.thread_id()).await?;
+        let mut now = running.now();
+        let said = |id: &String| !broke.contains(id) && !now.is_blocked(id);
+        let goes = waiting.iter().any(said);
+        if goes {
+            now.broke_on = None;
+        }
+        Ok(goes)
     }
 
     /// Whether a held session goes on: what waits for the person's own word still does, and a service out of reach is tried

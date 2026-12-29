@@ -2,13 +2,14 @@
 //! isn't running, with what was said as its first turn; and what follows of its own turns and of what it set aside
 //! (`unplannedNews` there, and `answered`, packages/runtime/src/workflow/tasks/situations.ts).
 
-use althar_kit::background::Scope;
+use althar_kit::background::{Background, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_record::json::{Json, sha256_hex};
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, fields};
 use althar_rt_place::agents::accounts::limits::Limits;
-use althar_rt_place::agents::models::coordinator::suggested_coordinator;
+use althar_rt_place::agents::models::coordinator::{Coordinator as Picked, suggested_coordinator};
+use althar_rt_place::policy::questions::{answered_question, earlier_words};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::{Asked, Sessions};
@@ -38,6 +39,22 @@ fn kind_of(connection: &Connection, thread_id: &str) -> Result<Option<String>, R
     first(connection, sql, [thread_id], |row| row.get(0))
 }
 
+/// The coordinators' threads the person's words wait on, with their projects, where no agent was ever started.
+fn waiting_unstarted(connection: &Connection) -> Result<Vec<(String, String)>, ReadError> {
+    rows(
+        connection,
+        "SELECT t.id, t.project_id FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
+        WHERE t.kind = 'coordinator' AND t.waits_for_place IS NULL
+          AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+          AND EXISTS (SELECT 1 FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+            WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
+              AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device'))
+        ORDER BY t.rowid",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
 impl Coordinator {
     pub fn new(parts: Parts) -> Self {
         Self(parts)
@@ -58,15 +75,19 @@ impl Coordinator {
             project.ok_or_else(|| ReadError::not_found("thread", &id))
         });
         let project_id = read.await?;
-        if sessions.on(&thread_id).is_some() {
+        let mut message = Some(message);
+        if sessions.on(&thread_id).is_some()
+            && let Some(message) = message.take()
+        {
             sessions.send(message).await?;
-            return Ok(());
+            // One that ended as this was said reads it no more: another starts on it.
+            if sessions.on(&thread_id).is_some() {
+                return Ok(());
+            }
         }
         let picked = suggested_coordinator(limits, &project_id).await?;
-        let quiet = message.quiet;
-        let mut message = Some(message);
         // What Althar tells it quietly (an answer to its question) waits for it, whether or not it can start now.
-        if let Some(message) = message.take_if(|_| quiet) {
+        if let Some(message) = message.take_if(|message| message.quiet) {
             sessions.send(message).await?;
         }
         let Some(picked) = picked.as_ref().filter(|picked| picked.available) else {
@@ -77,6 +98,11 @@ impl Coordinator {
         if let Some(message) = message {
             sessions.send(message).await?;
         }
+        self.starts(thread_id, picked).await
+    }
+
+    /// Starts a coordinator as `picked`.
+    async fn starts(&self, thread_id: String, picked: &Picked) -> Result<(), SessionError> {
         let asked = Asked {
             thread_id,
             agent_id: picked.agent_id.clone(),
@@ -84,7 +110,13 @@ impl Coordinator {
             effort: picked.effort.clone(),
             account_id: None,
         };
-        match sessions.start(asked).await.map_err(|failed| failed.error) {
+        match self
+            .0
+            .sessions
+            .start(asked)
+            .await
+            .map_err(|failed| failed.error)
+        {
             // One started meanwhile, as a fresh session taking the conversation over does: what was said waits for it.
             Err(SessionError::Act(ActError::Refused(code)))
                 if *code == ErrorCode::SessionRunning =>
@@ -93,6 +125,63 @@ impl Coordinator {
             }
             started => started.map(|_| ()),
         }
+    }
+
+    /// Carries on what the person said to a coordinator no agent ever started on, as where the launch before this one stopped
+    /// between their words and its start: one that had a session is the sessions' (`recover_queued`).
+    pub fn carry_on(&self, background: &Background, scope: &Scope) {
+        let on = self.clone();
+        background.fork("Coordinator.carryOn", scope, async move {
+            let waiting = (on.0.reads).run(Lane::Background, waiting_unstarted).await;
+            let waiting = waiting.unwrap_or_else(|error| {
+                tracing::warn!(%error, "Could not read what waits for a coordinator");
+                Vec::new()
+            });
+            for (thread_id, project_id) in waiting {
+                let thread = thread_id.clone();
+                if let Err(error) = on.starts_waiting(thread_id, &project_id).await {
+                    tracing::warn!(%error, thread, "What waited for a coordinator couldn't start it");
+                }
+            }
+        });
+    }
+
+    async fn starts_waiting(
+        &self,
+        thread_id: String,
+        project_id: &str,
+    ) -> Result<(), SessionError> {
+        let Parts {
+            sessions, limits, ..
+        } = &self.0;
+        sessions.may_run(&thread_id).await?;
+        let picked = suggested_coordinator(limits, project_id).await?;
+        match picked.as_ref().filter(|picked| picked.available) {
+            // What waits is said to wait by its card, and goes once the person picks one that can run.
+            None => Ok(()),
+            Some(picked) => self.starts(thread_id, picked).await,
+        }
+    }
+
+    /// Tells the coordinator on a thread next what the person answered a question of one that has gone: once, by the question.
+    pub async fn tell_answer(
+        &self,
+        attention_id: &str,
+        thread_id: &str,
+        body: &str,
+    ) -> Result<(), SessionError> {
+        let payload = fields! { "threadId" => thread_id, "answered" => attention_id };
+        let once = format!("answered\0{attention_id}");
+        // The person's word, whichever launch passes it on.
+        let envelope = Envelope {
+            actor_id: self.0.instance.person_id.clone(),
+            ..self.envelope(&once, "thread.send", payload)
+        };
+        let message = Message {
+            quiet: true,
+            ..Message::of(envelope, thread_id, body)
+        };
+        self.say(message).await
     }
 
     /// Listens for what ends and closes on the coordinators' threads, for as long as `scope` lasts.
@@ -168,9 +257,6 @@ impl Coordinator {
     /// The coordinator is told what the person answered of a call it went on without: once, by the call. A task's lead may
     /// have ended since, and is started again to read it by its runs, which aren't here: the end of its call stays owed.
     async fn answered(&self, call: &CallClosed) -> Result<(), SessionError> {
-        let Some(aside) = &call.set_aside else {
-            return Ok(());
-        };
         let thread_id = call.thread_id.clone();
         let read = (self.0.reads).run(Lane::Interactive, move |connection| {
             kind_of(connection, &thread_id)
@@ -178,6 +264,23 @@ impl Coordinator {
         if read.await?.as_deref() != Some("coordinator") {
             return Ok(());
         }
+        // A question's answer, which an earlier launch had no time to tell: its command can't be given again.
+        let Some(aside) = &call.set_aside else {
+            let attention_id = call.attention_id.clone();
+            let question = (self.0.reads).run(Lane::Interactive, move |connection| {
+                answered_question(connection, &attention_id)
+            });
+            let Some(question) = question.await? else {
+                return Ok(());
+            };
+            let body = earlier_words(&question)?;
+            let telling = self.tell_answer(&call.attention_id, &call.thread_id, &body);
+            // None can start now: it is kept in its thread all the same, for the one that does.
+            return telling.await.or_else(|error| match is_unavailable(&error) {
+                true => Ok(()),
+                false => Err(error),
+            });
+        };
         let body = answered_words(aside);
         let payload = fields! { "threadId" => call.thread_id.clone(), "body" => body.clone() };
         let once = format!("answered\0{}", call.attention_id);
@@ -189,6 +292,14 @@ impl Coordinator {
         self.0.sessions.send(told).await?;
         Ok(())
     }
+}
+
+/// Whether no coordinator could start on what was said, which is kept in its thread for the one that does.
+pub fn is_unavailable(error: &SessionError) -> bool {
+    let SessionError::Act(ActError::Refused(code)) = error else {
+        return false;
+    };
+    matches!(**code, ErrorCode::CoordinatorUnavailable { .. })
 }
 
 /// The drafts a coordinator made in a turn that have no plan, by their slugs, as the store keeps them: the tasks asked for

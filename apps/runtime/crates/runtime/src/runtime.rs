@@ -242,6 +242,7 @@ impl Runtime {
             ledger.clone(),
             launch.instance.clone(),
             live.clone(),
+            follow_ups.clone(),
             background.clone(),
             scope.child(),
         );
@@ -359,6 +360,7 @@ impl Runtime {
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;
         sessions.recover_queued();
+        coordinator.carry_on(background, scope);
         let services = Services {
             queries,
             projects,

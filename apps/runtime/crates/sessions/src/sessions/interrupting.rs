@@ -1,14 +1,15 @@
 //! A turn stopped, by the person or by Althar (`interrupt`, packages/runtime/src/sessions/sessions.ts): only once its agent
 //! has its prompt, and only the turn that was asked to stop, never one that began while the stop was on its way. One whose
-//! prompt hasn't gone out by then never goes: what it was given waits.
+//! prompt hasn't gone out by then never goes, one still being made ready among them: what it was given waits.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use althar_kit::background::Latch;
 use althar_kit::errors::ErrorCode;
-use althar_rt_store::ActError;
 use althar_rt_store::live::TurnStopper;
+use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::Core;
 use super::running::Running;
@@ -22,15 +23,35 @@ pub(super) struct Stopping {
     prompt_sent: Arc<Latch>,
 }
 
+/// A stop asked for while no turn had begun, with who asked and where the thread's line stood then, by its newest input's
+/// place.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StopNext {
+    pub by: Option<TurnStopper>,
+    pub after: i64,
+    /// A turn was being made ready then.
+    pub readied: bool,
+}
+
 impl Running {
-    /// The turn running now, for a stop of it.
-    pub(super) fn turn_to_stop(&self, by: Option<TurnStopper>) -> Option<Stopping> {
+    /// The turn running now, for a stop of it, asked for as the thread's line stood `after`, where whoever asks holds what
+    /// was said by then. One yet to begin is called off as it is claimed, unless it gives something said since.
+    pub(super) fn turn_to_stop(
+        &self,
+        by: Option<TurnStopper>,
+        after: Option<i64>,
+    ) -> Option<Stopping> {
         let mut now = self.now();
-        let turn = now.turn.as_mut()?;
+        let readied = now.lead_held;
+        let Some(turn) = now.turn.as_mut() else {
+            now.stop_next = after.map(|after| StopNext { by, after, readied });
+            return None;
+        };
         // Who stops it: its end says so, and the person's stop in the thread. The first stop's cancellation is the one the
         // agent answers, so one asked while it still answers never takes its cause.
         turn.stopped_by = turn.stopped_by.or(by);
         turn.stop_asked = true;
+        turn.stopped_after = after.or(turn.stopped_after);
         Some(Stopping {
             turn_id: turn.id.clone(),
             prompt_sent: turn.prompt_sent.clone(),
@@ -47,7 +68,8 @@ impl Core {
         background: bool,
     ) -> Result<(), ActError> {
         let running = self.on(thread_id).ok_or(ErrorCode::NoSession)?;
-        let Some(stopping) = running.turn_to_stop(by) else {
+        let after = Some(self.said_until(thread_id).await);
+        let Some(stopping) = running.turn_to_stop(by, after) else {
             return Ok(());
         };
         if background {
@@ -56,6 +78,18 @@ impl Core {
             self.cancel(&running, stopping).await;
         }
         Ok(())
+    }
+
+    /// Where a thread's line stands, by its newest input's place. Not known, all that comes counts as said before: what a
+    /// stop holds for the person's word waits rather than goes.
+    async fn said_until(&self, thread_id: &str) -> i64 {
+        let thread = thread_id.to_owned();
+        let read = self.reads.run(Lane::Interactive, move |connection| {
+            let newest = "SELECT coalesce(max(sequence), 0) FROM user_inputs WHERE thread_id = ?1";
+            first(connection, newest, [thread], |row| row.get(0))
+        });
+        let newest: Result<Option<i64>, ReadError> = read.await;
+        newest.map_or(i64::MAX, Option::unwrap_or_default)
     }
 
     /// Stops it off the path that delivers, as its agent may never say it did: nothing of the runtime's is under way while it

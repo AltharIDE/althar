@@ -69,8 +69,7 @@ impl Calls {
     }
 
     /// The thread's stops so far.
-    #[cfg(test)]
-    fn stops(&self, thread_id: &str) -> u64 {
+    pub fn stops(&self, thread_id: &str) -> u64 {
         self.lock().threads.get(thread_id).map_or(0, |on| on.stops)
     }
 

@@ -179,6 +179,7 @@ impl Core {
             let mut now = running.now();
             now.blocked = set_aside(aside);
             now.held = None;
+            now.broke_on = None;
             drop(now);
             running.wake.offer(());
             return Ok(true);
@@ -202,6 +203,7 @@ impl Core {
         let mut now = running.now();
         now.blocked = set_aside(aside.into_iter().chain(held).collect());
         now.held = None;
+        now.broke_on = None;
         if now.retry_brief.is_some() {
             now.brief = now.retry_brief.clone();
         }

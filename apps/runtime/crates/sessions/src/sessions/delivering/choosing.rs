@@ -9,6 +9,7 @@ use althar_rt_store::{ActError, Lane, ReadError};
 use althar_wire::generated::ThreadGoal;
 
 use super::super::Core;
+use super::super::interrupting::StopNext;
 use super::super::running::{Given, Held, Running};
 use super::super::sending::{input_waiting, release_held};
 use crate::briefs::compact::COMPACT;
@@ -22,6 +23,8 @@ use crate::state::thread::ThreadContext;
 #[derive(Clone, Debug)]
 pub(super) struct Input {
     pub id: String,
+    /// Its place in the thread's line.
+    pub sequence: i64,
     pub body: String,
     pub disposition: Disposition,
     pub dictated: bool,
@@ -73,7 +76,7 @@ fn waiting_on(connection: &Connection, thread_id: &str) -> Result<Vec<Input>, Re
             WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL) AS given,
           (SELECT s.agent_id FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
             JOIN provider_sessions s ON s.id = d.provider_session_id
-            WHERE di.user_input_id = i.id AND d.error_class = 'usage_limit' ORDER BY d.requested_at DESC LIMIT 1) AS cut_by
+            WHERE di.user_input_id = i.id AND d.error_class = 'usage_limit' ORDER BY d.requested_at DESC LIMIT 1) AS cut_by, i.sequence
         FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
         WHERE i.thread_id = ?1 AND i.state IN ('queued', 'noted')
         ORDER BY i.sequence",
@@ -91,6 +94,7 @@ fn waiting_on(connection: &Connection, thread_id: &str) -> Result<Vec<Input>, Re
                 shown: row.get(8)?,
                 given: row.get(9)?,
                 cut_by: row.get(10)?,
+                sequence: row.get(11)?,
             })
         },
     )
@@ -113,6 +117,13 @@ pub(super) struct Chosen {
 }
 
 impl Chosen {
+    /// Whether a stop calls it off, asked for before it was claimed: not one that gives something said since, nor one of
+    /// nobody's words that wasn't being made ready yet.
+    pub fn is_called_off(&self, stop: StopNext) -> bool {
+        let said_by_then = self.inputs.iter().all(|one| one.sequence <= stop.after);
+        said_by_then && (stop.readied || !self.inputs.is_empty())
+    }
+
     /// The goal it works on, by its number, and whether it is a turn of Althar's own for it.
     pub fn works_on(&self) -> Option<(i64, bool)> {
         let goal = self.goal.as_ref()?;

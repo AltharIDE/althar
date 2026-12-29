@@ -12,6 +12,16 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The tests over the scripted fake agent, which Bun runs from its sources (tests/live): in CI, where the packages are
+# installed.
+fake-agent = ["althar-rt-sessions/fake-agent"]
+
+[[test]]
+name = "live"
+path = "tests/live/main.rs"
+required-features = ["fake-agent"]
+
 [dependencies]
 althar-domain = { path = "../domain" }
 althar-kit = { path = "../kit" }
@@ -21,6 +31,17 @@ althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 regex.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
+althar-agents = { path = "../agents" }
+althar-git = { path = "../git" }
+althar-rules = { path = "../rules" }
+althar-tools = { path = "../tools" }
+althar-web = { path = "../web" }
+base64.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "io-util", "rt-multi-thread", "test-util"] }
