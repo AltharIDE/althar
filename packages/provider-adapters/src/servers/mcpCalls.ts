@@ -164,12 +164,6 @@ export const stated = (said: SaidInPart, names: ToolNames | undefined): { readon
   }
 }
 
-/** The server and tool Althar's own agent and Antigravity's bridge each name in a field of its own, whichever bridge sends them. */
-export const pairsSaid = (meta: unknown): { readonly own: McpCall | undefined; readonly envelope: McpCall | undefined } => ({
-  own: pairIn(record(record(meta)?.['althar'])?.['mcp']),
-  envelope: pairIn(record(meta)?.['mcp']),
-})
-
 /** The name forms agents title an MCP call with: `mcp__server__tool`, then Codex's older `mcp.server.tool`. */
 export const fromTitle = (title: string): McpCall | undefined => {
   const trimmed = title.trim()
@@ -179,6 +173,12 @@ export const fromTitle = (title: string): McpCall | undefined => {
   return NAME.test(server) && joined !== '' && TOOL.test(joined) ? { server, tool: joined } : undefined
 }
 
+/** The server and tool Althar's own agent and Antigravity's bridge each name in a field of its own, whichever bridge sends them. */
+export const pairsSaid = (meta: unknown): { readonly own: McpCall | undefined; readonly envelope: McpCall | undefined } => ({
+  own: pairIn(record(record(meta)?.['althar'])?.['mcp']),
+  envelope: pairIn(record(meta)?.['mcp']),
+})
+
 /** The MCP call a tool call reads as, by its input, its `_meta` and its title: what it does, never whose it is. */
 const readsAs = (said: SaidOfCall): McpCall | undefined => {
   const called = mcpCallInInput(said.input)
@@ -187,7 +187,11 @@ const readsAs = (said: SaidOfCall): McpCall | undefined => {
   const toolName = typeof claude?.['toolName'] === 'string' ? claude['toolName'] : undefined
   const server = serverSaid(said.meta)?.['name']
   const named = (toolName === undefined ? undefined : fromName(toolName)) ?? fromTitle(said.title)
-  return typeof server === 'string' && server !== '' ? { server, tool: named?.tool ?? toolName ?? said.title } : named
+  const { own, envelope } = pairsSaid(said.meta)
+  const pair = own ?? envelope
+  return typeof server === 'string' && server !== ''
+    ? { server, tool: named?.tool ?? toolName ?? pair?.tool ?? said.title }
+    : (named ?? pair)
 }
 
 /** The MCP call a tool call is or reads as, to any server, Althar's own too: a call that is never anything else, as a web call. */

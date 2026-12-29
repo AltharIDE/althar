@@ -785,6 +785,7 @@ describe('AgentConnection', () => {
                     changed: (yield* Ref.get(permissions)).map((one) => one.changed),
                     inputs: (yield* Ref.get(permissions)).map((one) => one.rawInput),
                     paths: (yield* Ref.get(permissions)).map((one) => one.paths),
+                    named: (yield* Ref.get(permissions)).map((one) => one.named),
                     servers: (yield* Ref.get(permissions)).map(({ mcp, serverFrom }) => [mcp?.server, mcp?.tool, serverFrom]),
                   }
                 }),
@@ -809,6 +810,7 @@ describe('AgentConnection', () => {
         for (const [prompt, changed] of [
           [scenarios.heldThenChanged, [undefined, true]],
           [scenarios.heldChangedThenChanged, [true, true]],
+          [scenarios.heldThenThirdName, [true, true]],
           [scenarios.heldThenEndedAndChanged, [undefined, true]],
           [scenarios.heldThenAskedAnew, [undefined, true]],
           // The same call still, only not what was asked about: asked again, by the rules, as what it is now.
@@ -818,6 +820,13 @@ describe('AgentConnection', () => {
           const met = yield* held(prompt)
           assert.deepStrictEqual([met.decisions.toSorted(), met.dropped, met.changed], [['allow', 'reject'], 1, [...changed]], prompt)
           assert.match(met.said, /chosen=(?!allow|withdrawn)[\w-]+,allow-once/, prompt)
+          // What it was named by is part of the request, where that changed, so an answer to one is none to the other.
+          if (prompt === scenarios.heldThenThirdName) assert.strictEqual(new Set(met.named).size, 2)
+          assert.deepStrictEqual(
+            met.named.map((one) => one !== undefined),
+            changed.map((one) => one === true),
+            prompt,
+          )
           if (prompt === scenarios.heldThenOtherPath) assert.deepStrictEqual(met.paths, [['/tmp/one.md'], ['/tmp/two.md']])
           if (prompt === scenarios.heldThenOtherArgument) assert.deepStrictEqual(met.inputs, [{ page: 1 }, { page: 2 }])
         }

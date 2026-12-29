@@ -94,6 +94,8 @@ export interface PermissionRequest {
    * telling which is true: no rule lets it through, whatever it says, and it waits for the person.
    */
   readonly changed?: true
+  /** Where it changed, every name it was given, as one string to compare: an answer to one contradiction is none to another. */
+  readonly named?: string
   /**
    * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one by everything the
    * agent's bridge itself says of the call (`ownToolAsked`), which a role that only reads may call. Never from its title
@@ -437,7 +439,7 @@ const permissionRequest = (
     ...(params.toolCall.rawInput === undefined ? {} : { rawInput: params.toolCall.rawInput }),
     paths: (params.toolCall.locations ?? []).map((location) => location.path),
     options: params.options.map((option) => ({ optionId: option.optionId, name: option.name, kind: option.kind })),
-    ...(heard.changed === true ? { changed: true as const } : {}),
+    ...(heard.changed === true ? { changed: true as const, named: JSON.stringify(heard.names) } : {}),
     ...whoseTool(heard, names, offered),
   }
 }

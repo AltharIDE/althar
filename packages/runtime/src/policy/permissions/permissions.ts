@@ -153,7 +153,7 @@ const receiptLine = (text: string, limit = 200) => {
 
 /**
  * A digest of what the action does, so a decision is tied to exactly this action: whose tool it calls, by what the agent's
- * bridge says and not only its title, and whether its agent said something else of it before.
+ * bridge says and not only its title, and whether its agent said something else of it, and what.
  */
 export const actionDigest = (request: PermissionRequest) =>
   createHash('sha256')
@@ -167,6 +167,7 @@ export const actionDigest = (request: PermissionRequest) =>
         althar: request.althar ?? null,
         mcp: request.mcp === undefined ? null : [request.mcp.server, request.mcp.tool, request.serverFrom ?? null],
         changed: request.changed === true,
+        named: request.named ?? null,
       }),
     )
     .digest('hex')

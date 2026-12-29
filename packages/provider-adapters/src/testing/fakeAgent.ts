@@ -207,6 +207,8 @@ export const scenarios = {
   claudeHeldThenParted: 'claude-held-then-parted',
   /** As `claudeHeldThenParted`, where the server is the same and only where it came from is another. */
   claudeHeldThenSourced: 'claude-held-then-sourced',
+  /** On an agent Althar doesn't know: a call whose input and `_meta` name two tools, held, then the `_meta` names a third. */
+  heldThenThirdName: 'held-then-third-name',
   /** Asks for a tool and says the call has ended while it still waits; once answered, another call begins by its id, and asks. */
   heldThenEndedThenAnother: 'held-then-ended-then-another',
   /** As `heldThenChanged`, said by a second request made while the first still waits. */
@@ -3315,6 +3317,22 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           const name = scenario === scenarios.claudeHeldThenParted ? 'notes__list' : 'notes'
           const mcpServer = { name, source: 'project' }
           await update({ sessionUpdate: 'tool_call_update', toolCallId, _meta: { claudeCode: { mcpServer } } })
+          const first = await held
+          await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.heldThenThirdName: {
+          const toolCallId = `call-22-${Date.now()}`
+          const says = (toolName: string) => ({
+            toolCallId,
+            title: 'Tool call',
+            kind: 'other' as const,
+            rawInput: { server: 'notes', tool: 'list', arguments: {} },
+            _meta: { claudeCode: { toolName } },
+          })
+          await update({ sessionUpdate: 'tool_call', ...says('mcp__notes__update'), status: 'pending' })
+          const held = ask({ toolCallId }, permissionOptions(false))
+          await update({ sessionUpdate: 'tool_call_update', ...says('mcp__notes__remove') })
           const first = await held
           await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
           return ended()

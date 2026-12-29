@@ -1201,6 +1201,8 @@ describe('what a permission answer says', () => {
       { ...notes, mcp: { server: 'notes', tool: 'remove' } },
       { ...notes, serverFrom: 'project' },
       { ...notes, changed: true as const },
+      { ...notes, changed: true as const, named: 'one' },
+      { ...notes, changed: true as const, named: 'another' },
     ].map(actionDigest)
     assert.strictEqual(new Set(each).size, each.length)
   })

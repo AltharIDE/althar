@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { type CallSaid, heardOf, personsCallOf, replacesArguments, type Said } from '../../src/servers/callSaid'
+import { type CallSaid, heardOf, overtakes, personsCallOf, replacesArguments, type Said } from '../../src/servers/callSaid'
 import { ownToolAsked, type ToolNames } from '../../src/servers/mcpCalls'
 
 /*
@@ -145,6 +145,60 @@ describe('a call said to be something else', () => {
         ])
       }
     }
+  })
+
+  it('is changed by an input marked as the call itself that names another, and never by one unmarked', () => {
+    const update = { server: 'notes', tool: 'update', arguments: {} }
+    const mark = { is_mcp_tool_call: true }
+    for (const bridge of ['meta', 'own'] as const) {
+      const open = opening[bridge]('althar', 'report_review')
+      const of = (...messages: ReadonlyArray<Said>) => heard(bridge, messages).map((call) => call.changed === true)
+      const marked: Said = { ...open, input: update, meta: { ...(open.meta as object), ...mark } }
+      expect([of(marked, idOnly), of(open, marked, idOnly)], bridge).toEqual([
+        [true, true],
+        [false, true, true],
+      ])
+      // Marked in one message and given in another, either first.
+      expect(of({ ...open, input: update }, { meta: mark }), bridge).toEqual([false, true])
+      expect(of(open, { meta: mark }, { ...open, input: update }), bridge).toEqual([false, false, true])
+      // Marked and the same call, or the tool's own arguments, which may hold any words.
+      expect(of({ ...marked, input: { server: 'althar', tool: 'report_review', arguments: {} } }, idOnly), bridge).toEqual([false, false])
+      expect(of({ ...open, input: update }, idOnly), bridge).toEqual([false, false])
+    }
+  })
+
+  it('is read by a field of another bridge’s on an agent Althar doesn’t know, and never as Althar’s own', () => {
+    const says = (field: string, server: string, tool: string): Said => {
+      const pair = { mcp: { server, tool } }
+      return { title: 'Look at the notes', kind: 'read', meta: field === 'althar' ? { althar: pair } : pair }
+    }
+    for (const field of ['althar', 'mcp']) {
+      const each = heard('by title', [says(field, 'notes', 'list'), says(field, 'notes', 'update'), idOnly])
+      expect(each.map((call) => [call.changed, call.call?.tool])).toEqual([
+        [undefined, 'list'],
+        [true, 'update'],
+        [true, 'update'],
+      ])
+      const [althar] = heard('by title', [says(field, 'althar', 'report_review')])
+      expect([althar!.named, own('by title', althar!), personsCallOf(althar!)]).toEqual([undefined, undefined, undefined])
+    }
+    const two = { althar: { mcp: { server: 'notes', tool: 'list' } }, mcp: { server: 'notes', tool: 'update' } }
+    expect(heard('by title', [{ title: 'Look', meta: two }])[0]!.changed).toBe(true)
+  })
+
+  it('is overtaken by another contradiction in any field, and never by the same one said again', () => {
+    const open = opening['by input']('notes', 'list')
+    const others: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+      'Claude Code’s, a third tool': { claudeCode: { toolName: 'mcp__notes__remove' } },
+      'Althar’s own, a third tool': { althar: { mcp: { server: 'notes', tool: 'remove' } } },
+      'Antigravity’s, a third tool': { mcp: { server: 'notes', tool: 'remove' } },
+    }
+    const both = { ...fields, ...others }
+    for (const [first, one] of Object.entries(both))
+      for (const [second, other] of Object.entries(both)) {
+        const [before, after, retry] = heard('by input', [{ ...open, meta: one }, { ...open, meta: other }, idOnly])
+        expect([overtakes(before!, after!), overtakes(after!, retry!)], `${first}, then ${second}`).toEqual([first !== second, false])
+      }
   })
 
   it('is changed for one of Althar’s own as for any other', () => {

@@ -39,6 +39,16 @@ interface Served {
   readonly source?: unknown
 }
 
+/** Every name `_meta` has given a call, each in the field it came in, whichever bridge's that is, as it was last said. */
+interface Names {
+  readonly tool: string | undefined
+  readonly server: Served | undefined
+  readonly own: McpCall | undefined
+  readonly envelope: McpCall | undefined
+  /** Whether an input has been marked as the call itself, as Codex's bridge marks one. */
+  readonly marked: boolean
+}
+
 export interface CallSaid {
   readonly title?: string
   readonly kind?: string
@@ -53,6 +63,8 @@ export interface CallSaid {
   /** The tool's name as Claude Code's bridge says it, an MCP tool's or not. */
   readonly tool?: string
   readonly server?: Served
+  /** What tells one contradiction from another, where the call read from them is the same. */
+  readonly names?: Names
   readonly changed?: true
   /** Whether it has been asked about, as Claude Code's bridge does with the whole input, whatever parts of it come after. */
   readonly asked?: true
@@ -88,6 +100,23 @@ const servedIn = (meta: unknown): Served | undefined => {
   const server = serverSaid(meta)
   const name = server?.['name']
   return typeof name === 'string' && name !== '' ? { name, source: server?.['source'] } : undefined
+}
+
+/** The server a call is said to be served by now: said again without where it came from, it came from where it was said to. */
+const servedNow = (known: Served | undefined, served: Served | undefined): Served | undefined =>
+  served === undefined || (served.source === undefined && served.name === known?.name) ? known : served
+
+const marksInput = (meta: unknown): boolean => isRecord(meta) && meta['is_mcp_tool_call'] === true
+
+const namesNow = (known: Names | undefined, meta: unknown): Names => {
+  const { own, envelope } = pairsSaid(meta)
+  return {
+    tool: toolNameIn(meta) ?? known?.tool,
+    server: servedNow(known?.server, servedIn(meta)),
+    own: own ?? known?.own,
+    envelope: envelope ?? known?.envelope,
+    marked: known?.marked === true || marksInput(meta),
+  }
 }
 
 /** The same server and the same tool, each by itself, for a title that says where one ends and the other begins. */
@@ -163,6 +192,10 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   const call = known.call ?? now
   if (call === undefined) return undefined
   if (namedElsewhere(own.meta, call, names)) return 'call'
+  // An input marked as the call itself is one more name for it, whichever of the mark and the input came first.
+  const markedAs =
+    marksInput(own.meta) || known.names?.marked === true ? mcpCallInInput(own.input === undefined ? known.rawInput : own.input) : undefined
+  if (markedAs !== undefined && !apart(markedAs, call)) return 'call'
   // Beside the tool's name from a bridge that doesn't shape the input, the input is the tool's own arguments, whatever they are.
   const restated = bridge?.call !== undefined && names !== 'input'
   const title = own.title?.trim() ?? ''
@@ -203,9 +236,7 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
   const named = namedCall({ ...own, title: own.title ?? '' }, names)
   const tool = (names === 'meta' ? toolNameIn(own.meta) : undefined) ?? kept.tool
   const served = names === 'meta' ? servedIn(own.meta) : undefined
-  // Said again without where it came from, it came from where it was said to.
-  const server =
-    served !== undefined && served.source === undefined && served.name === kept.server?.name ? kept.server : (served ?? kept.server)
+  const server = servedNow(kept.server, served)
   const reads =
     bridge === undefined && tool === undefined && !(disagrees === 'call' && givesCommand(own.input))
       ? anyMcpCallOf({ ...own, title: own.title ?? '' }, undefined)
@@ -230,6 +261,7 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     ...(byInput ? { byInput: true } : {}),
     ...(tool === undefined ? {} : { tool }),
     ...(server === undefined ? {} : { server }),
+    names: namesNow(known.names, own.meta),
     ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
     ...(asks || kept.asked === true ? { asked: true } : {}),
   }
@@ -241,8 +273,8 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
  */
 export const overtakes = (before: CallSaid, heard: CallSaid): boolean => {
   if (heard.changed !== true) return false
-  const does = ({ title, kind, rawInput, locations, call, server }: CallSaid) =>
-    JSON.stringify([title, kind, rawInput, locations, call, server])
+  const does = (said: CallSaid) =>
+    JSON.stringify([said.title, said.kind, said.rawInput, said.locations, said.call, said.server, said.names])
   return before.changed !== true || does(before) !== does(heard)
 }
 
