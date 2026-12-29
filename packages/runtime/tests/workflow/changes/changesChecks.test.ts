@@ -782,6 +782,27 @@ describe('what failed, in full', () => {
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 
+  it.live('runs no cancelled check again once its pull request merged', () => {
+    const { working, bare } = hosted()
+    let lint: 'passed' | 'cancelled' = 'passed'
+    const github: FakeService = makeFakeService({
+      pushUrl: () => bare,
+      headOf: tipOf(bare),
+      checksFor: () => [passing, { name: 'lint', state: lint }],
+    })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.checks?.outcome === 'passed')
+      lint = 'cancelled'
+      github.mergeByHand(1)
+      yield* until(cards(projectId), (all) => all[0]?.change?.state === 'merged')
+      yield* Effect.sleep('500 millis')
+      assert.lengthOf(github.reruns, 0)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
   /**
    * A merge queue's gate that waits on `harness`, whose job was cancelled: it fails, and fails again when Althar runs it again at
    * once, `harness` still cancelled. Its lead runs `harness` again, which passes, at `harnessFrom`; nothing runs the gate again but

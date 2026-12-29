@@ -107,6 +107,10 @@ const foldersOf = (taskId: string) =>
       SELECT id, name, branch, path, toward, state FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
+/** The words of the lines on a thread. */
+const noticesOf = (threadId: string) =>
+  Effect.map(items(threadId), (all) => all.flatMap((item) => (item.kind === 'notice' ? [String(item.content.title)] : [])))
+
 /** What the person says to the task's lead, and its turn ended. */
 const say = (threadId: string, body: string) =>
   Effect.gen(function* () {
@@ -629,6 +633,89 @@ describe('a task with several changes', () => {
       )
       assert.strictEqual(git(path, 'rev-parse', 'MERGE_HEAD'), merging)
       assert.strictEqual(readFileSync(join(path, 'notes.md'), 'utf8'), 'both, by its lead\n')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('merges into the branch that waited alone, never into another its folder was switched to', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Release notes', waits_for: 'althar/add-a-retry' })
+      const path = (yield* foldersOf(task.taskId)).find((one) => one.name === 'Release notes')?.path ?? assert.fail('no change')
+      git(path, 'switch', '-q', '-c', 'mine')
+      const before = git(path, 'for-each-ref', 'refs/heads/mine', 'refs/heads/althar/release-notes')
+      squashMerge(bare, 'althar/add-a-retry')
+      github.mergeByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(noticesOf(task.threadId), (lines) =>
+        lines.some((line) => line.includes('Release notes waits no more, but bringing main in didn’t work')),
+      )
+      assert.strictEqual(git(path, 'for-each-ref', 'refs/heads/mine', 'refs/heads/althar/release-notes'), before)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('keeps a task open while a change of it has commits and no pull request, whatever its folder is on', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Lane heights' })
+      const path = (yield* foldersOf(task.taskId)).find((one) => one.name === 'Lane heights')?.path ?? assert.fail('no change')
+      const start = git(path, 'rev-parse', 'HEAD')
+      writeFileSync(join(path, 'lanes.txt'), 'taller\n')
+      git(path, 'add', 'lanes.txt')
+      git(path, 'commit', '-q', '-m', 'Taller lanes')
+      git(path, 'switch', '-q', '--detach', start)
+      squashMerge(bare, 'althar/add-a-retry')
+      github.mergeByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      const sql = yield* SqlClient.SqlClient
+      yield* until(noticesOf(task.threadId), (lines) => lines.some((line) => /^Not done yet: \S+ isn't merged\.$/.test(line)))
+      const [state] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${task.taskId}`
+      assert.strictEqual(state?.state, 'open')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('settles no task on a pull request it can’t read, and asks again until it can', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      const sql = yield* SqlClient.SqlClient
+      const unread = `xlink_${'0'.repeat(31)}9`
+      yield* sql`INSERT INTO external_links (id, project_id, task_id, connection_id, product, kind, external_id, ref, key, url, snapshot,
+          listening, created_at, updated_at, state)
+        SELECT ${unread}, project_id, task_id, connection_id, product, kind, 'another', 'meridian/web#7', '#7', 'https://example.test/7',
+          '{"state":"open"}', 0, created_at, updated_at, 'open' FROM external_links WHERE task_id = ${task.taskId}`
+      squashMerge(bare, 'althar/add-a-retry')
+      github.mergeByHand(1)
+      const stands = Effect.gen(function* () {
+        yield* (yield* Changes).refresh(task.taskId)
+        const [row] = yield* sql<{ state: string; merged: string; listening: number }>`
+          SELECT k.state, l.state AS merged, l.listening FROM tasks k JOIN external_links l ON l.task_id = k.id AND l.id <> ${unread}
+          WHERE k.id = ${task.taskId}`
+        return row
+      })
+      assert.deepStrictEqual(yield* until(stands, (row) => row?.merged === 'merged' && row.listening === 1), {
+        state: 'open',
+        merged: 'merged',
+        listening: 1,
+      })
+      yield* sql`DELETE FROM external_links WHERE id = ${unread}`
+      yield* until(stands, (row) => row?.state === 'done' && row.listening === 0)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('leaves a pull request stacked on one that merges where the person has pointed it since', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* stacked(working, github)
+      github.editByHand(2, { target: 'release' })
+      squashMerge(bare, 'althar/add-a-retry')
+      github.mergeByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(foldersOf(task.taskId), (all) => all[1]?.toward === null)
+      yield* (yield* Changes).refresh(task.taskId)
+      assert.strictEqual(github.changes[1]?.target, 'release')
+      assert.isFalse((yield* noticesOf(task.threadId)).some((line) => line.includes('goes into main now') || line.includes('point it at')))
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 

@@ -1345,7 +1345,11 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             const fixing = own.failed > 0 ? yield* fixingOn(link) : null
             const failedChecks = ran.filter((candidate) => candidate.state === 'failed' && counts(candidate.name))
             const again =
-              fixing?.open === true && !reran && now.conflicts !== true && !(yield* roundUnderWay(link.taskId, now.url))
+              fixing?.open === true &&
+              now.state === 'open' &&
+              !reran &&
+              now.conflicts !== true &&
+              !(yield* roundUnderWay(link.taskId, now.url))
                 ? (yield* Effect.forEach(failedChecks, (check) =>
                     host.rerun(repository, check).pipe(Effect.orElseSucceed(() => false)),
                   )).some(Boolean)
@@ -1383,7 +1387,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
                 alone = true
                 forLead.push(checksSpentForLead(own, name, logs, FIX_ROUNDS))
               } else if (fixing?.stopped !== true) forLead.push(checksForLead(own, name, logs))
-            } else if (reran === null && !(yield* roundUnderWay(link.taskId, now.url))) {
+            } else if (now.state === 'open' && reran === null && !(yield* roundUnderWay(link.taskId, now.url))) {
               // None failed but some were cancelled, which a host holds a merge on as on a failure: run again once by Althar,
               // whoever has looked, as the person would on the host (DEV-173). Cancelled again, they are the person's.
               const cancelledChecks = ran.filter((candidate) => candidate.state === 'cancelled' && counts(candidate.name))
@@ -1621,7 +1625,11 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             Effect.forkIn(fastLane.reviewMerged(link.taskId, before.url), scope).pipe(Effect.asVoid),
           )
         }
-        if (after.state === 'merged') yield* dependencies.settleIfDone(link.taskId)
+        // Where git or the store couldn't say whether all of it merged, it is listened to still, and the next look asks again.
+        if (after.state === 'merged')
+          yield* dependencies
+            .settleIfDone(link.taskId)
+            .pipe(Effect.tapCause(() => change('external_links', link.id, { listening: 1 }).pipe(Effect.ignore)))
         // Checks on what Althar pushed to resolve a conflict are the round's; what fails there isn't told the lead twice.
         const theRounds = yield* dependencies
           .checked(link, before.url, now, host, repository, ran)
