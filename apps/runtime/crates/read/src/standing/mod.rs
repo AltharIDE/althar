@@ -33,6 +33,8 @@ use rusqlite::Connection;
 
 use crate::Reading;
 
+pub use branches::Folder;
+pub use checks::{FIX_ROUNDS, FixingOn, Hands, OTHERS_WAIT, STUCK_AFTER};
 pub use runs::{BeforeStart, before_start};
 
 /// Whether a task without an open or merged pull request has nothing on any of its branches, nor changes not committed:
@@ -61,3 +63,43 @@ pub fn has_unshipped(
 
 /// How long after a turn of a task's ended the next is taken to be starting.
 const BETWEEN_AGENTS: i64 = 30_000;
+
+/// The worktree a task's pull request is from, the task's first where the record doesn't say: whether what is beneath it
+/// waits for Ship is asked of git, as [`built_nothing`] is.
+pub fn worktree_of(
+    connection: &Connection,
+    reading: &Reading,
+    task_id: &str,
+    url: &str,
+) -> Result<Option<Folder>, ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    branches::worktree_of(&facts, task_id, url)
+}
+
+/// How many commits a task's branches have after a pull request of theirs that merged or closed: asked of git, as
+/// [`built_nothing`] is.
+pub fn commits_after(
+    connection: &Connection,
+    reading: &Reading,
+    task_id: &str,
+) -> Result<usize, ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    branches::commits_after(&facts, task_id)
+}
+
+/// Whether a task's checks are in Althar's hands, and where those that failed stand on each open pull request it listens to,
+/// from the record alone.
+pub fn checks_on(
+    connection: &Connection,
+    reading: &Reading,
+    task_id: &str,
+) -> Result<(Hands, Vec<FixingOn>), ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, false);
+    Ok((
+        checks::hands_of(&facts, task_id)?,
+        checks::fixing_each(&facts, task_id)?,
+    ))
+}

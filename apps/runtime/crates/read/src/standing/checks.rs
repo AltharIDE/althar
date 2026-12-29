@@ -15,15 +15,15 @@ use crate::json::{parse, text, text_or_none};
 
 const MINUTE: i64 = 60_000;
 /// How long after a push its checks may take to show.
-const APPEAR: i64 = MINUTE;
+pub const APPEAR: i64 = MINUTE;
 /// How long the look that heard checks fail has to tell the lead before the card says nobody is on them.
 const TOLD: i64 = MINUTE;
 /// How long a lead holds back from failed checks while another agent is at work on its pull request.
-const OTHERS_WAIT: i64 = 20 * MINUTE;
+pub const OTHERS_WAIT: i64 = 20 * MINUTE;
 /// How long checks run before Althar no longer sees them through.
-const STUCK_AFTER: i64 = 45 * MINUTE;
+pub const STUCK_AFTER: i64 = 45 * MINUTE;
 /// How many fixes a lead has for a run of failures.
-const FIX_ROUNDS: i64 = 3;
+pub const FIX_ROUNDS: i64 = 3;
 
 /// Whether the repository's pull requests, `l`'s included, have had checks before: one with none never will.
 const HAS_CHECKS: &str = "EXISTS (SELECT 1 FROM external_links e JOIN observations c ON c.subject_type = 'external_link' AND c.subject_id = e.id
@@ -115,6 +115,48 @@ pub struct Fixing {
     pub failures_go: bool,
 }
 
+/// Where the checks that failed on one of a task's open pull requests stand, as listening to it goes by.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FixingOn {
+    pub link_id: String,
+    /// How many commits' checks failed in this run of failures.
+    pub failed: i64,
+    /// Its tries are spent.
+    pub given: bool,
+    /// Its lead's to see through.
+    pub open: bool,
+    /// The person stopped it since the latest failure's commit was first seen, or Althar gave its checks up.
+    pub stopped: bool,
+    /// They fail on its head now.
+    pub failing: bool,
+    /// The person said something on the task since its head's checks were first seen.
+    pub spoken: bool,
+    /// Failing on its head and its lead's, with no turn that took up a message saying so.
+    pub unreached: bool,
+    /// The thread such a message still waits on: told all the same, where a session of it runs.
+    pub told_on: Option<String>,
+    /// When the run's checks first failed.
+    pub failed_since: Option<String>,
+    /// Since when an ask of another agent is about a failure its lead hasn't started on.
+    pub asks_from: Option<String>,
+    /// The heads someone else pushed since its lead last took the failures up.
+    pub others: Vec<String>,
+    /// When its lead first held back in the run for another agent.
+    pub waited_from: Option<String>,
+    /// The person spoke to the lead since it held back.
+    pub spoke_since_wait: bool,
+    /// Its lead holds back from its head's.
+    pub waiting: bool,
+    /// The checks on its lead's fix run.
+    pub running: bool,
+    /// Checks that fail on its head now go to its lead once they end.
+    pub goes: bool,
+    /// Why they are the person's.
+    pub why: Option<String>,
+    /// Unreached for longer than the look that heard them has to tell the lead.
+    untold: bool,
+}
+
 struct Link {
     id: String,
     snapshot: Value,
@@ -160,7 +202,24 @@ impl Said {
     }
 }
 
+/// All of a task's together, as its card says them.
 pub fn fixing(facts: &Facts<'_>, task_id: &str) -> Result<Fixing, ReadError> {
+    let mut all = Fixing::default();
+    for one in fixing_each(facts, task_id)? {
+        // One waiting still waits for a session that runs, and none does here.
+        let untold = one.unreached && one.untold;
+        all.running |= one.running;
+        all.with_lead |= one.open && one.failing && !untold;
+        all.untold |= untold;
+        all.on_it |= one.open && !untold;
+        all.failures_go |= one.goes;
+        all.why = all.why.or(one.why);
+    }
+    Ok(all)
+}
+
+/// Each open pull request of an open task that Althar listens to (`fixesOf`).
+pub fn fixing_each(facts: &Facts<'_>, task_id: &str) -> Result<Vec<FixingOn>, ReadError> {
     let links = rows(
         facts.connection,
         &format!(
@@ -187,24 +246,14 @@ pub fn fixing(facts: &Facts<'_>, task_id: &str) -> Result<Fixing, ReadError> {
             })
         },
     )?;
-    let mut all = Fixing::default();
-    for link in &links {
-        let one = fixing_one(facts, link)?;
-        all.running |= one.running;
-        all.with_lead |= one.with_lead;
-        all.untold |= one.untold;
-        all.on_it |= one.on_it;
-        all.failures_go |= one.failures_go;
-        all.why = all.why.or(one.why);
-    }
-    Ok(all)
+    links.iter().map(|link| fixing_on(facts, link)).collect()
 }
 
 /// A run of failures counts, by commit, from the end of its plan's run, the person's last push, or the checks last passing,
 /// whichever came last. It is its lead's to see through while it has tries left, unless its lead brought the latest failure
 /// to the person, or the person stopped or interrupted it since that commit's checks were first seen: that failure doesn't
 /// wake it again, one on a new commit does.
-fn fixing_one(facts: &Facts<'_>, link: &Link) -> Result<Fixing, ReadError> {
+fn fixing_on(facts: &Facts<'_>, link: &Link) -> Result<FixingOn, ReadError> {
     let said = rows(
         facts.connection,
         "SELECT kind, observed_at AS at, json_extract(payload, '$.sha') AS sha, json_extract(payload, '$.outcome') AS outcome,
@@ -305,7 +354,62 @@ fn fixing_one(facts: &Facts<'_>, link: &Link) -> Result<Fixing, ReadError> {
             .get("failed")
             .and_then(Value::as_i64)
             .is_some_and(|failed| failed > 0);
-    let untold = failing && open && untold(facts, link, &said, head, start)?;
+    let fails = |one: &&Said| one.fails() && one.at.as_str() >= start;
+    let failed_since = latest
+        .and_then(|_| said.iter().find(fails))
+        .map(|one| &one.at);
+    // Once its lead was told them, what came before is what it took up: a head someone else pushed counts from then, and an
+    // ask from the failure after, the one it hasn't started on. An ask made while it was on them reached it with its next turn.
+    let told = |one: &&Said| one.is("checks_told") && one.at.as_str() >= start;
+    let told_at = said.iter().rev().find(told).map(|one| &one.at);
+    let fixed_from =
+        failed_since.map(|since| told_at.filter(|told| *told > since).unwrap_or(since));
+    let asks_from = match told_at {
+        None => failed_since,
+        Some(told) => said
+            .iter()
+            .find(|one| one.fails() && one.at > *told)
+            .map(|one| &one.at),
+    };
+    let others = fixed_from
+        .map(|from| others_since(&said, from))
+        .unwrap_or_default();
+    // Its lead holding back from the run's failures for another agent at work on it, from the first time it did, for a while:
+    // while it does, on its head's, they aren't its lead's yet, nor nobody's. The person speaking to the lead since ends it.
+    let waits = |one: &&Said| one.is("checks_waiting") && one.at.as_str() >= start;
+    let waited_from = said.iter().find(waits).map(|one| one.at.as_str());
+    let spoken_at = link.spoken_at.as_deref();
+    let spoke = waited_from.and_then(|from| spoken_at.filter(|at| *at >= from));
+    let on_head = said.iter().filter(waits).any(|one| one.of(head));
+    let waiting =
+        failing && spoke.is_none() && on_head && facts.is_within(waited_from, OTHERS_WAIT);
+    let failed_at = said
+        .iter()
+        .rev()
+        .find(|one| one.is("checks") && one.outcome.as_deref() == Some("failed") && one.of(head))
+        .filter(|_| failing && open && !waiting)
+        .map(|one| one.at.as_str());
+    let reached = failed_at
+        .map(|at| reached(facts, link, at))
+        .transpose()?
+        .unwrap_or_default();
+    let unreached = failed_at.is_some() && !reached.taken_up;
+    let untold = unreached && {
+        // Once the look that heard them, or the end of a wait for another agent, has had its moment to tell the lead.
+        let ends = waited_from.and_then(date_parse).map(|from| {
+            let whole = from + OTHERS_WAIT;
+            spoke
+                .and_then(date_parse)
+                .map_or(whole, |spoke| whole.min(spoke))
+        });
+        let failed = failed_at.and_then(date_parse);
+        failed.is_some_and(|failed| {
+            !facts.is_before(ends.map_or(failed, |ends| ends.max(failed)) + TOLD)
+        })
+    };
+    // What the lead commits once the person spoke may be for that, and waits for their push.
+    let seen_at = head.and_then(|_| said.iter().find(|one| !one.is("pushed") && one.of(head)));
+    let spoken = spoken_at.is_some_and(|at| seen_at.is_none_or(|seen| at >= seen.at.as_str()));
     // Whether checks that fail on its head now go to its lead once they end: tries left, not brought to the person, nor taken
     // from Althar's hands since that commit was first seen.
     let handed = handed_of(head);
@@ -339,14 +443,49 @@ fn fixing_one(facts: &Facts<'_>, link: &Link) -> Result<Fixing, ReadError> {
     } else {
         None
     };
-    Ok(Fixing {
+    Ok(FixingOn {
+        link_id: link.id.clone(),
+        failed: counted.len() as i64,
+        given,
+        open,
+        stopped: taken_since.is_some(),
+        failing,
+        spoken,
+        unreached,
+        told_on: reached.waits_on.filter(|_| unreached),
+        failed_since: failed_since.cloned(),
+        asks_from: asks_from.cloned(),
+        others,
+        waited_from: waited_from.map(str::to_owned),
+        spoke_since_wait: spoke.is_some(),
+        waiting,
         running: open && (outcome == Some("running") || appearing),
-        with_lead: open && failing && !untold,
-        untold,
-        on_it: open && !untold,
+        goes: head.is_some() && !given && handed.is_none() && !taken_on_head,
         why,
-        failures_go: head.is_some() && !given && handed.is_none() && !taken_on_head,
+        untold,
     })
+}
+
+/// The heads Althar didn't push, first seen after `from`: someone else's, as another agent's commits may be.
+fn others_since(said: &[Said], from: &str) -> Vec<String> {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for one in said
+        .iter()
+        .filter(|one| one.is("checks") || one.is("checks_running"))
+    {
+        if let Some(sha) = one
+            .sha
+            .as_deref()
+            .filter(|sha| !seen.iter().any(|(own, _)| own == sha))
+        {
+            seen.push((sha, &one.at));
+        }
+    }
+    let ours = |sha: &str| said.iter().any(|one| one.is("pushed") && one.of(Some(sha)));
+    let since = seen
+        .into_iter()
+        .filter(|(sha, at)| *at > from && !ours(sha));
+    since.map(|(sha, _)| sha.to_owned()).collect()
 }
 
 /// Checks that still fail: the one by its name, or how many.
@@ -358,55 +497,31 @@ fn failing_words(failing: &[&str]) -> String {
     }
 }
 
-/// Whether its lead doesn't have the message that the checks on its head failed: a look at the pull request that ended before
-/// it told the lead, or a message waiting for a lead that never started. Nobody is on them. Said once the look that heard
-/// them, or the end of a wait for another agent, has had its moment to tell the lead.
-fn untold(
-    facts: &Facts<'_>,
-    link: &Link,
-    said: &[Said],
-    head: Option<&str>,
-    start: &str,
-) -> Result<bool, ReadError> {
-    let failed_at = said
-        .iter()
-        .rev()
-        .find(|one| one.is("checks") && one.outcome.as_deref() == Some("failed") && one.of(head));
-    let Some(failed_at) = failed_at.map(|one| one.at.as_str()) else {
-        return Ok(false);
-    };
-    // Its lead holds back from the run's failures for another agent at work on it, from the first time it did, for a while:
-    // they aren't its lead's yet, nor nobody's. The person speaking to the lead since ends it.
-    let waits = |one: &&Said| one.is("checks_waiting") && one.at.as_str() >= start;
-    let waited_from = said.iter().find(waits).map(|one| one.at.as_str());
-    let spoken = waited_from.and_then(|from| link.spoken_at.as_deref().filter(|at| *at >= from));
-    let on_head = said.iter().filter(waits).any(|one| one.of(head));
-    if spoken.is_none() && on_head && facts.is_within(waited_from, OTHERS_WAIT) {
-        return Ok(false);
-    }
-    // Sent since: taken up by a turn. One waiting still waits for a session that runs, and none does here.
-    let told = first(
+/// What became of the messages that told its lead its checks failed.
+#[derive(Default)]
+struct Reached {
+    /// A turn took one up.
+    taken_up: bool,
+    /// The thread one waits on.
+    waits_on: Option<String>,
+}
+
+/// Whether its lead has the message that the checks on its head failed, sent since they did (`toldSince`): where it doesn't,
+/// as after a look that ended before it told the lead, or where it waits for a lead that never started, nobody is on them.
+fn reached(facts: &Facts<'_>, link: &Link, failed_at: &str) -> Result<Reached, ReadError> {
+    let sent: Vec<(String, String)> = rows(
         facts.connection,
-        "SELECT 1 FROM observations o JOIN user_inputs i ON i.id = json_extract(o.payload, '$.inputId')
+        "SELECT i.thread_id, i.state FROM observations o JOIN user_inputs i ON i.id = json_extract(o.payload, '$.inputId')
             WHERE o.subject_type = 'external_link' AND o.subject_id = ?1 AND o.kind = 'checks_sent' AND o.observed_at >= ?2
-              AND i.state = 'delivered' LIMIT 1",
+            ORDER BY o.observed_at",
         (&link.id, failed_at),
-        |_| Ok(()),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    if told.is_some() {
-        return Ok(false);
-    }
-    let failed = date_parse(failed_at);
-    let wait_ends = waited_from.and_then(date_parse).map(|from| {
-        let whole = from + OTHERS_WAIT;
-        spoken
-            .and_then(date_parse)
-            .map_or(whole, |spoken| whole.min(spoken))
-    });
-    let Some(reach) = failed.map(|failed| wait_ends.map_or(failed, |ends| ends.max(failed))) else {
-        return Ok(false);
-    };
-    Ok(!facts.is_before(reach + TOLD))
+    let mut waits = sent.iter().filter(|(_, state)| state == "queued");
+    Ok(Reached {
+        taken_up: sent.iter().any(|(_, state)| state == "delivered"),
+        waits_on: waits.next().map(|(thread, _)| thread.clone()),
+    })
 }
 
 /// How Althar gave up on its head's checks, as running too long or unreadable, where they were in its hands then; not once
