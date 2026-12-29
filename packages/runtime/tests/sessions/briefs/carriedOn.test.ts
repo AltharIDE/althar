@@ -22,6 +22,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { PROMPT_BUDGET } from '../../../src/sessions/state'
 import { addItem } from '../../../src/store/threads/threads'
+import { lostLeadKey } from '../../../src/workflow/runs/lostLead'
 import { Runs } from '../../../src/workflow/runs/runs'
 import { Folders } from '../../../src/workspace/projects/folders'
 import { fakeAgents, fakeConnectors, repository, ROOMY, settle } from '../../support/support'
@@ -589,13 +590,22 @@ describe('a fresh session on a chat', () => {
     )
   })
 
-  it.live('waits for the person’s words where a chat’s agent crashed and another is picked', () => {
+  it.live('waits for the person’s words where a chat’s agent crashed again and another is picked', () => {
     const [kind] = CHATS
     const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ fail: 'gone' }], [{ say: 'Yes.' }]] })
     return Effect.scoped(
       Effect.gen(function* () {
         const runtime = yield* connected(database(), agent)
-        const { threadId } = yield* talked(runtime, kind)
+        const { projectId, threadId } = yield* talked(runtime, kind)
+        // Started again by Althar a moment ago already, so it doesn't start it again by itself, nor set aside what it was asked.
+        yield* runtime.store(
+          addItem({ projectId, threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: 'Started again after its agent stopped on its own.',
+            startedAgain: lostLeadKey(threadId),
+          }),
+        )
         yield* runtime.say(threadId, 'And the mint?')
         yield* until(runtime.sessions(threadId), (rows) => rows.every((row) => row.state !== 'active' && row.state !== 'starting'))
         yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
@@ -604,6 +614,27 @@ describe('a fresh session on a chat', () => {
         yield* runtime.say(threadId, 'Both, then?')
         yield* given(agent, 3)
         carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the mint?', 'Both, then?'])
+      }),
+    )
+  })
+
+  it.live('gives the agent picked what a crashed one was asked, where Althar has set it aside for the person', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ fail: 'gone' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        // Althar starts the agent again by itself, which waits: what the person said is theirs to send on.
+        yield* until(runtime.sessions(threadId), (rows) => rows.length === 2 && rows[1]?.state === 'active')
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2)
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* given(agent, 3)
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 3)
+        carriesOn(agent.given[2]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
       }),
     )
   })
