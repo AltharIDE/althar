@@ -817,6 +817,15 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               message:
                 'This custom agent has not been configured to ignore untrusted repository hooks and settings. Choose another agent for this review.',
             })
+          if (reads && definition.noReader !== undefined)
+            return yield* new AgentRequestFailed({
+              method: 'session/new',
+              failure: 'invalid_request',
+              message:
+                definition.noReader === 'refused'
+                  ? `${definition.name} asks for Althar’s tools in a way Althar can’t recognize, so it can’t review or coordinate. Choose another agent.`
+                  : `${definition.name} needs a new compatibility check before it can review or coordinate. Check it again in Settings, or choose another agent.`,
+            })
           let agentCwd = cwdOf(thread)
           let workspaceWorktree: string | undefined
           if (selectedWorker !== null) {

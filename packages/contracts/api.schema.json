@@ -1125,6 +1125,16 @@
         "connection": {
           "$ref": "#/$defs/AcpConnection"
         },
+        "reader": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reason": {
           "anyOf": [
             {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { connect } from '../../src/connection/agentConnection'
+import { connect, type PermissionRequest } from '../../src/connection/agentConnection'
 import { externalDefinition } from '../../src/registry/catalog'
 import { qualifyAcp } from '../../src/connection/qualification'
 import { fakeAgentMain } from '../../src/testing'
@@ -24,10 +24,20 @@ const definition = externalDefinition({
   registryVersion: null,
 })
 
+/** As a role that only reads is held: Althar's own tools, and nothing else that asks (the runtime's `decideReader`). */
+const readerAllows = (request: PermissionRequest) => request.althar !== undefined
+
 describe('external agent compatibility', () => {
+  it.live('passes a peer whose requests for Althar’s tools a reading role is refused, and says it can’t read', () =>
+    Effect.gen(function* () {
+      const check = yield* qualifyAcp(definition, () => compatibilityPeer('asks-mcp'), readerAllows)
+      assert.deepStrictEqual(check, { version: '1.2.3', reader: false })
+    }),
+  )
+
   it.live('accepts a peer that asks, obeys refusals, retains MCP in reading mode and cancels', () =>
     Effect.gen(function* () {
-      assert.strictEqual(yield* qualifyAcp(definition, () => compatibilityPeer(null)), '1.2.3')
+      assert.deepStrictEqual(yield* qualifyAcp(definition, () => compatibilityPeer(null), readerAllows), { version: '1.2.3', reader: true })
     }),
   )
 
@@ -45,7 +55,7 @@ describe('external agent compatibility', () => {
   ] as const)
     it.live(`refuses a peer with ${bad}`, () =>
       Effect.gen(function* () {
-        const failed = yield* Effect.flip(qualifyAcp(definition, () => compatibilityPeer(bad)))
+        const failed = yield* Effect.flip(qualifyAcp(definition, () => compatibilityPeer(bad), readerAllows))
         assert.include(failed instanceof Error ? failed.message : String(failed), message)
       }),
     )

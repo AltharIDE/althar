@@ -17,6 +17,7 @@ import { AgentCatalog } from '../../../src/agents/installs/agentCatalog'
 import { Agents } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
 import { Models } from '../../../src/agents/models/models'
+import { Sessions } from '../../../src/sessions/sessions'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Coordinator } from '../../../src/coordinator/coordinator'
 import * as Runtime from '../../../src/runtime'
@@ -107,9 +108,10 @@ describe('the person’s saved ACP connections', () => {
       // Compared whole, so a check that failed says why.
       const checked = result.connections[0]
       assert.deepStrictEqual(
-        { state: checked?.state, version: checked?.version, reason: checked?.reason },
-        { state: 'ready', version: '1.2.3', reason: null },
+        { state: checked?.state, version: checked?.version, reason: checked?.reason, reader: checked?.reader },
+        { state: 'ready', version: '1.2.3', reason: null, reader: true },
       )
+      assert.isUndefined((yield* agents.get(spec.id)).definition.noReader)
       const transport = (yield* agents.get(spec.id)).transport(tmpdir())
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')
       const [process] = yield* sql<{
@@ -125,6 +127,30 @@ describe('the person’s saved ACP connections', () => {
       assert.strictEqual((yield* Effect.flip(agents.get(spec.id)))._tag, 'UnknownAgent')
     }).pipe(Effect.provide(runtime())),
   )
+
+  it.live('keeps a connection whose requests for Althar’s tools a reading role is refused to leading tasks, across a restart', () => {
+    const file = database()
+    const spec = { ...connection(), command: 'bun', args: [compatibilityAgentMain, 'asks-mcp'] }
+    const check = Effect.gen(function* () {
+      const catalog = yield* AgentCatalog
+      yield* catalog.save(spec)
+      yield* catalog.check(spec.id)
+      const result = yield* until(catalog.read(), (state) => state.connections[0]?.state !== 'checking')
+      const checked = result.connections[0]
+      assert.deepInclude(checked, { state: 'ready', version: '1.2.3', reader: false })
+      assert.include(checked?.reason ?? '', 'can’t review or coordinate')
+      assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, 'refused')
+    }).pipe(Effect.provide(runtime(file)))
+    const again = Effect.gen(function* () {
+      assert.strictEqual((yield* (yield* Agents).get(spec.id)).definition.noReader, 'refused')
+      // The coordinator only reads: it says why it can't start there, before anything opens.
+      const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const threadId = yield* (yield* Coordinator).thread(project.projectId)
+      const failed = yield* Effect.flip((yield* Sessions).start({ threadId, agentId: spec.id }))
+      assert.include(failed instanceof Error ? failed.message : String(failed), 'can’t review or coordinate')
+    }).pipe(Effect.provide(runtime(file)))
+    return Effect.andThen(check, again)
+  })
 
   it.live('reports the advertised modes when a real agent rejects the configured reader mode', () =>
     Effect.gen(function* () {
@@ -207,6 +233,9 @@ describe('the person’s saved ACP connections', () => {
     const read = Effect.gen(function* () {
       const agents = yield* Agents
       const entry = yield* agents.get(spec.id)
+      // Checked before the check looked at a reading role: it leads, and reads only once checked again.
+      assert.strictEqual(entry.definition.noReader, 'unchecked')
+      assert.include((yield* (yield* AgentCatalog).read()).connections[0]?.reason ?? '', 'let it review or coordinate')
       const transport = entry.transport(tmpdir())
       assert.strictEqual(transport._tag, 'Process')
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')

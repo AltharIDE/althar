@@ -32,11 +32,18 @@ import { Instance } from '../../store/instance/instance'
 import { Background } from '../../kit/background/background'
 import { Installs, isInstalled } from './installs'
 import { change, timestamp } from '../../store/records/records'
+import { decideReader } from '../../policy/rules/readerRules'
 import { redact } from '../../store/artifacts/diagnostics'
 
 /** A person's own agent connection not changed, by why; one blocked in the words of the agents' catalog. */
 const refused = (why: Exclude<CodeOf<'AgentConnectionRefused'>['why'], 'unknown'>, said?: string) =>
   codedError({ _tag: 'AgentConnectionRefused', why }, { reason: 'AcpConnectionRefused', ...(said === undefined ? {} : { said }) })
+/** What a ready connection can't do, said on it in Settings: no role that only reads runs on it (`noReader`). */
+const NO_READER = {
+  refused: 'It can lead tasks. It can’t review or coordinate: it asks for Althar’s tools in a way Althar can’t recognize.',
+  unchecked: 'It can lead tasks. To let it review or coordinate, check it again.',
+} as const
+const noReaderOf = (reader: boolean | undefined) => (reader === true ? undefined : reader === false ? 'refused' : 'unchecked')
 const keyOf = (device: string, id: string) => `acp:${device}:${id}`
 const profiles: ReadonlyArray<AcpCatalogItem> = ACP_PROFILES.map((profile) => ({
   ...profile,
@@ -99,9 +106,10 @@ export class AgentCatalog extends Context.Service<
         return next
       })
       const decode = Schema.decodeUnknownSync(Schema.fromJsonString(AcpSavedConnection))
-      const asDefinition = (connection: AcpConnection) => externalDefinition({ ...connection, id: connection.id as `acp-${string}` })
-      const entryOf = (connection: AcpConnection, version?: string): AgentEntry => {
-        const definition = asDefinition(connection)
+      const asDefinition = (connection: AcpConnection, noReader?: 'refused' | 'unchecked') =>
+        externalDefinition({ ...connection, id: connection.id as `acp-${string}` }, noReader)
+      const entryOf = (connection: AcpConnection, version?: string, reader?: boolean): AgentEntry => {
+        const definition = asDefinition(connection, version === undefined ? undefined : noReaderOf(reader))
         const [entry] = Agents.fromRegistry(
           (one) => usingLocated(one, () => installs.locate(one), process.env.FLATPAK_ID),
           config.agentStderr,
@@ -145,9 +153,11 @@ export class AgentCatalog extends Context.Service<
               ? { ...value, state: 'failed' as const, version: null, reason: blocked }
               : value.state === 'checking'
                 ? { ...value, state: 'unchecked' as const, reason: 'The compatibility check was interrupted. Check again.' }
-                : value
+                : value.state === 'ready' && value.reader === undefined
+                  ? { ...value, reason: NO_READER.unchecked }
+                  : value
           saved.set(kept.connection.id, kept)
-          if (kept.state === 'ready' && kept.version !== null) agents.register?.(entryOf(kept.connection, kept.version))
+          if (kept.state === 'ready' && kept.version !== null) agents.register?.(entryOf(kept.connection, kept.version, kept.reader))
         } catch {
           problem = 'One saved ACP connection could not be read. The other connections are available.'
         }
@@ -298,14 +308,19 @@ export class AgentCatalog extends Context.Service<
                 const processId = yield* newId(Ids.process)
                 const spec = entry.definition.launch(adapterNode())
                 yield* sql`INSERT INTO processes ${sql.insert({ id: processId, deviceId: instance.deviceId, runtimeInstanceId: instance.id, purpose: 'probe', executable: spec.command, argsRedacted: redact(JSON.stringify(spec.args)), controllerGeneration: 1, state: 'launching', launchedAt: yield* timestamp })}`
-                return yield* qualifyAcp(entry.definition, entry.transport, config.probeRoot, (process) =>
-                  change('processes', processId, {
-                    pid: process.pid,
-                    processGroupId: process.pid,
-                    osStartedAt: process.osStartedAt ?? null,
-                    environmentDigest: process.environmentDigest,
-                    state: 'running',
-                  }).pipe(Effect.asVoid, Effect.provideService(SqlClient.SqlClient, sql)),
+                return yield* qualifyAcp(
+                  entry.definition,
+                  entry.transport,
+                  (request) => decideReader(request).verdict === 'allow',
+                  config.probeRoot,
+                  (process) =>
+                    change('processes', processId, {
+                      pid: process.pid,
+                      processGroupId: process.pid,
+                      osStartedAt: process.osStartedAt ?? null,
+                      environmentDigest: process.environmentDigest,
+                      state: 'running',
+                    }).pipe(Effect.asVoid, Effect.provideService(SqlClient.SqlClient, sql)),
                 ).pipe(
                   Effect.onExit((exit) =>
                     Effect.gen(function* () {
@@ -325,10 +340,16 @@ export class AgentCatalog extends Context.Service<
                     Effect.gen(function* () {
                       if (saved.get(id) !== checking) return
                       const result = Exit.isSuccess(exit)
-                        ? { ...checking, state: 'ready' as const, version: exit.value }
+                        ? {
+                            ...checking,
+                            ...exit.value,
+                            state: 'ready' as const,
+                            reason: exit.value.reader ? null : NO_READER.refused,
+                          }
                         : { ...checking, state: 'failed' as const, reason: failure(exit.cause) }
                       yield* persist(result)
-                      if (result.state === 'ready' && result.version !== null) agents.register?.(entryOf(value.connection, result.version))
+                      if (result.state === 'ready' && result.version !== null)
+                        agents.register?.(entryOf(value.connection, result.version, result.reader))
                       running.delete(id)
                     }),
                   ),

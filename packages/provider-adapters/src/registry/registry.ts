@@ -334,6 +334,12 @@ export interface AgentDefinition<Id extends string = string> {
   /** False until its launch can suppress an untrusted repository's config, hooks and credentials. */
   readonly untrustedRepositories?: false
   /**
+   * Why no role that only reads runs on it (the person's own connections, `qualification.ts`): its check found that Althar's
+   * tools are refused such a role on it, as it asks for them by nothing Althar knows them by (`refused`), or was made before
+   * the check looked (`unchecked`). It leads tasks all the same.
+   */
+  readonly noReader?: 'refused' | 'unchecked'
+  /**
    * Its session settings take what a lead's sandbox lets through from the
    * start (`SessionOptions.sandbox`): commands it runs outside it, and hosts
    * it reaches without asking. Without it, none are worked out for its

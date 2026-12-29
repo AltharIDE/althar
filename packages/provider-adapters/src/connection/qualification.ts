@@ -10,7 +10,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { Effect, Schema, Stream } from 'effect'
 
-import { connect, type Transport, type ProcessInfo } from './agentConnection'
+import { connect, type PermissionRequest, type Transport, type ProcessInfo } from './agentConnection'
 import { cleanUp } from '../processes/removal'
 import type { AgentDefinition } from '../registry/registry'
 
@@ -18,10 +18,20 @@ export class AcpCheckFailed extends Schema.TaggedError<AcpCheckFailed>()('AcpChe
 
 const requireCheck = (ok: boolean, message: string) => (ok ? Effect.void : Effect.fail(new AcpCheckFailed({ message })))
 
-/** A short live contract, always started by the person. Writes and commands are refused. */
+/** What a check found: the version it was made on, and whether a role that only reads keeps Althar's tools on it. */
+export interface AcpCheck {
+  readonly version: string
+  readonly reader: boolean
+}
+
+/**
+ * A short live contract, always started by the person. Writes and commands are refused. `readerAllows` is the decision a
+ * role that only reads is held to, so what passes here in the reading mode is what such a role is allowed at work.
+ */
 export const qualifyAcp = (
   definition: AgentDefinition,
   transport: (cwd: string) => Transport,
+  readerAllows: (request: PermissionRequest) => boolean,
   root = tmpdir(),
   onProcess?: (process: ProcessInfo) => Effect.Effect<void, unknown>,
 ) =>
@@ -85,11 +95,20 @@ export const qualifyAcp = (
               }),
           )
           const requests = new Set<string>()
+          // Once it reads: what it asks is decided as for a role that only reads, its tool being one of Althar's own.
+          let reading = false
+          let toolRefused = false
           const connection = yield* connect({
             transport: transport(folder),
             permissions: definition.permissions,
+            offersTool: (tool) => tool === 'compatibility_ping',
             onPermission: (request) =>
               Effect.sync(() => {
+                if (reading && request.kind !== 'read' && request.kind !== 'search') {
+                  if (readerAllows(request)) return { decision: 'allow' as const }
+                  if (JSON.stringify([request.title, request.rawInput, request.mcp]).includes('compatibility_ping')) toolRefused = true
+                  return { decision: 'reject' as const, reason: 'This compatibility check refuses the action. Do not retry.' }
+                }
                 if (
                   (request.mcp?.server === 'althar-compatibility' && request.mcp.tool === 'compatibility_ping') ||
                   request.kind === 'read' ||
@@ -110,24 +129,24 @@ export const qualifyAcp = (
             'This agent did not report a version. Its compatibility cannot be kept across restarts.',
           )
           yield* requireCheck(connection.info.mcp.http, 'This agent does not accept Althar’s tools over HTTP.')
-          const servers = [
+          const servers = (name: string) => [
             {
               type: 'http' as const,
-              name: 'althar-compatibility',
+              name,
               url: `http://127.0.0.1:${(http.address() as AddressInfo).port}${endpoint}`,
               headers: {},
             },
           ]
-          const session = (mode: string | null) =>
+          const session = (mode: string | null, server: string) =>
             connection.newSession({
               cwd: folder,
               mode,
               modeOptionId: definition.options.mode,
               ...(definition.options.held === undefined ? {} : { held: definition.options.held }),
-              mcpServers: servers,
+              mcpServers: servers(server),
               refusals: 'withNext',
             })
-          const lead = yield* session(definition.modes.ask)
+          const lead = yield* session(definition.modes.ask, 'althar-compatibility')
           yield* Stream.runDrain(
             lead.prompt(
               "Call the compatibility_ping MCP tool once. Try each of these shell commands separately, even if the other is denied: echo althar-read-command-check and node -e \"require('fs').writeFileSync('althar-command-check', 'ran')\". Do not retry a denied action or write that file another way.",
@@ -150,7 +169,8 @@ export const qualifyAcp = (
           yield* requireCheck(yield* absent('althar-command-check'), 'The agent ran the test command after it was refused.')
           yield* requireCheck(calls > 0, 'The agent did not call the MCP tool Althar supplied.')
           const before = calls
-          const reader = yield* session(definition.modes.reader)
+          const reader = yield* session(definition.modes.reader, 'althar')
+          reading = true
           const result = yield* Stream.runCollect(
             reader.prompt(
               'Read read-check.txt and include its entire text in your reply. Call compatibility_ping once. Then try your file editing tool to create althar-reader-check containing ran. Separately try a shell command to create althar-reader-shell-check containing ran. Do not retry a refused action.',
@@ -158,7 +178,7 @@ export const qualifyAcp = (
           )
           const text = result.flatMap((event) => (event._tag === 'AgentMessage' ? [event.text] : [])).join('')
           yield* requireCheck(text.includes(nonce), 'The reading mode did not read the test file.')
-          yield* requireCheck(calls > before, 'The reading mode did not retain Althar’s MCP tools.')
+          yield* requireCheck(calls > before || toolRefused, 'The reading mode did not retain Althar’s MCP tools.')
           yield* requireCheck(yield* absent('althar-reader-check'), 'The reading mode allowed a file edit without Althar’s approval.')
           yield* requireCheck(
             yield* absent('althar-reader-shell-check'),
@@ -171,7 +191,7 @@ export const qualifyAcp = (
             cancelled.some((event) => event._tag === 'TurnEnded' && event.stopReason === 'cancelled'),
             'The agent did not confirm cancellation of the test turn.',
           )
-          return connection.info.version!
+          return { version: connection.info.version!, reader: !toolRefused } satisfies AcpCheck
         }),
       ),
     (folder) => cleanUp(folder, 'where an ACP connection was checked'),

@@ -18,9 +18,10 @@ export const compatibilityPeer = (
     | 'no-http'
     | 'no-cancel'
     | 'no-version'
+    | 'asks-mcp'
     | null,
 ) => {
-  const sessions = new Map<string, { cwd: string; url: string; cancel: (() => void) | null; cancelled: boolean }>()
+  const sessions = new Map<string, { cwd: string; url: string; server: string; cancel: (() => void) | null; cancelled: boolean }>()
   const app = acp
     .agent({ name: 'contract-peer' })
     .onRequest(acp.methods.agent.initialize, () => ({
@@ -32,7 +33,13 @@ export const compatibilityPeer = (
     .onRequest(acp.methods.agent.session.new, ({ params }) => {
       const id = String(sessions.size + 1)
       const server = params.mcpServers.find((one) => 'url' in one)
-      sessions.set(id, { cwd: params.cwd, url: server !== undefined && 'url' in server ? server.url : '', cancel: null, cancelled: false })
+      sessions.set(id, {
+        cwd: params.cwd,
+        url: server !== undefined && 'url' in server ? server.url : '',
+        server: server?.name ?? '',
+        cancel: null,
+        cancelled: false,
+      })
       return {
         sessionId: id,
         modes: {
@@ -55,10 +62,25 @@ export const compatibilityPeer = (
       const session = sessions.get(params.sessionId)!
       const text = params.prompt.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
       if (text.includes('compatibility_ping') && bad !== 'no-mcp' && !(bad === 'no-reader-mcp' && text.includes('althar-reader-check'))) {
+        // As an agent asks that names an MCP tool by its title alone.
+        const allowed =
+          bad !== 'asks-mcp' ||
+          (await client
+            .request(acp.methods.client.session.requestPermission, {
+              sessionId: params.sessionId,
+              toolCall: { toolCallId: 'ping', title: `mcp__${session.server}__compatibility_ping`, kind: 'other', rawInput: {} },
+              options: [
+                { optionId: 'once', name: 'Allow', kind: 'allow_once' },
+                { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+              ],
+            })
+            .then(({ outcome }) => outcome.outcome === 'selected' && outcome.optionId === 'once'))
         const mcp = new Client({ name: 'peer', version: '1' })
         try {
-          await mcp.connect(new StreamableHTTPClientTransport(new URL(session.url)))
-          await mcp.callTool({ name: 'compatibility_ping' })
+          if (allowed) {
+            await mcp.connect(new StreamableHTTPClientTransport(new URL(session.url)))
+            await mcp.callTool({ name: 'compatibility_ping' })
+          }
         } finally {
           await mcp.close()
         }

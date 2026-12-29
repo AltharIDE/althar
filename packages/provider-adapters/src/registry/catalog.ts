@@ -213,13 +213,14 @@ export const ACP_PROFILES = [
 ] as const
 
 /** External agents get no implicit permission grants, extra accounts, or permission-judge role. */
-export const externalDefinition = (connection: AcpConnection): AgentDefinition => {
+export const externalDefinition = (connection: AcpConnection, noReader?: AgentDefinition['noReader']): AgentDefinition => {
   const profile = ACP_PROFILES.find((one) => one.id === connection.registryId)
   return {
     id: connection.id,
     name: connection.name,
     source: 'user_installed',
     untrustedRepositories: false,
+    ...(noReader === undefined ? {} : { noReader }),
     launch: () => ({
       command: connection.command,
       args: connection.args,

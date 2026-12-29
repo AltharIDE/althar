@@ -20,6 +20,11 @@ correct the configuration. It times out and stops the process on failure or
 cancellation. This is a bounded behavioral check, not proof of every tool path or
 of changes to the agent's configuration after the check.
 
+Its reading half is decided as a role that only reads is at work. An agent
+whose requests for Althar's tools such a role is refused still passes and
+leads tasks, but no reviewer, review lead or coordinator starts on it. One
+checked before the check looked at this needs a new check for those roles.
+
 Only a successful connection enters the runtime's existing agent, account and
 model lists. Its process is recorded before launch. Its reported version must
 match on every later connection; an update requires checking again. Editing a
