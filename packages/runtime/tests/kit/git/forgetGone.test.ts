@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, normalize } from 'node:path'
 
 import { removeTreeSync } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
@@ -35,7 +35,8 @@ const yard = () => {
     git(repository, 'worktree', 'list', '--porcelain')
       .split('\n')
       .filter((line) => line.startsWith('worktree '))
-      .map((line) => line.slice('worktree '.length))
+      // Git writes a path of Windows' with slashes.
+      .map((line) => normalize(line.slice('worktree '.length)))
   /** The person's disk, off while this runs and plugged in after: their worktree is as it was. */
   const unplugged = <A, E>(run: Effect.Effect<A, E>) =>
     Effect.gen(function* () {
