@@ -24,7 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { type McpCall, mcpCallOf, namedCall, ownToolAsked, servedAs, type ToolNames } from '../servers/mcpCalls'
+import { altharToolOf, type McpCall, mcpCallOf, namedCall, ownToolAsked, servedAs, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -546,8 +546,12 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       known?: McpCall,
     ): Promise<acp.RequestPermissionResponse> => {
       const request = permissionRequest(params, names, offered, known)
-      // Shown as one of Althar's own tools since it began, and by its request none: what follows it is told so before anything is decided.
-      if (request.althar === undefined && known?.server === 'althar' && offered(known.tool))
+      const callKey = `${params.sessionId}\u0000${params.toolCall.toolCallId}`
+      // Shown as one of Althar's own tools since it began, and by its request not that one: what follows it is told so before
+      // anything is decided, by what it was shown as, whatever its updates have named since.
+      const shown = shownAs.get(callKey)
+      if (shown !== undefined && shown !== request.althar) {
+        shownAs.delete(callKey)
         receive(params.sessionId, {
           _tag: 'Event',
           event: {
@@ -557,6 +561,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
             ...(request.mcp === undefined ? {} : { mcp: request.mcp }),
           },
         })
+      }
       const dropped = new AbortController()
       const drop = () => dropped.abort()
       const pending = waitingIn(params.sessionId)
@@ -699,6 +704,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
      * whole file of a write among it, is asked about only while it runs.
      */
     const calls = new Map<string, { title?: string; kind?: string; rawInput?: unknown; called?: McpCall }>()
+    /** The tool of Althar's own each call was shown as when it began, by session and call, until it ends or that is taken back. */
+    const shownAs = new Map<string, string>()
     /**
      * What the agent has said in its turn, by session: its words since its
      * last tool call, and the last it said before that. A question it asks
@@ -720,11 +727,15 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       const key = `${sessionId}\u0000${update.toolCallId}`
       if (update.status === 'completed' || update.status === 'failed') {
         calls.delete(key)
+        shownAs.delete(key)
         return
       }
       const known = calls.get(key) ?? {}
       // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
-      const called = namedCall({ title: update.title ?? '', kind: update.kind, meta: update._meta, input: update.rawInput }, names)
+      const said = { title: update.title ?? '', kind: update.kind, meta: update._meta, input: update.rawInput }
+      const called = namedCall(said, names)
+      const shown = update.sessionUpdate === 'tool_call' ? altharToolOf(said, names, offered) : undefined
+      if (shown !== undefined) shownAs.set(key, shown)
       calls.set(key, {
         ...known,
         ...(update.title === undefined || update.title === null || update.title === '' ? {} : { title: update.title }),
@@ -932,7 +943,8 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               sessions.delete(response.sessionId)
               waiting.delete(response.sessionId)
               said.delete(response.sessionId)
-              for (const key of calls.keys()) if (key.startsWith(`${response.sessionId}\u0000`)) calls.delete(key)
+              for (const kept of [calls, shownAs])
+                for (const key of kept.keys()) if (key.startsWith(`${response.sessionId}\u0000`)) kept.delete(key)
               yield* Queue.shutdown(state.inbox)
               if (info.closeSession && !connection.signal.aborted) {
                 yield* Effect.ignore(

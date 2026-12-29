@@ -111,6 +111,8 @@ export const scenarios = {
   claudeForeignAsk: 'claude-foreign-ask',
   /** As `claudeMcpAsk`, from a CLI that says nothing of the server on its request. */
   claudeUnsaidAsk: 'claude-unsaid-ask',
+  /** As `claudeForeignAsk`, its call naming the other server and tool in an update before the request. */
+  claudeRenamedAsk: 'claude-renamed-ask',
   /** Asks as Claude Code's bridge does for a tool of someone else's server, whose name (`git.hub`) its tool's name writes otherwise. */
   claudeServerAsk: 'claude-server-ask',
   /**
@@ -2963,6 +2965,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         }
         case scenarios.claudeMcpAsk:
         case scenarios.claudeForeignAsk:
+        case scenarios.claudeRenamedAsk:
         case scenarios.claudeUnsaidAsk: {
           const called = {
             toolCallId: 'call-5',
@@ -2972,13 +2975,22 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             _meta: { claudeCode: { toolName: 'mcp__althar__report_review' }, is_mcp_tool_call: true },
           }
           await update({ sessionUpdate: 'tool_call', ...called, status: 'pending' })
-          const source = scenario === scenarios.claudeForeignAsk ? 'project' : 'sdk'
+          const renamed = scenario === scenarios.claudeRenamedAsk
+          if (renamed)
+            await update({
+              sessionUpdate: 'tool_call_update',
+              toolCallId: called.toolCallId,
+              _meta: { claudeCode: { toolName: 'mcp__notes__add' }, is_mcp_tool_call: true },
+            })
+          const source = scenario === scenarios.claudeForeignAsk || renamed ? 'project' : 'sdk'
           const chosen = await ask(
             {
               toolCallId: called.toolCallId,
               title: called.title,
               rawInput: called.rawInput,
-              ...(scenario === scenarios.claudeUnsaidAsk ? {} : { _meta: { claudeCode: { mcpServer: { name: 'althar', source } } } }),
+              ...(scenario === scenarios.claudeUnsaidAsk
+                ? {}
+                : { _meta: { claudeCode: { mcpServer: { name: renamed ? 'notes' : 'althar', source } } } }),
             },
             permissionOptions(false),
           )

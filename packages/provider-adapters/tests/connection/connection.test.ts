@@ -498,6 +498,8 @@ describe('AgentConnection', () => {
             const call = events.find((event) => event._tag === 'ToolCall')
             return {
               request: { title: request?.title, kind: request?.kind, althar: request?.althar, mcp: request?.mcp },
+              opened: call?._tag === 'ToolCall' ? call.althar : undefined,
+              takenBack: events.filter((event) => event._tag === 'ToolCallUpdate' && event.althar === null).length,
               // Whose it is by the time it was asked about: as it began, then as an update takes it back.
               event:
                 call?._tag !== 'ToolCall'
@@ -516,10 +518,14 @@ describe('AgentConnection', () => {
       "names the Althar tool Claude Code's bridge asks for by the call's _meta and the server its request says, never its title",
       () =>
         Effect.gen(function* () {
-          assert.deepStrictEqual(yield* asked(scenarios.claudeMcpAsk, 'meta'), {
-            request: { title: 'althar: report_review', kind: 'other', althar: 'report_review', mcp: undefined },
-            event: { althar: 'report_review', mcp: undefined },
-          })
+          const { request, event } = yield* asked(scenarios.claudeMcpAsk, 'meta')
+          assert.deepStrictEqual(
+            { request, event },
+            {
+              request: { title: 'althar: report_review', kind: 'other', althar: 'report_review', mcp: undefined },
+              event: { althar: 'report_review', mcp: undefined },
+            },
+          )
         }),
     )
 
@@ -543,10 +549,14 @@ describe('AgentConnection', () => {
 
     it.live("names the Althar tool Codex's bridge asks for by the call it marked and shaped, though the request says only its id", () =>
       Effect.gen(function* () {
-        assert.deepStrictEqual(yield* asked(scenarios.codexMcpAsk, 'input'), {
-          request: { title: 'althar: report_review', kind: 'execute', althar: 'report_review', mcp: undefined },
-          event: { althar: 'report_review', mcp: undefined },
-        })
+        const { request, event } = yield* asked(scenarios.codexMcpAsk, 'input')
+        assert.deepStrictEqual(
+          { request, event },
+          {
+            request: { title: 'althar: report_review', kind: 'execute', althar: 'report_review', mcp: undefined },
+            event: { althar: 'report_review', mcp: undefined },
+          },
+        )
       }),
     )
 
@@ -592,10 +602,14 @@ describe('AgentConnection', () => {
     it.live("names the Althar tool Antigravity's bridge asks for, and none where its title and _meta disagree", () =>
       Effect.gen(function* () {
         const names = agents.antigravity.permissions.names
-        assert.deepStrictEqual(yield* asked(scenarios.antigravityMcpAsk, names), {
-          request: { title: 'althar_report_review', kind: 'other', althar: 'report_review', mcp: undefined },
-          event: { althar: 'report_review', mcp: undefined },
-        })
+        const { request, event } = yield* asked(scenarios.antigravityMcpAsk, names)
+        assert.deepStrictEqual(
+          { request, event },
+          {
+            request: { title: 'althar_report_review', kind: 'other', althar: 'report_review', mcp: undefined },
+            event: { althar: 'report_review', mcp: undefined },
+          },
+        )
         const mismatch = yield* asked(scenarios.antigravityMismatchAsk, names)
         assert.isUndefined(mismatch.request.althar)
         assert.isUndefined(mismatch.event?.althar)
@@ -613,6 +627,18 @@ describe('AgentConnection', () => {
           assert.isUndefined(request.althar, prompt)
           assert.isUndefined(event?.althar, prompt)
         }
+      }),
+    )
+
+    it.live("takes back a call's label where an update named another server before its request", () =>
+      Effect.gen(function* () {
+        const mcp = { server: 'notes', tool: 'add' }
+        const { request, event, opened, takenBack } = yield* asked(scenarios.claudeRenamedAsk, 'meta')
+        assert.strictEqual(opened, 'report_review')
+        assert.isUndefined(request.althar)
+        assert.deepStrictEqual(request.mcp, mcp)
+        assert.strictEqual(takenBack, 1)
+        assert.deepStrictEqual(event, { althar: undefined, mcp })
       }),
     )
 

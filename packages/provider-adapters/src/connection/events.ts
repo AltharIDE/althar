@@ -158,7 +158,7 @@ export type SessionEvent =
       readonly web?: WebCall
       readonly subAgent?: SubAgentCall
       readonly parent?: string
-      /** Null where its permission request says it is none of Althar's own tools after all, with whose it is in `mcp`. */
+      /** Null where its permission request says it is not the tool of Althar's it was shown as, with whose it is in `mcp`. */
       readonly althar?: null
     }
   /** The skills it could see, as it says, whole each time (`servers/skills.ts`). */
