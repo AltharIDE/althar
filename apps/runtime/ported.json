@@ -1999,6 +1999,10 @@
       "rust": ["apps/runtime/crates/workflow/tests/stranded.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
       "owed": "A Ship that goes on, and the next one pressed, come with Ship: until a runtime here carries a Ship's steps on, one that would go on is left as it is."
+    },
+    "packages/runtime/tests/workflow/changes/mergeHome.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/merging_home.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/stacks.ts"]
     }
   }
 }
