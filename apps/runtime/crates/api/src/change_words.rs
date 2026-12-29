@@ -156,7 +156,13 @@ pub fn code_words(code: &Code) -> Option<String> {
                 MergeRefusal::Unknown => return None,
             }
         }
-        Code::NoChangeToOpen { why, files, paths } => {
+        Code::NoChangeToOpen {
+            why,
+            files,
+            paths,
+            branch,
+            on,
+        } => {
             let table = &general.no_change_to_open;
             let files = match paths {
                 Some(paths) => {
@@ -172,6 +178,10 @@ pub fn code_words(code: &Code) -> Option<String> {
                 OpenRefusal::Nothing => table.nothing(),
                 OpenRefusal::Uncommitted => table.uncommitted(&files),
                 OpenRefusal::Conflicts => table.conflicts(&files),
+                OpenRefusal::Elsewhere => {
+                    let said = |word: &Option<String>| word.clone().unwrap_or_default();
+                    table.elsewhere(&said(branch), &said(on))
+                }
                 OpenRefusal::Unknown => return None,
             }
         }
