@@ -494,10 +494,13 @@ describe('AgentConnection', () => {
           Effect.gen(function* () {
             const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
             const events = yield* Stream.runCollect(session.prompt(prompt))
-            const [request] = yield* Ref.get(permissions)
+            const requests = yield* Ref.get(permissions)
+            const [request] = requests
             const call = events.find((event) => event._tag === 'ToolCall')
             return {
               request: { title: request?.title, kind: request?.kind, althar: request?.althar, mcp: request?.mcp },
+              /** The tool of Althar's own each request was read as asking for, in order. */
+              each: requests.map((one) => one.althar),
               opened: call?._tag === 'ToolCall' ? call.althar : undefined,
               takenBack: events.filter((event) => event._tag === 'ToolCallUpdate' && event.althar === null).length,
               // Whose it is by the time it was asked about: as it began, then as an update takes it back.
@@ -659,6 +662,29 @@ describe('AgentConnection', () => {
         assert.isUndefined(request.althar)
         assert.strictEqual(takenBack, 1)
         assert.isUndefined(event?.althar)
+      }),
+    )
+
+    it.live("takes no request for Althar's once anything said of the call has disagreed, for as long as it runs", () =>
+      Effect.gen(function* () {
+        const read: Array<readonly [string, ReadonlyArray<string | undefined>]> = []
+        const cases = [
+          // An update that names another tool whole, and a request that says only the call's id.
+          [scenarios.antigravityRenamedThenBareAsk, 'envelope', [undefined]],
+          // A request that disagrees, and another that says only the call's id.
+          [scenarios.antigravityRetitledAskThenBareAsk, 'envelope', [undefined, undefined]],
+          // An opening that disagrees with itself, and an update that doesn't.
+          [scenarios.antigravityMismatchThenNamedAsk, 'envelope', [undefined]],
+          // A request whose server didn't come from Althar, and another that says it did.
+          [scenarios.claudeForeignThenOwnAsk, 'meta', [undefined, undefined]],
+          // Nothing disagrees: asked about twice, it is Althar's both times.
+          [scenarios.codexMcpAskTwice, 'input', ['report_review', 'report_review']],
+        ] as const
+        for (const [prompt, names] of cases) read.push([prompt, (yield* asked(prompt, names)).each])
+        assert.deepStrictEqual(
+          read,
+          cases.map(([prompt, , each]) => [prompt, [...each]]),
+        )
       }),
     )
 

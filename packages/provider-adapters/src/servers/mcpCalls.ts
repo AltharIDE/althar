@@ -141,16 +141,7 @@ export const namedCall = (said: SaidOfCall, names: ToolNames | undefined): McpCa
  * one that says nothing of it is about that call, and one that says another thing leaves it none. `said` is the message's own
  * words, none filled in from the call.
  */
-export const disagrees = (
-  said: {
-    readonly title?: string | null | undefined
-    readonly kind?: string | null | undefined
-    readonly meta?: unknown
-    readonly input?: unknown
-  },
-  known: McpCall,
-  names: ToolNames | undefined,
-): boolean => {
+export const disagrees = (said: SaidInPart, known: McpCall, names: ToolNames | undefined): boolean => {
   const meta = record(said.meta)
   const other = (call: McpCall | undefined) => call === undefined || call.server !== known.server || call.tool !== known.tool
   const unmarked = meta?.['is_mcp_tool_call'] !== undefined && meta['is_mcp_tool_call'] !== true
@@ -175,6 +166,51 @@ export const disagrees = (
     default:
       return false
   }
+}
+
+/** What a message's own words say of a tool call, none filled in from the call: an update may leave any of it out. */
+export type SaidInPart = Partial<Omit<SaidOfCall, 'title'>> & { readonly title?: string | null | undefined }
+
+/** The call a bridge's own field for it says, whatever else the message says: undefined in it where what it says is no MCP call. */
+const stated = (said: SaidInPart, names: ToolNames | undefined): { readonly call: McpCall | undefined } | undefined => {
+  const meta = record(said.meta)
+  const mark = meta?.['is_mcp_tool_call']
+  switch (names) {
+    case 'meta': {
+      const toolName = record(meta?.['claudeCode'])?.['toolName']
+      return toolName === undefined ? undefined : { call: typeof toolName === 'string' ? fromName(toolName) : undefined }
+    }
+    case 'input':
+      if (mark === undefined) return undefined
+      if (mark !== true) return { call: undefined }
+      return said.input === undefined || said.input === null ? undefined : { call: mcpCallInInput(said.input) }
+    case 'own': {
+      const own = record(meta?.['althar'])?.['mcp']
+      return own === undefined ? undefined : { call: pairIn(own) }
+    }
+    case 'envelope':
+      if (mark !== undefined && mark !== true) return { call: undefined }
+      return meta?.['mcp'] === undefined ? undefined : { call: pairIn(meta['mcp']) }
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Whether what a message says of whose tool a call is for conflicts with what was said of it before (`before`), or with
+ * itself: a call it is true of once is none of Althar's for as long as it runs, whatever is said of it after
+ * (`connection/agentConnection.ts`). A message that says nothing of it conflicts with nothing.
+ */
+export const conflicts = (said: SaidInPart, before: McpCall | undefined, names: ToolNames | undefined): boolean => {
+  const own = stated(said, names)
+  const call = before ?? own?.call
+  if (call === undefined) return own !== undefined
+  const named = namedCall({ ...said, title: said.title ?? '' }, names)
+  if (disagrees(said, call, names) || (named !== undefined && (named.server !== call.server || named.tool !== call.tool))) return true
+  // Claude Code's request says the server beside the tool's name: one that isn't Althar's own, for a call named as Althar's.
+  const server = names === 'meta' && call.server === ALTHAR ? serverSaid(said.meta) : undefined
+  const source = server?.['source']
+  return server !== undefined && (server['name'] !== ALTHAR || (source !== undefined && !fromAlthar(source)))
 }
 
 /** The name forms agents title an MCP call with: `mcp__server__tool`, then Codex's older `mcp.server.tool`. */
@@ -228,6 +264,7 @@ export const mcpCallOf = (said: SaidOfCall, names: ToolNames | undefined): McpCa
 
 /** Where Claude Code says a server came from that its host, Althar's adapter, gave it. */
 const FROM_ALTHAR: ReadonlyArray<string> = ['sdk', 'dynamic']
+const fromAlthar = (source: unknown): boolean => typeof source === 'string' && FROM_ALTHAR.includes(source)
 
 /**
  * The tool of Althar's own server a permission request asks for, by its name there, which a role that only
@@ -249,6 +286,5 @@ export const ownToolAsked = (
   if (tool === undefined || names === undefined || !offered(tool)) return undefined
   if (names !== 'meta') return tool
   const server = serverSaid(meta)
-  const source = server?.['source']
-  return server?.['name'] === ALTHAR && typeof source === 'string' && FROM_ALTHAR.includes(source) ? tool : undefined
+  return server?.['name'] === ALTHAR && fromAlthar(server['source']) ? tool : undefined
 }

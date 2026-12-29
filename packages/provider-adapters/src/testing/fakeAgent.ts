@@ -137,6 +137,16 @@ export const scenarios = {
    * call's id.
    */
   antigravityRetitledThenBareAsk: 'antigravity-retitled-then-bare-ask',
+  /** Begins a call to someone else's tool, then names one of Althar's in an update, whole, and asks by the call's id alone. */
+  antigravityRenamedThenBareAsk: 'antigravity-renamed-then-bare-ask',
+  /** As `antigravityRetitledAsk`, then asks again about the same call by its id alone. */
+  antigravityRetitledAskThenBareAsk: 'antigravity-retitled-ask-then-bare-ask',
+  /** As `antigravityMismatchAsk`, an update then naming the call whole, its title and `_meta.mcp` alike, before it asks by its id. */
+  antigravityMismatchThenNamedAsk: 'antigravity-mismatch-then-named-ask',
+  /** As `claudeForeignAsk`, then asks again about the same call as `claudeMcpAsk` does. */
+  claudeForeignThenOwnAsk: 'claude-foreign-then-own-ask',
+  /** As `codexMcpAsk`, twice about the same call. */
+  codexMcpAskTwice: 'codex-mcp-ask-twice',
   /** Asks for a tool of someone else's server, named only by its title, as a bridge that says nothing more does. */
   titledMcpAsk: 'titled-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
@@ -3056,6 +3066,54 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             permissionOptions(false),
           )
           await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.antigravityRenamedThenBareAsk:
+        case scenarios.antigravityRetitledAskThenBareAsk:
+        case scenarios.antigravityMismatchThenNamedAsk: {
+          const toolCallId = 'call-11'
+          const named = (server: string, tool: string, title = `${server}_${tool}`) => ({
+            toolCallId,
+            title,
+            kind: 'other' as const,
+            rawInput: { arguments: {} },
+            _meta: { mcp: { tool, server }, is_mcp_tool_call: true },
+          })
+          const own = named('althar', 'report_review')
+          const retitled = named('althar', 'report_review', 'althar_read_task')
+          const opening =
+            scenario === scenarios.antigravityRenamedThenBareAsk
+              ? named('notes', 'add')
+              : scenario === scenarios.antigravityMismatchThenNamedAsk
+                ? retitled
+                : own
+          await update({ sessionUpdate: 'tool_call', ...opening, status: 'pending' })
+          if (scenario === scenarios.antigravityRetitledAskThenBareAsk) await ask(retitled, permissionOptions(false))
+          else await update({ sessionUpdate: 'tool_call_update', ...own })
+          await say(`chosen=${await ask({ toolCallId }, permissionOptions(false))}`)
+          return ended()
+        }
+        case scenarios.claudeForeignThenOwnAsk: {
+          const toolCallId = 'call-12'
+          const title = 'althar: report_review'
+          const claudeCode = { toolName: 'mcp__althar__report_review' }
+          await update({ sessionUpdate: 'tool_call', toolCallId, title, kind: 'other', _meta: { claudeCode }, status: 'pending' })
+          for (const source of ['project', 'sdk'])
+            await ask({ toolCallId, title, _meta: { claudeCode: { mcpServer: { name: 'althar', source } } } }, permissionOptions(false))
+          return ended()
+        }
+        case scenarios.codexMcpAskTwice: {
+          const toolCallId = 'call-13'
+          await update({
+            sessionUpdate: 'tool_call',
+            toolCallId,
+            title: 'althar: report_review',
+            kind: 'execute',
+            rawInput: { server: 'althar', tool: 'report_review', arguments: {} },
+            _meta: { is_mcp_tool_call: true },
+            status: 'pending',
+          })
+          for (let time = 0; time < 2; time += 1) await ask({ toolCallId, kind: 'execute', status: 'pending' }, permissionOptions(false))
           return ended()
         }
         case scenarios.titledMcpAsk: {
