@@ -1,21 +1,91 @@
-//! What the person changes of a project that is only its own rows (packages/runtime/src/workspace/projects/projects.ts):
-//! its name, its ink, the tracker it is bound to, and a repository left out of it. Each is one of the project's own
-//! facts, so every read of the project reads again. The folders a project comes from are granted in [`grants`].
+//! Projects (packages/runtime/src/workspace/projects; docs/architecture/01). Opening a folder makes it a project
+//! ([`opening`]): of the repository it is, of a folder inside one (one package of a monorepo, say), or of the repositories
+//! directly inside it, as many as the person keeps ([`reading`]); a folder is got ready for it ([`folder_setup`]), or a new
+//! repository made ([`new_repository`]). Its repositories are read, added and set ([`repositories`], [`setting`]), and it is
+//! removed from Althar and brought back ([`removing`], [`opening`]).
+//!
+//! And here what the person changes of a project that is only its own rows: its name, its ink, the tracker it is bound to,
+//! and a repository left out of it. Each is one of the project's own facts, so every read of the project reads again.
+//!
+//! Git runs outside the store's transactions: the facts are read first.
 
+pub mod contents;
+pub mod folder_setup;
+pub mod found;
 pub mod grants;
+pub mod names;
+pub mod new_repository;
+pub mod opening;
+pub mod reading;
+pub mod removing;
+pub mod repositories;
+pub mod setting;
+pub mod setup;
+pub mod tasks;
+pub mod vocabulary;
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use althar_domain::AggregateType;
-use althar_kit::errors::{ErrorCode, ProjectRefusal};
+use althar_git::Git;
+use althar_kit::background::KeyedLock;
+use althar_kit::errors::{ErrorCode, FolderRefusal, ProjectRefusal};
 use althar_kit::files::real_path;
 use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::ledger::Table;
-use althar_record::{Fact, Writing, fields, set, sql};
+use althar_record::{Cause, Fact, Ledger, Writing, fields, set, sql};
 use althar_rt_store::reads::first;
-use althar_rt_store::{ActError, Instance, ReadError};
+use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 use althar_wire::generated::{ProjectInk, ProjectTracker};
+use rusqlite::Connection;
+
+/// The projects of a workspace, as what they are made of is read with git and changed. Cloning it shares it.
+#[derive(Clone)]
+pub struct Projects {
+    ledger: Ledger,
+    reads: Reads,
+    git: Git,
+    instance: Instance,
+    /// One add of a parent remote at a time in a clone, so two asked at once add it once: the second finds it there.
+    parent_adds: Arc<KeyedLock>,
+    /// Each repository's folders at the head of its default branch, as last read.
+    trees: Arc<Mutex<HashMap<String, contents::Tree>>>,
+}
+
+impl Projects {
+    pub fn new(ledger: Ledger, git: Git, instance: Instance) -> Self {
+        Self {
+            reads: Reads::new(ledger.store().clone()),
+            ledger,
+            git,
+            instance,
+            parent_adds: Arc::default(),
+            trees: Arc::default(),
+        }
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        query: impl FnOnce(&Connection, &Instance) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, ReadError> {
+        let instance = self.instance.clone();
+        let query = move |connection: &Connection| query(connection, &instance);
+        self.reads.run(Lane::Interactive, query).await
+    }
+
+    async fn write<T: Send + 'static>(
+        &self,
+        cause: &Cause,
+        write: impl FnOnce(&Writing<'_>, &Instance) -> Result<T, ActError> + Send + 'static,
+    ) -> Result<T, ActError> {
+        let instance = self.instance.clone();
+        let write = move |writing: &Writing<'_>| write(writing, &instance);
+        self.ledger.write(Some(cause.clone()), write).await
+    }
+}
 
 /// Looks at the disk off the threads that answer.
 pub(crate) async fn on_disk<T: Send + 'static>(
@@ -35,10 +105,55 @@ pub(crate) fn real(path: &str) -> String {
     )
 }
 
+/// A path's last name; nothing for a disk's root.
+pub(crate) fn base_name(path: &str) -> String {
+    let name = Path::new(path).file_name();
+    name.map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// A folder Althar won't make a project's repository of as it is.
+pub(crate) fn folder_refused(why: FolderRefusal, path: &str) -> ActError {
+    refused_of(why, path, None, None)
+}
+
+fn refused_of(
+    why: FolderRefusal,
+    path: &str,
+    count: Option<usize>,
+    names: Option<Vec<String>>,
+) -> ActError {
+    let above = || Path::new(path).parent().map(Path::to_string_lossy);
+    let taken = why == FolderRefusal::Taken;
+    ErrorCode::FolderRefused {
+        why,
+        folder: base_name(path),
+        r#in: taken.then(|| base_name(&above().unwrap_or_default())),
+        count: count.map(|count| count as f64),
+        names,
+    }
+    .into()
+}
+
+fn refused(why: ProjectRefusal) -> ActError {
+    ErrorCode::ProjectRefused { why }.into()
+}
+
+/// A project still in the window.
+fn there(connection: &Connection, project_id: &str) -> Result<(), ReadError> {
+    first(
+        connection,
+        "SELECT 1 FROM projects WHERE id = ?1 AND archived_at IS NULL",
+        [project_id],
+        |_| Ok(()),
+    )?
+    .ok_or_else(|| ReadError::not_found("project", project_id))
+}
+
 /// Who changes a project, and by which command.
 pub struct By<'a> {
     pub instance: &'a Instance,
-    pub command_id: &'a str,
+    pub command_id: Option<&'a str>,
 }
 
 /// A project still in the window: its revision.
@@ -55,6 +170,19 @@ fn standing(writing: &Writing<'_>, project_id: &str) -> Result<i64, ActError> {
 }
 
 impl By<'_> {
+    /// Records a change to a project as one of its own, so every read of the project reads again.
+    fn changed(
+        &self,
+        writing: &Writing<'_>,
+        project_id: &str,
+        kind: &'static str,
+        payload: Json,
+    ) -> Result<(), ActError> {
+        let stood = standing(writing, project_id)?;
+        let revision = writing.bump(Table::Projects, project_id, stood)?;
+        self.record(writing, project_id, revision, kind, payload)
+    }
+
     fn record(
         &self,
         writing: &Writing<'_>,
@@ -71,7 +199,7 @@ impl By<'_> {
             kind,
             payload,
             actor_id: &self.instance.person_id,
-            command_id: Some(self.command_id),
+            command_id: self.command_id,
         })?;
         Ok(())
     }
@@ -85,10 +213,7 @@ impl By<'_> {
     ) -> Result<(), ActError> {
         let name = js::trim(name);
         if name.is_empty() {
-            return Err(ErrorCode::ProjectRefused {
-                why: ProjectRefusal::NoName,
-            }
-            .into());
+            return Err(refused(ProjectRefusal::NoName));
         }
         standing(writing, project_id)?;
         let revision = writing.change(project_id, &set!("projects"; "name" => name.to_owned()))?;
@@ -172,24 +297,13 @@ impl By<'_> {
             .ok_or_else(|| ActError::not_found("repository", repository_id))
         })?;
         if others == 0 {
-            return Err(ErrorCode::ProjectRefused {
-                why: ProjectRefusal::LastRepository,
-            }
-            .into());
+            return Err(refused(ProjectRefusal::LastRepository));
         }
         writing.run(
             sql!("UPDATE repository_bindings SET detached_at = ?1 WHERE id = ?2"),
             (writing.timestamp()?, repository_id),
         )?;
-        let stood = standing(writing, project_id)?;
-        let revision = writing.bump(Table::Projects, project_id, stood)?;
         let payload = fields! { "repository" => name };
-        self.record(
-            writing,
-            project_id,
-            revision,
-            "project.repository_left_out",
-            payload,
-        )
+        self.changed(writing, project_id, "project.repository_left_out", payload)
     }
 }

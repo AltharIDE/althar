@@ -29,7 +29,7 @@ pub(crate) fn join(folder: &Path, name: impl AsRef<Path>) -> PathBuf {
 }
 
 /// `path.resolve(folder, path)`: the path from the folder, and the folder from where this process runs.
-pub(crate) fn resolve(folder: &Path, path: impl AsRef<Path>) -> PathBuf {
+pub fn resolve(folder: &Path, path: impl AsRef<Path>) -> PathBuf {
     let named = folder.join(path);
     if named.is_absolute() {
         return normalized(&named);

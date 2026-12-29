@@ -1,0 +1,658 @@
+//! Finished tasks' folders removed on real repositories: what holds each, what is kept as it goes, and that nothing else
+//! ever goes with it. What cleaning up answers and writes is held to the TypeScript's by the harness's scenario
+//! (packages/runtime-conformance/scenarios/made.ts); here is what must hold whatever the TypeScript does.
+#![cfg(unix)]
+
+#[path = "../../store/tests/support/mod.rs"]
+mod support;
+
+use std::collections::HashSet;
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use althar_git::environment::Environment;
+use althar_git::{Git, Parts};
+use althar_kit::background::AfterOpen;
+use althar_kit::errors::ErrorCode;
+use althar_kit::files::Disk;
+use althar_kit::machine::size::Size;
+use althar_kit::machine::spawner::Lanes;
+use althar_record::json::Json;
+use althar_rt_place::going::{Going, NothingGoes, Quiet};
+use althar_rt_place::worktrees::bring_back::{self, Folders, KEPT};
+use althar_rt_place::worktrees::review_copy::review_copy_of;
+use althar_rt_place::worktrees::room::Room;
+use althar_rt_read::{Queries, Reading};
+use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
+use althar_rt_workflow::folders::{self, Cleanup, Disks};
+use althar_wire::generated::{FolderHeld, FolderHold, FolderWait};
+
+use futures_util::future::BoxFuture;
+use support::home::{Home, PERSON, PROJECT};
+
+const DEVICE: &str = "dev_00000000000000000000000000000001";
+const SYSTEM: &str = "act_00000000000000000000000000000002";
+const LONG_AGO: &str = "2026-09-01T08:00:00.000Z";
+
+fn id(kind: &str, number: u32) -> String {
+    format!("{kind}_{number:032}")
+}
+
+const QUIET: [(&str, &str); 7] = [
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_AUTHOR_NAME", "Test"),
+    ("GIT_AUTHOR_EMAIL", "test@althar.test"),
+    ("GIT_COMMITTER_NAME", "Test"),
+    ("GIT_COMMITTER_EMAIL", "test@althar.test"),
+    ("GIT_ALLOW_PROTOCOL", "file"),
+];
+
+/// Git as the person runs it: what it said, where it went well.
+fn tried(cwd: &Path, args: &[&str]) -> Option<String> {
+    let ended = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .envs(QUIET)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ended.stdout).trim().to_owned();
+    ended.status.success().then_some(said)
+}
+
+#[track_caller]
+fn git(cwd: &Path, args: &[&str]) -> String {
+    tried(cwd, args).unwrap_or_else(|| panic!("git {args:?} failed in {}", cwd.display()))
+}
+
+fn write(at: &Path, words: &str) {
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    fs::write(at, words).unwrap();
+}
+
+fn named(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+fn held(why: FolderHold, count: Option<i64>) -> Option<FolderHeld> {
+    Some(FolderHeld {
+        why,
+        count,
+        extra: Default::default(),
+    })
+}
+
+/// A workspace with one project, whose repository is `repo`, and Althar's worktrees in `trees`.
+struct Yard {
+    home: Home,
+    repo: PathBuf,
+    trees: PathBuf,
+    cleanup: Cleanup,
+}
+
+fn repository(at: &Path) {
+    fs::create_dir_all(at).unwrap();
+    git(at, &["init", "-q", "-b", "main"]);
+    git(at, &["config", "maintenance.auto", "false"]);
+    write(&at.join("README.md"), "# Ledger\n");
+    git(at, &["add", "-A"]);
+    git(at, &["commit", "-q", "-m", "Start"]);
+}
+
+impl Yard {
+    fn new() -> Self {
+        Self::on(Disks::default())
+    }
+
+    fn on(disks: Disks) -> Self {
+        Self::with(disks, |_| Arc::new(NothingGoes))
+    }
+
+    /// As it is, with what goes on as `going` says, given where the worktrees are.
+    fn with(disks: Disks, going: impl FnOnce(&Path) -> Arc<dyn Going>) -> Self {
+        let home = Home::of(&Json::Null);
+        let root = fs::canonicalize(home.root()).unwrap();
+        let (repo, trees) = (root.join("repo"), root.join("trees"));
+        repository(&repo);
+        let run = |sql: &str| home.beside.execute_batch(sql).unwrap();
+        run(&format!(
+            "INSERT INTO devices (id, name, created_at) VALUES ('{DEVICE}', 'Mac', '{LONG_AGO}');
+             INSERT INTO actors (id, kind, display_name, created_at) VALUES ('{PERSON}', 'person', 'You', '{LONG_AGO}');
+             INSERT INTO actors (id, kind, display_name, created_at) VALUES ('{SYSTEM}', 'system', 'Althar', '{LONG_AGO}');
+             INSERT INTO projects (id, slug, name, created_by_actor_id, created_at)
+               VALUES ('{PROJECT}', 'meridian', 'Meridian', '{PERSON}', '{LONG_AGO}');
+             INSERT INTO repository_bindings (id, project_id, slug, role, display_name, default_base_ref, created_at)
+               VALUES ('{binding}', '{PROJECT}', 'repo', 'primary', 'Repo', 'main', '{LONG_AGO}');
+             INSERT INTO repository_locations (id, project_id, binding_id, device_id, kind, path, state, created_at)
+               VALUES ('{location}', '{PROJECT}', '{binding}', '{DEVICE}', 'existing', '{path}', 'ready', '{LONG_AGO}');",
+            binding = id("repo", 1),
+            location = id("loc", 1),
+            path = named(&repo),
+        ));
+        let instance = Instance {
+            workspace_id: id("ws", 1),
+            device_id: DEVICE.to_owned(),
+            person_id: PERSON.to_owned(),
+            system_id: SYSTEM.to_owned(),
+            coordinator_id: PERSON.to_owned(),
+        };
+        let git = Git::new(Parts {
+            spawner: Arc::new(Lanes::new()),
+            clock: home.clock.shared(),
+            opened: AfterOpen::immediate(),
+            environment: Environment::of(
+                (std::env::vars().filter(|(name, _)| !name.starts_with("GIT_")))
+                    .chain(QUIET.map(|(name, value)| (name.to_owned(), value.to_owned()))),
+            ),
+        });
+        let config = Config {
+            worktree_root: trees.clone(),
+            artifacts: Artifacts::new(root.join("artifacts")),
+            app_version: String::new(),
+            machine: Size::here(),
+        };
+        let reading = Reading::new(instance.clone(), config, home.clock.shared());
+        let queries = Queries::new(
+            reading,
+            Reads::new(home.ledger.store().clone()),
+            git.clone(),
+        );
+        let task_folders = Folders::new(bring_back::Parts {
+            git: git.clone(),
+            ledger: home.ledger.clone(),
+            instance: instance.clone(),
+            worktree_root: trees.clone(),
+            room: Room::default(),
+        });
+        let cleanup = Cleanup::new(folders::Parts {
+            git,
+            ledger: home.ledger.clone(),
+            queries,
+            instance,
+            worktree_root: trees.clone(),
+            folders: Arc::new(task_folders),
+            going: going(&trees),
+            disks,
+            background: home.background.clone(),
+            scope: home.scope.child(),
+        });
+        Self {
+            home,
+            repo,
+            trees,
+            cleanup,
+        }
+    }
+
+    fn sql(&self, sql: &str) {
+        self.home.beside.execute_batch(sql).unwrap();
+    }
+
+    /// The task `number`, abandoned long ago, with its worktree on its branch: where that is.
+    fn task(&self, number: u32, slug: &str) -> PathBuf {
+        let at = self.trees.join("meridian").join(slug).join("repo");
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        let branch = format!("althar/{slug}");
+        git(
+            &self.repo,
+            &["worktree", "add", "-q", "-b", &branch, named(&at)],
+        );
+        self.record(number, slug, &at, "write");
+        at
+    }
+
+    fn record(&self, number: u32, slug: &str, at: &Path, access: &str) {
+        self.sql(&format!(
+            "INSERT INTO tasks (id, project_id, title, slug, state, created_by_actor_id, created_at, settled_at)
+               VALUES ('{task}', '{PROJECT}', 'The {slug}', '{slug}', 'abandoned', '{PERSON}', '{LONG_AGO}', '{LONG_AGO}');
+             INSERT INTO threads (id, project_id, kind, task_id, created_at)
+               VALUES ('{thread}', '{PROJECT}', 'task', '{task}', '{LONG_AGO}');
+             INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at)
+               VALUES ('{folder}', '{PROJECT}', '{task}', '{binding}', '{DEVICE}', '{access}', '{path}', 'main', 'althar/{slug}',
+                 'ready', '{LONG_AGO}');",
+            task = id("task", number),
+            thread = id("thr", number),
+            folder = id("ws", number),
+            binding = id("repo", 1),
+            path = named(at),
+        ));
+    }
+
+    /// Whether the record says the folder of task `number` is removed.
+    fn cleaned(&self, number: u32) -> bool {
+        let folder = id("ws", number);
+        let kept = format!("SELECT state FROM folders WHERE id = '{folder}'");
+        self.home.read(&kept).text() == r#"[["cleaned"]]"#
+    }
+
+    fn kept(&self, number: u32) -> Option<String> {
+        let name = format!("{KEPT}{}", id("ws", number));
+        tried(&self.repo, &["rev-parse", "--verify", "-q", &name])
+    }
+
+    /// Cleaned up: how many couldn't go.
+    async fn cleans(&self) -> i64 {
+        self.cleanup.clean_up(PERSON).await.unwrap().failed
+    }
+
+    /// What holds the folder of task `number`, as Settings lists it once it is measured.
+    async fn holds(&self, number: u32) -> Option<FolderHeld> {
+        self.cleanup.list().await.unwrap();
+        self.home.background.settled().await;
+        let listed = self.cleanup.list().await.unwrap().folders;
+        let task = id("task", number);
+        let one = listed.into_iter().find(|one| one.task_id == task);
+        one.unwrap().held
+    }
+
+    async fn removes(&self, number: u32, seen: Option<FolderHeld>) -> Result<(), ActError> {
+        let removed = self
+            .cleanup
+            .remove(&id("task", number), seen, PERSON)
+            .await?;
+        assert_eq!(removed.failed, 0);
+        Ok(())
+    }
+}
+
+/// What is told of folders gone, by task, with whether anything was at `at` still.
+struct Told {
+    at: PathBuf,
+    gone: Mutex<Vec<(String, bool)>>,
+}
+
+impl Told {
+    fn gone(&self) -> Vec<(String, bool)> {
+        self.gone.lock().unwrap().clone()
+    }
+}
+
+impl Going for Told {
+    fn project_removed(&self, project: String, threads: Vec<String>) -> BoxFuture<'static, ()> {
+        NothingGoes.project_removed(project, threads)
+    }
+
+    fn task_settled(&self, project: String, task: String, now: bool) -> BoxFuture<'static, ()> {
+        NothingGoes.task_settled(project, task, now)
+    }
+
+    fn at_work(&self) -> HashSet<String> {
+        NothingGoes.at_work()
+    }
+
+    fn at_turn(&self, thread: &str) -> bool {
+        NothingGoes.at_turn(thread)
+    }
+
+    fn moved(&self, thread: String) -> BoxFuture<'static, ()> {
+        NothingGoes.moved(thread)
+    }
+
+    fn runs_from(&self, task: &str, settled: &str) -> bool {
+        NothingGoes.runs_from(task, settled)
+    }
+
+    fn keep_quiet(&self, task: String) -> BoxFuture<'static, Option<Quiet>> {
+        NothingGoes.keep_quiet(task)
+    }
+
+    fn folders_go(&self, project: String, task: String) -> BoxFuture<'static, ()> {
+        NothingGoes.folders_go(project, task)
+    }
+
+    fn folders_gone(&self, task: String) -> BoxFuture<'static, ()> {
+        let there = self.at.exists();
+        self.gone.lock().unwrap().push((task, there));
+        NothingGoes.folders_gone(String::new())
+    }
+}
+
+/// Held by `why`, a folder stays as Althar cleans up, isn't removed for one not told of it, and is for one who was.
+async fn stays_until_told(yard: &Yard, number: u32, at: &Path, why: Option<FolderHeld>) {
+    assert_eq!(yard.holds(number).await, why);
+    assert_eq!(yard.cleans().await, 0);
+    yard.cleanup.sweep().await.unwrap();
+    let refused = yard.removes(number, None).await.unwrap_err();
+    assert!(
+        matches!(&refused, ActError::Refused(code) if matches!(**code, ErrorCode::ChangedSinceSeen { .. })),
+        "{refused:?}"
+    );
+    assert!(at.exists());
+    assert!(!yard.cleaned(number));
+    yard.removes(number, why).await.unwrap();
+    assert!(!at.exists());
+    assert!(yard.cleaned(number));
+}
+
+#[tokio::test]
+async fn a_finished_tasks_folder_goes_with_its_last_commit_kept_and_its_branch_there() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    write(&at.join("pay.md"), "pay\n");
+    git(&at, &["add", "-A"]);
+    git(&at, &["commit", "-q", "-m", "Pay"]);
+    let head = git(&at, &["rev-parse", "HEAD"]);
+    assert_eq!(yard.holds(1).await, None);
+    assert_eq!(yard.cleans().await, 0);
+    assert!(yard.cleaned(1));
+    // Its own folder too, which held nothing else.
+    assert!(!at.parent().unwrap().exists());
+    assert_eq!(yard.kept(1), Some(head.clone()));
+    assert_eq!(git(&yard.repo, &["rev-parse", "althar/pay"]), head);
+    assert!(!git(&yard.repo, &["worktree", "list"]).contains("pay"));
+}
+
+/// What its lead kept to run goes with a task's folder: told once it is gone, by hand too, and never of one that stays.
+#[tokio::test]
+async fn what_a_folder_was_kept_to_run_from_is_told_once_it_is_gone_and_only_then() {
+    let mut told = None;
+    let yard = Yard::with(Disks::default(), |trees| {
+        let at = trees.join("meridian/pay");
+        let made = Arc::new(Told {
+            at,
+            gone: Mutex::default(),
+        });
+        told = Some(made.clone());
+        made
+    });
+    let told = told.unwrap();
+    let at = yard.task(1, "pay");
+    write(&at.join("new.md"), "new\n");
+    assert_eq!(yard.cleans().await, 0);
+    yard.removes(1, None).await.unwrap_err();
+    fs::remove_file(at.join("new.md")).unwrap();
+    // Its last commit can't be kept, so it stays.
+    let taken = format!("{KEPT}{}/taken", id("ws", 1));
+    git(&yard.repo, &["update-ref", &taken, "HEAD"]);
+    assert_eq!(yard.cleans().await, 1);
+    assert!(at.exists() && told.gone().is_empty());
+    git(&yard.repo, &["update-ref", "-d", &taken]);
+    assert_eq!(yard.cleans().await, 0);
+    assert_eq!(told.gone(), [(id("task", 1), false)]);
+    // One gone by hand before is told as well.
+    let at = yard.task(2, "plain");
+    fs::remove_dir_all(&at).unwrap();
+    assert_eq!(yard.cleans().await, 0);
+    assert!(yard.cleaned(2));
+    assert_eq!(told.gone().len(), 2);
+}
+
+#[tokio::test]
+async fn what_is_not_committed_holds_a_folder() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    write(&at.join("README.md"), "changed\n");
+    write(&at.join("new one.md"), "new\n");
+    stays_until_told(&yard, 1, &at, held(FolderHold::Uncommitted, Some(2))).await;
+}
+
+#[tokio::test]
+async fn what_its_agents_wrote_beside_its_worktree_holds_a_folder_and_a_sandboxs_placeholders_do_not()
+ {
+    let yard = Yard::new();
+    let (pay, plain) = (yard.task(1, "pay"), yard.task(2, "plain"));
+    write(&pay.parent().unwrap().join("notes.md"), "notes\n");
+    let beside = plain.parent().unwrap();
+    write(&beside.join(".bashrc"), "");
+    fs::create_dir_all(beside.join(".aws")).unwrap();
+    write(&beside.join(".codex/state.json"), "{}");
+    stays_until_told(&yard, 1, &pay, held(FolderHold::Uncommitted, Some(1))).await;
+    // Removed by hand, whole; the other went as Althar cleaned up.
+    assert!(!pay.parent().unwrap().exists());
+    assert!(!beside.exists());
+    assert!(yard.cleaned(2));
+}
+
+/// Git answers for the folder above, whose files are all committed: the TypeScript takes the worktree for clean.
+#[tokio::test]
+async fn a_folder_git_answers_for_from_above_is_held_as_one_it_cannot_read() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    write(&at.join("work.md"), "work\n");
+    fs::remove_file(at.join(".git")).unwrap();
+    repository(&yard.trees);
+    write(&yard.trees.join(".gitignore"), "work.md\n");
+    git(&yard.trees, &["add", "-A"]);
+    git(&yard.trees, &["commit", "-q", "-m", "All"]);
+    stays_until_told(&yard, 1, &at, held(FolderHold::Unreadable, None)).await;
+    // What is above it isn't the task's.
+    assert!(yard.trees.join("README.md").exists());
+}
+
+/// A clone made where the worktree was, clean, with a commit that is nowhere else.
+#[tokio::test]
+async fn another_checkout_in_a_worktrees_place_goes_only_by_hand() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    let start = git(&at, &["rev-parse", "HEAD"]);
+    fs::remove_dir_all(&at).unwrap();
+    repository(&at);
+    git(&at, &["commit", "-q", "--allow-empty", "-m", "Only here"]);
+    stays_until_told(&yard, 1, &at, held(FolderHold::Unreadable, None)).await;
+    // Its branch is as it was.
+    assert_eq!(git(&yard.repo, &["rev-parse", "althar/pay"]), start);
+}
+
+#[tokio::test]
+async fn a_submodules_commits_never_pushed_hold_a_folder() {
+    let yard = Yard::new();
+    let library = yard.home.root().join("library");
+    repository(&library);
+    let library = fs::canonicalize(library).unwrap();
+    git(
+        &yard.repo,
+        &["submodule", "add", "-q", named(&library), "lib"],
+    );
+    git(&yard.repo, &["commit", "-q", "-m", "A library"]);
+    let at = yard.task(1, "pay");
+    git(&at, &["submodule", "update", "-q", "--init"]);
+    assert_eq!(yard.holds(1).await, None);
+    git(
+        &at.join("lib"),
+        &["commit", "-q", "--allow-empty", "-m", "Not pushed"],
+    );
+    git(&at, &["commit", "-q", "-a", "-m", "The library’s"]);
+    // What was measured is measured again once it is old.
+    yard.home.clock.advance(Duration::from_secs(3600)).await;
+    stays_until_told(&yard, 1, &at, held(FolderHold::Unpushed, Some(1))).await;
+    assert!(yard.kept(1).is_some());
+}
+
+/// Its folder holds another task's, as one made by hand inside it: neither goes with the other.
+#[tokio::test]
+async fn a_folder_with_another_tasks_in_it_stays() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    let inner = at.join("inner");
+    git(
+        &yard.repo,
+        &["worktree", "add", "-q", "-b", "althar/inner", named(&inner)],
+    );
+    yard.record(2, "inner", &inner, "write");
+    yard.sql("UPDATE tasks SET state = 'open', settled_at = NULL WHERE slug = 'inner'");
+    write(&inner.join("work.md"), "work\n");
+    assert_eq!(yard.cleans().await, 0);
+    yard.removes(1, None).await.unwrap();
+    assert!(!yard.cleaned(1));
+    assert!(inner.join("work.md").exists());
+}
+
+/// Deleted by hand with its head on no branch: the commit is only in git's record of the worktree.
+#[tokio::test]
+async fn a_folder_deleted_by_hand_keeps_the_commit_only_its_record_has() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    git(&at, &["checkout", "-q", "--detach"]);
+    git(
+        &at,
+        &["commit", "-q", "--allow-empty", "-m", "On no branch"],
+    );
+    let head = git(&at, &["rev-parse", "HEAD"]);
+    // The person's own, on a disk that isn't here now: never forgotten with it.
+    let away = yard.home.root().join("disk/theirs");
+    git(
+        &yard.repo,
+        &["worktree", "add", "-q", "--detach", named(&away)],
+    );
+    fs::rename(away.parent().unwrap(), yard.home.root().join("unplugged")).unwrap();
+    fs::remove_dir_all(&at).unwrap();
+    assert_eq!(yard.cleans().await, 0);
+    assert!(yard.cleaned(1));
+    assert_eq!(yard.kept(1), Some(head));
+    let left = git(&yard.repo, &["worktree", "list"]);
+    assert!(left.contains("theirs") && !left.contains("pay"), "{left}");
+}
+
+/// The disk its worktrees are on isn't here: its folder isn't one deleted by hand.
+#[tokio::test]
+async fn a_folder_off_with_its_disk_is_not_listed_or_marked() {
+    let yard = Yard::new();
+    yard.task(1, "pay");
+    let away = yard.home.root().join("away");
+    fs::rename(&yard.trees, &away).unwrap();
+    assert_eq!(yard.cleanup.list().await.unwrap().folders.len(), 0);
+    assert_eq!(yard.cleans().await, 0);
+    assert!(!yard.cleaned(1));
+}
+
+#[tokio::test]
+async fn a_folder_whose_last_commit_cannot_be_kept_stays_and_is_counted() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    // What the ref would be kept as is taken by one in a folder of its name.
+    let taken = format!("{KEPT}{}/taken", id("ws", 1));
+    git(&yard.repo, &["update-ref", &taken, "HEAD"]);
+    assert_eq!(yard.cleans().await, 1);
+    assert!(at.join("README.md").exists());
+    assert!(!yard.cleaned(1));
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_erased_stays_unmarked_and_goes_the_next_time() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    write(&at.join("kept/one.md"), "one\n");
+    git(&at, &["add", "-A"]);
+    git(&at, &["commit", "-q", "-m", "One"]);
+    let head = git(&at, &["rev-parse", "HEAD"]);
+    let lock = |mode| fs::set_permissions(at.join("kept"), fs::Permissions::from_mode(mode));
+    lock(0o555).unwrap();
+    // Whoever may do anything erases it all the same.
+    let root = fs::write(at.join("kept/probe"), "").is_ok();
+    if root {
+        fs::remove_file(at.join("kept/probe")).unwrap();
+    }
+    let failed = yard.cleans().await;
+    if failed == 0 {
+        assert!(yard.cleaned(1) && !at.exists());
+        return;
+    }
+    assert!(!root && at.exists() && !yard.cleaned(1));
+    assert_eq!(yard.kept(1), Some(head));
+    lock(0o755).unwrap();
+    assert_eq!(yard.cleans().await, 0);
+    assert!(!at.exists() && yard.cleaned(1));
+}
+
+#[tokio::test]
+async fn a_review_copy_goes_with_its_folder_only_as_the_worktree_it_is() {
+    let yard = Yard::new();
+    let (pay, plain) = (yard.task(1, "pay"), yard.task(2, "plain"));
+    let copy = review_copy_of(&pay);
+    git(
+        &yard.repo,
+        &["worktree", "add", "-q", "--detach", named(&copy)],
+    );
+    git(
+        &copy,
+        &["commit", "-q", "--allow-empty", "-m", "As it stood"],
+    );
+    let stood = git(&copy, &["rev-parse", "HEAD"]);
+    // Somebody's folder, where the other's would be.
+    let theirs = review_copy_of(&plain);
+    write(&theirs.join("theirs.md"), "theirs\n");
+    assert_eq!(yard.cleans().await, 1);
+    assert!(!copy.exists() && !copy.parent().unwrap().exists());
+    let kept = format!("{KEPT}{}-review", id("ws", 1));
+    assert_eq!(git(&yard.repo, &["rev-parse", &kept]), stood);
+    assert!(theirs.join("theirs.md").exists() && plain.exists());
+    assert!(yard.cleaned(1) && !yard.cleaned(2));
+}
+
+#[tokio::test]
+async fn commits_made_in_a_copy_meant_to_be_read_hold_it() {
+    let yard = Yard::new();
+    let at = yard.trees.join("meridian/look/repo");
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    let (from, to) = (named(&yard.repo).to_owned(), named(&at).to_owned());
+    git(&yard.repo, &["clone", "-q", "--no-hardlinks", &from, &to]);
+    write(&at.join(".git/althar-read-copy"), "");
+    yard.record(1, "look", &at, "read");
+    git(&at, &["commit", "-q", "--allow-empty", "-m", "Only here"]);
+    stays_until_told(&yard, 1, &at, held(FolderHold::Unpushed, Some(1))).await;
+}
+
+fn low(_: &Path) -> Option<Disk> {
+    Some(Disk {
+        total: 100,
+        free: 5,
+        used: 95,
+    })
+}
+
+fn unknown(_: &Path) -> Option<u64> {
+    None
+}
+
+fn one_device(_: &Path) -> Option<u64> {
+    Some(1)
+}
+
+/// Settled a moment ago, its wait isn't up: it goes for room only on the disk that is low.
+#[tokio::test]
+async fn folders_go_before_their_wait_only_where_the_disk_known_to_be_low_is_theirs() {
+    for (device, goes) in [
+        (one_device as fn(&Path) -> Option<u64>, true),
+        (unknown, false),
+    ] {
+        let yard = Yard::on(Disks { disk: low, device });
+        let at = yard.task(1, "pay");
+        yard.sql("UPDATE tasks SET settled_at = '2026-11-02T08:59:00.000Z'");
+        yard.sql(&format!(
+            "INSERT INTO settings (key, value, updated_at) VALUES ('folder_wait', 'month', '{LONG_AGO}')"
+        ));
+        yard.cleanup.sweep().await.unwrap();
+        assert_eq!(at.exists(), !goes);
+        assert_eq!(yard.cleaned(1), goes);
+    }
+}
+
+#[tokio::test]
+async fn one_opened_today_waits_and_never_takes_none() {
+    let yard = Yard::new();
+    let (opened, old) = (yard.task(1, "pay"), yard.task(2, "plain"));
+    yard.sql("UPDATE tasks SET opened_at = '2026-11-02T08:00:00.000Z' WHERE slug = 'pay'");
+    assert_eq!(yard.holds(1).await, held(FolderHold::Opened, None));
+    yard.cleanup.set_wait(FolderWait::Never).await.unwrap();
+    yard.home.background.settled().await;
+    yard.cleanup.sweep().await.unwrap();
+    assert!(opened.exists() && old.exists());
+    yard.cleanup.set_wait(FolderWait::Day).await.unwrap();
+    yard.home.background.settled().await;
+    assert!(opened.exists() && !old.exists());
+}
+
+#[tokio::test]
+async fn a_removed_projects_folders_are_held_back_from_the_sweep_alone() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    yard.sql(&format!("UPDATE projects SET archived_at = '{LONG_AGO}'"));
+    yard.cleanup.sweep().await.unwrap();
+    assert!(at.exists() && !yard.cleaned(1));
+    assert_eq!(yard.cleans().await, 0);
+    assert!(!at.exists() && yard.cleaned(1));
+}

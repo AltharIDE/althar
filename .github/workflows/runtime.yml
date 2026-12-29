@@ -50,13 +50,11 @@ on:
       - 'packages/runtime/src/store/records/**'
       - 'packages/runtime/src/store/threads/**'
       - 'packages/runtime/src/store/tools/**'
-      - 'packages/runtime/src/workspace/projects/repositoryInstructions.ts'
       - 'packages/runtime/tests/agents/tools/inPlaceVectors.test.ts'
       - 'packages/runtime/tests/agents/tools/tool*'
       - 'packages/runtime/tests/connections/errands/errandVectors.test.ts'
       - 'packages/runtime/src/store/words/**'
-      - 'packages/runtime/src/workspace/projects/projects.ts'
-      - 'packages/runtime/src/workspace/projects/startsFrom.ts'
+      - 'packages/runtime/src/workspace/projects/**'
       - 'packages/runtime/src/workspace/worktrees/**'
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
@@ -262,10 +260,11 @@ jobs:
         working-directory: packages/runtime-conformance
         env:
           ALTHAR_SCENARIO_TIMES: '3'
-      # The Rust runtime against the TypeScript one, on every scenario whose calls it serves (apps/runtime/owed.json).
+      # The Rust runtime on the protocol's cases, and against the TypeScript one on every scenario: those whose calls it
+      # serves (apps/runtime/owed.json).
       - run: rustup show
       - run: cargo build --locked -p althar-runtime --features althar-runtime/testing
-      - run: bun run test tests/scenarios.test.ts --maxWorkers=1
+      - run: bun run test tests/conformance.test.ts tests/scenarios.test.ts --maxWorkers=1
         working-directory: packages/runtime-conformance
         env:
           ALTHAR_RUNTIME_PROGRAM: ${{ github.workspace }}/target/debug/althar-runtime

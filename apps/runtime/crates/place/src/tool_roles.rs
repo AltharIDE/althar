@@ -1,5 +1,6 @@
 //! Which roles get each server or skill, where the person changed it: for every project, and for a project of their
-//! choosing (packages/runtime/src/agents/tools/agentTools.ts, `setToolInProject`). Kept as one setting.
+//! choosing (packages/runtime/src/agents/tools/agentTools.ts, `setToolInProject`,
+//! `setToolRoles`). Kept as one setting.
 
 use althar_record::json::Json;
 use althar_record::{Writing, fields};
@@ -62,14 +63,12 @@ fn put(named: &mut Named, name: &str, value: Json) {
     }
 }
 
-/// One project's mark on a server or a skill pressed out, so no role gets it there, or back in, its project's choice
-/// gone and the roles for every project applying again.
-pub fn set_in_project(
+/// Changes the choice kept of a server or a skill, by its name, and says the setting changed.
+fn rechoose(
     writing: &Writing<'_>,
     kind: &str,
     name: &str,
-    project_id: &str,
-    on: bool,
+    change: impl Fn(Option<&Json>) -> Json,
 ) -> Result<(), ActError> {
     let kept: Option<String> = writing.read(|connection| {
         first(
@@ -84,7 +83,7 @@ pub fn set_in_project(
     for (of, named) in KINDS.iter().zip(&mut roles) {
         if *of == kind {
             let its = named.iter().find(|(there, _)| there == name);
-            let next = pressed(its.map(|(_, choice)| choice), project_id, on);
+            let next = change(its.map(|(_, choice)| choice));
             put(named, name, next);
         }
     }
@@ -92,6 +91,50 @@ pub fn set_in_project(
     let text = fields! { "server" => Json::Fields(server), "skill" => Json::Fields(skill) }.text();
     settings::keep(writing, settings::AGENT_TOOLS, Some(text))?;
     Ok(settings::say(writing, "agentTools")?)
+}
+
+/// One project's mark on a server or a skill pressed out, so no role gets it there, or back in, its project's choice
+/// gone and the roles for every project applying again.
+pub fn set_in_project(
+    writing: &Writing<'_>,
+    kind: &str,
+    name: &str,
+    project_id: &str,
+    on: bool,
+) -> Result<(), ActError> {
+    rechoose(writing, kind, name, |its| pressed(its, project_id, on))
+}
+
+/// The roles that get a server, in every project or, by its id, in one: a repository's own server is kept by the
+/// repository's name before its own, so one of that name elsewhere has its own choice (`toolKey`).
+pub fn set_server_roles(
+    writing: &Writing<'_>,
+    name: &str,
+    roles: Vec<String>,
+    project_id: Option<&str>,
+    repository: Option<&str>,
+) -> Result<(), ActError> {
+    let key = match repository {
+        None => name.to_owned(),
+        Some(repository) => format!("@{repository}/{name}"),
+    };
+    rechoose(writing, "server", &key, |its| {
+        chosen(its, roles.clone(), project_id)
+    })
+}
+
+/// A choice with other roles, for every project or for one.
+fn chosen(its: Option<&Json>, roles: Vec<String>, project_id: Option<&str>) -> Json {
+    let mut next: Named = its.and_then(Json::fields).unwrap_or_default().to_vec();
+    let Some(project_id) = project_id else {
+        put(&mut next, "all", roles.into());
+        return Json::Fields(next);
+    };
+    let projects = its.and_then(|choice| choice.get("projects")?.fields());
+    let mut projects: Named = projects.unwrap_or_default().to_vec();
+    put(&mut projects, project_id, roles.into());
+    put(&mut next, "projects", Json::Fields(projects));
+    Json::Fields(next)
 }
 
 /// A choice with a project pressed out of it, or back in.

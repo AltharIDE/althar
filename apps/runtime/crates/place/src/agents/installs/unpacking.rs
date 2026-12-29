@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use althar_agents::system::Variables;
-use althar_kit::machine::spawner::{Command, Spawner, Stopper};
+use althar_kit::machine::spawner::{Command, Spawner};
 use sha2::{Digest as _, Sha256};
 use zip::ZipArchive;
 use zip::result::ZipError;
@@ -23,17 +23,6 @@ fn tar_here(env: &Variables) -> OsString {
         return Path::new(root).join("System32").join("tar.exe").into();
     }
     "tar".into()
-}
-
-/// Stops a program whose end nobody waits for any more.
-struct StopsUnheard(Option<Stopper>);
-
-impl Drop for StopsUnheard {
-    fn drop(&mut self) {
-        if let Some(stopper) = self.0.take() {
-            stopper.stop();
-        }
-    }
 }
 
 /// Runs a program to its end within `bound`, in the environment Althar runs in; what went wrong, where it did.
@@ -53,12 +42,11 @@ pub(super) async fn run(
     // The person waits for it.
     command.first = true;
     let started = spawner.start(command);
-    let mut unheard = StopsUnheard(Some(started.stopper()));
     let program = program.to_string_lossy();
-    let Ok(ended) = tokio::time::timeout(bound, started.ended()).await else {
+    let time = || tokio::time::sleep(bound);
+    let Some(ended) = started.ended_within(time).await else {
         return Err(format!("{program} took too long"));
     };
-    unheard.0 = None;
     if let Some(error) = ended.error {
         return Err(error.message);
     }

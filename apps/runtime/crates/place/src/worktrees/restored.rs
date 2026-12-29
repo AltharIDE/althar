@@ -37,6 +37,27 @@ fn listed(said: &str) -> Vec<(String, Option<String>)> {
     all.into_iter().skip(1).collect()
 }
 
+/// The commit git's record of the worktree at `path`, whose folder is gone, has its head at, where it was on no branch: once
+/// git forgets it, nothing else holds that commit.
+pub async fn detached_gone(
+    git: &Git,
+    repository: &Path,
+    path: &Path,
+) -> Result<Option<String>, GitFailed> {
+    let said = (git.git(repository, ["worktree", "list", "--porcelain"])).await?;
+    let at = path.to_owned();
+    let head = on_disk(move || {
+        let this = said.split("\n\n").skip(1).find(|one| {
+            let place = one.lines().find_map(|line| line.strip_prefix("worktree "));
+            place.is_some_and(|place| same_place(Path::new(place), &at))
+        })?;
+        let head = this.lines().find_map(|line| line.strip_prefix("HEAD "))?;
+        let detached = this.lines().any(|line| line == "detached");
+        detached.then(|| head.to_owned())
+    });
+    Ok(head.await.flatten())
+}
+
 /// Has git forget the worktree at `path`, and the one on `branch`, where their folders are gone: their records alone, what
 /// stands on the disk never.
 pub async fn forget_gone(

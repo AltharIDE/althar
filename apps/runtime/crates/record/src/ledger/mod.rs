@@ -37,6 +37,19 @@ pub struct Cause {
     pub command_id: Option<String>,
 }
 
+tokio::task_local! {
+    /// What the task's writes are caused by where they don't say, as it answers a command.
+    static ANSWERED: Cause;
+}
+
+impl Cause {
+    /// Does `work`, all of whose own writes this causes, wherever in the layers below they are made. What it starts in the
+    /// background is that work's own.
+    pub async fn over<F: Future>(self, work: F) -> F::Output {
+        ANSWERED.scope(self, work).await
+    }
+}
+
 type Told = Arc<dyn Fn() + Send + Sync>;
 
 /// The record as the runtime writes it. Cloning it shares it.
@@ -68,7 +81,8 @@ impl Ledger {
         &self.store
     }
 
-    /// Writes with `body` in one transaction, caused by `cause`: committed where it gives `Ok`, rolled back where it gives
+    /// Writes with `body` in one transaction, caused by `cause`, or by the command it is made to answer where none is given
+    /// ([`Cause::over`]): committed where it gives `Ok`, rolled back where it gives
     /// `Err` or panics. `body` is synchronous, so nothing awaits while it holds the writer.
     pub async fn write<R, E>(
         &self,
@@ -79,6 +93,7 @@ impl Ledger {
         R: Send + 'static,
         E: From<WriteError> + Send + 'static,
     {
+        let cause = cause.or_else(|| ANSWERED.try_with(Clone::clone).ok());
         let (making, grown) = (self.making.clone(), self.grown.clone());
         self.store
             .write_then(

@@ -91,6 +91,54 @@ async fn is_stopped_when_asked() {
     assert_eq!(running.ended().await.signal.as_deref(), Some("SIGTERM"));
 }
 
+#[tokio::test]
+async fn is_stopped_as_whoever_waits_for_it_goes_unless_it_is_left_to_run() {
+    let folder = folder();
+    let lanes = Lanes::with_room(1);
+    // It keeps its lane until it is stopped, so the next runs only once it was.
+    let waiting = lanes.start(forever()).ended();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), waiting)
+            .await
+            .is_err()
+    );
+    assert_eq!(lanes.start(printing("next")).ended().await.stdout, "next");
+    let (gate, mark) = (at(folder.path(), "gate"), at(folder.path(), "mark"));
+    drop(lanes.start(held(&gate)).left());
+    let next = lanes.start(marking(&mark));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!mark.exists());
+    open(&[gate]);
+    next.ended().await;
+    assert!(mark.exists());
+}
+
+#[tokio::test]
+async fn counts_its_time_from_when_it_runs_and_is_stopped_past_it() {
+    let folder = folder();
+    let gate = at(folder.path(), "gate");
+    let lanes = Lanes::with_room(1);
+    let before = lanes.start(held(&gate));
+    let short = || tokio::time::sleep(Duration::from_secs(5));
+    let mut asked = false;
+    let queued = lanes.start(printing("said")).ended_within(|| {
+        asked = true;
+        short()
+    });
+    let mut queued = Box::pin(queued);
+    tokio::select! {
+        _ = &mut queued => panic!("it ran"),
+        () = tokio::time::sleep(Duration::from_millis(300)) => {}
+    }
+    open(&[gate]);
+    before.ended().await;
+    assert_eq!(queued.await.expect("its end").stdout, "said");
+    assert!(asked);
+    let time = || tokio::time::sleep(Duration::from_millis(300));
+    assert!(lanes.start(forever()).ended_within(time).await.is_none());
+    assert_eq!(lanes.start(printing("next")).ended().await.stdout, "next");
+}
+
 /// Stopped, a command in a group of its own is stopped with all it started.
 #[cfg(unix)]
 #[tokio::test]

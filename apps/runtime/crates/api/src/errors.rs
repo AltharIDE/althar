@@ -2,24 +2,30 @@
 //! facts its words need and those words for clients already released (`words`, packages/runtime/src/store/words/words.ts;
 //! `codeOf`, packages/runtime/src/kit/errors/errorCodes.ts), and where a call not served yet is refused.
 
+use althar_connectors::errors::{ConnectorFailed, Reason};
+use althar_connectors::products::{info_of, product_info};
 use althar_git::GitFailed;
 use althar_kit::errors::{
-    CommandRefusedWhy, DocumentRefusedWhy, ErrorCode as Code, GitSystem, Gone,
-    InstructionsRefusedWhy, LaunchRefusedWhy, NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal,
-    TaskRefusal, gone,
+    ChangedSinceSeenWhat, ChangesClosedState, CommandRefusedWhy, DocumentRefusedWhy,
+    DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone, HostRefusal,
+    InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
+    PresetRefusedWhy, ProjectRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
+    RuleOnAnotherListList, TaskRefusal, gone, last_line,
 };
 use althar_record::WriteError;
+use althar_rt_place::connections::ConnectionError;
+use althar_rt_store::device::this_device;
 use althar_rt_store::{ActError, ReadError};
 use althar_wire::generated::{
     ApiError, ErrorCode, ErrorCodeNotFound, ErrorCodeNotFoundWhat, ErrorCodeSnapshotRequired,
     ErrorCodeSnapshotRequiredWhy,
 };
 use althar_wire::server::Failure;
-use althar_words::args::Launch;
+use althar_words::args::{Folder, Launch};
 use althar_words::words;
 use serde_json::Value;
 
-use crate::{agent_words, git_words};
+use crate::{agent_words, connection_words, git_words};
 
 /// What is said of a failure there are no other words for.
 const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
@@ -178,9 +184,19 @@ fn code_words(code: &Code) -> Option<String> {
             match why {
                 ProjectRefusal::NoName => table.no_name,
                 ProjectRefusal::LastRepository => table.last_repository,
-                _ => return None,
+                ProjectRefusal::NoRole => table.no_role,
+                ProjectRefusal::NotAFork => table.not_a_fork,
+                ProjectRefusal::NoUpstreamAccess => table.no_upstream_access,
+                ProjectRefusal::IdTaken => table.id_taken,
+                ProjectRefusal::BadSetup => table.bad_setup,
+                ProjectRefusal::Unknown => return None,
             }
         }
+        Code::FolderRefused { .. }
+        | Code::RepositoryRefused { .. }
+        | Code::NotARepository { .. }
+        | Code::RepositoriesNeeded { .. }
+        | Code::BranchNotFound { .. } => return repository_words(code),
         Code::NoteRefused { why, most } => {
             let table = &errors.project.note_refused;
             return match (why, most) {
@@ -204,6 +220,15 @@ fn code_words(code: &Code) -> Option<String> {
                 TaskRefusal::PullOpen => table.pull_open,
                 TaskRefusal::NoBoard => table.no_board,
                 TaskRefusal::Unknown => return None,
+            }
+        }
+        Code::ChangedSinceSeen { what } => {
+            let table = &errors.general.codes.changed_since_seen;
+            match what {
+                Some(ChangedSinceSeenWhat::Branch) => table.branch,
+                Some(ChangedSinceSeenWhat::Folder) => table.folder,
+                None => table.pull_request,
+                Some(ChangedSinceSeenWhat::Unknown) => return None,
             }
         }
         Code::LaunchRefused {
@@ -238,13 +263,127 @@ fn code_words(code: &Code) -> Option<String> {
                 PresetRefusedWhy::Unknown => return None,
             }
         }
+        Code::RulesChanged => general.rules_changed,
+        Code::RuleOnAnotherList {
+            pattern,
+            exact,
+            list,
+        } => match list {
+            RuleOnAnotherListList::Unknown => return None,
+            list => return Some(general.rule_on_another_list(pattern, list.as_str(), *exact)),
+        },
+        Code::DraftClosed { state } => {
+            let table = &errors.host.draft_closed;
+            match state {
+                None => general.draft_closed,
+                Some(DraftClosedState::Filed) => table.filed,
+                Some(DraftClosedState::Discarded) => table.discarded,
+                Some(DraftClosedState::Filing) => table.filing,
+                Some(DraftClosedState::Unknown) => return None,
+            }
+        }
+        Code::ChangesClosed { state } => {
+            let table = &errors.host.changes_closed;
+            match state {
+                None => general.changes_closed,
+                Some(ChangesClosedState::Applied) => table.applied,
+                Some(ChangesClosedState::Discarded) => table.discarded,
+                Some(ChangesClosedState::Applying) => table.applying,
+                Some(ChangesClosedState::Unknown) => return None,
+            }
+        }
+        Code::ReviewDraftClosed { state } => {
+            let table = &errors.host.review_draft_closed;
+            match state {
+                None => general.review_draft_closed,
+                Some(ReviewDraftClosedState::Posted) => table.posted,
+                Some(ReviewDraftClosedState::Discarded) => table.discarded,
+                Some(ReviewDraftClosedState::Posting) => table.posting,
+                Some(ReviewDraftClosedState::Unknown) => return None,
+            }
+        }
+        Code::MergeReviewRefused { why } => {
+            let table = &errors.work.merge_review_refused;
+            match why {
+                MergeReviewRefusedWhy::NoneWaiting => table.none_waiting,
+                MergeReviewRefusedWhy::NoLead => table.no_lead,
+                MergeReviewRefusedWhy::TaskGone => table.task_gone,
+                MergeReviewRefusedWhy::NoReviewer => table.no_reviewer,
+                MergeReviewRefusedWhy::SavedWaiting => table.saved_waiting,
+                MergeReviewRefusedWhy::Merged => table.merged,
+                MergeReviewRefusedWhy::Unknown => return None,
+            }
+        }
         Code::InstructionsRefused {
             why: InstructionsRefusedWhy::Long,
             most: Some(most),
         } => return Some(general.instructions_too_long(*most as f64)),
-        _ => return agent_words::code_words(code),
+        _ => {
+            return agent_words::code_words(code).or_else(|| connection_words::code_words(code));
+        }
     };
     Some(said.to_owned())
+}
+
+/// What is said of a folder or a repository that can't be used as it is.
+fn repository_words(code: &Code) -> Option<String> {
+    let errors = words().errors;
+    let general = errors.general.codes;
+    match code {
+        Code::FolderRefused {
+            why,
+            folder,
+            r#in,
+            count,
+            names,
+        } => {
+            let names: Option<Vec<&str>> = names
+                .as_ref()
+                .map(|names| names.iter().map(String::as_str).collect());
+            let of = Folder {
+                folder,
+                r#in: r#in.as_deref(),
+                count: *count,
+                names: names.as_deref(),
+            };
+            let table = &errors.project.folder_refused;
+            Some(match why {
+                FolderRefusal::Unreadable => table.unreadable(&of),
+                FolderRefusal::TooWide => table.too_wide(&of),
+                FolderRefusal::TooMany => table.too_many(&of),
+                FolderRefusal::BrokenRepository => table.broken_repository(&of),
+                FolderRefusal::RepositoriesInside => table.repositories_inside(&of),
+                FolderRefusal::Taken => table.taken(&of),
+                FolderRefusal::Unknown => return None,
+            })
+        }
+        Code::RepositoryRefused { why, name, r#in } => {
+            let table = &errors.project.repository_refused;
+            let (name, within) = (name.as_deref(), r#in.as_deref());
+            match why {
+                RepositoryRefusedWhy::Taken => {
+                    Some(table.taken(name.unwrap_or_default(), within.unwrap_or_default()))
+                }
+                RepositoryRefusedWhy::NoName => Some(table.no_name.to_owned()),
+                RepositoryRefusedWhy::Unknown => None,
+            }
+        }
+        Code::NotARepository { path } => Some(general.not_a_repository(path)),
+        Code::RepositoriesNeeded { unknown, choices } => {
+            let table = &errors.project.repositories_needed;
+            let unknown: Vec<&str> = unknown.iter().map(String::as_str).collect();
+            let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
+            Some(if unknown.is_empty() {
+                table.which(&choices)
+            } else {
+                table.no_such(&unknown, &choices)
+            })
+        }
+        Code::BranchNotFound { repository, branch } => {
+            Some(general.branch_not_found(repository, branch))
+        }
+        _ => None,
+    }
 }
 
 /// The error of a code, by its name.
@@ -265,7 +404,13 @@ pub(crate) fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box
     });
     // The contract's own type of it: one that didn't read there would be said by its message.
     let said = serde_json::to_value(code).ok();
+    // A folder refused says why beside its code too, for a client from before codes to offer what puts it right.
+    let why = match code {
+        Code::FolderRefused { why, .. } => Some(why.as_str().to_owned()),
+        _ => None,
+    };
     Box::new(ApiError {
+        why,
         reason: reason.to_owned(),
         message,
         code: said.and_then(|code| serde_json::from_value(code).ok()),
@@ -293,6 +438,77 @@ pub fn act_failed(tag: &'static str) -> impl Fn(ActError) -> Failure {
             };
             ApiError::new(reason, UNSAID).into()
         }
+    }
+}
+
+/// What a service's refusal says: which it was, for the window to say it where it happened, a token it didn't take as
+/// against one it took and limits. What the service said is in it only for a refusal its words quote: elsewhere that is a
+/// request's own error, or a page's body.
+fn connector_failed(failed: &ConnectorFailed) -> Box<ApiError> {
+    let said = || Some(last_line(&failed.message).to_owned()).filter(|said| !said.is_empty());
+    let (why, said) = match failed.reason {
+        Reason::Unauthorized => (HostRefusal::Unauthorized, None),
+        Reason::Forbidden => (HostRefusal::Forbidden, said()),
+        Reason::NotFound => (HostRefusal::NotFound, None),
+        Reason::RateLimited => (HostRefusal::RateLimited, None),
+        Reason::Unreachable => (HostRefusal::Unreachable, None),
+        Reason::Rejected => (HostRefusal::Rejected, said()),
+        Reason::InvalidResponse => (HostRefusal::InvalidResponse, None),
+    };
+    let mut error = coded(&Code::ConnectorFailed {
+        why,
+        service: info_of(failed.product).name.to_owned(),
+        said,
+    });
+    error.why = Some(failed.reason.as_str().to_owned());
+    error
+}
+
+/// What something of a connection that didn't happen says, as the window gets it. One there are no words for is in the
+/// log too, by the call it failed; none of it holds a token.
+pub fn connection_failed(tag: &'static str) -> impl Fn(ConnectionError) -> Failure {
+    move |error| {
+        let unsaid = |reason: &str| {
+            tracing::warn!(call = tag, error = %error, "A call failed");
+            ApiError::new(reason, UNSAID).into()
+        };
+        Failure::Fail(match &error {
+            ConnectionError::Failed(failed) => connector_failed(failed),
+            ConnectionError::Secrets(away) if away.keyring && !away.reason.is_empty() => {
+                ApiError::new("SecretsUnavailable", &away.reason)
+            }
+            ConnectionError::Secrets(_) => return unsaid("SecretsUnavailable"),
+            ConnectionError::NotConnected { product } => coded(&Code::NotConnected {
+                service: product_info(product).map(|info| info.name.to_owned()),
+            }),
+            ConnectionError::CliSignedOut { tool, host } => {
+                let said = format!("{tool} isn't signed in to {host} on {}.", this_device());
+                coded_with("CliSignedOut", &Code::CliSignedOut, Some(said))
+            }
+            ConnectionError::CliUnanswered(of) => coded(&Code::CliUnanswered {
+                tool: of.tool.to_string(),
+            }),
+            ConnectionError::CliElsewhere { tool, address } => coded(&Code::CliElsewhere {
+                tool: tool.to_string(),
+                address: address.clone(),
+            }),
+            ConnectionError::OtherAccount(of) => coded(&Code::OtherAccount {
+                login: of.login.clone(),
+                expected: of.expected.clone(),
+            }),
+            ConnectionError::SignInUnavailable { .. } => return unsaid("SignInUnavailable"),
+            ConnectionError::WouldLoseReach(_) => return unsaid("WouldLoseReach"),
+            ConnectionError::Ended(_) => return unsaid("SignInEnded"),
+            ConnectionError::NoToken(_) => return unsaid("NoToken"),
+            ConnectionError::MovedOn => return unsaid("MovedOn"),
+            ConnectionError::NoRandom | ConnectionError::Stopping => return unsaid("Unknown"),
+            ConnectionError::Act(_) => {
+                let ConnectionError::Act(error) = error else {
+                    unreachable!("matched so")
+                };
+                return act_failed(tag)(error);
+            }
+        })
     }
 }
 

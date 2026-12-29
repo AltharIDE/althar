@@ -36,8 +36,9 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"] }
 tracing.workspace = true
+unicode-normalization.workspace = true
 url.workspace = true
 zip.workspace = true
 
@@ -48,4 +49,7 @@ rustix = { workspace = true, features = ["fs"] }
 junction.workspace = true
 
 [dev-dependencies]
+althar-connectors = { path = "../connectors", features = ["testing"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tracing-subscriber = { workspace = true, features = ["registry", "std"] }

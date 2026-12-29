@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use althar_domain::{Random, RandomUnavailable};
 use althar_kit::clock::{Clock, Sleep, SystemClock};
+use althar_kit::machine::size::Size;
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 use tokio::sync::oneshot;
@@ -131,6 +132,22 @@ impl Clock for StandingClock {
     }
 }
 
+/// What names the machine a test runs on, as `cores,GB`.
+pub const MACHINE: &str = "ALTHAR_MACHINE";
+
+/// The machine a test names, else a large one, never the one running it (`machineIn`, apps/desktop/src/runtime/runtime.ts).
+pub fn machine_in(named: Option<&str>) -> Size {
+    let (cores, gigabytes) = named
+        .and_then(|named| named.split_once(','))
+        .and_then(|(cores, gigabytes)| Some((cores.parse().ok()?, gigabytes.parse().ok()?)))
+        .filter(|(cores, gigabytes)| *cores > 0 && (1..1 << 20).contains(gigabytes))
+        .unwrap_or((64, 256));
+    Size {
+        cores,
+        memory: gigabytes << 30,
+    }
+}
+
 /// What moves the ground a runtime under test control stands on.
 pub struct Stand {
     clock: StandingClock,
@@ -153,6 +170,7 @@ impl Stand {
         Ok(Ground {
             clock: Arc::new(stand.clock.clone()),
             random: Box::new(stand.random.clone()),
+            machine: machine_in(None),
             stand: Some(stand),
         })
     }

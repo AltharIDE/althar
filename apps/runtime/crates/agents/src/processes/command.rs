@@ -115,7 +115,8 @@ async fn run_once(
         .collect();
     command.detached = true;
     command.max = MOST;
-    let started = spawner.start(command);
+    let mut started = spawner.start(command);
+    started.begun().await;
     let stopper = started.stopper();
     let mut ended = std::pin::pin!(started.ended());
     let mut late = false;

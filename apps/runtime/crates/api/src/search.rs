@@ -1,18 +1,74 @@
-//! The `search` area's reads of code (packages/runtime/src/api/search.ts): the files a thread names, and what a task
-//! changed. Each reads where to look from the record, then git and the disk once the reader is given back.
+//! The `search` area's reads (packages/runtime/src/api/search.ts): what may be found, the files a thread names, and what a
+//! task changed. Each reads where to look from the record, then git and the disk once the reader is given back.
 
 use althar_rt_place::worktrees::code::{read_code as code_of, read_code_image};
+use althar_rt_place::worktrees::line_comments::comments_rows;
 use althar_rt_place::worktrees::task_findings::findings_rows;
-use althar_rt_read::code::{self, code_found, code_roots, diff_of, said_at, works};
+use althar_rt_read::code::{self, code_found, code_roots, diff_of, files_in, said_at, works};
+use althar_rt_read::documents::{self, SAID_KEPT};
 use althar_rt_read::worktrees::worktrees_of;
+use althar_rt_store::Lane;
 use althar_wire::generated::{
     CodeText, FileDiff, FindCodePayload, FindCodeSuccess, GetFileDiffPayload,
-    GetTaskFindingsPayload, ReadCodePayload, TaskFindings,
+    GetLineCommentsPayload, GetSearchDocumentsPayload, GetSearchFilesPayload,
+    GetSearchFilesSuccess, GetTaskFindingsPayload, ReadCodePayload, SearchDocuments, TaskFindings,
+    TaskLineComments,
 };
 use althar_wire::server::Answered;
 
 use crate::errors::read_failed;
 use crate::{Asked, lane};
+
+/// `GetSearchDocuments`: a page of all that may be found, or what is typed looked for in the index.
+pub async fn get_search_documents(
+    (services, _, payload): Asked<GetSearchDocumentsPayload>,
+) -> Answered<SearchDocuments> {
+    let queries = &services.queries;
+    let found = match payload.search {
+        None => {
+            let after = payload.after.unwrap_or_default();
+            documents::page(queries, &after, SAID_KEPT).await
+        }
+        Some(typed) => {
+            let found = queries.read(Lane::Background, move |connection, reading| {
+                documents::find(connection, reading.clock.now_millis(), typed)
+            });
+            found.await
+        }
+    };
+    found.map_err(read_failed("GetSearchDocuments"))
+}
+
+/// `GetSearchFiles`.
+pub async fn get_search_files(
+    (services, caller, payload): Asked<GetSearchFilesPayload>,
+) -> Answered<GetSearchFilesSuccess> {
+    let queries = &services.queries;
+    let found = queries.read(lane(&caller), move |connection, reading| {
+        works(connection, reading, &payload.thread_id)
+    });
+    let failed = read_failed("GetSearchFiles");
+    let works = found.await.map_err(&failed)?;
+    let place = code_roots(&queries.git, works).await;
+    let files = files_in(&queries.git, &place).await.map_err(failed)?;
+    Ok(GetSearchFilesSuccess {
+        files,
+        extra: Default::default(),
+    })
+}
+
+/// `GetLineComments`.
+pub async fn get_line_comments(
+    (services, caller, payload): Asked<GetLineCommentsPayload>,
+) -> Answered<TaskLineComments> {
+    let queries = &services.queries;
+    let found = queries.read(lane(&caller), move |connection, reading| {
+        let worktrees = worktrees_of(connection, &reading.instance, &payload.task_id)?;
+        Ok((worktrees, comments_rows(connection, &payload.task_id)?))
+    });
+    let (worktrees, sent) = found.await.map_err(read_failed("GetLineComments"))?;
+    Ok(code::line_comments(&queries.git, worktrees, sent).await)
+}
 
 /// `FindCode`.
 pub async fn find_code(

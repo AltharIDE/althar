@@ -1,0 +1,322 @@
+//! Local tasks (ADR-091) as their course goes on (packages/runtime/src/workflow/runs/runCheckouts.ts): a task moved between
+//! its worktree and Local where the person asked, and what waits on a checkout, looked at again every few seconds: each one a
+//! settled task still holds, given back where it can be now, and each move that waits. A plan's first step held for its
+//! checkout, and a move to a worker, are looked at by what starts agents.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use althar_domain::AggregateType;
+use althar_kit::background::{Background, KeyedLock, Queue, Scope};
+use althar_record::json::Json;
+use althar_record::rusqlite::Connection;
+use althar_record::{Cause, Fact, Ledger, Writing, fields, set};
+use althar_rt_place::going::Going;
+use althar_rt_place::setups::Setups;
+use althar_rt_place::worktrees::local::{
+    Local, MoveConsent, MoveWaiting, Moved, Settling, Spot, To, checkouts_held, moves_waiting,
+    settled_holding,
+};
+use althar_rt_store::cards::touch_card;
+use althar_rt_store::reads::{first, rows};
+use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
+
+use crate::course::Course;
+
+/// How often what waits on a checkout is looked at again, while any does.
+const EVERY: Duration = Duration::from_secs(5);
+
+/// What tasks' checkouts are looked at with.
+pub struct Parts {
+    pub ledger: Ledger,
+    pub instance: Instance,
+    pub local: Arc<Local>,
+    pub setups: Setups,
+    pub going: Arc<dyn Going>,
+    pub course: Arc<Course>,
+}
+
+/// Where tasks work, as it changes under them. Cloning it shares it.
+#[derive(Clone)]
+pub struct Checkouts(Arc<Inner>);
+
+struct Inner {
+    ledger: Ledger,
+    reads: Reads,
+    instance: Instance,
+    local: Arc<Local>,
+    setups: Setups,
+    going: Arc<dyn Going>,
+    course: Arc<Course>,
+    /// One move of a task at a time, whoever asked for it.
+    alone: KeyedLock,
+    /// Settled tasks' checkouts Althar said stay on their branch, by folder: said once a launch.
+    told: Mutex<HashSet<String>>,
+    wake: Queue<()>,
+}
+
+/// A move the person asked for.
+pub struct Asked<'a> {
+    pub task_id: &'a str,
+    pub to: To,
+    /// The change of the task's it is, by name; its first without one.
+    pub change: Option<&'a str>,
+    /// Their word to switch their checkout off a branch of theirs.
+    pub consent: Option<&'a MoveConsent>,
+}
+
+impl Checkouts {
+    pub fn new(parts: Parts) -> Self {
+        Self(Arc::new(Inner {
+            reads: Reads::new(parts.ledger.store().clone()),
+            ledger: parts.ledger,
+            instance: parts.instance,
+            local: parts.local,
+            setups: parts.setups,
+            going: parts.going,
+            course: parts.course,
+            alone: KeyedLock::new(),
+            told: Mutex::default(),
+            wake: Queue::sliding(1),
+        }))
+    }
+
+    /// Looks at what waits on a checkout, then again every few seconds while anything does, and as it is woken.
+    pub fn begin(&self, background: &Background, scope: &Scope) {
+        let inner = self.0.clone();
+        background.run("Runs.checkouts", scope, move |checkouts| async move {
+            checkouts.claim(&inner.wake);
+            loop {
+                // All a move may do is in one look: on the heap, as it is too much to hand from call to call on a stack.
+                let looked = checkouts.round(Box::pin(inner.look())).await;
+                let waits = looked.unwrap_or_else(|error| {
+                    tracing::warn!(error = %error, "Could not look at the checkouts tasks work in");
+                    true
+                });
+                // With no task Local here, there is nothing to look at until one is.
+                let woken = if waits {
+                    let within = checkouts.take_within(&inner.wake, EVERY).await;
+                    within.map(drop)
+                } else {
+                    checkouts.take(&inner.wake).await
+                };
+                if woken.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Something that holds a checkout, or waits for one, may have moved: it is looked at now.
+    pub fn moved(&self) {
+        self.0.wake.offer(());
+    }
+
+    /// The course of the tasks these are looked at for.
+    pub fn course(&self) -> &Course {
+        &self.0.course
+    }
+
+    /// Moves a task's change where the person asked, between its lead's turns (`MoveTask`).
+    pub async fn move_task(&self, cause: &Cause, asked: Asked<'_>) -> Result<Moved, ActError> {
+        let task_id = asked.task_id.to_owned();
+        let there = move |connection: &Connection| {
+            let task = "SELECT 1 FROM tasks WHERE id = ?1";
+            first(connection, task, [&task_id], |_| Ok(()))?
+                .ok_or_else(|| ReadError::not_found("task", &task_id))
+        };
+        self.0.reads.run(Lane::Interactive, there).await?;
+        let moved = self.0.moving(&asked, &cause.actor_id).await?;
+        self.moved();
+        Ok(moved)
+    }
+
+    /// Calls off a move that waits: the task stays where it works (`DropMove`).
+    pub async fn drop_move(&self, task_id: &str) -> Result<(), ActError> {
+        self.0.local.drop_move(task_id).await?;
+        self.0.touch(task_id).await
+    }
+}
+
+/// Whether a task's plan has it on a worker, where its work is: it comes to the home before the person's checkout can have it.
+fn on_a_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+    let plan = "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE task_id = ?1 AND state = 'accepted'
+      ORDER BY decided_at DESC, rowid DESC LIMIT 1";
+    let worker: Option<Option<String>> = first(connection, plan, [task_id], |row| row.get(0))?;
+    Ok(worker.flatten().is_some())
+}
+
+impl Inner {
+    /// Whether a checkout's stay was told already; it is from now on.
+    fn told_once(&self, spot: &Spot) -> bool {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        !told.insert(spot.id.clone())
+    }
+
+    async fn touch(&self, task_id: &str) -> Result<(), ActError> {
+        let id = task_id.to_owned();
+        self.ledger
+            .write(None, move |writing| touch_card(writing, &id))
+            .await
+    }
+
+    /// Looks at what waits on a checkout (`lookAtCheckouts`): whether any of it is left, or any task holds a checkout here,
+    /// which is what is looked at again, as the person commits or a task settles.
+    async fn look(&self) -> Result<bool, ActError> {
+        let device = self.instance.device_id.clone();
+        let holding = self
+            .reads
+            .run(Lane::Background, move |connection| {
+                settled_holding(connection, &device)
+            })
+            .await?;
+        // Not while anything of its task is still at work: settling stops it first, read again under the checkout's lock.
+        let working = self.course.stopping();
+        for spot in holding {
+            if working.contains(&spot.task_id) {
+                continue;
+            }
+            let told = |spot: &Spot| self.told_once(spot);
+            let at_work = || self.course.stopping();
+            let settling = Settling {
+                told: &told,
+                at_work: &at_work,
+            };
+            if let Err(error) = self.local.give_back(&spot, &settling).await {
+                tracing::warn!(error = %error, "Could not give a checkout back");
+            }
+        }
+        // Moves that wait for a checkout to be free or clean, or for the lead's turn to end, are tried again. One of a task on
+        // a worker is its places' to call off.
+        let device = self.instance.device_id.clone();
+        let moves = self
+            .reads
+            .run(Lane::Background, move |connection| {
+                let mut moves = Vec::new();
+                for one in moves_waiting(connection, &device)? {
+                    if !on_a_worker(connection, &one.task_id)? {
+                        moves.push(one);
+                    }
+                }
+                Ok(moves)
+            })
+            .await?;
+        let system = self.instance.system_id.clone();
+        for MoveWaiting {
+            task_id,
+            to,
+            change,
+        } in &moves
+        {
+            let again = Asked {
+                task_id,
+                to: *to,
+                change: change.as_deref(),
+                consent: None,
+            };
+            if let Err(error) = self.moving(&again, &system).await {
+                tracing::warn!(error = %error, "Could not move a task between a worktree and its checkout");
+            }
+        }
+        let device = self.instance.device_id.clone();
+        let held = self
+            .reads
+            .run(Lane::Background, move |connection| {
+                checkouts_held(connection, &device)
+            })
+            .await?;
+        Ok(!moves.is_empty() || held)
+    }
+
+    /// Moves a task's change, between its lead's turns: its lead in one, the move waits for it to end. Moved, its plan says
+    /// where it works now, its lead's next turn starts afresh in the new folder, and a new worktree is set up as any is.
+    async fn moving(&self, asked: &Asked<'_>, actor_id: &str) -> Result<Moved, ActError> {
+        let moving = self.moving_now(asked, actor_id);
+        self.alone.with_lock(asked.task_id, moving).await
+    }
+
+    async fn moving_now(&self, asked: &Asked<'_>, actor_id: &str) -> Result<Moved, ActError> {
+        let Asked {
+            task_id,
+            to,
+            change,
+            consent,
+        } = *asked;
+        let id = task_id.to_owned();
+        let (thread_id, away) = self
+            .reads
+            .run(Lane::Interactive, move |connection| {
+                let thread = "SELECT id FROM threads WHERE task_id = ?1 AND kind = 'task'";
+                let thread: Option<String> = first(connection, thread, [&id], |row| row.get(0))?;
+                let thread = thread.ok_or_else(|| ReadError::not_found("task", &id))?;
+                Ok((thread, on_a_worker(connection, &id)?))
+            })
+            .await?;
+        if to == To::Checkout && away {
+            return Err(ActError::owed("moving a task that works on a worker"));
+        }
+        if self.going.at_turn(&thread_id) {
+            let why = match to {
+                To::Checkout => "Moves to Local once its lead’s turn ends.",
+                To::Worktree => "Moves to a worktree once its lead’s turn ends.",
+            };
+            self.local.wait_move(task_id, change, to, why).await?;
+            return Ok(Moved::Waits(why.to_owned()));
+        }
+        let moved = match to {
+            To::Checkout => self.local.move_to_local(task_id, change, consent).await?,
+            To::Worktree => self.local.move_to_worktree(task_id, change).await?,
+        };
+        if moved == Moved::Moved {
+            let (id, actor_id) = (task_id.to_owned(), actor_id.to_owned());
+            self.ledger
+                .write(None, move |writing| works_in(writing, &id, to, &actor_id))
+                .await?;
+            self.going.moved(thread_id).await;
+            if to == To::Worktree {
+                self.setups.begin(task_id);
+            }
+        }
+        self.touch(task_id).await?;
+        Ok(moved)
+    }
+}
+
+/// Where a task's plan and run say it works: as the person's answer moved it (`moveTo`).
+fn works_in(writing: &Writing<'_>, task_id: &str, to: To, actor_id: &str) -> Result<(), ActError> {
+    let kept: Vec<(bool, String, String, String)> = writing.read(|connection| {
+        let kept = "SELECT 1, id, project_id, parameters FROM runs WHERE task_id = ?1 AND state = 'running'
+            UNION ALL
+            SELECT 0, id, project_id, parameters FROM task_plans WHERE task_id = ?1 AND state = 'accepted'";
+        let row = |row: &althar_record::rusqlite::Row<'_>| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        };
+        rows(connection, kept, [task_id], row).map_err(ActError::from)
+    })?;
+    for (run, id, project_id, parameters) in kept {
+        let mut parameters = Json::parse(&parameters)
+            .map_err(|error| ReadError::unreadable("a task’s plan", error))?;
+        parameters.set_before("worksIn", to.as_str(), &[]);
+        parameters.set_before("worksInWhy", Json::Null, &[]);
+        let (columns, aggregate_type, kind) = if run {
+            let columns = set!("runs"; "parameters" => parameters.text());
+            (columns, AggregateType::Run, "run.plan_changed")
+        } else {
+            let columns = set!("task_plans"; "parameters" => parameters.text());
+            (columns, AggregateType::TaskPlan, "task_plan.changed")
+        };
+        let revision = writing.change(&id, &columns)?;
+        writing.record(&Fact {
+            project_id: Some(&project_id),
+            aggregate_type,
+            aggregate_id: &id,
+            revision,
+            kind,
+            payload: fields! { "worksIn" => to.as_str() },
+            actor_id,
+            command_id: None,
+        })?;
+    }
+    Ok(())
+}

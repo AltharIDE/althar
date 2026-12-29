@@ -21,7 +21,7 @@
 //!   stops every call in flight, each ending as interrupted.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
@@ -64,6 +64,8 @@ pub struct Caller {
     pub headers: Headers,
     /// Whether it runs in the background lane, so its reads go to the store's background reader.
     pub background: bool,
+    /// What its connection began and it alone may follow and end, by id: a socket's sign-ins. Kept as long as it lasts.
+    pub began: Arc<Mutex<HashSet<String>>>,
 }
 
 /// How a connection ended.
@@ -142,6 +144,8 @@ struct Flights {
 struct Shared {
     flights: Mutex<Flights>,
     out: mpsc::UnboundedSender<Out>,
+    /// What its calls began that others may not touch ([`Caller::began`]).
+    began: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Shared {
@@ -277,6 +281,7 @@ where
     let shared = Arc::new(Shared {
         flights: Mutex::new(Flights::default()),
         out,
+        began: Arc::default(),
     });
     let mut tasks = JoinSet::new();
     // Ready, before it takes a request: one sent sooner may go unheard.
@@ -525,6 +530,7 @@ fn start<H: Router<Caller>>(
         rules,
         headers,
         background,
+        began: shared.began.clone(),
     });
     let routed = match router.route(&caller, &tag, payload) {
         None => return shared.send(died(&id, &unknown())),

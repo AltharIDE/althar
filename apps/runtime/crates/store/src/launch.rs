@@ -2,8 +2,8 @@
 //! records it and settles what an earlier launch left unfinished before anything new starts, and closing cleanly records
 //! that it ended. A launch with no end recorded crashed, failed or was killed.
 //!
-//! What it doesn't settle yet: a worktree a crash interrupted, which only git can say the state of. It is left as it is,
-//! preparing, for the TypeScript, or for this once it has git.
+//! A worktree a crash interrupted is settled by the layer that has git (`althar_rt_place::worktrees::cut_short`), and what was
+//! being sent by the workflow's (`althar_rt_workflow::drafts`), before anyone is answered.
 
 use std::time::Duration;
 

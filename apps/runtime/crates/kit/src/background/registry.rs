@@ -351,6 +351,10 @@ impl Drop for Late {
     }
 }
 
+/// How much longer work that must finish has, once its scope closes (`Background::finish`): a few seconds inside the 20 the
+/// app gives the runtime to stop, so what it did is written before the store is let go of.
+pub const FINISHES_WITHIN: Duration = Duration::from_secs(15);
+
 /// The registry. Each runtime has one of its own, so what a test reads is its runtime's; work started outside a runtime
 /// is known to the process's (`Background::process`).
 #[derive(Clone)]
@@ -395,13 +399,14 @@ impl Background {
     }
 
     /// Spawns it in `scope`, known from the moment it is spawned until it ends; `failure` says whether what it gave back
-    /// is a failure, for the ticks waiting on it.
+    /// is a failure, for the ticks waiting on it, and `grace` how much longer it has once it is interrupted.
     fn spawn<T, F>(
         &self,
         id: u64,
         scope: &Scope,
         work: F,
         failure: fn(&T) -> Option<String>,
+        grace: Option<Duration>,
     ) -> Work<T>
     where
         F: Future<Output = T> + Send + 'static,
@@ -414,11 +419,21 @@ impl Background {
             id,
             ended: Ended::Interrupted,
         };
+        let stopped = async move {
+            // Interrupted before it began, it never does.
+            if let Some(grace) = grace
+                && !stop.is_cancelled()
+            {
+                stop.cancelled().await;
+                tokio::time::sleep(grace).await;
+            }
+            stop.cancelled().await;
+        };
         let task = async move {
             let mut gone = gone;
             let exit = tokio::select! {
                 biased;
-                () = stop.cancelled() => Exit::Interrupted,
+                () = stopped => Exit::Interrupted,
                 done = AssertUnwindSafe(work).catch_unwind() => match done {
                     Ok(value) => Exit::Done(value),
                     Err(panic) => Exit::Panicked(panic_said(&*panic)),
@@ -457,6 +472,7 @@ impl Background {
                 work.await
             },
             T::failure,
+            None,
         )
     }
 
@@ -500,7 +516,19 @@ impl Background {
         T: Send + 'static,
     {
         let id = self.register(name, false);
-        self.spawn(id, scope, work, |_| None)
+        self.spawn(id, scope, work, |_| None, None)
+    }
+
+    /// Starts one piece of work as `fork` does, that finishes once it has begun: a scope that closes, or an interrupt, waits
+    /// for it, no longer than `FINISHES_WITHIN`. For what can't be done again: a token spent whose next isn't kept yet. What
+    /// waits its turn before its one step that can't be left asks `Scope::is_closed` there, and leaves it undone.
+    pub fn finish<F, T>(&self, name: &str, scope: &Scope, work: F) -> Work<T>
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let id = self.register(name, false);
+        self.spawn(id, scope, work, |_| None, Some(FINISHES_WITHIN))
     }
 
     /// Starts one piece of work by name in `scope` once the first screen is shown, in one round. Until then nothing of it

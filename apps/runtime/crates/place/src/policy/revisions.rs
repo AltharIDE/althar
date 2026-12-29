@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use althar_domain::{AggregateType, kinds};
 use althar_kit::errors::{ErrorCode, RuleOnAnotherListList};
 use althar_kit::js;
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_store::reads::{Lane, first};
@@ -70,16 +71,85 @@ fn never_said(rules: &ProjectRules) -> bool {
     rules.allow_everything.is_none() && rules.permissions != Some(Permissions::Allow)
 }
 
-/// Writes a revision of a project's rules, recorded as a fact by whoever made it.
-pub fn insert_revision(
+/// The order a project's first rules are written in, as they are put together: the built-in ones, then what the person
+/// chose for new projects.
+const MADE: [&str; 11] = [
+    "source",
+    "alwaysAsk",
+    "allowEverything",
+    "usageLimit",
+    "accounts",
+    "end",
+    "pushCommits",
+    "postScreenshots",
+    "resolveConflicts",
+    "moveIssues",
+    "afterMergeReview",
+];
+
+/// A project's first rules in the order they are made in ([`MADE`]).
+fn as_made(rules: Json) -> Json {
+    let Json::Fields(mut fields) = rules else {
+        return rules;
+    };
+    let place = |name: &str| MADE.iter().position(|made| *made == name);
+    fields.sort_by_key(|(name, _)| place(name).unwrap_or(MADE.len()));
+    Json::Fields(fields)
+}
+
+/// The order what a change adds to a project's rules is written in, after what they said already.
+const ADDED: [&str; 22] = [
+    "end",
+    "branchPattern",
+    "titlePattern",
+    "permissions",
+    "allowEverything",
+    "alwaysAsk",
+    "never",
+    "alwaysAllow",
+    "commands",
+    "worksIn",
+    "resolveConflicts",
+    "pushCommits",
+    "postScreenshots",
+    "trustedBots",
+    "leadsReachWeb",
+    "usageLimit",
+    "moveIssues",
+    "linkIssues",
+    "afterMergeReview",
+    "repositoryFiles",
+    "sandbox",
+    "accounts",
+];
+
+/// A project's rules in the order a change leaves them: what `stood`, as it is read back, then what it adds ([`ADDED`]).
+fn as_changed(rules: Json, stood: &Json) -> Json {
+    let Json::Fields(mut fields) = rules else {
+        return rules;
+    };
+    let added = |name: &str| ADDED.iter().position(|added| *added == name);
+    fields.sort_by_key(|(name, _)| match stood.get(name) {
+        Some(_) => (false, 0),
+        None => (true, added(name).unwrap_or(ADDED.len())),
+    });
+    Json::Fields(fields)
+}
+
+/// Writes a revision of a project's rules after `stood`, its first where none does, recorded as a fact by whoever made it.
+fn insert_revision(
     writing: &Writing<'_>,
     project_id: &str,
-    revision: i64,
+    stood: Option<&Revision>,
     rules: ProjectRules,
     actor_id: &str,
 ) -> Result<Revision, ActError> {
     let id = writing.id::<kinds::Policy>()?;
-    let kept = rules.json()?;
+    let revision = stood.map_or(1, |stood| stood.revision + 1);
+    let kept = match stood {
+        None => as_made(rules.json()?),
+        Some(stood) => as_changed(rules.json()?, &stood.rules.json()?),
+    };
     writing.insert(&set!("policies";
         "id" => id.clone(),
         "project_id" => project_id.to_owned(),
@@ -116,13 +186,13 @@ pub fn current(
     let known = writing.read(|connection| Ok::<_, ActError>(latest(connection, project_id)?))?;
     let by = &instance.system_id;
     match known {
-        None => insert_revision(writing, project_id, 1, ProjectRules::first(), by),
+        None => insert_revision(writing, project_id, None, ProjectRules::first(), by),
         Some(known) if never_said(&known.rules) => {
             let rules = ProjectRules {
                 allow_everything: Some(true),
-                ..known.rules
+                ..known.rules.clone()
             };
-            insert_revision(writing, project_id, known.revision + 1, rules, by)
+            insert_revision(writing, project_id, Some(&known), rules, by)
         }
         Some(known) => Ok(known),
     }
@@ -185,7 +255,7 @@ pub fn seed_rules(
     if computer {
         rules.allow_everything = Some(true);
     }
-    insert_revision(writing, project_id, 1, rules, &instance.system_id)?;
+    insert_revision(writing, project_id, None, rules, &instance.system_id)?;
     Ok(())
 }
 
@@ -422,16 +492,21 @@ impl Reviser<'_> {
         project_id: &str,
         change: impl FnOnce(&Revision) -> Result<Option<ProjectRules>, ActError>,
     ) -> Result<(), ActError> {
+        let now = self.current(writing, project_id)?;
+        if let Some(next) = change(&now)? {
+            insert_revision(writing, project_id, Some(&now), next, self.actor_id)?;
+        }
+        Ok(())
+    }
+
+    /// The project's rules now: its first made where it has none yet.
+    pub fn current(&self, writing: &Writing<'_>, project_id: &str) -> Result<Revision, ActError> {
         writing.read(|connection| {
             let sql = "SELECT 1 FROM projects WHERE id = ?1";
             first(connection, sql, [project_id], |_| Ok(()))?
                 .ok_or_else(|| ActError::not_found("project", project_id))
         })?;
-        let now = current(writing, self.instance, project_id)?;
-        if let Some(next) = change(&now)? {
-            insert_revision(writing, project_id, now.revision + 1, next, self.actor_id)?;
-        }
-        Ok(())
+        current(writing, self.instance, project_id)
     }
 
     /// What a usage limit does in the project.

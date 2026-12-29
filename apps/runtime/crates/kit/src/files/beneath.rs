@@ -46,6 +46,12 @@ pub fn file_id(file: &File) -> Option<u64> {
     system::identity_of(file).map(|identity| identity.file)
 }
 
+/// Which file is at a path, itself where it is a link, and how many names it has.
+#[cfg(windows)]
+pub(super) fn links_of(path: &Path) -> std::io::Result<(Option<(u64, u64)>, u64)> {
+    system::links_of(path)
+}
+
 /// Opens a file beneath a folder, by the names on the way to it. None where there is no such file there, or it can't be
 /// told to be: never what a link leads to, and never waited on, as a pipe would be.
 pub fn open_beneath(anchor: &Anchor, pieces: &[&OsStr]) -> Option<File> {
@@ -128,17 +134,31 @@ mod system {
     use super::{Anchor, Identity};
 
     #[allow(unsafe_code)]
-    pub fn identity_of(file: &File) -> Option<Identity> {
+    fn information_of(file: &File) -> Option<BY_HANDLE_FILE_INFORMATION> {
         // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is a valid value of it, filled in below.
         let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: the handle is open for the whole call, and `information` lives across it.
         let read =
             unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) };
-        (read != 0).then(|| Identity {
+        (read != 0).then_some(information)
+    }
+
+    pub fn identity_of(file: &File) -> Option<Identity> {
+        information_of(file).map(|information| Identity {
             device: u64::from(information.dwVolumeSerialNumber),
             file: (u64::from(information.nFileIndexHigh) << 32)
                 | u64::from(information.nFileIndexLow),
         })
+    }
+
+    pub fn links_of(path: &Path) -> std::io::Result<(Option<(u64, u64)>, u64)> {
+        let file = OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let links = information_of(&file).map_or(1, |found| u64::from(found.nNumberOfLinks));
+        let which = identity_of(&file).map(|found| (found.device, found.file));
+        Ok((which, links))
     }
 
     /// Opened to be looked at alone, itself where it is a link.

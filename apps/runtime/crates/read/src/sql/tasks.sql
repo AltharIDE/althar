@@ -8,5 +8,3 @@ SELECT k.id, k.project_id, k.title, k.slug, t.id AS thread_id, k.state, CASE WHE
 FROM tasks k
 JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
 LEFT JOIN folders w ON w.id = (SELECT f.id FROM folders f JOIN repository_bindings fb ON fb.id = f.binding_id WHERE f.task_id = k.id AND f.device_id = ?1 ORDER BY fb.created_at, fb.rowid LIMIT 1)
-WHERE k.project_id = ?2
-ORDER BY k.created_at DESC, k.id DESC

@@ -1,9 +1,11 @@
-import { type ApiHandlers, codedError } from '@althar/contracts'
-import { Effect } from 'effect'
+import { type ApiHandlers, codedError, Product } from '@althar/contracts'
+import { Effect, Schema } from 'effect'
 
 import { type ConnectionInfo, Connections } from '../connections/connections'
 import { Queries } from '../read/queries/queries'
 import type { ApiKit } from './kit'
+
+const isProduct = Schema.is(Product)
 
 /**
  * Connections to code hosts and trackers: listing them, signing in, a pasted token, the CLI, checking and disconnecting.
@@ -39,7 +41,8 @@ export const connectionsHandlers = ({ identity, actorId, api }: ApiKit) =>
             const list = yield* connections.list
             return {
               cursor,
-              connections: list.map(connectionOf),
+              // One of a product this build doesn't know, made by a later Althar, is left out: no client could be told of it.
+              connections: list.filter((info) => isProduct(info.product)).map(connectionOf),
               products: connections.products
                 .filter((info) => info.make !== null)
                 .map((info) => ({

@@ -19,12 +19,14 @@ pub mod change;
 pub mod code;
 pub mod collections;
 pub mod devices;
+pub mod documents;
 pub mod feed;
 pub mod files;
 pub mod finder;
 pub mod home;
 pub mod items;
 mod json;
+pub mod links;
 pub mod looked;
 mod merge_needs;
 pub mod moved;
@@ -55,6 +57,7 @@ use crate::standing::asked::Asked;
 const ASKS: usize = 12;
 
 /// A reader's connection, as a read is given it.
+pub use nulls::said_null;
 pub use rusqlite::Connection;
 
 /// What a read reads beside the record: whose workspace it is, what the runtime was started with, and the time.

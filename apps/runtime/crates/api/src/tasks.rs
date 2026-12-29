@@ -1,14 +1,170 @@
 //! What the person says of a task, of the `tasks` area (packages/runtime/src/api/tasks.ts): its name, that they have it
 //! open, that it waits for later, and how they settled a card.
 
+use althar_kit::js;
 use althar_record::fields;
+use althar_record::json::Json;
+use althar_rt_place::projects::tasks::NewTask;
+use althar_rt_place::worktrees::local::{MoveConsent, Moved, To};
+use althar_rt_read::tasks as listed;
+use althar_rt_store::{ActError, Lane};
+use althar_rt_workflow::runs::checkouts;
 use althar_rt_workflow::tasks;
 use althar_wire::generated::{
-    KeepTaskForLaterPayload, RenameTaskPayload, SeeTaskPayload, SettledWithOnePressPayload,
+    AbandonTaskPayload, CreateTaskPayload, DropMovePayload, KeepTaskForLaterPayload,
+    MarkTaskDonePayload, MoveOutcome, MoveOutcomeAsks, MoveOutcomeAsksSeen, MoveOutcomeMoved,
+    MoveOutcomeWaits, MoveTaskPayload, RenameTaskPayload, ReopenTaskPayload, SeeTaskPayload,
+    SettledWithOnePressPayload, ShelveTaskPayload, TaskSummary, WorksIn,
 };
 use althar_wire::server::Answered;
 
 use crate::commanded::{Commanded, act};
+use crate::commands::cause;
+use crate::errors::{act_failed, read_failed};
+
+/// The issues a task is made from, each once, in the order given: the first by itself, then the others.
+fn issues_of(issue: Option<&str>, issues: Option<&[String]>) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let named = issue.into_iter().map(str::to_owned);
+    for one in named.chain(issues.unwrap_or_default().iter().cloned()) {
+        let one = js::trim(&one);
+        let again = |other: &String| other.to_lowercase() == one.to_lowercase();
+        if !one.is_empty() && !all.iter().any(again) {
+            all.push(one.to_owned());
+        }
+    }
+    all
+}
+
+/// `CreateTask`.
+pub async fn create_task(asked: Commanded<CreateTaskPayload>) -> Answered<TaskSummary> {
+    let services = asked.services.clone();
+    let given = &asked.payload;
+    let failed = act_failed("CreateTask");
+    if !issues_of(given.issue.as_deref(), given.issues.as_deref()).is_empty() {
+        return Err(failed(ActError::owed("reading an issue from its tracker")));
+    }
+    let (title, description) = (given.title.as_str(), given.description.as_deref());
+    // What the person asked for: what they wrote.
+    let request: Vec<&str> = [title, description.unwrap_or_default()]
+        .into_iter()
+        .filter(|part| !js::trim(part).is_empty())
+        .collect();
+    let payload = fields! {
+        "projectId" => given.project_id.as_str(),
+        "title" => title,
+        "description" if description,
+    };
+    let envelope = asked.envelope("task.create", payload);
+    let task = NewTask {
+        description: given.description.clone(),
+        repositories: given.repositories.clone().unwrap_or_default(),
+        request: Some(request.join("\n\n")),
+        ..NewTask::called(envelope, &given.project_id, title)
+    };
+    let cause = cause(&asked.caller.identity, &asked.command_id);
+    let made = services.tasks.create(&cause, task).await.map_err(failed)?;
+    let read = services
+        .queries
+        .read(Lane::Interactive, move |connection, reading| {
+            listed::task(connection, reading, &made.task_id)
+        });
+    read.await.map_err(read_failed("CreateTask"))
+}
+
+/// `AbandonTask`.
+pub async fn abandon_task(asked: Commanded<AbandonTaskPayload>) -> Answered<()> {
+    let task_id = asked.payload.task_id.as_str();
+    let said = asked.envelope("task.abandon", fields! { "taskId" => task_id });
+    let checkouts = &asked.services.checkouts;
+    let abandoned = checkouts.course().abandon(said, task_id).await;
+    abandoned.map_err(act_failed("AbandonTask"))?;
+    checkouts.moved();
+    Ok(())
+}
+
+/// `MarkTaskDone`. An aside settles as it stands, as its pill's × says.
+pub async fn mark_task_done(asked: Commanded<MarkTaskDonePayload>) -> Answered<()> {
+    let task_id = asked.payload.task_id.as_str();
+    let said = asked.envelope("task.mark_done", fields! { "taskId" => task_id });
+    let checkouts = &asked.services.checkouts;
+    let marked = checkouts.course().mark_done(said, task_id).await;
+    if marked.map_err(act_failed("MarkTaskDone"))? {
+        checkouts.moved();
+    }
+    Ok(())
+}
+
+/// `ReopenTask`.
+pub async fn reopen_task(asked: Commanded<ReopenTaskPayload>) -> Answered<()> {
+    let task_id = asked.payload.task_id.as_str();
+    let said = asked.envelope("task.reopen", fields! { "taskId" => task_id });
+    let reopened = (asked.services.checkouts.course()).reopen(said, task_id);
+    reopened.await.map_err(act_failed("ReopenTask"))
+}
+
+/// `ShelveTask`.
+pub async fn shelve_task(asked: Commanded<ShelveTaskPayload>) -> Answered<()> {
+    let task_id = asked.payload.task_id.as_str();
+    let on_scratch = asked.payload.shelf.is_some();
+    let shelf = on_scratch.then_some("scratch");
+    let payload = fields! { "taskId" => task_id, "shelf" => shelf.map_or(Json::Null, Json::from) };
+    let said = asked.envelope("task.shelve", payload);
+    let shelved = (asked.services.checkouts.course()).shelve(said, task_id, on_scratch);
+    shelved.await.map_err(act_failed("ShelveTask"))
+}
+
+fn outcome(moved: Moved) -> MoveOutcome {
+    match moved {
+        Moved::Moved => MoveOutcome::Moved(MoveOutcomeMoved {
+            kind: Default::default(),
+            extra: Default::default(),
+        }),
+        Moved::Waits(why) => MoveOutcome::Waits(MoveOutcomeWaits {
+            kind: Default::default(),
+            why,
+            extra: Default::default(),
+        }),
+        Moved::Asks { ask, seen } => MoveOutcome::Asks(MoveOutcomeAsks {
+            kind: Default::default(),
+            ask: *ask,
+            seen: MoveOutcomeAsksSeen {
+                branch: seen.branch,
+                head: seen.head,
+                extra: Default::default(),
+            },
+            extra: Default::default(),
+        }),
+    }
+}
+
+/// `MoveTask`: between its worktree and the person's own checkout, on their word.
+pub async fn move_task(asked: Commanded<MoveTaskPayload>) -> Answered<MoveOutcome> {
+    let given = &asked.payload;
+    let to = match given.to {
+        WorksIn::Checkout => To::Checkout,
+        WorksIn::Worktree => To::Worktree,
+    };
+    let consent = (given.consent.as_ref()).map(|consent| MoveConsent {
+        branch: consent.branch.clone(),
+        head: consent.head.clone(),
+    });
+    let cause = cause(&asked.caller.identity, &asked.command_id);
+    let moving = checkouts::Asked {
+        task_id: &given.task_id,
+        to,
+        change: given.change.as_ref().and_then(Option::as_deref),
+        consent: consent.as_ref(),
+    };
+    let moved = asked.services.checkouts.move_task(&cause, moving).await;
+    moved.map(outcome).map_err(act_failed("MoveTask"))
+}
+
+/// `DropMove`.
+pub async fn drop_move(asked: Commanded<DropMovePayload>) -> Answered<()> {
+    let dropped = asked.services.checkouts.drop_move(&asked.payload.task_id);
+    dropped.await.map_err(act_failed("DropMove"))
+}
 
 /// `RenameTask`.
 pub async fn rename_task(asked: Commanded<RenameTaskPayload>) -> Answered<()> {

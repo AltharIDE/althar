@@ -38,6 +38,7 @@ use super::bring_back::Folders;
 use super::on_disk;
 use super::room::Room;
 
+pub use letting_go::tears_down;
 pub use moving::{MoveConsent, Moved};
 pub use placing::{Agreed, CheckoutConsent, CheckoutSeen, Placed};
 pub use returning::{Given, Settling};
