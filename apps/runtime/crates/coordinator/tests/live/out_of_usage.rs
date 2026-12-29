@@ -11,7 +11,7 @@ use althar_rt_store::{ActError, Reads};
 use althar_wire::generated::UsageLimit;
 use serde_json::json;
 
-use crate::support::{COORDINATOR, PERSON, Runtime, asked, until};
+use crate::support::{COORDINATOR, PERSON, Runtime, asked};
 use crate::{coordinators, hello};
 
 const PROJECT: &str = "proj_00000000000000000000000000000001";
@@ -75,11 +75,6 @@ async fn an_hour_goes(runtime: &Runtime) {
     runtime.home.clock.advance(Duration::from_secs(3600)).await;
 }
 
-async fn soon(runtime: &Runtime, what: &str, done: impl FnMut() -> bool) {
-    runtime.as_time_goes(until(what, done)).await;
-    runtime.settled().await;
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_coordinator_out_of_usage_is_stood_in_for_and_takes_its_thread_back() {
     let runtime = led().await;
@@ -96,23 +91,23 @@ async fn a_coordinator_out_of_usage_is_stood_in_for_and_takes_its_thread_back() 
         r#"[["codex","superseded"],["claude-code","active"]]"#
     );
     let said = runtime.rows(NOTICES);
-    assert!(said.contains("is out of usage"), "{said}");
+    let taken = "Small on Codex ran out of usage. Claude Code takes over until Small on Codex is back.";
+    assert!(said.contains(taken), "{said}");
     // It has usage again: it leads from the next turn.
     an_hour_goes(&runtime).await;
-    soon(&runtime, "it leads again", || {
-        runtime.rows(NOTICES).contains("leads again")
-            || runtime.rows(NOTICES).contains("takes over again")
-    })
-    .await;
+    runtime.settled().await;
     runtime.sends(hello("And rates?")).await;
     runtime.turns(4).await;
+    let said = runtime.rows(NOTICES);
+    assert!(said.contains("Small on Codex is back"), "{said}");
     assert_eq!(
         runtime.rows(SESSIONS),
         r#"[["codex","superseded"],["claude-code","superseded"],["codex","active"]]"#
     );
     // Nothing the turns' ends owed is left.
-    let owed = "SELECT count(*) FROM work_items WHERE state <> 'done'";
-    assert_eq!(runtime.rows(owed), "[[0]]");
+    runtime.settled().await;
+    let owed = "SELECT kind, state, payload FROM work_items WHERE kind = 'turn_ended' AND state <> 'done'";
+    assert_eq!(runtime.rows(owed), "[]");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -127,14 +122,17 @@ async fn where_a_project_waits_what_was_said_goes_once_there_is_usage_again() {
     runtime.settled().await;
     assert_eq!(runtime.rows(SESSIONS), r#"[["codex","active"]]"#);
     let said = runtime.rows(NOTICES);
-    assert!(said.contains("The waiting work resumes when usage is available."), "{said}");
+    let waits = "Small on Codex ran out of usage. Your message waits until Small on Codex is back.";
+    assert!(said.contains(waits), "{said}");
+    let inputs = runtime.rows(INPUTS);
+    assert!(inputs.contains(r#"["And rates?","queued"]"#), "{inputs}");
     an_hour_goes(&runtime).await;
     runtime.turns(3).await;
     assert!(!runtime.rows(INPUTS).contains("queued"));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_waits_for_usage_as_althar_quits_goes_at_the_reset_in_the_next_launch() {
+/// A project that waits, whose coordinator ran out in the launch before this one, with a message waiting there.
+async fn left_waiting() -> Runtime {
     let runtime = led().await;
     does(&runtime, UsageLimit::Wait).await;
     let script = &runtime.script;
@@ -145,9 +143,31 @@ async fn what_waits_for_usage_as_althar_quits_goes_at_the_reset_in_the_next_laun
     runtime.settled().await;
     let runtime = runtime.restart().await;
     follows(&runtime).await;
+    runtime
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_waited_as_althar_quit_is_tried_by_the_next_launch_and_waits_again_where_it_must() {
+    let runtime = left_waiting().await;
+    let script = &runtime.script;
+    script.then("coordinator", json!([{ "fail": "usage-limit" }]));
     runtime.sessions().recover_queued();
+    runtime.turns(3).await;
     runtime.settled().await;
-    assert!(runtime.rows(INPUTS).contains(r#"["And rates?","queued"]"#));
+    let inputs = runtime.rows(INPUTS);
+    assert!(inputs.contains(r#"["And rates?","queued"]"#), "{inputs}");
+    an_hour_goes(&runtime).await;
+    runtime.turns(4).await;
+    assert!(!runtime.rows(INPUTS).contains("queued"));
+}
+
+/// Its session wasn't started again as Althar opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_waits_with_no_session_on_its_thread_starts_one_at_the_reset() {
+    let runtime = left_waiting().await;
+    runtime.settled().await;
+    let inputs = runtime.rows(INPUTS);
+    assert!(inputs.contains(r#"["And rates?","queued"]"#), "{inputs}");
     an_hour_goes(&runtime).await;
     runtime.turns(3).await;
     assert!(!runtime.rows(INPUTS).contains("queued"));

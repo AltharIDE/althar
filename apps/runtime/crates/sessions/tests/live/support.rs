@@ -188,6 +188,7 @@ pub struct Launched {
     pub services: Option<AgentServices>,
     pub said: Listening<LiveEvent>,
     pub launch: Launch,
+    #[allow(dead_code, reason = "the coordinator's tests use it")]
     pub follow_ups: FollowUps,
     pub permissions: Permissions,
     scope: Arc<Scope>,
@@ -391,6 +392,7 @@ impl Runtime {
     }
 
     /// One whose sessions have them so, and what follows from their ends is owed.
+    #[allow(dead_code, reason = "the coordinator's tests use it")]
     pub async fn followed() -> Self {
         Self::given(Given {
             services: true,
