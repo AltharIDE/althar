@@ -42,7 +42,16 @@ export interface Ran {
   readonly settles: ReadonlyArray<Places>
 }
 
-const nameOf = (step: Step) => ('call' in step ? step.call : 'watch' in step ? 'watch' : 'byHand' in step ? 'by hand' : step.do)
+const nameOf = (step: Step) =>
+  'call' in step
+    ? step.call
+    : 'watch' in step
+      ? 'watch'
+      : 'relaunch' in step
+        ? `${step.relaunch} and relaunch`
+        : 'byHand' in step
+          ? 'by hand'
+          : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -108,12 +117,18 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         worktrees: join(home.root, 'worktrees'),
       }
       const turns = script(scenario.turns)
-      const { path, received } = yield* scriptServer(turns)
-      const running = yield* Scope.make()
-      yield* Effect.addFinalizer((exit) => Scope.close(running, exit))
-      const runtime = yield* processRuntime({ program, home, start: { clock: CLOCK, ids: scenario.name }, script: path }).pipe(
-        Scope.provide(running),
-      )
+      const { path, received, waiting } = yield* scriptServer(turns)
+      let launches = 0
+      const launched = (clock: string) =>
+        Effect.gen(function* () {
+          const running = yield* Scope.make()
+          yield* Effect.addFinalizer((exit) => Scope.close(running, exit))
+          // Each launch's ids its own, as the ones before are in the store.
+          const ids = ++launches === 1 ? scenario.name : `${scenario.name}, launch ${launches}`
+          const start = { program, home, start: { clock, ids }, script: path, waiting }
+          return { running, runtime: yield* Scope.provide(processRuntime(start), running) }
+        })
+      let { running, runtime } = yield* launched(CLOCK)
 
       const clients = new Map<Who, { readonly client: Client; readonly said: ReturnType<typeof wire> }>()
       const clientOf = (who: Who) =>
@@ -130,8 +145,9 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           )
         })
 
-      const { client: person } = yield* clientOf('person')
-      const positions = Effect.map(person.GetConnectionInfo({}), (info) => info.positions)
+      const positions = Effect.flatMap(clientOf('person'), ({ client }) =>
+        Effect.map(client.GetConnectionInfo({}), (info) => info.positions),
+      )
       /** The logs watched from `from` on a connection of their own, objects with them, the threads' items among them. */
       const watching = (threads: ReadonlyArray<string>, from: typeof positions extends Effect.Effect<infer P, infer _E> ? P : never) =>
         Effect.gen(function* () {
@@ -149,7 +165,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             yield* watch.upTo(yield* positions, from)
             return said.events()
           })
-          return { heard, at: () => keptAfter(from, watch.heard), close: Scope.close(scope, Exit.void) }
+          return { heard, threads, at: () => keptAfter(from, watch.heard), close: Scope.close(scope, Exit.void) }
         })
       let feed = yield* watching([], yield* positions)
 
@@ -161,12 +177,21 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             feed = next
             return { answer: null }
           }
+          if ('relaunch' in step) {
+            yield* step.relaunch === 'quit' ? runtime.stop : runtime.crash
+            const clock = runtime.now()
+            clients.clear()
+            yield* Scope.close(running, Exit.void)
+            ;({ running, runtime } = yield* launched(clock))
+            feed = yield* watching(feed.threads, feed.at())
+            return { answer: null }
+          }
           if ('byHand' in step) {
             for (const one of resolved(step.byHand, kept) as ReadonlyArray<ByHand>) yield* Effect.sync(() => home.byHand(one))
             return { answer: null }
           }
           if ('do' in step) {
-            const { keep: _keep, ...asked } = step
+            const { keep: _keep, during: _during, ...asked } = step
             return { answer: yield* runtime.ask(resolved(asked, kept) as TestAsk) }
           }
           const { client, said } = yield* clientOf(step.as ?? 'person')
@@ -197,7 +222,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       for (const [index, step] of scenario.steps.entries()) {
         const given = yield* take(step, index)
         if ('keep' in step && step.keep !== undefined && 'answer' in given) kept[step.keep] = given.answer
-        yield* runtime.settled
+        yield* 'during' in step && step.during === true ? runtime.under : runtime.settled
         settles.push(placesIn(home.profile))
         steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: yield* feed.heard })
       }

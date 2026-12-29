@@ -1091,6 +1091,8 @@ const playTurn = async (
     readonly step: (title: string) => Promise<void>
     /** Closes its connection, as an agent that crashes goes. */
     readonly gone: () => void
+    /** Over once Althar has all it sent. */
+    readonly heard: () => Promise<void>
     /** Sends a session update of its own, such as a tool call. */
     readonly update: (update: Record<string, unknown>) => Promise<void>
     /** Leaves `bun dev` running in the background, as Claude Code does. */
@@ -1178,6 +1180,10 @@ const playTurn = async (
       } else if ('steered' in act) {
         steering.refuses = act.steered === 'refuses'
         const refused = steering.refused
+        if (script.waits !== undefined) {
+          await aloud.heard()
+          await script.waits(true)
+        }
         while (
           !session.cancelled &&
           !session.closed &&
@@ -1185,6 +1191,7 @@ const playTurn = async (
         )
           await pause(10)
         steering.refuses = false
+        await script.waits?.(false)
         if (session.cancelled || session.closed) return { stopReason: 'cancelled' }
         for (const words of steering.steered.splice(0)) script.given.push({ role, prompt: words, steered: true })
       } else if ('serve' in act) await aloud.serve()
@@ -2359,6 +2366,12 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           ask,
           // As a process of its own it exits, as closing its connection there would leave it running, saying nothing.
           gone: () => (options.exit === undefined ? connections.get(shared(client))?.close() : options.exit()),
+          // Asked for what no client has, Althar says so once it has read what came before.
+          heard: () =>
+            client.request('_althar/heard', {}).then(
+              () => undefined,
+              () => undefined,
+            ),
           serve: () => leaveRunning(params.sessionId, session, client, 'claude'),
         })
       // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).

@@ -38,6 +38,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly command?: string
   /** The name its answer is kept under, for the steps after (`Ref`). */
   readonly keep?: string
+  /** An agent's turn goes on past it, waiting for words in it (`steered`). */
+  readonly during?: true
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true
 }
@@ -45,11 +47,13 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
 export type Step =
   | Call
   /** What only a harness asks (`@althar/contracts/testing`), its strings references too; then a settle. */
-  | (TestAsk & { readonly keep?: string })
+  | (TestAsk & { readonly keep?: string; readonly during?: true })
   /** What the person does on the disk themselves, in order; then a settle. */
   | { readonly byHand: ReadonlyArray<ByHand> }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string> }
+  /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */
+  | { readonly relaunch: 'quit' | 'crash' }
 
 export interface Scenario {
   readonly name: string
