@@ -70,7 +70,6 @@
     "GetRunnableRefs",
     "GetServerDetail",
     "GetStorageSize",
-    "GetThread",
     "GetWorkers",
     "HandOverHeld",
     "Interrupt",
