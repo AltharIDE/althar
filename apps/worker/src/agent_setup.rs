@@ -786,21 +786,47 @@ mod tests {
 
     #[tokio::test]
     async fn tools_are_installed_by_the_release_s_own_setup_commands() -> io::Result<()> {
-        for (scripts, ran) in [
-            (
-                &["althar-worker.js"][..],
-                "althar-worker.js tools bun@latest\n",
+        // The first installer puts a Bun in a new folder and says so, as the real one does.
+        let installed = tempfile::tempdir()?;
+        let release_of_worker = release(true, &[])?;
+        fs::write(
+            release_of_worker.path().join("dist/althar-worker.js"),
+            format!(
+                "printf '#!/bin/sh\\necho installed-bun\\n' > '{folder}/bun'\n\
+                 /bin/chmod +x '{folder}/bun'\n\
+                 printf 'path\\t{folder}\\n'\n\
+                 echo \"${{0##*/}} $*\"\n",
+                folder = installed.path().display()
             ),
-            (
-                &["althar-host.js"],
-                "althar-host.js worker tools bun@latest\n",
-            ),
-        ] {
-            let release = release(true, scripts)?;
-            let result = install_tools_of(release.path(), &["bun@latest"], LIMIT).await;
-            assert_eq!(String::from_utf8_lossy(&result.output_tail), ran);
-            assert_eq!(result.exit_code, 0);
-        }
+        )?;
+        let result = install_tools_of(release_of_worker.path(), &["bun@latest"], LIMIT).await;
+        assert_eq!(
+            String::from_utf8_lossy(&result.output_tail),
+            "althar-worker.js tools bun@latest\n"
+        );
+        assert_eq!(result.exit_code, 0);
+
+        // The project's setup then finds that Bun, ahead of any the person has.
+        let project = tempfile::tempdir()?;
+        let setup = WorkspaceSetup::new(
+            project.path(),
+            Path::new(""),
+            vec!["command -v bun && bun install".into()],
+        )?;
+        let result = run_workspace_setup(&setup, LIMIT).await;
+        assert_eq!(
+            String::from_utf8_lossy(&result.output_tail),
+            format!("{}/bun\ninstalled-bun\n", installed.path().display())
+        );
+        assert_eq!(result.exit_code, 0);
+
+        let older = release(true, &["althar-host.js"])?;
+        let result = install_tools_of(older.path(), &["bun@latest"], LIMIT).await;
+        assert_eq!(
+            String::from_utf8_lossy(&result.output_tail),
+            "althar-host.js worker tools bun@latest\n"
+        );
+        assert_eq!(result.exit_code, 0);
         Ok(())
     }
 
