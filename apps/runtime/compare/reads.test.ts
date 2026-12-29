@@ -91,6 +91,10 @@ const withoutCursor = (answer: unknown) => {
   return { answered: { ...here, cursor: 'here', positions: positions === undefined ? 'none' : 'some' } }
 }
 
+/** A thread, with where it stands said as a board's is, and its agents not named: the TypeScript here has fakes of them, which have names of their own. */
+const openedThread = (answer: unknown) =>
+  JSON.parse(JSON.stringify(withoutCursor(answer)), (key, value: unknown) => (key === 'agentName' ? 'its agent' : value)) as unknown
+
 /** That all the TypeScript wrote since the stores were made the same is cards. */
 const onlyCards = ({ database, profile }: Both) =>
   Effect.sync(() => {
@@ -172,6 +176,28 @@ const thread = (runtimes: Both, threadId: string) =>
     ])
       yield* collection({ since } as Partial<CollectionAsk>)
     return ids.length
+  })
+
+/** A task's thread as its screen opens on it: its newest page, no page, one item, each page of what came before back to its start, and asked anew. */
+const opens = (runtimes: Both, threadId: string) =>
+  Effect.gen(function* () {
+    const read = (page: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean }) =>
+      Effect.map(
+        same(runtimes, 'GetThread', (client) => client.GetThread({ threadId, ...page }), openedThread),
+        ({ answered }) => answered,
+      )
+    yield* read({ limit: 0 })
+    yield* read({ limit: 1 })
+    yield* read({ fresh: true })
+    let page = yield* read({})
+    let pages = 1
+    while (page?.earlier === true) {
+      const [first] = page.items.filter((item) => item.kind !== 'small_change')
+      if (first === undefined) return assert.fail(`no page of ${threadId}`)
+      page = yield* read({ before: first.sequence, limit: 40 })
+      pages += 1
+    }
+    return pages
   })
 
 /** The collections a window keeps: the projects, and each project's cards, whole, a page at a time, and asked what moved. */
@@ -292,6 +318,12 @@ describe('a store at work', () => {
       yield* feed(runtimes)
       yield* thread(runtimes, store.coordinator)
       for (const { threadId } of store.tasks) yield* thread(runtimes, threadId)
+      const pages = []
+      for (const { threadId } of store.tasks) pages.push(yield* opens(runtimes, threadId))
+      assert.isAbove(Math.max(...pages), 1)
+      // The coordinator's own thread is another call's, and one gone is nobody's.
+      for (const threadId of [store.coordinator, 'thr_gone'])
+        yield* same(runtimes, 'GetThread', (client) => client.GetThread({ threadId }), openedThread)
       yield* screens(runtimes)
       yield* collections(runtimes, store.projects)
       counted(runtimes)

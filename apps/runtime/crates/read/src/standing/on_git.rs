@@ -3,6 +3,7 @@
 //! (`againstPullRequest` there, `aheadOf` in workflow/changes/changeHost.ts).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use althar_domain::ChangeTarget;
 use althar_git::address::parse_remote;
@@ -69,12 +70,15 @@ pub struct AskedOfTrees {
 /// What git said of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OnTrees {
-    pub files: usize,
+    /// What it changed, each file under its repository's name where it is in several.
+    pub files: Arc<Vec<ChangedFile>>,
     pub add: i64,
     pub del: i64,
     pub commits: u64,
     /// Its repositories that merge here, as the contract has each.
     pub here: Vec<Value>,
+    /// Those merged here, with whether the branch each went into is on its remote yet.
+    pub merged: Vec<Value>,
 }
 
 /// What a task changed in its worktrees, committed or not, and in how many commits, from where its change starts; and
@@ -85,31 +89,47 @@ pub async fn on_trees(git: &Git, asked: &AskedOfTrees) -> OnTrees {
         .map(|tree| on_tree(git, tree, asked))
         .collect::<Vec<_>>();
     let mut all = OnTrees::default();
-    for (tree, (files, commits, here)) in (asked.trees.iter().filter(|tree| tree.branched))
+    let mut shown = Vec::new();
+    let several = asked.trees.len() > 1;
+    for (tree, (files, commits, stands)) in (asked.trees.iter().filter(|tree| tree.branched))
         .zip(futures_util::future::join_all(each).await)
     {
-        // A screenshot the lead handed as evidence, left uncommitted, isn't part of what it changed.
-        let shown = files.iter().filter(|file| {
-            !(file.uncommitted
+        for mut file in files {
+            // A screenshot the lead handed as evidence, left uncommitted, isn't part of what it changed.
+            if file.uncommitted
                 && file.status == ChangedFileStatus::Added
-                && handed_as(&asked.pictures, &tree.path, &file.path))
-        });
-        for file in shown {
-            all.files += 1;
+                && handed_as(&asked.pictures, &tree.path, &file.path)
+            {
+                continue;
+            }
             all.add += file.add.get() as i64;
             all.del += file.del.get() as i64;
+            if several {
+                file.path = format!("{}/{}", tree.slug, file.path);
+                file.from = file.from.map(|from| format!("{}/{from}", tree.slug));
+            }
+            shown.push(file);
         }
         all.commits += commits;
-        all.here.extend(here);
+        match stands {
+            Stands::Nowhere => {}
+            Stands::ToMerge(here) => all.here.push(here),
+            Stands::Merged(merged) => all.merged.push(merged),
+        }
     }
+    all.files = Arc::new(shown);
     all
 }
 
-async fn on_tree(
-    git: &Git,
-    tree: &Tree,
-    asked: &AskedOfTrees,
-) -> (Vec<ChangedFile>, u64, Option<Value>) {
+/// How a task's repository stands to the branch it merges into here.
+enum Stands {
+    /// Nothing to say: it goes by a pull request, or there is nothing of its own to merge.
+    Nowhere,
+    ToMerge(Value),
+    Merged(Value),
+}
+
+async fn on_tree(git: &Git, tree: &Tree, asked: &AskedOfTrees) -> (Vec<ChangedFile>, u64, Stands) {
     let nothing = (Vec::new(), 0);
     if !there(&tree.path).await {
         // Its folder removed once it finished, what it changed is read in its repository, from the commit kept as it went.
@@ -124,16 +144,22 @@ async fn on_tree(
             nothing
         };
         // No head to read, whatever merges here says so without one.
-        let here = (!gone && asked.here && !tree.opened).then(|| merges_here(tree, None, None));
-        return (files, commits, here);
+        let here = !gone && asked.here && !tree.opened;
+        let stands = if here {
+            Stands::ToMerge(merges_here(tree, None, None))
+        } else {
+            Stands::Nowhere
+        };
+        return (files, commits, stands);
     }
     let branch = format!("refs/heads/{}", tree.default_branch);
     let in_target = format!("{IN_TARGET}{}", tree.branch);
     let base_ref = tree.base_ref.as_deref().unwrap_or_default();
-    let revisions = ["HEAD", base_ref, &branch, &in_target];
+    let base_commit = tree.base_commit.as_deref().unwrap_or_default();
+    let revisions = ["HEAD", base_ref, &branch, &in_target, base_commit];
     let mut found = git.commits_of(&tree.path, &revisions).await.into_iter();
     let mut next = || found.next().flatten();
-    let (head, base, tip, in_target) = (next(), next(), next(), next());
+    let (head, base, tip, in_target, began) = (next(), next(), next(), next(), next());
     let merges = asked.here && !tree.opened;
     // The default branch as its remote has it, as last fetched, where the task started from it (`origin/main`): where a
     // task's work is merged is the remote's to say, not this computer's copy, behind whenever the person hasn't pulled.
@@ -156,23 +182,56 @@ async fn on_tree(
         _ => nothing,
     };
     if !merges {
-        return (files, commits, None);
+        return (files, commits, Stands::Nowhere);
     }
     let landed = match (&head, &tip, &tree.root) {
         (Some(head), Some(tip), Some(root)) => landed_in(git, root, head, tip, theirs)
             .await
-            .unwrap_or(false),
-        _ => false,
-    };
-    if landed {
-        return (files, commits, None);
-    }
-    let remote = match (&head, &tree.root) {
-        (Some(head), Some(root)) => branch_remote_of(git, root, tree, head).await,
+            .unwrap_or(None),
         _ => None,
     };
-    let here = merges_here(tree, head.as_deref(), remote);
-    (files, commits, Some(here))
+    let stands = match (landed, &tree.root) {
+        (None, root) => {
+            let remote = match (&head, root) {
+                (Some(head), Some(root)) => branch_remote_of(git, root, tree, head).await,
+                _ => None,
+            };
+            Stands::ToMerge(merges_here(tree, head.as_deref(), remote))
+        }
+        // Once it holds work of its own, past a base still here: one a history rewrite pruned says nothing of what is its
+        // own, and an empty branch moved onto the new history would read as merged (DEV-312).
+        (Some(Landed::Here), Some(root))
+            if tree.base_commit.is_none() || (began.is_some() && head != began) =>
+        {
+            Stands::Merged(merged_here(git, root, tree).await)
+        }
+        _ => Stands::Nowhere,
+    };
+    (files, commits, stands)
+}
+
+/// A repository merged here: the branch its default branch follows on its remote (origin/main), and how many commits the
+/// remote doesn't have; none without one.
+async fn merged_here(git: &Git, root: &Path, tree: &Tree) -> Value {
+    let branch = format!("refs/heads/{}", tree.default_branch);
+    let args = ["for-each-ref", "--format=%(upstream:short)", &branch];
+    let followed = git.outcome(root, args).await;
+    let remote = Some(followed.stdout.as_str()).filter(|one| followed.is_ok() && !one.is_empty());
+    let mut ahead = 0;
+    if let Some(remote) = remote {
+        let range = format!("{remote}..{branch}");
+        let counted = git.outcome(root, ["rev-list", "--count", &range]).await;
+        if counted.is_ok() {
+            ahead = counted.stdout.parse::<i64>().unwrap_or(0);
+        }
+    }
+    json!({
+        "repository": &tree.slug,
+        "name": &tree.name,
+        "branch": &tree.default_branch,
+        "remote": remote,
+        "ahead": ahead,
+    })
 }
 
 fn merges_here(tree: &Tree, head: Option<&str>, remote: Option<Value>) -> Value {
@@ -218,21 +277,30 @@ async fn of_removed(git: &Git, tree: &Tree) -> Result<(Vec<ChangedFile>, u64), R
     Ok((files, commits))
 }
 
-/// Whether a head is in its default branch here, or in it as its remote has it: neither, it is still to merge.
+/// Where a head landed: in its default branch here, or only in it as its remote has it, as when it merged on its host and
+/// this computer hasn't pulled.
+enum Landed {
+    Here,
+    There,
+}
+
+/// Where a head landed; none where it is still to merge.
 async fn landed_in(
     git: &Git,
     root: &Path,
     head: &str,
     tip: &str,
     theirs: Option<&str>,
-) -> Result<bool, GitFailed> {
+) -> Result<Option<Landed>, GitFailed> {
     if in_history(git, root, head, tip).await? {
-        return Ok(true);
+        return Ok(Some(Landed::Here));
     }
-    match theirs {
-        Some(theirs) if theirs != tip => in_history(git, root, head, theirs).await,
-        _ => Ok(false),
-    }
+    Ok(match theirs {
+        Some(theirs) if theirs != tip && in_history(git, root, head, theirs).await? => {
+            Some(Landed::There)
+        }
+        _ => None,
+    })
 }
 
 /// Where a task's branch stands on its repository's remote, for pushing it without a connection: the remote it goes to,

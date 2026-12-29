@@ -81,6 +81,7 @@ export const busy = ({ items, turns, old }: { readonly items: number; readonly t
     )
     // Its agents' turns ended a while ago: just ended, their commits are going up, which a card says for a moment only.
     const store = new DatabaseSync(database)
+    store.exec(`UPDATE runs SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', ended_at, '-1 hour') WHERE ended_at IS NOT NULL`)
     store.exec(`UPDATE turn_deliveries SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', ended_at, '-1 hour') WHERE ended_at IS NOT NULL`)
     store.close()
     return made

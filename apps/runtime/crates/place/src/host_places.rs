@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use url::Url;
 
 /// A connection, as far as where a remote is goes by it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Connected {
     pub product: String,
     pub web_url: String,
@@ -153,6 +153,44 @@ pub async fn place_of(git: &Git, here: &[Connected], remote: &str) -> Option<Rem
         url: Some(url),
         connection,
     })
+}
+
+/// The code host a repository's remotes are on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Host {
+    pub product: Product,
+    pub name: &'static str,
+    pub web_url: String,
+    /// Whether Althar is connected to it, signed in.
+    pub connected: bool,
+}
+
+/// The host a repository's remotes are on (`hostOfRemotes`, packages/runtime/src/workflow/changes/changes.ts), one that is
+/// connected first; none where they name none Althar knows.
+pub async fn host_of(git: &Git, here: &[Connected], remotes: &[String]) -> Option<Host> {
+    let mut known = None;
+    for remote in remotes {
+        let Some(place) = place_of(git, here, remote).await else {
+            continue;
+        };
+        let Some(code) = place.code else {
+            continue;
+        };
+        let connection = place.connection.filter(|connection| connection.ready);
+        let connected = connection.is_some();
+        let host = Host {
+            product: code.product,
+            name: code.name,
+            web_url: connection
+                .map_or_else(|| format!("https://{}", place.host), |one| one.web_url),
+            connected,
+        };
+        if connected {
+            return Some(host);
+        }
+        known.get_or_insert(host);
+    }
+    known
 }
 
 /// Whether a connection that is signed in reaches a remote's host, which the host would be asked through.

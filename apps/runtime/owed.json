@@ -62,7 +62,6 @@
     "GetRelayReach",
     "GetRunnableRefs",
     "GetStorageSize",
-    "GetThread",
     "GetWorkers",
     "HandOverHeld",
     "Interrupt",

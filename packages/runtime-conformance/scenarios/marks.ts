@@ -53,6 +53,8 @@ export const marks: ReadonlyArray<Scenario> = [
       { call: 'RenameTask', with: { taskId: '$board.tasks.1.taskId', title: 'Page when it fails' } },
       { call: 'GetBoard', with: { projectId: '$listed.projects.1.id' } },
       { call: 'GetHome' },
+      { call: 'GetThread', with: { threadId: '$board.tasks.0.threadId' } },
+      { call: 'GetThread', with: { threadId: '$board.tasks.1.threadId', fresh: true } },
       { call: 'SearchTasks', with: { text: 'half to even' } },
     ],
   },

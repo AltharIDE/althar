@@ -29,6 +29,7 @@ pub use access::{access_github, expiry_of};
 pub use checks::{check_run_state, tail};
 pub use find::{IssueSearchResolved, issue_search_of, statuses_of};
 pub use hosting::{GITHUB_HOSTING, GITHUB_TRACKING};
+use hosting::{is_server, uploads_of};
 pub use listing::search_of;
 pub use queue_state::left_queue_of;
 pub use rules::{Known, PullRules, RulesetRule, Rulesets, merge_rules_of, rulesets_of};
@@ -93,8 +94,7 @@ pub struct GitHub {
     graphql: String,
     /// The web address's host.
     host: Option<String>,
-    /// Where a picture for a conversation is uploaded: GitHub's uploads host, beside its own (github.com's, or a ghe.com
-    /// tenant's), as its own CLI attaches one (gh 2.99, --attach). Enterprise Server takes none.
+    /// Where a picture for a conversation is uploaded; none where it takes none.
     uploads: Option<String>,
     /// Listings by their search.
     listings: Mutex<HashMap<String, Heard<crate::model::ChangeList>>>,
@@ -115,14 +115,12 @@ impl GitHub {
     /// A connection, from what every adapter is made from.
     pub fn new(options: &AdapterOptions) -> Self {
         let api = without_trailing_slashes(&options.api_url).to_owned();
-        let server = api.ends_with("/api/v3");
+        let server = is_server(&api);
         let graphql = match api.strip_suffix("/v3") {
             Some(root) if server => format!("{root}/graphql"),
             _ => format!("{api}/graphql"),
         };
         let host = Url::parse(&options.web_url).ok().map(|url| host_of(&url));
-        let uploads = host.as_ref().filter(|_| !server);
-        let uploads = uploads.map(|host| format!("https://uploads.{host}/user-attachments/assets"));
         Self {
             // GitHub leaves a 304 out of what it counts against the account.
             http: Http::new(PRODUCT, options)
@@ -135,7 +133,7 @@ impl GitHub {
             server,
             graphql,
             host,
-            uploads,
+            uploads: uploads_of(&options.api_url, &options.web_url),
             listings: Mutex::default(),
             queues: Mutex::default(),
             removed_builds: Mutex::default(),
