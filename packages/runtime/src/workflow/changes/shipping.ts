@@ -262,7 +262,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     repository: { readonly path: string; readonly baseRef: string | null; readonly defaultBase: string | null },
     head: string,
     commits: ReadonlyArray<string>,
-    also: ReadonlyArray<string> = [],
+    also: ReadonlyArray<string>,
+    at: string,
   ) =>
     Effect.gen(function* () {
       const defaults = yield* tipsOf(repository.path, defaultsOf(repository))
@@ -276,7 +277,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           '--no-merges',
           '--right-only',
           '--cherry-pick',
-          `${tip}...HEAD`,
+          `${tip}...${at}`,
           `^${head}`,
         )
         if (listed.code !== 0) {
@@ -319,27 +320,35 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    */
   const takenIn = (
     path: string,
+    at: string,
     went: ReadonlyArray<string>,
     defaults: ReadonlyArray<string>,
     outcome: (...args: ReadonlyArray<string>) => Effect.Effect<{ readonly code: number; readonly stdout: string }>,
   ) =>
     Effect.gen(function* () {
-      for (const head of went) if ((yield* outcome('diff', '--quiet', head, 'HEAD')).code === 0) return true
+      for (const head of went) if ((yield* outcome('diff', '--quiet', head, at)).code === 0) return true
       for (const tip of defaults) {
         // One that conflicts isn't in as it is; nor can a git too old to merge without a working tree say so.
-        const merged = yield* gitOutcome(path, 'merge-tree', '--write-tree', '--no-messages', tip, 'HEAD')
+        const merged = yield* gitOutcome(path, 'merge-tree', '--write-tree', '--no-messages', tip, at)
         if (merged.code === 0 && merged.stdout === (yield* outcome('rev-parse', '--verify', '-q', `${tip}^{tree}`)).stdout) return true
       }
       return false
     })
+
+  /** Whether a worktree's folder is on the branch it is recorded on, rather than detached or on another. */
+  const isOn = (
+    repository: ShippingRow,
+    outcome: (...args: ReadonlyArray<string>) => Effect.Effect<{ readonly code: number; readonly stdout: string }>,
+  ) => Effect.map(outcome('symbolic-ref', '-q', 'HEAD'), (on) => on.stdout === `refs/heads/${repository.branch}`)
 
   /**
    * One repository's commits after its last pull request (`unshippedOf`);
    * none where it has none. `answered.sure` turns false where git failed
    * a read it needed, as it does timed out or out of processes: what it
    * gives then may say less than there is, so it isn't kept (`keptIn`).
+   * Read from what its folder is on, or `at` a branch of its repository.
    */
-  const unshippedIn = (repository: ShippingRow, answered: Answered = { sure: true }) =>
+  const unshippedIn = (repository: ShippingRow, answered: Answered = { sure: true }, at = 'HEAD') =>
     Effect.gen(function* () {
       // A command whose exit says no by 1 (a ref or commit git doesn't have, a commit not behind another, a diff), and fails by more.
       const outcome = (...args: ReadonlyArray<string>) =>
@@ -363,11 +372,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           },
           onSuccess: () => true,
         })
-      // Whether a commit is here and on the worktree's head; one git doesn't have isn't.
+      // Whether a commit is here and on what is read; one git doesn't have isn't.
       const onHeadHere = (commit: string) =>
         Effect.gen(function* () {
           const found = yield* outcome('rev-parse', '--verify', '-q', `${commit}^{commit}`)
-          return found.code === 0 && (yield* isAncestor(found.stdout, 'HEAD'))
+          return found.code === 0 && (yield* isAncestor(found.stdout, at))
         })
       const seen =
         repository.snapshot === null ? undefined : Option.getOrUndefined(yield* Effect.option(decodeSnapshot(repository.snapshot)))
@@ -393,8 +402,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // it has that they didn't counts, from where it left the default branch.
       let before: ReadonlyArray<string> = []
       if (head === undefined && seen !== undefined && !moved) {
-        const on = yield* outcome('symbolic-ref', '-q', 'HEAD')
-        if (on.stdout !== `refs/heads/${repository.branch}`) return undefined
+        if (at === 'HEAD' && !(yield* isOn(repository, outcome))) return undefined
         for (const candidate of [seen.headSha, repository.sent])
           if (candidate !== null) {
             const found = yield* outcome('rev-parse', '--verify', '-q', `${candidate}^{commit}`)
@@ -405,8 +413,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (before.length === 0) return undefined
         const { tips, sure } = yield* tipsOf(repository.path, [...defaultsOf(repository), ...remoteDefaultsOf(repository)])
         if (!sure) answered.sure = false
-        if (yield* takenIn(repository.path, before, tips, outcome)) return undefined
-        const from = tips.length === 0 ? '' : (yield* outcome('merge-base', 'HEAD', ...tips)).stdout
+        if (yield* takenIn(repository.path, at, before, tips, outcome)) return undefined
+        const from = tips.length === 0 ? '' : (yield* outcome('merge-base', at, ...tips)).stdout
         if (from === '') answered.sure = false
         else head = from
         before = [...before, ...tips]
@@ -416,18 +424,18 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // What the person left out after it stays out: the count starts where they did, while the branch still has it.
       const left = (yield* outcome('rev-parse', '--verify', '-q', `${LEFT_OUT}${repository.folderId}^{commit}`)).stdout
       if (left !== '' && left !== head && (yield* onHeadHere(left)) && (yield* isAncestor(head, left))) head = left
-      const listed = yield* read('rev-list', '--reverse', '--no-merges', `${head}..HEAD`)
+      const listed = yield* read('rev-list', '--reverse', '--no-merges', `${head}..${at}`)
       const all = listed.split('\n').filter((line) => line !== '')
       if (all.length === 0) return undefined
-      const against = yield* notOnDefault(repository, head, all, before)
+      const against = yield* notOnDefault(repository, head, all, before, at)
       if (!against.sure) answered.sure = false
       const commits = against.commits
       // Some of them in the default branch already, the diff from that head has its changes too: theirs are counted alone.
       const whole = commits.length === all.length
       // Commits that change nothing, all together, have nothing to ship.
-      if (commits.length === 0 || (whole && (yield* outcome('diff', '--quiet', head, 'HEAD')).code === 0)) return undefined
+      if (commits.length === 0 || (whole && (yield* outcome('diff', '--quiet', head, at)).code === 0)) return undefined
       // How big they are together, as a diff from that head says: a binary file counts no lines.
-      const counted = yield* whole ? read('diff', '--numstat', head, 'HEAD') : read('show', '--numstat', '--format=', ...commits)
+      const counted = yield* whole ? read('diff', '--numstat', head, at) : read('show', '--numstat', '--format=', ...commits)
       const lines = counted
         .split('\n')
         .map((line) => line.split('\t'))
@@ -530,6 +538,24 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       )
     })
 
+  /** As `unshippedIn`, by the branch a worktree is recorded on where its folder isn't on it, or isn't there; none where the branch isn't either. */
+  const onItsBranch = (repository: ShippingRow & { readonly root: string | null }, here: boolean, answered: Answered) =>
+    Effect.gen(function* () {
+      // No pull request, and nowhere to open one: nothing of it is unshipped, as `unshippedIn` says, and nothing need be read.
+      if (repository.snapshot === null && (yield* hostOfRemotes(remotesOf(repository))) === null) return undefined
+      const at = here ? repository.path : repository.root
+      if (at === null || !(yield* there(at))) {
+        answered.sure = false
+        return undefined
+      }
+      const outcome = (...args: ReadonlyArray<string>) => gitOutcome(at, ...args)
+      if (here && (yield* isOn(repository, outcome))) return undefined
+      const branch = `refs/heads/${repository.branch}`
+      const found = yield* outcome('rev-parse', '--verify', '-q', `${branch}^{commit}`)
+      if (found.code > 1) answered.sure = false
+      return found.code === 0 ? yield* unshippedIn({ ...repository, path: at }, answered, branch) : undefined
+    })
+
   /**
    * Each of the task's repositories here whose last pull request merged
    * or closed, with commits on its branch after that pull request's head:
@@ -544,13 +570,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * (`keptIn`); what acts on it reads it afresh, and `answered` says whether git
    * could tell all of it.
    */
-  const unshippedOf = (taskId: string, kept = false, answered: Answered = { sure: true }) =>
+  const unshippedOf = (taskId: string, kept = false, answered: Answered = { sure: true }, byBranch = false) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const repositories = yield* sql<ShippingRow>`
+      const repositories = yield* sql<ShippingRow & { readonly root: string | null }>`
             SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.display_name AS name, b.slug,
               b.remote_fingerprints AS remotes, coalesce(w.toward, b.default_base_ref) AS default_base, c.head_commit AS sent, c.branch AS change_branch, l.id AS link_id, l.product,
-              l.snapshot, l.listening,
+              l.snapshot, l.listening, (SELECT r.path FROM repository_locations r WHERE r.binding_id = b.id AND r.device_id = ${instance.deviceId}) AS root,
               coalesce((SELECT max(o.observed_at) FROM observations o WHERE o.subject_type = 'external_link' AND o.subject_id = l.id
                 AND o.kind = 'pushed'), l.created_at) AS opened_at
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
@@ -561,18 +587,22 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             ORDER BY b.created_at, b.rowid`
       const found: Array<Unshipped> = []
       for (const repository of repositories) {
-        if (!(yield* there(repository.path))) continue
-        const one = yield* kept ? keptIn(repository) : unshippedIn(repository, answered)
+        const here = yield* there(repository.path)
+        let one = !here ? undefined : yield* kept ? keptIn(repository) : unshippedIn(repository, answered)
+        if (one === undefined && byBranch) one = yield* onItsBranch(repository, here, answered)
         if (one !== undefined) found.push(one)
       }
       return found
     })
 
-  /** `unshippedOf`, read afresh for what is done by it: failing where git couldn't tell all of it, rather than giving less than there is. */
+  /**
+   * `unshippedOf`, read afresh for what is done by it: failing where git couldn't tell all of it, rather than giving less
+   * than there is. A worktree that isn't there, or is on something else, is read by its branch, which its repository has.
+   */
   const unshippedWhole = (taskId: string) =>
     Effect.gen(function* () {
       const answered = { sure: true }
-      const after = yield* unshippedOf(taskId, false, answered)
+      const after = yield* unshippedOf(taskId, false, answered, true)
       if (!answered.sure) return yield* new GitFailed({ args: ['rev-list'], cwd: '', stderr: 'What is unshipped could not be read.' })
       return after
     })

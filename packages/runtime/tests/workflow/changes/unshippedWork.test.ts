@@ -1,6 +1,6 @@
 import { identify } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -185,6 +185,24 @@ describe('a task whose branch was written again after it went up, once its pull 
         git(path, 'push', '-q', '--force', bare, `HEAD:refs/heads/${BRANCH}`)
       })
       assert.strictEqual(stands, 'done')
+    }),
+  )
+})
+
+describe('a task whose folder isn’t there, or isn’t on its branch, as its pull request merges', () => {
+  it.live('isn’t done while its branch has a commit after it, and is where it has none', () =>
+    Effect.gen(function* () {
+      const gone = (after: boolean) => (at: { readonly path: string }) => {
+        if (after) commitIn(at.path, 'jitter.txt', 'Jitter')
+        rmSync(at.path, { recursive: true, force: true })
+      }
+      assert.strictEqual(yield* settling('squash', gone(true)), ONE)
+      assert.strictEqual(yield* settling('squash', gone(false)), 'done')
+      const elsewhere = ({ path }: { readonly path: string }) => {
+        commitIn(path, 'jitter.txt', 'Jitter')
+        git(path, 'switch', '-q', '--detach', 'main')
+      }
+      assert.strictEqual(yield* settling('squash', elsewhere), ONE)
     }),
   )
 })
