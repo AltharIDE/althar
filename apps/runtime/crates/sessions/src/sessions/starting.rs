@@ -129,7 +129,8 @@ impl Core {
         self.may_run.may_run(&starts.asked.thread_id).await?;
         let (asked, said) = self.routed(starts.asked.clone(), false).await?;
         let starts = Starts { asked, ..starts };
-        let session = match self.start_locked(starts.clone()).await {
+        // Boxed, as each hand a start passes through would hold it whole on its thread's stack.
+        let session = match self.start_locked(starts.clone()).boxed().await {
             Err(SessionError::Failed(failed)) => {
                 let again = |moved| self.start_locked(moved).boxed();
                 self.elsewhere_if_gone(&starts, *failed, &again).await?
@@ -147,7 +148,7 @@ impl Core {
     async fn start_locked(self: &Arc<Self>, starts: Starts) -> Result<String, SessionError> {
         let starting = async {
             let mut made = None;
-            let started = AssertUnwindSafe(self.starts(&starts, &mut made)).catch_unwind();
+            let started = AssertUnwindSafe(self.starts(&starts, &mut made).boxed()).catch_unwind();
             let started = started.await.unwrap_or_else(|panicked| {
                 let failed = panicked_starting(&starts.asked.agent_id, &panic_said(&*panicked));
                 Err(failed.into())

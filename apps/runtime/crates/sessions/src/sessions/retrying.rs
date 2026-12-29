@@ -9,9 +9,10 @@ use std::sync::Arc;
 use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
-use althar_record::{Writing, set};
+use althar_record::{Cause, Writing, set};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
+use futures_util::FutureExt as _;
 
 use super::errors::SessionError;
 use super::running::Held;
@@ -184,7 +185,8 @@ impl Core {
         }
         // A lost session that did nothing: another starts, from the thread's record.
         let Some(failed) = retry.last.filter(|last| last.state == "failed") else {
-            return self.start_last(thread_id, None, None, since).await;
+            let last = self.start_last(thread_id, None, None, since);
+            return last.boxed().await;
         };
         let (thread, person) = (thread_id.to_owned(), self.instance.person_id.clone());
         let requeued = self.ledger.write(None, move |writing| {
@@ -194,7 +196,8 @@ impl Core {
             return Ok(false);
         };
         let Some(running) = self.on(thread_id).filter(|on| !on.now().stopping) else {
-            return self.start_last(thread_id, None, None, since).await;
+            let last = self.start_last(thread_id, None, None, since);
+            return last.boxed().await;
         };
         let mut now = running.now();
         now.blocked = set_aside(aside.into_iter().chain(held).collect());
@@ -214,10 +217,10 @@ impl Sessions {
         let (core, thread) = (self.0.clone(), thread_id.to_owned());
         // Asked for here, as a start is: a stop that comes before it starts anything calls it off.
         let (call, since) = self.0.calls.asked(thread_id);
-        let trying = async move {
+        let trying = Cause::carried(async move {
             let _call = call;
             core.try_again(&thread, by_person, since).await
-        };
+        });
         let name = "Sessions.tryAgain";
         let trying = (self.0.background).fork(name, &self.0.closing, trying);
         let closed = || Err(ActError::from(ErrorCode::NoSession).into());

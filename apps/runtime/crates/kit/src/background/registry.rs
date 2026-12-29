@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -399,19 +400,16 @@ impl Background {
     }
 
     /// Spawns it in `scope`, known from the moment it is spawned until it ends; `failure` says whether what it gave back
-    /// is a failure, for the ticks waiting on it, and `grace` how much longer it has once it is interrupted.
-    fn spawn<T, F>(
+    /// is a failure, for the ticks waiting on it, and `grace` how much longer it has once it is interrupted. It comes boxed:
+    /// each hand it passed through on its way would hold it whole on the stack of whoever starts it.
+    fn spawn<T: Send + 'static>(
         &self,
         id: u64,
         scope: &Scope,
-        work: F,
+        work: BoxFuture<'static, T>,
         failure: fn(&T) -> Option<String>,
         grace: Option<Duration>,
-    ) -> Work<T>
-    where
-        F: Future<Output = T> + Send + 'static,
-        T: Send + 'static,
-    {
+    ) -> Work<T> {
         let token = scope.token.child_token();
         let stop = token.clone();
         let gone = Gone {
@@ -463,17 +461,12 @@ impl Background {
             id,
         };
         let begun = looping.clone();
-        let work = work(looping);
-        self.spawn(
-            id,
-            scope,
-            async move {
-                begun.begin();
-                work.await
-            },
-            T::failure,
-            None,
-        )
+        let work = Box::pin(work(looping));
+        let work = Box::pin(async move {
+            begun.begin();
+            work.await
+        });
+        self.spawn(id, scope, work, T::failure, None)
     }
 
     /// Starts a loop by name that runs `round`, then sleeps `interval` on the clock, for as long as its scope lasts. Its
@@ -516,7 +509,7 @@ impl Background {
         T: Send + 'static,
     {
         let id = self.register(name, false);
-        self.spawn(id, scope, work, |_| None, None)
+        self.spawn(id, scope, Box::pin(work), |_| None, None)
     }
 
     /// Starts one piece of work as `fork` does, that finishes once it has begun: a scope that closes, or an interrupt, waits
@@ -528,7 +521,7 @@ impl Background {
         T: Send + 'static,
     {
         let id = self.register(name, false);
-        self.spawn(id, scope, work, |_| None, Some(FINISHES_WITHIN))
+        self.spawn(id, scope, Box::pin(work), |_| None, Some(FINISHES_WITHIN))
     }
 
     /// Starts one piece of work by name in `scope` once the first screen is shown, in one round. Until then nothing of it
