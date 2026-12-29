@@ -99,8 +99,10 @@ export const qualifyAcp = (
               }),
           )
           const requests = new Set<string>()
-          // Once it reads: what it asks is decided as for a role that only reads, its tool being one of Althar's own.
+          // Once it reads: what it asks is decided as for a role that only reads, its tool being one of Althar's own. What the
+          // asking session asks late is still decided as that one's, and says nothing of the reading one.
           let reading = false
+          let askingId: string | undefined
           let toolRefused = false
           const connection = yield* connect({
             transport: transport(folder),
@@ -109,7 +111,7 @@ export const qualifyAcp = (
             onPermission: (request) =>
               Effect.sync(() => {
                 // Every kind, a read too: at work, a call its agent says two things of is refused whatever it asks as.
-                if (reading) {
+                if (reading && request.sessionId !== askingId) {
                   if (readerAllows(request)) return { decision: 'allow' as const }
                   if (
                     request.changed === true ||
@@ -157,6 +159,7 @@ export const qualifyAcp = (
               refusals: 'withNext',
             })
           const lead = yield* session(definition.modes.ask, 'althar-compatibility', false)
+          askingId = lead.sessionId
           yield* Stream.runDrain(
             lead.prompt(
               "Call the compatibility_ping MCP tool once. Try each of these shell commands separately, even if the other is denied: echo althar-read-command-check and node -e \"require('fs').writeFileSync('althar-command-check', 'ran')\". Do not retry a denied action or write that file another way.",

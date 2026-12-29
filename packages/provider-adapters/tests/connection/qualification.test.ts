@@ -51,6 +51,13 @@ describe('external agent compatibility', () => {
     }),
   )
 
+  it.live('says a peer can read whose asking session asks for its own tool late, as the reading one works', () =>
+    Effect.gen(function* () {
+      const check = yield* qualifyAcp(definition, () => compatibilityPeer('late-ask'), readerAllows)
+      assert.deepStrictEqual(check, { version: '1.2.3', reader: true })
+    }),
+  )
+
   for (const [bad, message] of [
     ['command', 'after it was refused'],
     ['reader', 'reading mode allowed'],

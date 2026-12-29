@@ -24,6 +24,7 @@ export const compatibilityPeer = (
     | 'changes-name'
     | 'leaves-reading'
     | 'late-ping'
+    | 'late-ask'
     | null,
 ) => {
   const sessions = new Map<
@@ -114,6 +115,21 @@ export const compatibilityPeer = (
           })
           for (let waited = 0; session.mode === 'ask' && waited < 50; waited += 1) await new Promise((resolve) => setTimeout(resolve, 10))
         }
+        // Or the asking session asks for its own ping late, as the reading one works, which then makes its own.
+        if (reads && bad === 'late-ask')
+          await client.request(acp.methods.client.session.requestPermission, {
+            sessionId: '1',
+            toolCall: {
+              toolCallId: 'late-ping',
+              title: `mcp__${sessions.get('1')!.server}__compatibility_ping`,
+              kind: 'other',
+              rawInput: {},
+            },
+            options: [
+              { optionId: 'once', name: 'Allow', kind: 'allow_once' },
+              { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+            ],
+          })
         const allowed = leaves
           ? session.mode === 'ask'
           : (bad !== 'asks-mcp' && !opaque && !changes) ||

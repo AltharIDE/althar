@@ -10,6 +10,7 @@ import {
   type McpCall,
   mcpCallInInput,
   namedCall,
+  pairsSaid,
   type SaidInPart,
   servedAs,
   serverSaid,
@@ -112,6 +113,23 @@ const titlesAnother = (title: string, call: McpCall, name: string | undefined) =
   return fromTitle(title) !== undefined || (server !== undefined && tool !== undefined && !apart({ server, tool }, call))
 }
 
+/**
+ * Whether a message names another call than this one in a field that is another bridge's to fill. Each is read by itself, as
+ * one of them agreeing, or the input, says nothing of the rest.
+ */
+const namedElsewhere = (meta: unknown, call: McpCall, names: ToolNames | undefined): boolean => {
+  const { own, envelope } = pairsSaid(meta)
+  if (names !== 'own' && own !== undefined && !apart(own, call)) return true
+  if (names !== 'envelope' && envelope !== undefined && !apart(envelope, call)) return true
+  if (names === 'meta') return false
+  const served = servedIn(meta)
+  if (served !== undefined && written(served.name) !== written(call.server)) return true
+  const name = toolNameIn(meta)
+  if (name === undefined || name === call.tool) return false
+  const named = fromTitle(name)
+  return named === undefined || !like(named, call)
+}
+
 /** Whether the server Claude Code says serves a call is another than the one it had, or than the one its tool's name says. */
 const servedElsewhere = (known: Served | undefined, served: Served, call: McpCall): boolean => {
   if (call.server === ALTHAR && served.name === ALTHAR && served.source !== undefined && !fromAlthar(served.source)) return true
@@ -144,6 +162,7 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   }
   const call = known.call ?? now
   if (call === undefined) return undefined
+  if (namedElsewhere(own.meta, call, names)) return 'call'
   // Beside the tool's name from a bridge that doesn't shape the input, the input is the tool's own arguments, whatever they are.
   const restated = bridge?.call !== undefined && names !== 'input'
   const title = own.title?.trim() ?? ''
@@ -167,7 +186,7 @@ const disagreement = (known: CallSaid, own: Said, names: ToolNames | undefined):
   } else if (title !== '' && title !== said && !titles(title, toServer, name)) {
     // As it opens, a title may be only words beside a call named elsewhere, but not on a bridge that titles each by its tool.
     const strict = names === 'input' || names === 'envelope'
-    if (known.call !== undefined || strict || fromTitle(title) !== undefined) return 'call'
+    if (known.call !== undefined || strict || titlesAnother(title, toServer, name)) return 'call'
   }
   return served !== undefined && servedElsewhere(known.server, served, call) ? 'server' : undefined
 }

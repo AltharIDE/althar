@@ -164,6 +164,12 @@ export const stated = (said: SaidInPart, names: ToolNames | undefined): { readon
   }
 }
 
+/** The server and tool Althar's own agent and Antigravity's bridge each name in a field of its own, whichever bridge sends them. */
+export const pairsSaid = (meta: unknown): { readonly own: McpCall | undefined; readonly envelope: McpCall | undefined } => ({
+  own: pairIn(record(record(meta)?.['althar'])?.['mcp']),
+  envelope: pairIn(record(meta)?.['mcp']),
+})
+
 /** The name forms agents title an MCP call with: `mcp__server__tool`, then Codex's older `mcp.server.tool`. */
 export const fromTitle = (title: string): McpCall | undefined => {
   const trimmed = title.trim()

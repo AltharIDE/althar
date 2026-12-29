@@ -70,6 +70,20 @@ const bridgeChanges: Partial<Record<Bridge, ReadonlyArray<Said>>> = {
   'by input': [elsewhere],
 }
 
+/** Another tool than `notes`' `list`, said in a field no bridge but its own fills, beside whatever else a message says. */
+const fields: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  'Claude Code’s, another tool': { claudeCode: { toolName: 'mcp__notes__update' } },
+  'Claude Code’s, a tool of its own': { claudeCode: { toolName: 'Bash' } },
+  'Claude Code’s, another server': { claudeCode: { mcpServer: { name: 'github', source: 'user' } } },
+  'Claude Code’s, a server another than its tool’s': {
+    claudeCode: { toolName: 'mcp__github__list', mcpServer: { name: 'notes', source: 'user' } },
+  },
+  'Althar’s own': { althar: { mcp: { server: 'notes', tool: 'update' } } },
+  'Antigravity’s': { mcp: { server: 'notes', tool: 'update' } },
+}
+/** The field each bridge names its own tools in, which it is judged by elsewhere. */
+const itsOwn: Partial<Record<Bridge, string>> = { meta: 'claudeCode', own: 'althar', envelope: 'mcp' }
+
 const idOnly: Said = {}
 const heard = (bridge: Bridge, messages: ReadonlyArray<Said>): ReadonlyArray<CallSaid> => {
   const each: Array<CallSaid> = []
@@ -112,6 +126,26 @@ describe('a call said to be something else', () => {
         }
       }
     })
+
+  it('is changed by another tool named in a field of another bridge’s, though the same message names the call as before', () => {
+    for (const bridge of BRIDGES) {
+      const open = opening[bridge]('notes', 'list')
+      const same = { claudeCode: { toolName: 'mcp__notes__list' }, althar: { mcp: { server: 'notes', tool: 'list' } } }
+      expect(
+        heard(bridge, [open, { ...open, meta: { ...same, ...(open.meta as object | undefined) } }]).at(-1)?.changed,
+        bridge,
+      ).toBeUndefined()
+      for (const [what, field] of Object.entries(fields)) {
+        if (itsOwn[bridge] !== undefined && itsOwn[bridge] in field) continue
+        const both: Said = { ...open, meta: { ...(open.meta as object | undefined), ...field } }
+        const of = (messages: ReadonlyArray<Said>) => heard(bridge, messages).map((call) => call.changed === true)
+        expect([of([open, both, idOnly]), of([both, idOnly])], `${bridge}, ${what}`).toEqual([
+          [false, true, true],
+          [true, true],
+        ])
+      }
+    }
+  })
 
   it('is changed for one of Althar’s own as for any other', () => {
     for (const bridge of ['meta', 'input', 'own', 'envelope'] as const)
@@ -183,6 +217,7 @@ describe('a call said to be something else', () => {
       ['envelope', { ...opening.envelope('althar', 'report_review'), kind: 'execute' }],
       ['input', { ...opening.input('notes', 'list'), title: 'git push' }],
       ['by title', { title: 'mcp__notes__list', input: { server: 'github', tool: 'merge_pull_request' } }],
+      ['by input', { ...opening['by input']('notes', 'list'), title: 'github: merge_pull_request' }],
     ]
     for (const [bridge, open] of cases)
       expect(
