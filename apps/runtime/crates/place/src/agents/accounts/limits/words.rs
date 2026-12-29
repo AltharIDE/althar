@@ -22,12 +22,14 @@ pub struct Face {
 }
 
 impl Face {
-    /// This computer's own, by the language its environment names; with none named, as the United States have it, which is
-    /// what Node takes.
-    pub fn here(env: &Variables) -> Self {
+    /// This computer's own, by the language its host says, as an app opened from a Mac's Finder has none in its
+    /// environment, else by the one its environment names; with none named, as the United States have it, which is what Node
+    /// takes.
+    pub fn here(language: Option<&str>, env: &Variables) -> Self {
         let named = ["LC_ALL", "LC_MESSAGES", "LANG"];
-        let named = named.into_iter().find_map(|name| env.said(name));
-        Self::of(TimeZone::system(), named.unwrap_or("en_US"))
+        let named = || named.into_iter().find_map(|name| env.said(name));
+        let language = language.or_else(named).unwrap_or("en_US");
+        Self::of(TimeZone::system(), language)
     }
 
     /// The one of a language and its country ("en_GB.UTF-8").

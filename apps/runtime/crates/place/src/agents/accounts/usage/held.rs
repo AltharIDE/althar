@@ -92,9 +92,15 @@ pub(super) fn past(resets_at: Option<&str>, now: i64) -> bool {
     resets_at.and_then(date_parse).is_some_and(|at| at <= now)
 }
 
-/// The windows a reading was kept with; refused where they can't be read.
+/// The windows a reading was kept with; refused where they can't be read. One of a kind this Althar doesn't know, kept by
+/// a newer one, is left out, and the account's others still count.
 pub(crate) fn kept_windows(kept: &str) -> Result<Vec<KeptWindow>, ReadError> {
-    serde_json::from_str(kept).map_err(|error| ReadError::unreadable("a plan's windows", error))
+    let kept: Vec<serde_json::Value> = serde_json::from_str(kept)
+        .map_err(|error| ReadError::unreadable("a plan's windows", error))?;
+    let known = kept
+        .into_iter()
+        .filter_map(|window| serde_json::from_value(window).ok());
+    Ok(known.collect())
 }
 
 /// The words of a source, as the store and the view have it.
@@ -287,4 +293,23 @@ pub(super) fn working(connection: &Connection, account_id: &str) -> Result<bool,
         )
         .optional()?;
     Ok(found.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaves_out_a_window_a_newer_althar_kept() {
+        let kept = r#"[
+            {"kind":"quarterly","usedPercent":100,"resetsAt":null},
+            {"kind":"weekly","usedPercent":40,"resetsAt":null,"observedAt":"2026-11-02T09:00:00.000Z"}
+        ]"#;
+        let kinds: Vec<_> = (kept_windows(kept).unwrap().iter())
+            .map(|one| (one.window.kind, one.observed_at.is_some()))
+            .collect();
+        assert_eq!(kinds, [(WindowKind::Weekly, true)]);
+        assert_eq!(kept_windows(r#"[{"kind":"quarterly"}]"#).unwrap().len(), 0);
+        assert!(kept_windows("no windows").is_err());
+    }
 }

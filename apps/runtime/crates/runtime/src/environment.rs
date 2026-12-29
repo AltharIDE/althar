@@ -17,6 +17,8 @@ pub struct Environment {
     pub worktrees: PathBuf,
     /// The Althar the app is.
     pub app_version: String,
+    /// The person's language and country ("en-GB"), which says how a time is written; none where the app doesn't say.
+    pub language: Option<String>,
     /// Where the agents run from.
     pub agents: AgentsGiven,
 }
@@ -42,6 +44,7 @@ impl Environment {
             app_version: set("ALTHAR_APP_VERSION")
                 .and_then(|version| version.into_string().ok())
                 .unwrap_or_else(|| "0.0.0".to_owned()),
+            language: set("ALTHAR_LANGUAGE").and_then(|language| language.into_string().ok()),
             agents: AgentsGiven::read(&variable),
         })
     }
@@ -136,6 +139,7 @@ mod tests {
         let set = |name: &str| match name {
             "ALTHAR_PROFILE" => Some("/p".into()),
             "ALTHAR_WORKTREES" => Some("/w".into()),
+            "ALTHAR_LANGUAGE" => Some("en-GB".into()),
             // Not there, so the default it is.
             "ALTHAR_CHOSEN_WORKTREES" => Some("/nowhere/at/all".into()),
             _ => None,
@@ -143,6 +147,7 @@ mod tests {
         let read = Environment::read(set).unwrap();
         assert_eq!(read.worktrees, PathBuf::from("/w"));
         assert_eq!(read.app_version, "0.0.0");
+        assert_eq!(read.language.as_deref(), Some("en-GB"));
         assert_eq!(read.database(), PathBuf::from("/p/althar.sqlite"));
         assert_eq!(
             Environment::read(|_| None).unwrap_err().to_string(),

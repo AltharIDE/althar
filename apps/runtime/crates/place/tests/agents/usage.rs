@@ -468,6 +468,16 @@ fn writes_the_time_as_the_computers_country_does() {
         };
         assert_eq!(when_words(later, now), words, "{language}");
     }
+    // The host's word goes before the environment's, which an app opened from a Mac's Finder has none of.
+    let env = |lang: &str| Variables::from_iter([("LANG".to_owned(), lang.to_owned())]);
+    for (said, env, halves) in [
+        (Some("en-GB"), env("en_US.UTF-8"), None),
+        (Some("en-GB"), Variables::none(), None),
+        (None, env("en_AU.UTF-8"), Some(("am", "pm"))),
+        (None, Variables::none(), Some(("AM", "PM"))),
+    ] {
+        assert_eq!(Face::here(said, &env).halves, halves, "{said:?}");
+    }
     let face = Face::of(TimeZone::UTC, "en_GB");
     let now = Now {
         at: crate::support::STARTS,

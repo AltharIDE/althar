@@ -21,6 +21,8 @@ use althar_kit::machine::spawner::Spawner;
 use althar_record::Ledger;
 use althar_rt_store::{ActError, Instance, Reads};
 
+use self::accounts::limits::words::Face;
+
 /// The agents there are, as the registry has them and with those the person connected, in the order they are shown: one
 /// list, which each of these modules looks in as it needs one (`Agents`, packages/runtime/src/store/instance/config.ts).
 /// Cloning it shares it.
@@ -108,6 +110,8 @@ pub struct Base {
     pub agents: Agents,
     /// This computer, and the environment Althar runs in.
     pub computer: Arc<Computer>,
+    /// The person's language and country, as its host said ("en-GB"); none where it didn't.
+    pub language: Option<Arc<str>>,
     /// Where what is theirs is kept.
     pub roots: Arc<Roots>,
     /// Starts their commands.
@@ -124,6 +128,11 @@ impl Base {
     /// The time.
     fn clock(&self) -> &SharedClock {
         self.background.clock()
+    }
+
+    /// How this computer tells it.
+    pub fn face(&self) -> Face {
+        Face::here(self.language.as_deref(), &self.computer.env)
     }
 }
 

@@ -300,6 +300,7 @@ mod tests {
             profile: profile.path().to_owned(),
             worktrees: "/w".into(),
             app_version: "0.0.0".into(),
+            language: None,
             agents: Default::default(),
         };
         not_started(&StartError::Store(error), &environment)

@@ -68,22 +68,18 @@ pub async fn suggested_coordinator(
     });
     let (thread_id, last, off) = read.await?;
     let sign_ins = &limits.parts().sign_ins;
-    // Never one the person turned off. Where the last is off, the first of the rest that can run here (installed, and not
-    // signed out), in the agents' order; with none, the first not off, which says it isn't available. One the person left on
-    // is kept as it was, available or not, as the judge then asks the person rather than another model.
+    // Never one the person turned off. Where there is no last, or it is off or gone, the first of the rest that can run here
+    // (installed, and not signed out), in the agents' order; with none, the first not off, which says it isn't available. One
+    // the person left on is kept as it was, available or not, as the judge then asks the person rather than another model.
     let mut on = base.agents.all();
     on.retain(|agent| !off.contains(&agent.id));
-    let last_off = last
-        .as_ref()
-        .is_some_and(|last| off.contains(&last.agent_id));
     let was = |agent: &&std::sync::Arc<Agent>| {
         last.as_ref().is_some_and(|last| last.agent_id == agent.id)
     };
     let mut entry = on.iter().find(was);
     // Where none of the rest can run, the one named is a fallback that failed those checks: never said to be available.
     let mut failed = false;
-    if last_off {
-        entry = None;
+    if entry.is_none() {
         for agent in &on {
             if limits.is_installed(agent).await
                 && sign_ins.of(&agent.id, false).await != SignInStatus::SignedOut

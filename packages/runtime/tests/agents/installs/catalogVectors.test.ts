@@ -119,6 +119,20 @@ const CASES: Readonly<Record<string, { readonly seed?: ReadonlyArray<string>; re
   'checked, where its program isn’t there': {
     opened: [[save(), { do: 'check', id: 'acp-example' }, { do: 'check', id: 'acp-example' }, save()]],
   },
+  'checked, where the result can’t be kept': {
+    opened: [
+      [
+        save(),
+        {
+          do: 'sql',
+          sql: `CREATE TRIGGER full BEFORE UPDATE ON settings WHEN NEW.value LIKE '%"state":"failed"%' BEGIN SELECT RAISE(ABORT, 'full'); END`,
+        },
+        { do: 'check', id: 'acp-example' },
+        { do: 'sql', sql: 'DROP TRIGGER full' },
+        { do: 'check', id: 'acp-example' },
+      ],
+    ],
+  },
   'left as it is while a conversation is open on it': {
     opened: [
       [

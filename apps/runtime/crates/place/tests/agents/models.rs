@@ -12,7 +12,7 @@ use althar_agents::system::Variables;
 use althar_kit::clock::Clock as _;
 use althar_record::json::Json;
 use althar_rt_place::agents::accounts::limits::off_route::{FreshRoute, RoutedWords};
-use althar_rt_place::agents::accounts::limits::words::{AgentOff, Face};
+use althar_rt_place::agents::accounts::limits::words::AgentOff;
 use althar_rt_place::agents::accounts::limits::{
     AccountRules, Choice, Limits, LimitsParts, Out, Pick, ProjectAccounts, Ranking, Room, Routed,
     Routing, Standing, Takeover, Unable, Why, WorkStands,
@@ -561,7 +561,7 @@ impl Run {
             }
             "usable" => {
                 let usable = usable_models(limits, &self.usage, given.as_str()).await?;
-                let face = Face::here(&ground.base.computer.env);
+                let face = ground.base.face();
                 let said = describe_models(&usable, STARTS, &face, COORDINATORS_USE);
                 let route = |asked: &Value| {
                     let agent = asked[1].as_str();

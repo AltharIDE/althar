@@ -472,9 +472,11 @@ const nearly = (preset: Preset, parts: PresetParts) => {
       ? null
       : parts.end === 'none'
         ? 'ending on its branch'
-        : parts.end === 'ready'
-          ? 'ending in a pull request ready for review'
-          : 'ending in a draft pull request',
+        : parts.end === 'here'
+          ? 'ending with nothing pushed'
+          : parts.end === 'ready'
+            ? 'ending in a pull request ready for review'
+            : 'ending in a draft pull request',
   ].filter((one) => one !== null)
   return differs.length === 1 ? (differs[0] ?? null) : null
 }

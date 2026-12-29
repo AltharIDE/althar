@@ -174,6 +174,7 @@ pub async fn begin(
         launch: standing.launch.id.as_str().into(),
         agents: Agents::new(theirs.agents),
         computer,
+        language: environment.language.as_deref().map(Arc::from),
         roots: Arc::new(roots),
         spawner: spawner.clone(),
         background: background.clone(),

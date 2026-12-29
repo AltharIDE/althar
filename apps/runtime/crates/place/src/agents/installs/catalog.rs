@@ -665,6 +665,15 @@ impl AgentCatalog {
         };
         if let Err(error) = self.persist(&result).await {
             tracing::warn!(%error, "Could not keep an ACP compatibility result");
+            // Never left checking: what the check found is gone, and the person may ask again.
+            let why = "The result of the compatibility check could not be kept. Check again.";
+            let unkept = Saved {
+                state: State::Unchecked,
+                reason: Some(why.to_owned()),
+                version: None,
+                ..result
+            };
+            self.held().put(unkept, None);
             return;
         }
         if let Some(version) = &result.version {

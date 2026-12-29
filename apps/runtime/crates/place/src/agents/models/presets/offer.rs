@@ -72,6 +72,7 @@ fn nearly(preset: &PresetParts, parts: &PresetParts) -> Option<&'static str> {
         .filter(|(theirs, own)| theirs != own)
         .map(|(_, own)| match own {
             TaskEnd::None => "ending on its branch",
+            TaskEnd::Here => "ending with nothing pushed",
             TaskEnd::Ready => "ending in a pull request ready for review",
             _ => "ending in a draft pull request",
         });

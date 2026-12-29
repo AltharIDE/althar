@@ -93,6 +93,7 @@ impl Ground {
             instance: Arc::new(instance()),
             agents: Agents::new(registry.agents().iter().cloned()),
             computer: Arc::new(computer),
+            language: None,
             launch: Arc::from(LAUNCH),
             roots: Arc::new(Roots {
                 accounts,

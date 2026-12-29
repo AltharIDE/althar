@@ -194,9 +194,11 @@ pub async fn usable_models(
     for model in &mut usable {
         best_first(&mut model.routes);
     }
+    // Those of no known maker after every maker's.
     usable.sort_by(|a, b| {
-        let maker = |one: &UsableModel| one.maker.clone().unwrap_or_else(|| "~".to_owned());
-        js::by_language(&maker(a), &maker(b))
+        let maker = |one: &UsableModel| one.maker.clone().unwrap_or_default();
+        (a.maker.is_none().cmp(&b.maker.is_none()))
+            .then_with(|| js::by_language(&maker(a), &maker(b)))
             .then_with(|| intelligence(b).total_cmp(&intelligence(a)))
             .then_with(|| js::by_language(&a.name, &b.name))
     });

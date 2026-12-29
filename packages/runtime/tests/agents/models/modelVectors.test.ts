@@ -773,6 +773,41 @@ describe.skipIf(process.platform === 'win32')('the agents’ models, as vectors'
     { facts: FACTS },
   )
 
+  case_(
+    'the coordinator, where none was used before or the last one is gone',
+    [
+      ['coordinator', PROJECT],
+      session(1, 'one-gone', '$codex0', 'x'),
+      ['coordinator', PROJECT],
+      ['off', { agentId: 'codex', off: true }],
+      ['off', { agentId: 'opencode', off: true }],
+      ['coordinator', PROJECT],
+    ],
+    { files: { 'home/claude-says': '{"loggedIn":false}' } },
+  )
+
+  case_('an account with a window a newer Althar kept, of a kind this one doesn’t know', [
+    ...OFFERS,
+    usage('$codex0', window(40, { kind: 'weekly' }), window(10, { kind: 'quarterly' })),
+    ['pick', { agentId: 'codex', model: SOL.id, projectId: PROJECT }],
+    ['nearlyOut', ['codex', PROJECT, SOL.id]],
+    ['rooms', PROJECT],
+    ...out('$codex0', 1, null),
+    ['out', 'codex', PROJECT],
+  ])
+
+  case_(
+    'a model of no known maker, after every maker’s',
+    [
+      ['offers', '$codex0', { models: [SOL] }],
+      ['offers', '$claude-code0', { models: [OPUS] }],
+      ['offers', '$opencode0', { models: [ZEN, GLM] }],
+      ['catalog', []],
+      ['usable', null],
+    ],
+    { facts: FACTS },
+  )
+
   case_('when a task’s parts are offered as a preset', [
     ['offer', offer(1)],
     ...own(1, plan({ agentId: 'codex', model: SOL.id })),
@@ -790,5 +825,13 @@ describe.skipIf(process.platform === 'win32')('the agents’ models, as vectors'
       own(n, plan({ agentId: 'claude-code', model: null }, { worksIn: 'checkout', end: 'none', endChosen: true })),
     ),
     ['offer', offer(9)],
+  ])
+
+  case_('a preset offered for work that stays here', [
+    ...[1, 2, 3].flatMap((n) => [
+      ...own(n, plan({ agentId: 'codex', model: SOL.id }, { here: true, end: null, endChosen: true }, null)),
+      ['sql', `UPDATE tasks SET shelf = 'scratch' WHERE id = '${one('task', n)}'`] as const,
+    ]),
+    ['offer', offer(3)],
   ])
 })
