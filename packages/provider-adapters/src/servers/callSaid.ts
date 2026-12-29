@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import type * as acp from '@agentclientprotocol/sdk'
 
 import {
@@ -193,6 +195,19 @@ export const overtakes = (before: CallSaid, heard: CallSaid): boolean => {
   const does = ({ title, kind, rawInput, locations, call, server }: CallSaid) =>
     JSON.stringify([title, kind, rawInput, locations, call, server])
   return before.changed !== true || does(before) !== does(heard)
+}
+
+/**
+ * Whether a message gives a call other arguments than the request being decided showed: one of another value, or one it
+ * didn't show. One left out counts too, but for Claude Code's bridge: it may ask, with the whole input, before it has sent
+ * on the parts the input streamed in, each of them some of its fields whole.
+ */
+export const replacesArguments = (shown: unknown, now: unknown, names: ToolNames | undefined): boolean => {
+  if (now === undefined || now === null) return false
+  const asked = shown ?? {}
+  if (!isRecord(asked) || !isRecord(now)) return !isDeepStrictEqual(asked, now)
+  if (names !== 'meta' && Object.keys(asked).some((key) => !(key in now))) return true
+  return Object.entries(now).some(([key, value]) => !(key in asked) || !isDeepStrictEqual(asked[key], value))
 }
 
 /** The call to one of the person's servers a call is, for the rules and the thread: none where it only reads as one of Althar's. */

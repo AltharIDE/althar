@@ -772,7 +772,9 @@ describe('AgentConnection', () => {
                   const session = yield* connection.newSession({ cwd: '/tmp', mode: 'ask' })
                   const events = yield* session.prompt(prompt).pipe(
                     Stream.tap((event) =>
-                      event._tag === 'ToolCallUpdate' && event.status !== 'completed' ? Deferred.succeed(answered, undefined) : Effect.void,
+                      event._tag === 'ToolCallUpdate' && (event.status !== 'completed' || prompt === scenarios.heldThenEndedThenAnother)
+                        ? Deferred.succeed(answered, undefined)
+                        : Effect.void,
                     ),
                     Stream.runCollect,
                   )
@@ -781,6 +783,7 @@ describe('AgentConnection', () => {
                     said: text(events),
                     dropped: yield* Ref.get(dropped),
                     changed: (yield* Ref.get(permissions)).map((one) => one.changed),
+                    inputs: (yield* Ref.get(permissions)).map((one) => one.rawInput),
                   }
                 }),
               decide,
@@ -789,15 +792,22 @@ describe('AgentConnection', () => {
         const more = yield* held(scenarios.heldThenMore)
         assert.deepStrictEqual([more.decisions, more.dropped, more.changed], [['allow'], 0, [undefined]])
         assert.include(more.said, 'chosen=allow-once,none')
+        // Ended while it waited, and answered: nothing of it is kept, so another call begun by its id is judged by its own words.
+        const ended = yield* held(scenarios.heldThenEndedThenAnother)
+        assert.deepStrictEqual([ended.decisions, ended.dropped, ended.changed], [['allow', 'allow'], 0, [undefined, undefined]])
+        assert.deepStrictEqual(ended.inputs, [{ page: 1 }, undefined])
         for (const [prompt, changed] of [
           [scenarios.heldThenChanged, [undefined, true]],
           [scenarios.heldChangedThenChanged, [true, true]],
           [scenarios.heldThenEndedAndChanged, [undefined, true]],
           [scenarios.heldThenAskedAnew, [undefined, true]],
+          // The same call still, only not what was asked about: asked again, by the rules, as what it is now.
+          [scenarios.heldThenOtherArgument, [undefined, undefined]],
         ] as const) {
           const met = yield* held(prompt)
           assert.deepStrictEqual([met.decisions.toSorted(), met.dropped, met.changed], [['allow', 'reject'], 1, [...changed]], prompt)
           assert.match(met.said, /chosen=(?!allow|withdrawn)[\w-]+,allow-once/, prompt)
+          if (prompt === scenarios.heldThenOtherArgument) assert.deepStrictEqual(met.inputs, [{ page: 1 }, { page: 2 }])
         }
       }),
     )

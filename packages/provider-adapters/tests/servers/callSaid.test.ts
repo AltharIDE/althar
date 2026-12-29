@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { type CallSaid, heardOf, personsCallOf, type Said } from '../../src/servers/callSaid'
+import { type CallSaid, heardOf, personsCallOf, replacesArguments, type Said } from '../../src/servers/callSaid'
 import { ownToolAsked, type ToolNames } from '../../src/servers/mcpCalls'
 
 /*
@@ -295,4 +295,24 @@ describe('a call its agent only says more of', () => {
     it(`is never changed: ${what}`, () => {
       expect(heard(bridge, messages).map((call) => call.changed)).toEqual(messages.map(() => undefined))
     })
+})
+
+describe('arguments other than a request was shown', () => {
+  const shown = { number: 1, method: { squash: true }, dry_run: true }
+  it('are any of another value, or added, and any left out but where a bridge streams them', () => {
+    for (const names of ['meta', 'input', 'own', 'envelope', undefined] as const) {
+      const replaces = (now: unknown) => replacesArguments(shown, now, names)
+      // The same, however its fields are ordered, and nothing said of them.
+      expect(replaces({ dry_run: true, method: { squash: true }, number: 1 })).toBe(false)
+      expect([replaces(undefined), replaces(null), replacesArguments(undefined, {}, names)]).toEqual([false, false, false])
+      expect(replaces({ ...shown, number: 2 })).toBe(true)
+      expect(replaces({ ...shown, method: { squash: false } })).toBe(true)
+      expect(replaces({ ...shown, force: true })).toBe(true)
+      expect(replacesArguments(undefined, { number: 1 }, names)).toBe(true)
+      expect(replaces('number=2')).toBe(true)
+      // Claude Code's bridge may ask before it has sent on the parts its input came in, each whole fields of it.
+      expect([replaces({}), replaces({ number: 1 })]).toEqual(names === 'meta' ? [false, false] : [true, true])
+      expect(replaces({ number: 2 })).toBe(true)
+    }
+  })
 })

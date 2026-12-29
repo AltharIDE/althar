@@ -24,7 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { type CallSaid, heardOf, overtakes, personsCallOf, type Said } from '../servers/callSaid'
+import { type CallSaid, heardOf, overtakes, personsCallOf, replacesArguments, type Said } from '../servers/callSaid'
 import { altharToolOf, type McpCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
@@ -546,17 +546,22 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       return found
     }
 
-    /** The requests about each call still being decided, by session and call: each entry refuses its request. */
-    const undecided = new Map<string, Set<() => void>>()
+    /** The requests about each call still being decided, by session and call: what each was shown of its arguments, and how it is refused. */
+    const undecided = new Map<string, Set<{ readonly shown: unknown; readonly refuse: () => void }>>()
+    /** The calls that ended while a request about them was still being decided: forgotten once the last of those is. */
+    const endedUndecided = new Set<string>()
     /**
-     * What is known of a call once a message has said its part. Where that makes it something else than was asked about, what
-     * is still being decided is refused at once, so no answer to what it was lets through what it became.
+     * What is known of a call once a message has said its part. Where that makes it something else than was asked about, or
+     * the same tool given other arguments, what is still being decided is refused at once, so no answer to what it was lets
+     * through what it became. A call that never was an MCP call is held to neither (`servers/callSaid.ts`).
      */
     const heardNow = (key: string, own: Said): CallSaid => {
       const before = calls.get(key) ?? {}
       const heard = heardOf(before, own, names)
       calls.set(key, heard)
-      if (overtakes(before, heard)) for (const refuse of [...(undecided.get(key) ?? [])]) refuse()
+      const overtaken = overtakes(before, heard)
+      for (const { shown, refuse } of [...(undecided.get(key) ?? [])])
+        if (overtaken || (heard.call !== undefined && replacesArguments(shown, own.input, names))) refuse()
       return heard
     }
 
@@ -623,8 +628,9 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         })
         dropped.abort()
       }
-      const deciding = undecided.get(callKey) ?? new Set<() => void>()
-      undecided.set(callKey, deciding.add(refuse))
+      const deciding = undecided.get(callKey) ?? new Set()
+      const undecidedHere = { shown: request.rawInput, refuse }
+      undecided.set(callKey, deciding.add(undecidedHere))
       // A decision that fails is a rejection: nothing runs that Althar did not allow.
       return Effect.runPromiseWith(context)(options.onPermission(request), { signal: dropped.signal })
         .then(answer, () =>
@@ -633,8 +639,11 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         .then((response) => overtaken ?? response)
         .finally(() => {
           pending.delete(drop)
-          deciding.delete(refuse)
-          if (deciding.size === 0 && undecided.get(callKey) === deciding) undecided.delete(callKey)
+          deciding.delete(undecidedHere)
+          if (deciding.size === 0) {
+            undecided.delete(callKey)
+            if (endedUndecided.delete(callKey)) calls.delete(callKey)
+          }
           fromAgent.removeEventListener('abort', drop)
         })
     }
@@ -761,10 +770,13 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       if (heard.changed === true) takeBack(sessionId, update.toolCallId, personsCallOf(heard))
       if (update.status === 'completed' || update.status === 'failed') {
         // Kept while a request about it is still being decided, so its id begun again as something else is heard as that.
-        if (!undecided.has(key)) calls.delete(key)
+        if (undecided.has(key)) endedUndecided.add(key)
+        else calls.delete(key)
         shownAs.delete(key)
         return heard.changed === true
       }
+      // Its id begins a call again: that one is kept until it ends.
+      if (update.sessionUpdate === 'tool_call') endedUndecided.delete(key)
       const shown =
         update.sessionUpdate === 'tool_call' && heard.changed !== true
           ? altharToolOf({ ...own, title: update.title }, names, offered)
@@ -976,7 +988,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
               sessions.delete(response.sessionId)
               waiting.delete(response.sessionId)
               said.delete(response.sessionId)
-              for (const kept of [calls, shownAs])
+              for (const kept of [calls, shownAs, endedUndecided])
                 for (const key of kept.keys()) if (key.startsWith(`${response.sessionId}\u0000`)) kept.delete(key)
               yield* Queue.shutdown(state.inbox)
               if (info.closeSession && !connection.signal.aborted) {

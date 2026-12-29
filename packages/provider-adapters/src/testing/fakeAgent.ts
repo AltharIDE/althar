@@ -195,6 +195,10 @@ export const scenarios = {
   heldChangedThenChanged: 'held-changed-then-changed',
   /** As `heldThenChanged`, where the call is said to have ended first, and another begins by its id. */
   heldThenEndedAndChanged: 'held-then-ended-and-changed',
+  /** As `heldThenChanged`, where the same tool is said to be given another value for its argument. */
+  heldThenOtherArgument: 'held-then-other-argument',
+  /** Asks for a tool and says the call has ended while it still waits; once answered, another call begins by its id, and asks. */
+  heldThenEndedThenAnother: 'held-then-ended-then-another',
   /** As `heldThenChanged`, said by a second request made while the first still waits. */
   heldThenAskedAnew: 'held-then-asked-anew',
   /** Begins a call to a tool of a server named as Althar's that the project's own configuration defines, and completes it without asking. */
@@ -3274,6 +3278,8 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         case scenarios.heldThenChanged:
         case scenarios.heldChangedThenChanged:
         case scenarios.heldThenEndedAndChanged:
+        case scenarios.heldThenOtherArgument:
+        case scenarios.heldThenEndedThenAnother:
         case scenarios.heldThenAskedAnew: {
           const toolCallId = `call-19-${Date.now()}`
           const began = { toolCallId, title: 'mcp__notes__list', kind: 'other' as const, rawInput: { page: 1 } }
@@ -3290,12 +3296,26 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           }
           const gate = text.slice(scenario.length + 1)
           while (gate !== '' && !existsSync(gate)) await pause(10)
+          if (scenario === scenarios.heldThenEndedThenAnother) {
+            await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+            const first = await held
+            await update({ sessionUpdate: 'tool_call', ...other, status: 'pending' })
+            await say(`chosen=${first},${await ask({ toolCallId }, permissionOptions(false))}`)
+            return ended()
+          }
           if (scenario === scenarios.heldThenEndedAndChanged)
             await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
           await update(
             scenario === scenarios.heldThenEndedAndChanged
               ? { sessionUpdate: 'tool_call', ...other, status: 'pending' }
-              : { sessionUpdate: 'tool_call_update', ...(scenario === scenarios.heldThenMore ? { ...began, status: 'pending' } : other) },
+              : {
+                  sessionUpdate: 'tool_call_update',
+                  ...(scenario === scenarios.heldThenMore
+                    ? { ...began, status: 'pending' }
+                    : scenario === scenarios.heldThenOtherArgument
+                      ? { ...began, rawInput: { page: 2 } }
+                      : other),
+                },
           )
           const first = await held
           await say(`chosen=${first},${scenario === scenarios.heldThenMore ? 'none' : await ask({ toolCallId }, permissionOptions(false))}`)
