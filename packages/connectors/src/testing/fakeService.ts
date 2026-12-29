@@ -300,6 +300,8 @@ export interface FakeControls {
   reopen(number: number): void
   /** Someone marks a draft ready on the host itself. */
   readyByHand(number: number): void
+  /** Someone puts a change back in draft on the host itself. */
+  draftByHand(number: number): void
   /**
    * Reading a change answers it as it stands now, until `catchUp`, whatever
    * happens to it meanwhile: as a host's replicas can, for a moment after it
@@ -1550,6 +1552,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     close: (number) => update(number, { state: 'closed' }),
     reopen: (number) => update(number, { state: 'open' }),
     readyByHand: (number) => update(number, { draft: false }),
+    draftByHand: (number) => update(number, { draft: true }),
     lagReads: () => void (lagged = [...changes]),
     catchUp: () => void (lagged = null),
     landLater: () => void (landsLater = true),

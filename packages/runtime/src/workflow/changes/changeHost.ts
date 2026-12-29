@@ -856,18 +856,23 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const { link, snapshot, host, repository } = yield* current(taskId, url)
       if (!snapshot.draft || snapshot.state !== 'open') return
       const read = yield* host.change(repository, snapshot.number)
-      const ready = yield* outward({
-        projectId: link.projectId,
-        subject: { type: 'external_link', id: link.id },
-        target: `${host.product}:${snapshot.repository.join('/')}`,
-        operation: 'mark_ready',
-        key: `mark_ready:${link.id}`,
-        request: { number: snapshot.number },
-        retryable: true,
-        perform: host.markReady(repository, read),
-        encode: (answer) => answer,
-        decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(ChangeRequest)(kept)),
-      })
+      if (read.state !== 'open') return yield* seenNow(link, snapshot, read)
+      // Marked ready on its host meanwhile, it is as the host has it. Put back in draft since it was marked ready here, marking
+      // it again is another mark.
+      const ready = !read.draft
+        ? read
+        : yield* outward({
+            projectId: link.projectId,
+            subject: { type: 'external_link', id: link.id },
+            target: `${host.product}:${snapshot.repository.join('/')}`,
+            operation: 'mark_ready',
+            key: `mark_ready:${link.id}:${read.updatedAt}`,
+            request: { number: snapshot.number },
+            retryable: true,
+            perform: host.markReady(repository, read),
+            encode: (answer) => answer,
+            decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(ChangeRequest)(kept)),
+          })
       yield* saveSnapshot(link, { ...snapshot, draft: ready.draft, state: ready.state }, 'changeHost.markReady')
     })
 
