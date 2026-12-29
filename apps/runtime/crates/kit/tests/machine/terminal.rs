@@ -137,6 +137,9 @@ mod unix {
 
     #[tokio::test]
     async fn letting_go_of_a_terminal_hangs_up_its_shell_and_what_runs_in_front() {
+        // As one that `nohup` started: deaf to a hang-up, and so would be what it starts.
+        // SAFETY: it changes only what this process does of a signal none sends it.
+        unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
         let at = folder();
         let mut terminal = open(&starts("/bin/sh", &["-i"], at.path())).unwrap();
         // In front, and in a group of its own, as a shell with its keys starts each program.

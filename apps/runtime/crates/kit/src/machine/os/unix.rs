@@ -26,12 +26,17 @@ pub(crate) fn lead_session(command: &mut Command) {
 }
 
 /// Starts the command in a session of its own whose terminal is its input, so keys typed there reach what runs in front of
-/// it, and it is told as the terminal goes.
+/// it, and it is told as the terminal goes: also where Althar was itself started deaf to that, as by `nohup`, which a
+/// program hands on to those it starts.
 pub(crate) fn lead_terminal(command: &mut Command) {
-    // SAFETY: the closure runs in the child between fork and exec, its input in place; it calls only setsid and ioctl,
-    // which are system calls with no locks, and allocates nothing.
+    // SAFETY: the closure runs in the child between fork and exec, its input in place; it calls only signal, setsid and
+    // ioctl, which are system calls with no locks, and allocates nothing.
     unsafe {
         command.pre_exec(|| {
+            // Those a system hasn't, or lets nobody change, say so and stay.
+            for signal in 1..=64 {
+                libc::signal(signal, libc::SIG_DFL);
+            }
             rustix::process::setsid()?;
             Ok(rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?)
         });
