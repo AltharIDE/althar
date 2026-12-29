@@ -1,0 +1,49 @@
+name: device trial, Android
+
+# Whether an Android emulator on Linux, drawn and driven by scrcpy's server, holds up as a task's device (DEV-164,
+# apps/device/trial). As device-trial.yml: on this branch alone, with no secret, and gone before it is merged.
+on:
+  push:
+    branches: [claude/inspiring-ramanujan-kthmoj]
+    paths: ['apps/device/trial/android/**', 'apps/device/trial/android.ts', '.github/workflows/device-trial-android.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-trial-android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: system-images;android-35;google_apis;x86_64
+  SCRCPY: 3.3.4
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - name: Let this user use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: The emulator, its system and scrcpy's server
+        run: |
+          curl -fsSLo scrcpy-server "https://github.com/Genymobile/scrcpy/releases/download/v$SCRCPY/scrcpy-server-v$SCRCPY" & fetched=$!
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$IMAGE" > sdk.log || { tail -20 sdk.log; exit 1; }
+          wait "$fetched"
+          sha256sum scrcpy-server
+      - run: node apps/device/trial/android.ts scrcpy-server "$SCRCPY" "$IMAGE" trial-results
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: android
+          path: |
+            trial-results/*.json
+            trial-results/*.png
