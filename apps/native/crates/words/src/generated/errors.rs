@@ -355,6 +355,7 @@ pub struct ErrorsGeneralCantMerge {
     pub(crate) moved: fn(&Merge<'_>) -> String,
     pub(crate) missing: fn() -> Option<String>,
     pub(crate) nothing: fn(&Merge<'_>) -> String,
+    pub(crate) astray: fn(&Merge<'_>) -> String,
     pub(crate) unknown: fn() -> Option<String>,
 }
 impl ErrorsGeneralCantMerge {
@@ -404,6 +405,10 @@ impl ErrorsGeneralCantMerge {
 
     pub fn nothing(&self, arg0: &Merge<'_>) -> String {
         crate::js::Whole::whole((self.nothing)(arg0))
+    }
+
+    pub fn astray(&self, arg0: &Merge<'_>) -> String {
+        crate::js::Whole::whole((self.astray)(arg0))
     }
 
     pub fn unknown(&self) -> Option<String> {

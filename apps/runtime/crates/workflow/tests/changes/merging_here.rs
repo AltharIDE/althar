@@ -120,6 +120,7 @@ fn cant(merged: Result<(), Failed>) -> (MergeRefusal, String, Vec<String>, Strin
             into,
             files,
             detail,
+            ..
         } => (why, into.unwrap_or_default(), files, detail),
         other => panic!("another refusal: {other:?}"),
     }

@@ -150,6 +150,7 @@ const made = (error: unknown): unknown => {
         ...(text(error, 'into') === '' ? {} : { into: text(error, 'into') }),
         files: Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string') : [],
         detail: text(error, 'detail'),
+        ...some('change', text(error, 'change')),
       }
     }
     case 'NotInWorkspace': {

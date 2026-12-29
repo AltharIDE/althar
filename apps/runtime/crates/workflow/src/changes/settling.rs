@@ -100,6 +100,8 @@ struct Left {
     open: Vec<String>,
     /// The repositories with none whose branch isn't in their default branch.
     unmerged: Vec<String>,
+    /// The merged ones whose work isn't where it is to go (`destinations.rs`), in words.
+    astray: Vec<String>,
     /// The commits after a merged one, in none yet: a new one takes them.
     after: usize,
 }
@@ -120,6 +122,7 @@ impl Left {
                 counted(several.len(), "pull request")
             )),
         }
+        parts.extend(self.astray.iter().cloned());
         if self.after > 0 {
             parts.push(format!(
                 "{} in no pull request",
@@ -247,10 +250,9 @@ impl Listening {
                 });
             left.after = commits_in(&self.git, &reading.await?).await?;
         }
-        Ok((
-            left,
-            seen.iter().any(|one| one.state() == ChangeState::Merged),
-        ))
+        let some_merged = seen.iter().any(|one| one.state() == ChangeState::Merged);
+        left.astray = self.astray(task_id, seen).await?;
+        Ok((left, some_merged))
     }
 
     /// A task is done once each of its repositories is merged: its pull request merged, or, where it has none, its branch in

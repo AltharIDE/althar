@@ -937,7 +937,6 @@ export class Changes extends Context.Service<
         behindAny,
         bottomUp,
         branchRepositoryOf,
-        bringInWaiting,
         close,
         conflictHere,
         edit,
@@ -948,6 +947,7 @@ export class Changes extends Context.Service<
         lastSetBody,
         markReady,
         merge,
+        mergeFollows,
         mergeHere,
         mergeNote,
         nextOpening,
@@ -964,10 +964,10 @@ export class Changes extends Context.Service<
         replace,
         reply,
         repositoriesHere,
-        retargetAbove,
         seenNow,
         sentTo,
         settleAsked,
+        stackOf,
         stampMerged,
         tipBeforePush,
         waitingOn,
@@ -1060,7 +1060,6 @@ export class Changes extends Context.Service<
         askedOf,
         baseMoved,
         behindAny,
-        bringInWaiting,
         get checked(): ChangeListeningDependencies['checked'] {
           return checked
         },
@@ -1078,18 +1077,15 @@ export class Changes extends Context.Service<
         get lookAt(): ChangeListeningDependencies['lookAt'] {
           return lookAt
         },
+        mergeFollows,
         mergeNote,
         pushTargetOf,
-        retargetAbove,
         saveClosed,
         saveSnapshot,
         scope,
         sentTo,
         sessions,
         settleAsked,
-        get settleIfDone(): ChangeListeningDependencies['settleIfDone'] {
-          return settleIfDone
-        },
         stampMerged,
         stuckAfter,
         get taken(): ChangeListeningDependencies['taken'] {
@@ -1964,7 +1960,9 @@ export class Changes extends Context.Service<
           provide(
             locked(taskId)(
               Effect.gen(function* () {
-                const { link, snapshot } = yield* current(taskId, url)
+                // What the person saw, before anything below goes up: this one, and each beneath it in its stack.
+                const stack = yield* stackOf(taskId, url)
+                const heads = new Map(stack.map(({ snapshot }) => [snapshot.url, snapshot.headSha ?? null]))
                 // What its lead did on its worker comes back first, and goes up as its turn's end would send it, where the project's
                 // rules push it and nothing holds it: merged without it, the pull request would leave it out unseen. Gone up, the
                 // pull request's head is past what the person saw, and they are told so.
@@ -1972,8 +1970,9 @@ export class Changes extends Context.Service<
                 yield* pushLeft(taskId)
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
-                if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
-                yield* merge(taskId, head, url, bypassQueue)
+                for (const { link, snapshot } of stack)
+                  if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
+                yield* merge(taskId, head, url, { bypassQueue: bypassQueue === true, heads })
               }),
             ),
           ),
@@ -1993,7 +1992,7 @@ export class Changes extends Context.Service<
                 if (snapshot.state !== 'open') return
                 yield* backFirst(taskId)
                 const read = yield* host.change(repository, snapshot.number)
-                yield* merge(taskId, read.headSha ?? snapshot.headSha ?? '', url, false, stands)
+                yield* merge(taskId, read.headSha ?? snapshot.headSha ?? '', url, { stands })
               }),
             ),
           ),

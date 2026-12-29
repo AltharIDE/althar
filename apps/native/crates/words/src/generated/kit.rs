@@ -4652,8 +4652,8 @@ impl BoardCardText {
 /// `kit.board.boardCard.kind`
 #[derive(Clone, Copy)]
 pub struct KitBoardBoardCardKind {
-    pub review: &'static str,
     pub change: &'static str,
+    pub review: &'static str,
     pub plain: &'static str,
 }
 

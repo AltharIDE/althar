@@ -166,6 +166,7 @@ impl From<Cant> for Failed {
             into,
             files,
             detail,
+            change: None,
         };
         match why {
             MergeRefusal::Missing => ActError::Said {

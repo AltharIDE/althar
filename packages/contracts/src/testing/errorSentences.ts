@@ -61,6 +61,7 @@ const MERGE_INTO = {
   moved: 'a.ts moved meanwhile. Merge again.',
   missing: undefined,
   nothing: "Its work is already in main: there's nothing to merge.",
+  astray: 'It goes into a.ts, not main. Point it at main on its host, then merge again.',
 } as const
 
 /** The same, with no branch named and no files, only what it is about. */
@@ -77,6 +78,7 @@ const MERGE_BARE = {
   moved: 'main moved meanwhile. Merge again.',
   missing: undefined,
   nothing: "Its work is already in the default branch: there's nothing to merge.",
+  astray: 'It goes into main, not the default branch. Point it at the default branch on its host, then merge again.',
 } as const
 
 /** A pull request with nothing to open, the files it concerns named. */
@@ -1241,6 +1243,10 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   {
     code: { _tag: 'CantMerge', why: 'untracked', into: 'web’s main', files: ['src/new.ts'], detail: '/code/web' },
     said: 'Your web’s main checkout has an untracked file in the way: new.ts.',
+  },
+  {
+    code: { _tag: 'CantMerge', why: 'astray', into: 'main', files: [], detail: 'althar/lane-heights', change: 'PR #12' },
+    said: 'PR #12 goes into althar/lane-heights, not main. Point it at main on its host, then merge again.',
   },
   // New with it: a client released before it reads the same sentence as the workspace's message.
   ...byWhy(

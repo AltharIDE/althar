@@ -302,6 +302,7 @@ impl Listening {
                 "draft" => change.draft,
             },
             retryable: true,
+            again: None,
         };
         let performing = host.open_change(&going.repository, &change);
         let opened: ChangeRequest = (self.outside)
@@ -461,6 +462,7 @@ impl Listening {
             key: format!("link_issue:{}:{}", linked.id, link.url),
             request: fields! { "url" => link.url.as_str() },
             retryable: true,
+            again: None,
         };
         let asking = async { tracker.link(&issue, link).await.map(|()| true) };
         self.outside.act(linking, None, |_| true, asking).await?;

@@ -261,7 +261,7 @@ describe('a coordinator’s card asking to move a task, made before moves went a
 
 describe('what an agent is told when a merge or push doesn’t go', () => {
   it('says each reason a branch can’t merge here, and each a push is refused', () => {
-    const merge = (why: CantMerge['why'], more: Partial<{ into: string; files: ReadonlyArray<string> }> = {}) =>
+    const merge = (why: CantMerge['why'], more: Partial<{ into: string; files: ReadonlyArray<string>; change: string }> = {}) =>
       cantMerge('fix-it', new CantMerge({ taskId: 't', why, detail: 'the checkout', ...more }))
     assert.match(merge('pull_request'), /merge_pull_request merges it/)
     assert.strictEqual(merge('settled'), 'fix-it is settled already.')
@@ -278,6 +278,8 @@ describe('what an agent is told when a merge or push doesn’t go', () => {
     assert.match(merge('moved'), /moved while it merged: nothing was merged/)
     assert.strictEqual(merge('missing'), 'fix-it has no the checkout here to merge into.')
     assert.strictEqual(merge('nothing', { into: 'main' }), 'fix-it has nothing to merge: its work is already in main.')
+    assert.match(merge('astray', { into: 'main', change: 'PR #2' }), /^PR #2 goes into the checkout on its host, not main/)
+    assert.match(merge('astray'), /^Its pull request goes into the checkout on its host, not its default branch/)
 
     assert.match(
       pushRefused(new PushRefused({ taskId: 't', why: 'behind', remote: 'origin/main' })),

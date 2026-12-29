@@ -138,6 +138,7 @@ fn moved_on() -> Failed {
         into: None,
         files: Vec::new(),
         detail: String::new(),
+        change: None,
     }
     .into()
 }

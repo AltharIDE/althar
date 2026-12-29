@@ -1719,8 +1719,8 @@ pub(crate) const KIT: Kit = Kit {
         },
         board_card: BoardCardText {
             kind: KitBoardBoardCardKind {
-                review: "Review",
                 change: "",
+                review: "Review",
                 plain: "",
             },
             local: crate::generated::en::kit::board::board_card_local,

@@ -1578,6 +1578,8 @@ open_literals! {
 pub struct ErrorCodeCantMerge {
     #[serde(rename = "_tag")]
     pub tag: Lit<{ lit::CANT_MERGE }>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
     pub detail: String,
     pub files: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1603,6 +1605,7 @@ open_literals! {
         Moved = "moved",
         Missing = "missing",
         Nothing = "nothing",
+        Astray = "astray",
     }
 }
 

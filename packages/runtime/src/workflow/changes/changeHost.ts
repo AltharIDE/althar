@@ -14,9 +14,9 @@ import {
 import { type ActorId, type ChangeTarget, Ids, type ProjectId, newId } from '@althar/domain'
 import type { CommandIdReused, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import type { PermissionRequest } from '@althar/provider-adapters'
-import { Clock, Deferred, Effect, Option, Ref, Schema, type Scope } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect, Option, Ref, Schema, type Scope } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
-import { SqlClient, type SqlError } from 'effect/sql'
+import { SqlClient, SqlError } from 'effect/sql'
 import { touchCard, touchTask } from '../../store/threads/cards'
 import {
   type Askable,
@@ -37,6 +37,7 @@ import {
   sourceOf,
   refusalOf,
 } from './changeRecords'
+import { destinationOf, strays } from './destinations'
 import { onItsBranch } from './itsBranch'
 import { hostName } from '../../connections/codeHosts/checkLogs'
 import type { Conflict, FailedChecks } from '../conflicts/conflicts'
@@ -47,7 +48,7 @@ import { envelope } from '../../store/records/envelope'
 import {
   CantMerge,
   ChangedSinceSeen,
-  type GitFailed,
+  GitFailed,
   type NoRoom,
   NotFound,
   OutwardUncertain,
@@ -256,6 +257,16 @@ export interface ChangeHostDependencies {
   >
   readonly urlsOf: (taskId: string) => Effect.Effect<Snapshot[], SqlError.SqlError, SqlClient.SqlClient>
   readonly wakeNow: (taskId: string | null) => void
+}
+
+/**
+ * Whether what stopped a pull request being pointed elsewhere passes, so it is tried again rather than said: only its host's
+ * own refusal, or no connection to ask through, is the person's to do something about.
+ */
+const passes = (cause: Cause.Cause<unknown>): boolean => {
+  const failed = Option.getOrUndefined(Cause.findErrorOption(cause))
+  if (failed instanceof ConnectorFailed) return !['forbidden', 'not_found', 'rejected'].includes(failed.reason)
+  return failed === undefined || failed instanceof SqlError.SqlError || failed instanceof GitFailed
 }
 
 export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
@@ -884,38 +895,42 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    * looks again. Merged, as the host's answer to the merge says, its task
    * settles then: reading it back can still say open for a moment, and
    * what was said on it last is listened to after, not before.
+   *
+   * Those it is stacked on merge first, each at the head in `heads`, as
+   * Althar showed them when the person pressed; without it, as they are.
    */
   const merge = (
     taskId: string,
     head: string,
-    url?: string,
-    bypassQueue = false,
-    stands?: Effect.Effect<void, unknown>,
+    url: string | undefined,
+    how: {
+      readonly bypassQueue?: boolean
+      readonly stands?: Effect.Effect<void, unknown> | undefined
+      readonly heads?: ReadonlyMap<string, string | null>
+    } = {},
   ): Effect.Effect<void, unknown, Store> =>
     Effect.gen(function* () {
+      const { bypassQueue = false, stands, heads } = how
       const { link, snapshot, host, repository } = yield* current(taskId, url)
       if (snapshot.state !== 'open') return
-      const sql = yield* SqlClient.SqlClient
-      // Stacked on another of the task's changes, the one below merges first, as it stands, and this goes into what it went
-      // into once it has (a task is a conversation plus parts, "Merge on a stacked change offers the whole stack").
-      const [below] = yield* sql<{ url: string }>`
-            SELECT l.url FROM repository_changes c JOIN folders w ON w.id = c.folder_id
-            JOIN folders a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
-            JOIN repository_changes ac ON ac.folder_id = a.id AND ac.pull_request_url = ${snapshot.url}
-            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
-            WHERE w.task_id = ${taskId} AND l.state = 'open'
-            ORDER BY l.created_at DESC LIMIT 1`
+      // Stacked on another of the task's changes, the one below merges first, and this goes into what it went into once it has
+      // (a task is a conversation plus parts, "Merge on a stacked change offers the whole stack").
+      const below = yield* beneath(taskId, snapshot.url)
       if (below !== undefined) {
-        const under = yield* current(taskId, below.url)
-        const now = yield* under.host.change(under.repository, under.snapshot.number)
-        yield* merge(taskId, now.headSha ?? under.snapshot.headSha ?? '', below.url, false, stands)
-        const after = yield* current(taskId, below.url)
+        const under = yield* current(taskId, below)
+        const seen =
+          heads === undefined
+            ? ((yield* under.host.change(under.repository, under.snapshot.number)).headSha ?? under.snapshot.headSha)
+            : heads.get(below)
+        if (seen == null) return yield* new ChangedSinceSeen({ taskId })
+        yield* merge(taskId, seen, below, { stands, ...(heads === undefined ? {} : { heads }) })
+        const after = yield* current(taskId, below)
         if (after.snapshot.state !== 'merged')
           return yield* dependencies.sayOn(
             link,
             `${nameOf(snapshot)} merges once ${nameOf(under.snapshot)} below it has: press Merge again then.`,
           )
-        return yield* merge(taskId, head, snapshot.url, bypassQueue, stands)
+        return yield* merge(taskId, head, snapshot.url, how)
       }
       const read = yield* host.change(repository, snapshot.number, { queue: true })
       // In its merge queue already, put there from outside Althar before a turn heard it, it isn't merged again: it is kept
@@ -923,8 +938,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       if (read.state === 'open' && read.queued === true && !bypassQueue) {
         yield* seenNow(link, snapshot, read)
         if (snapshot.queued !== true) yield* dependencies.sayOn(link, queuedNote(nameOf(snapshot), snapshot.target))
-      } else if (read.state === 'open') {
+      } else if (read.state === 'open' && read.leftQueue !== 'merged') {
         if (read.headSha !== head) return yield* new ChangedSinceSeen({ taskId })
+        yield* goesHome(taskId, link, snapshot, read)
         if (read.draft) yield* markReady(taskId, snapshot.url)
         const merged = yield* outward({
           projectId: link.projectId,
@@ -935,6 +951,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           key: `merge:${link.id}:${head}${snapshot.leftQueue === undefined ? '' : `:${snapshot.leftQueue}`}${bypassQueue ? ':without_queue' : ''}`,
           request: { number: snapshot.number, head, ...(bypassQueue ? { bypassQueue: true } : {}) },
           retryable: false,
+          // Read open just now, and in no queue: a merge asked for before this long, whatever became of the answer, didn't land.
+          again: { after: LANDING_TURNS * Duration.toMillis(LANDING_EVERY), done: (kept) => kept.state === 'merged' },
           ...(stands === undefined ? {} : { stands }),
           perform: (bypassQueue
             ? host.mergeWithoutQueue === undefined
@@ -980,6 +998,50 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       }
       const [now] = (yield* linksOf(taskId)).filter((candidate) => candidate.id === link.id)
       if (now !== undefined) yield* dependencies.poll(now)
+    })
+
+  /** The pull request beneath one in its stack, where that is open: the one from the branch its change goes into. */
+  const beneath = (taskId: string, url: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [below] = yield* sql<{ url: string }>`
+            SELECT l.url FROM repository_changes c JOIN folders w ON w.id = c.folder_id
+            JOIN folders a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
+            JOIN repository_changes ac ON ac.folder_id = a.id AND ac.pull_request_url = ${url}
+            JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
+            WHERE w.task_id = ${taskId} AND l.state = 'open'
+            ORDER BY l.created_at DESC LIMIT 1`
+      return below?.url
+    })
+
+  /** A pull request of the task's and those open beneath it in its stack, from it down, each as Althar has it now. */
+  const stackOf = (taskId: string, url?: string) =>
+    Effect.gen(function* () {
+      const stack = [yield* current(taskId, url)]
+      for (;;) {
+        const below = yield* beneath(taskId, stack.at(-1)!.snapshot.url)
+        // Two that go into each other are read once.
+        if (below === undefined || stack.some((one) => one.snapshot.url === below)) return stack
+        stack.push(yield* current(taskId, below))
+      }
+    })
+
+  /**
+   * Refuses to merge one into a branch its work isn't to go into: another change's of the task's, as where the one beneath it
+   * merged and it couldn't be pointed on, or was closed. One its host has going elsewhere than the person saw is read first,
+   * so they look again.
+   */
+  const goesHome = (taskId: string, link: LinkRow, seen: Snapshot, read: ChangeRequest) =>
+    Effect.gen(function* () {
+      const to = yield* destinationOf(taskId, seen.url)
+      const astray = to !== null && strays(to, read.target)
+      const moved = seen.target !== undefined && seen.target !== read.target
+      if (moved && (astray || (read.target !== to?.into && read.target !== to?.defaultBranch))) {
+        yield* dependencies.poll(link)
+        return yield* new ChangedSinceSeen({ taskId })
+      }
+      if (to !== null && astray)
+        return yield* new CantMerge({ taskId, why: 'astray', into: to.into, detail: read.target, change: nameOf(seen) })
     })
 
   /**
@@ -1114,7 +1176,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    * works toward that from here, and its open pull request, which went
    * into the merged one's branch, is pointed there on its host, said in
    * the thread. One its host won't point elsewhere is said too, and the
-   * person points it.
+   * person points it; one its host can't be asked about now fails this,
+   * to be tried again. Its folder is moved after its pull request is, so a
+   * stop between the two leaves it to be found again.
    */
   const retargetAbove = (link: LinkRow, merged: Snapshot) =>
     Effect.gen(function* () {
@@ -1129,7 +1193,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             WHERE task_id = ${link.taskId} AND binding_id = ${below.bindingId} AND toward = ${below.branch} AND reviewing IS NULL
               AND state <> 'cleaned' AND id <> ${below.id}`
       for (const one of above) {
-        yield* sql.withTransaction(
+        const moved = sql.withTransaction(
           Effect.gen(function* () {
             const revision = yield* change('folders', one.id, { toward: below.toward })
             yield* fact({
@@ -1143,13 +1207,15 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             })
           }),
         )
-        if (into == null) continue
         const [open] = yield* sql<{ url: string }>`
               SELECT l.url FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
               WHERE c.folder_id = ${one.id} AND l.state = 'open' AND l.listening = 1
                 AND json_extract(l.snapshot, '$.target') = ${below.branch}
               ORDER BY l.created_at DESC LIMIT 1`
-        if (open === undefined) continue
+        if (into == null || open === undefined) {
+          yield* moved
+          continue
+        }
         const pointed = yield* Effect.exit(
           Effect.gen(function* () {
             const on = yield* current(link.taskId, open.url)
@@ -1172,6 +1238,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             return nameOf(on.snapshot)
           }),
         )
+        if (pointed._tag === 'Failure' && passes(pointed.cause)) return yield* Effect.failCause(pointed.cause)
+        yield* moved
         if (pointed._tag === 'Success' && pointed.value === null) continue
         if (pointed._tag === 'Success')
           yield* dependencies.sayOn(link, `${pointed.value} goes into ${into} now, as ${nameOf(merged)} merged.`)
@@ -1187,6 +1255,21 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     })
 
   /**
+   * What follows a merge: what is stacked on it goes where it went, what waited for it has it, and its task is done once all
+   * of it merged. It is listened to until then: where git, the store or a host couldn't say, or a stop came first, the merge
+   * stands, and the next look does what is left, which is done once.
+   */
+  const mergeFollows = (link: LinkRow, merged: Snapshot) =>
+    Effect.gen(function* () {
+      const pointed = yield* Effect.exit(retargetAbove(link, merged))
+      yield* bringInWaiting(link, merged)
+      yield* pointed
+      yield* dependencies.settleIfDone(link.taskId)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE external_links SET listening = 0 WHERE id = ${link.id}`
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not do all that follows a merge', cause)))
+
+  /**
    * A change as its host has it now, kept: said in the task's thread where
    * it merged or closed since it was seen, and listened to no more; what
    * the lead asked to push to it is closed, and a merge may settle its task.
@@ -1199,37 +1282,25 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         draft: read.draft,
         title: read.title,
         headSha: read.headSha ?? before.headSha,
+        target: read.target,
         ...(read.queued === true ? { queued: true } : {}),
       }
       const settled = after.state !== 'open'
-      yield* saveSnapshot(link, after, 'changeHost.seenNow', settled ? { listening: 0 } : {})
+      const merged = after.state === 'merged'
+      // One merged is listened to until what follows it is done: a stop, or a host that can't be asked just now, leaves that to
+      // the next look.
+      yield* saveSnapshot(link, after, 'changeHost.seenNow', settled ? { listening: merged ? 1 : 0 } : {})
       if (after.state !== before.state && settled)
         yield* dependencies.arrive(link, { kind: after.state, from: null, where: nameOf(before), url: before.url })
       if (settled) for (const asked of yield* askedOf(link.taskId, before.url)) yield* settleAsked(asked, 'closed')
-      if (after.state === 'merged' && before.state !== 'merged') {
+      if (merged && before.state !== 'merged') {
         yield* Effect.andThen(
-          Effect.andThen(
-            Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved(link.projectId)),
-            Effect.andThen(retargetAbove(link, before), bringInWaiting(link, before)).pipe(
-              Effect.catchCause((cause) => Effect.logWarning('Could not point what was stacked on a merged change elsewhere', cause)),
-            ),
-          ),
+          Effect.andThen(Effect.andThen(stampMerged(link, before), follow(link.taskId, 'merged', before)), baseMoved(link.projectId)),
           // Its review after the merge, where it is owed, reads the change now that it merged, in the task itself.
           Effect.forkIn(fastLane.reviewMerged(link.taskId, before.url), scope).pipe(Effect.asVoid),
         )
       }
-      // Where git or the store couldn't say whether all of it merged, the merge stands, and listening asks again.
-      if (after.state === 'merged')
-        yield* dependencies
-          .settleIfDone(link.taskId)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.andThen(
-                Effect.logWarning('Could not settle a merged task', cause),
-                change('external_links', link.id, { listening: 1 }),
-              ),
-            ),
-          )
+      if (merged) yield* mergeFollows(link, after)
       if (settled) yield* dependencies.forgetUnsent(link.taskId)
       return after
     })
@@ -2248,7 +2319,6 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     behindAny,
     bottomUp,
     branchRepositoryOf,
-    bringInWaiting,
     close,
     conflictHere,
     edit,
@@ -2275,10 +2345,11 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     replace,
     reply,
     repositoriesHere,
-    retargetAbove,
+    mergeFollows,
     seenNow,
     sentTo,
     settleAsked,
+    stackOf,
     stampMerged,
     tipBeforePush,
     waitingOn,

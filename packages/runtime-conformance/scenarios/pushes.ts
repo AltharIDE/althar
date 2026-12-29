@@ -3,25 +3,25 @@ import type { ByHand } from '../src/process/home'
 import type { Put } from '../src/scenario/tables'
 
 const token = 'made-up-for-a-test'
-const folders = {
+export const folders = {
   api: { git: 'committed', files: { 'README.md': '# api\n' }, remotes: { origin: 'https://github.test/kestrel/api.git' } },
   // What the harness's GitHub keeps of it: where a push there goes.
   kestrel: { git: 'started' },
 } as const
-const at = '2026-12-01T09:00:00.000Z'
+export const at = '2026-12-01T09:00:00.000Z'
 const worktree = '$worktrees/api/retry-checkout/api'
 
 /** The person's own git reaches it too. */
-const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
+export const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
 /** A commit made in the task's worktree, of a file that says `text`. */
-const commits = (file: string, text: string, ...how: ReadonlyArray<string>): ReadonlyArray<ByHand> => [
+export const commits = (file: string, text: string, ...how: ReadonlyArray<string>): ReadonlyArray<ByHand> => [
   { write: `${worktree}/${file}`, text: `${text}\n` },
   { git: ['add', '-A'], at: worktree },
   { git: ['commit', '-q', ...how, '-m', text], at: worktree },
 ]
 
 /** A project with a task at work in a worktree of its own. */
-const atWork: Scenario['steps'] = [
+export const atWork: Scenario['steps'] = [
   { watch: [] },
   { call: 'ConnectToken', with: { product: 'github', token }, keep: 'connection' },
   { call: 'GrantWorkspaceFolder', with: { path: '$made.api' }, keep: 'folder' },
@@ -32,9 +32,9 @@ const atWork: Scenario['steps'] = [
 ]
 
 /** Agents' models are known, as they are once anyone looked: what names the reviewer of a change opened. */
-const models: Scenario['steps'][number] = { call: 'GetModels' }
+export const models: Scenario['steps'][number] = { call: 'GetModels' }
 /** The run its lead would have made of the task, over: what it committed is the person's to open. */
-const ran: ReadonlyArray<Put> = [
+export const ran: ReadonlyArray<Put> = [
   { into: 'workflow_definitions', row: { id: `wdef_${'1'.repeat(32)}`, name: 'by hand', created_at: at } },
   {
     into: 'workflow_versions',
@@ -138,7 +138,7 @@ const stranded = (id: string, waits: boolean): ReadonlyArray<Put> => {
   ]
 }
 /** The harness's GitHub has main as the person's folder does. */
-const started: ReadonlyArray<ByHand> = [
+export const started: ReadonlyArray<ByHand> = [
   { git: ['config', 'receive.denyCurrentBranch', 'ignore'], at: '$made.kestrel' },
   { git: ['push', '-q', '$made.kestrel', 'main'], at: '$made.api' },
 ]

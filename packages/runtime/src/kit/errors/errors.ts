@@ -338,12 +338,15 @@ export class CantMerge extends Schema.TaggedError<CantMerge>()('CantMerge', {
     'moved',
     'missing',
     'nothing',
+    'astray',
   ]),
   detail: Schema.String,
   /** The branch it would merge into, named by its repository in a task of several: main, web’s main. */
   into: Schema.optional(Schema.String),
   /** The files in the way, by their path in the repository: those that conflict, have changes not committed, or git doesn't track; or the submodule. */
   files: Schema.optional(Schema.Array(Schema.String)),
+  /** The pull request that goes into another branch on its host (`detail`) than its work does (`into`): PR #12. */
+  change: Schema.optional(Schema.String),
 }) {}
 
 /**

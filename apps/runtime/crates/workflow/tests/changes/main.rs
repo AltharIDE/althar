@@ -12,6 +12,7 @@ mod listening;
 mod merged;
 mod merging;
 mod merging_here;
+mod merging_home;
 mod moved;
 mod moving;
 mod next_branch;

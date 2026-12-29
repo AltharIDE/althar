@@ -271,7 +271,7 @@ marked!(BoardText: stays empty);
 marked!(KitBoardBoardEmpty: running you next settled);
 marked!(KitBoardBoardEmptyRunning: title how);
 marked!(BoardCardText: kind started_by_lead offline artifact);
-marked!(KitBoardBoardCardKind: review change plain);
+marked!(KitBoardBoardCardKind: change review plain);
 marked!(NextLineText: menu front up down back);
 marked!(PullChipText: );
 marked!(ThumbsText: label making);
