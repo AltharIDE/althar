@@ -786,6 +786,26 @@ mod tests {
 
     #[tokio::test]
     async fn tools_are_installed_by_the_release_s_own_setup_commands() -> io::Result<()> {
+        // Installing sets `TOOL_FOLDERS` once for the whole process, so this runs in a process of its own: no other test
+        // is left with its folders on the PATH, and none has set them before it.
+        const ALONE: &str = "ALTHAR_TEST_TOOLS_ALONE";
+        if env::var_os(ALONE).is_none() {
+            let name =
+                "agent_setup::tests::tools_are_installed_by_the_release_s_own_setup_commands";
+            let run = Command::new(env::current_exe()?)
+                .args([name, "--exact"])
+                .env(ALONE, "1")
+                .output()
+                .await?;
+            let output = String::from_utf8_lossy(&run.stdout);
+            assert!(
+                run.status.success() && output.contains("1 passed"),
+                "{output}{}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            return Ok(());
+        }
+
         // The first installer puts a Bun in a new folder and says so, as the real one does.
         let installed = tempfile::tempdir()?;
         let release_of_worker = release(true, &[])?;
