@@ -831,7 +831,14 @@ mod tests {
         let setup = WorkspaceSetup::new(
             project.path(),
             Path::new(""),
-            vec!["command -v bun && bun install".into()],
+            // Only the fixture's Bun is run: a broken handoff must not reach the machine's own.
+            vec![
+                format!(
+                    "found=$(command -v bun); echo \"$found\"; [ \"$found\" = '{}/bun' ] && bun install",
+                    installed.path().display()
+                )
+                .into(),
+            ],
         )?;
         let result = run_workspace_setup(&setup, LIMIT).await;
         assert_eq!(
