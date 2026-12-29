@@ -2,6 +2,7 @@
 //! whose agent went, or never started, gets one.
 
 use althar_rt_store::live::TurnStopper;
+use futures_util::future::join;
 use serde_json::json;
 
 use crate::common::support::home::THREAD;
@@ -54,6 +55,26 @@ async fn a_stop_with_nothing_to_stop_calls_off_no_try_again() {
     assert!(sessions.try_again(THREAD, true).await.unwrap());
     let turns = runtime.turns(3).await;
     assert_eq!(turns, ["completed", "failed:auth_required", "completed"]);
+}
+
+#[tokio::test]
+async fn a_stop_as_a_try_again_begins_leaves_what_failed_as_it_was() {
+    let runtime = failed().await;
+    runtime.sessions().stop(THREAD).await.unwrap();
+    // On one thread: tried again first, and none of its work is done until both have been asked.
+    let sessions = runtime.sessions();
+    let (tried, stopped) = join(sessions.try_again(THREAD, true), sessions.stop(THREAD)).await;
+    assert!(tried.unwrap_err().is_stopped());
+    stopped.unwrap();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);
+    let runtime = runtime.crash().await;
+    runtime.sessions().recover_queued();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), r#"[["completed"]]"#);
+    // It is still theirs to try again.
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    assert!(runtime.sessions().try_again(THREAD, true).await.unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

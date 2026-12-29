@@ -12,6 +12,7 @@ import { Permissions } from '../../policy/permissions/permissions'
 import { answeredOnce, answerEnvelope, earlierWords, type QuestionPayload } from '../../policy/permissions/questions'
 import { fact } from '../../store/records/records'
 import { Runs } from '../runs/runs'
+import { waitsForAgent } from '../../sessions/input/waiting'
 import { Sessions } from '../../sessions/sessions'
 
 /*
@@ -213,24 +214,28 @@ export class Situations extends Context.Service<
       /**
        * Tells a lead what the person answered. Its session may have ended since: a task still open has its lead started again to
        * read it, in its place among the agents at work (Runs.answered); a stopped or settled task is left as it is, the answer
-       * queued for when it goes on.
+       * queued for when it goes on. After a restart, which may find it in the queue already (`toldAs`), it starts only where
+       * nothing else carries it on (Runs.readOwed), and only while the answer waits: one read since, or stopped, starts none.
        */
       const tellLead = (
         said: { readonly envelope: CommandEnvelope; readonly threadId: string; readonly body: string; readonly answers?: string },
         afterRestart: boolean,
+        toldAs?: string,
       ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [on] = yield* sql<{ kind: string; state: string }>`
             SELECT t.kind, k.state FROM threads t LEFT JOIN tasks k ON k.id = t.task_id WHERE t.id = ${said.threadId}`
-          if (!afterRestart && on?.kind === 'task' && on.state === 'open' && Option.isNone(yield* sessions.running(said.threadId)))
-            return yield* runs.answered(said)
-          yield* sessions.send({ ...said, disposition: 'after_current', quiet: true })
+          const gone = on?.kind === 'task' && on.state === 'open' && Option.isNone(yield* sessions.running(said.threadId))
+          if (!afterRestart && gone) return yield* runs.answered(said)
+          const inputId = toldAs ?? (yield* sessions.send({ ...said, disposition: 'after_current', quiet: true })).inputId
+          if (gone && (yield* waitsForAgent(inputId))) yield* runs.readOwed(said.threadId)
         })
 
       /**
        * The answer to a question whose agent had gone, which the launch it was given to had no time to tell, or couldn't: a
-       * coordinator starts again to read it, as the person can't answer again; a task's lead has it as any call's answer.
+       * coordinator starts again to read it, as the person can't answer again; a task's lead has it as any call's answer. Read
+       * by one started since, or stopped by the person as one started, it is owed no more.
        */
       const answerOwed = ({ threadId, attentionId }: CallClosed, afterRestart: boolean) =>
         Effect.gen(function* () {
@@ -246,11 +251,11 @@ export class Situations extends Context.Service<
             answers: attentionId,
           }
           // Put in the queue before its telling was over, it waits there, or was read.
-          const queued = payload.toldAs !== undefined
-          if (question.taskId !== null) return queued ? undefined : yield* tellLead(said, afterRestart)
-          if (!queued) yield* sessions.send({ ...said, disposition: 'after_current', quiet: true, wakes: true })
+          if (question.taskId !== null) return yield* tellLead(said, afterRestart, payload.toldAs)
+          const inputId =
+            payload.toldAs ?? (yield* sessions.send({ ...said, disposition: 'after_current', quiet: true, wakes: true })).inputId
           // One started meanwhile, as what else waited is carried on, reads it too.
-          if (Option.isNone(yield* sessions.running(threadId)))
+          if (Option.isNone(yield* sessions.running(threadId)) && (yield* waitsForAgent(inputId)))
             yield* sessions.startLast(threadId).pipe(Effect.catchTag('SessionRunning', () => Effect.void))
         })
 

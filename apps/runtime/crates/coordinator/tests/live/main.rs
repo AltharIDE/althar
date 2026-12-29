@@ -17,12 +17,15 @@ mod services;
 mod support;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use althar_agents::connection::FieldAnswer;
+use althar_kit::background::Latch;
 use althar_record::Envelope;
-use althar_rt_coordinator::saying::{Coordinator, Parts};
+use althar_rt_coordinator::saying::{Coordinator, Parts, is_unavailable};
 use althar_rt_place::policy::questions::{Answered, QuestionAnswered, Questions, ToTell};
 use althar_rt_sessions::sessions::Asked;
+use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::{Live, Reads};
@@ -32,6 +35,7 @@ use support::{COORDINATOR, Runtime, asked, message, until};
 
 const INPUTS: &str = "SELECT count(*), state FROM user_inputs GROUP BY state ORDER BY state";
 const SESSIONS: &str = "SELECT count(*) FROM provider_sessions";
+const OWED: &str = "SELECT state FROM work_items WHERE kind = 'call_closed'";
 const EARLIER: &str = "Earlier in this thread, the agent then on it asked the person a question.";
 
 fn hello(body: &str) -> Message {
@@ -160,6 +164,79 @@ async fn an_answer_that_was_told_is_told_no_more() {
     resumes(&runtime).await;
     assert_eq!(runtime.rows("SELECT count(*) FROM user_inputs"), "[[3]]");
     drop(tell);
+}
+
+/// Tells the coordinator the answer kept for it, as the window's call does: what the start it gives comes to.
+fn tells(
+    runtime: &Runtime,
+    questions: Questions,
+    tell: Box<ToTell>,
+) -> tokio::task::JoinHandle<Result<(), SessionError>> {
+    let coordinators = coordinators(runtime);
+    let attention_id = "SELECT id FROM attention_requests";
+    let attention_id: String = (runtime.home.beside)
+        .query_row(attention_id, [], |row| row.get(0))
+        .unwrap();
+    tokio::spawn(async move {
+        let (thread, body) = (tell.thread_id.clone(), tell.body.clone());
+        let telling = coordinators.tell_answer(&attention_id, &thread, &body);
+        let told = questions.tells(&attention_id, *tell, telling, is_unavailable);
+        told.await
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_whose_agent_the_person_stopped_as_it_started_starts_none_at_the_next_launch() {
+    let runtime = Runtime::with_services().await;
+    let (questions, tell) = answered(&runtime).await;
+    let slow = Arc::new(Latch::default());
+    let held = Some(slow.clone());
+    runtime.now.agents.says(|says| says.held = held);
+    let telling = tells(&runtime, questions, tell);
+    until("another starts", || runtime.rows(SESSIONS) == "[[2]]").await;
+    runtime.sessions().stop(COORDINATOR).await.unwrap();
+    slow.open();
+    assert!(telling.await.unwrap().unwrap_err().is_stopped());
+    runtime.settled().await;
+    assert_eq!(runtime.rows(OWED), r#"[["claimed"]]"#);
+    let runtime = runtime.crash().await;
+    resumes(&runtime).await;
+    runtime.sessions().recover_queued();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), "[[2]]");
+    assert_eq!(runtime.rows(INPUTS), r#"[[2,"delivered"],[1,"queued"]]"#);
+    assert_eq!(runtime.rows(OWED), r#"[["done"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_read_by_one_the_person_started_starts_none_at_the_next_launch() {
+    let runtime = Runtime::with_services().await;
+    let (questions, tell) = answered(&runtime).await;
+    // None starts while an undo is left half done.
+    let prepared = format!(
+        "INSERT INTO turn_undo_recoveries (command_id, thread_id, plans, state) VALUES ('undo', '{COORDINATOR}', '[]', 'prepared')"
+    );
+    runtime.home.beside.execute_batch(&prepared).unwrap();
+    let failed = tells(&runtime, questions, tell).await.unwrap();
+    assert!(!failed.unwrap_err().is_stopped());
+    assert_eq!(runtime.rows(OWED), r#"[["claimed"]]"#);
+    let done = "UPDATE turn_undo_recoveries SET state = 'completed'";
+    runtime.home.beside.execute_batch(done).unwrap();
+    let asking = Asked {
+        thread_id: COORDINATOR.to_owned(),
+        ..asked("codex")
+    };
+    runtime.sessions().start(asking).await.unwrap();
+    let telling = until("it is told", || told(&runtime) == 1);
+    runtime.as_time_goes(telling).await;
+    runtime.settled().await;
+    let stop = runtime.sessions().stop(COORDINATOR);
+    runtime.as_time_goes(stop).await.unwrap();
+    let started = runtime.rows(SESSIONS);
+    let runtime = runtime.crash().await;
+    resumes(&runtime).await;
+    assert_eq!(runtime.rows(SESSIONS), started);
+    assert_eq!(runtime.rows(OWED), r#"[["done"]]"#);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

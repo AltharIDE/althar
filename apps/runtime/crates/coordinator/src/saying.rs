@@ -10,9 +10,9 @@ use althar_record::{Envelope, fields};
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::models::coordinator::{Coordinator as Picked, suggested_coordinator};
 use althar_rt_place::policy::answers::{
-    answer_envelope, answered_question, earlier_words, is_queued,
+    answer_envelope, answered_question, earlier_words, told_as,
 };
-use althar_rt_sessions::input::waiting::{STARTS, stopped};
+use althar_rt_sessions::input::waiting::{STARTS, stopped, waits_for_agent};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::{Asked, Sessions};
@@ -277,7 +277,8 @@ impl Coordinator {
     }
 
     /// The coordinator is told what the person answered of a call it went on without: once, by the call. A task's lead may
-    /// have ended since, and is started again to read it by its runs, which aren't here: the end of its call stays owed.
+    /// have ended since, and is started again to read it by its runs, which aren't here: the end of its call stays owed. (What
+    /// `Runs.readOwed` starts there after a restart, for an answer no run carries on, goes with them.)
     async fn answered(&self, call: &CallClosed) -> Result<(), SessionError> {
         let thread_id = call.thread_id.clone();
         let read = (self.0.reads).run(Lane::Interactive, move |connection| {
@@ -295,9 +296,16 @@ impl Coordinator {
             let Some(question) = question.await? else {
                 return Ok(());
             };
-            // Put in the queue before its telling was over, it waits there, or was read: only its agent may be missing.
-            if is_queued(&question) {
-                return self.reads_it(&call.thread_id).await;
+            // Put in the queue before its telling was over, only its agent may be missing: read by one started since, or
+            // stopped by the person as one started, it is owed no more.
+            if let Some(input_id) = told_as(&question).map(str::to_owned) {
+                let waits = (self.0.reads).run(Lane::Interactive, move |connection| {
+                    waits_for_agent(connection, &input_id)
+                });
+                if waits.await? {
+                    self.reads_it(&call.thread_id).await?;
+                }
+                return Ok(());
             }
             let body = earlier_words(&question)?;
             let telling = self.tell_answer(&call.attention_id, &call.thread_id, &body);

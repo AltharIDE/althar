@@ -2898,7 +2898,7 @@ export class Sessions extends Context.Service<
       /** A session started where its model runs (`routed`), the thread saying where that isn't where it was asked for. */
       const start = (asked: Parameters<typeof startOn>[0], created?: Deferred.Deferred<string>, waiting?: Deferred.Deferred<void>) =>
         Effect.gen(function* () {
-          const since = stopsOf(asked.threadId)
+          const since = asked.stopsSince ?? stopsOf(asked.threadId)
           const { input, said, refused } = yield* routed(asked, false)
           if (refused !== undefined) return yield* new SessionFailed({ agentId: input.agentId, reason: refused, summary: refused })
           const sessionId = yield* startOn({ ...input, stopsSince: since }, created, waiting).pipe(
@@ -3088,7 +3088,7 @@ export class Sessions extends Context.Service<
           })
         })
 
-      const startLastOnce = (threadId: string, recovering?: string, goalRevision?: number, goesOn = false) =>
+      const startLastOnce = (threadId: string, recovering?: string, goalRevision?: number, goesOn = false, stopsSince?: number) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [last] = yield* sql<{
@@ -3126,6 +3126,7 @@ export class Sessions extends Context.Service<
                 again,
                 ...(recovering === undefined ? {} : { recovering }),
                 ...(goalRevision === undefined ? {} : { goalRevision }),
+                ...(stopsSince === undefined ? {} : { stopsSince }),
                 goesOn,
                 ...(asked.model === undefined ? {} : { model: asked.model }),
                 ...(asked.effort === undefined ? {} : { effort: asked.effort }),
@@ -3164,6 +3165,7 @@ export class Sessions extends Context.Service<
               again,
               ...(recovering === undefined ? {} : { recovering }),
               ...(goalRevision === undefined ? {} : { goalRevision }),
+              ...(stopsSince === undefined ? {} : { stopsSince }),
               goesOn,
               ...(standing.model === null ? {} : { model: standing.model }),
               ...(standing.effort === null ? {} : { effort: standing.effort }),
@@ -3188,6 +3190,7 @@ export class Sessions extends Context.Service<
             again,
             ...(recovering === undefined ? {} : { recovering }),
             ...(goalRevision === undefined ? {} : { goalRevision }),
+            ...(stopsSince === undefined ? {} : { stopsSince }),
             goesOn,
             ...(on.model === null ? {} : { model: on.model }),
             ...(on.effort == null ? {} : { effort: on.effort }),
@@ -3197,12 +3200,13 @@ export class Sessions extends Context.Service<
         })
       /**
        * Starts the agent last on the thread again (`startLastOnce`): read again from the start where the agent the person
-       * asked for changed between reading it and starting, as a start the window made meanwhile keeps one.
+       * asked for changed between reading it and starting, as a start the window made meanwhile keeps one. Given `stopsSince`,
+       * the thread's stops counted as it was asked for, one counted since starts nothing.
        */
-      const startLast = (threadId: string, recovering?: string, goalRevision?: number, goesOn = false) =>
+      const startLast = (threadId: string, recovering?: string, goalRevision?: number, goesOn = false, stopsSince?: number) =>
         Effect.gen(function* () {
           for (;;) {
-            const started = yield* startLastOnce(threadId, recovering, goalRevision, goesOn)
+            const started = yield* startLastOnce(threadId, recovering, goalRevision, goesOn, stopsSince)
             if (started !== PICK_CHANGED) return started
           }
         })
@@ -3478,18 +3482,34 @@ export class Sessions extends Context.Service<
         )
       })
 
+      /**
+       * Tries again what failed on a thread, unless it is stopped after: the stop calls it off from here, whatever is read
+       * first, and nothing said is let go or put back in line.
+       */
       const tryAgain = (threadId: string, byPerson = false) =>
+        Effect.suspend(() => {
+          const since = stopsOf(threadId)
+          return Effect.acquireUseRelease(
+            startCall(threadId, () => stoppedSince(threadId, since)),
+            ({ stopped }) => tryAgainSince(threadId, byPerson, since, stopped),
+            ({ done }) => Effect.sync(done),
+          )
+        })
+
+      const tryAgainSince = (threadId: string, byPerson: boolean, since: number, stopped: () => boolean) =>
         Effect.gen(function* () {
           const retry = yield* retryOf(threads, threadId)
           const { last, retryable } = retry
           if (!retryable) return false
+          const sql = yield* SqlClient.SqlClient
+          const stillWanted = Effect.suspend(() => (stopped() ? stoppedStart(retry.agentId) : Effect.void))
           // The person's own Try again lets go what was held for them, before anything starts; anyone else's leaves it aside.
-          if (byPerson) yield* releaseHeld(threadId, instance.personId)
+          if (byPerson) yield* sql.withTransaction(Effect.andThen(stillWanted, releaseHeld(threadId, instance.personId)))
           const aside = byPerson
             ? undefined
             : yield* Effect.map(heldForPerson(threadId), (ids) => (ids.length === 0 ? undefined : new Set(ids)))
           if ('started' in retry && retry.started !== undefined) {
-            yield* start({ threadId, ...retry.started })
+            yield* start({ threadId, ...retry.started, stopsSince: since })
             return true
           }
           const previous = threads.get(threadId)
@@ -3507,8 +3527,7 @@ export class Sessions extends Context.Service<
           // was asked went back to the queue, or was taken back from there, or the person interrupted it; and a goal asks for its own rounds.
           const own = last !== undefined && last.compacting === 0 && last.back === 0 && last.goalRound === 0 && last.stopped === 0
           const goesOn = own && last.state !== 'completed'
-          if (last?.state !== 'failed') return yield* startLast(threadId, undefined, undefined, goesOn)
-          const sql = yield* SqlClient.SqlClient
+          if (last?.state !== 'failed') return yield* startLast(threadId, undefined, undefined, goesOn, since)
           // Its input, including news, unless it waits already, as after a usage limit or a lost connection. Tried again by
           // anyone but the person, what they said in it is held for them, and goes only at their own word.
           const said = yield* sql<{ id: string; theirs: number }>`
@@ -3517,24 +3536,27 @@ export class Sessions extends Context.Service<
             WHERE di.delivery_id = ${last.id} AND i.state NOT IN ('queued', 'withdrawn')`
           const holds = byPerson ? [] : said.filter((input) => input.theirs === 1).map((input) => input.id)
           yield* sql.withTransaction(
-            Effect.forEach(
-              said,
-              (input) =>
-                Effect.gen(function* () {
-                  const revision = yield* change('user_inputs', input.id, {
-                    state: 'queued',
-                    ...(holds.includes(input.id) ? { heldForPerson: 1 } : {}),
-                  })
-                  yield* fact({
-                    projectId: last.projectId,
-                    aggregateType: 'user_input',
-                    aggregateId: input.id,
-                    revision,
-                    type: 'user_input.requeued',
-                    actorId: instance.personId,
-                  })
-                }),
-              { discard: true },
+            Effect.andThen(
+              stillWanted,
+              Effect.forEach(
+                said,
+                (input) =>
+                  Effect.gen(function* () {
+                    const revision = yield* change('user_inputs', input.id, {
+                      state: 'queued',
+                      ...(holds.includes(input.id) ? { heldForPerson: 1 } : {}),
+                    })
+                    yield* fact({
+                      projectId: last.projectId,
+                      aggregateType: 'user_input',
+                      aggregateId: input.id,
+                      revision,
+                      type: 'user_input.requeued',
+                      actorId: instance.personId,
+                    })
+                  }),
+                { discard: true },
+              ),
             ),
           )
           // Back in the queue, it asks for itself, and for nothing if it is taken back from there: only a request that came with
@@ -3551,7 +3573,7 @@ export class Sessions extends Context.Service<
               running.brief = brief
             }
             yield* Queue.offer(running.wake, undefined)
-          } else return yield* startLast(threadId, undefined, undefined, briefAsks)
+          } else return yield* startLast(threadId, undefined, undefined, briefAsks, since)
           return true
         })
 

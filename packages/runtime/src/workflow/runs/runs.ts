@@ -174,6 +174,11 @@ export class Runs extends Context.Service<
       readonly answers?: string
     }): Effect.Effect<void, unknown>
     /**
+     * Starts the lead on a thread to read an answer that waits there since an earlier launch, as `answered` does; not where
+     * its run carries on by itself, or still waits on the person.
+     */
+    readOwed(threadId: string): Effect.Effect<void, unknown>
+    /**
      * The person's answer to a question a task's lead or reviewer asked:
      * told to it once it has a place among the agents at work on this
      * machine, and kept until then (workflow/busy/busy.ts); to an agent gone since it
@@ -3137,6 +3142,7 @@ export class Runs extends Context.Service<
         handOverHeld,
         holds,
         interrupted,
+        readAnswer,
         resume,
         resumeHeld,
         resumeLead,
@@ -3710,6 +3716,7 @@ export class Runs extends Context.Service<
         handOverHeld: (input) => provide(handOverHeld(input)),
         resume: (input) => provide(resume(input)),
         answered: (input) => provide(answered(input)),
+        readOwed: (threadId) => provide(readAnswer(threadId, true)),
         planWaits,
         reviewerChange,
         changeTeam: (input) => provide(changeTeam(input)),
