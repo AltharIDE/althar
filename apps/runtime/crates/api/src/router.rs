@@ -17,11 +17,12 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::commanded::Commanded;
-use crate::commands::{Gives, Request};
+use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, connections, devices, home, keeps, marks, models, presets, projects,
-    rules as project_rules, search, settings, skills, tasks, threads, tools, workspace,
+    Services, accounts, connections, devices, folders, home, keeps, launches, marks, models, plans,
+    presets, projects, repositories, rules as project_rules, search, settings, skills,
+    task_folders, tasks, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -64,7 +65,8 @@ where
                 if let Some(refused) = refused {
                     return Box::pin(async move { Err(Failure::Fail(refused)) });
                 }
-                let answering = handle(asked);
+                let cause = cause(&asked.caller.identity, &asked.command_id);
+                let answering = cause.over(handle(asked));
                 Box::pin(async move { encode(&answering.await?) })
             }),
         };
@@ -76,7 +78,7 @@ where
 /// given what the services are, who asks and what the call takes.
 macro_rules! served {
     (@ command() $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
-        command::<calls::$call, _>($services, $caller, $payload, Gives::Nothing, $handler)
+        command::<calls::$call, _>($services, $caller, $payload, Gives::Plain, $handler)
     };
     (@ command([$($field:literal),*]) $call:ident $handler:path, $services:ident $caller:ident $payload:ident) => {
         command::<calls::$call, _>($services, $caller, $payload, Gives::Fields(&[$($field),*]), $handler)
@@ -116,8 +118,22 @@ served! {
     answer ListTasks => projects::list_tasks;
     answer GetPins => projects::get_pins;
     answer GetProjectPulse => projects::get_project_pulse;
+    answer GetProjectRules => project_rules::get_project_rules;
     answer GetProjectNotes => projects::get_project_notes;
     answer GetProjectTracker => projects::get_project_tracker;
+    answer FindProjects => repositories::find_projects;
+    answer GetRepositories => repositories::get_repositories;
+    answer ListRepositoryFolders => repositories::list_repository_folders;
+    answer GetRepositoryScripts => repositories::get_repository_scripts;
+    answer GetVocabulary => repositories::get_vocabulary;
+    answer ReadFolder => folders::read_folder;
+    answer FindWorkspaceFolders => folders::find_workspace_folders;
+    answer GrantWorkspaceFolder => folders::grant_workspace_folder;
+    answer PlaceRepository => folders::place;
+    answer MakeRepository => folders::make;
+    answer GetSettings => settings::get_settings;
+    answer GetSettingChanges => settings::get_setting_changes;
+    answer GetPlaces => plans::get_places;
     answer GetInstructions => projects::get_instructions;
     answer GetAutomations => projects::get_automations;
     answer GetAutomation => projects::get_automation;
@@ -125,10 +141,16 @@ served! {
     answer GetCanvas => projects::get_canvas;
     answer ReadCanvasText => projects::read_canvas_text;
     answer SearchTasks => projects::search_tasks;
+    answer GetSearchDocuments => search::get_search_documents;
+    answer GetSearchFiles => search::get_search_files;
     answer FindCode => search::find_code;
     answer ReadCode => search::read_code;
     answer GetFileDiff => search::get_file_diff;
+    answer GetTaskFolders => task_folders::get_task_folders;
+    answer PlaceInTask => launches::place_in_task;
+    answer PlaceOfCode => launches::place_of_code;
     answer GetTaskFindings => search::get_task_findings;
+    answer GetLineComments => search::get_line_comments;
     answer ListClientDevices => projects::list_client_devices;
     command SetInstructions => settings::set_instructions;
     command SetCoAuthor => settings::set_co_author;
@@ -140,6 +162,15 @@ served! {
     command SetSendMidTurn => settings::set_send_mid_turn;
     command SetShipRoute => settings::set_ship_route;
     command SetRunOutside => settings::set_run_outside;
+    command PrepareFolder gives("did", "path", "branch", "files") => folders::prepare;
+    command OpenProject gives(
+        "id", "name", "slug", "ink", "lastWorkAt", "repository", "repositories", "worktrees", "tasks", "running", "yours",
+        "working", "usageLimit", "rotateAccounts", "onlyAccounts", "coordinatorThreadId"
+    ) => repositories::open_project;
+    command RemoveProject => repositories::remove_project;
+    command AddRepositories => repositories::add_repositories;
+    command SetRepository => repositories::set_repository;
+    command AddParentRemote => repositories::add_parent_remote;
     command RenameProject => marks::rename_project;
     command SetProjectInk => marks::set_project_ink;
     command SetProjectTracker => marks::set_project_tracker;
@@ -148,6 +179,20 @@ served! {
     command DropProjectNote => marks::drop_project_note;
     command PinTask => marks::pin_task;
     command LeftHome => marks::left_home;
+    command CreateTask gives(
+        "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
+    ) => tasks::create_task;
+    command AbandonTask => tasks::abandon_task;
+    command MarkTaskDone => tasks::mark_task_done;
+    command ReopenTask => tasks::reopen_task;
+    command ShelveTask => tasks::shelve_task;
+    command MoveTask gives(
+        "kind", "why", "ask", "seen", "repository", "holdup", "files", "branch", "base", "head"
+    ) => tasks::move_task;
+    command DropMove => tasks::drop_move;
+    command SetFolderWait => task_folders::set_folder_wait;
+    command CleanUpFolders gives("freed", "failed") => task_folders::clean_up_folders;
+    command RemoveTaskFolder gives("freed", "failed") => task_folders::remove_task_folder;
     command RenameTask => tasks::rename_task;
     command SeeTask => tasks::see_task;
     command KeepTaskForLater => tasks::keep_task_for_later;
@@ -167,8 +212,24 @@ served! {
     command RemovePreset => presets::remove_preset;
     command DeclinePresetOffer => presets::decline_preset_offer;
     command SetUsageLimit => project_rules::set_usage_limit;
+    command SetProjectRules gives(
+        "projectId", "revision", "permissions", "allowEverything", "alwaysAsk", "never", "alwaysAllow", "commands", "end",
+        "worksIn", "resolveConflicts", "pushCommits", "postScreenshots", "trustedBots", "suggestedBots", "leadsReachWeb",
+        "usageLimit", "rotateAccounts", "accountStrategy", "onlyAccounts", "branchPattern", "titlePattern", "moveIssues",
+        "linkIssues", "afterMergeReview", "repositoryFiles", "conventions", "sandbox", "tally", "pattern", "decision",
+        "match", "from", "login", "name", "writeSkills", "writeOpenSpec", "pushProtected", "repository", "branch", "title",
+        "template", "hosts", "edits", "added", "removed", "kind", "asked", "allowed", "refused", "workedAround"
+    ) => project_rules::set_project_rules;
     command SetProjectAccounts => project_rules::set_project_accounts;
     command SetTaskAllowEverything => project_rules::set_task_allow_everything;
+    command SetTaskResolveConflicts => plans::set_task_resolve_conflicts;
+    command SetReviewAfterMerge => plans::set_review_after_merge;
+    command HoldPlan => plans::hold_plan;
+    command HoldDraft => plans::hold_draft;
+    command DiscardReviewDraft => plans::discard_review_draft;
+    command DiscardIssueDraft => plans::discard_issue_draft;
+    command DiscardIssueChanges => plans::discard_issue_changes;
+    command LineOldestFirst => plans::line_oldest_first;
     command SetToolInProject => settings::set_tool_in_project;
     answer GetAgentTools => tools::get_agent_tools;
     answer GetServerDetail => tools::get_server_detail;
@@ -219,10 +280,10 @@ served! {
     command StartSignIn gives() => connections::start_sign_in;
     answer GetSignIn => connections::get_sign_in;
     command CancelSignIn => connections::cancel_sign_in;
-    command ConnectToken gives("id", "product", "name", "webUrl", "account", "auth", "state", "workspace") => connections::connect_token;
+    command ConnectToken gives("id", "product", "login", "key", "name", "webUrl", "account", "auth", "state", "workspace") => connections::connect_token;
     answer GetConnectGuide => connections::get_connect_guide;
     answer FindServer => connections::find_server;
-    command ConnectCli gives("id", "product", "name", "webUrl", "account", "auth", "state", "workspace") => connections::connect_cli;
+    command ConnectCli gives("id", "product", "login", "key", "name", "webUrl", "account", "auth", "state", "workspace") => connections::connect_cli;
     answer CheckConnection => connections::check_connection;
     command Disconnect => connections::disconnect;
     answer ListHostRepositories => connections::list_host_repositories;

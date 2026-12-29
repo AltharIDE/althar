@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 
 import { Api, IsCommand } from '@althar/contracts'
 import { type Client, hearing, keptAfter, type Who } from '@althar/contracts/conformance'
@@ -6,12 +7,13 @@ import type { TestAsk } from '@althar/contracts/testing'
 import { played, type Received, type Script, script } from '@althar/provider-adapters/testing'
 import { Context, Effect, Exit, Scope } from 'effect'
 
-import { homeOn } from '../process/home'
+import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
 import { processRuntime } from '../process/processRuntime'
 import type { Program } from '../process/programs'
 import { scriptServer } from '../process/scriptServer'
 import { seeded } from '../process/seeds'
+import { diskOf } from './disk'
 import type { Scenario, Step } from './scenario'
 import { bindingsIn, idsIn, indexed, type Places, placesIn, readTables, type Tables } from './tables'
 
@@ -34,19 +36,24 @@ export interface Ran {
   /** What its agents were started with, offered, prompted and answered. */
   readonly agents: Received & Pick<Script, 'given' | 'answered'>
   readonly tables: Tables
+  /** What it left on the disk. */
+  readonly disk: ReturnType<typeof diskOf>
   /** Where its store stood as each step had settled: what is past the last, stopping wrote. */
   readonly settles: ReadonlyArray<Places>
 }
 
-const nameOf = (step: Step) => ('call' in step ? step.call : 'watch' in step ? 'watch' : step.do)
+const nameOf = (step: Step) => ('call' in step ? step.call : 'watch' in step ? 'watch' : 'byHand' in step ? 'by hand' : step.do)
 
-/** `value` with each reference in it (`Ref`) what it names among `kept`. */
+/** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
   if (typeof value === 'string' && value.startsWith('$')) {
     let at: unknown = kept
-    for (const part of value.slice(1).split('.')) at = (at as Readonly<Record<string, unknown>> | undefined | null)?.[part]
+    const [named = '', ...inside] = value.slice(1).split('/')
+    for (const part of named.split('.')) at = (at as Readonly<Record<string, unknown>> | undefined | null)?.[part]
     if (at === undefined) throw new Error(`No step before kept ${value}`)
-    return at
+    if (inside.length === 0) return at
+    if (typeof at !== 'string') throw new Error(`What a step before kept as ${value} is no path`)
+    return [at, ...inside].join('/')
   }
   if (Array.isArray(value)) return value.map((one) => resolved(one, kept))
   if (typeof value === 'object' && value !== null)
@@ -96,7 +103,9 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const known = idsIn(home.profile)
       const kept: Record<string, unknown> = {
         repository: Object.fromEntries((scenario.repositories ?? []).map((name) => [name, home.repository(name)])),
+        made: Object.fromEntries(Object.entries(scenario.folders ?? {}).map(([name, made]) => [name, home.folder(name, made)])),
         binding: bindingsIn(home.profile),
+        worktrees: join(home.root, 'worktrees'),
       }
       const turns = script(scenario.turns)
       const { path, received } = yield* scriptServer(turns)
@@ -152,6 +161,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             feed = next
             return { answer: null }
           }
+          if ('byHand' in step) {
+            for (const one of resolved(step.byHand, kept) as ReadonlyArray<ByHand>) yield* Effect.sync(() => home.byHand(one))
+            return { answer: null }
+          }
           if ('do' in step) {
             const { keep: _keep, ...asked } = step
             return { answer: yield* runtime.ask(resolved(asked, kept) as TestAsk) }
@@ -198,6 +211,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         steps,
         agents: { ...received, given: turns.given, answered: turns.answered },
         tables: readTables(home.profile),
+        disk: diskOf(home),
         settles,
       }
     }),

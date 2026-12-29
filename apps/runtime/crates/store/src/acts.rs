@@ -53,3 +53,9 @@ impl From<rusqlite::Error> for ActError {
         Self::Read(error.into())
     }
 }
+
+impl From<althar_git::GitFailed> for ActError {
+    fn from(failed: althar_git::GitFailed) -> Self {
+        Self::Read(failed.into())
+    }
+}

@@ -130,7 +130,7 @@ impl<'a> Cards<'a> {
         let places = match self.places.get() {
             Some(places) => places,
             None => {
-                let read = places(self.connection)?;
+                let read = places(self.connection, self.reading.config.machine)?;
                 self.places.get_or_init(|| read)
             }
         };

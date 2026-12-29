@@ -49,6 +49,25 @@ pub fn disk_of(path: &Path) -> Option<Disk> {
     })
 }
 
+/// Which device a path is on, by the number the system has for it, which tells two disks apart where one is mounted inside
+/// the other; none where it can't be read (`deviceOf`).
+#[cfg(unix)]
+pub fn device_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(path).ok().map(|found| found.dev())
+}
+
+/// Which device a path is on, by the number the system has for it, which tells two disks apart where one is mounted inside
+/// the other; none where it can't be read (`deviceOf`).
+#[cfg(windows)]
+pub fn device_of(path: &Path) -> Option<u64> {
+    let real = std::fs::canonicalize(path).ok()?;
+    super::beneath::links_of(&real)
+        .ok()?
+        .0
+        .map(|(device, _)| device)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,5 +77,7 @@ mod tests {
         let disk = disk_of(&std::env::temp_dir()).unwrap();
         assert!(disk.total >= disk.used && disk.total > 0);
         assert_eq!(disk_of(Path::new("/no/such/folder/at/all")), None);
+        assert!(device_of(&std::env::temp_dir()).is_some());
+        assert_eq!(device_of(Path::new("/no/such/folder/at/all")), None);
     }
 }

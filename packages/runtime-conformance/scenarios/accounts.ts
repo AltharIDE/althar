@@ -52,7 +52,8 @@ export const accounts: ReadonlyArray<Scenario> = [
       { call: 'GetAccountSignIn', with: { flowId: 'no-such-sign-in' } },
       { call: 'PasteAccountSignInCode', with: { flowId: 'no-such-sign-in', code: 'made-up-for-a-test' } },
       { call: 'CancelAccountSignIn', with: { flowId: 'no-such-sign-in' } },
-      { call: 'GetPlanUsage', with: {} },
+      // Read first: opened unread, it answers with whatever of the reading it starts is done by then, never the same twice.
+      { call: 'GetPlanUsage', with: { refresh: true } },
       { call: 'DismissSignInEnding', with: { accountId: '$work.id', endsAt: '2026-08-01T00:00:00.000Z', stage: 'soon' }, command: 'aside' },
       { call: 'DismissSignInEnding', with: { accountId: '$work.id', endsAt: '2026-08-01T00:00:00.000Z', stage: 'soon' }, command: 'aside' },
       { call: 'DismissSignInEnding', with: { accountId: '$work.id', endsAt: '2026-08-02T00:00:00.000Z', stage: 'ended' }, as: 'device' },

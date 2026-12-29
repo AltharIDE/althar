@@ -39,6 +39,13 @@ describe('a thread’s code', () => {
             client.GetTaskFindings({ taskId, ...(review === undefined ? {} : { review }) }),
           )
       }
+      for (const { taskId } of all) yield* same(runtimes, 'GetLineComments', (client) => client.GetLineComments({ taskId }))
+      const sent = (yield* runtimes.rs.GetLineComments({ taskId: tasks[0]?.taskId ?? '' })).comments
+      assert.isAbove(sent.filter(({ addressed }) => addressed).length, 0)
+      assert.isAbove(sent.filter(({ addressed, at }) => !addressed && at === null).length, 0)
+      for (const threadId of [...all.map((task) => task.threadId), coordinator])
+        yield* same(runtimes, 'GetSearchFiles', (client) => client.GetSearchFiles({ threadId }))
+
       const { answered: found } = yield* same(runtimes, 'GetTaskFindings', (client) =>
         client.GetTaskFindings({ taskId: tasks[0]?.taskId ?? '', review: worked.reports[0] ?? '' }),
       )
@@ -95,7 +102,16 @@ describe('a thread’s code', () => {
             (client) => client.ReadCanvasPiece({ canvasId, number, offset: 0, length: 64 }),
             withoutVersion,
           )
-      for (const call of ['GetFileDiff', 'GetTaskFindings', 'FindCode', 'ReadCode', 'ReadFilePiece', 'ReadCanvasPiece'])
+      for (const call of [
+        'GetFileDiff',
+        'GetTaskFindings',
+        'GetLineComments',
+        'GetSearchFiles',
+        'FindCode',
+        'ReadCode',
+        'ReadFilePiece',
+        'ReadCanvasPiece',
+      ])
         assert.isAbove(runtimes.compared.get(call) ?? 0, 0, call)
       process.stderr.write(`Compared: ${[...runtimes.compared].map(([call, count]) => `${call} ${count}`).join(', ')}\n`)
     }).pipe(Effect.scoped),

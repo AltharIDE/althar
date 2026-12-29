@@ -35,6 +35,21 @@ const readWhole = (profile: string) => {
   }
 }
 
+/** A profile the TypeScript runtime made and closed, with nothing in it. */
+export const freshProfile = (): Promise<string> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const home = homeOn(undefined, DAY_BEFORE)
+        const runtime = yield* openedOn(home, 'fresh')
+        yield* runtime.settled
+        yield* Effect.sync(() => readWhole(home.profile))
+        yield* runtime.stop
+        return home.profile
+      }),
+    ),
+  )
+
 /** 24 projects, 1,200 tasks and their threads, 48 of the tasks open (startupProfile.ts), once the TypeScript runtime opened it. */
 export const startupOpened = (folder: string): Promise<string> =>
   Effect.runPromise(
@@ -156,6 +171,30 @@ export const openedProfile = (): Promise<string> =>
         noted(home.profile, ledger.id)
         drawn(home.profile, ledger.id)
         presets(home.profile, ledger.id)
+        return home.profile
+      }),
+    ),
+  )
+
+/**
+ * A profile written into beside the runtime, opened once more by the TypeScript one: with no word of how far its cards were
+ * read, each is worked out again, so every one kept says what its record does now.
+ */
+export const lookedAtAgain = (profile: string, ids: string): Promise<string> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const db = new DatabaseSync(join(profile, 'althar.sqlite'))
+        db.exec('UPDATE board_cards_as_of SET cursor = 0')
+        db.close()
+        const home = homeOn(profile, DAY_BEFORE)
+        const runtime = yield* openedOn(home, ids)
+        const client = yield* runtime.connect()
+        for (const project of (yield* client.ListProjects()).projects) yield* client.GetBoard({ projectId: project.id })
+        yield* runtime.settled
+        yield* Effect.promise(() => indexed(home.profile))
+        yield* Effect.sync(() => readWhole(home.profile))
+        yield* runtime.stop
         return home.profile
       }),
     ),

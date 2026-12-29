@@ -172,16 +172,18 @@ impl Aside {
     }
 }
 
-/// A folder being made, which goes where its making is cut short: as this is dropped, unless it was `done` with.
-pub(crate) struct Making(Option<PathBuf>);
+/// A folder being made, or a file, which goes where its making is cut short: as this is dropped, unless it was `done`
+/// with.
+pub struct Making(Option<PathBuf>);
 
 impl Making {
-    pub(crate) fn new(folder: &Path) -> Self {
+    /// One at `folder`, made or about to be, that nothing else has the name of.
+    pub fn new(folder: &Path) -> Self {
         Self(Some(folder.to_owned()))
     }
 
     /// The folder is made, or was removed: nothing is left to do.
-    pub(crate) fn done(mut self) {
+    pub fn done(mut self) {
         self.0 = None;
     }
 }
@@ -213,7 +215,7 @@ const AGAIN: u32 = 5;
 
 /// Removes what was there only for a while, `what` saying what it was for (provider-adapters' `cleanUp`). It never
 /// fails: one that stays is logged as a warning and left, and the work it followed stands.
-pub(crate) async fn clean_up(path: PathBuf, what: &str) {
+pub async fn clean_up(path: PathBuf, what: &str) {
     for tried in 1.. {
         let folder = path.clone();
         let removed = tokio::task::spawn_blocking(move || remove(&folder))

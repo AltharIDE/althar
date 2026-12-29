@@ -1,7 +1,7 @@
 import type { Role } from '@althar/provider-adapters/testing'
 
 import type { Ran } from '../scenario/run'
-import { alike, causesTold, isApart, type Naming, objectByObject, placed } from './normalize'
+import { alike, byName, causesTold, isApart, type Naming, objectByObject, placed } from './normalize'
 
 /*
  * What a run said, as another run of the same scenario says it too: each step's answer or refusal, what its feed held
@@ -70,7 +70,7 @@ export const transcriptOf = (ran: Ran, names: Naming): Transcript => {
   const feed: Record<string, unknown> = {}
   const told = causesTold()
   for (const { step, given, feed: heard } of ran.steps) {
-    answers[step] = alike(given, named, isApart)
+    answers[step] = alike(byName(given), named, isApart)
     feed[step] = feedOf(heard as ReadonlyArray<Heard>, names, told)
   }
   const { sessions, tools, prompts, given, answered } = ran.agents

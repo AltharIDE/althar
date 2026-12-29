@@ -118,7 +118,7 @@ impl Local {
 
 /// Whether a worktree has a teardown to run as it goes (`tearDown`, packages/runtime/src/workspace/launches/teardowns.ts):
 /// one recorded for its repository, where it was set up here, and no other of the task's changes there shares its stack.
-fn tears_down(
+pub fn tears_down(
     connection: &Connection,
     device_id: &str,
     folder_id: &str,
