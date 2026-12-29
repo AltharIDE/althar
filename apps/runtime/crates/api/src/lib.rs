@@ -14,9 +14,11 @@ mod devices;
 pub mod errors;
 mod folders;
 mod git_words;
+mod held;
 mod home;
 mod keeps;
 mod launches;
+mod live_lane;
 mod marks;
 mod models;
 mod plans;
@@ -28,6 +30,9 @@ pub mod router;
 mod rules;
 mod runs;
 mod search;
+mod sending;
+mod session_words;
+mod sessions;
 mod settings;
 mod skills;
 mod task_folders;
@@ -40,15 +45,17 @@ mod workspace;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use althar_kit::background::AfterOpen;
+use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
 use althar_protocol::Caller;
 use althar_record::Ledger;
+use althar_rt_coordinator::saying::Coordinator;
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::connections::Connections;
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::Going;
 use althar_rt_place::launches::Launches;
 use althar_rt_place::policy::permissions::Permissions;
+use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::found::HomeFolders;
@@ -57,7 +64,9 @@ use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_read::{Connection, Queries, Reading};
-use althar_rt_store::{Lane, ReadError};
+use althar_rt_sessions::sessions::Sessions;
+use althar_rt_store::presence::Presence;
+use althar_rt_store::{Lane, Live, ReadError};
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
 use althar_rt_workflow::runs::checkouts::Checkouts;
@@ -103,6 +112,12 @@ pub struct Services {
     pub commands: Arc<ApiCommands>,
     /// Every session's requests for leave, and what of them waits on the person.
     pub permissions: Permissions,
+    /// What agents ask the person.
+    pub questions: Questions,
+    /// The agents at work, and what is said to them.
+    pub sessions: Sessions,
+    /// The projects' coordinators, which start as they are spoken to.
+    pub coordinator: Coordinator,
     /// The projects' rules, as they stand.
     pub policies: Policies,
     /// The projects, as what they are made of is read with git and changed.
@@ -133,6 +148,16 @@ pub struct Services {
     pub agents: AgentServices,
     /// Where the app can open one here.
     pub open_terminal: Option<OpenTerminal>,
+    /// What happens now, told as it does, to whoever listens.
+    pub live: Live,
+    /// Who is here, and what each looks at.
+    pub presence: Presence,
+    /// Each client's saying where it is, one at a time, by its connection.
+    pub saying_presence: KeyedLock,
+    /// Starts the watches' loops, by name.
+    pub background: Background,
+    /// Where they run, each until its watch ends.
+    pub watches: Scope,
     /// Moved each time the feed grows by what this runtime writes, so a watch reads it at once.
     pub grown: watch::Receiver<u64>,
 }

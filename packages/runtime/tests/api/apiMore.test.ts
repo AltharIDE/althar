@@ -14,6 +14,7 @@ import { createDeviceKey } from '@althar/transport-node'
 import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
 import { assert, describe, it } from '@effect/vitest'
 import { Cause, Context, Deferred, Duration, Effect, Fiber, Layer, Logger, References, Stream } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { RpcClient } from 'effect/rpc'
 import { until } from '@althar/testing/effect'
@@ -427,6 +428,35 @@ describe('the coordinator’s question, through the API', () => {
         assert.isTrue(
           answered.items.some((item) => item.kind === 'agent_message' && item.content.text.includes(fields[0]?.options[0]?.value ?? '?')),
         )
+      }),
+    ),
+  )
+
+  it.live('is told to the one on its thread next where the one that asked has gone, and is owed no more once it is', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, context, grant } = yield* connected()
+        const path = folderWith(['api'])
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(join(path, 'api')) })
+        const { threadId } = yield* client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({ commandId: commandId(), threadId, body: 'Hello.', disposition: 'after_current' })
+        yield* until(client.GetCoordinator({ projectId: project.id }), idle)
+        yield* client.Send({ commandId: commandId(), threadId, body: scenarios.question, disposition: 'after_current' })
+        const asking = yield* until(client.GetCoordinator({ projectId: project.id }), (snapshot) =>
+          snapshot.items.some((item) => item.kind === 'question' && item.content.state === 'open'),
+        )
+        const question = asking.items.find((item) => item.kind === 'question')
+        yield* client.StopSession({ commandId: commandId(), threadId })
+        const answers = { database: { values: ['postgres'] } }
+        const attentionId = question?.kind === 'question' ? question.content.attentionId : ''
+        yield* client.AnswerQuestion({ commandId: commandId(), attentionId, answers })
+        const sql = Context.get(context, SqlClient.SqlClient)
+        yield* until(
+          sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE prompt LIKE '%the agent then on it asked the person a question%'`,
+          (rows) => rows.length === 1 && rows[0]?.state === 'completed',
+        )
+        const owed = yield* sql<{ state: string }>`SELECT state FROM work_items WHERE payload LIKE ${`%${attentionId}%`}`
+        assert.deepStrictEqual(owed, [{ state: 'done' }])
       }),
     ),
   )

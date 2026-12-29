@@ -104,7 +104,14 @@ impl App {
     pub fn ready(&mut self) {
         self.begins();
         assert_eq!(self.said(), json!({ "type": "runtime-ready" }));
-        assert_eq!(self.said(), json!({ "type": "listening", "ports": [] }));
+        // The one its agents' tools are on, the computer's to give.
+        let listening = self.said();
+        assert_eq!(listening["type"], "listening");
+        let ports = listening["ports"].as_array().unwrap();
+        assert!(
+            matches!(&ports[..], [port] if port.as_u64().is_some_and(|port| port > 0)),
+            "{listening}"
+        );
     }
 
     /// How it exited, within a few seconds, and what it wrote.

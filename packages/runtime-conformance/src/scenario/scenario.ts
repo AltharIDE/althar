@@ -16,7 +16,7 @@ import type { Put } from './tables'
  * does.
  */
 
-/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name. */
+/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name; `$last.said`, the item of the message said last, and `$last.asked`, the first thing still asked of the person. */
 export type Ref = `$${string}`
 
 type Sent<T> = T extends string | number | boolean | null | undefined
@@ -40,6 +40,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly command?: string
   /** The name its answer is kept under, for the steps after (`Ref`). */
   readonly keep?: string
+  /** An agent's turn goes on past it, waiting for words in it (`steered`). */
+  readonly during?: true
   /** Asked again until its answer says this, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. */
   readonly until?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
@@ -49,7 +51,7 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
 export type Step =
   | Call
   /** What only a harness asks (`@althar/contracts/testing`), its strings references too; then a settle. */
-  | (TestAsk & { readonly keep?: string })
+  | (TestAsk & { readonly keep?: string; readonly during?: true })
   /** What the person does on the disk themselves, in order; then a settle. */
   | { readonly byHand: ReadonlyArray<ByHand> }
   /** The commit a repository's folder is on, for the steps after to name. */
@@ -60,6 +62,8 @@ export type Step =
   | { readonly beside: ReadonlyArray<Put> }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string> }
+  /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */
+  | { readonly relaunch: 'quit' | 'crash' }
 
 export interface Scenario {
   readonly name: string

@@ -148,14 +148,14 @@ pub fn asking(
         home.scope.child(),
         "rt_00000000000000000000000000000001".to_owned(),
         // Nothing follows from a call here, so what one owed is done at once.
-        |_| &[],
+        |_, _| &[],
     );
     let permissions = Permissions::new(asking::Parts {
         ledger: home.ledger.clone(),
         reads: Reads::new(home.ledger.store().clone()),
         instance: coordinated.clone(),
         live: live.clone(),
-        follow_ups,
+        follow_ups: follow_ups.clone(),
         judges,
         git: git(),
         guards,
@@ -165,7 +165,14 @@ pub fn asking(
         scope: home.scope.child(),
     });
     let (background, scope) = (home.background.clone(), home.scope.child());
-    let questions = Questions::new(home.ledger.clone(), coordinated, live, background, scope);
+    let questions = Questions::new(
+        home.ledger.clone(),
+        coordinated,
+        live,
+        follow_ups,
+        background,
+        scope,
+    );
     (permissions, questions)
 }
 

@@ -1,0 +1,332 @@
+import type { Scenario } from '../src/index'
+import { programs } from './tools'
+
+/** What is said to a project's coordinator, and what becomes of its turns. */
+const coordinator = '$listed.projects.1.coordinatorThreadId'
+
+/** One dot, as a PNG. */
+const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+type Step = Scenario['steps'][number]
+
+/** A project's coordinator, its thread watched. */
+const opened: ReadonlyArray<Step> = [{ call: 'ListProjects', keep: 'listed' }, { watch: [coordinator] }]
+
+const said = (body: string): Step => ({ call: 'Send', with: { threadId: coordinator, body, disposition: 'after_current' } })
+
+/** Said while a turn runs, which goes on. */
+const saidMeanwhile = (body: string, disposition: 'after_current' | 'interrupt_and_continue' = 'after_current'): Step => ({
+  call: 'Send',
+  with: { threadId: coordinator, body, disposition },
+  during: true,
+})
+
+/** A minute goes by: what was said is a turn, and that turn ends. */
+const goesBy: Step = { do: 'advance', ms: 60_000 }
+
+/** A minute goes by, and the turn that began waits for words. */
+const works: Step = { do: 'advance', ms: 60_000, during: true }
+
+/** A person's messages, an agent's turns and what stops one, on the thread every project has. */
+export const turns: ReadonlyArray<Scenario> = [
+  {
+    name: 'a coordinator told something, which answers',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ uses: 'Read ledger.md' }, { say: 'They still are.' }]] },
+    steps: [
+      ...opened,
+      said('What are amounts in?'),
+      goesBy,
+      said('Are they still?'),
+      goesBy,
+      { call: 'StopSession', with: { threadId: coordinator } },
+      { call: 'StopSession', with: { threadId: coordinator }, refused: true },
+    ],
+  },
+  {
+    name: 'what is said while an agent works, queued, taken back and said now',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }, { say: 'And the tests.' }], [{ say: 'Rounded.' }]] },
+    steps: [
+      ...opened,
+      said('Look at the ledger'),
+      works,
+      saidMeanwhile('Then round it'),
+      saidMeanwhile('Forget the tests'),
+      { call: 'TakeBack', with: { itemId: '$last.said' }, during: true },
+      saidMeanwhile('Look at the tests too', 'interrupt_and_continue'),
+      goesBy,
+    ],
+  },
+  {
+    name: 'what is said now to an agent that takes no words in a turn, which stops it for the next',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'refuses' }, { say: 'And on.' }], [{ say: 'The tests, then.' }]] },
+    steps: [...opened, said('Look at the ledger'), works, saidMeanwhile('Look at the tests', 'interrupt_and_continue'), goesBy, goesBy],
+  },
+  {
+    name: 'a turn stopped in the middle, and its session',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ say: 'Reading.' }, { steered: 'takes' }],
+        [{ say: 'The tests.' }],
+        [{ say: 'Reading on.' }, { steered: 'takes' }],
+        [{ say: 'Done.' }],
+      ],
+    },
+    steps: [
+      ...opened,
+      { call: 'Interrupt', with: { threadId: coordinator }, refused: true },
+      said('Look at the ledger'),
+      works,
+      saidMeanwhile('And after that, the tests'),
+      { call: 'Interrupt', with: { threadId: coordinator } },
+      goesBy,
+      said('Go on'),
+      works,
+      { call: 'StopSession', with: { threadId: coordinator } },
+      { call: 'TryAgain', with: { threadId: coordinator } },
+      goesBy,
+      said('Where were we?'),
+      goesBy,
+    ],
+  },
+  {
+    name: 'a stop before the turn it is for has begun, whose words wait for the person’s next',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'Rounded, and tested.' }]] },
+    steps: [
+      ...opened,
+      said('What are amounts in?'),
+      goesBy,
+      said('Round them'),
+      { call: 'Interrupt', with: { threadId: coordinator } },
+      goesBy,
+      goesBy,
+      said('And test it'),
+      goesBy,
+    ],
+  },
+  {
+    name: 'what a coordinator asks to run, allowed once, refused with a reason, and refused for good',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [{ run: 'npm publish' }, { say: 'Published.' }],
+        [{ run: 'npm publish', refused: true }, { say: 'Not published.' }],
+        [{ run: 'npm publish', refused: true }, { say: 'Not this time either.' }],
+        [{ run: 'npm publish', refused: true }, { say: 'Never.' }],
+        [{ say: 'I carried on.' }],
+      ],
+    },
+    steps: [
+      ...opened,
+      said('Publish it'),
+      goesBy,
+      { call: 'GetHome' },
+      { call: 'Answer', with: { attentionId: '$last.asked', decision: 'allow' }, keep: 'answered' },
+      said('Again'),
+      goesBy,
+      { call: 'Answer', with: { attentionId: '$last.asked', decision: 'reject', reason: 'The notes are not written.' } },
+      said('And again'),
+      goesBy,
+      { call: 'Answer', with: { attentionId: '$last.asked', decision: 'reject', always: 'exact' } },
+      said('Once more'),
+      goesBy,
+      { call: 'Answer', with: { attentionId: 'attn_missing', decision: 'allow' }, refused: true },
+    ],
+  },
+  {
+    name: 'a stop while an agent waits for an answer, which takes the question back',
+    seed: 'opened',
+    turns: { coordinator: [[{ run: 'npm publish', refused: true }], [{ say: 'As you say.' }]] },
+    steps: [...opened, said('Publish it'), goesBy, { call: 'Interrupt', with: { threadId: coordinator } }, said('Leave it'), goesBy],
+  },
+  {
+    name: 'a quit between turns and in one, each carried on by the next launch',
+    seed: 'opened',
+    turns: {
+      coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'Reading.' }, { steered: 'takes' }], [{ say: 'As I was saying.' }]],
+    },
+    steps: [
+      ...opened,
+      said('What are amounts in?'),
+      goesBy,
+      { relaunch: 'quit' },
+      said('Read it again'),
+      works,
+      saidMeanwhile('Then the tests'),
+      { relaunch: 'quit' },
+      goesBy,
+      goesBy,
+    ],
+  },
+  {
+    name: 'a crash in the middle of a turn, whose words go once',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }], [{ say: 'The tests.' }], [{ say: 'The ledger again.' }]] },
+    steps: [
+      ...opened,
+      said('Look at the ledger'),
+      works,
+      saidMeanwhile('Then the tests'),
+      { relaunch: 'crash' },
+      goesBy,
+      goesBy,
+      said('And the ledger'),
+      goesBy,
+    ],
+  },
+  {
+    // It says nothing first: whether words were written once or twice as it dies is a matter of time, on either runtime.
+    name: 'an agent that dies in a turn, tried again',
+    seed: 'opened',
+    turns: { coordinator: [[{ fail: 'gone' }], [{ say: 'Back.' }], [{ fail: 'service' }], [{ say: 'It answers.' }]] },
+    steps: [
+      ...opened,
+      said('Look at the ledger'),
+      goesBy,
+      { call: 'TryAgain', with: { threadId: coordinator } },
+      goesBy,
+      { call: 'TryAgain', with: { threadId: coordinator }, refused: true },
+      said('And the tests'),
+      goesBy,
+      { call: 'TryAgain', with: { threadId: coordinator } },
+      goesBy,
+    ],
+  },
+  {
+    name: 'an agent signed out, which the person tries again once it is signed in',
+    seed: 'opened',
+    turns: { coordinator: [[{ fail: 'signed-out' }], [{ say: 'Signed in.' }]] },
+    steps: [...opened, said('Look at the ledger'), goesBy, { call: 'TryAgain', with: { threadId: coordinator } }, goesBy],
+  },
+  {
+    name: 'a coordinator started by hand on an agent, its context compacted',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Here.' }], [{ say: 'Shorter.' }]] },
+    steps: [
+      ...opened,
+      { call: 'CompactContext', with: { threadId: coordinator }, refused: true },
+      { call: 'StartSession', with: { threadId: coordinator, agentId: 'no-such-agent' }, refused: true },
+      { call: 'StartSession', with: { threadId: coordinator, agentId: 'codex' } },
+      { call: 'StartSession', with: { threadId: coordinator, agentId: 'claude-code' }, refused: true },
+      goesBy,
+      said('Are you there?'),
+      goesBy,
+      { call: 'CompactContext', with: { threadId: coordinator } },
+      goesBy,
+    ],
+  },
+  {
+    name: 'a command a coordinator leaves running past its turn, which goes with its session',
+    seed: 'opened',
+    turns: { coordinator: [[{ serve: true }, { say: 'It runs.' }], [{ say: 'It still does.' }]] },
+    steps: [...opened, said('Serve it'), goesBy, said('Does it run?'), goesBy, { call: 'StopSession', with: { threadId: coordinator } }],
+  },
+  {
+    // With no turns written, the fake plays the scenario its prompt names.
+    name: 'what a coordinator asks the person, answered as it waits, and once it has gone',
+    seed: 'opened',
+    steps: [
+      ...opened,
+      said('Hello'),
+      goesBy,
+      said('question'),
+      goesBy,
+      { call: 'GetHome' },
+      { call: 'AnswerQuestion', with: { attentionId: '$last.asked', answers: {} }, refused: true },
+      {
+        call: 'AnswerQuestion',
+        with: { attentionId: '$last.asked', answers: { database: { values: ['sqlite'], words: 'One file is enough.' } } },
+      },
+      goesBy,
+      said('question'),
+      goesBy,
+      { relaunch: 'quit' },
+      { call: 'AnswerQuestion', with: { attentionId: '$last.asked', answers: { database: { values: ['postgres'] } } } },
+      goesBy,
+      { call: 'AnswerQuestion', with: { attentionId: 'attn_missing', answers: {} }, refused: true },
+    ],
+  },
+  {
+    name: 'pictures, files and folders sent to a coordinator, with words and without',
+    seed: 'opened',
+    folders: { plans: { files: { 'one.md': 'One\n', 'deep/two.md': 'Two\n' } } },
+    turns: { coordinator: [[{ say: 'A small picture.' }], [{ say: 'Two plans.' }]] },
+    steps: [
+      ...opened,
+      {
+        call: 'Send',
+        with: {
+          threadId: coordinator,
+          body: 'What is this?',
+          disposition: 'after_current',
+          images: [{ data: PICTURE, name: 'dot.png' }],
+          dictated: true,
+        },
+      },
+      goesBy,
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.plans' }, keep: 'plans' },
+      { call: 'Send', with: { threadId: coordinator, body: '', disposition: 'after_current', files: [{ grant: '$plans.grant' }] } },
+      goesBy,
+      {
+        call: 'Send',
+        with: {
+          threadId: coordinator,
+          body: 'Not a picture',
+          disposition: 'after_current',
+          images: [{ data: 'bm90IG9uZQ==', name: null }],
+        },
+        refused: true,
+      },
+      {
+        call: 'Send',
+        with: { threadId: coordinator, body: 'Nor a file', disposition: 'after_current', files: [{ grant: 'grant_no_such' }] },
+        refused: true,
+      },
+    ],
+  },
+  {
+    name: 'a coordinator that calls Althar’s tools, each answered or refused, and kept in its thread',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          { call: 'read_turn' },
+          { call: 'list_notes' },
+          { call: 'list_automations' },
+          { call: 'canvas_list', input: { archived: true } },
+          { call: 'canvas_read', input: { name: 'no-such-canvas' }, refused: true },
+          { call: 'canvas_read', input: {}, refused: true },
+          { say: 'That is all there is.' },
+        ],
+      ],
+    },
+    steps: [...opened, said('What do you know?'), goesBy],
+  },
+  {
+    name: 'a coordinator given the server ticked for it, which goes as its project is removed',
+    seed: 'opened',
+    folders: {
+      ...programs,
+      '~': {
+        files: { '.claude.json': `${JSON.stringify({ mcpServers: { docs: { type: 'http', url: 'https://docs.example/mcp' } } })}\n` },
+      },
+    },
+    turns: { coordinator: [[{ say: 'I have your docs.' }], [{ say: 'Reading.' }, { steered: 'takes' }]] },
+    steps: [
+      ...opened,
+      { call: 'CheckSetup', with: {} },
+      { call: 'SetToolRoles', with: { kind: 'server', name: 'docs', roles: ['coordinator'], projectId: null } },
+      said('What are you given?'),
+      goesBy,
+      said('Look at the ledger'),
+      works,
+      { call: 'RemoveProject', with: { projectId: '$listed.projects.1.id' } },
+      { do: 'advance', ms: 6000 },
+      { call: 'GetHome' },
+    ],
+  },
+]

@@ -344,7 +344,7 @@ impl Reach<'_> {
         };
         let work = self
             .background
-            .fork("a server of the person's", self.scope, running);
+            .run("a server of the person's", self.scope, |_| running);
         servers.keep(Running { over, work });
         Ok(peer)
     }

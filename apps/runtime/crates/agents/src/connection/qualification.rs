@@ -168,6 +168,7 @@ async fn checked(
             permissions: agent.permissions.clone(),
             fails_in_text: None,
             on_question: None,
+            on_spawn: None,
         })
         .await?;
     if let (Some(process), Some(told)) = (connection.process(), on_process) {

@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use althar_kit::background::{AfterOpen, Background, Opener, Scope};
+use althar_kit::js::slice_to;
 use althar_protocol::pipe::{Client, Control, Pipe};
 use althar_record::OpenError;
+use althar_rt_store::failures::Failure;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -72,6 +74,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
         sealing,
         told: Told::default(),
         runtime: None,
+        clients: scope.child(),
         #[cfg(feature = "testing")]
         testing: (ground.stand.take())
             .map(|stand| TestControl::new(stand, control.clone(), background.clone())),
@@ -100,7 +103,7 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
                 outcome = &mut starting, if !started => {
                     started = true;
                     match outcome {
-                        Ok(runtime) => host.ready(runtime, &environment),
+                        Ok(runtime) => host.ready(runtime, &environment, &background, &scope),
                         Err(error) => match not_started(&error, &environment) {
                             // The app shows what stopped it, and says when to end: until then nothing is served.
                             Some(message) => control.post(&message),
@@ -110,14 +113,22 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
                 }
                 // A connection opened before the runtime is ready waits here, its frames held by the pipe.
                 Some(client) = clients.recv(), if host.runtime.is_some() => {
-                    host.serve(client, &background, &scope);
+                    host.serve(client, &background);
                 }
             }
         }
     };
     tracing::info!("Runtime stopping");
-    // Every connection ends before the store is let go of, as its last handle goes with the runtime.
-    closed(&scope, &mut said, &host.sealing).await;
+    // Nobody asks anything more of it first, then its agents stop and are recorded, then what they stood on ends; and every
+    // connection ends before the store is let go of, as its last handle goes with the runtime.
+    let stopping = async {
+        host.clients.close().await;
+        if let Some(runtime) = &host.runtime {
+            runtime.quit().await;
+        }
+        scope.close().await;
+    };
+    heard_to(stopping, &mut said, &host.sealing).await;
     if let Some(runtime) = host.runtime.take() {
         #[cfg(feature = "testing")]
         if let Some(testing) = &host.testing {
@@ -128,10 +139,13 @@ pub async fn run(environment: Environment, ground: Ground, pipe: Pipe, began: In
     ending
 }
 
-/// Closes the runtime's scope, hearing what the app goes on answering meanwhile: what finishes before the runtime goes, as a
-/// sign-in renewed and not kept yet, has its secret sealed by the app.
-async fn closed(scope: &Scope, said: &mut mpsc::UnboundedReceiver<Value>, sealing: &Sealing) {
-    let closing = scope.close();
+/// Goes on to the end of `closing`, hearing what the app goes on answering meanwhile: what finishes before the runtime goes,
+/// as a sign-in renewed and not kept yet, has its secret sealed by the app.
+async fn heard_to(
+    closing: impl Future<Output = ()>,
+    said: &mut mpsc::UnboundedReceiver<Value>,
+    sealing: &Sealing,
+) {
     tokio::pin!(closing);
     let mut there = true;
     loop {
@@ -163,19 +177,34 @@ struct Host {
     sealing: Arc<Sealing>,
     told: Told,
     runtime: Option<Arc<Runtime>>,
+    /// Where its clients are served, closed before anything else is.
+    clients: Scope,
     /// The conformance harness's hold on it, where one started it.
     #[cfg(feature = "testing")]
     testing: Option<TestControl>,
 }
 
 impl Host {
-    fn ready(&mut self, runtime: Runtime, environment: &Environment) {
+    fn ready(
+        &mut self,
+        runtime: Runtime,
+        environment: &Environment,
+        background: &Background,
+        scope: &Scope,
+    ) {
         let runtime = Arc::new(runtime);
         self.runtime = Some(runtime.clone());
         self.control.post(&json!({ "type": "runtime-ready" }));
-        // The ports the runtime listens on, which no canvas may reach (ADR-104): agents' tools aren't served yet, so none.
         self.control
-            .post(&json!({ "type": "listening", "ports": [] }));
+            .post(&json!({ "type": "listening", "ports": runtime.ports() }));
+        let (failures, control) = (runtime.failures().clone(), self.control.clone());
+        background.run("Host.failures", scope, |looping| async move {
+            while let Ok(failure) = looping.take(failures.told()).await {
+                looping
+                    .round(async { control.post(&crash(&failure)) })
+                    .await;
+            }
+        });
         // What the harness asked while it started is answered from here on, after the app has heard it is ready.
         #[cfg(feature = "testing")]
         if let Some(testing) = &self.testing {
@@ -188,7 +217,7 @@ impl Host {
         );
     }
 
-    fn serve(&self, client: Client, background: &Background, scope: &Scope) {
+    fn serve(&self, client: Client, background: &Background) {
         let Some(runtime) = self.runtime.clone() else {
             return;
         };
@@ -200,7 +229,7 @@ impl Host {
             opened_as,
         } = client;
         // Until its connection closes, as when a window reloads. Its way out goes with it, which closes the app's end.
-        background.run("Host.window", scope, move |_| async move {
+        background.run("Host.window", &self.clients, move |_| async move {
             let identity = runtime.person(role);
             #[cfg(feature = "testing")]
             let identity = match opened_as {
@@ -263,6 +292,21 @@ impl Host {
         self.control
             .post(&json!({ "type": kind, "requestId": request, "error": error }));
     }
+}
+
+/// What Althar didn't expect, for the app's crash report (`handledOf`, apps/desktop/src/runtime/crashes.ts).
+fn crash(failure: &Failure) -> Value {
+    let mut crash = json!({
+        "how": "handled",
+        "name": failure.name,
+        "message": slice_to(&failure.message, 4_000),
+        "stack": "",
+        "where": failure.place,
+    });
+    if let Some(agent) = &failure.agent {
+        crash["agent"] = agent.as_str().into();
+    }
+    json!({ "type": "crash", "crash": crash })
 }
 
 /// What the app is told of a start its screens have words for; none for any other, which ends the program.
@@ -418,7 +462,7 @@ mod tests {
             say.send(json!({ "type": "sealed", "requestId": "seal-0", "value": "sealed!" }))
                 .unwrap();
         };
-        tokio::join!(closed(&scope, &mut said, &sealing), answers);
+        tokio::join!(heard_to(scope.close(), &mut said, &sealing), answers);
         assert_eq!(told.await, Ok(true));
     }
 
@@ -427,7 +471,7 @@ mod tests {
         let (scope, sealing, told) = finishing().await;
         let (say, mut said) = mpsc::unbounded_channel::<Value>();
         drop(say);
-        let closing = closed(&scope, &mut said, &sealing);
+        let closing = heard_to(scope.close(), &mut said, &sealing);
         assert!(
             tokio::time::timeout(Duration::from_secs(5), closing)
                 .await

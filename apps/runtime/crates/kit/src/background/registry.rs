@@ -18,12 +18,15 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt::Display;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::panic::AssertUnwindSafe;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::task::Poll;
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -159,7 +162,7 @@ fn before(name: &str, ended: &Ended) -> TickError {
 }
 
 /// What a panic said.
-fn said_of(panic: &(dyn Any + Send)) -> String {
+pub fn panic_said(panic: &(dyn Any + Send)) -> String {
     if let Some(said) = panic.downcast_ref::<&str>() {
         (*said).to_owned()
     } else if let Some(said) = panic.downcast_ref::<String>() {
@@ -175,7 +178,7 @@ pub async fn contained<T>(part: impl Future<Output = T>) -> Option<T> {
     match AssertUnwindSafe(part).catch_unwind().await {
         Ok(done) => Some(done),
         Err(panic) => {
-            tracing::error!(said = said_of(&*panic), "A part of a round panicked");
+            tracing::error!(said = panic_said(&*panic), "A part of a round panicked");
             None
         }
     }
@@ -345,7 +348,7 @@ impl<T> Work<T> {
     pub async fn join(self) -> Exit<T> {
         match self.handle.await {
             Ok(exit) => exit,
-            Err(error) if error.is_panic() => Exit::Panicked(said_of(&*error.into_panic())),
+            Err(error) if error.is_panic() => Exit::Panicked(panic_said(&*error.into_panic())),
             Err(_) => Exit::Interrupted,
         }
     }
@@ -412,19 +415,16 @@ impl Background {
     }
 
     /// Spawns it in `scope`, known from the moment it is spawned until it ends; `failure` says whether what it gave back
-    /// is a failure, for the ticks waiting on it, and `grace` how much longer it has once it is interrupted.
-    fn spawn<T, F>(
+    /// is a failure, for the ticks waiting on it, and `grace` how much longer it has once it is interrupted. It comes boxed:
+    /// each hand it passed through on its way would hold it whole on the stack of whoever starts it.
+    fn spawn<T: Send + 'static>(
         &self,
         id: u64,
         scope: &Scope,
-        work: F,
+        work: BoxFuture<'static, T>,
         failure: fn(&T) -> Option<String>,
         grace: Option<Duration>,
-    ) -> Work<T>
-    where
-        F: Future<Output = T> + Send + 'static,
-        T: Send + 'static,
-    {
+    ) -> Work<T> {
         let token = scope.token.child_token();
         let stop = token.clone();
         let gone = Gone {
@@ -449,7 +449,7 @@ impl Background {
                 () = stopped => Exit::Interrupted,
                 done = AssertUnwindSafe(work).catch_unwind() => match done {
                     Ok(value) => Exit::Done(value),
-                    Err(panic) => Exit::Panicked(said_of(&*panic)),
+                    Err(panic) => Exit::Panicked(panic_said(&*panic)),
                 },
             };
             gone.ended = Ended::of(&exit, failure);
@@ -476,27 +476,18 @@ impl Background {
             id,
         };
         let begun = looping.clone();
-        let work = work(looping);
-        self.spawn(
-            id,
-            scope,
-            async move {
-                let mut work = std::pin::pin!(work);
-                let mut begun = Some(begun);
-                // Begun once its first step is over, not before it: that step says what wakes it (its queue, its sleep, its
-                // round), and on another thread `settled` could look in between and find nothing of it under way.
-                std::future::poll_fn(move |context| {
-                    let step = work.as_mut().poll(context);
-                    if let Some(begun) = begun.take() {
-                        begun.begin();
-                    }
-                    step
-                })
-                .await
-            },
-            T::failure,
-            None,
-        )
+        let mut work = Box::pin(work(looping));
+        let mut begun = Some(begun);
+        // Begun once its first step is over, not before it: that step says what wakes it (its queue, its sleep, its round), and
+        // on another thread `settled` could look in between and find nothing of it under way.
+        let work = Box::pin(std::future::poll_fn(move |context| {
+            let step = work.as_mut().poll(context);
+            if let Some(begun) = begun.take() {
+                begun.begin();
+            }
+            step
+        }));
+        self.spawn(id, scope, work, T::failure, None)
     }
 
     /// Starts a loop as `run` does, that puts down what it holds before it goes: a scope that closes, or an interrupt, waits
@@ -514,10 +505,10 @@ impl Background {
         };
         let begun = looping.clone();
         let work = work(looping);
-        let held = async move {
+        let held = Box::pin(async move {
             begun.begin();
             work.await;
-        };
+        });
         self.spawn(id, scope, held, |()| None, Some(FINISHES_WITHIN))
     }
 
@@ -561,7 +552,7 @@ impl Background {
         T: Send + 'static,
     {
         let id = self.register(name, false);
-        self.spawn(id, scope, work, |_| None, None)
+        self.spawn(id, scope, Box::pin(work), |_| None, None)
     }
 
     /// Starts one piece of work as `fork` does, that finishes once it has begun: a scope that closes, or an interrupt, waits
@@ -573,7 +564,7 @@ impl Background {
         T: Send + 'static,
     {
         let id = self.register(name, false);
-        self.spawn(id, scope, work, |_| None, Some(FINISHES_WITHIN))
+        self.spawn(id, scope, Box::pin(work), |_| None, Some(FINISHES_WITHIN))
     }
 
     /// Starts one piece of work by name in `scope` once the first screen is shown, in one round. Until then nothing of it
@@ -772,7 +763,7 @@ impl Loop {
                 done
             }
             Err(panic) => {
-                round.ended = Ended::Died(said_of(&*panic));
+                round.ended = Ended::Died(panic_said(&*panic));
                 drop(round);
                 std::panic::resume_unwind(panic)
             }
@@ -836,6 +827,20 @@ impl Loop {
             id: self.id,
         };
         self.sleep(duration).await;
+    }
+
+    /// Waits, inside a round, for what no work of the runtime's brings: an agent's next word, the person's answer in it, a
+    /// place among others. Meanwhile the loop is settled though a wake waits in one of its queues, and it is busy again in
+    /// the step the wait is over in, so the round it is in ends as one.
+    pub async fn outside<F: Future>(&self, waited_for: F) -> F::Output {
+        let mut waited_for = pin!(waited_for);
+        // What is there already is no wait: the loop is at rest at no moment of it.
+        let at_once = poll_fn(|context| Poll::Ready(waited_for.as_mut().poll(context)));
+        if let Poll::Ready(given) = at_once.await {
+            return given;
+        }
+        let _outside = Outside::of(&self.shared, self.id);
+        waited_for.await
     }
 
     fn waits_for(&self, gate: &AfterOpen) {
@@ -1003,6 +1008,40 @@ impl Drop for Resting<'_> {
     fn drop(&mut self) {
         if let Some(entry) = self.shared.lock().entries.get_mut(&self.id) {
             entry.resting = entry.resting.saturating_sub(1);
+        }
+    }
+}
+
+/// A wait for what is outside the runtime, in a round of a loop's.
+struct Outside<'a> {
+    shared: &'a Shared,
+    id: u64,
+    /// Whether the round counted as under way as it began: only then does it again once this is over.
+    held: bool,
+}
+
+impl<'a> Outside<'a> {
+    fn of(shared: &'a Shared, id: u64) -> Self {
+        let mut state = shared.lock();
+        let State {
+            entries, changed, ..
+        } = &mut *state;
+        let held = entries.get_mut(&id).is_some_and(|entry| {
+            entry.resting += 1;
+            let held = entry.busy > 0;
+            entry.busy = entry.busy.saturating_sub(1);
+            held
+        });
+        change(changed);
+        Self { shared, id, held }
+    }
+}
+
+impl Drop for Outside<'_> {
+    fn drop(&mut self) {
+        if let Some(entry) = self.shared.lock().entries.get_mut(&self.id) {
+            entry.resting = entry.resting.saturating_sub(1);
+            entry.busy += u32::from(self.held);
         }
     }
 }

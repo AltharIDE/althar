@@ -20,7 +20,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { transcript } from '../../../src/store/threads/threads'
-import { items, notices, repository, runtime, task, turns, until } from '../../support/support'
+import { items, notices, repository, runtime, settle, task, turns, until } from '../../support/support'
 
 /*
  * Questions an agent asks the person (DEV-13): one waits in the thread and
@@ -356,6 +356,43 @@ describe('questions an agent asks the person', () => {
       assert.deepStrictEqual(yield* answer(question.id, { database: { values: ['postgres'] } }), { told: true })
       yield* until(replies(threadId), (said) => said.includes('answer={"database":"postgres"}'))
     }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('of a coordinator that has gone are told their answer by the next launch, once, where Althar crashed before it was', () =>
+    Effect.gen(function* () {
+      const crashed = join(mkdtempSync(join(tmpdir(), 'althar-questions-')), 'profile.sqlite')
+      const sent: Array<string> = []
+      const agents = { promptAsked: (text: string) => void sent.push(text) }
+      const over = (rows: ReadonlyArray<{ readonly state: string }>) => rows.every((row) => !['pending', 'delivered'].includes(row.state))
+      const threadId = yield* Effect.gen(function* () {
+        const coordinator = yield* Coordinator
+        const projects = yield* Projects
+        const sessions = yield* Sessions
+        const sql = yield* SqlClient.SqlClient
+        const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const threadId = yield* coordinator.thread(project.projectId)
+        const tell = (body: string) =>
+          Effect.gen(function* () {
+            const envelope = yield* Runtime.envelope('thread.send', { body })
+            yield* coordinator.say({ envelope, threadId, body, disposition: 'after_current' })
+          })
+        yield* tell('hello')
+        yield* until(turns(threadId), (rows) => rows.length === 1 && over(rows))
+        yield* tell(scenarios.question)
+        const question = yield* openQuestion(threadId)
+        yield* sessions.stop(threadId)
+        assert.isFalse((yield* answer(question.id, { database: { values: ['postgres'] } })).told)
+        yield* sql`VACUUM INTO ${crashed}`
+        return threadId
+      }).pipe(Effect.provide(withQueries(':memory:', agents)))
+      sent.length = 0
+      yield* until(turns(threadId), (rows) => rows.length === 3 && over(rows)).pipe(Effect.provide(withQueries(crashed, agents)))
+      const told = () => sent.filter((text) => text.includes('Earlier in this thread, the agent then on it asked')).length
+      assert.strictEqual(told(), 1)
+      // Told, it is owed no more.
+      yield* settle().pipe(Effect.provide(withQueries(crashed, agents)))
+      assert.strictEqual(told(), 1)
+    }),
   )
 
   it.live("are withdrawn when their task is stopped, and every window hears it from the question's item", () =>

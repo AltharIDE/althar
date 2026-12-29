@@ -1,0 +1,91 @@
+//! Try again: what a failed turn said goes again, once, and what the person said in it only at their own word; and a thread
+//! whose agent went, or never started, gets one.
+
+use serde_json::json;
+
+use crate::common::support::home::THREAD;
+use crate::support::{Runtime, asked, until};
+
+const INPUTS: &str = "SELECT body, state, held_for_person FROM user_inputs ORDER BY sequence";
+const SESSIONS: &str = "SELECT state FROM provider_sessions ORDER BY rowid";
+
+/// A lead whose turn failed on what it was told, its account signed out.
+async fn failed() -> Runtime {
+    let runtime = Runtime::start().await;
+    runtime.script.then("lead", json!([{ "say": "Ready." }]));
+    runtime
+        .script
+        .then("lead", json!([{ "fail": "signed-out" }]));
+    runtime.lead().await;
+    runtime.turns(1).await;
+    runtime.say("Fix it").await;
+    runtime.turns(2).await;
+    runtime.settled().await;
+    runtime
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_turn_goes_again_once_at_the_persons_word() {
+    let runtime = failed().await;
+    let sessions = runtime.sessions();
+    // What it said is theirs, so nothing else tries it again.
+    assert!(!sessions.retries_nothing_of_theirs(THREAD).await.unwrap());
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    assert!(sessions.try_again(THREAD, true).await.unwrap());
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "failed:auth_required", "completed"]);
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);
+    runtime.settled().await;
+    // Nothing failed since.
+    assert!(!sessions.try_again(THREAD, true).await.unwrap());
+    let told = runtime.script.played().prompts.clone();
+    let told = told.iter().filter(|prompt| prompt.contains("Fix it"));
+    assert_eq!(told.count(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_person_said_is_held_where_something_else_tries_again() {
+    let runtime = failed().await;
+    let sessions = runtime.sessions();
+    assert!(sessions.try_again(THREAD, false).await.unwrap());
+    runtime.settled().await;
+    assert_eq!(runtime.turns(2).await.len(), 2);
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","queued",1]]"#);
+    // Their own word lets it go.
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    assert!(sessions.try_again(THREAD, true).await.unwrap());
+    assert_eq!(runtime.turns(3).await[2], "completed");
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_whose_agent_was_stopped_gets_it_again() {
+    let runtime = Runtime::start().await;
+    runtime.script.then("lead", json!([{ "say": "Ready." }]));
+    let sessions = runtime.sessions();
+    assert!(!sessions.try_again(THREAD, true).await.unwrap());
+    runtime.lead().await;
+    runtime.turns(1).await;
+    runtime.settled().await;
+    // It is at rest there: there is nothing to try again.
+    assert!(!sessions.try_again(THREAD, true).await.unwrap());
+    sessions.stop(THREAD).await.unwrap();
+    assert!(sessions.try_again(THREAD, true).await.unwrap());
+    assert_eq!(runtime.rows(SESSIONS), r#"[["completed"],["active"]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_failed_is_made_again_on_what_it_was_started_on() {
+    let runtime = Runtime::start().await;
+    let sessions = runtime.sessions();
+    let mut starts = asked("codex");
+    starts.effort = Some("high".to_owned());
+    sessions
+        .say_unstarted(&starts, "It is away.".to_owned())
+        .await;
+    runtime.script.then("lead", json!([{ "say": "Ready." }]));
+    assert!(sessions.try_again(THREAD, true).await.unwrap());
+    until("its turn", || runtime.script.played().prompts.len() == 1).await;
+    let on = "SELECT agent_id, effort FROM provider_sessions";
+    assert_eq!(runtime.rows(on), r#"[["codex","high"]]"#);
+}

@@ -499,6 +499,7 @@ mod tests {
 
     fn caller(role: ClientRole) -> Caller {
         Caller {
+            connection: "one".into(),
             identity: ClientIdentity {
                 actor_id: "act_1".to_owned(),
                 device_id: "dev_1".to_owned(),

@@ -28,6 +28,7 @@ pub mod items;
 mod json;
 pub mod links;
 pub mod looked;
+pub mod looked_at;
 mod merge_needs;
 pub mod moved;
 mod nulls;
@@ -112,6 +113,11 @@ impl Queries {
             git,
             held,
         }
+    }
+
+    /// The store's readers, for what reads by itself.
+    pub fn reads(&self) -> &Reads {
+        &self.reads
     }
 
     /// Runs a read on `lane`'s reader.

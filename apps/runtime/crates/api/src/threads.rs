@@ -12,7 +12,6 @@ use althar_rt_read::collections;
 use althar_rt_read::files::{self, Asking};
 use althar_rt_read::items::item_shown;
 use althar_rt_read::output;
-use althar_rt_read::thread::held::NothingHeld;
 use althar_rt_read::thread::spending::Paying;
 use althar_rt_read::thread::{Beside, gallery, page, thread};
 use althar_rt_store::ReadError;
@@ -24,6 +23,7 @@ use althar_wire::generated::{
 use althar_wire::server::Answered;
 
 use crate::errors::{act_failed, read_failed};
+use crate::held::HeldHere;
 use crate::{Asked, lane};
 
 /// `GetThread`. A page of what came earlier says no places: a client watches from the latest.
@@ -40,7 +40,7 @@ pub async fn get_thread(
             facts: agents.facts.clone(),
         },
         limits: agents.limits.clone(),
-        held: Arc::new(NothingHeld),
+        held: Arc::new(HeldHere(services.sessions.clone())),
     };
     let asking = page::Asking {
         before: payload.before,

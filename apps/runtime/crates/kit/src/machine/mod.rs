@@ -11,6 +11,7 @@
 //! - `at_once`: how many tasks may be at work at once on it, by default.
 //! - `size`: how many cores and how much memory the computer has.
 //! - `tree`: what is worked out from a listing: a process's descendants, their CPU time, whether a tree did work.
+//! - `work`: whose work a process is, as its environment says it.
 //!
 //! Everything here that waits on the computer blocks the thread it runs on: a start, a read of /proc. The spawner runs
 //! its starts on threads of its own; what reads processes is called from a thread that may wait.
@@ -22,5 +23,6 @@ pub mod size;
 pub mod spawner;
 pub mod stopping;
 pub mod tree;
+pub mod work;
 
 mod os;

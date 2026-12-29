@@ -133,6 +133,30 @@ describe('what two runs may differ in', () => {
     assert.isNotEmpty(differing(heard(task, item), heard(turned(task), { ...turned(item), title: 'Three' })))
   })
 
+  it('is what a project sent before a change that comes with none says, as its client reads it again', () => {
+    const projectId = `proj_${hex(1)}`
+    const project = (running: number) => ({ objects: [{ kind: 'project', id: projectId, running }] })
+    const heard = (...changes: ReadonlyArray<object>) =>
+      made({
+        steps: [
+          {
+            step: '1',
+            given: { answer: null },
+            feed: changes.map((one) => ({
+              _tag: 'Changed',
+              log: '',
+              aggregateType: 'task',
+              aggregateId: `task_${hex(2)}`,
+              projectId,
+              ...one,
+            })),
+          },
+        ],
+      })
+    assert.deepStrictEqual(differing(heard(project(0), {}), heard(project(1), {})), [])
+    assert.isNotEmpty(differing(heard({}, project(0)), heard({}, project(1))))
+  })
+
   it('is whether a turn’s changes name the command that started it, not whether the command’s own do', () => {
     const changes = [change(1, 'task', 1), change(2, 'turn_delivery', 2), change(3, 'item', 3)]
     const steps = [1, 2, 3]

@@ -1,5 +1,5 @@
 # The runtime's sessions layer (docs/plans/native/runtime.md, 1.2; packages/runtime/src/sessions): what a session's agent
-# is told, what is said to it and what of it needs no agent running. The sessions themselves come after.
+# is told, what is said to it, what of it needs no agent running, and the sessions themselves.
 [package]
 name = "althar-rt-sessions"
 version = "0.0.0"
@@ -11,6 +11,17 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The scripted fake agent as this computer's agents (src/testing.rs), for tests and the conformance harness's build.
+testing = []
+# The tests over that agent, which Bun runs from its sources (tests/live): in CI, where the packages are installed.
+fake-agent = ["testing"]
+
+[[test]]
+name = "live"
+path = "tests/live/main.rs"
+required-features = ["fake-agent"]
+
 [dependencies]
 althar-agents = { path = "../agents" }
 althar-domain = { path = "../domain" }
@@ -20,7 +31,9 @@ althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
 althar-rt-store = { path = "../store" }
 althar-rules = { path = "../rules" }
+althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
+base64.workspace = true
 futures-util = { workspace = true, features = ["std"] }
 getrandom.workspace = true
 regex.workspace = true
@@ -31,6 +44,6 @@ tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
+althar-web = { path = "../web" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }

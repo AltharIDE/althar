@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use althar_agents::connection::{SessionEvent, ToolCallStatus};
+use althar_record::fields;
 use althar_record::json::Json;
 
 use crate::state::thread::Starting;
@@ -32,6 +33,29 @@ pub struct TurnTimings {
     pub first: Option<i64>,
     /// In a task of several changes, how many commits the turn made in each that it committed to, by name.
     pub changes: Option<Vec<(String, i64)>>,
+}
+
+impl TurnTimings {
+    /// As the delivery keeps them.
+    pub fn json(&self) -> Json {
+        let changes = self.changes.as_ref().map(|changes| {
+            let each = changes.iter().map(|(name, commits)| {
+                fields! { "name" => name.clone(), "commits" => *commits }
+            });
+            Json::List(each.collect())
+        });
+        fields! {
+            "place" => self.place,
+            "session" => self.session,
+            "starting" => self.starting.map(Starting::as_str),
+            "work" => self.work,
+            "tools" => self.tools,
+            "changes" if changes,
+            "ready" if self.ready,
+            "copies" if self.copies,
+            "first" if self.first,
+        }
+    }
 }
 
 /// The time a turn's tools ran, counted once where several ran at once: a call is open from the first word of it to the

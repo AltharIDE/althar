@@ -35,6 +35,7 @@ type Asked =
   | { readonly do: 'take'; readonly role: Role; readonly prompt: string }
   | { readonly do: 'input'; readonly turn: number; readonly act: number; readonly given: string }
   | { readonly do: 'given' | 'answered' | 'wrong' | 'prompt' | 'session'; readonly one: unknown }
+  | { readonly do: 'waits'; readonly waiting: boolean }
   | { readonly do: 'tools'; readonly role: Role; readonly tools: ReadonlyArray<unknown> }
 
 /** A turn on its way to the agent: its acts, those whose input the test makes marked `made`. */
@@ -50,12 +51,16 @@ const lines = (socket: Socket, each: (line: string) => void) => {
   createInterface({ input: socket }).on('line', each).on('error', gone)
 }
 
-/** Serves `script` to fake agents on the socket at `path`, until closed: what they received beside their turns. */
+/**
+ * Serves `script` to fake agents on the socket at `path`, until closed: what they received beside their turns, and how many
+ * of them now wait for words in one.
+ */
 export const serveScript = async (script: Script, path: string) => {
   const here = playing(script)
   const taken: Array<Turn> = []
   const received: Received = { prompts: [], sessions: [], tools: {} }
-  const answer = async (asked: Asked): Promise<unknown> => {
+  const waiting = new Set<Socket>()
+  const answer = async (asked: Asked, from: Socket): Promise<unknown> => {
     switch (asked.do) {
       case 'take': {
         const turn = await here.take(asked.role, asked.prompt)
@@ -80,6 +85,8 @@ export const serveScript = async (script: Script, path: string) => {
         return void received.prompts.push(asked.one as string)
       case 'session':
         return void received.sessions.push(asked.one)
+      case 'waits':
+        return void (asked.waiting ? waiting.add(from) : waiting.delete(from))
       case 'tools':
         return void (received.tools[asked.role] ??= asked.tools)
     }
@@ -87,10 +94,13 @@ export const serveScript = async (script: Script, path: string) => {
   const agents = new Set<Socket>()
   const server = createServer((socket) => {
     agents.add(socket)
-    socket.once('close', () => agents.delete(socket))
+    socket.once('close', () => {
+      agents.delete(socket)
+      waiting.delete(socket)
+    })
     lines(socket, (line) => {
       const { id, ...asked } = JSON.parse(line) as Asked & { readonly id: number }
-      void answer(asked as Asked).then(
+      void answer(asked as Asked, socket).then(
         (value) => socket.write(`${JSON.stringify({ id, value: value ?? null })}\n`),
         (error: unknown) => {
           script.wrong.push(`The test couldn't answer the agent's ${asked.do}: ${String(error)}`)
@@ -105,6 +115,7 @@ export const serveScript = async (script: Script, path: string) => {
   })
   return {
     received,
+    waiting: () => waiting.size,
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve())
@@ -158,6 +169,7 @@ export const scriptAt = async (
     given: { push: (one) => void tell({ do: 'given', one }) },
     answered: { push: (one) => void tell({ do: 'answered', one }) },
     wrong: { push: (one) => void tell({ do: 'wrong', one }) },
+    waits: async (waiting) => void (await tell({ do: 'waits', waiting })),
     kept: async () => void (await Promise.all(telling)),
   }
   return {

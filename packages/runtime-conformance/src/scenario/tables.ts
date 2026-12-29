@@ -111,6 +111,20 @@ export const bindingsIn = (profile: string): Readonly<Record<string, string>> =>
     ),
   ) ?? {}
 
+/**
+ * What a step answers or takes back, by its id: the message the person said last, and the first thing still asked of them. A
+ * window has them from the thread it shows, which a runtime may not serve whole yet.
+ */
+export const lastIn = (profile: string): Readonly<Record<string, string>> =>
+  opened(profile, (db) => {
+    const one = (sql: string) => db.prepare(sql).get()?.id
+    const last = {
+      said: one("SELECT id FROM thread_items WHERE kind = 'user_message' ORDER BY rowid DESC LIMIT 1"),
+      asked: one("SELECT id FROM attention_requests WHERE state = 'open' ORDER BY rowid LIMIT 1"),
+    }
+    return Object.fromEntries(Object.entries(last).filter((kept): kept is [string, string] => typeof kept[1] === 'string'))
+  }) ?? {}
+
 /** Whether a profile's search holds all that was written: nothing marked to read again, and what was there before it filled. */
 const searchable = (profile: string): boolean =>
   opened(

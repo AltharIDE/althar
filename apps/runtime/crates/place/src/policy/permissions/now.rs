@@ -2,10 +2,8 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use althar_agents::connection::{Decided, PermissionDecision};
-use althar_git::Git;
 use althar_record::Writing;
 use althar_record::rusqlite::Connection;
 use althar_rt_store::reads::first;
@@ -14,11 +12,11 @@ use althar_rules::context::{Mode, ProjectRuleSet, RuleContext, Verdict};
 use althar_rules::decide::{decide, decide_inside};
 use althar_rules::git_runs::git_runs_of;
 use althar_rules::irreversible::lasting;
-use althar_rules::push_guard::{self, Guard, pass_lines};
-use tokio::runtime::Handle;
+use althar_rules::push_guard::{Guard, pass_lines};
 
 use super::Shared;
 use super::asked::Asked;
+use crate::policy::git_says::GitSays;
 use crate::policy::revisions::{self, Revision};
 use crate::policy::rules::run_rules;
 
@@ -79,20 +77,6 @@ fn held_to(policy: Revision, switches: Option<Switches>) -> Now {
     Now {
         policy_id: policy.id,
         project,
-    }
-}
-
-/// What git says to the guard's questions, from a thread that may wait.
-struct Says {
-    git: Git,
-    handle: Handle,
-}
-
-impl push_guard::Git for Says {
-    fn says(&self, repository: &str, args: &[&str]) -> Option<String> {
-        let within = Duration::from_secs(5);
-        let said = self.git.git_within(within, Path::new(repository), args);
-        self.handle.block_on(said).ok()
     }
 }
 
@@ -192,7 +176,7 @@ impl Shared {
         }
         let (asked, rules) = (asked.clone(), rules.clone());
         let machine = self.parts.machine.clone();
-        let says = Says {
+        let says = GitSays {
             git: self.parts.git.clone(),
             handle: self.handle.clone(),
         };

@@ -4,6 +4,7 @@
 use althar_agents::paths::{dirname, join};
 use althar_agents::system::System;
 use althar_rt_place::reviewing::{Reviewed, Trust};
+use althar_wire::generated::ToolRole;
 
 /// Where an agent keeps its canvases' files, in its folder.
 pub const CANVASES_FOLDER: &str = ".althar/canvases";
@@ -210,24 +211,6 @@ pub fn start_in(repositories: &[TaskRepository]) -> String {
     }
 }
 
-/// Which tools and skills a session has, by its role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolRole {
-    Lead,
-    Coordinator,
-    Reviewer,
-}
-
-impl ToolRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Lead => "lead",
-            Self::Coordinator => "coordinator",
-            Self::Reviewer => "reviewer",
-        }
-    }
-}
-
 impl ThreadContext {
     pub fn thread_id(&self) -> &str {
         match self {
@@ -242,6 +225,15 @@ impl ThreadContext {
             Self::Task(thread) => &thread.project_id,
             Self::Coordinator(thread) => &thread.project_id,
             Self::Reviewer(thread) => &thread.project_id,
+        }
+    }
+
+    /// Its task; none for the coordinator's.
+    pub fn task_id(&self) -> Option<&str> {
+        match self {
+            Self::Task(thread) => Some(&thread.task_id),
+            Self::Coordinator(_) => None,
+            Self::Reviewer(thread) => Some(&thread.task_id),
         }
     }
 
@@ -304,6 +296,16 @@ impl ThreadContext {
 pub enum Starting {
     Start,
     Handover,
+}
+
+impl Starting {
+    /// Its name, as a turn's timings keep it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Handover => "handover",
+        }
+    }
 }
 
 /// Why a session's brief is written.

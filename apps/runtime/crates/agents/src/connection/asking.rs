@@ -9,6 +9,7 @@ use althar_kit::background::Scope;
 use futures_util::future::BoxFuture;
 use serde::Deserialize as _;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
 use super::client::{Answered, Client, Inbound, Pending, titled};
 use super::events::{Decided, SessionEvent};
@@ -40,15 +41,19 @@ fn called<T>(handler: impl FnOnce() -> BoxFuture<'static, T>) -> Option<BoxFutur
 
 impl Client {
     /// Waits for what a handler does as work of its own, so one that panics has done nothing, and one waited on no more
-    /// is dropped.
+    /// is dropped. It may wait on the person, with nothing under way meanwhile: a loop, busy in no round.
     async fn done<T: Send + 'static>(
         &self,
         name: &'static str,
         doing: Option<BoxFuture<'static, T>>,
     ) -> Option<T> {
         let here = Scope::new();
-        let work = self.background.fork(name, &here, doing?);
-        work.join().await.done()
+        let doing = doing?;
+        let (tell, told) = oneshot::channel();
+        self.background.run(name, &here, |_| async move {
+            let _ = tell.send(doing.await);
+        });
+        told.await.ok()
     }
 
     /// Decides a permission request through the caller. The request is dropped, answered `cancelled` and recorded as
@@ -93,7 +98,7 @@ impl Client {
             reply.send(Ok(answer));
         };
         self.background
-            .fork("an agent's permission request", &self.work, answering);
+            .run("an agent's permission request", &self.work, |_| answering);
     }
 
     /// Records a decision in its session, and says it as the agent takes it.
@@ -241,6 +246,6 @@ impl Client {
             reply.send(Ok(answered(answer.unwrap_or(QuestionAnswer::Cancel))));
         };
         self.background
-            .fork("an agent's question", &self.asking, waiting);
+            .run("an agent's question", &self.asking, |_| waiting);
     }
 }

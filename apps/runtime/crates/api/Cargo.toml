@@ -22,6 +22,7 @@ althar-protocol = { path = "../protocol" }
 althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
 althar-rt-read = { path = "../read" }
+althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
 althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }

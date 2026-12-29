@@ -5,22 +5,22 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use althar_rt_place::launches::wire_of;
+use althar_protocol::Caller;
 use althar_rt_read::feed::{self, LogHead, ThreadChange, wire_log, wire_position};
 use althar_rt_read::sent::objects_for;
 use althar_rt_store::Lane;
 use althar_wire::API_VERSION;
 use althar_wire::generated::{
-    ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged, HeardEventLaunches,
-    HeardEventPlanUsage, HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why,
-    HeardLiveLaneEvent, HeardLiveLaneEventPlanUsage, Launch, ObjectsWanted, PlanUsage, Status,
-    StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
+    ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged,
+    HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent,
+    ObjectsWanted, Status, StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
 };
 use althar_wire::server::{Answered, Failure};
 use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::watch;
 
 use crate::errors::{read_failed, snapshot_required};
+use crate::live_lane::{among_changes, live_lane};
 use crate::{Asked, Services};
 
 /// How often the change feed is read when nothing says it grew: a fallback, not the way changes arrive.
@@ -39,78 +39,25 @@ pub async fn status((services, _, payload): Asked<StatusPayload>) -> Answered<St
     })
 }
 
-/// Something happening now, beside the record: what is sent of it is whole, and tells all of the thing it is of.
-enum Now {
-    PlanUsage(PlanUsage),
-    Launches(String, Vec<Launch>),
-}
-
-/// The plans' usage each time it is told, and what the projects run each time it changes, from now on: each thing as it is
-/// as a client takes it, so one that is behind is sent the newest of it alone. No agent runs in this runtime, and no other
-/// client is looking, so it is all that happens.
-fn happening(services: &Services) -> impl Stream<Item = Vec<Now>> + Send + 'static + use<> {
-    let told = services.agents.plan_usage.told();
-    let usage = stream::unfold(told, |told| async move {
-        let usage = told.take().await.ok()?;
-        Some((vec![Now::PlanUsage((*usage).clone())], told))
-    });
-    let runs = stream::unfold(services.launches.watch(), |mut runs| async move {
-        let changed = runs.next().await?.into_iter();
-        let changed = changed.map(|(project, runs)| {
-            let runs = runs.iter().map(wire_of).collect();
-            Now::Launches(project, runs)
-        });
-        Some((changed.collect(), runs))
-    });
-    stream::select(usage, runs)
-}
-
-/// `WatchLive`: what is happening now, beside the record.
+/// `WatchLive`: what is happening now, beside the record: its own request, so neither it nor the logs' watch waits for the
+/// client to take the other's batches.
 pub fn watch_live(
-    (services, _, _): Asked<WatchLivePayload>,
+    (services, caller, payload): Asked<WatchLivePayload>,
 ) -> impl Stream<Item = Answered<Vec<HeardLiveLaneEvent>>> + Send + 'static {
-    let heard = |now| match now {
-        Now::PlanUsage(usage) => HeardLiveLaneEvent::PlanUsage(HeardLiveLaneEventPlanUsage {
-            tag: Default::default(),
-            usage,
-            extra: Default::default(),
-        }),
-        Now::Launches(project_id, launches) => {
-            HeardLiveLaneEvent::Launches(launches_event(project_id, launches))
-        }
-    };
-    happening(&services).map(move |all| Ok(all.into_iter().map(heard).collect()))
+    live_lane(&services, &caller, payload.deltas == Some(true)).map(Ok)
 }
 
-fn launches_event(project_id: String, launches: Vec<Launch>) -> HeardEventLaunches {
-    HeardEventLaunches {
-        tag: Default::default(),
-        launches,
-        project_id,
-        extra: Default::default(),
-    }
-}
-
-/// A watch's changes, with what is happening now beside them unless its client asks for a stream of that alone
-/// (`withLive`).
+/// A watch's changes, with what is happening now beside them unless its client hears that apart (`withLive`).
 fn with_live(
-    live: Option<impl Stream<Item = Vec<Now>> + Send + 'static>,
+    (services, caller): (&Arc<Services>, &Arc<Caller>),
+    (live, deltas): (Option<bool>, Option<bool>),
     changed: impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static,
-) -> impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static {
-    let Some(live) = live else {
+) -> stream::BoxStream<'static, Answered<Vec<HeardEvent>>> {
+    if live == Some(false) {
         return changed.boxed();
-    };
-    let heard = |now| match now {
-        Now::PlanUsage(usage) => HeardEvent::PlanUsage(HeardEventPlanUsage {
-            tag: Default::default(),
-            usage,
-            extra: Default::default(),
-        }),
-        Now::Launches(project_id, launches) => {
-            HeardEvent::Launches(launches_event(project_id, launches))
-        }
-    };
-    let live = live.map(move |all| Ok(all.into_iter().map(heard).collect()));
+    }
+    let live = live_lane(services, caller, deltas == Some(true));
+    let live = live.map(|events| Ok(events.into_iter().filter_map(among_changes).collect()));
     stream::select(changed, live).boxed()
 }
 
@@ -135,11 +82,11 @@ pub fn watch(
             })
         }
     };
-    let live = (payload.live != Some(false)).then(|| happening(&services));
     with_live(
-        live,
+        (&services, &caller),
+        (payload.live, payload.deltas),
         changes(
-            services,
+            services.clone(),
             "Watch",
             (actor_id, payload.objects),
             grown,
@@ -178,11 +125,11 @@ pub fn watch_from(
                 .map_err(read_failed("WatchFrom"))
         }
     };
-    let live = (payload.live != Some(false)).then(|| happening(&services));
     with_live(
-        live,
+        (&services, &caller),
+        (payload.live, payload.deltas),
         changes(
-            services,
+            services.clone(),
             "WatchFrom",
             (actor_id, objects),
             grown,

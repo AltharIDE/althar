@@ -1,0 +1,307 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { assert, describe, it } from '@effect/vitest'
+import { Deferred, Duration, Effect, Fiber, Option, type Scope } from 'effect'
+import { SqlClient } from 'effect/sql'
+import { vi } from 'vitest'
+
+import { Coordinator } from '../../../src/coordinator/coordinator'
+import { Projects } from '../../../src/workspace/projects/projects'
+import * as Runtime from '../../../src/runtime'
+import { Sessions } from '../../../src/sessions/sessions'
+import { notices, repository, runtime, settle, task, turns, until } from '../../support/support'
+
+/*
+ * What the person says or stops while something else is under way: an agent
+ * that stops, a turn made ready or refused, a crash between their words and
+ * an agent's start. What they said after a Stop goes, and what they said
+ * before it waits.
+ */
+
+/** A prompt that fails with these words was refused, its agent at another still, which the fake can't be made to say. */
+const REFUSED = 'At another prompt still'
+vi.mock(import('../../../src/sessions/state'), async (original) => {
+  const state = await original()
+  return {
+    ...state,
+    errorClassOf: (failure, failed) =>
+      Option.isSome(failure) && 'message' in failure.value && String(failure.value.message).includes(REFUSED)
+        ? 'turn_in_progress'
+        : state.errorClassOf(failure, failed),
+  }
+})
+
+const over = (row: { readonly state: string }) => row.state !== 'pending' && row.state !== 'delivered'
+const database = () => join(mkdtempSync(join(tmpdir(), 'althar-stopped-meanwhile-')), 'profile.sqlite')
+const say = (threadId: string, body: string, quiet = false) =>
+  Effect.gen(function* () {
+    const sessions = yield* Sessions
+    return yield* sessions.send({
+      envelope: yield* Runtime.envelope('thread.send', { threadId, body }),
+      threadId,
+      body,
+      sender: { kind: 'window' },
+      quiet,
+    })
+  })
+
+/** A lead whose brief is over. */
+const led = Effect.gen(function* () {
+  const sessions = yield* Sessions
+  const { task: created } = yield* task()
+  yield* sessions.start({ threadId: created.threadId, agentId: 'codex' })
+  yield* until(turns(created.threadId), (rows) => rows.length === 1 && rows.every(over))
+  return created.threadId
+})
+
+/** Holds the turns that come as they are made ready, claimed and yet to go out, until the test lets them. */
+const holdingTurns = Effect.gen(function* () {
+  const sessions = yield* Sessions
+  const ready = yield* Deferred.make<void>()
+  const go = yield* Deferred.make<void>()
+  yield* sessions.gateTurns((_lead, work) => Effect.as(work(Effect.andThen(Deferred.succeed(ready, undefined), Deferred.await(go))), true))
+  return { ready: Deferred.await(ready), go: Deferred.succeed(go, undefined) }
+})
+
+const inputs = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const rows = yield* sql<{ body: string; state: string; held: number }>`
+      SELECT body, state, held_for_person AS held FROM user_inputs WHERE thread_id = ${threadId} ORDER BY sequence`
+    return rows.map((one) => [one.body, one.state, one.held])
+  })
+
+const states = (threadId: string) => Effect.map(turns(threadId), (rows) => rows.map((one) => one.state))
+
+/** Nothing more comes of what waits, in what is under way and a while after it, in milliseconds. */
+const stays = (threadId: string, count: number, after = 300) =>
+  Effect.gen(function* () {
+    yield* settle()
+    yield* Effect.sleep(Duration.millis(after))
+    assert.lengthOf(yield* turns(threadId), count)
+  })
+
+describe('what the person says as an agent stops', () => {
+  const stopping = (
+    meanwhile: (threadId: string) => Effect.Effect<unknown, unknown, Effect.Services<ReturnType<typeof say>> | Scope.Scope>,
+  ) =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const threadId = yield* led
+      const held = yield* holdingTurns
+      yield* say(threadId, 'Fix it')
+      yield* held.ready
+      const stop = yield* Effect.forkChild(sessions.stop(threadId))
+      const sql = yield* SqlClient.SqlClient
+      yield* until(sql`SELECT id FROM record_events WHERE type = 'provider_session.stop_requested'`, (rows) => rows.length === 1)
+      yield* meanwhile(threadId)
+      assert.isTrue(Option.isSome(yield* sessions.running(threadId)), 'it still stops')
+      yield* held.go
+      yield* Fiber.join(stop)
+      return threadId
+    })
+
+  it.live('starts another on it', () =>
+    Effect.gen(function* () {
+      const threadId = yield* stopping((id) => say(id, 'Go on'))
+      yield* until(turns(threadId), (rows) => rows.length === 3 && rows.every(over))
+      assert.deepStrictEqual(yield* states(threadId), ['completed', 'interrupted', 'completed'])
+      assert.deepStrictEqual(yield* inputs(threadId), [
+        ['Fix it', 'delivered', 0],
+        ['Go on', 'delivered', 0],
+      ])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { stopGrace: Duration.seconds(30) }))),
+  )
+
+  it.live('starts none where they stop it again after', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const threadId = yield* stopping((id) =>
+        Effect.andThen(say(id, 'Go on'), Effect.forkChild(Effect.ignore(sessions.stop(id)), { startImmediately: true })),
+      )
+      yield* stays(threadId, 2)
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+    }).pipe(Effect.provide(runtime(':memory:', {}, { stopGrace: Duration.seconds(30) }))),
+  )
+
+  it.live('starts none for quiet news', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const threadId = yield* stopping((id) => say(id, 'News.', true))
+      yield* stays(threadId, 2)
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+    }).pipe(Effect.provide(runtime(':memory:', {}, { stopGrace: Duration.seconds(30) }))),
+  )
+})
+
+describe('a crash between the person’s words and an agent’s start', () => {
+  it.live('is carried on at launch, where they said it after a Stop', () =>
+    Effect.gen(function* () {
+      const snapshot = database()
+      const threadId = yield* Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const sql = yield* SqlClient.SqlClient
+        const threadId = yield* led
+        yield* sessions.stop(threadId)
+        yield* say(threadId, 'Go on')
+        yield* sql`VACUUM INTO ${snapshot}`
+        return threadId
+      }).pipe(Effect.provide(runtime()))
+      yield* Effect.gen(function* () {
+        yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+        assert.deepStrictEqual(yield* inputs(threadId), [['Go on', 'delivered', 0]])
+      }).pipe(Effect.provide(runtime(snapshot)))
+    }),
+  )
+
+  it.live('stays as it was, where they stopped the thread after it', () =>
+    Effect.gen(function* () {
+      const snapshot = database()
+      const threadId = yield* Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const sql = yield* SqlClient.SqlClient
+        const threadId = yield* led
+        yield* sessions.gateTurns(() => Effect.succeed(false))
+        yield* say(threadId, 'Fix it')
+        yield* sessions.stop(threadId)
+        yield* sql`VACUUM INTO ${snapshot}`
+        return threadId
+      }).pipe(Effect.provide(runtime()))
+      yield* Effect.gen(function* () {
+        yield* stays(threadId, 1)
+        assert.deepStrictEqual(yield* inputs(threadId), [['Fix it', 'queued', 0]])
+      }).pipe(Effect.provide(runtime(snapshot)))
+    }),
+  )
+
+  it.live('is carried on where the coordinator they said it to never had an agent', () =>
+    Effect.gen(function* () {
+      const snapshot = database()
+      const threadId = yield* Effect.gen(function* () {
+        const coordinator = yield* Coordinator
+        const projects = yield* Projects
+        const sql = yield* SqlClient.SqlClient
+        const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const threadId = yield* coordinator.thread(project.projectId)
+        yield* say(threadId, 'hello')
+        yield* sql`VACUUM INTO ${snapshot}`
+        return threadId
+      }).pipe(Effect.provide(runtime()))
+      yield* Effect.gen(function* () {
+        yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+        assert.deepStrictEqual(yield* inputs(threadId), [['hello', 'delivered', 0]])
+      }).pipe(Effect.provide(runtime(snapshot)))
+    }),
+  )
+})
+
+describe('the person’s stop of a turn whose agent has yet to have it', () => {
+  it.live('calls it off as it is made ready, and what they said by then waits for their word', () => {
+    const asked: Array<string> = []
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const threadId = yield* led
+      const held = yield* holdingTurns
+      yield* say(threadId, 'Fix it')
+      yield* held.ready
+      yield* say(threadId, 'And this')
+      yield* sessions.interrupt(threadId, 'person', true)
+      yield* held.go
+      yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+      assert.deepStrictEqual(yield* states(threadId), ['completed', 'interrupted'])
+      yield* until(notices(threadId), (rows) => rows.some((one) => one.title === 'Interrupted by you.'))
+      assert.deepStrictEqual(yield* inputs(threadId), [
+        ['Fix it', 'queued', 1],
+        ['And this', 'queued', 1],
+      ])
+      yield* stays(threadId, 2)
+      assert.lengthOf(asked, 1)
+      yield* say(threadId, 'Go on')
+      yield* until(turns(threadId), (rows) => rows.length === 3 && rows.every(over))
+      assert.deepStrictEqual(yield* inputs(threadId), [
+        ['Fix it', 'delivered', 0],
+        ['And this', 'delivered', 0],
+        ['Go on', 'delivered', 0],
+      ])
+      assert.lengthOf(asked, 2)
+    }).pipe(Effect.provide(runtime(':memory:', { promptAsked: (text) => void asked.push(text) })))
+  })
+
+  it.live('calls off one that waits for a place, and none that gives what they said since', () => {
+    const asked: Array<string> = []
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const threadId = yield* led
+      // Nothing waits: there is nothing to stop.
+      yield* sessions.interrupt(threadId, 'person', true)
+      yield* say(threadId, 'Fix it')
+      yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+      const waits = yield* Deferred.make<void>()
+      const place = yield* Deferred.make<void>()
+      yield* sessions.gateTurns((_lead, work) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(waits, undefined)
+          yield* Deferred.await(place)
+          yield* work(Effect.void)
+          return true
+        }),
+      )
+      yield* say(threadId, 'And this')
+      yield* Deferred.await(waits)
+      yield* sessions.interrupt(threadId, 'person', true)
+      yield* Deferred.succeed(place, undefined)
+      yield* until(turns(threadId), (rows) => rows.length === 3 && rows.every(over))
+      assert.deepStrictEqual(yield* states(threadId), ['completed', 'completed', 'interrupted'])
+      yield* sessions.interrupt(threadId, 'person', true)
+      yield* say(threadId, 'Go on')
+      yield* until(turns(threadId), (rows) => rows.length === 4 && rows.every(over))
+      assert.strictEqual((yield* states(threadId)).at(-1), 'completed')
+      assert.lengthOf(asked, 3)
+      assert.include(asked.at(-1), 'And this')
+      assert.include(asked.at(-1), 'Go on')
+    }).pipe(Effect.provide(runtime(':memory:', { promptAsked: (text) => void asked.push(text) })))
+  })
+
+  it.live('keeps one its agent refused from being tried again', () => {
+    let refuses: Promise<void> | undefined
+    let asks: (() => void) | undefined
+    const asked: Array<string> = []
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const threadId = yield* led
+      let refuse: () => void = () => {}
+      refuses = new Promise((resolve) => (refuse = resolve))
+      const asking = new Promise<void>((resolve) => (asks = resolve))
+      yield* say(threadId, 'Fix it')
+      yield* Effect.promise(() => asking)
+      yield* sessions.interrupt(threadId, 'person', true)
+      refuse()
+      yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+      assert.deepStrictEqual(
+        (yield* turns(threadId)).map((one) => [one.state, one.errorClass]),
+        [
+          ['completed', null],
+          ['interrupted', null],
+        ],
+      )
+      // It would be tried again a second after.
+      yield* stays(threadId, 2, 1300)
+      assert.lengthOf(asked, 2)
+      assert.deepStrictEqual(yield* inputs(threadId), [['Fix it', 'queued', 1]])
+    }).pipe(
+      Effect.provide(
+        runtime(':memory:', {
+          promptAsked: async (text) => {
+            asked.push(text)
+            if (refuses === undefined) return
+            asks?.()
+            await refuses
+            throw new Error(REFUSED)
+          },
+        }),
+      ),
+    )
+  })
+})

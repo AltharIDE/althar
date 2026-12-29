@@ -9,8 +9,11 @@ import { ID } from '../scenario/tables'
 
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g
 
-/** A place's checkpoint in a log, a folder's grant, a tool server's token: random by the store or the computer, not by the seed. */
-const RANDOM = /\b([0-9a-f]{48}|[0-9a-f]{32})\b/g
+/**
+ * A place's checkpoint in a log, a folder's grant, a tool server's token, the folder what is sent with a message is copied
+ * into: random by the store or the computer, not by the seed.
+ */
+const RANDOM = /\b([0-9a-f]{48}|[0-9a-f]{32}|(?<=\.althar\/attachments\/)[0-9a-f]{12})\b/g
 
 /** A temporary folder's own ending (`mkdtemp`), and the port a server of Althar's was given. */
 const TEMPORARY = /(<run>\/tmp\/[\w.-]*-)[A-Za-z0-9]{6}\b/g

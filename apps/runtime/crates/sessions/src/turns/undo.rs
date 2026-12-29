@@ -177,6 +177,11 @@ impl TurnUndo {
         }
     }
 
+    /// What keeps turns' folders.
+    pub fn checkpoints(&self) -> &Checkpoints {
+        &self.checkpoints
+    }
+
     fn reads(&self) -> &Reads {
         &self.checkpoints.reads
     }

@@ -1,3 +1,4 @@
+import { touchesAny } from '@althar/contracts'
 import type { Role } from '@althar/provider-adapters/testing'
 
 import type { Ran } from '../scenario/run'
@@ -19,6 +20,7 @@ interface Heard {
   readonly log?: string
   readonly aggregateType?: string
   readonly aggregateId?: string
+  readonly projectId?: string | null
   readonly command?: string | undefined
   readonly objects?: ReadonlyArray<{ readonly kind: string; readonly of?: string; readonly id: string }>
 }
@@ -26,7 +28,8 @@ interface Heard {
 /**
  * What the feed held of one step: each log's changes, object by object (`objectByObject`), the cards that moved apart
  * (`isApart`), and the objects they came with, each as it was last sent. How many changes a batch held, and so which of
- * them an object came with, is a matter of time.
+ * them an object came with, is a matter of time. A change that comes with none has its client read again what it moved,
+ * so a project sent before one that moves it is left out: how much of that change it says already is a matter of time too.
  */
 const feedOf = (events: ReadonlyArray<Heard>, { named, ordered }: Naming, told: ReturnType<typeof causesTold>) => {
   const changed = ({ log, aggregateType, aggregateId, command }: Heard) => ({ log, kind: aggregateType, id: aggregateId, command })
@@ -42,7 +45,12 @@ const feedOf = (events: ReadonlyArray<Heard>, { named, ordered }: Naming, told: 
   for (const change of objectByObject(alone, changed, (one) => placed(alike(one, ordered, isApart))))
     (logs[named(change.log ?? '')] ??= []).push(alike(change, named, isApart))
   const cards = new Set(events.filter((event) => event.aggregateType === 'card').map((event) => named(event.aggregateId ?? '')))
-  const last = new Map(events.flatMap((event) => event.objects ?? []).map((object) => [`${object.of ?? object.kind} ${object.id}`, object]))
+  const last = new Map<string, NonNullable<Heard['objects']>[number]>()
+  for (const { objects, aggregateType = '', aggregateId = '', projectId = null } of events) {
+    const change = { aggregateType, aggregateId, projectId, threadId: null }
+    if (objects === undefined && touchesAny(change, 'projects')) last.delete(`project ${projectId ?? ''}`)
+    for (const object of objects ?? []) last.set(`${object.of ?? object.kind} ${object.id}`, object)
+  }
   const objects = [...last]
     .map(([key, object]) => ({ key, object, by: `${ordered(key)} ${placed(alike(object, ordered, isApart))}` }))
     .toSorted((a, b) => (a.by < b.by ? -1 : a.by > b.by ? 1 : 0))
