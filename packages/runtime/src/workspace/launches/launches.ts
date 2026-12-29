@@ -679,6 +679,14 @@ export class Launches extends Context.Service<
           }
         })
 
+      /** One that ended there by itself goes as the next of it starts, which says how it runs now: said at once, as the next may not start. */
+      const forgetEnded = (projectId: string, same: (launch: Launch) => boolean) =>
+        Effect.suspend(() => {
+          const ended = [...launches.values()].filter((launch) => launch.ended !== null && same(launch))
+          ended.forEach(forget)
+          return ended.length === 0 ? Effect.void : told(projectId)
+        })
+
       /** Tasks something is starting to run from, by how many: their folders stay while it does (ADR-056). */
       const startingFrom = new Map<string, number>()
       /**
@@ -756,19 +764,11 @@ export class Launches extends Context.Service<
                     }
                     if (chosen === undefined)
                       return yield* launchRefused({ why: 'no_way_to_run', repositories: places.map(({ binding }) => binding.name) })
-                    const running = yield* goingOn(
-                      (launch) => launch.taskId === input.taskId && launch.branch === null && launch.runnableId === chosen.kept.id,
-                    )
+                    const same = (launch: Launch) =>
+                      launch.taskId === input.taskId && launch.branch === null && launch.runnableId === chosen.kept.id
+                    const running = yield* goingOn(same)
                     if (running !== undefined) return shown(running)
-                    // One that ended there by itself goes as this one starts: this one says how it runs now.
-                    for (const ended of launches.values())
-                      if (
-                        ended.taskId === input.taskId &&
-                        ended.branch === null &&
-                        ended.runnableId === chosen.kept.id &&
-                        ended.ended !== null
-                      )
-                        forget(ended)
+                    yield* forgetEnded(input.projectId, same)
                     const { binding } = chosen
                     const copy = input.taskId === null ? yield* runCopy(input.projectId, binding) : null
                     const at = copy?.path ?? places.find((place) => place.binding.id === binding.id)?.root ?? ''
@@ -1169,22 +1169,14 @@ export class Launches extends Context.Service<
                   return yield* startLocks.withLock(
                     `${input.projectId}:${binding.id}:fetched:${fetched.label}`,
                     Effect.gen(function* () {
-                      const running = yield* goingOn(
-                        (launch) => launch.branch === fetched.label && launch.bindingId === binding.id && launch.runnableId === chosen.id,
-                      )
+                      const same = (launch: Launch) =>
+                        launch.branch === fetched.label && launch.bindingId === binding.id && launch.runnableId === chosen.id
+                      const running = yield* goingOn(same)
                       if (running !== undefined) {
                         yield* removeCopy(copy)
                         return shown(running)
                       }
-                      // One of it that ended by itself goes as this one starts, as on the default branch.
-                      for (const ended of launches.values())
-                        if (
-                          ended.branch === fetched.label &&
-                          ended.bindingId === binding.id &&
-                          ended.runnableId === chosen.id &&
-                          ended.ended !== null
-                        )
-                          forget(ended)
+                      yield* forgetEnded(input.projectId, same)
                       return yield* launchIn({
                         id,
                         projectId: input.projectId,
