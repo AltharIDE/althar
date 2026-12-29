@@ -266,7 +266,7 @@ describe('keeping a task’s changes together', () => {
       const docs = yield* changeOf(task.taskId, 'Docs')
       commit(docs.path, 'docs.md', 'how lanes look', 'Docs')
       commit(docs.path, 'more.md', 'and why', 'More docs')
-      // A missing common-directory lookup falls back to the destination repository; busy removal still retries.
+      // A missing common-directory lookup falls back to the destination repository; git never deletes a folder where it is.
       const spawn = spawner.startApart
       let refusals = 0
       let missingRoot = 0
@@ -286,7 +286,7 @@ describe('keeping a task’s changes together', () => {
             stop: () => undefined,
           }
         }
-        // Refused while the folder is there; once it's gone, git has only its record of it to forget.
+        // Git would delete what it can and forget the rest: asked only once the folder is gone from its place.
         if (command.command === 'git' && command.args.includes('remove') && command.args.includes(docs.path) && existsSync(docs.path)) {
           refusals++
           return {
@@ -300,7 +300,7 @@ describe('keeping a task’s changes together', () => {
         Effect.ensuring(Effect.sync(() => refusing.mockRestore())),
       )
       assert.include(joined, 'Kept “Docs” together with “Lane colours”')
-      assert.strictEqual(refusals, 2)
+      assert.strictEqual(refusals, 0)
       assert.strictEqual(missingRoot, 1)
       assert.notInclude(git(working, 'worktree', 'list', '--porcelain'), slashPath(docs.path))
       assert.strictEqual(git(colours.path, 'log', '-2', '--format=%s'), 'More docs\nDocs')
@@ -323,6 +323,8 @@ describe('dropping one of a task’s changes', () => {
       yield* callTool(task.lead, 'start_change', { name: 'Kept docs' })
       yield* callTool(task.lead, 'start_change', { name: 'Refused docs' })
       const docs = yield* changeOf(task.taskId, 'Refused docs')
+      // Locked, it is git's to refuse.
+      git(working, 'worktree', 'lock', docs.path)
       const spawn = spawner.startApart
       let refusals = 0
       const refusing = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
@@ -357,7 +359,7 @@ describe('dropping one of a task’s changes', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
-  it.live('removes a busy dropped worktree while keeping its uncommitted work on its branch', () => {
+  it.live('removes a dropped worktree whole where git would leave half of it, keeping its uncommitted work on its branch', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
@@ -381,7 +383,7 @@ describe('dropping one of a task’s changes', () => {
         Effect.ensuring(Effect.sync(() => refusing.mockRestore())),
       )
       assert.include(dropped, 'Dropped “Busy docs”')
-      assert.strictEqual(refusals, 2)
+      assert.strictEqual(refusals, 0)
       assert.isFalse(existsSync(docs.path))
       assert.strictEqual((yield* changeOf(task.taskId, 'Busy docs')).state, 'cleaned')
       assert.notInclude(git(working, 'worktree', 'list', '--porcelain'), slashPath(docs.path))

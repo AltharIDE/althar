@@ -65,6 +65,8 @@ pub struct Io {
     pub now: Arc<str>,
     /// Held while what the agents said of their servers is changed.
     pub health: Arc<Mutex<()>>,
+    /// Whether Althar is stopping: a step finishes the write it is at, and begins no other.
+    pub stopping: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// Where the person's agents' settings are, and where Althar keeps what is its own of them.
@@ -138,7 +140,7 @@ impl AgentTools {
             scope: base.scope.clone(),
             limits: Limits::default(),
         });
-        Self(Arc::new(Parts {
+        let tools = Self(Arc::new(Parts {
             base: base.clone(),
             theirs,
             folder,
@@ -150,7 +152,28 @@ impl AgentTools {
             setup,
             store: SkillStore::new(given.skills),
             github: GitHub::new(web.clone()),
-        }))
+        }));
+        let (gate, tidying) = (base.after_open.clone(), tools.clone().tidies());
+        (base.background).after_open("AgentTools.tidy", &base.scope, gate, tidying);
+        tools
+    }
+
+    /// Finishes what a stop left part-way, once: a write into the person's agents, and the skills laid out for runs that are
+    /// over.
+    async fn tidies(self) {
+        let store = self.0.store.clone();
+        if let Err(error) = off_thread(move || store.sweep()).await {
+            tracing::warn!(%error, "Finished runs' skills weren't all taken away");
+        }
+        let folder = self.0.folder.clone();
+        let begun = off_thread(move || {
+            let servers = SyncRecord::read(&folder).unwrap_or_default();
+            let skills = skill_sync::SkillRecord::read(&folder).unwrap_or_default();
+            !servers.began.is_empty() || skills.linked.iter().any(|link| link.began)
+        });
+        if begun.await {
+            self.refresh().await;
+        }
     }
 
     /// Althar's own skill store. It works on the disk: never on a thread that answers.
@@ -182,12 +205,14 @@ impl AgentTools {
 
     fn io(&self) -> Io {
         let now = iso_of_millis(self.0.base.clock().now_millis());
+        let scope = self.0.base.scope.clone();
         Io {
             theirs: self.0.theirs.clone(),
             folder: self.0.folder.clone(),
             run: self.0.run.clone(),
             now: now.into(),
             health: self.0.health.clone(),
+            stopping: Arc::new(move || scope.is_closed()),
         }
     }
 
@@ -354,8 +379,11 @@ impl AgentTools {
     async fn refresh(&self) {
         let folder = self.0.folder.clone();
         let on = off_thread(move || {
-            let skills = skill_sync::SkillRecord::read(&folder).on;
-            (SyncRecord::read(&folder).on, skills)
+            // One that can't be read is off: Settings says it.
+            let servers = SyncRecord::read(&folder).unwrap_or_default();
+            let skills = skill_sync::SkillRecord::read(&folder).unwrap_or_default();
+            // A write that Althar stopped part-way through is finished whether the switch is on or not.
+            (servers.on || !servers.began.is_empty(), skills.on)
         });
         let (servers, skills) = on.await;
         let mut failed = None;

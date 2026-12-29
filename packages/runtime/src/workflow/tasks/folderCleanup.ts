@@ -1,13 +1,13 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { lstat, readdir, rename, rmdir, stat, unlink } from 'node:fs/promises'
+import { lstat, readdir, rmdir, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join, sep } from 'node:path'
 
 import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { cleanUp, removeFully } from '@althar/provider-adapters'
-import { Clock, Context, Duration, Effect, Layer, Option, Schedule, Scope, Semaphore } from 'effect'
+import { cleanUp } from '@althar/provider-adapters'
+import { Clock, Context, Duration, Effect, Layer, Option, Scope, Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -29,6 +29,7 @@ import { Launches } from '../../workspace/launches/launches'
 import { tearDown } from '../../workspace/launches/teardowns'
 import { Terminals } from '../../workspace/launches/terminals'
 import { change, fact, timestamp } from '../../store/records/records'
+import { asideOf, erase, finishAsides, isAside, take } from '../../workspace/worktrees/removal'
 import { reviewCopyOf } from '../../workspace/worktrees/reviewCopy'
 import { diskOf } from '../../workspace/worktrees/room'
 import { Sessions } from '../../sessions/sessions'
@@ -328,71 +329,6 @@ const asMade = (folder: Pick<Folder, 'path' | 'access' | 'repository'>) =>
  */
 const offWithItsDisk = (path: string) => !there(dirname(dirname(dirname(path)))) && !there(path)
 
-/** What is left of a folder that should have gone, for the log to say. */
-const leftOf = (path: string) => {
-  try {
-    const names = readdirSync(path)
-    return names.length === 0 ? 'it is there still, empty' : `it still has ${names.slice(0, 5).join(', ')}`
-  } catch (error) {
-    return `it is there still, and can't be read: ${String(error)}`
-  }
-}
-
-/**
- * Fails unless nothing of a folder is left, looked at again over a second and a half: Windows keeps one removed while
- * something has it open there until that lets go, as a scanner does in a moment.
- */
-const gone = (path: string) =>
-  Effect.suspend(() => (there(path) ? Effect.fail(new FolderStayed({ path, reason: leftOf(path) })) : Effect.void)).pipe(
-    Effect.retry({ times: 15, schedule: Schedule.spaced('100 millis') }),
-  )
-
-/**
- * Deletes a folder, whatever is in it, where it is. Fails unless nothing of it is left.
- * Tried again over a second or so where Windows says it is busy (`removeFully`): a process that just ended, or a
- * scanner reading what was just written, still holds it a moment.
- */
-const erase = (path: string) =>
-  removeFully(path).pipe(
-    Effect.mapError(({ reason }) => new FolderStayed({ path, reason })),
-    Effect.andThen(gone(path)),
-  )
-
-/**
- * Where a folder is moved to be deleted: beside it, so the move is one step on one disk, and hidden. Nothing of a folder is
- * deleted at its place, so one whose removal stops half way is finished the next time, after a restart too: at its place is
- * either all of it, its repository's worktree still, as where Windows won't move it while a file in it is open, or nothing of
- * it; and what is at this name is what a removal chose to delete, whatever is left of it. `git worktree remove` would delete
- * what it can where the folder is and forget the worktree all the same: what it left could be anyone's.
- */
-export const asideOf = (path: string) => join(dirname(path), `.${basename(path)}.althar-removed`)
-
-/** Moves a folder aside, whole, or leaves it whole where it is: tried again over a second and a half. One that isn't there is no failure. */
-const setAside = (path: string) =>
-  Effect.tryPromise({
-    try: async () => {
-      try {
-        await rename(path, asideOf(path))
-      } catch (error) {
-        if (there(path)) throw error
-      }
-    },
-    catch: (error) => new FolderStayed({ path, reason: `it couldn't be moved aside: ${String(error)}` }),
-  }).pipe(Effect.retry({ times: 15, schedule: Schedule.spaced('100 millis') }))
-
-/**
- * Removes a folder: aside, then deleted there. Where it is a worktree of `repository`, git forgets it once it went from its
- * place, locked or not. Fails unless nothing of it is left.
- */
-const take = (path: string, repository: string | null) =>
-  Effect.gen(function* () {
-    yield* setAside(path)
-    // Git removes no folder by this: there is none, and one that came there since isn't this worktree.
-    if (repository !== null) yield* Effect.ignore(git(repository, 'worktree', 'remove', '--force', '--force', path))
-    yield* erase(asideOf(path))
-    yield* gone(path)
-  })
-
 /** Keeps a checkout's last commit under `ref`, in the repository it shares its refs with. Fails where it can't. */
 const keep = (checkout: string, ref: string) =>
   Effect.gen(function* () {
@@ -484,7 +420,8 @@ const filesOfItsOwn = (folder: string, own: ReadonlySet<string>) =>
     }
     let count = 0
     for (const name of names) {
-      if (own.has(name) || LEFT_BY_TOOLS.has(name)) continue
+      // Nor what a removal that stopped half way left there.
+      if (own.has(name) || LEFT_BY_TOOLS.has(name) || isAside(name)) continue
       const path = join(folder, name)
       if (!GUARDED.has(name) || (await hollow(path)) === null) count += await filesIn(path)
     }
@@ -512,6 +449,10 @@ const eraseEmpty = (path: string) =>
     for (const name of left) {
       if (LEFT_BY_TOOLS.has(name)) {
         yield* cleanUp(join(path, name), "what agents' tools kept in a finished task's folder")
+        continue
+      }
+      if (isAside(name)) {
+        yield* cleanUp(join(path, name), 'what a removal that stopped half way left')
         continue
       }
       // Only a placeholder at a name a sandbox guards: anything else that came meanwhile stays, and the folder with it.
@@ -684,12 +625,7 @@ export class FolderCleanup extends Context.Service<
             return [
               {
                 path,
-                own: new Set(
-                  near
-                    .filter((place) => place.state === 'ready')
-                    // With what a removal that stopped half way left of them.
-                    .flatMap((place) => [basename(place.path), basename(asideOf(place.path))]),
-                ),
+                own: new Set(near.filter((place) => place.state === 'ready').map((place) => basename(place.path))),
               },
             ]
           })
@@ -1051,6 +987,8 @@ export class FolderCleanup extends Context.Service<
 
       const sweep = one.withPermits(1)(
         Effect.gen(function* () {
+          // What was to go already, whatever the person chose of what goes by itself.
+          yield* finishAsides(config.worktreeRoot)
           const chosen = yield* wait
           if (chosen === 'never') return
           const now = yield* Clock.currentTimeMillis

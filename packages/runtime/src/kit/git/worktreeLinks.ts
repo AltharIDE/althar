@@ -97,6 +97,12 @@ export const isWorktreeOf = (folder: string, root: string): boolean => {
   return own !== null && its !== null && same(own, its)
 }
 
+/** Whether somebody locked a worktree (`git worktree lock`): then it isn't Althar's to remove. */
+export const isLocked = (folder: string): boolean => {
+  const named = /^gitdir:\s*(.+?)\s*$/m.exec(read(join(folder, '.git')) ?? '')?.[1]
+  return named !== undefined && existsSync(join(resolve(folder, named), 'locked'))
+}
+
 /** The worktree a repository's record of one names, by its `gitdir` file: that worktree's `.git`. Null where it names none. */
 const namedBy = (record: string): string | null => {
   const back = read(join(record, 'gitdir'))

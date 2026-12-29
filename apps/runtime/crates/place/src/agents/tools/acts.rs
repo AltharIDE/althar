@@ -13,7 +13,7 @@ use althar_skills::{SkillError, StoreFailed};
 use althar_wire::generated::{InstalledSkill, ToolRole};
 
 use super::{AgentTools, off_thread, skills};
-use crate::tool_roles;
+use crate::tool_roles::{self, ToolRoles};
 
 /// Why something of the skills wasn't done.
 #[derive(Debug, thiserror::Error)]
@@ -157,6 +157,8 @@ impl AgentTools {
         chosen: Vec<ToolRole>,
         (project_id, repository): (Option<String>, Option<String>),
     ) -> Done<()> {
+        self.reads(|connection| ToolRoles::read(connection)?.readable())
+            .await?;
         let active = !chosen.is_empty();
         let in_store = match repository {
             Some(_) => None,

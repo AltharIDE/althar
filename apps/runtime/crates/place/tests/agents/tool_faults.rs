@@ -1,15 +1,16 @@
-//! Where the TypeScript would lose something of the person's and the Rust doesn't: a server of their own written over, a
-//! file that can't be read as it is, a link of theirs pointed elsewhere. Held to no vector, as the two differ here on
-//! purpose (docs/plans/native/runtime.md).
+//! What no vector holds of the person's servers and skills kept the same in each agent: where the Rust takes more care of
+//! what is theirs than the TypeScript does (docs/plans/native/runtime.md), and what a stop or a file's mode leaves.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use althar_agents::servers::SyncedAgent;
-use althar_rt_place::agents::tools::skill_sync::{self, SkillRecord};
-use althar_rt_place::agents::tools::sync::{self, SyncRecord, Way};
+use althar_rt_place::agents::tools::skill_sync::{self, SkillHere, SkillRecord};
+use althar_rt_place::agents::tools::sync::{self, SyncRecord};
 use althar_rt_place::agents::tools::{Io, Runs, Said, repositories, servers};
+use althar_rt_store::ActError;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
@@ -103,6 +104,7 @@ fn home(files: &Value) -> Home {
         run: agents.clone(),
         now: "2026-11-07T10:00:00.000Z".into(),
         health: Arc::default(),
+        stopping: Arc::new(|| false),
     };
     Home {
         _folder: folder,
@@ -122,45 +124,9 @@ impl Home {
     }
 
     fn added(&self) -> Vec<(SyncedAgent, String)> {
-        let added = SyncRecord::read(&self.io.folder).added.into_iter();
+        let added = SyncRecord::read(&self.io.folder).unwrap().added.into_iter();
         added.map(|one| (one.agent, one.spec.name)).collect()
     }
-}
-
-/// One server set up in two ways, Claude Code's with a field Althar doesn't know.
-fn two_ways() -> Value {
-    let claude = json!({ "mcpServers": { "twice": theirs() } });
-    let opencode = json!({ "mcp": { "twice": { "type": "local", "command": ["two"] } } });
-    json!({ CLAUDE: claude.to_string(), OPENCODE: opencode.to_string() })
-}
-
-fn theirs() -> Value {
-    json!({ "type": "stdio", "command": "one", "timeout": 7 })
-}
-
-#[tokio::test]
-async fn a_server_written_over_is_given_back_as_it_was() {
-    let home = home(&two_ways());
-    sync::turn_on(&home.io).await.unwrap();
-    sync::pick_way(&home.io, "twice", Way::OpenCode)
-        .await
-        .unwrap();
-    let picked = home.json(CLAUDE);
-    assert_eq!(picked["mcpServers"]["twice"]["command"], "two");
-    assert_eq!(sync::turn_off(&home.io, true).await.unwrap(), [""; 0]);
-    assert_eq!(home.json(CLAUDE)["mcpServers"]["twice"], theirs());
-}
-
-#[tokio::test]
-async fn a_server_that_couldnt_be_written_over_is_put_back() {
-    let home = home(&two_ways());
-    sync::turn_on(&home.io).await.unwrap();
-    home.fails(&[r#""two""#]);
-    let picked = sync::pick_way(&home.io, "twice", Way::OpenCode).await;
-    let errors = picked.unwrap().errors;
-    assert_eq!(errors, ["Claude Code: claude couldn't write"]);
-    assert_eq!(home.json(CLAUDE)["mcpServers"]["twice"], theirs());
-    assert_eq!(home.added(), [(SyncedAgent::Codex, "twice".to_owned())]);
 }
 
 #[tokio::test]
@@ -196,10 +162,10 @@ async fn undoing_a_copy_says_what_each_agent_couldnt() {
     let files = json!({ OPENCODE: r#"{"mcp":{"a":{"type":"local","command":["a"]}}}"# });
     put(&home.at, &files);
     sync::reconcile(&home.io).await.unwrap();
-    let since = SyncRecord::read(&home.io.folder).since;
+    let since = SyncRecord::read(&home.io.folder).unwrap().since;
     home.fails(&["remove"]);
     sync::undo_since(&home.io, &since[0].id).await.unwrap();
-    let record = SyncRecord::read(&home.io.folder);
+    let record = SyncRecord::read(&home.io.folder).unwrap();
     let said = [
         "Claude Code: claude couldn't write",
         "Codex: codex couldn't write",
@@ -208,29 +174,120 @@ async fn undoing_a_copy_says_what_each_agent_couldnt() {
     assert!(record.since[0].undone);
 }
 
+fn words(done: Result<(), ActError>) -> String {
+    match done {
+        Err(ActError::Said { words, .. }) => words,
+        done => panic!("{done:?}"),
+    }
+}
+
 #[tokio::test]
-async fn a_sign_in_never_runs_what_a_server_is_called() {
-    let home = home(&json!({}));
-    let line = sync::sign_in(&home.io, SyncedAgent::Codex, "a; touch b").await;
-    assert_eq!(line.unwrap().unwrap(), "codex mcp login 'a; touch b'");
+async fn a_server_removed_stays_out_of_an_agent_whose_file_cant_be_read() {
+    let home = home(&json!({ OPENCODE: r#"{"mcp":{"a":{"type":"local","command":["a"]}}}"# }));
+    sync::turn_on(&home.io).await.unwrap();
+    let written = tree(&home.at)[CLAUDE].clone();
+    put(&home.at, &json!({ CLAUDE: "{ half" }));
+    let said = words(servers::remove(&home.io, "a").await);
+    assert!(
+        said.contains("Claude Code") && said.contains("its settings can’t be read"),
+        "{said}"
+    );
+    // Once it can be read, it isn't copied back from there.
+    put(&home.at, &json!({ CLAUDE: written }));
+    sync::reconcile(&home.io).await.unwrap();
+    let after = tree(&home.at);
+    assert_eq!(home.json(OPENCODE)["mcp"], json!({}));
+    assert!(!after[CODEX].contains("mcp_servers"), "{}", after[CODEX]);
+    // Removed again, it goes there too, and is forgotten.
+    servers::remove(&home.io, "a").await.unwrap();
+    assert_eq!(home.json(CLAUDE)["mcpServers"], json!({}));
+    let record = SyncRecord::read(&home.io.folder).unwrap();
+    assert!(
+        SyncedAgent::ALL
+            .iter()
+            .all(|agent| record.kept_out[*agent].is_empty())
+    );
+}
+
+#[tokio::test]
+async fn stopping_begins_no_other_write_and_the_rest_is_done_the_next_time() {
+    let servers =
+        r#"{"mcp":{"a":{"type":"local","command":["a"]},"b":{"type":"local","command":["b"]}}}"#;
+    let mut home = home(&json!({ OPENCODE: servers }));
+    let begun = Arc::new(AtomicUsize::new(0));
+    let asked = begun.clone();
+    home.io.stopping = Arc::new(move || asked.fetch_add(1, Ordering::Relaxed) >= 1);
+    sync::turn_on(&home.io).await.unwrap();
+    assert_eq!(home.added().len(), 1);
+    home.io.stopping = Arc::new(|| false);
+    sync::reconcile(&home.io).await.unwrap();
+    assert_eq!(home.added().len(), 4);
+    // The same as they are taken back: what is left stays Althar's, and is said.
+    begun.store(0, Ordering::Relaxed);
+    let asked = begun.clone();
+    home.io.stopping = Arc::new(move || asked.fetch_add(1, Ordering::Relaxed) >= 1);
+    let errors = sync::turn_off(&home.io, true).await.unwrap();
+    assert!(errors[0].starts_with("Althar was stopping"), "{errors:?}");
+    assert_eq!(home.added().len(), 3);
+    home.io.stopping = Arc::new(|| false);
+    assert_eq!(sync::turn_off(&home.io, true).await.unwrap(), [""; 0]);
+    assert!(home.added().is_empty());
+}
+
+#[tokio::test]
+async fn a_name_a_command_would_take_for_an_option_is_never_passed_to_it() {
+    let files = json!({ OPENCODE: r#"{"mcp":{"--scope":{"type":"local","command":["a"]}}}"# });
+    let home = home(&files);
+    // The commands played here would fail on it.
+    let errors = sync::turn_on(&home.io).await.unwrap().errors;
+    assert_eq!(
+        errors,
+        [
+            "Claude Code: its `claude` command takes no server whose name begins with a hyphen, as --scope does.",
+            "Codex: its `codex` command takes no server whose name begins with a hyphen, as --scope does.",
+        ]
+    );
+    let line = sync::sign_in(&home.io, SyncedAgent::Claude, "--scope").await;
+    assert_eq!(line.unwrap(), None);
+}
+
+#[tokio::test]
+async fn the_copies_of_the_persons_files_are_theirs_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let files = json!({
+        CLAUDE: r#"{"mcpServers":{"a":{"command":"a"}}}"#,
+        CODEX: "model = \"o3\"\n",
+        OPENCODE: r#"{"mcp":{"b":{"type":"local","command":["b"]}}}"#,
+    });
+    let home = home(&files);
+    sync::turn_on(&home.io).await.unwrap();
+    let copies = std::fs::read_dir(home.io.folder.join("backups")).unwrap();
+    let copies: Vec<_> = copies.map(|copy| copy.unwrap().path()).collect();
+    assert_eq!(copies.len(), 3);
+    let theirs = Path::new(&home.at).join(OPENCODE);
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert!(copies.iter().all(|copy| mode(copy) == 0o600));
+    // Their own files keep the mode they had.
+    assert_ne!(mode(&theirs), 0o600);
 }
 
 #[test]
-fn a_link_of_the_persons_pointed_elsewhere_is_pointed_back() {
-    let files = json!({
-        "kept/notes/SKILL.md": "one\n",
-        ".claude/skills/notes": "-> kept/notes",
-        ".agents/skills/notes/SKILL.md": "two\n",
-    });
-    let home = home(&files);
+fn a_link_of_the_persons_to_what_is_away_is_left() {
+    let home = home(&json!({
+        ".agents/skills/notes/SKILL.md": "one\n",
+        ".claude/skills/notes": "-> disk/notes",
+    }));
     skill_sync::turn_on(&home.io).unwrap();
-    skill_sync::pick(&home.io, "notes", Way::Codex).unwrap();
-    let link = |home: &Home| tree(&home.at)[".claude/skills/notes"].clone();
-    assert_eq!(link(&home), format!("-> {}/.agents/skills/notes", home.at));
-    let record = SkillRecord::read(&home.io.folder);
-    assert_eq!(record.linked.len(), 1);
-    skill_sync::turn_off(&home.io, true).unwrap();
-    assert_eq!(link(&home), format!("-> {}/kept/notes", home.at));
+    let link = || tree(&home.at)[".claude/skills/notes"].clone();
+    assert_eq!(link(), format!("-> {}/disk/notes", home.at));
+    let (record, plan) = skill_sync::state(&home.io.theirs, &home.io.folder);
+    assert!(
+        !record
+            .linked
+            .iter()
+            .any(|one| one.agent == SyncedAgent::Claude)
+    );
+    assert_eq!(plan.here[0].1[SyncedAgent::Claude], SkillHere::In);
 }
 
 #[tokio::test]

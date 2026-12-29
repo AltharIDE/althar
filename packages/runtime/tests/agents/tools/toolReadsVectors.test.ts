@@ -287,7 +287,7 @@ const cases: ReadonlyArray<readonly [name: string, ground: () => Ground | Promis
     [{ shown: null }, { shown: ONE }, { shown: TWO }, ...everyRole(ONE), ...everyRole(TWO)],
   ],
   [
-    'roles that can’t be read are every role’s',
+    'roles that can’t be read give no role anything',
     () => ({ ...heardOf({}), seed: [chosen('not json')] }),
     [{ shown: null }, { servers: { role: 'coordinator', project: ONE, http: true, own: true } }],
   ],

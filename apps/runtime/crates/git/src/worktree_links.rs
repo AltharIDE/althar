@@ -153,6 +153,24 @@ fn common_dir_of(root: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Whether what is at a folder is a worktree of the repository checked out at `root`: another clone put in its place isn't,
+/// nor a folder whose `.git` is gone, which git answers for from a repository above it, where there is one, nor a link to a
+/// worktree somewhere else.
+pub fn is_worktree_of(folder: &Path, root: &Path) -> bool {
+    let is_file = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_file());
+    if is_folder(folder) != Some(true) || !is_file(&paths::join(folder, ".git")) {
+        return false;
+    }
+    matches!((common_dir_of(folder), common_dir_of(root)), (Some(own), Some(its)) if same(&own, &its))
+}
+
+/// Whether somebody locked a worktree (`git worktree lock`): then it isn't Althar's to remove.
+pub fn is_locked(folder: &Path) -> bool {
+    let file = read(&paths::join(folder, ".git"));
+    let named = file.as_deref().and_then(gitdir_named);
+    named.is_some_and(|named| paths::resolve(folder, named).join("locked").exists())
+}
+
 /// The worktree a repository's record of one names, by its `gitdir` file: that worktree's `.git`. None where it names
 /// none.
 fn named_by(record: &Path) -> Option<PathBuf> {

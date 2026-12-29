@@ -42,11 +42,7 @@ fn sized(path: &Path, bytes: u64) {
 async fn a_diff_that_leaves_out_a_files_size_is_refused_whole() {
     let (_stage, repo) = repository();
     let half = ":100644 100644 1234567 0000000 M\0README.md\0";
-    let half = answering(
-        |args| args.contains(&"--raw"),
-        vec![ended(0, half, "")],
-        || {},
-    );
+    let half = answering(|args| args.contains(&"--raw"), vec![ended(0, half, "")]);
     let failed = changed_files(&half, &repo, "HEAD").await.unwrap_err();
     assert!(failed.to_string().contains("README.md"), "{failed}");
 }

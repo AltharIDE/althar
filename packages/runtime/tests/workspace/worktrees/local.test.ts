@@ -435,6 +435,38 @@ describe('a task working Local', () => {
     }).pipe(Effect.provide(byHand()))
   })
 
+  it.live('keeps a draft’s worktree where it holds files or commits of its own as the task starts Local, and says so', () => {
+    const root = repository()
+    return Effect.gen(function* () {
+      const projectId = yield* opened(root)
+      // Files git's config here leaves out of what it says hasn't been committed count too.
+      git(root, 'config', 'status.showUntrackedFiles', 'no')
+      const files = yield* drafted(projectId, 'Fix the login', 'worktree')
+      const first = yield* spotOf(files.taskId)
+      writeFileSync(join(first.path, 'notes.md'), 'theirs\n')
+      assert.deepStrictEqual(yield* place(files.taskId, 'checkout'), { kind: 'ready' })
+      assert.strictEqual(readFileSync(join(first.path, 'notes.md'), 'utf8'), 'theirs\n')
+      assert.strictEqual(branchOf(first.path), first.branch)
+      assert.deepInclude(yield* spotOf(files.taskId), { kind: 'checkout', state: 'ready', path: first.repository })
+      const [stays] = (yield* notices(files.threadId)).filter((one) => String(one.title).endsWith('its worktree stays'))
+      assert.strictEqual(
+        stays?.description,
+        `notes.md has uncommitted changes there. It is at ${first.path}, for you to look through and remove.`,
+      )
+      yield* settle(files.taskId)
+      yield* giveBackSpot(yield* spotOf(files.taskId))
+
+      const commits = yield* drafted(projectId, 'Dark mode', 'worktree')
+      const second = yield* spotOf(commits.taskId)
+      git(second.path, 'switch', '-q', '--detach')
+      git(second.path, 'commit', '-q', '--allow-empty', '-m', 'On no branch')
+      const commit = git(second.path, 'rev-parse', 'HEAD')
+      assert.deepStrictEqual(yield* place(commits.taskId, 'checkout'), { kind: 'ready' })
+      assert.strictEqual(git(second.path, 'rev-parse', 'HEAD'), commit)
+      assert.include(yield* titles(commits.threadId), `${second.name}: its worktree stays`)
+    }).pipe(Effect.provide(byHand()))
+  })
+
   it.live('holds the checkout against a task of another project that added the same folder, and says who is there', () => {
     const root = repository()
     const other = repository()

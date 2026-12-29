@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use super::records::Each;
 use super::repositories::Kept;
-use super::skill_sync::{self, SkillHere, SkillRecord, text_of};
+use super::skill_sync::{self, SkillHere, text_of};
 use super::skills;
 use crate::tool_roles::{self, EVERY};
 
@@ -199,8 +199,7 @@ pub fn skills_found(
     store: &SkillStore,
 ) -> Vec<SkillFound> {
     let listing = Listing { kept, project_id };
-    let record = SkillRecord::read(folder);
-    let plan = skill_sync::plan(theirs, &record);
+    let (record, plan) = skill_sync::state(theirs, folder);
     let folders = skill_sync::folders(theirs);
     let mut found: BTreeMap<String, SkillFound> = BTreeMap::new();
     for (name, row) in &plan.here {

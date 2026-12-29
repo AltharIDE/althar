@@ -9,6 +9,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use althar_agents::processes::clean_up;
+use althar_rt_place::worktrees::removal::is_aside;
 
 /// What agents' tools keep in a task's own folder as they start there: their state, never anyone's work. Althar's own
 /// (`.althar`) holds the files the person sent its lead, which are copies.
@@ -120,7 +121,8 @@ pub(super) fn files_of_its_own(folder: &Path, own: &HashSet<OsString>) -> Option
     };
     let its_own = names
         .iter()
-        .filter(|name| !own.contains(*name) && !is_one(&LEFT_BY_TOOLS, name));
+        // Nor what a removal that stopped half way left there.
+        .filter(|name| !(own.contains(*name) || is_one(&LEFT_BY_TOOLS, name) || is_aside(name)));
     let counted = its_own.map(|name| {
         let path = folder.join(name);
         if is_one(&GUARDED, name) && hollow(&path).is_some() {
@@ -148,6 +150,8 @@ pub(super) fn erase_empty(folder: &Path) {
         let path = folder.join(&name);
         if is_one(&LEFT_BY_TOOLS, &name) {
             clean_up(&path, "what agents' tools kept in a finished task's folder");
+        } else if is_aside(&name) {
+            clean_up(&path, "what a removal that stopped half way left");
         } else if is_one(&GUARDED, &name) {
             for (part, is_folder) in hollow(&path).unwrap_or_default() {
                 let empty = || std::fs::symlink_metadata(&part).is_ok_and(|stats| stats.len() == 0);

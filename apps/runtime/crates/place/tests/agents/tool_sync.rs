@@ -9,10 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use althar_agents::servers::{ServerStatus, SyncedAgent};
 use althar_agents::system::{Computer, System, Variables};
-use althar_rt_place::agents::tools::skill_sync::SkillRecord;
 use althar_rt_place::agents::tools::sync::{SyncRecord, Way};
 use althar_rt_place::agents::tools::{Io, Runs, Said, health, servers, skill_sync, sync};
-use althar_rt_store::ActError;
+use althar_rt_store::{ActError, ReadError};
 use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -51,14 +50,16 @@ impl Runs for Played {
 pub fn put(home: &str, files: &Value) {
     for (path, holds) in files.as_object().into_iter().flatten() {
         let at = Path::new(home).join(path);
-        let Some(holds) = holds.as_str() else {
+        let holds = holds.as_str();
+        let to = holds.and_then(|holds| holds.strip_prefix("-> "));
+        if (holds.is_none() || to.is_some()) && std::fs::symlink_metadata(&at).is_ok() {
             std::fs::remove_file(&at).unwrap();
-            continue;
-        };
+        }
+        let Some(holds) = holds else { continue };
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        match holds.strip_prefix("-> ") {
+        match to {
             Some(to) => std::os::unix::fs::symlink(Path::new(home).join(to), at).unwrap(),
-            None => std::fs::write(at, holds).unwrap(),
+            None => std::fs::write(at, holds.replace("$HOME", home)).unwrap(),
         }
     }
 }
@@ -90,23 +91,28 @@ const RECORDS: [&str; 3] = [
     "profile/skill-sync.json",
 ];
 
-/// A record as both keep it: without what the Rust alone keeps of what it wrote over (`tool_faults`), nor the lists and
-/// marks that say nothing, which each leaves out at other times.
+/// A record as both keep it: without the lists and marks that say nothing, which each leaves out at other times.
 fn plain(mut record: Value) -> Value {
+    let none = json!({ "claude": [], "codex": [], "opencode": [] });
     let nothing = [
         ("errors", json!([])),
         ("looked", json!(false)),
         ("checkedAt", Value::Null),
+        ("files", json!({})),
+        ("others", json!({})),
+        ("began", json!([])),
+        ("replaced", json!([])),
+        ("keptOut", none.clone()),
+        ("seen", none),
+        ("picks", json!({})),
+        ("linked", json!([])),
+        ("added", json!([])),
+        ("since", json!([])),
+        ("signedIn", json!([])),
     ];
     for (name, nothing) in nothing {
         if record.get(name) == Some(&nothing) {
             record.as_object_mut().unwrap().remove(name);
-        }
-    }
-    for kept in ["added", "linked"] {
-        let all = record.get_mut(kept).and_then(Value::as_array_mut);
-        for one in all.into_iter().flatten() {
-            one.as_object_mut().unwrap().remove("before");
         }
     }
     record
@@ -130,6 +136,9 @@ fn refused(done: Result<(), ActError>) -> Value {
     let Err(error) = done else {
         return Value::Null;
     };
+    if let ActError::Read(ReadError::Refused { by: "Error", words }) = &error {
+        return json!({ "failed": words });
+    }
     let mut said = json!({ "refused": refusal(&error) });
     if let ActError::Said { words, .. } = &error {
         said["message"] = json!(words);
@@ -152,7 +161,7 @@ async fn doing(io: &Io, home: &str, step: &Value) -> io::Result<Value> {
             sync::pick_way(io, name, way).await?;
         }
         "undo" => {
-            let since = SyncRecord::read(&io.folder).since;
+            let since = SyncRecord::read(&io.folder)?.since;
             let line = since.get(step["line"].as_u64().unwrap() as usize);
             let id = line.map_or("no such line", |line| line.id.as_str());
             sync::undo_since(io, id).await?;
@@ -183,7 +192,7 @@ async fn doing(io: &Io, home: &str, step: &Value) -> io::Result<Value> {
         "putSkillBack" => skill_sync::put_back(io, agent(), name)?,
         "pickSkill" => skill_sync::pick(io, name, read(&step["way"]))?,
         "write" => put(home, &step["files"]),
-        "later" => {}
+        "later" | "env" => {}
         other => panic!("nothing does {other}"),
     }
     Ok(Value::Null)
@@ -218,7 +227,7 @@ async fn keeps_the_persons_servers_and_skills_the_same_as_the_typescript_does() 
             serde_json::from_str(&value.to_string().replace("$HOME", home)).unwrap()
         };
         put(home, &input["files"]);
-        let theirs = Arc::new(computer(home));
+        let mut theirs = Arc::new(computer(home));
         let mut before = tree(home);
         let steps = input["steps"].as_array().unwrap().iter();
         for (step, came) in steps.zip(output.as_array().unwrap()) {
@@ -232,8 +241,10 @@ async fn keeps_the_persons_servers_and_skills_the_same_as_the_typescript_does() 
                 run: played.clone(),
                 now: step["at"].as_str().unwrap().into(),
                 health: Arc::default(),
+                stopping: Arc::new(|| false),
             };
-            let gives = doing(&io, home, &step["step"]).await.unwrap();
+            let gives = doing(&io, home, &step["step"]).await;
+            let gives = gives.unwrap_or_else(|error| json!({ "failed": error.to_string() }));
             let what = format!("{name}: {}", step["step"]);
             let left = played.ran.lock().unwrap().clone();
             assert!(left.is_empty(), "{what}: never asked {left:?}");
@@ -246,7 +257,7 @@ async fn keeps_the_persons_servers_and_skills_the_same_as_the_typescript_does() 
                 .map(|path| (path.clone(), json!(after.get(path))))
                 .collect();
             let (_, plan) = sync::state(&theirs, &io.folder);
-            let skills = skill_sync::plan(&theirs, &SkillRecord::read(&io.folder));
+            let (_, skills) = skill_sync::state(&theirs, &io.folder);
             let mine = json!({
                 "gives": gives,
                 "changed": changed,
@@ -260,6 +271,14 @@ async fn keeps_the_persons_servers_and_skills_the_same_as_the_typescript_does() 
             }
             same(&what, &mine, &came);
             before = after;
+            // From the next step on.
+            if step["step"]["do"] == "env" {
+                let env: BTreeMap<String, String> = read(&named(&step["step"]["env"]));
+                theirs = Arc::new(Computer {
+                    env: env.into_iter().collect(),
+                    ..computer(home)
+                });
+            }
         }
     }
 }

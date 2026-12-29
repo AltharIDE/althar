@@ -196,6 +196,21 @@ impl Index {
 /// Starts git in a folder.
 const INIT: [&str; 3] = ["init", "--quiet", "--initial-branch=main"];
 
+/// Hides a folder in Windows' Explorer, as git does the `.git` it makes itself; one it can't is only seen there.
+#[cfg(windows)]
+fn hide(path: &Path) {
+    use std::os::windows::process::CommandExt;
+    /// No console window comes up for it.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut attrib = std::process::Command::new("attrib");
+    attrib.arg("+h").arg(path).creation_flags(CREATE_NO_WINDOW);
+    let _ = attrib.output();
+}
+
+/// Nothing to do elsewhere: a name with a dot first is hidden.
+#[cfg(not(windows))]
+fn hide(_: &Path) {}
+
 /// What starting git in a folder made there, which goes again where it fails, or is cut short.
 struct Started {
     git: PathBuf,
@@ -208,7 +223,13 @@ impl Started {
     async fn at(git: &Git, path: &str) -> Result<Self, ActError> {
         let at = Path::new(path).join(".git");
         let made = at.clone();
-        let made = on_disk(move || std::fs::create_dir(&made).map(|()| Making::new(&made))).await?;
+        let making = move || {
+            std::fs::create_dir(&made)?;
+            let making = Making::new(&made);
+            hide(&made);
+            Ok(making)
+        };
+        let made: io::Result<Making> = on_disk(making).await?;
         match made {
             Ok(making) => Ok(Self {
                 git: at,

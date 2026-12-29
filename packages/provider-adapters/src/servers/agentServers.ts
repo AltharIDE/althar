@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { parse as parseToml } from 'smol-toml'
@@ -42,8 +42,10 @@ export interface AgentServers {
   /** The file's path on this computer. */
   readonly path: string
   readonly servers: ReadonlyArray<ServerSpec>
-  /** Why the file couldn't be read: it's there, but isn't what that agent writes. Absent where it was read, or isn't there. */
+  /** Why the file couldn't be read: it's there, but isn't what that agent writes, or can't be opened. Absent where it was read, or isn't there. */
   readonly problem?: string
+  /** That there is no file, or nothing in it: it says nothing of a server that was there before. */
+  readonly nothing?: true
 }
 
 /** Where to look: the person's home, and the environment that moves an agent's folder. */
@@ -187,11 +189,22 @@ export const openCodeServersIn = (config: unknown): ReadonlyArray<ServerSpec> =>
     ]
   })
 
+/** A file's text: undefined where there is none, and where it can't be opened. */
 const readText = (path: string): string | undefined => {
   try {
     return existsSync(path) ? readFileSync(path, 'utf8') : undefined
   } catch {
     return undefined
+  }
+}
+
+/** Whether nothing is there by a path: a folder on the way that can't be opened, or a link to what is away, isn't nothing. */
+const isNothing = (path: string): boolean => {
+  try {
+    lstatSync(path)
+    return false
+  } catch (error) {
+    return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
   }
 }
 
@@ -219,10 +232,11 @@ export const serverFiles = ({ homeDir, env = {} }: ServerHome): Readonly<Record<
 export const agentServers = (agent: SyncedAgent, home: ServerHome): AgentServers => {
   const { file, path } = serverFiles(home)[agent]
   const text = readText(path)
-  if (text === undefined) return { agent, file, path, servers: [] }
+  if (text === undefined)
+    return { agent, file, path, servers: [], ...(isNothing(path) ? { nothing: true } : { problem: 'Althar can’t open it' }) }
   if (agent === 'codex') {
     try {
-      return { agent, file, path, servers: codexServersIn(parseToml(text)) }
+      return { agent, file, path, servers: codexServersIn(parseToml(text)), ...(text.trim() === '' ? { nothing: true } : {}) }
     } catch (error) {
       const line = /line (\d+)/i.exec(error instanceof Error ? error.message : '')?.[1]
       return {

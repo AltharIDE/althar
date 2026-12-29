@@ -1,8 +1,8 @@
 //! A task's worktree let go as the task works Local instead, and what keeps it.
 //!
-//! The TypeScript removes it by force. A draft's is taken to be unused by its branch alone, and one a running task moves from
-//! by what it held a moment before: what is there and not committed goes with it. Here git is asked what the folder holds as
-//! it is to go, and one that holds anything stays where it is, on the disk and in git's list, said in the task's thread.
+//! A draft's is taken to be unused by its branch alone, and one a running task moves from by what it held a moment before. So
+//! git is asked what the folder holds as it is to go, and one that holds anything stays where it is, on the disk and in git's
+//! list, said in the task's thread.
 
 use std::path::Path;
 

@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use crate::tool_roles::{self, ToolRoles};
 
 /// The person's choices, and the checkouts of the projects that are listed: read at once, before any file is.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Kept {
     pub roles: ToolRoles,
     /// Each project, with its repositories' roots.

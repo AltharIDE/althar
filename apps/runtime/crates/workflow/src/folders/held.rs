@@ -11,13 +11,13 @@ use althar_git::Git;
 use althar_git::environment::is_read_copy;
 use althar_kit::files::{owned_bytes, real_path, there};
 use althar_rt_place::worktrees::on_disk;
+use althar_rt_place::worktrees::removal::aside_of;
 use althar_rt_place::worktrees::review_copy::review_copy_of;
 use althar_rt_store::evidence::{Handed, handed_as};
 use althar_wire::generated::{FolderHeld, FolderHold};
 
 use super::finished::{Candidate, Folder};
 use super::own_files::files_of_its_own;
-use super::removal::aside_of;
 
 /// What would be lost with a folder, the gravest first: files not committed, then commits that are nowhere else, then what
 /// git can't read. Commits on its branch aren't: they stay there, and its last one is kept.

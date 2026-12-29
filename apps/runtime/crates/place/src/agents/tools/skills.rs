@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use althar_agents::json::Fields;
 use althar_agents::registry::{Agent, SkillLayout};
 use althar_kit::js;
-use althar_skills::runs::{Layout, Omitted, Run};
+use althar_skills::runs::{Damaged, Layout, Omitted, Run};
 use althar_skills::skill::parse_frontmatter;
 use althar_skills::store::{Install, Listed, Review, SkillStore, Source};
 use althar_skills::{SkillError, StoreFailed};
@@ -121,6 +121,8 @@ pub struct RunSkills {
     pub given: Vec<GivenSkill>,
     /// Skills left out because the agent lacks something they need.
     pub omitted: Vec<Omitted>,
+    /// Skills left out because Althar can't read their stored files, for the run to say.
+    pub damaged: Vec<Damaged>,
 }
 
 /// The skills Althar selected for one run of an agent, laid out under the store's `runs/<run-id>/<agent>/` for that
@@ -152,6 +154,9 @@ pub fn run_skills(
             SkillLayout::Plain => Layout::Plain,
         },
     })?;
+    for Damaged { id, why } in &projected.damaged {
+        tracing::error!(skill = id, why, "A skill couldn't be given to a run");
+    }
     let given = selected
         .into_iter()
         .filter(|one| projected.projected.contains(&one.id));
@@ -164,5 +169,6 @@ pub fn run_skills(
             })
             .collect(),
         omitted: projected.omitted,
+        damaged: projected.damaged,
     }))
 }

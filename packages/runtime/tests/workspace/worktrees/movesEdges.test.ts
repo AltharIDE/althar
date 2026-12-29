@@ -129,7 +129,7 @@ const waitsKept = (taskId: string) =>
   )
 
 describe('moving one of a task’s changes', () => {
-  it.live('moves to Local after git partially removes a busy worktree, preserving its commits', () => {
+  it.live('moves to Local where git would remove only part of a busy worktree, preserving its commits', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
@@ -139,7 +139,7 @@ describe('moving one of a task’s changes', () => {
       let attempts = 0
       const mocked = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
         const [command] = args
-        // Refused while the folder is there; once it's gone, git has only its record of it to forget.
+        // Git would delete what it can and forget the rest: asked only once the folder is gone from its place.
         if (command.command === 'git' && command.args.includes('remove') && command.args.includes(before.path) && existsSync(before.path)) {
           attempts++
           return {
@@ -158,7 +158,7 @@ describe('moving one of a task’s changes', () => {
       })
       const moved = yield* move(task.taskId, 'checkout').pipe(Effect.ensuring(Effect.sync(() => mocked.mockRestore())))
       assert.deepStrictEqual(moved, { kind: 'moved' })
-      assert.strictEqual(attempts, 2)
+      assert.strictEqual(attempts, 0)
       assert.isFalse(existsSync(before.path))
       assert.strictEqual((yield* changeOf(task.taskId, null)).kind, 'checkout')
       assert.strictEqual(git(working, 'rev-parse', 'HEAD'), head)
@@ -166,6 +166,29 @@ describe('moving one of a task’s changes', () => {
       assert.notInclude(git(working, 'worktree', 'list', '--porcelain'), before.path.replaceAll('\\', '/'))
     }).pipe(Effect.provide(runtimeWith(github)))
   })
+
+  it.live.skipIf(process.platform === 'win32')(
+    'keeps what is written in a worktree as its task moves to Local, where it was written',
+    () => {
+      const { working, github } = onGitHub()
+      return Effect.gen(function* () {
+        const task = yield* opened(working)
+        const before = yield* changeOf(task.taskId, null)
+        writeFileSync(join(before.path, 'pay.md'), 'pay\n')
+        git(before.path, 'add', 'pay.md')
+        git(before.path, ...as, 'commit', '-q', '-m', 'Pay')
+        // Written as the checkout takes the branch, after what the worktree held was committed.
+        writeFileSync(join(working, '.git', 'info', 'attributes'), 'pay.md filter=late\n')
+        git(working, 'config', 'filter.late.smudge', `echo late > '${before.path}/late.md'; cat`)
+        assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
+        assert.strictEqual((yield* changeOf(task.taskId, null)).kind, 'checkout')
+        assert.strictEqual(git(working, 'rev-parse', '--abbrev-ref', 'HEAD'), before.branch)
+        assert.strictEqual(readFileSync(join(before.path, 'late.md'), 'utf8'), 'late\n')
+        const stays = (yield* notices(task.threadId)).find((one) => one.title.endsWith('its worktree stays'))
+        assert.include(stays?.description ?? '', 'late.md has uncommitted changes there.')
+      }).pipe(Effect.provide(runtimeWith(github)))
+    },
+  )
 
   it.live('moves one change at a time, refuses to drop it while it is Local, and frees a checkout moved on meanwhile', () => {
     const { working, github } = onGitHub()

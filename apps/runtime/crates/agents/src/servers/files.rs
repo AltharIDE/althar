@@ -34,9 +34,13 @@ pub struct AgentServers {
     pub path: String,
     /// Its servers.
     pub servers: Vec<ServerSpec>,
-    /// Why the file couldn't be read: it's there, but isn't what that agent writes. None where it was read, or isn't there.
+    /// Why the file couldn't be read: it's there, but isn't what that agent writes, or can't be opened. None where it was
+    /// read, or isn't there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<&'static str>,
+    /// That there is no file, or nothing in it: it says nothing of a server that was there before.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nothing: bool,
 }
 
 /// A list of texts, and nothing else in it.
@@ -282,13 +286,25 @@ pub fn server_file(agent: SyncedAgent, computer: &Computer) -> ServerFile {
     }
 }
 
+/// Whether nothing is there by a path: a folder on the way that can't be opened, or a link to what is away, isn't nothing.
+fn is_nothing(path: &str) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let there = std::fs::symlink_metadata(path);
+    there.is_err_and(|error| matches!(error.kind(), NotFound | NotADirectory))
+}
+
+const NOT_OPENED: &str = "Althar can’t open it";
 const NOT_JSON: &str = "it isn’t JSON Althar can read";
 const NOT_TOML: &str = "it isn’t TOML Althar can read";
 
 /// One agent's servers, read from its own file.
 pub fn agent_servers(agent: SyncedAgent, computer: &Computer) -> AgentServers {
     let ServerFile { file, path } = server_file(agent, computer);
-    let read = read(&path).map(|text| match agent {
+    let text = read(&path);
+    // JSON with nothing in it is no JSON: only TOML may be empty.
+    let empty = |text: &String| agent == SyncedAgent::Codex && text.trim().is_empty();
+    let nothing = text.as_ref().map_or_else(|| is_nothing(&path), empty);
+    let read = text.map(|text| match agent {
         SyncedAgent::Claude => json::parse(&text)
             .map(|config| claude_servers_in(&config))
             .map_err(|_| NOT_JSON),
@@ -300,7 +316,7 @@ pub fn agent_servers(agent: SyncedAgent, computer: &Computer) -> AgentServers {
             .map_err(|_| NOT_TOML),
     });
     let (servers, problem) = match read {
-        None => (Vec::new(), None),
+        None => (Vec::new(), (!nothing).then_some(NOT_OPENED)),
         Some(Ok(servers)) => (servers, None),
         Some(Err(problem)) => (Vec::new(), Some(problem)),
     };
@@ -310,6 +326,7 @@ pub fn agent_servers(agent: SyncedAgent, computer: &Computer) -> AgentServers {
         path,
         servers,
         problem,
+        nothing,
     }
 }
 

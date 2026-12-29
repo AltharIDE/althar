@@ -1,5 +1,5 @@
 //! A task's worktree that holds work of its own as its task works Local instead: it stays where it is, and its thread says
-//! so. The TypeScript removes it by force.
+//! so.
 
 use std::fs;
 use std::path::PathBuf;

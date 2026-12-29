@@ -165,7 +165,8 @@ impl SkillStore {
             let tree_hash = store.put(&kept)?;
             let was = install_of(&store.installs()?, &named);
             let before = match &was {
-                Some(was) => store.read(&was.tree_hash)?,
+                // One that is damaged is what this may be put in place of: the card has nothing to compare it to.
+                Some(was) => store.read(&was.tree_hash).unwrap_or_default(),
                 None => Files::default(),
             };
             let own = validate_skill(&named, &kept).license;

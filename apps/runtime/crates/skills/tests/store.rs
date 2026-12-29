@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use althar_skills::github::{Approval, GitHub, ReviewCard, SkillSource, UpdateCheck};
-use althar_skills::runs::{Layout, Run};
+use althar_skills::runs::{Chosen, Layout, Run};
+use althar_skills::skill::Files;
 use althar_skills::store::{Listed, SkillStore};
 use althar_skills::{SkillError, StoreFailed};
 use althar_web::{Proxies, Web};
@@ -318,4 +319,81 @@ async fn github_is_followed_to_where_a_repository_went_and_nowhere_else() {
             format!("GitHub /repos/{lost}/commits/main: {why}")
         );
     }
+}
+
+/// A skill of one file, kept in the store.
+fn kept(store: &SkillStore, says: &str) -> String {
+    let mut files = Files::default();
+    files.set("SKILL.md", says.into());
+    store.put(&files).unwrap()
+}
+
+/// Its stored file changed by hand.
+fn damage(store: &SkillStore, hash: &str) {
+    let object = store.root().join("objects").join(hash);
+    open(&object);
+    std::fs::remove_file(object.join("SKILL.md")).unwrap();
+    std::fs::write(object.join("SKILL.md"), "another").unwrap();
+}
+
+#[test]
+fn a_damaged_skill_costs_a_run_no_other_and_is_put_right_by_adding_it_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = SkillStore::new(folder.path().join("skills"));
+    let (notes, mail) = (kept(&store, "notes"), kept(&store, "mail"));
+    damage(&store, &notes);
+    let chosen = |id: &str, hash: &str| Chosen {
+        id: id.to_owned(),
+        tree_hash: hash.to_owned(),
+        needs: Vec::new(),
+    };
+    let selected = [chosen("notes", &notes), chosen("mail", &mail)];
+    let run = Run {
+        id: "r1",
+        agent: "pi",
+        selected: &selected,
+        capabilities: &[],
+        keep_out_of: &[],
+        layout: Layout::Plain,
+    };
+    let laid = store.project(&run).unwrap();
+    assert_eq!(laid.projected, ["mail"]);
+    assert_eq!(laid.damaged.len(), 1);
+    assert_eq!(laid.damaged[0].id, "notes");
+    assert!(!laid.folder.join("notes").exists());
+
+    assert_eq!(kept(&store, "notes"), notes);
+    let laid = store.project(&run).unwrap();
+    assert_eq!(laid.projected, ["notes", "mail"]);
+    assert!(laid.damaged.is_empty());
+    // Nothing of the damaged one is left beside it.
+    let objects = std::fs::read_dir(store.root().join("objects")).unwrap();
+    assert_eq!(objects.count(), 2);
+    store.release("r1").unwrap();
+    for hash in [notes, mail] {
+        open(&store.root().join("objects").join(hash));
+    }
+}
+
+#[test]
+fn the_copies_of_runs_that_are_over_go_and_those_laid_out_now_stay() {
+    let folder = tempfile::tempdir().unwrap();
+    let before = SkillStore::new(folder.path().join("skills"));
+    before.sweep().unwrap();
+    laid(&before, &[]).unwrap();
+    // Althar started again, a run of its own begun before it looks.
+    let now = SkillStore::new(before.root());
+    let run = Run {
+        id: "r2",
+        agent: "pi",
+        selected: &[],
+        capabilities: &[],
+        keep_out_of: &[],
+        layout: Layout::Plain,
+    };
+    let folder = now.project(&run).unwrap().folder;
+    now.sweep().unwrap();
+    assert!(!now.root().join("runs/r1").exists());
+    assert!(folder.exists());
+    now.release("r2").unwrap();
 }

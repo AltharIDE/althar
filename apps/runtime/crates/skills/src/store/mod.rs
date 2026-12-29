@@ -10,6 +10,7 @@ mod installs;
 mod legacy;
 pub(crate) mod trees;
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -40,11 +41,29 @@ fn some_name() -> Result<String, StoreFailed> {
     Ok(crate::skill::hex(&bytes))
 }
 
+/// Moves a staged tree where it is kept, a damaged one there moved aside first, and removed once it is replaced.
+fn take_the_place(staging: &Path, object: &Path, hash: &str) -> Result<(), StoreFailed> {
+    let storing = || doing(format!("storing {hash}"));
+    if !exists(object) {
+        return std::fs::rename(staging, object).map_err(storing());
+    }
+    let aside = object.with_file_name(format!("{hash}.{}.damaged", some_name()?));
+    std::fs::rename(object, &aside).map_err(storing())?;
+    if let Err(error) = std::fs::rename(staging, object) {
+        // Left as it was: the failure says enough.
+        let _ = std::fs::rename(&aside, object);
+        return Err(storing()(error));
+    }
+    remove_tree(&aside)
+}
+
 /// The person's store of skills. Its copies are the same store: a change to what is installed waits for the one before it.
 #[derive(Clone, Debug)]
 pub struct SkillStore {
     root: PathBuf,
     changing: Arc<Mutex<()>>,
+    /// The runs whose copies this Althar laid out (`runs`).
+    pub(crate) laid: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl SkillStore {
@@ -52,6 +71,7 @@ impl SkillStore {
         Self {
             root: root.into(),
             changing: Arc::default(),
+            laid: Arc::default(),
         }
     }
 
@@ -78,7 +98,8 @@ impl SkillStore {
     }
 
     /// Keeps a skill tree under its hash. The same tree is the same object, so putting it twice changes nothing. Refuses an
-    /// unsafe path rather than writing outside the object. Its files and folders are read-only once in place.
+    /// unsafe path rather than writing outside the object. Its files and folders are read-only once in place. One there that
+    /// is damaged is put right.
     pub fn put(&self, files: &Files) -> Result<String, StoreFailed> {
         for (path, _) in files.iter() {
             if !is_safe_path(path) {
@@ -87,7 +108,7 @@ impl SkillStore {
         }
         let hash = files.tree_hash();
         let object = self.object(&hash)?;
-        if exists(&object) {
+        if exists(&object) && self.read(&hash).is_ok() {
             return Ok(hash);
         }
         let staging = object.with_file_name(format!("{hash}.{}.partial", some_name()?));
@@ -101,13 +122,11 @@ impl SkillStore {
             // Locked before it is renamed into place, so no reader ever sees a writable object; within one folder, a rename
             // needs no write on the folder moved.
             .and_then(|()| lock_tree(&staging))
-            .and_then(|()| {
-                std::fs::rename(&staging, &object).map_err(doing(format_args!("storing {hash}")))
-            });
+            .and_then(|()| take_the_place(&staging, &object, &hash));
         if let Err(error) = staged {
             remove_tree(&staging)?;
             // Another writer put the same tree there first: it is the same object.
-            if !exists(&object) {
+            if self.read(&hash).is_err() {
                 return Err(error);
             }
         }

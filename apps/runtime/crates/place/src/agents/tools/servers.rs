@@ -21,7 +21,8 @@ use super::lines::mask;
 use super::probe::Probed;
 use super::records::with;
 use super::repositories::{self, server_on};
-use super::sync::steps::{keep_seen, looked};
+use super::sync::guarded::settled;
+use super::sync::looking::keep_seen;
 use super::sync::writes::{Write, back_up, write};
 use super::sync::{self, Cant, cant_go};
 use super::{AgentTools, Io};
@@ -40,6 +41,11 @@ fn refused(why: ServerRefusedWhy, name: Option<&str>, agents: Option<Vec<String>
 }
 
 pub(super) fn kept(error: std::io::Error) -> ActError {
+    // What it keeps can't be read, which it says itself (`records`).
+    if error.kind() == std::io::ErrorKind::InvalidData {
+        let words = error.to_string();
+        return ActError::Read(ReadError::Refused { by: "Error", words });
+    }
     ActError::Read(ReadError::unreadable(
         "what Althar keeps of the agents' settings",
         error,
@@ -239,7 +245,8 @@ fn problem_of(server: &NewServer, agents: &[SyncedAgent]) -> Option<ActError> {
     if agents.is_empty() {
         return of(ServerRefusedWhy::NoAgent);
     }
-    if !NAME.test(&server.name) {
+    // One that begins with a hyphen, an agent's command takes for an option.
+    if !NAME.test(&server.name) || server.name.starts_with('-') {
         return of(ServerRefusedWhy::BadName);
     }
     if server.name.eq_ignore_ascii_case("althar") {
@@ -326,7 +333,7 @@ pub async fn add(io: &Io, server: &NewServer, agents: &[SyncedAgent]) -> Result<
     if let Some(problem) = problem_of(server, &listed) {
         return Err(problem);
     }
-    let (mut record, before) = looked(io).await;
+    let (mut record, before, _) = settled(io).await.map_err(kept)?;
     let mut listed: Vec<&AgentServers> = before.iter().collect();
     listed.retain(|found| agents.contains(&found.agent));
     let taken = listed.iter().filter(|found| has(found, &server.name));
@@ -363,19 +370,30 @@ pub async fn add(io: &Io, server: &NewServer, agents: &[SyncedAgent]) -> Result<
     not_changed(failures)
 }
 
-/// Where one agent couldn't be changed, the others that were keep it out, so sync doesn't copy it back from that one.
+/// Where one agent couldn't be changed, or its file read, the others keep it out, so sync doesn't copy it back from that
+/// one.
 pub async fn remove(io: &Io, name: &str) -> Result<(), ActError> {
-    let (mut record, agents) = looked(io).await;
+    let (mut record, agents, _) = settled(io).await.map_err(kept)?;
     let having = agents
         .iter()
         .filter(|found| found.problem.is_none() && has(found, name));
     let having: Vec<&AgentServers> = having.collect();
+    // A file that can't be read has it still, for all Althar knows, where it had it.
+    let unread = agents.iter().filter_map(|found| {
+        let agent = found.agent;
+        let its = |each: &sync::Added| each.agent == agent && each.spec.name == name;
+        let had =
+            record.seen[agent].iter().any(|seen| seen == name) || record.added.iter().any(its);
+        let problem = found.problem.filter(|_| had)?;
+        Some((agent, format!("its settings can’t be read: {problem}")))
+    });
+    let unread: Vec<(SyncedAgent, String)> = unread.collect();
     let known = record.added.iter().any(|each| each.spec.name == name)
         || SyncedAgent::ALL
             .iter()
             .any(|agent| record.kept_out[*agent].iter().any(|out| out == name))
         || record.picks.contains_key(name);
-    if having.is_empty() && !known {
+    if having.is_empty() && unread.is_empty() && !known {
         return Err(refused(ServerRefusedWhy::NotHad, Some(name), None));
     }
     let mut failures = Vec::new();
@@ -388,21 +406,23 @@ pub async fn remove(io: &Io, name: &str) -> Result<(), ActError> {
                 written.err().map(|why| why.why(agent))
             }
         };
-        failures.extend(failed.map(|why| (agent, why)));
+        match failed {
+            Some(why) => failures.push((agent, why)),
+            // Taken out by Althar itself: a file left with nothing in it says no more than that.
+            None => record.seen[agent].retain(|seen| seen != name),
+        }
     }
     let still_in = |agent| failures.iter().any(|(each, _)| *each == agent);
-    // A file that can't be read may have it still: what Althar wrote there stays its own.
-    let unread = |agent| {
-        agents
-            .iter()
-            .any(|each| each.agent == agent && each.problem.is_some())
-    };
+    let not_read = |agent| unread.iter().any(|(each, _)| *each == agent);
+    // What Althar wrote in a file it can't read stays its own, to be taken out once it can be.
     record
         .added
-        .retain(|each| each.spec.name != name || still_in(each.agent) || unread(each.agent));
+        .retain(|each| each.spec.name != name || still_in(each.agent) || not_read(each.agent));
+    record.replaced.retain(|each| each.before.spec.name != name);
+    let partly = !failures.is_empty() || !unread.is_empty();
     for agent in SyncedAgent::ALL {
         record.kept_out[agent].retain(|out| out != name);
-        if !failures.is_empty() && !still_in(agent) {
+        if partly && !still_in(agent) {
             with(&mut record.kept_out[agent], name);
         }
     }
@@ -412,5 +432,6 @@ pub async fn remove(io: &Io, name: &str) -> Result<(), ActError> {
         .signed_in
         .retain(|each| !each.starts_with(&signed_in));
     keep_seen(io, record).await.map_err(kept)?;
+    failures.extend(unread);
     not_changed(failures)
 }
