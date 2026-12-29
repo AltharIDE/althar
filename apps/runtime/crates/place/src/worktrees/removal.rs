@@ -68,7 +68,7 @@ pub async fn remove_worktree(git: &Git, repository: &Path, path: &Path) -> Resul
         return Err(forced.into());
     }
     remove_folder(path).await?;
-    // The record of this one alone, where the TypeScript prunes every worktree whose folder isn't there now (`restored`).
+    // The record of this one alone (`restored`).
     forget_gone(git, repository, path, None).await?;
     Ok(())
 }
