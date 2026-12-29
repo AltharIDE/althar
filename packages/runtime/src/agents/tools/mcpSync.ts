@@ -6,6 +6,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   renameSync,
@@ -83,6 +84,15 @@ export interface SinceEntry {
   readonly to: ReadonlyArray<SyncedAgent>
   /** Undone since: what it copied taken back out, or what was taken out put back. */
   readonly undone?: boolean
+}
+
+/** One of the person's own that the way they picked was written over: what putting it back needs. */
+export interface Before {
+  readonly spec: ServerSpec
+  /** Its entry as it stood in the agent's file; absent where the agent's own command can't write all of it back. */
+  readonly entry?: string
+  /** The copy of the file it stands in. */
+  readonly copy: string
 }
 
 /** What Althar wrote, so it can take exactly that back out. */
@@ -305,6 +315,12 @@ const put = (path: string, text: string) => {
   }
 }
 
+/** A text's part that is the value at a path in it, as it is written there. */
+const entryIn = (text: string, at: ReadonlyArray<string>): string | undefined => {
+  const found = findNodeAtLocation(parseTree(text, [], { allowTrailingComma: true })!, [...at])
+  return found === undefined ? undefined : text.slice(found.offset, found.offset + found.length)
+}
+
 /**
  * A text without the comma after an entry that is the only one under its key: taken out alone, the entry would leave the comma
  * behind (`{ , }`), and a file its agent can't read any more.
@@ -361,13 +377,69 @@ const unwrite = async (io: SyncIo, agent: SyncedAgent, path: string, name: strin
   if (code !== 0) throw failed(agent, output)
 }
 
-/** Keeps a copy of an agent's file before Althar first writes to it. */
-export const backUp = (io: SyncIo, record: SyncRecord, agent: SyncedAgent, path: string): SyncRecord => {
-  if (record.backups[agent] !== undefined || !existsSync(path)) return record
-  const copy = join(io.folder, 'backups', `${agent}-${io.now().replace(/[:.]/g, '-')}${path.slice(path.lastIndexOf('.'))}`)
-  mkdirSync(dirname(copy), { recursive: true })
+/** A copy of an agent's file, named by when it is made, or one there already that holds the same: undefined where there is no file. */
+const copied = (io: SyncIo, agent: SyncedAgent, path: string, at: string): string | undefined => {
+  if (!existsSync(path)) return undefined
+  const copies = join(io.folder, 'backups')
+  const copy = join(copies, `${agent}-${at.replace(/[:.]/g, '-')}${path.slice(path.lastIndexOf('.'))}`)
+  mkdirSync(copies, { recursive: true })
+  // Made in this step already, before anything was written.
+  if (existsSync(copy)) return copy
+  const now = readFileSync(path)
+  const same = readdirSync(copies)
+    .filter((name) => name.startsWith(`${agent}-`))
+    .toSorted()
+    .find((name) => readFileSync(join(copies, name)).equals(now))
+  if (same !== undefined) return join(copies, same)
   copyFileSync(path, copy)
-  return { ...record, backups: { ...record.backups, [agent]: copy } }
+  return copy
+}
+
+/** Keeps a copy of an agent's file before Althar first writes to it. */
+export const backUp = (io: SyncIo, record: SyncRecord, agent: SyncedAgent, path: string, at = io.now()): SyncRecord => {
+  if (record.backups[agent] !== undefined) return record
+  const copy = copied(io, agent, path, at)
+  return copy === undefined ? record : { ...record, backups: { ...record.backups, [agent]: copy } }
+}
+
+/** One of the person's own, kept before the way they picked is written over it. */
+const keptBefore = (io: SyncIo, agent: SyncedAgent, path: string, spec: ServerSpec, at: string): Before => {
+  const copy = copied(io, agent, path, at) ?? ''
+  const { keeps } = keeperOf(agent)
+  const text = textIn(path) ?? ''
+  const entry = keeps.kind === 'command' ? keeps.entryIn(text, spec.name) : entryIn(text, [keeps.under, spec.name])
+  return { spec, copy, ...(entry === undefined ? {} : { entry }) }
+}
+
+/** What is said where one of the person's own can't be written back whole: where the copy is that has it. */
+const hasACopy = (agent: SyncedAgent, { spec, copy }: Before) =>
+  `${keeperOf(agent).name}: Althar can’t write your own ${spec.name} back as it was. It is in the copy it kept of your settings, ${copy}.`
+
+/** Puts one of the person's back through its agent's command, after what was to go in its place couldn't: whole, or as much as the command takes. */
+const restore = async (io: SyncIo, agent: SyncedAgent, path: string, before: Before) => {
+  const { program, keeps, cant } = keeperOf(agent)
+  if (keeps.kind === 'command' && before.entry !== undefined) {
+    const { code, output } = await io.run(program, keeps.again(before.spec.name, before.entry))
+    if (code !== 0) throw new Error(`${failed(agent, output).message} ${hasACopy(agent, before)}`)
+    return
+  }
+  if (cant?.(before.spec) === undefined) await write(io, agent, path, before.spec).catch(() => undefined)
+  throw new Error(hasACopy(agent, before))
+}
+
+/**
+ * Writes the way the person picked over how an agent runs a server. In a file edited in place that is one write; through the
+ * agent's command the old one goes first, and is put `back` where the new one can't be written.
+ */
+const writeOver = async (io: SyncIo, agent: SyncedAgent, path: string, spec: ServerSpec, back: () => Promise<void>) => {
+  if (keeperOf(agent).keeps.kind === 'file') return await write(io, agent, path, spec)
+  await unwrite(io, agent, path, spec.name)
+  try {
+    await write(io, agent, path, spec)
+  } catch (error) {
+    const lost = await back().then(() => undefined, said)
+    throw lost === undefined ? error : new Error(`${said(error)} ${lost}`)
+  }
 }
 
 const read = (io: SyncIo) => SYNCED_AGENTS.map((agent) => agentServers(agent, io.home))
@@ -470,24 +542,31 @@ const reconcileNow = async (io: SyncIo): Promise<{ readonly record: SyncRecord; 
   }
   record = { ...record, keptOut, added, since, picks }
   const plan = planSync(record, agents)
-  const copied = new Map<string, Array<SyncedAgent>>()
+  const copiedTo = new Map<string, Array<SyncedAgent>>()
+  const at = io.now()
   for (const { agent, spec } of [...plan.replaces, ...plan.adds]) {
     const path = agents.find((each) => each.agent === agent)?.path ?? ''
     try {
-      record = backUp(io, record, agent, path)
-      if (plan.replaces.some((each) => each.agent === agent && each.spec.name === spec.name)) await unwrite(io, agent, path, spec.name)
-      await write(io, agent, path, spec)
+      record = backUp(io, record, agent, path, at)
+      const over = plan.replaces.find((each) => each.agent === agent && each.spec.name === spec.name)?.before
+      const mine = record.added.find((each) => each.agent === agent && each.spec.name === spec.name)
+      if (over === undefined) await write(io, agent, path, spec)
+      else if (mine !== undefined) await writeOver(io, agent, path, spec, () => write(io, agent, path, mine.spec))
+      else {
+        const before = keptBefore(io, agent, path, over, at)
+        await writeOver(io, agent, path, spec, () => restore(io, agent, path, before))
+      }
       record = {
         ...record,
         added: [...record.added.filter((one) => !(one.agent === agent && one.spec.name === spec.name)), { agent, spec, at: io.now() }],
       }
-      if (fresh.has(spec.name)) copied.set(spec.name, [...(copied.get(spec.name) ?? []), agent])
+      if (fresh.has(spec.name)) copiedTo.set(spec.name, [...(copiedTo.get(spec.name) ?? []), agent])
     } catch (error) {
       errors.push(said(error))
     }
   }
   // A server the person added to one agent, now copied to the others: said under Since, with Undo.
-  for (const [server, to] of copied) {
+  for (const [server, to] of copiedTo) {
     const from = fresh.get(server)
     if (from !== undefined)
       record = { ...record, since: [{ id: idOf(io, server, from), at: io.now(), server, kind: 'copied', from, to }, ...record.since] }

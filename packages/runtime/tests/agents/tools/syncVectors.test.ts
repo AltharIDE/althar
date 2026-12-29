@@ -284,6 +284,43 @@ const CASES: Readonly<Record<string, Given>> = {
       { do: 'reconcile' },
     ],
   },
+  'one of the person’s is put back where the one they picked couldn’t be written over it': {
+    files: {
+      ...claude({
+        a: { command: 'one', timeout: 7 },
+        b: { command: 'b-one' },
+        c: { command: 'c-one' },
+        d: { type: 'sse', url: 'https://d.example/sse' },
+      }),
+      ...codex({
+        b: { command: 'b-two', args: ['x y'], env: { MODE: 'one' } },
+        c: { command: 'c-two', startup_timeout_sec: 30 },
+        d: { url: 'https://d.example/mcp', http_headers: { 'X-Team': 'web' } },
+      }),
+      ...opencode({ a: { type: 'local', command: ['two'] }, z: { type: 'local', command: ['z'] } }),
+    },
+    answers: {
+      'claude mcp add-json --scope user a {"type":"stdio","command":"two","args":[]}': { code: 1, output: 'claude can’t write' },
+      'codex mcp add b -- b-one': { code: 1, output: 'codex can’t write' },
+      'codex mcp add c -- c-one': { code: 1, output: 'codex can’t write' },
+    },
+    steps: [
+      { do: 'on' },
+      { do: 'pick', name: 'a', way: 'opencode' },
+      { do: 'pick', name: 'b', way: 'claude' },
+      { do: 'pick', name: 'c', way: 'claude' },
+      { do: 'reconcile' },
+      { do: 'reconcile' },
+    ],
+  },
+  'one picked in OpenCode’s place is written where the person’s was': {
+    files: {
+      ...claude({ a: { command: 'one' } }),
+      [OPENCODE]:
+        '{\n  "mcp": { // mine\n    "a": { "type": "local", /* two */ "command": ["two"] }, // here\n    "z": {"type":"local","command":["z"]},\n  },\n}\n',
+    },
+    steps: [{ do: 'on' }, { do: 'pick', name: 'a', way: 'claude' }],
+  },
   'a secret written out is copied nowhere, by a pick neither, and a token goes by its variable': {
     files: {
       ...claude({

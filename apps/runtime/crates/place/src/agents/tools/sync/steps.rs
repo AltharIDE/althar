@@ -64,16 +64,18 @@ fn has_a_copy(agent: SyncedAgent, before: &Before) -> String {
     )
 }
 
-/// Gives one of the person's back after a write over it failed: as it was where that can be, else as much as the agent's
-/// command takes.
+/// Puts one of the person's back through its agent's command, after what was to go in its place couldn't: whole, or as much
+/// as the command takes.
 async fn restored(io: &Io, agent: SyncedAgent, path: &str, before: &Before) -> Result<(), String> {
-    let what = match &before.entry {
-        Some(entry) => Write::Entry(&before.spec.name, entry),
-        None if keeper_of(agent).cant(&before.spec).is_none() => Write::Server(&before.spec),
-        None => return Err(has_a_copy(agent, before)),
+    let lost = has_a_copy(agent, before);
+    let Some(entry) = &before.entry else {
+        if keeper_of(agent).cant(&before.spec).is_none() {
+            drop(write(io, agent, path, Write::Server(&before.spec)).await);
+        }
+        return Err(lost);
     };
-    let written = write(io, agent, path, what).await;
-    written.map_err(|why| format!("{} {}", why.said(agent), has_a_copy(agent, before)))
+    let back = write(io, agent, path, Write::Entry(&before.spec.name, entry)).await;
+    back.map_err(|why| format!("{} {lost}", why.said(agent)))
 }
 
 /// Takes what Althar wrote back out of an agent, and gives back what it was written over. One that can't be given back stays
@@ -127,10 +129,12 @@ async fn written(
     back_up(io, record, agent, path).await?;
     let mine = record.added.iter().find(|each| each.is(agent, &spec.name));
     let mut before = mine.and_then(|mine| mine.before.clone());
-    if let Some(over) = &over {
-        if mine.is_none() {
-            before = Some(kept_before(io, agent, path, over).await?);
-        }
+    if let (Some(over), None) = (&over, mine) {
+        before = Some(kept_before(io, agent, path, over).await?);
+    }
+    // In a file edited in place it is one write; through the agent's command the old one goes first.
+    let first = over.is_some() && matches!(keeper_of(agent).keeps, Keeps::Command { .. });
+    if first {
         let out = write(io, agent, path, Write::Out(&spec.name)).await;
         out.map_err(|why| why.said(agent))?;
     }
@@ -138,7 +142,7 @@ async fn written(
         let why = why.said(agent);
         // What was there is put back, Althar's own or the person's.
         let back = match (mine, &before) {
-            _ if over.is_none() => Ok(()),
+            _ if !first => Ok(()),
             (Some(mine), _) => {
                 let back = write(io, agent, path, Write::Server(&mine.spec)).await;
                 back.map_err(|why| why.said(agent))

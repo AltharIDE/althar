@@ -2,7 +2,7 @@
 //! and the copy of the file kept before Althar first writes to it.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use althar_agents::servers::keepers::{Keeps, keeper_of};
 use althar_agents::servers::{ServerSpec, SyncedAgent, edit_in_place, put_back_in_place};
@@ -111,7 +111,8 @@ pub async fn write(
         .map_err(|error| WriteFailed::File(error.to_string()))
 }
 
-/// A copy of an agent's file, named by when it is made: none where there is no file.
+/// A copy of an agent's file, named by when it is made, or one there already that holds the same: none where there is no
+/// file.
 pub fn copied(
     folder: &Path,
     now: &str,
@@ -131,9 +132,27 @@ pub fn copied(
     // Made in this step already, before anything was written.
     if !copy.exists() {
         std::fs::create_dir_all(&copies)?;
+        if let Some(same) = same_as(&copies, agent, &std::fs::read(path)?)? {
+            return Ok(Some(same.to_string_lossy().into_owned()));
+        }
         std::fs::copy(path, &copy)?;
     }
     Ok(Some(copy.to_string_lossy().into_owned()))
+}
+
+/// The first copy of an agent's file that holds just this.
+fn same_as(copies: &Path, agent: SyncedAgent, now: &[u8]) -> io::Result<Option<PathBuf>> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(copies)? {
+        all.push(entry?.path());
+    }
+    all.sort();
+    let of_agent = format!("{}-", agent.word());
+    let mut its = all.into_iter().filter(|copy| {
+        let name = copy.file_name().unwrap_or_default();
+        name.to_string_lossy().starts_with(&of_agent)
+    });
+    Ok(its.find(|copy| std::fs::read(copy).is_ok_and(|held| held == now)))
 }
 
 /// Keeps a copy of an agent's file before Althar first writes to it.
