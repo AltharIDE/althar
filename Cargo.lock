@@ -246,6 +246,7 @@ dependencies = [
  "althar-rt-store",
  "althar-wire",
  "regex",
+ "tempfile",
 ]
 
 [[package]]

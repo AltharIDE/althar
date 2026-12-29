@@ -1,4 +1,5 @@
 import type { Scenario } from '../src/index'
+import { programs } from './tools'
 
 /** What is said to a project's coordinator, and what becomes of its turns. */
 const coordinator = '$listed.projects.1.coordinatorThreadId'
@@ -162,9 +163,10 @@ export const turns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    // It says nothing first: whether words were written once or twice as it dies is a matter of time, on either runtime.
     name: 'an agent that dies in a turn, tried again',
     seed: 'opened',
-    turns: { coordinator: [[{ say: 'Reading.' }, { fail: 'gone' }], [{ say: 'Back.' }], [{ fail: 'service' }], [{ say: 'It answers.' }]] },
+    turns: { coordinator: [[{ fail: 'gone' }], [{ say: 'Back.' }], [{ fail: 'service' }], [{ say: 'It answers.' }]] },
     steps: [
       ...opened,
       said('Look at the ledger'),
@@ -262,6 +264,47 @@ export const turns: ReadonlyArray<Scenario> = [
         with: { threadId: coordinator, body: 'Nor a file', disposition: 'after_current', files: [{ grant: 'grant_no_such' }] },
         refused: true,
       },
+    ],
+  },
+  {
+    name: 'a coordinator that calls Althar’s tools, each answered or refused, and kept in its thread',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          { call: 'read_turn' },
+          { call: 'list_notes' },
+          { call: 'list_automations' },
+          { call: 'canvas_list', input: { archived: true } },
+          { call: 'canvas_read', input: { name: 'no-such-canvas' }, refused: true },
+          { call: 'canvas_read', input: {}, refused: true },
+          { say: 'That is all there is.' },
+        ],
+      ],
+    },
+    steps: [...opened, said('What do you know?'), goesBy],
+  },
+  {
+    name: 'a coordinator given the server ticked for it, which goes as its project is removed',
+    seed: 'opened',
+    folders: {
+      ...programs,
+      '~': {
+        files: { '.claude.json': `${JSON.stringify({ mcpServers: { docs: { type: 'http', url: 'https://docs.example/mcp' } } })}\n` },
+      },
+    },
+    turns: { coordinator: [[{ say: 'I have your docs.' }], [{ say: 'Reading.' }, { steered: 'takes' }]] },
+    steps: [
+      ...opened,
+      { call: 'CheckSetup', with: {} },
+      { call: 'SetToolRoles', with: { kind: 'server', name: 'docs', roles: ['coordinator'], projectId: null } },
+      said('What are you given?'),
+      goesBy,
+      said('Look at the ledger'),
+      works,
+      { call: 'RemoveProject', with: { projectId: '$listed.projects.1.id' } },
+      { do: 'advance', ms: 6000 },
+      { call: 'GetHome' },
     ],
   },
 ]

@@ -251,3 +251,90 @@ fn answered_words(aside: &SetAside) -> String {
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use althar_record::{Options, Store};
+
+    use super::*;
+
+    const AT: &str = "2026-12-01T09:00:00.000Z";
+
+    /// A thread with one turn, which read one message, and three tasks asked for in it: one still a draft, one with its
+    /// plan, and one drafted after the turn was over.
+    fn drafted(connection: &Connection, kind: &str) {
+        let id = |kind: &str, n: u8| format!("{kind}_{n:032}");
+        let (project, act) = (id("proj", 1), id("act", 1));
+        let (turn, said) = (id("turn", 1), id("input", 1));
+        let (owner, of) = match kind {
+            "coordinator" => (format!("'{act}'"), "NULL".to_owned()),
+            _ => ("NULL".to_owned(), format!("'{}'", id("task", 9))),
+        };
+        let mut rows = format!(
+            "PRAGMA foreign_keys = OFF;
+            INSERT INTO threads (id, project_id, kind, owner_actor_id, task_id, created_at)
+              VALUES ('{thread}', '{project}', '{kind}', {owner}, {of}, '{AT}');
+            INSERT INTO turn_deliveries (id, project_id, thread_id, provider_session_id, controller_generation, state, requested_at, ended_at)
+              VALUES ('{turn}', '{project}', '{thread}', '{session}', 1, 'completed', '{AT}', '2026-12-01T09:05:00.000Z');
+            INSERT INTO turn_delivery_inputs (project_id, delivery_id, user_input_id, position) VALUES ('{project}', '{turn}', '{said}', 1);
+            INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, proposed_by_actor_id, state, proposed_at)
+              VALUES ('{plan}', '{project}', '{planned}', 'wver', '{act}', 'proposed', '{AT}');",
+            thread = id("thr", 1),
+            session = id("sess", 1),
+            plan = id("plan", 1),
+            planned = id("task", 2),
+        );
+        let tasks = [
+            ("a-draft", "09:01"),
+            ("planned", "09:02"),
+            ("later", "09:06"),
+        ];
+        for (n, (slug, at)) in (1..).zip(tasks) {
+            let task = id("task", n);
+            rows += &format!(
+                "INSERT INTO tasks (id, project_id, title, slug, state, created_by_actor_id, created_at)
+                  VALUES ('{task}', '{project}', '{slug}', '{slug}', 'draft', '{act}', '2026-12-01T{at}:00.000Z');
+                INSERT INTO task_request_inputs (project_id, task_id, position, user_input_id) VALUES ('{project}', '{task}', 1, '{said}');"
+            );
+        }
+        connection.execute_batch(&rows).unwrap();
+    }
+
+    #[test]
+    fn a_draft_made_in_a_coordinators_turn_with_no_plan_is_found_and_no_leads() {
+        for (kind, bare) in [("coordinator", vec!["a-draft"]), ("task", vec![])] {
+            let folder = tempfile::tempdir().unwrap();
+            let store = Store::open(Options::file(folder.path().join("althar.db"))).unwrap();
+            let connection = Connection::open(store.filename()).unwrap();
+            drafted(&connection, kind);
+            let turn = format!("turn_{:032}", 1);
+            assert_eq!(bare_drafts(&connection, &turn).unwrap(), bare, "{kind}");
+        }
+    }
+
+    #[test]
+    fn it_is_told_of_one_draft_or_several_and_of_what_the_person_answered() {
+        assert_eq!(
+            unplanned_words(&["a-draft".to_owned()]),
+            "Althar's news (not the person's word): a-draft is a draft that has no plan, so it hasn’t started and its card says so to the person, offering to plan or discard it. Your propose_plan did not go through. Call propose_plan for it now, or tell the person that planning failed. Don't say it is planned."
+        );
+        assert_eq!(
+            unplanned_words(&["one".to_owned(), "two".to_owned()]),
+            "Althar's news (not the person's word): one, two are drafts that have no plan, so they haven’t started and their cards say so to the person, offering to plan or discard them. Your propose_plan did not go through. Call propose_plan for each now, or tell the person that planning failed. Don't say they are planned."
+        );
+        let words = |decision| {
+            answered_words(&SetAside {
+                title: "Run npm publish".to_owned(),
+                decision,
+            })
+        };
+        assert_eq!(
+            words(Decision::Allow),
+            "The person allowed what you set aside: Run npm publish. Make the call again; it goes through."
+        );
+        assert_eq!(
+            words(Decision::Reject),
+            "The person declined what you set aside: Run npm publish. Don't make it again; do it another way, or say in your report what it needed."
+        );
+    }
+}
