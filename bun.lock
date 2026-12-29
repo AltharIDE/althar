@@ -400,6 +400,7 @@
       "name": "@althar/runtime-conformance",
       "version": "0.0.0",
       "dependencies": {
+        "@althar/connectors": "workspace:*",
         "@althar/contracts": "workspace:*",
         "@althar/provider-adapters": "workspace:*",
         "effect": "4.1.7",

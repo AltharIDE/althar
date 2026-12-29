@@ -13,7 +13,7 @@ import {
   products,
   pushAnswer,
 } from '@althar/connectors'
-import { type FakeCheck, makeFakeService, routed } from '@althar/connectors/testing'
+import { actsFrom, type FakeCheck, type FakeService, makeFakeService, routed } from '@althar/connectors/testing'
 import { Connectors } from '@althar/runtime'
 import { Duration, Effect, Layer } from 'effect'
 
@@ -33,7 +33,8 @@ import { Duration, Effect, Layer } from 'effect'
  * ALTHAR_FAKE_HELD names, as JSON, waits until the file it names for it is
  * there, which the test writes once it has seen what it looks for meanwhile:
  * at once unless it does; one of a method ALTHAR_FAKE_REFUSED names, as JSON,
- * is refused while the file it names for it is there, in the words the file holds. A pasted token connects it, and so
+ * is refused while the file it names for it is there, in the words the file holds; and what other people do on it as the
+ * test goes is what the file ALTHAR_FAKE_HOST_ACTS names says, an act a line (`actsFrom`). A pasted token connects it, and so
  * does gh's sign-in, which is signed in to it. Loaded only when
  * ALTHAR_FAKE_AGENTS is set, or, with real agents, ALTHAR_FAKE_CONNECTORS=github.
  */
@@ -60,8 +61,11 @@ const refusedBy = JSON.parse(process.env.ALTHAR_FAKE_REFUSED ?? '{}') as Readonl
 const untilThere = (gate: string): Effect.Effect<void> =>
   Effect.suspend(() => (existsSync(gate) ? Effect.void : Effect.andThen(Effect.sleep(Duration.millis(20)), untilThere(gate))))
 
+/** What other people have done on it since it was last asked, where a test says (ALTHAR_FAKE_HOST_ACTS). */
+const acted = process.env.ALTHAR_FAKE_HOST_ACTS === undefined ? undefined : actsFrom(process.env.ALTHAR_FAKE_HOST_ACTS, () => github)
+
 // A repository's pushes go to ALTHAR_FAKE_REMOTE_<NAME> where that is set, as a test of several repositories gives each its own.
-const github = makeFakeService({
+const github: FakeService = makeFakeService({
   webUrl: HOST,
   pushUrl: (path) => process.env[`ALTHAR_FAKE_REMOTE_${(path.at(-1) ?? '').toUpperCase()}`] ?? process.env.ALTHAR_FAKE_REMOTE ?? '',
   ...(namedChecks === undefined
@@ -77,6 +81,7 @@ const github = makeFakeService({
     return Effect.andThen(
       gate === undefined ? Effect.void : untilThere(gate),
       Effect.sync(() => {
+        acted?.()
         if (refuses !== undefined && existsSync(refuses))
           github.failNext(method, 'rejected', undefined, 405, { message: readFileSync(refuses, 'utf8') })
       }),

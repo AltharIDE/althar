@@ -1,0 +1,100 @@
+import { existsSync, readFileSync } from 'node:fs'
+
+import type { ConnectorFailed } from '../http/errors'
+import type { ChangeRequest, CheckState, Verdict } from '../model/model'
+import type { FakeControls } from './fakeService'
+
+/*
+ * What other people do on the fake code host of a runtime in its own process, where the test that says it can't call the
+ * fake: a file it adds to, an act a line, as JSON. The fake takes what is new in it before it answers a call, so an act is
+ * done once the runtime next asks the host anything, in the order written. The Rust's fake takes the same lines
+ * (apps/runtime/crates/connectors/src/testing/acts.rs).
+ */
+
+type On = { readonly number: number }
+type By = { readonly bot?: boolean; readonly member?: boolean }
+
+/** A check, as an act gives it. */
+export interface ActedCheck {
+  readonly name: string
+  readonly state: CheckState
+  readonly log?: string
+  readonly url?: string
+}
+
+/** One thing someone does on the host. */
+export type HostAct =
+  | ({ readonly act: 'open' } & Parameters<FakeControls['addPullRequest']>[0])
+  | ({ readonly act: 'comment'; readonly author: string; readonly body: string; readonly path?: string; readonly line?: number } & On & By)
+  | ({ readonly act: 'review'; readonly author: string; readonly verdict: Verdict; readonly body?: string } & On & By)
+  | ({ readonly act: 'checks'; readonly checks: ReadonlyArray<ActedCheck> } & On)
+  /** How a commit's checks stand, whoever's commit it is. */
+  | { readonly act: 'checksAt'; readonly sha: string; readonly state: 'passed' | 'failed' | 'running' }
+  | ({ readonly act: 'conflict'; readonly yes: boolean } & On)
+  | ({ readonly act: 'push'; readonly head?: string } & On)
+  | ({ readonly act: 'merge' | 'close' | 'reopen' | 'ready' | 'enqueue' } & On)
+  | ({ readonly act: 'dequeue'; readonly why: NonNullable<ChangeRequest['leftQueue']> } & On)
+  /** Its target branches merge through a queue from now on. */
+  | { readonly act: 'queues' }
+  /** The next call to `method` fails. */
+  | {
+      readonly act: 'fail'
+      readonly method: string
+      readonly reason: ConnectorFailed['reason']
+      readonly retryAt?: string
+      readonly status?: number
+      readonly message?: string
+      readonly after?: number
+    }
+
+/** Does one on the fake. */
+const done = (host: FakeControls, one: HostAct): void => {
+  switch (one.act) {
+    case 'open':
+      return void host.addPullRequest(one)
+    case 'comment':
+      return void host.commentAs(one.number, one.author, one.body, one)
+    case 'review':
+      return void host.reviewAs(one.number, one.author, one.verdict, one.body, one)
+    case 'checks':
+      return host.setChecks(one.number, one.checks)
+    case 'checksAt':
+      return host.checksAt(one.sha, one.state)
+    case 'conflict':
+      return host.conflict(one.number, one.yes)
+    case 'push':
+      return void host.pushTo(one.number, one.head)
+    case 'merge':
+      return host.mergeByHand(one.number)
+    case 'close':
+      return host.close(one.number)
+    case 'reopen':
+      return host.reopen(one.number)
+    case 'ready':
+      return host.readyByHand(one.number)
+    case 'enqueue':
+      return host.enqueueByHand(one.number)
+    case 'dequeue':
+      return host.dequeue(one.number, one.why)
+    case 'queues':
+      return host.mergeQueue()
+    case 'fail':
+      return host.failNext(one.method, one.reason, one.retryAt, one.status, {
+        ...(one.message === undefined ? {} : { message: one.message }),
+        ...(one.after === undefined ? {} : { after: one.after }),
+      })
+  }
+}
+
+/** Does on the fake what the file at `path` says and hasn't been done, each time it is run. */
+export const actsFrom = (path: string, host: () => FakeControls): (() => void) => {
+  let taken = 0
+  return () => {
+    if (!existsSync(path)) return
+    const lines = readFileSync(path, 'utf8').split('\n').slice(0, -1)
+    for (const line of lines.slice(taken)) {
+      taken += 1
+      done(host(), JSON.parse(line) as HostAct)
+    }
+  }
+}

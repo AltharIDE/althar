@@ -32,6 +32,7 @@ use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::{Artifacts, Config, Cpu, Instance, Lane, Launch, Live, ReadError, Reads};
+use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
@@ -284,6 +285,14 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
+        let changes = Changes::new(changes::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            clock: background.clock().clone(),
+        });
+        changes.begin(background, scope);
         let person_home = std::env::home_dir().unwrap_or_default();
         let services = Services {
             queries,

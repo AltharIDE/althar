@@ -10,6 +10,7 @@
 //! change that isn't there panics, as the test is wrong; a call on one is `not_found`.
 
 mod access;
+mod acts;
 mod by_token;
 mod changes;
 mod checks;
@@ -27,6 +28,7 @@ mod state;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+pub use acts::HostActs;
 pub use by_token::{ByToken, by_token, routed};
 pub use controls::{FakeComment, FakeFailure, FakePullRequest};
 pub use issues::FakeIssue;

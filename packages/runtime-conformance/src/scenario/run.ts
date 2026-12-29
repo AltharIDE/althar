@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { Api, IsCommand } from '@althar/contracts'
 import { type Client, hearing, keptAfter, type Who } from '@althar/contracts/conformance'
+import type { HostAct } from '@althar/connectors/testing'
 import type { TestAsk } from '@althar/contracts/testing'
 import { played, type Received, type Script, script } from '@althar/provider-adapters/testing'
 import { Context, Effect, Exit, Scope } from 'effect'
@@ -15,7 +16,7 @@ import { scriptServer } from '../process/scriptServer'
 import { seeded } from '../process/seeds'
 import { diskOf } from './disk'
 import type { Scenario, Step } from './scenario'
-import { bindingsIn, idsIn, indexed, type Places, placesIn, readTables, type Tables } from './tables'
+import { bindingsIn, idsIn, indexed, type Places, placesIn, type Put, putBeside, readTables, type Tables } from './tables'
 
 /** What a step gave, as the wire carried it. */
 export type Given = { readonly answer: unknown } | { readonly refused: unknown }
@@ -42,7 +43,18 @@ export interface Ran {
   readonly settles: ReadonlyArray<Places>
 }
 
-const nameOf = (step: Step) => ('call' in step ? step.call : 'watch' in step ? 'watch' : 'byHand' in step ? 'by hand' : step.do)
+const nameOf = (step: Step) =>
+  'call' in step
+    ? step.call
+    : 'watch' in step
+      ? 'watch'
+      : 'byHand' in step
+        ? 'by hand'
+        : 'host' in step
+          ? 'on the host'
+          : 'beside' in step
+            ? 'beside'
+            : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -163,6 +175,14 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           if ('byHand' in step) {
             for (const one of resolved(step.byHand, kept) as ReadonlyArray<ByHand>) yield* Effect.sync(() => home.byHand(one))
+            return { answer: null }
+          }
+          if ('host' in step) {
+            yield* Effect.sync(() => home.onHost(resolved(step.host, kept) as ReadonlyArray<HostAct>))
+            return { answer: null }
+          }
+          if ('beside' in step) {
+            yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put>))
             return { answer: null }
           }
           if ('do' in step) {
