@@ -13,9 +13,11 @@ use althar_kit::errors::{
     RuleOnAnotherListList, TaskRefusal, gone, last_line,
 };
 use althar_record::WriteError;
+use althar_rt_place::agents::tools::SkillActError;
 use althar_rt_place::connections::ConnectionError;
 use althar_rt_store::device::this_device;
 use althar_rt_store::{ActError, ReadError};
+use althar_skills::SkillError;
 use althar_wire::generated::{
     ApiError, ErrorCode, ErrorCodeNotFound, ErrorCodeNotFoundWhat, ErrorCodeSnapshotRequired,
     ErrorCodeSnapshotRequiredWhy,
@@ -25,7 +27,7 @@ use althar_words::args::{Folder, Launch};
 use althar_words::words;
 use serde_json::Value;
 
-use crate::{agent_words, connection_words, git_words, session_words};
+use crate::{agent_words, connection_words, git_words, session_words, tool_words};
 
 /// What is said of a failure there are no other words for.
 const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
@@ -321,7 +323,8 @@ fn code_words(code: &Code) -> Option<String> {
         _ => {
             return agent_words::code_words(code)
                 .or_else(|| connection_words::code_words(code))
-                .or_else(|| session_words::code_words(code));
+                .or_else(|| session_words::code_words(code))
+                .or_else(|| tool_words::code_words(code));
         }
     };
     Some(said.to_owned())
@@ -440,6 +443,23 @@ pub fn act_failed(tag: &'static str) -> impl Fn(ActError) -> Failure {
             };
             ApiError::new(reason, UNSAID).into()
         }
+    }
+}
+
+/// What a skill's act that wasn't done says, as the window gets it: a refusal in the person's words, as a sentence; a store
+/// that failed is in the log.
+pub fn skill_act_failed(tag: &'static str) -> impl Fn(SkillActError) -> Failure {
+    move |error| match error {
+        SkillActError::Skill(SkillError::Refused(words)) => {
+            let ends = words.ends_with(['.', '!', '?', '…']);
+            let words = if ends { words } else { format!("{words}.") };
+            ApiError::new("SkillRefused", &words).into()
+        }
+        SkillActError::Skill(SkillError::Store(failed)) => {
+            tracing::warn!(call = tag, error = %failed, "A call failed");
+            ApiError::new("SkillStoreFailed", UNSAID).into()
+        }
+        SkillActError::Act(error) => act_failed(tag)(error),
     }
 }
 

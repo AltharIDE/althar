@@ -4,7 +4,8 @@
 use althar_kit::js::patterns;
 use serde_json::{Value, json};
 
-use crate::json::{Fields, Texts, stringify, stringify_spaced};
+use crate::json::{Fields, Texts, parse, stringify, stringify_spaced};
+use crate::servers::files::codex_servers_in;
 use crate::servers::spec::{
     ServerSpec, ServerTransport, bearer, is_reference, reference_of, without_bearer,
 };
@@ -218,6 +219,43 @@ pub fn as_codex_writes(spec: &ServerSpec) -> ServerSpec {
     }
 }
 
+/// Claude Code's entry of a server, on a line: what its `add-json` takes.
+pub(super) fn claude_entry_in(text: &str, name: &str) -> Option<String> {
+    let config = parse(text).ok()?;
+    let entry = config.get("mcpServers")?.get(name)?;
+    entry.is_object().then(|| stringify(entry))
+}
+
+/// Codex's entry of a server, as JSON: none where it says more than `codex mcp add` can write, as a server turned off or
+/// its tools chosen one by one.
+pub(super) fn codex_entry_in(text: &str, name: &str) -> Option<String> {
+    let config: Value = toml::from_str(text).ok()?;
+    let entry = config.get("mcp_servers")?.get(name)?;
+    let is_text = Value::is_string;
+    let written = entry.as_object()?.iter().all(|(field, value)| {
+        let texts = |value: &Value| match value {
+            Value::Array(all) => all.iter().all(is_text),
+            Value::Object(all) => all.values().all(is_text),
+            _ => false,
+        };
+        match field.as_str() {
+            "command" => is_text(value) && entry.get("url").is_none(),
+            "url" | "bearer_token_env_var" => is_text(value) && entry.get("command").is_none(),
+            "args" | "env" => texts(value) && entry.get("command").is_some(),
+            _ => false,
+        }
+    });
+    written.then(|| stringify(entry))
+}
+
+/// A server as `codex mcp add` takes it, from its entry.
+pub(super) fn codex_again(name: &str, entry: &str) -> Vec<String> {
+    let entry = parse(entry).unwrap_or_default();
+    let config = json!({ "mcp_servers": { name: entry } });
+    let read = codex_servers_in(&config);
+    read.first().map(codex_args).unwrap_or_default()
+}
+
 /// A text as JSON writes it, which TOML reads too.
 fn quoted(text: &str) -> String {
     stringify(&Value::from(text))
@@ -279,4 +317,30 @@ pub(super) fn codex_lines(spec: &ServerSpec) -> Vec<String> {
         lines.extend(values.map(|(key, value)| format!("{} = {}", toml_key(key), quoted(value))));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codexs_entry_is_given_back_only_where_its_command_can_write_all_of_it() {
+        let text = concat!(
+            "[mcp_servers.books]\ncommand = \"npx\"\nargs = [\"-y\", \"books\"]\nenv = { LANG = \"en\" }\n",
+            "[mcp_servers.docs]\nurl = \"https://docs.example\"\nbearer_token_env_var = \"DOCS\"\n",
+            "[mcp_servers.off]\ncommand = \"npx\"\nenabled = false\n",
+        );
+        let again =
+            |name| codex_entry_in(text, name).map(|entry| codex_again(name, &entry).join(" "));
+        assert_eq!(
+            again("books").as_deref(),
+            Some("mcp add books --env LANG=en -- npx -y books")
+        );
+        assert_eq!(
+            again("docs").as_deref(),
+            Some("mcp add docs --url https://docs.example --bearer-token-env-var DOCS")
+        );
+        assert_eq!(again("off"), None);
+        assert_eq!(again("none"), None);
+    }
 }

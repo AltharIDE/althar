@@ -294,6 +294,8 @@ const TRACKER_HOSTS: Partial<Record<Product, ReadonlyArray<string>>> = { linear:
 
 /** The hosts a connection to a tracker reaches, where it is one and not a code host (whose hosts its repositories' remotes give). */
 export const hostsOfTracker = (product: Product, webUrl: string, apiUrl: string): ReadonlyArray<string> => {
+  // One of a product this build doesn't know, made by a later Althar, is none it could reach.
+  if (!Object.hasOwn(products, product)) return []
   const info = products[product]
   if (!info.tracker || info.host) return []
   return [...new Set([hostnameOf(webUrl), hostnameOf(apiUrl), ...(TRACKER_HOSTS[product] ?? [])])].filter((host) => host !== null)

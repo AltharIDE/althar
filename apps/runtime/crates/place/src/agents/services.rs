@@ -24,6 +24,7 @@ use super::installs::catalog::{AgentCatalog, CatalogParts};
 use super::models::facts::{FactsFrom, ModelFacts};
 use super::models::{Models, ModelsParts};
 use super::reaching::{AgentStderr, Reaches, Reaching};
+use super::tools::{AgentTools, ToolsGiven};
 use crate::policy::revisions::Policies;
 
 /// What a host gives.
@@ -40,6 +41,8 @@ pub struct Given {
     pub processes: Processes,
     /// The network.
     pub web: Web,
+    /// Where the person's own servers and skills are.
+    pub tools: ToolsGiven,
     /// Where plan usage is read.
     pub usage: Arc<dyn UsageSources>,
     /// Where what is known of models is; none, and nothing is known.
@@ -75,6 +78,8 @@ pub struct AgentServices {
     pub limits: Limits,
     /// The agents a person connects.
     pub catalog: AgentCatalog,
+    /// The person's own servers and skills.
+    pub tools: AgentTools,
 }
 
 /// The projects' rules, as the policy keeps them.
@@ -118,6 +123,7 @@ impl AgentServices {
             copilot,
             processes,
             web,
+            tools,
             usage,
             facts,
             open_page,
@@ -134,6 +140,7 @@ impl AgentServices {
             Some(from) => ModelFacts::reading(&base, Arc::new(web.clone()), from).await,
             None => ModelFacts::new(),
         };
+        let tools = AgentTools::begin(&base, tools, registry.clone(), installs.clone(), &web);
         // Before anything lists the agents, those the person connected are among them.
         let catalog = AgentCatalog::opened(CatalogParts {
             base: base.clone(),
@@ -195,6 +202,7 @@ impl AgentServices {
             models,
             limits,
             catalog,
+            tools,
         })
     }
 }

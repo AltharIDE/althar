@@ -15,6 +15,7 @@ use althar_rt_place::agents::accounts::copilot::{Clients, CopilotAccounts, Copil
 use althar_rt_place::agents::accounts::usage::UsageSources;
 use althar_rt_place::agents::installs::{Installs, InstallsOptions};
 use althar_rt_place::agents::services::{AgentServices, Given};
+use althar_rt_place::agents::tools::ToolsGiven;
 use althar_rt_place::agents::{Agents, Base, Roots};
 use althar_rt_place::secrets::InMemory;
 use althar_rt_store::{Launch, Reads};
@@ -113,6 +114,11 @@ pub async fn over(
         copilot: CopilotAccounts::new(copilot),
         processes: Processes::new(background, computer.env.clone()),
         web,
+        tools: ToolsGiven {
+            theirs: Computer::clone(&computer),
+            folder: within("agent-sync").into(),
+            skills: within("skills").into(),
+        },
         usage: Arc::new(Silent),
         facts: None,
         open_page: None,

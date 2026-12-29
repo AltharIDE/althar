@@ -2,24 +2,26 @@
 //! accounts, models and programs), what a session is given beside its brief (skills, the person's servers, what its sandbox
 //! lets through), and the setups its folders wait for. Each is a trait here, as a test has its own.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use althar_agents::connection::{ConfigOption, McpServer, ServerNotice, Transport};
-use althar_agents::registry::{Agent, HeldSkill, NoLaunch};
+use althar_agents::registry::{Agent, NoLaunch};
 use althar_agents::system::Variables;
 use althar_agents::usage::UsageWindow;
 use althar_rt_place::agents::accounts::Account;
 use althar_rt_place::agents::reaching::Start;
+use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_store::ActError;
+use althar_wire::generated::ToolRole;
 use futures_util::future::BoxFuture;
 
 use super::errors::SessionFailed;
 use crate::lead_choice::LeadChoice;
 use crate::stand_in::StandIn;
-use crate::state::thread::ToolRole;
 
 /// What an account is picked for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -221,6 +223,8 @@ impl MayRun for AnyThread {
 pub struct GivenSkills {
     /// The folder they are laid out in, thrown away with the session.
     pub folder: PathBuf,
+    /// The session they were laid out for.
+    pub session_id: String,
     /// Those it is given, each by id and its version's tree hash (ADR-008).
     pub given: Vec<GivenSkill>,
     /// Those this agent can't use.
@@ -253,17 +257,19 @@ pub struct ForSession<'a> {
 
 /// What a session is given beside its brief and Althar's tools.
 pub trait Outfit: Send + Sync {
-    /// The skills the person chose for it, laid out: none where it has none; or why they couldn't be.
+    /// The skills the person chose for it, but those `held` names, laid out: none where it has none; or why they couldn't be.
     fn skills<'a>(
         &'a self,
         session: ForSession<'a>,
+        held: BTreeSet<String>,
     ) -> BoxFuture<'a, Result<Option<GivenSkills>, String>>;
 
     /// Throws a session's skills away.
     fn skills_over<'a>(&'a self, skills: &'a GivenSkills) -> BoxFuture<'a, ()>;
 
-    /// The person's own skills turned off for the role or the project, held back in the agent itself (ADR-097).
-    fn held_skills<'a>(&'a self, session: ForSession<'a>) -> BoxFuture<'a, Vec<HeldSkill>>;
+    /// The skills turned off for the role or the project (ADR-097): by name, left out of those laid out, and as the agent
+    /// itself holds the person's own back.
+    fn held_skills<'a>(&'a self, session: ForSession<'a>) -> BoxFuture<'a, HeldSkills>;
 
     /// The person's own servers ticked for the role (ADR-097); `repositorys` where the repository's own may be given too.
     fn servers<'a>(
@@ -276,8 +282,13 @@ pub trait Outfit: Send + Sync {
     /// What a session said of one of the person's servers, and why, for Settings' list of them.
     fn server_said(&self, server: &ServerNotice, why: &str);
 
-    /// What a project's lead would ask to run outside its sandbox from the start, before the rules say what goes.
-    fn reach<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Reach>;
+    /// What a project's lead would ask to run outside its sandbox from the start, a task's from its own folders, before the
+    /// rules say what goes; none where that can't be told.
+    fn reach<'a>(
+        &'a self,
+        project_id: &'a str,
+        task_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Option<Reach>>;
 }
 
 /// A session given nothing beside its brief and Althar's tools.
@@ -288,6 +299,7 @@ impl Outfit for Bare {
     fn skills<'a>(
         &'a self,
         _: ForSession<'a>,
+        _: BTreeSet<String>,
     ) -> BoxFuture<'a, Result<Option<GivenSkills>, String>> {
         Box::pin(async { Ok(None) })
     }
@@ -296,8 +308,8 @@ impl Outfit for Bare {
         Box::pin(async {})
     }
 
-    fn held_skills<'a>(&'a self, _: ForSession<'a>) -> BoxFuture<'a, Vec<HeldSkill>> {
-        Box::pin(async { Vec::new() })
+    fn held_skills<'a>(&'a self, _: ForSession<'a>) -> BoxFuture<'a, HeldSkills> {
+        Box::pin(async { HeldSkills::default() })
     }
 
     fn servers<'a>(&'a self, _: ForSession<'a>, _: bool, _: bool) -> BoxFuture<'a, Vec<McpServer>> {
@@ -306,8 +318,8 @@ impl Outfit for Bare {
 
     fn server_said(&self, _: &ServerNotice, _: &str) {}
 
-    fn reach<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Reach> {
-        Box::pin(async { Reach::default() })
+    fn reach<'a>(&'a self, _: &'a str, _: Option<&'a str>) -> BoxFuture<'a, Option<Reach>> {
+        Box::pin(async { Some(Reach::default()) })
     }
 }
 

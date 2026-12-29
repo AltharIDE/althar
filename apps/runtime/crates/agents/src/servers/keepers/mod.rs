@@ -8,6 +8,7 @@ mod writes;
 
 use althar_kit::js::{Pattern, patterns};
 
+use super::in_place::entry_in;
 use super::spec::{ServerSpec, SyncedAgent};
 use crate::json::{Fields, stringify};
 use crate::paths::join;
@@ -30,6 +31,8 @@ pub enum Keeps {
         remove: fn(&str) -> Vec<String>,
         /// Signs one in, by its name.
         login: fn(&str) -> Vec<String>,
+        /// Adds one again, by its name, as its entry stood in the file (`ServerKeeper::entry`).
+        again: fn(&str, &str) -> Vec<String>,
     },
     /// Into its file in place, as an entry under a key of its own.
     File {
@@ -90,6 +93,7 @@ pub struct ServerKeeper {
     pub asks: &'static [ListAsk],
     /// Its folder of the person's skills.
     pub skills: SkillsFolder,
+    entry: fn(&str, &str) -> Option<String>,
     cant: Option<fn(&ServerSpec) -> Option<ServerCant>>,
     writes: Option<fn(&ServerSpec) -> ServerSpec>,
     lines: fn(&ServerSpec) -> Vec<String>,
@@ -105,6 +109,12 @@ impl ServerKeeper {
     /// What its own command leaves in its file of a server it is given, where that differs from the server (Codex's).
     pub fn writes(&self, spec: &ServerSpec) -> Option<ServerSpec> {
         self.writes.map(|writes| writes(spec))
+    }
+
+    /// A server's entry as it stands in its file, to be put back as it was: none where it isn't there, or where its own
+    /// command can't write all that it says.
+    pub fn entry(&self, path: &str, name: &str) -> Option<String> {
+        (self.entry)(&super::files::read(path)?, name)
     }
 
     /// A server's entry in its file, a line at a time, as Settings shows it beside the file's name.
@@ -147,6 +157,7 @@ static CLAUDE: ServerKeeper = ServerKeeper {
         add: claude_add,
         remove: |name| words(["mcp", "remove", "--scope", "user", name]),
         login,
+        again: |name, entry| words(["mcp", "add-json", "--scope", "user", name, entry]),
     },
     asks: &[ListAsk {
         args: LISTED,
@@ -159,6 +170,7 @@ static CLAUDE: ServerKeeper = ServerKeeper {
         repository: true,
         at: |computer| join(computer.system, &[&computer.home, ".claude", "skills"]),
     },
+    entry: writes::claude_entry_in,
     cant: None,
     writes: None,
     lines: writes::claude_lines,
@@ -174,6 +186,7 @@ static CODEX: ServerKeeper = ServerKeeper {
         add: codex_args,
         remove: |name| words(["mcp", "remove", name]),
         login,
+        again: writes::codex_again,
     },
     asks: &[
         ListAsk {
@@ -193,6 +206,7 @@ static CODEX: ServerKeeper = ServerKeeper {
         repository: false,
         at: |computer| join(computer.system, &[&computer.home, ".agents", "skills"]),
     },
+    entry: writes::codex_entry_in,
     cant: Some(writes::codex_cant),
     writes: Some(as_codex_writes),
     lines: writes::codex_lines,
@@ -227,6 +241,7 @@ static OPENCODE: ServerKeeper = ServerKeeper {
             join(computer.system, &[&config, "opencode", "skills"])
         },
     },
+    entry: |text, name| entry_in(text, "mcp", name).map(str::to_owned),
     cant: None,
     writes: None,
     lines: writes::opencode_lines,

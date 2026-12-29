@@ -41,6 +41,8 @@ const FILES: ReadonlyArray<string> = [
   '/* a note\n   { "mcp": 0.5 1.x "\\q \\u12 } */ { "mcp": { "a": 1 } }',
   '{\n    "deep": { "er": 1 },\n    "mcp": {\n        "b": { "command": ["b"],\n               "environment": { "K": "v" } }\n    }\n}',
   '{"mcp":{"a":1,},}',
+  '{\n  "mcp": {\n    "a": { "b": [1,], }, // theirs\n  },\n}\n',
+  '{"mcp":{"a":1 /* one */ ,\n// two\n}}',
   '[]',
   'null',
   '"mcp"',

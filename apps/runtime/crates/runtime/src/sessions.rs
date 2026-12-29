@@ -33,7 +33,7 @@ use althar_rt_sessions::input::files::SentFiles;
 use althar_rt_sessions::sessions::beside::Later;
 use althar_rt_sessions::sessions::fresh_copies::{self, FreshCopies};
 use althar_rt_sessions::sessions::here::Here;
-use althar_rt_sessions::sessions::ports::{Alone, Bare, FoldersReady, Times};
+use althar_rt_sessions::sessions::ports::{Alone, FoldersReady, Times};
 use althar_rt_sessions::sessions::{self, Sessions};
 use althar_rt_sessions::turns::checkpoints::Checkpoints;
 use althar_rt_sessions::turns::undo::TurnUndo;
@@ -46,6 +46,7 @@ use althar_tools::server::ToolServer;
 use futures_util::future::BoxFuture;
 
 use crate::environment::Environment;
+use crate::outfit::Own;
 use crate::running::Coordinators;
 
 /// What the sessions share with the rest of the runtime.
@@ -240,10 +241,12 @@ pub async fn open(
         setups,
         system_id: instance.system_id.clone(),
     };
-    let coordinators = Coordinators {
+    let coordinators = Coordinators(reads.clone());
+    let own = Own {
+        tools: agents.tools.clone(),
         reads: reads.clone(),
-        computer: computer.clone(),
-        skills: environment.profile.join("skills"),
+        instance: instance.clone(),
+        failures: failures.clone(),
     };
     let under = worktree_root.clone();
     let database = environment.database();
@@ -272,7 +275,7 @@ pub async fn open(
         spawner: Arc::new(Lanes::new()),
         connector: agents.connector.clone(),
         agents: Arc::new(Here::new(agents)),
-        outfit: Arc::new(Bare),
+        outfit: Arc::new(own),
         folders: Arc::new(ready),
         may_run: Arc::new(coordinators),
         around: Arc::new(Alone),

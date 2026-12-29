@@ -11,6 +11,7 @@ pub mod going;
 pub mod ground;
 pub mod host;
 pub mod log;
+pub mod outfit;
 pub mod parent;
 pub mod running;
 pub mod runtime;

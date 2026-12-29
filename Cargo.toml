@@ -57,6 +57,8 @@ rustls = { version = "=0.23.46", default-features = false }
 # The certificates this computer trusts, a company's own among them, as Node's `--use-system-ca` trusts them; the native
 # app's own pin.
 rustls-native-certs = "=0.8.5"
+# A file's name in git, which is its SHA-1: a skill's files are checked against the commit they came from.
+sha1 = { version = "=0.11.0", default-features = false }
 sha2 = { version = "=0.11.3", default-features = false }
 # A token compared in the same time wherever it differs, as rustls compares its own.
 subtle = "=2.6.1"
@@ -86,6 +88,10 @@ zip = { version = "=9.10.1", default-features = false, features = ["deflate-flat
 
 # Text the runtime reads and writes: settings files, patterns.
 regex = "=1.13.1"
+# Whether a pattern of the person's reads as JavaScript's, which is how Claude Code reads a hook's matcher.
+regress = { version = "=0.12.0", default-features = false, features = ["backend-pikevm", "std"] }
+# YAML's events, to read the front matter of a skill as `js-yaml` does.
+saphyr-parser = { version = "=0.5.0", default-features = false }
 toml = { version = "=1.2.3", default-features = false }
 unicode-normalization = "=0.1.26"
 

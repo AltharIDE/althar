@@ -22,6 +22,7 @@ use althar_rt_store::ActError;
 use althar_tools::access::Access;
 use althar_tools::catalog;
 use althar_tools::server::Granted;
+use althar_wire::generated::ToolRole;
 
 use super::calls::StartCall;
 use super::errors::{SessionError, SessionFailed};
@@ -34,7 +35,7 @@ use super::running::Holds;
 use super::{Core, locked};
 use crate::state::limits::SESSION_START_TIMEOUT;
 use crate::state::options::{held_for, option_value};
-use crate::state::thread::{ThreadContext, ToolRole};
+use crate::state::thread::ThreadContext;
 
 /// A session being started: its row is there already.
 #[derive(Clone)]

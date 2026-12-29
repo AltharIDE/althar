@@ -27,6 +27,15 @@ impl SyncedAgent {
         SyncedAgent::Codex,
         SyncedAgent::OpenCode,
     ];
+
+    /// Its word, as records and settings keep it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            SyncedAgent::Claude => "claude",
+            SyncedAgent::Codex => "codex",
+            SyncedAgent::OpenCode => "opencode",
+        }
+    }
 }
 
 /// How a server is reached.

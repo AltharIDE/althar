@@ -30,9 +30,12 @@ mod sending;
 mod session_words;
 mod sessions;
 mod settings;
+mod skills;
 mod task_folders;
 mod tasks;
 mod threads;
+mod tool_words;
+mod tools;
 mod workspace;
 
 use std::path::PathBuf;

@@ -23,6 +23,7 @@ import {
   keeperOf,
   asWritten,
   parseJsonc,
+  quoted,
   sameServer,
   type ServerCant,
   type ServerHome,
@@ -31,7 +32,7 @@ import {
   SYNCED_AGENTS,
   type SyncedAgent,
 } from '@althar/provider-adapters'
-import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser'
+import { applyEdits, createScanner, findNodeAtLocation, modify, parse, type ParseError, parseTree } from 'jsonc-parser'
 
 import { mask } from './mcpLines'
 
@@ -305,6 +306,20 @@ const put = (path: string, text: string) => {
 }
 
 /**
+ * A text without the comma after an entry that is the only one under its key: taken out alone, the entry would leave the comma
+ * behind (`{ , }`), and a file its agent can't read any more.
+ */
+const withoutLastComma = (text: string, at: ReadonlyArray<string>): string => {
+  const entry = findNodeAtLocation(parseTree(text, [], { allowTrailingComma: true })!, [...at])?.parent
+  if (entry?.parent?.children?.length !== 1) return text
+  const end = entry.offset + entry.length
+  const scanner = createScanner(text, true)
+  scanner.setPosition(end)
+  scanner.scan()
+  return text[scanner.getTokenOffset()] === ',' ? `${text.slice(0, end)}${text.slice(scanner.getPosition())}` : text
+}
+
+/**
  * Writes into an agent's file in place, for one with no command for it (its keeper's `file`, OpenCode's), keeping its
  * comments and the rest as the person wrote it. The file is read again here, as it may have changed since it was looked
  * at: one that isn't what the agent writes, half merged or cut short, is left as it is.
@@ -316,9 +331,11 @@ export const editInPlace = (
   value: Record<string, unknown> | undefined,
 ) => {
   const was = textIn(path)
-  const text = was ?? keeps.fresh
-  if (!isJson(text)) throw unreadable(path)
-  const next = applyEdits(text, modify(text, [keeps.under, name], value, { formattingOptions: { insertSpaces: true, tabSize: 2 } }))
+  const found = was ?? keeps.fresh
+  if (!isJson(found)) throw unreadable(path)
+  const at = [keeps.under, name]
+  const text = value === undefined ? withoutLastComma(found, at) : found
+  const next = applyEdits(text, modify(text, at, value, { formattingOptions: { insertSpaces: true, tabSize: 2 } }))
   if (next === was) return
   mkdirSync(dirname(path), { recursive: true })
   put(path, next)
@@ -581,13 +598,13 @@ export const undoSince = (io: SyncIo, id: string) =>
 /**
  * A server's sign-in in one agent, as the line the person runs in a terminal:
  * each agent keeps its own, so each signs in on its own. It goes off To settle
- * once started. OpenCode's is started from OpenCode itself.
+ * once started. OpenCode's is started from OpenCode itself. Each word is one to the shell, whatever the server is called.
  */
 export const signIn = (io: SyncIo, agent: SyncedAgent, server: string): string | undefined => {
   const record = readRecord(io)
   writeRecord(io, { ...record, signedIn: [...new Set([...record.signedIn, `${server}:${agent}`])] })
   const { program, keeps } = keeperOf(agent)
-  return keeps.kind === 'command' ? [program, ...keeps.login(server)].join(' ') : undefined
+  return keeps.kind === 'command' ? [program, ...keeps.login(server).map((word) => quoted(word))].join(' ') : undefined
 }
 
 /** How the switch stands, and what turning it on would do: for Settings. */

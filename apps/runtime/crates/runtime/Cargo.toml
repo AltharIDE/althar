@@ -37,6 +37,7 @@ althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
 althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }
+althar-skills = { path = "../skills" }
 althar-tools = { path = "../tools" }
 althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }

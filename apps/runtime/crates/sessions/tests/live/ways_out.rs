@@ -1,15 +1,16 @@
 //! A session that starts or ends where something goes wrong beside it: Althar quits, the disk is full, a start breaks down,
 //! a stop comes at the same moment. Nothing the person said is lost, no agent is left running, and nobody waits for ever.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use althar_agents::connection::McpServer;
 use althar_agents::connection::ServerNotice;
 use althar_agents::processes::child_environment;
-use althar_agents::registry::HeldSkill;
 use althar_agents::system::Variables;
 use althar_kit::background::Latch;
+use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::permissions::Reach;
 use althar_rt_sessions::sessions::Asked;
 use althar_rt_sessions::sessions::errors::SessionError;
@@ -40,6 +41,7 @@ impl Outfit for WithSkills {
     fn skills<'a>(
         &'a self,
         session: ForSession<'a>,
+        _: BTreeSet<String>,
     ) -> BoxFuture<'a, Result<Option<GivenSkills>, String>> {
         let folder = format!("skills of {}", session.agent.id).into();
         let given = GivenSkills {
@@ -55,7 +57,7 @@ impl Outfit for WithSkills {
         ready(()).boxed()
     }
 
-    fn held_skills<'a>(&'a self, session: ForSession<'a>) -> BoxFuture<'a, Vec<HeldSkill>> {
+    fn held_skills<'a>(&'a self, session: ForSession<'a>) -> BoxFuture<'a, HeldSkills> {
         Bare.held_skills(session)
     }
 
@@ -70,8 +72,12 @@ impl Outfit for WithSkills {
 
     fn server_said(&self, _: &ServerNotice, _: &str) {}
 
-    fn reach<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Reach> {
-        Bare.reach(project_id)
+    fn reach<'a>(
+        &'a self,
+        project_id: &'a str,
+        task_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Option<Reach>> {
+        Bare.reach(project_id, task_id)
     }
 }
 

@@ -1,11 +1,12 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { agentServers, type AgentServers, type ServerSpec } from '@althar/provider-adapters'
+import { agentServers, type AgentServers, parseJsonc, type ServerSpec } from '@althar/provider-adapters'
 import { describe, expect, it } from 'vitest'
 
 import { fakeAgents, homeWith } from '../../support/agentHome'
 import { emptyRecord, pickWay, planSync, readRecord, reconcile, signIn, turnOn, undoSince } from '../../../src/agents/tools/mcpSync'
+import { removeServer } from '../../../src/coordinator/tools/mcpAdd'
 
 /*
  * How sync writes each kind of server in each agent's own way, what it can't
@@ -93,6 +94,13 @@ describe('what sync can’t carry, and what it leaves', () => {
 })
 
 describe('the steps around sync', () => {
+  it.skipIf(process.platform === 'win32')('never runs what a server is called as its sign-in is started in a terminal', () => {
+    const { io } = fakeAgents(homeWith({}))
+    expect(signIn(io, 'claude', 'linear')).toBe('claude mcp login linear')
+    expect(signIn(io, 'claude', 'a; touch b')).toBe("claude mcp login 'a; touch b'")
+    expect(signIn(io, 'codex', "it's $(touch b)")).toBe("codex mcp login 'it'\\''s $(touch b)'")
+  })
+
   it('only looks while it is off: what each agent has is kept as seen, and nothing is written', async () => {
     const home = homeWith({ claude: { mcpServers: { a: { command: 'a' } } } })
     const { io, calls } = fakeAgents(home)
@@ -123,6 +131,19 @@ describe('the steps around sync', () => {
     writeFileSync(join(home, '.codex', 'config.toml'), '')
     await undoSince(io, tookOut!.id)
     expect(names(home, 'codex')).toEqual([])
+  })
+
+  it('takes the only server out of OpenCode’s file with the comma after it, which OpenCode couldn’t read there', async () => {
+    const home = homeWith({
+      claude: { mcpServers: { a: { command: 'a' } } },
+      opencode: '{\n  "mcp": {\n    "a": { "type": "local", "command": ["a"], }, // theirs\n  },\n}\n',
+    })
+    const { io } = fakeAgents(home)
+    await removeServer(io, 'a')
+    const left = readFileSync(join(home, '.config', 'opencode', 'opencode.json'), 'utf8')
+    expect(left).not.toMatch(/\{\s*,/)
+    expect(left).toContain('// theirs')
+    expect(parseJsonc(left)).toEqual({ mcp: {} })
   })
 
   it('says why an agent’s command failed in its last line, and goes on with the rest', async () => {

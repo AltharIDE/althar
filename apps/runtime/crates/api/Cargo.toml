@@ -27,6 +27,7 @@ althar-rt-store = { path = "../store" }
 althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }
 althar-rt-coordinator = { path = "../coordinator" }
+althar-skills = { path = "../skills" }
 althar-web = { path = "../web" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 # What a refusal says for a client already released, which shows its message: the native app's words, generated from the

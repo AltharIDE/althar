@@ -4,6 +4,7 @@
 use althar_agents::paths::{dirname, join};
 use althar_agents::system::System;
 use althar_rt_place::reviewing::{Reviewed, Trust};
+use althar_wire::generated::ToolRole;
 
 /// Where an agent keeps its canvases' files, in its folder.
 pub const CANVASES_FOLDER: &str = ".althar/canvases";
@@ -207,24 +208,6 @@ pub fn start_in(repositories: &[TaskRepository]) -> String {
             &[&only.worktree, only.within.as_deref().unwrap_or_default()],
         ),
         repositories => holds(repositories).unwrap_or_default(),
-    }
-}
-
-/// Which tools and skills a session has, by its role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolRole {
-    Lead,
-    Coordinator,
-    Reviewer,
-}
-
-impl ToolRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Lead => "lead",
-            Self::Coordinator => "coordinator",
-            Self::Reviewer => "reviewer",
-        }
     }
 }
 

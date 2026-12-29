@@ -33,13 +33,11 @@ on:
       - 'packages/provider-adapters/tests/vectors/**'
       - 'packages/connectors/src/products/links.ts'
       - 'packages/runtime-conformance/**'
+      - 'packages/skills/**'
       - 'packages/runtime/scripts/**'
-      - 'packages/runtime/src/agents/models/**'
-      - 'packages/runtime/src/agents/tools/mcpSync.ts'
+      - 'packages/runtime/src/agents/**'
       - 'packages/runtime/src/api/testing/**'
-      - 'packages/runtime/src/agents/tools/toolServer.ts'
-      - 'packages/runtime/src/connections/codeHosts/mergeNeeds.ts'
-      - 'packages/runtime/src/connections/errands/**'
+      - 'packages/runtime/src/connections/**'
       - 'packages/runtime/src/kit/**'
       - 'packages/runtime/src/policy/**'
       - 'packages/runtime/src/sessions/**'
@@ -50,9 +48,9 @@ on:
       - 'packages/runtime/src/store/records/**'
       - 'packages/runtime/src/store/threads/**'
       - 'packages/runtime/src/store/tools/**'
-      - 'packages/runtime/tests/agents/tools/inPlaceVectors.test.ts'
+      - 'packages/runtime/tests/agents/**/*Vectors.test.ts'
       - 'packages/runtime/tests/agents/tools/tool*'
-      - 'packages/runtime/tests/connections/errands/errandVectors.test.ts'
+      - 'packages/runtime/tests/connections/**/*Vectors.test.ts'
       - 'packages/runtime/src/store/words/**'
       - 'packages/runtime/src/workspace/projects/**'
       - 'packages/runtime/src/workspace/worktrees/**'
@@ -63,6 +61,7 @@ on:
       - 'packages/runtime/tests/store/tools/mcpActs.test.ts'
       - 'packages/runtime/tests/store/tools/toolWordVectors.test.ts'
       - 'packages/runtime/tests/store/words/gitWordVectors.test.ts'
+      - 'packages/runtime/tests/support/agent*.ts'
       - 'packages/runtime/tests/support/heldRules.ts'
       - 'packages/runtime/tests/support/rule*.ts'
       - 'packages/runtime/tests/support/sessionSeeds.ts'
@@ -149,6 +148,17 @@ jobs:
           tests/sessions/stalls/stallVectors.test.ts
           tests/connections/errands/errandVectors.test.ts tests/kit/files/fileVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
+      # The agents' accounts, models, installs, servers and skills, and the connections to code hosts and trackers, over homes
+      # and stores the tests make (packages/runtime/tests/support/agentVectors.ts).
+      - run: >-
+          bunx vitest run tests/agents/accounts/accountVectors.test.ts tests/agents/accounts/planUsageVectors.test.ts
+          tests/agents/models/modelNameVectors.test.ts tests/agents/models/modelVectors.test.ts
+          tests/agents/installs/catalogVectors.test.ts tests/agents/installs/installVectors.test.ts
+          tests/agents/installs/localCauseVectors.test.ts tests/agents/tools/setupVectors.test.ts
+          tests/agents/tools/skillVectors.test.ts tests/agents/tools/syncVectors.test.ts
+          tests/agents/tools/toolReadsVectors.test.ts tests/connections/connectionVectors.test.ts
+          tests/connections/connectionWordVectors.test.ts --maxWorkers=1
+        working-directory: packages/runtime
       - run: bunx vitest run tests/vectors --maxWorkers=1
         working-directory: packages/provider-adapters
       # What the connectors' own tests make every adapter ask and answer (packages/connectors/tests/held.ts).
@@ -169,7 +179,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
-      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
+      CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:
         shell: bash

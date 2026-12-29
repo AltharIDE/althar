@@ -46,7 +46,11 @@ export const connected = (named: string | undefined, kind?: 'host' | 'tracker' |
   Effect.gen(function* () {
     const connections = yield* Connections
     const all = (yield* connections.list).filter(
-      (one) => one.state === 'ready' && (kind === 'linear' ? one.product === 'linear' : kind === undefined || products[one.product][kind]),
+      (one) =>
+        one.state === 'ready' &&
+        // One of a product this build doesn't know, made by a later Althar, is passed over: nothing here can ask it.
+        Object.hasOwn(products, one.product) &&
+        (kind === 'linear' ? one.product === 'linear' : kind === undefined || products[one.product][kind]),
     )
     const key = named?.trim().toLowerCase()
     const exact = all.find((one) => one.id === named)

@@ -6,12 +6,11 @@ use std::sync::Arc;
 
 use althar_agents::native::NativeProcesses;
 use althar_agents::paths::dirname;
-use althar_agents::registry::{
-    Contained, HeldSkill, Reads, Role as HeldTo, SessionOptions, UpFront,
-};
+use althar_agents::registry::{Contained, Reads, Role as HeldTo, SessionOptions, UpFront};
 use althar_agents::system::{System, Variables};
 use althar_kit::machine::work::{COMPOSE, WORK, WORKER, Work, compose_of};
 use althar_rt_place::agents::reaching::SIGNED_OUT_GIT_CONFIG;
+use althar_rt_place::agents::tools::HeldSkills;
 use althar_rt_place::policy::git_says::GitSays;
 use althar_rt_place::policy::permissions::{Reach, RequestContext, Role};
 use althar_rt_place::reviewing::Trust;
@@ -66,7 +65,7 @@ pub(super) struct SkillsGiven {
     pub skills: Option<GivenSkills>,
     pub failed: Option<String>,
     /// The person's own, turned off for its role or its project (ADR-097).
-    pub held: Vec<HeldSkill>,
+    pub held: HeldSkills,
 }
 
 /// What its agent is started with.
@@ -198,7 +197,7 @@ impl Core {
                 ..SkillsGiven::default()
             };
         }
-        match self.outfit.skills(session()).await {
+        match self.outfit.skills(session(), held.names.clone()).await {
             Ok(skills) => SkillsGiven {
                 skills,
                 failed: None,
@@ -259,7 +258,7 @@ impl Core {
             untrusted: holding.untrusted,
             offline: holding.untrusted && holding.offline,
             skills: skills.map(|skills| skills.folder.to_string_lossy().into_owned()),
-            held_skills: given.held.clone(),
+            held_skills: given.held.agent.clone(),
             ..SessionOptions::default()
         };
         Ok(Fitted {
@@ -337,8 +336,8 @@ impl Core {
             return None;
         }
         let project = connecting.thread().project_id();
-        let worked_out = self.outfit.reach(project).await;
         let task = fitted.request.task_id.as_deref();
+        let worked_out = self.outfit.reach(project, task).await?;
         let up_front = (self.permissions).up_front(project, task, (**rules).clone(), worked_out);
         up_front.await.ok()
     }
