@@ -336,6 +336,37 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('holds back a folder for what a submodule in it holds, new files git says nothing of and commits pushed nowhere', () =>
+    Effect.gen(function* () {
+      const cloning = ['-c', 'protocol.file.allow=always', 'submodule']
+      const task = yield* finished('done', 10, 'Add a retry', (root) => {
+        git(root, ...cloning, 'add', '-q', repository(), 'library')
+        git(root, 'config', '-f', '.gitmodules', 'submodule.library.ignore', 'all')
+        git(root, 'commit', '-q', '-a', '-m', 'Use the library')
+      })
+      git(task.worktree, ...cloning, 'update', '-q', '--init')
+      const library = join(task.worktree, 'library')
+      const cleanup = yield* FolderCleanup
+      const stays = Effect.gen(function* () {
+        yield* cleanup.sweep
+        yield* cleanup.cleanUp(yield* person)
+        const refused = yield* Effect.flip(cleanup.remove(task.taskId, null, yield* person))
+        assert.deepInclude(refused, { _tag: 'ChangedSinceSeen', what: 'folder' })
+        assert.isTrue(existsSync(library))
+      })
+      writeFileSync(join(library, 'draft.ts'), 'draft\n')
+      yield* stays
+      assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'uncommitted', count: 1 })
+      // Committed there and in the project, it is still nowhere else: the submodule's repository goes with the folder.
+      commit(library, 'draft.ts', 'draft\n')
+      git(task.worktree, 'add', '--force', 'library')
+      git(task.worktree, 'commit', '-q', '-m', 'Move the library on')
+      yield* stays
+      yield* cleanup.remove(task.taskId, { why: 'unpushed', count: 1 }, yield* person)
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('holds back a merged task’s folder while git can’t say whether it has commits in no pull request, which goes by hand', () =>
     Effect.gen(function* () {
       const task = yield* finished('done', 10)

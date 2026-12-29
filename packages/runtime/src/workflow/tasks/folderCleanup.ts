@@ -20,7 +20,8 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { ChangedSinceSeen, FolderStayed, NotInWorkspace, TaskRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
 import { KEPT, taskThreadOf, withFolder } from '../../workspace/worktrees/bringBack'
-import { forgetGone, git, isReadCopy, uncommittedFiles } from '../../kit/git/git'
+import { forgetGone, git, gitOutcome, isReadCopy } from '../../kit/git/git'
+import { commitsInSubmodules, uncommittedWhole } from '../../kit/git/submodules'
 import { isWorktreeOf } from '../../kit/git/worktreeLinks'
 import { keptEvidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
@@ -51,7 +52,7 @@ import { workerCalled } from '../../workspace/workers/workerRun'
  * handed as evidence that Althar keeps a copy of did), git not being able to
  * read it, its being opened in an editor within the day, or its lead's work
  * on a worker not having come back into it yet. Its commits never keep it: they stay on its branch, and its last one under
- * `refs/althar/kept/<folder>`. An artifact's own chat keeps its folder
+ * `refs/althar/kept/<folder>`; a submodule's never pushed do, as its repository goes with the folder. An artifact's own chat keeps its folder
  * while the artifact is there: its canvas's files are drawn there. The person
  * can still remove a held folder by hand, but while something runs from it.
  * What holds a folder is asked again just before it goes, while nothing can
@@ -138,6 +139,8 @@ interface Folder {
   readonly path: string
   readonly access: string
   readonly repository: string
+  /** The commit its work started from; null for one from before those were kept. */
+  readonly baseCommit: string | null
   /** Put back from removal, and not set up again yet. */
   readonly comingBack: number
 }
@@ -189,10 +192,10 @@ interface Facts {
 }
 
 /**
- * What would be lost with a folder, the gravest first: files not committed, then what git can't read. Commits pushed
- * nowhere aren't: they stay on its branch, and its last one is kept, so an older client's `unpushed` is never said.
+ * What would be lost with a folder, the gravest first: files not committed, then commits that are nowhere else, as a
+ * submodule's never pushed, then what git can't read. Commits on its branch aren't: they stay there, and its last one is kept.
  */
-const GRAVITY: ReadonlyArray<FolderHeld['why']> = ['uncommitted', 'unreadable']
+const GRAVITY: ReadonlyArray<FolderHeld['why']> = ['uncommitted', 'unpushed', 'unreadable']
 
 /** What holds a folder, the gravest where several do: something running from it, then what would be lost with it, then its being opened lately. */
 const holdOf = (running: boolean, lost: FolderHeld | null, opened: boolean): FolderHeld | null =>
@@ -328,6 +331,19 @@ const asMade = (folder: Pick<Folder, 'path' | 'access' | 'repository'>) =>
  * folders in, `<place>/<project>/<task>/<repository>`. It is no folder deleted by hand, and comes back with its disk.
  */
 const offWithItsDisk = (path: string) => !there(dirname(dirname(dirname(path)))) && !there(path)
+
+/**
+ * How many commits go with a folder that are nowhere else: a submodule's never pushed, whose repository a worktree keeps
+ * for itself, and those made in a copy meant to be read, asked of the repository it was made from.
+ */
+const commitsLost = (folder: Pick<Folder, 'path' | 'access' | 'repository' | 'baseCommit'>) =>
+  Effect.gen(function* () {
+    let lost = yield* commitsInSubmodules(folder.path, folder.baseCommit)
+    if (folder.access === 'write' || !isReadCopy(folder.path)) return lost
+    for (const head of (yield* git(folder.path, 'rev-list', '--no-walk', 'HEAD', '--branches')).split('\n'))
+      if ((yield* gitOutcome(folder.repository, 'cat-file', '-e', `${head}^{commit}`)).code !== 0) lost += 1
+    return lost
+  })
 
 /** Keeps a checkout's last commit under `ref`, in the repository it shares its refs with. Fails where it can't. */
 const keep = (checkout: string, ref: string) =>
@@ -564,7 +580,7 @@ export class FolderCleanup extends Context.Service<
           SELECT w.task_id, w.path, w.state, (w.kind IS NULL AND w.made_by IS NULL) AS ours FROM folders w
           WHERE w.device_id = ${instance.deviceId}`
         const folders = yield* sql<Folder>`
-          SELECT w.id, w.task_id, w.project_id, w.path, w.access, l.path AS repository,
+          SELECT w.id, w.task_id, w.project_id, w.path, w.access, w.base_commit, l.path AS repository,
             (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL) AS coming_back
           FROM folders w
           JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
@@ -670,9 +686,9 @@ export class FolderCleanup extends Context.Service<
 
       /**
        * What of what is in a task's folders would be lost with them, the
-       * gravest where several repositories differ: changes not committed, or
-       * what git can't read, or what isn't what was made there, whose
-       * commits may be nowhere else. A picture its lead handed as evidence, or showed
+       * gravest where several repositories differ: changes not committed,
+       * commits that are nowhere else, or what git can't read, or what isn't
+       * what was made there, whose commits may be nowhere else. A picture its lead handed as evidence, or showed
        * in its thread, that Althar keeps its own copy of isn't lost; one it
        * couldn't keep (too large, or of a kind it doesn't keep) is. A copy
        * its agents only read, as a review's, is asked the same: read-only to
@@ -684,13 +700,15 @@ export class FolderCleanup extends Context.Service<
           const handed = yield* keptEvidencePaths(candidate.taskId).pipe(Effect.orElseSucceed(() => () => false))
           for (const folder of candidate.folders) {
             if (!there(folder.path)) continue
-            const changed = asMade(folder) ? yield* uncommittedFiles(folder.path).pipe(Effect.option) : Option.none()
-            if (changed._tag === 'None') {
+            const changed = asMade(folder) ? yield* uncommittedWhole(folder.path).pipe(Effect.option) : Option.none()
+            const commits = Option.isNone(changed) ? Option.none() : yield* commitsLost(folder).pipe(Effect.option)
+            if (Option.isNone(changed) || Option.isNone(commits)) {
               found.push({ why: 'unreadable', count: null })
               continue
             }
             const kept = changed.value.filter((file) => !handed(folder.path, file))
             if (kept.length > 0) found.push({ why: 'uncommitted', count: kept.length })
+            else if (commits.value > 0) found.push({ why: 'unpushed', count: commits.value })
           }
           // What its agents wrote in its own folder, beside its worktrees, is never committed either.
           for (const taskFolder of candidate.taskFolders) {

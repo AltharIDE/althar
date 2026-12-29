@@ -119,7 +119,7 @@ export const RemoveAsksFirst: Story = {
     await userEvent.click(within(asking).getByRole('button', { name: 'Remove anyway' }))
     await expect(onRemove).toHaveBeenCalledWith('h2')
     await userEvent.click(held.getAllByRole('button', { name: 'Remove' })[0]!)
-    await expect(held.getByText('Its 4 commits stay on its branch, on this computer.')).toBeVisible()
+    await expect(held.getByText('4 commits in its submodules, pushed nowhere, go with it.')).toBeVisible()
     await userEvent.click(held.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(held.queryByRole('group')).toBeNull())
   },

@@ -112,8 +112,8 @@ const taskFolders: TaskFoldersText = {
     uncommitted: (n) => plural(n, { one: '1 changed file goes with it.', other: `${number(n)} changed files go with it.` }),
     unpushed: (n) =>
       plural(n, {
-        one: 'Its 1 commit stays on its branch, on this computer.',
-        other: `Its ${number(n)} commits stay on its branch, on this computer.`,
+        one: '1 commit in a submodule, pushed nowhere, goes with it.',
+        other: `${number(n)} commits in its submodules, pushed nowhere, go with it.`,
       }),
     opened: () => 'If an editor has it open, its files close there.',
     unreadable: () => 'Git can’t say what is in it: whatever is goes with it.',
