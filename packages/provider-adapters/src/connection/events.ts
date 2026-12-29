@@ -137,7 +137,7 @@ export type SessionEvent =
       readonly subAgent?: SubAgentCall
       /** The call of the sub-agent that makes it, by its id, where it is a sub-agent's (Claude Code). */
       readonly parent?: string
-      /** The tool of Althar's own server it calls, by its name there, where it is one: draft_task. */
+      /** The tool of Althar's own server it calls, by its name there, as its bridge names it when it begins: draft_task. For showing it, never for what it may do. */
       readonly althar?: string
     }
   | {
@@ -158,6 +158,8 @@ export type SessionEvent =
       readonly web?: WebCall
       readonly subAgent?: SubAgentCall
       readonly parent?: string
+      /** Null where its permission request says it is none of Althar's own tools after all, with whose it is in `mcp`. */
+      readonly althar?: null
     }
   /** The skills it could see, as it says, whole each time (`servers/skills.ts`). */
   | { readonly _tag: 'SkillsSeen'; readonly skills: ReadonlyArray<SeenSkill> }
@@ -426,8 +428,9 @@ const serverNoticeOf = (meta: unknown) => {
  * An update as Althar's own event. `names` is where the agent's bridge says whose tool a call is (the registry's
  * `permissions.names`): a call to one of Althar's own tools is read only from there, never from its title or
  * input. A call to one of the person's servers is shown by how it reads too, where the bridge names none.
+ * `offered` says whether Althar offered the session a tool of its own by a name: a call to any other is none of Althar's.
  */
-export const normalize = (update: acp.SessionUpdate, names?: ToolNames): SessionEvent => {
+export const normalize = (update: acp.SessionUpdate, names?: ToolNames, offered: (tool: string) => boolean = () => false): SessionEvent => {
   switch (update.sessionUpdate) {
     case 'agent_message_chunk': {
       const text = textOf(update.content)
@@ -467,7 +470,7 @@ export const normalize = (update: acp.SessionUpdate, names?: ToolNames): Session
         ),
         ...defined('subAgent', subAgentOf(update.title, update.rawInput, update._meta)),
         ...defined('parent', parentOf(update._meta)),
-        ...defined('althar', altharToolOf(said, names)),
+        ...defined('althar', altharToolOf(said, names, offered)),
       }
     }
     case 'tool_call_update': {

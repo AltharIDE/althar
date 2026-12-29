@@ -24,7 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { type McpCall, mcpCallOf, namedCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
+import { type McpCall, mcpCallOf, namedCall, ownToolAsked, servedAs, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -412,8 +412,11 @@ const permissionRequest = (
   const asked = namedCall(said, names)
   const call = asked === undefined ? known : known === undefined || sameCall(asked, known) ? asked : undefined
   const althar = ownToolAsked(call, meta, names, offered)
-  // A call that isn't Althar's own by everything its bridge says is someone else's: read by its tool and arguments.
-  const mcp = althar === undefined ? (call ?? asked ?? mcpCallOf(said, undefined)) : undefined
+  // A call that isn't Althar's own by everything its bridge says is someone else's: read by its tool and arguments, its server
+  // by the name the bridge says on the request.
+  const named = call ?? asked
+  const mcp =
+    althar !== undefined ? undefined : named === undefined ? mcpCallOf(said, undefined) : names === 'meta' ? servedAs(named, meta) : named
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
@@ -494,6 +497,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
     const context = yield* Effect.context<never>()
     // Where this agent's bridge says whose tool a call is: nothing else names one (`servers/mcpCalls.ts`).
     const names: ToolNames | undefined = options.permissions?.names
+    const offered = options.offersTool ?? (() => false)
     const sessions = new Map<string, SessionState>()
     /** What arrived for a session before `session/new` returned, kept while one is starting. */
     const early = new Map<string, Array<Inbound>>()
@@ -541,7 +545,18 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       fromAgent: AbortSignal,
       known?: McpCall,
     ): Promise<acp.RequestPermissionResponse> => {
-      const request = permissionRequest(params, names, options.offersTool ?? (() => false), known)
+      const request = permissionRequest(params, names, offered, known)
+      // Shown as one of Althar's own tools since it began, and by its request none: what follows it is told so before anything is decided.
+      if (request.althar === undefined && known?.server === 'althar' && offered(known.tool))
+        receive(params.sessionId, {
+          _tag: 'Event',
+          event: {
+            _tag: 'ToolCallUpdate',
+            toolCallId: request.toolCallId,
+            althar: null,
+            ...(request.mcp === undefined ? {} : { mcp: request.mcp }),
+          },
+        })
       const dropped = new AbortController()
       const drop = () => dropped.abort()
       const pending = waitingIn(params.sessionId)
@@ -1038,7 +1053,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         /** What an update means here: the mode it changes, and a failure the agent reported in structured form. */
         const interpret = (update: acp.SessionUpdate) =>
           Effect.gen(function* () {
-            const event = normalize(update, names)
+            const event = normalize(update, names, offered)
             const events: Array<SessionEvent> = [event]
             const failsInText = options.failsInText
             if (event._tag === 'AgentMessage' && failsInText !== undefined && event.text.startsWith(failsInText)) {

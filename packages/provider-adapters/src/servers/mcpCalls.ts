@@ -91,6 +91,22 @@ const pairIn = (value: unknown): McpCall | undefined => {
   return typeof server === 'string' && typeof tool === 'string' && server !== '' && TOOL.test(tool) ? { server, tool } : undefined
 }
 
+/** The server Claude Code's bridge says serves a call, where it says one (`_meta.claudeCode.mcpServer`). */
+const serverSaid = (meta: unknown): Readonly<Record<string, unknown>> | undefined =>
+  record(record(record(meta)?.['claudeCode'])?.['mcpServer'])
+
+/**
+ * A call named by its tool's whole name (`mcp__server__tool`), to the server its bridge says serves it, where it says one:
+ * the server's name as its configuration gives it, which the tool's name writes with an underscore for what it can't hold.
+ */
+export const servedAs = (call: McpCall, meta: unknown): McpCall => {
+  const server = serverSaid(meta)?.['name']
+  if (typeof server !== 'string' || server === '') return call
+  const whole = `${call.server}__${call.tool}`
+  const prefix = `${server.replace(/[^A-Za-z0-9_-]/g, '_')}__`
+  return { server, tool: whole.startsWith(prefix) && whole.length > prefix.length ? whole.slice(prefix.length) : call.tool }
+}
+
 /**
  * The MCP call a tool call is, to any server, Althar's own too, by what the agent's bridge says of it where `names`
  * says it speaks; undefined for anything else, and for every call of an agent whose bridge names its tools nowhere
@@ -101,7 +117,8 @@ export const namedCall = (said: SaidOfCall, names: ToolNames | undefined): McpCa
   switch (names) {
     case 'meta': {
       const toolName = record(meta?.['claudeCode'])?.['toolName']
-      return typeof toolName === 'string' ? fromName(toolName) : undefined
+      const call = typeof toolName === 'string' ? fromName(toolName) : undefined
+      return call === undefined ? undefined : servedAs(call, said.meta)
     }
     case 'input':
       return meta?.['is_mcp_tool_call'] === true ? mcpCallInInput(said.input) : undefined
@@ -131,7 +148,7 @@ const readsAs = (said: SaidOfCall): McpCall | undefined => {
   if (called !== undefined) return called
   const claude = record(record(said.meta)?.['claudeCode'])
   const toolName = typeof claude?.['toolName'] === 'string' ? claude['toolName'] : undefined
-  const server = record(claude?.['mcpServer'])?.['name']
+  const server = serverSaid(said.meta)?.['name']
   const named = (toolName === undefined ? undefined : fromName(toolName)) ?? fromTitle(said.title)
   return typeof server === 'string' && server !== '' ? { server, tool: named?.tool ?? toolName ?? said.title } : named
 }
@@ -144,11 +161,15 @@ const ownToolOf = (call: McpCall | undefined): string | undefined =>
   call !== undefined && call.server === ALTHAR && OWN_TOOL.test(call.tool) ? call.tool : undefined
 
 /**
- * The tool of Althar's own server a tool call is, by its name there, as the agent's bridge names it; undefined for any
- * other call. Althar follows some of its own tools as they are written (`drafts.ts` in the runtime). What lets a
- * request through is `ownToolAsked`, which asks more of it.
+ * The tool of Althar's own server a tool call is as it begins, by its name there, as the agent's bridge names it and
+ * where Althar offered the session one of that name; undefined for any other call. Althar shows some of its own tools as
+ * they are written (`drafts.ts` in the runtime), before the agent asks for them: a request that then says otherwise takes
+ * it back (`ToolCallUpdate.althar`, `connection/events.ts`). What a role may call is `ownToolAsked`'s to say, never this.
  */
-export const altharToolOf = (said: SaidOfCall, names: ToolNames | undefined): string | undefined => ownToolOf(namedCall(said, names))
+export const altharToolOf = (said: SaidOfCall, names: ToolNames | undefined, offered: (tool: string) => boolean): string | undefined => {
+  const tool = ownToolOf(namedCall(said, names))
+  return tool !== undefined && offered(tool) ? tool : undefined
+}
 
 /**
  * The call to one of the person's MCP servers a tool call is or reads as; undefined for anything else, and for Althar's
@@ -183,7 +204,7 @@ export const ownToolAsked = (
   const tool = ownToolOf(call)
   if (tool === undefined || names === undefined || !offered(tool)) return undefined
   if (names !== 'meta') return tool
-  const server = record(record(record(meta)?.['claudeCode'])?.['mcpServer'])
+  const server = serverSaid(meta)
   const source = server?.['source']
   return server?.['name'] === ALTHAR && typeof source === 'string' && FROM_ALTHAR.includes(source) ? tool : undefined
 }

@@ -1251,6 +1251,11 @@ export class Coordinator extends Context.Service<
             const key = `${call.toolCallId}@${yield* (yield* SecureRandom.SecureRandom).uuidV7()}`
             yield* redraft(threadId, (drafts) => callBegan(drafts, call.toolCallId, tool, key))
           } else if (draftsBy.get(threadId)?.calls.has(call.toolCallId) !== true) return
+          else if (call.althar === null) {
+            // None of Althar's tools after all, by what its request says: nothing is being drafted by it.
+            yield* redraft(threadId, (drafts) => callEnded(drafts, call.toolCallId, false))
+            return
+          }
           const projectId = yield* coordinatorProject(threadId)
           if (projectId === null) return
           if (call.rawInput !== undefined) {

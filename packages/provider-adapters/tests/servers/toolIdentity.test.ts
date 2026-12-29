@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { agents } from '../../src/registry/registry'
-import { altharToolOf, mcpCallOf, namedCall, ownToolAsked, type SaidOfCall, type ToolNames } from '../../src/servers/mcpCalls'
+import {
+  altharToolOf as altharToolNamed,
+  mcpCallOf,
+  namedCall,
+  ownToolAsked,
+  type SaidOfCall,
+  type ToolNames,
+} from '../../src/servers/mcpCalls'
 
 /*
  * Whose tool a call is, read only from what the agent's bridge itself says of it (the registry's `permissions.names`):
@@ -8,6 +15,8 @@ import { altharToolOf, mcpCallOf, namedCall, ownToolAsked, type SaidOfCall, type
  */
 
 const said = (fields: Partial<SaidOfCall>): SaidOfCall => ({ title: '', ...fields })
+/** Whose a call is as it begins, in a session offered every tool named here. */
+const altharToolOf = (call: SaidOfCall, names: ToolNames | undefined) => altharToolNamed(call, names, () => true)
 const EVERY: ReadonlyArray<ToolNames | undefined> = ['meta', 'input', 'own', 'envelope', undefined]
 
 describe('whose tool a call is', () => {
@@ -133,6 +142,22 @@ describe('whose tool a call is', () => {
         expect(mcpCallOf(said({ title, kind: 'other' }), names), `${names} ${title}`).toBeUndefined()
       expect(mcpCallOf(said({ title: 'git push origin HEAD', kind: 'execute' }), names)).toBeUndefined()
     }
+  })
+
+  it('names no tool Althar never offered the session', () => {
+    const meta = { claudeCode: { toolName: 'mcp__althar__report_review' } }
+    expect(altharToolNamed(said({ title: 'althar: report_review', meta }), 'meta', () => false)).toBeUndefined()
+    expect(altharToolNamed(said({ title: 'althar: report_review', meta }), 'meta', (tool) => tool === 'read_task')).toBeUndefined()
+  })
+
+  it("takes the server by the name Claude Code's bridge says, over the one its tool's name writes", () => {
+    const call = (toolName: string, name: unknown) => namedCall(said({ meta: { claudeCode: { toolName, mcpServer: { name } } } }), 'meta')
+    expect(call('mcp__git_hub__merge_pull_request', 'git.hub')).toEqual({ server: 'git.hub', tool: 'merge_pull_request' })
+    // A server's name may hold the two underscores that end it in a tool's.
+    expect(call('mcp__althar__notes__add', 'althar__notes')).toEqual({ server: 'althar__notes', tool: 'add' })
+    expect(call('mcp__linear__update_issue', 'Tracker')).toEqual({ server: 'Tracker', tool: 'update_issue' })
+    for (const name of [undefined, '', 7])
+      expect(call('mcp__linear__update_issue', name)).toEqual({ server: 'linear', tool: 'update_issue' })
   })
 
   it('reads a long name quickly, and none with a space in it', () => {

@@ -111,6 +111,8 @@ export const scenarios = {
   claudeForeignAsk: 'claude-foreign-ask',
   /** As `claudeMcpAsk`, from a CLI that says nothing of the server on its request. */
   claudeUnsaidAsk: 'claude-unsaid-ask',
+  /** Asks as Claude Code's bridge does for a tool of someone else's server, whose name (`git.hub`) its tool's name writes otherwise. */
+  claudeServerAsk: 'claude-server-ask',
   /**
    * Asks for one of Althar's own tools as Codex's bridge does (codex-acp 2.18.0): the call is marked an MCP tool's
    * (`_meta.is_mcp_tool_call`), titled `althar: report_review`, of kind `execute`, its input the call itself, `{ server,
@@ -2978,6 +2980,22 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
               rawInput: called.rawInput,
               ...(scenario === scenarios.claudeUnsaidAsk ? {} : { _meta: { claudeCode: { mcpServer: { name: 'althar', source } } } }),
             },
+            permissionOptions(false),
+          )
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.claudeServerAsk: {
+          const called = { toolCallId: 'call-10', title: 'git.hub: merge_pull_request', rawInput: { pullNumber: 1 } }
+          await update({
+            sessionUpdate: 'tool_call',
+            ...called,
+            kind: 'other',
+            status: 'pending',
+            _meta: { claudeCode: { toolName: 'mcp__git_hub__merge_pull_request' }, is_mcp_tool_call: true },
+          })
+          const chosen = await ask(
+            { ...called, _meta: { claudeCode: { mcpServer: { name: 'git.hub', source: 'user' } } } },
             permissionOptions(false),
           )
           await say(`chosen=${chosen}`)

@@ -10,7 +10,7 @@ import { answerFor, connect, type PermissionOption, type PromptFile, promptBlock
 import { type Question, type QuestionAnswer, questionContent } from '../../src/connection/questions'
 import { AgentRequestFailed, OptionUnavailable, TurnInProgress } from '../../src/failures/errors'
 import { changeOf, type SessionEvent } from '../../src/connection/events'
-import type { ToolNames } from '../../src/servers/mcpCalls'
+import type { McpCall, ToolNames } from '../../src/servers/mcpCalls'
 import type { Classified } from '../../src/failures/failures'
 import {
   codexLikeMeanings,
@@ -498,7 +498,15 @@ describe('AgentConnection', () => {
             const call = events.find((event) => event._tag === 'ToolCall')
             return {
               request: { title: request?.title, kind: request?.kind, althar: request?.althar, mcp: request?.mcp },
-              event: call?._tag === 'ToolCall' ? { althar: call.althar, mcp: call.mcp } : undefined,
+              // Whose it is by the time it was asked about: as it began, then as an update takes it back.
+              event:
+                call?._tag !== 'ToolCall'
+                  ? undefined
+                  : events.reduce(
+                      (whose: { readonly althar: string | undefined; readonly mcp: McpCall | undefined }, event) =>
+                        event._tag === 'ToolCallUpdate' && event.althar === null ? { althar: undefined, mcp: event.mcp } : whose,
+                      { althar: call.althar, mcp: call.mcp },
+                    ),
             }
           }),
         allow,
@@ -524,10 +532,12 @@ describe('AgentConnection', () => {
           althar: undefined,
           mcp: { server: 'althar', tool: 'report_review' },
         })
+        assert.deepStrictEqual(foreign.event, { althar: undefined, mcp: { server: 'althar', tool: 'report_review' } })
         // And one the request says nothing of: no standing as Althar's own.
         const unsaid = yield* asked(scenarios.claudeUnsaidAsk, 'meta')
         assert.isUndefined(unsaid.request.althar)
         assert.deepStrictEqual(unsaid.request.mcp, { server: 'althar', tool: 'report_review' })
+        assert.deepStrictEqual(unsaid.event, { althar: undefined, mcp: { server: 'althar', tool: 'report_review' } })
       }),
     )
 
@@ -599,9 +609,18 @@ describe('AgentConnection', () => {
           [scenarios.codexMcpAsk, 'input'],
           [scenarios.antigravityMcpAsk, 'envelope'],
         ] as const) {
-          const { request } = yield* asked(prompt, names, () => false)
+          const { request, event } = yield* asked(prompt, names, () => false)
           assert.isUndefined(request.althar, prompt)
+          assert.isUndefined(event?.althar, prompt)
         }
+      }),
+    )
+
+    it.live("says a call to someone else's server by the server's own name, as Claude Code's request gives it", () =>
+      Effect.gen(function* () {
+        const { request } = yield* asked(scenarios.claudeServerAsk, 'meta')
+        assert.isUndefined(request.althar)
+        assert.deepStrictEqual(request.mcp, { server: 'git.hub', tool: 'merge_pull_request' })
       }),
     )
 

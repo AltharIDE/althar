@@ -455,6 +455,22 @@ describe('what the coordinator follows as it drafts, settled for', () => {
     }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
   )
 
+  it.live('drops a draft whose call its request says is none of Althar’s tools', () =>
+    Effect.gen(function* () {
+      const { threadId, live } = yield* opened(repository())
+      yield* live.publish({
+        _tag: 'Agent',
+        threadId,
+        event: { _tag: 'ToolCall', toolCallId: 'd1', title: 'Draft task', kind: 'other', status: 'pending', althar: 'draft_task' },
+      })
+      yield* settle()
+      assert.lengthOf(yield* draftsOn(threadId), 1)
+      yield* live.publish({ _tag: 'Agent', threadId, event: { _tag: 'ToolCallUpdate', toolCallId: 'd1', althar: null } })
+      yield* settle()
+      assert.lengthOf(yield* draftsOn(threadId), 0)
+    }).pipe(Effect.scoped, Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+
   it.live('waits for a draft whose task was discarded elsewhere to say so, as the record grows', () =>
     Effect.gen(function* () {
       const { threadId, coordinator } = yield* opened(repository())
