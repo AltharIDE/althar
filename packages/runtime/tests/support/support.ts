@@ -478,13 +478,15 @@ export const runtime = (
     readonly workers?: RuntimeOptions['workers']
     /** A release, as a packaged app starts it: a move its lifecycle forbids made, not refused. */
     readonly release?: boolean
+    /** Where Althar keeps its worktrees, as an earlier launch left it; an empty folder of its own unless a test says. */
+    readonly worktreeRoot?: string
     /** This computer as the person's own, which keeps a place for their chats with no project; none unless a test says. */
     readonly ownComputer?: RuntimeOptions['ownComputer']
   } = {},
 ) =>
   Runtime.layer({
     database,
-    worktreeRoot: mkdtempSync(join(tmpdir(), 'althar-worktrees-')),
+    worktreeRoot: more.worktreeRoot ?? mkdtempSync(join(tmpdir(), 'althar-worktrees-')),
     accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
     ...(more.artifactsRoot === null ? {} : { artifactsRoot: more.artifactsRoot ?? mkdtempSync(join(tmpdir(), 'althar-artifacts-')) }),
     // Nothing opens on the Mac running the tests: what would have is kept.

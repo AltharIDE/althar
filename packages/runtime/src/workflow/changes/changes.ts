@@ -131,8 +131,14 @@ export class Changes extends Context.Service<
      * nothing to open or merge, so it settles as Done, and no pull request is opened for it.
      */
     nothingBuilt(taskId: string): Effect.Effect<boolean, unknown>
-    /** The task's repositories whose last pull request merged or closed with commits after it: what a next pull request would have. */
-    unshipped(taskId: string, options?: { readonly kept?: boolean }): Effect.Effect<ReadonlyArray<Unshipped>, unknown>
+    /**
+     * The task's repositories whose last pull request merged or closed with commits after it: what a next pull request would
+     * have. Of one git couldn't read whole, what it could; `whole`, for what is lost where it says less than there is, it fails.
+     */
+    unshipped(
+      taskId: string,
+      options?: { readonly kept?: boolean; readonly whole?: boolean },
+    ): Effect.Effect<ReadonlyArray<Unshipped>, unknown>
     /**
      * Whether the task's change is in Althar's hands (ADR-040), as `handsOf`
      * says: null where it isn't; else how often its checks failed, whether
@@ -1109,6 +1115,7 @@ export class Changes extends Context.Service<
         settleIfDone,
         shipToOpen,
         unshippedOf,
+        unshippedWhole,
         waitingChanges,
         waitsForShip,
       } = makeChangeShipping({
@@ -1842,7 +1849,8 @@ export class Changes extends Context.Service<
             ),
           ),
         nothingBuilt: (taskId) => provide(nothingBuiltOf(taskId)),
-        unshipped: (taskId, options) => provide(unshippedOf(taskId, options?.kept === true)),
+        unshipped: (taskId, options) =>
+          provide(options?.whole === true ? unshippedWhole(taskId) : unshippedOf(taskId, options?.kept === true)),
         inHands: (taskId) => provide(handsOf(taskId)),
         fixing: (taskId) =>
           provide(

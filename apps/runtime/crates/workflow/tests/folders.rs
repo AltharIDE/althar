@@ -37,6 +37,7 @@ use support::home::{Home, PERSON, PROJECT};
 const DEVICE: &str = "dev_00000000000000000000000000000001";
 const SYSTEM: &str = "act_00000000000000000000000000000002";
 const LONG_AGO: &str = "2026-09-01T08:00:00.000Z";
+const URL: &str = "https://github.com/meridian/api/pull/1";
 
 fn id(kind: &str, number: u32) -> String {
     format!("{kind}_{number:032}")
@@ -222,6 +223,29 @@ impl Yard {
         ));
     }
 
+    /// The task `number` done, its pull request merged on its host with `head`.
+    fn merged(&self, number: u32, slug: &str, head: &str) {
+        self.sql(&format!(
+            r#"UPDATE tasks SET state = 'done' WHERE id = '{task}';
+             INSERT INTO change_sets (id, project_id, task_id, state, created_at)
+               VALUES ('{set}', '{PROJECT}', '{task}', 'published', '{LONG_AGO}');
+             INSERT INTO repository_changes (id, project_id, change_set_id, binding_id, folder_id, branch, head_commit, pull_request_url,
+                 pull_request_state, created_at, updated_at)
+               VALUES ('{change}', '{PROJECT}', '{set}', '{binding}', '{folder}', 'althar/{slug}', '{head}', '{URL}', 'ready',
+                 '{LONG_AGO}', '{LONG_AGO}');
+             INSERT INTO external_links (id, project_id, task_id, product, kind, external_id, ref, key, url, snapshot, state, listening,
+                 created_at, updated_at)
+               VALUES ('{link}', '{PROJECT}', '{task}', 'github', 'change', '1', '1', '1', '{URL}',
+                 '{{"number":1,"url":"{URL}","state":"merged","headSha":"{head}"}}', 'merged', 0, '{LONG_AGO}', '{LONG_AGO}');"#,
+            task = id("task", number),
+            set = id("chg", number),
+            change = id("rchg", number),
+            link = id("xlink", number),
+            folder = id("ws", number),
+            binding = id("repo", 1),
+        ));
+    }
+
     /// Whether the record says the folder of task `number` is removed.
     fn cleaned(&self, number: u32) -> bool {
         let folder = id("ws", number);
@@ -388,6 +412,38 @@ async fn what_is_not_committed_holds_a_folder() {
     write(&at.join("README.md"), "changed\n");
     write(&at.join("new one.md"), "new\n");
     stays_until_told(&yard, 1, &at, held(FolderHold::Uncommitted, Some(2))).await;
+}
+
+#[tokio::test]
+async fn a_merged_tasks_folder_stays_while_git_cannot_say_what_no_pull_request_has() {
+    let yard = Yard::new();
+    let at = yard.task(1, "pay");
+    let commit = |name: &str| {
+        write(&at.join(name), name);
+        git(&at, &["add", "-A"]);
+        git(&at, &["commit", "-q", "-m", name]);
+        git(&at, &["rev-parse", "HEAD"])
+    };
+    yard.merged(1, "pay", &commit("pay.md"));
+    // Two commits after it, the first of which git has lost.
+    let lost = commit("retry.md");
+    commit("jitter.md");
+    let object = yard.repo.join(".git/objects");
+    let object = object.join(&lost[..2]).join(&lost[2..]);
+    let bytes = fs::read(&object).unwrap();
+    fs::remove_file(&object).unwrap();
+    let unread = held(FolderHold::Unreadable, None);
+    assert_eq!(yard.holds(1).await, unread);
+    assert_eq!(yard.cleans().await, 0);
+    yard.cleanup.sweep().await.unwrap();
+    assert!(at.exists() && !yard.cleaned(1));
+    // Read again, it isn't finished after all; and by hand it goes.
+    fs::write(&object, bytes).unwrap();
+    assert_eq!(yard.cleans().await, 0);
+    assert!(at.exists());
+    fs::remove_file(&object).unwrap();
+    yard.removes(1, unread).await.unwrap();
+    assert!(!at.exists() && yard.cleaned(1));
 }
 
 #[tokio::test]

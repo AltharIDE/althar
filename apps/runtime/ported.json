@@ -1646,10 +1646,10 @@
     },
     "packages/runtime/tests/workspace/launches/launchEdges.test.ts": {
       "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
-      "owed": "A run stops once its folder is deleted; one whose default branch isn’t known isn’t held by a case of its own."
+      "owed": "A run stops once its folder is deleted, and one asked for while the last is stopping waits until that is over; one whose default branch isn’t known isn’t held by a case of its own."
     },
     "packages/runtime/tests/workspace/launches/branchRuns.test.ts": {
-      "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs"],
+      "rust": ["apps/runtime/crates/place/tests/agents/fetches.rs", "apps/runtime/crates/runtime/tests/runs.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/runs.ts"],
       "owed": "What the person asks for is held; a lead’s fetch and branch, and the coordinator’s run, come with their tools (R3)."
     },
@@ -1874,6 +1874,9 @@
     "packages/runtime/tests/workflow/pullRequests/followVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/follow.rs"],
       "vectors": ["apps/runtime/crates/workflow/tests/vectors/follow.json"]
+    },
+    "packages/runtime/tests/workflow/changes/unshippedWork.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/settling.rs", "apps/runtime/crates/workflow/tests/folders.rs"]
     },
     "packages/runtime/tests/workflow/changes/listeningVectors.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/listening.rs"],
