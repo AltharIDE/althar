@@ -80,7 +80,8 @@ pub enum ErrorCode {
     },
     /// A pull request with nothing to open: why, and the files it concerns, by their paths (`paths`), which this
     /// release's words list; and as a workspace of the release before listed them in words (`files`: a.ts, b.ts and 3 more),
-    /// which a client of that release says, kept for it.
+    /// which a client of that release says, kept for it. For one whose folder is on another branch than its own
+    /// (`elsewhere`), its branch, and the one the folder is on, left out where it is on none.
     NoChangeToOpen {
         why: OpenRefusal,
         #[serde(default, deserialize_with = "present")]
@@ -89,7 +90,6 @@ pub enum ErrorCode {
         #[serde(default, deserialize_with = "present")]
         #[serde(skip_serializing_if = "Option::is_none")]
         paths: Option<Vec<String>>,
-        /// The change's branch, and the one its folder is on instead, where it is on one.
         #[serde(default, deserialize_with = "present")]
         #[serde(skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
