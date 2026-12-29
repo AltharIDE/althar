@@ -50,6 +50,33 @@ describe('running the project', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  // Not on Windows, where a run is stopped with its job, asked nothing first.
+  it.live.skipIf(process.platform === 'win32')('starts anew once the one being stopped is over, rather than giving back that one', () =>
+    Effect.gen(function* () {
+      const launches = yield* Launches
+      // It takes a while to go, as a server that finishes what it is at.
+      const { projectId } = yield* open(
+        running(
+          `node -e "process.on('SIGTERM', () => { for (const at = Date.now(); Date.now() < at + 700;); process.exit() }); console.log('up'); setInterval(() => {}, 1000)"`,
+        ),
+      )
+      const sql = yield* SqlClient.SqlClient
+      const first = yield* launches.start({ projectId, taskId: null, threadId: null })
+      yield* until(launches.output(first.id), (output) => output.text.split('\n').includes('up'), 'it to be up')
+      const [row] = yield* sql<{ pid: number }>`SELECT pid FROM processes WHERE id = ${first.id}`
+      const stopping = yield* Effect.forkChild(launches.stop(first.id), { startImmediately: true })
+      const second = yield* launches.start({ projectId, taskId: null, threadId: null })
+      assert.notStrictEqual(second.id, first.id)
+      assert.throws(() => process.kill(-(row?.pid ?? 0), 0), /ESRCH/)
+      yield* Fiber.join(stopping)
+      assert.deepStrictEqual(
+        (yield* launches.ofProject(projectId)).map((launch) => [launch.id, launch.ended]),
+        [[second.id, null]],
+      )
+      yield* launches.stop(second.id)
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('starts from a task’s folder once its removal lets go of it, which waits for no start', () =>
     Effect.gen(function* () {
       const launches = yield* Launches

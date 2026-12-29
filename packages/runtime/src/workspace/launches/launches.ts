@@ -664,6 +664,21 @@ export class Launches extends Context.Service<
       const startLocks = makeKeyedLock()
       const placeKey = (projectId: string, taskId: string | null) => `${projectId}:${taskId ?? ''}`
 
+      /**
+       * The run of it already going, which is the one there is: two would want the same port. One being stopped isn't, but
+       * holds its port and its folder until it is over, so the next waits for that.
+       */
+      const goingOn = (same: (launch: Launch) => boolean) =>
+        Effect.gen(function* () {
+          const over = new Set<Launch>()
+          for (;;) {
+            const found = [...launches.values()].find((launch) => launch.ended === null && !over.has(launch) && same(launch))
+            if (found === undefined || !found.stopped) return found
+            yield* found.close
+            over.add(found)
+          }
+        })
+
       /** Tasks something is starting to run from, by how many: their folders stay while it does (ADR-056). */
       const startingFrom = new Map<string, number>()
       /**
@@ -741,13 +756,8 @@ export class Launches extends Context.Service<
                     }
                     if (chosen === undefined)
                       return yield* launchRefused({ why: 'no_way_to_run', repositories: places.map(({ binding }) => binding.name) })
-                    // A run of it already going in the same place is the one there is: two would want the same port.
-                    const running = [...launches.values()].find(
-                      (launch) =>
-                        launch.taskId === input.taskId &&
-                        launch.branch === null &&
-                        launch.runnableId === chosen.kept.id &&
-                        launch.ended === null,
+                    const running = yield* goingOn(
+                      (launch) => launch.taskId === input.taskId && launch.branch === null && launch.runnableId === chosen.kept.id,
                     )
                     if (running !== undefined) return shown(running)
                     // One that ended there by itself goes as this one starts: this one says how it runs now.
@@ -1155,13 +1165,8 @@ export class Launches extends Context.Service<
                   const run = chosen === undefined ? null : runOfKept(chosen, binding, copy)
                   if (chosen === undefined || run === null)
                     return yield* launchRefused({ why: 'no_way_to_run', repositories: [binding.name], on: fetched.label })
-                  // A run of it already going is the one there is: two would want the same port.
-                  const running = [...launches.values()].find(
-                    (launch) =>
-                      launch.branch === fetched.label &&
-                      launch.bindingId === binding.id &&
-                      launch.runnableId === chosen.id &&
-                      launch.ended === null,
+                  const running = yield* goingOn(
+                    (launch) => launch.branch === fetched.label && launch.bindingId === binding.id && launch.runnableId === chosen.id,
                   )
                   if (running !== undefined) {
                     yield* removeCopy(copy)
