@@ -266,12 +266,14 @@ pub struct Link {
     pub snapshot: String,
     pub cursor: Option<String>,
     pub listening: bool,
+    /// When the last look at it was over.
+    pub polled_at: Option<String>,
 }
 
 impl Link {
     /// The columns [`Link::from`] reads, in order.
     pub const COLUMNS: &str =
-        "id, project_id, task_id, connection_id, product, snapshot, cursor, listening";
+        "id, project_id, task_id, connection_id, product, snapshot, cursor, listening, polled_at";
 
     pub fn from(row: &Row<'_>) -> althar_record::rusqlite::Result<Self> {
         Ok(Self {
@@ -283,6 +285,7 @@ impl Link {
             snapshot: row.get(5)?,
             cursor: row.get(6)?,
             listening: row.get::<_, i64>(7)? == 1,
+            polled_at: row.get(8)?,
         })
     }
 

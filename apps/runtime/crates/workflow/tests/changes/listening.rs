@@ -2,7 +2,7 @@
 
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{CheckState, Verdict};
-use althar_connectors::testing::{By, FakeComment, FakeFailure};
+use althar_connectors::testing::{By, FakeCheck, FakeComment, FakeFailure};
 
 use crate::stage::{LINK, Stage, TASK, check};
 
@@ -247,4 +247,56 @@ async fn a_merge_kept_and_not_followed_up_before_a_stop_is_followed_up_after_it(
         "SELECT count(*) FROM record_events WHERE type = 'external_link.merge_review_not_owed'";
     assert_eq!(stage.one::<i64>(owed), 1);
     assert_eq!(stage.lines(), lines);
+}
+
+#[tokio::test]
+async fn a_lead_told_as_althar_stopped_is_told_no_second_time_by_the_look_that_takes_it_up() {
+    let stage = Stage::new().await;
+    failing(&stage).await;
+    let second = std::time::Duration::from_secs(1);
+    stage.home.clock.advance(second).await;
+    let said = FakeComment::default();
+    stage
+        .host
+        .comment_as(1, "ada", "Why round?", said, By::default());
+    *stage.lead.stops.lock().unwrap() = true;
+    stage.look().await;
+    stage
+        .home
+        .clock
+        .advance(std::time::Duration::from_secs(150))
+        .await;
+    stage.looks(3).await;
+    let told = stage.told();
+    assert_eq!(told.len(), 1, "{told:#?}");
+    let sent = "SELECT count(*) FROM observations WHERE kind = 'checks_sent'";
+    assert_eq!(stage.one::<i64>(sent), 1);
+}
+
+#[tokio::test]
+async fn a_check_asked_to_run_again_as_althar_stopped_is_asked_no_second_time() {
+    let stage = Stage::new().await;
+    stage.look().await;
+    let failed = FakeCheck {
+        completed_at: Some(Some("2026-11-02T08:30:00.000Z".to_owned())),
+        ..check(CheckState::Failed)
+    };
+    stage.host.set_checks(1, std::slice::from_ref(&failed));
+    stage.look().await;
+    assert_eq!(stage.host.reruns().len(), 1);
+    // As it stood had Althar stopped once its host was asked, before it heard what it said.
+    for left in ["intended", "confirmed"] {
+        stage.run(&format!(
+            "UPDATE mutation_receipts SET state = '{left}' WHERE operation = 'rerun_check';
+             DELETE FROM observations WHERE kind IN ('checks_rerun', 'checks');
+             UPDATE external_links SET polled_at = NULL, snapshot = json_set(snapshot, '$.checks', NULL);"
+        ));
+        stage.host.set_checks(1, std::slice::from_ref(&failed));
+        // Its host shows the last time's start first.
+        stage.looks(2).await;
+        assert_eq!(stage.host.reruns().len(), 1, "{left}");
+        let heard = "SELECT count(*) FROM observations WHERE kind = 'checks_rerun'";
+        assert_eq!(stage.one::<i64>(heard), 1, "{left}");
+    }
+    assert_eq!(stage.told(), []);
 }

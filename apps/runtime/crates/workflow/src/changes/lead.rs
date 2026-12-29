@@ -3,7 +3,8 @@
 
 use althar_connectors::model::{ChangeState, CheckState};
 use althar_domain::AggregateType;
-use althar_record::rusqlite::Connection;
+use althar_record::json::sha256_hex;
+use althar_record::rusqlite::{Connection, Row};
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::code_hosts::check_logs::{LOGS_TO_LEAD, log_for_lead, read_log};
 use althar_rt_place::code_hosts::checks::Outcome;
@@ -21,6 +22,9 @@ use crate::failed::Failed;
 /// What a task's lead is told, by the runtime rather than the person: quietly, with no message of theirs shown.
 #[derive(Clone, Debug)]
 pub struct Told {
+    /// The command it is told by, made of the look it was heard in and its words: a look taken up again after a stop tells it
+    /// by the same one.
+    pub command_id: String,
     pub thread_id: String,
     /// The pull request it was heard on, by its link.
     pub link_id: String,
@@ -38,7 +42,8 @@ pub trait Lead: Send + Sync {
     /// Whether the agent on a thread is running, in a turn or not.
     fn running(&self, thread_id: &str) -> bool;
 
-    /// Tells it, giving the message's id.
+    /// Tells it, giving the message's id. Its message is kept, as `user_inputs` has them, before this answers; told again by
+    /// the same command, it is that message, and nothing is sent anew.
     fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, ActError>>;
 
     /// Starts it again, on the agent it was last on; false where it has no session to start again from.
@@ -143,6 +148,49 @@ pub(super) struct Telling {
 }
 
 impl Look<'_> {
+    /// The command what this look heard is told by. One look to the next is told apart by when the last was over, which one a
+    /// stop cut short leaves as it was.
+    fn told_by(&self, body: &str, note: bool) -> String {
+        let since = self.link.polled_at.as_deref().unwrap_or_default();
+        let how = if note { "note" } else { "turn" };
+        let told = sha256_hex(&format!("told {how}\0{}\0{since}\0{body}", self.link.id));
+        format!("cmd_{}", &told[..32])
+    }
+
+    /// What a look at this pull request told this thread's agent since the last was over: each message, by its id.
+    async fn kept_since(&self, thread_id: &str) -> Result<Vec<(String, String)>, Failed> {
+        let since = self.link.polled_at.clone().unwrap_or_default();
+        let (thread_id, system) = (thread_id.to_owned(), self.of.instance.system_id.clone());
+        type Kept = (String, String, String);
+        let read = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
+        let all: Vec<Kept> = self
+            .read(move |connection| {
+            rows(
+                connection,
+                "SELECT id, body, command_id FROM user_inputs WHERE thread_id = ?1 AND author_actor_id = ?2 AND accepted_at > ?3
+                    AND state <> 'withdrawn'",
+                [thread_id, system, since],
+                read,
+            )
+        })
+        .await?;
+        let its = |(_, body, by): &Kept| {
+            [true, false]
+                .iter()
+                .any(|note| self.told_by(body, *note) == *by)
+        };
+        let its = all.into_iter().filter(its);
+        Ok(its.map(|(id, body, _)| (id, body)).collect())
+    }
+
+    /// Hears that a message told it this pull request's checks failed.
+    async fn sent(&self, input_id: &str) -> Result<(), Failed> {
+        let payload = fields! { "inputId" => input_id };
+        self.hear("checks_sent", format!("sent:{input_id}"), payload, None)
+            .await?;
+        Ok(())
+    }
+
     /// Tells the task's lead, quietly, when it has a session; whether it takes it. What needs nothing of it now starts no
     /// turn, and waits for no place among the agents at work: its lead reads it with its next turn. So is all of it for a
     /// task merged or settled, or a pull request merged or closed: nothing Althar says starts its lead.
@@ -171,20 +219,33 @@ impl Look<'_> {
         if !running && !how.wake && !note {
             return Ok(false);
         }
-        let texts: Vec<&str> = parts.iter().map(|part| part.text.as_str()).collect();
+        let mut texts = Vec::new();
+        let kept = self.kept_since(&thread_id).await?;
+        for part in parts {
+            // Told by a look a stop cut short: it isn't told again, only heard to have been.
+            let told = kept.iter().find(|(_, body)| body.contains(&part.text));
+            match told {
+                Some((input_id, _)) if part.of_checks => self.sent(input_id).await?,
+                Some(_) => {}
+                None => texts.push(part.text.as_str()),
+            }
+        }
+        if texts.is_empty() {
+            return Ok(running || note || lead.start_last(thread_id).await?);
+        }
+        let body = texts.join("\n\n");
         let told = Told {
+            command_id: self.told_by(&body, note),
             thread_id: thread_id.clone(),
             link_id: self.link.id.clone(),
-            body: texts.join("\n\n"),
+            body,
             note,
         };
         let input_id = lead.tell(told).await?;
         // Which message told it this pull request's checks failed, by this link, not its words: another repository's pull
         // request can have the same number, and a hand-off withdraws it.
         if parts.iter().any(|part| part.of_checks) {
-            let payload = fields! { "inputId" => input_id.as_str() };
-            self.hear("checks_sent", format!("sent:{input_id}"), payload, None)
-                .await?;
+            self.sent(&input_id).await?;
         }
         // Whether its lead takes it: one with no session to start again from doesn't.
         Ok(running || note || lead.start_last(thread_id).await?)

@@ -56,8 +56,10 @@ pub struct Recorder {
     pub running: Mutex<bool>,
     /// Whether one not running has a session to start again from.
     pub starts: Mutex<bool>,
-    /// What telling it fails with, once.
+    /// Telling it fails, once.
     pub fails: Mutex<bool>,
+    /// Althar stops once it was told, before it hears so.
+    pub stops: Mutex<bool>,
 }
 
 impl Recorder {
@@ -69,6 +71,7 @@ impl Recorder {
             running: Mutex::new(true),
             starts: Mutex::new(true),
             fails: Mutex::new(false),
+            stops: Mutex::new(false),
         }
     }
 }
@@ -88,8 +91,13 @@ impl Lead for Recorder {
                 return Err(ActError::owed("a lead that can’t be told"));
             }
             let waiting = keep(told.clone());
-            let input = self.ledger.write(None, waiting).await.unwrap();
-            self.told.lock().unwrap().push(told);
+            let (input, anew) = self.ledger.write(None, waiting).await?;
+            if anew {
+                self.told.lock().unwrap().push(told);
+            }
+            if std::mem::take(&mut *self.stops.lock().unwrap()) {
+                return Err(ActError::owed("what comes after a stop"));
+            }
             Ok(input)
         })
     }
@@ -99,9 +107,19 @@ impl Lead for Recorder {
     }
 }
 
-/// What a lead is told, as a message waiting on its thread.
-fn keep(told: Told) -> impl FnOnce(&Writing<'_>) -> Result<String, ActError> + Send + 'static {
+/// What a lead is told, as a message waiting on its thread; and whether it wasn't told by that command already.
+fn keep(
+    told: Told,
+) -> impl FnOnce(&Writing<'_>) -> Result<(String, bool), ActError> + Send + 'static {
     move |writing: &Writing<'_>| {
+        let by = "SELECT id FROM user_inputs WHERE command_id = ?1";
+        let before = writing.read(|connection| {
+            let before = first(connection, by, [&told.command_id], |row| row.get(0));
+            before.map_err(ActError::from)
+        })?;
+        if let Some(before) = before {
+            return Ok((before, false));
+        }
         let (input, at) = (writing.id::<kinds::UserInput>()?, writing.timestamp()?);
         let next = "SELECT count(*) + 1 FROM user_inputs WHERE thread_id = ?1";
         let sequence = writing.read(|connection| {
@@ -113,14 +131,14 @@ fn keep(told: Told) -> impl FnOnce(&Writing<'_>) -> Result<String, ActError> + S
             "project_id" => PROJECT.to_owned(),
             "thread_id" => told.thread_id,
             "sequence" => sequence.unwrap_or(1_i64),
-            "command_id" => writing.id::<kinds::Command>()?,
+            "command_id" => told.command_id,
             "disposition" => "after_current".to_owned(),
             "body" => told.body,
             "author_actor_id" => SYSTEM.to_owned(),
             "state" => if told.note { "noted" } else { "queued" }.to_owned(),
             "accepted_at" => at,
         ))?;
-        Ok(input)
+        Ok((input, true))
     }
 }
 

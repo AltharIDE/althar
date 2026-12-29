@@ -1,0 +1,37 @@
+import type { Ran } from '../scenario/run'
+import type { Table } from '../scenario/tables'
+
+type Row = Table['rows'][number]
+
+const RECEIPTS = 'mutation_receipts'
+
+/**
+ * A run without its receipts of what `operations` asked outside Althar: the receipts, their work items, and what the
+ * record and the feed say of them, as if it never kept any. What comes after them in the record's order moves up, so the
+ * rest is compared place by place all the same.
+ */
+export const withoutReceipts = (ran: Ran, operations: ReadonlySet<string>): Ran => {
+  const kept = (ran.tables[RECEIPTS]?.rows ?? []).filter((row) => operations.has(String(row.operation)))
+  if (kept.length === 0) return ran
+  const gone = new Set(kept.flatMap((row) => [row.id, row.work_item_id]))
+  const cursors = new Set((ran.tables.change_log?.rows ?? []).flatMap((row) => (gone.has(row.aggregate_id) ? [row.cursor] : [])))
+  const places = (ran.tables.record_events?.rows ?? []).flatMap((row) => (gone.has(row.aggregate_id) ? [Number(row.sequence)] : []))
+  const moved = (sequence: number) => sequence - places.filter((place) => place <= sequence).length
+  const through: Readonly<Record<string, (rows: ReadonlyArray<Row>) => ReadonlyArray<Row>>> = {
+    [RECEIPTS]: (rows) => rows.filter((row) => !gone.has(row.id)),
+    work_items: (rows) => rows.filter((row) => !gone.has(row.id)),
+    change_log: (rows) => rows.filter((row) => !cursors.has(row.cursor)),
+    record_events: (rows) => rows.flatMap((row) => (gone.has(row.aggregate_id) ? [] : [{ ...row, sequence: moved(Number(row.sequence)) }])),
+  }
+  return {
+    ...ran,
+    steps: ran.steps.map((step) => ({
+      ...step,
+      feed: step.feed.filter((change) => !gone.has((change as { readonly aggregateId?: unknown }).aggregateId)),
+    })),
+    settles: ran.settles.map((settle) => ({ ...settle, sequence: moved(settle.sequence) })),
+    tables: Object.fromEntries(
+      Object.entries(ran.tables).map(([name, table]) => [name, { ...table, rows: through[name]?.(table.rows) ?? table.rows }]),
+    ),
+  }
+}

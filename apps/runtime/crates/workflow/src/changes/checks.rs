@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use althar_connectors::dates::date_parse;
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{ChangeRequest, ChangeState, Check, CheckState, RequiredChecks};
+use althar_kit::errors::ErrorCode;
 use althar_kit::time::span_of;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
@@ -19,7 +20,7 @@ use althar_rt_place::code_hosts::checks_words::{
 use althar_rt_read::standing::{FIX_ROUNDS, FixingOn, STUCK_AFTER};
 use althar_rt_store::items::Content;
 use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{ReadError, content};
+use althar_rt_store::{ActError, ReadError, content};
 
 use super::heard::{News, line};
 use super::look::{Look, Rules};
@@ -27,6 +28,7 @@ use super::others::Agent;
 use super::records::{Snapshot, json_of};
 use crate::conflicts::rounds::taken;
 use crate::failed::Failed;
+use crate::outward::Action;
 
 /// How long a check run again may take to show it runs before a failure is taken as its result (ADR-041).
 const RERUN_SHOWS: i64 = 3 * 60_000;
@@ -470,17 +472,35 @@ impl Look<'_> {
         .await
     }
 
-    /// Asks the host to run checks again, one after another; whether it began any.
-    async fn run_again(&self, checks: &[&Check]) -> bool {
+    /// Asks the host to run a commit's checks again, one after another; whether it began any. Each is asked once for the time
+    /// it ended so. One asked as Althar stopped may be running: it is taken for one that is, and seen failed still where it
+    /// never shows so.
+    async fn run_again(&self, sha: &str, checks: &[&Check]) -> Result<bool, Failed> {
         let mut any = false;
         for check in checks {
-            any |= self
-                .host
-                .rerun(self.repository, check)
-                .await
-                .unwrap_or(false);
+            let ended = ended_at(check).unwrap_or_default();
+            let action = Action {
+                project_id: self.link.project_id.clone(),
+                subject: ("external_link", self.link.id.clone()),
+                target: format!("{}:{}", self.link.product, self.repository.path.join("/")),
+                operation: "rerun_check",
+                key: format!("rerun:{}:{sha}:{}:{ended}", self.link.id, check.id),
+                request: fields! { "sha" => sha, "check" => check.name.as_str() },
+                retryable: false,
+            };
+            let asked = self.host.rerun(self.repository, check);
+            any |= match self.of.outside.act(action, None, |_| true, asked).await {
+                Ok(began) => began,
+                Err(Failed::Host(_)) => false,
+                Err(Failed::Act(ActError::Refused(code)))
+                    if *code == ErrorCode::OutwardUncertain =>
+                {
+                    true
+                }
+                Err(error) => return Err(error),
+            };
         }
-        any
+        Ok(any)
     }
 
     /// Keeps that checks run again, with the line saying which.
@@ -523,7 +543,7 @@ impl Look<'_> {
                 behind.push(check);
             }
         }
-        if !self.run_again(&behind).await {
+        if !self.run_again(sha, &behind).await? {
             return Ok(());
         }
         (read.happened, read.rerunning) = (true, true);
@@ -634,7 +654,7 @@ impl Look<'_> {
             && its.reran.is_none()
             && now.conflicts != Some(true)
             && !self.resolving(Some(&now.url)).await?
-            && self.run_again(failed).await
+            && self.run_again(sha, failed).await?
         {
             read.rerunning = true;
             let which = match failing.len() {
@@ -727,11 +747,11 @@ impl Look<'_> {
             return Ok(());
         }
         let cancelled = its.counted_in(CheckState::Cancelled);
-        if !self.run_again(&cancelled).await {
+        let sha = &its.sum.sha;
+        if !self.run_again(sha, &cancelled).await? {
             return Ok(());
         }
         read.rerunning = true;
-        let sha = &its.sum.sha;
         let which = match cancelled.len() {
             1 => "a cancelled check".to_owned(),
             several => format!("{several} cancelled checks"),
