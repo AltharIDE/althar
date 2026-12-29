@@ -1058,6 +1058,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             yield* git(one.path, 'fetch', '--quiet', 'origin', into).pipe(Effect.ignore)
             const tip = (yield* gitOutcome(one.path, 'rev-parse', '--verify', '-q', `refs/remotes/origin/${into}`)).stdout
             if (tip === '') return 'none' as const
+            // A merge its lead is in the middle of is its own: aborting over it would lose what they resolved.
+            const underWay = yield* gitOutcome(one.path, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')
+            if (underWay.code === 0) return 'none' as const
             const done = yield* gitOutcome(
               one.path,
               '-c',

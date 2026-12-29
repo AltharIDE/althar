@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -591,6 +591,44 @@ describe('a task with several changes', () => {
         (lines) => lines.some((line) => line.includes('Release notes has main in now, and waits no more.')),
       )
       assert.isTrue(existsSync(join(waiting?.path ?? '', 'main-fix.txt')))
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('leaves a merge the lead is in the middle of as it is, when what its change waited for merges', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Release notes', waits_for: 'althar/add-a-retry' })
+      const sql = yield* SqlClient.SqlClient
+      const path = (yield* foldersOf(task.taskId)).find((one) => one.name === 'Release notes')?.path ?? assert.fail('no change')
+      const commit = (folder: string, words: string) => {
+        writeFileSync(join(folder, 'notes.md'), words)
+        git(folder, 'add', 'notes.md')
+        git(folder, '-c', 'user.name=Fake', '-c', 'user.email=fake@althar.test', 'commit', '-q', '-m', words.trim())
+      }
+      commit(working, 'main\n')
+      git(working, 'push', '-q', bare, 'HEAD:main')
+      commit(path, 'theirs\n')
+      git(path, 'remote', 'set-url', 'origin', bare)
+      git(path, 'fetch', '-q', 'origin', 'main')
+      // Its lead merges main in, and has resolved the conflict but not committed it yet.
+      git(path, 'merge', '--no-commit', '--no-ff', '-X', 'ours', 'origin/main')
+      writeFileSync(join(path, 'notes.md'), 'both, by its lead\n')
+      git(path, 'add', 'notes.md')
+      const merging = git(path, 'rev-parse', 'MERGE_HEAD')
+      squashMerge(bare, 'althar/add-a-retry')
+      github.mergeByHand(1)
+      yield* (yield* Changes).refresh(task.taskId)
+      yield* until(
+        sql<{ waitsFor: string | null }>`SELECT waits_for FROM folders WHERE task_id = ${task.taskId} AND name = 'Release notes'`,
+        (rows) => rows[0]?.waitsFor === null,
+      )
+      yield* until(
+        Effect.map(items(task.threadId), (all) => all.flatMap((item) => (item.kind === 'notice' ? [String(item.content.title)] : []))),
+        (lines) => lines.some((line) => line.includes('Release notes waits no more, but bringing main in didn’t work')),
+      )
+      assert.strictEqual(git(path, 'rev-parse', 'MERGE_HEAD'), merging)
+      assert.strictEqual(readFileSync(join(path, 'notes.md'), 'utf8'), 'both, by its lead\n')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
