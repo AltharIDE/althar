@@ -65,6 +65,7 @@ import { Policies } from '../policy/policies'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
 import { Questions } from '../policy/permissions/questions'
 import { outputText } from './reading'
+import { retriesNothingOfTheirs, retryOf } from './retries'
 import { makeNeverStarted, type Unstarted } from './neverStarted'
 import { Reserve } from '../store/instance/reserve'
 import { change, fact, timestamp } from '../store/records/records'
@@ -2526,8 +2527,10 @@ export class Sessions extends Context.Service<
               const connected = yield* connectSession(thread, sessionId, entry, account, input.model, input.effort, call).pipe(
                 Effect.catchTag('WorkerTaken', takenWords),
               )
-              const brief = yield* Effect.gen(function* () {
+              const { brief, waits } = yield* Effect.gen(function* () {
                 if (previous !== undefined) yield* stopRunning(previous, { state: 'superseded', by: sessionId })
+                // Read once it takes no more turns: a chat's that still waited for what is asked next leaves the new one to wait.
+                const waits = previous?.brief?.waitsForWords === true
                 const options = yield* connected.agent.options
                 const to = optionValue(options, entry.definition.options.model)
                 // The same agent again says what changed: its model, or nothing but a fresh session.
@@ -2557,7 +2560,11 @@ export class Sessions extends Context.Service<
                     ...(input.message.dictated === true ? { dictated: true } : {}),
                     ...(input.message.comments === undefined ? {} : { comments: input.message.comments }),
                   })
-                return yield* briefFor(thread, { kind: 'takeover', from }).pipe(unlessCalledOff(call, input.agentId))
+                // It did nothing to take over from: the new one carries the chat on as it would have.
+                const brief = yield* briefFor(thread, waits ? { kind: 'start' } : { kind: 'takeover', from }).pipe(
+                  unlessCalledOff(call, input.agentId),
+                )
+                return { brief, waits }
               }).pipe(beforeTakingOver(connected))
               // The person's switch lets go of what was held for them, for the new agent; anyone else's leaves it aside.
               if (input.byPerson === true) yield* releaseHeld(input.threadId, input.message?.envelope.actorId ?? instance.personId)
@@ -2566,6 +2573,7 @@ export class Sessions extends Context.Service<
                 connected,
                 {
                   text: brief,
+                  ...(waits ? { carriesOn: true, waitsForWords: true } : {}),
                   closing: 'Carry on with the task from where it stands.',
                   ...(input.byPerson === true ? { byPerson: true } : {}),
                 },
@@ -3414,65 +3422,9 @@ export class Sessions extends Context.Service<
         )
       })
 
-      const retryOf = (threadId: string) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [last] = yield* sql<{ id: string; state: string; projectId: ProjectId }>`
-            SELECT d.id, d.state, t.project_id FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
-            WHERE d.thread_id = ${threadId} ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
-          const [session] = yield* sql<{ id: string; state: string }>`
-            SELECT id, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`
-          const running = threads.get(threadId)
-          // No session ever recorded, as where its first start failed before one was: that start is tried again.
-          if (session === undefined) {
-            const started = yield* failedStartOf(threadId)
-            return { last, retryable: started !== undefined && running === undefined, started }
-          }
-          const ready =
-            session.state !== 'starting' &&
-            !running?.stopping &&
-            !running?.turnRunning &&
-            last?.state !== 'pending' &&
-            last?.state !== 'delivered'
-          return { last, retryable: ready && (last?.state === 'failed' || running === undefined || running.deliveryHeld === 'recovery') }
-        })
-
-      const retriesNothingOfTheirs = (threadId: string) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [last] = yield* sql<{ id: string; state: string }>`
-            SELECT id, state FROM turn_deliveries WHERE thread_id = ${threadId} ORDER BY requested_at DESC, rowid DESC LIMIT 1`
-          if (last?.state !== 'failed') return false
-          // What the person said, from their window or a paired device: in the turn that failed, or waiting, held or queued.
-          const [theirs] = yield* sql<{ id: string }>`
-            SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-            WHERE i.thread_id = ${threadId} AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')
-              AND (i.state = 'queued' OR i.id IN (SELECT user_input_id FROM turn_delivery_inputs WHERE delivery_id = ${last.id}))
-            LIMIT 1`
-          return theirs === undefined
-        })
-
-      /** What the thread's last start that failed was started on, as its notice says (sessionConnections.ts, `unstarted`). */
-      const failedStartOf = (threadId: string) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const [said] = yield* sql<{ started: string }>`
-            SELECT json_extract(content, '$.startFailed') AS started FROM thread_items
-            WHERE thread_id = ${threadId} AND kind = 'notice' AND json_extract(content, '$.startFailed') IS NOT NULL
-            ORDER BY sequence DESC LIMIT 1`
-          if (said === undefined) return undefined
-          const started = JSON.parse(said.started) as { agentId?: unknown; model?: unknown; effort?: unknown }
-          if (typeof started.agentId !== 'string') return undefined
-          return {
-            agentId: started.agentId,
-            ...(typeof started.model === 'string' ? { model: started.model } : {}),
-            ...(typeof started.effort === 'string' ? { effort: started.effort } : {}),
-          }
-        })
-
       const tryAgain = (threadId: string, byPerson = false) =>
         Effect.gen(function* () {
-          const retry = yield* retryOf(threadId)
+          const retry = yield* retryOf(threads, threadId)
           const { last, retryable } = retry
           if (!retryable) return false
           // The person's own Try again lets go what was held for them, before anything starts; anyone else's leaves it aside.
@@ -3566,7 +3518,7 @@ export class Sessions extends Context.Service<
         start: ({ waitsAside, ...input }) => run(waitsAside === true ? startAside(input) : start(input)),
         startLast: (threadId) => run(startLast(threadId)),
         tryAgain: (threadId, byPerson) => run(tryAgain(threadId, byPerson)),
-        retryable: (threadId) => run(Effect.map(retryOf(threadId), (retry) => retry.retryable)),
+        retryable: (threadId) => run(Effect.map(retryOf(threads, threadId), (retry) => retry.retryable)),
         retriesNothingOfTheirs: (threadId) => run(retriesNothingOfTheirs(threadId)),
         accepting: inputBatches.accepting,
         placement: (threadId) => run(placement(threadId)),
