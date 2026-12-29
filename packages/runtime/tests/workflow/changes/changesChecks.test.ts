@@ -797,8 +797,8 @@ describe('what failed, in full', () => {
       yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change?.checks?.outcome === 'passed')
       lint = 'cancelled'
       github.mergeByHand(1)
+      // The look that hears it merged runs any check again before it keeps so.
       yield* until(cards(projectId), (all) => all[0]?.change?.state === 'merged')
-      yield* Effect.sleep('500 millis')
       assert.lengthOf(github.reruns, 0)
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
