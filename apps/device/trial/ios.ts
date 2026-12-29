@@ -1,6 +1,6 @@
 /*
  * The iOS trial (DEV-164): whether baguette holds up as what draws and drives a task's simulator. It builds a small
- * app, gives three simulators to three made-up tasks, and measures what a person and a lead would feel. It needs a Mac
+ * app, gives a made-up task a simulator, and measures what a person and a lead would feel, then what a second one costs. It needs a Mac
  * with Xcode, `baguette` and Node 24:
  *
  *   node apps/device/trial/ios.ts [folder for the results]
@@ -8,8 +8,9 @@
 import { execFile, spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { cpus, totalmem } from 'node:os'
+import { cpus, loadavg, totalmem } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
@@ -17,7 +18,6 @@ const out = process.argv[2] ?? 'trial-results'
 const here = import.meta.dirname
 const PORT = 8421
 const APP = 'dev.althar.trial'
-const TASKS = 3
 mkdirSync(out, { recursive: true })
 
 const run = async (program: string, ...args: string[]) =>
@@ -99,7 +99,10 @@ const runtime = runtimes
   .filter((one) => one.platform === 'iOS' && one.isAvailable)
   .sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true }))
   .at(-1)!
-const phone = runtime.supportedDeviceTypes.filter((one) => /^iPhone \d+ Pro$/.test(one.name)).at(-1) ?? runtime.supportedDeviceTypes.find((one) => one.name.startsWith('iPhone'))!
+const phone = runtime.supportedDeviceTypes
+  .filter((one) => /^iPhone \d+ Pro$/.test(one.name))
+  .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))
+  .at(-1) ?? runtime.supportedDeviceTypes.find((one) => one.name.startsWith('iPhone'))!
 say('device', { runtime: runtime.name, phone: phone.name, all: runtimes.map((one) => one.name) })
 
 const devices: string[] = []
@@ -122,6 +125,13 @@ const install = async (udid: string) => {
 
 const first = devices[0]!
 await part('first boot', () => boot(first))
+/* A simulator goes on setting itself up long after it says it has booted, and what is measured meanwhile is that. */
+const settle = async (within: number) => {
+  const from = performance.now()
+  while (loadavg()[0]! > cpus().length && performance.now() - from < within) await sleep(5_000)
+  return { ms: Math.round(performance.now() - from), load: loadavg()[0]!.toFixed(1) }
+}
+await part('settled', () => settle(420_000))
 await part('install and open', () => install(first))
 
 /* What a lead does: one command a step, each answering with what the screen says after it. */
@@ -140,6 +150,32 @@ await part('a lead adds an item', async () => {
   }
 })
 
+/* The same from one process kept open, as Althar would hold it: an answer a line, with nothing to start each time. */
+await part('a lead, in one session', async () => {
+  const session = spawn('baguette', ['input', '--udid', first], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const lines = createInterface({ input: session.stdout })[Symbol.asyncIterator]()
+  const ask = (what: unknown) =>
+    timed(async () => {
+      session.stdin.write(`${JSON.stringify(what)}\n`)
+      const line = await Promise.race([lines.next(), sleep(20_000, null)])
+      if (line === null) throw new Error(`no answer to ${JSON.stringify(what)}`)
+      return String(line.value).slice(0, 200)
+    })
+  const steps = []
+  for (const what of [
+    { type: 'describe_ui', short: true },
+    { type: 'fill', label: 'new-item', text: 'Milk', then_describe_ui: false },
+    { type: 'tap', label: 'Add item', touch: true },
+    { type: 'describe_ui', short: true },
+    { type: 'tap', label: 'Add item', touch: true, then_describe_ui: true },
+  ]) {
+    const { ms, value } = await ask(what)
+    steps.push({ asked: what.type, ms, ok: value.includes('"ok":true'), ...(value.includes('"ok":true') ? {} : { value }) })
+  }
+  session.kill()
+  return steps
+})
+
 let server = spawn('baguette', ['serve', '--port', String(PORT), '--no-plugins'], { stdio: 'inherit' })
 const get = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
   new Promise<number>((resolve, reject) => {
@@ -152,7 +188,7 @@ const get = (path: string, headers: Record<string, string> = {}, method = 'GET')
   })
 const serving = async () => {
   const from = performance.now()
-  while (performance.now() - from < 20_000) {
+  while (performance.now() - from < 60_000) {
     if ((await get('/simulators.json').catch(() => 0)) === 200) return Math.round(performance.now() - from)
     await sleep(50)
   }
@@ -241,21 +277,6 @@ await part('press to picture', async () => {
 
 await part('memory of one', async () => ({ ...(await memoryOf(first)), freePercent: await freePercent() }))
 
-/* A task's simulator, copied from one ready with nothing of its own in it, against one made afresh. */
-await part('two more tasks', async () => {
-  const more = []
-  for (let i = 1; i < TASKS; i++) {
-    const made = await timed(() => run('xcrun', 'simctl', 'create', `althar-trial-${i}`, phone.identifier, runtime.identifier))
-    devices.push(made.value)
-    more.push({ makeMs: made.ms, ...(await boot(made.value)), ...(await install(made.value)), screen: undefined, freePercent: await freePercent() })
-  }
-  return more
-})
-await part('all moving at once', async () => {
-  for (const udid of devices) await go(udid, 'Motion')
-  const seen = await Promise.all(devices.map((udid) => watch(udid, 8_000_000)))
-  return { seen, memory: await Promise.all(devices.map(memoryOf)), freePercent: await freePercent() }
-})
 await part('the server goes and comes back', async () => {
   server.kill('SIGKILL')
   await sleep(500)
@@ -264,11 +285,17 @@ await part('the server goes and comes back', async () => {
   const again = await watch(first, 8_000_000)
   return { upMs, stillRunning: (await run('xcrun', 'simctl', 'list', 'devices', 'booted')).includes(first), ...again }
 })
-await part('a copy of a ready one', async () => {
-  const shut = await timed(() => run('xcrun', 'simctl', 'shutdown', first))
+/* What a second task costs beside the first: a copy of one that has set itself up already, booted with the first still on. */
+await part('a second task', async () => {
+  await run('xcrun', 'simctl', 'shutdown', first)
   const copied = await timed(() => run('xcrun', 'simctl', 'clone', first, 'althar-trial-copy'))
   devices.push(copied.value)
-  return { shutMs: shut.ms, copyMs: copied.ms, ...(await boot(copied.value)) }
+  const again = await boot(first)
+  const settledFirst = await settle(120_000)
+  const alone = await freePercent()
+  const second = await boot(copied.value)
+  const settledSecond = await settle(180_000)
+  return { copyMs: copied.ms, again, settledFirst, alone, second, settledSecond, both: await freePercent(), memory: await memoryOf(copied.value) }
 })
 
 server.kill()

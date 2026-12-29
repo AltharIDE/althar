@@ -5,7 +5,7 @@ name: device trial
 on:
   push:
     branches: [claude/inspiring-ramanujan-kthmoj]
-    paths: ['apps/device/trial/**', '.github/workflows/device-trial.yml']
+    paths: ['apps/device/trial/app/**', 'apps/device/trial/ios.ts', '.github/workflows/device-trial.yml']
 
 permissions:
   contents: read
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   ios:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:

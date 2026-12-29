@@ -5,7 +5,7 @@
  *   node apps/device/trial/android.ts <scrcpy-server> <its version> <system image> [folder for the results]
  */
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { type Socket, connect } from 'node:net'
 import { cpus, freemem, totalmem } from 'node:os'
 import { join } from 'node:path'
@@ -75,12 +75,14 @@ const emulators = new Map<number, ChildProcess>()
 const start = async (task: number, ...more: string[]) => {
   const port = 5554 + task * 2
   const name = `althar-trial-${task}`
-  const child = spawn(join(sdk, 'emulator/emulator'), ['-avd', name, '-port', String(port), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'swiftshader', '-accel', 'on', '-memory', '2048', ...more], { stdio: 'ignore' })
+  const log = join(out, `${name}.log`)
+  const kept = openSync(log, 'w')
+  const child = spawn(join(sdk, 'emulator/emulator'), ['-avd', name, '-port', String(port), '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'swiftshader', '-accel', 'on', '-memory', '2048', ...more], { stdio: ['ignore', kept, kept] })
   emulators.set(port, child)
   const booted = await timed(async () => {
     const until = performance.now() + 180_000
     while ((await on(port, 'shell', 'getprop', 'sys.boot_completed').catch(() => '')) !== '1') {
-      if (performance.now() > until || child.exitCode !== null) throw new Error(`${name} never booted (exit ${child.exitCode})`)
+      if (performance.now() > until || child.exitCode !== null) throw new Error(`${name} never booted (exit ${child.exitCode}): ${readFileSync(log, 'utf8').slice(-1_000)}`)
       await sleep(250)
     }
   })
