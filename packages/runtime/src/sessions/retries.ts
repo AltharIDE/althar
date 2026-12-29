@@ -17,6 +17,15 @@ export const wentBack = (sql: SqlClient.SqlClient) => sql`(
   AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN user_inputs u ON u.id = di.user_input_id
     WHERE di.delivery_id = d.id AND u.state NOT IN ${sql.in(UNREAD)}))`
 
+/**
+ * Whether the person interrupted a turn (`d`), so nothing is left of it to go on with: one cut short any other way, by Althar or
+ * its session going, is. Kept with the turn's end; an earlier release kept only the thread's line of it.
+ */
+const stoppedByPerson = (sql: SqlClient.SqlClient) => sql`(d.state = 'interrupted' AND (
+  EXISTS (SELECT 1 FROM record_events e WHERE e.aggregate_type = 'turn_delivery' AND e.aggregate_id = d.id
+    AND e.type = 'turn_delivery.interrupted' AND e.payload ->> '$.stoppedBy' = 'person')
+  OR EXISTS (SELECT 1 FROM thread_items i WHERE i.delivery_id = d.id AND i.kind = 'notice' AND i.content ->> '$.role' = 'interrupted')))`
+
 /** What the thread's last start that failed was started on, as its notice says (sessionConnections.ts, `unstarted`). */
 const failedStartOf = (threadId: string) =>
   Effect.gen(function* () {
@@ -35,12 +44,21 @@ const failedStartOf = (threadId: string) =>
     }
   })
 
-/** The thread's last turn the person hasn't undone, whether it only compacted the agent's context, whether what it was asked went back (`wentBack`), whether it was a goal's own round, and whether Try again has anything to go on: a turn that failed, a session gone, or a start that failed. */
+/** The thread's last turn the person hasn't undone, whether it only compacted the agent's context, whether what it was asked went back (`wentBack`), whether it was a goal's own round, whether the person interrupted it, and whether Try again has anything to go on: a turn that failed, a session gone, or a start that failed. */
 export const retryOf = (threads: ReadonlyMap<string, Running>, threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [last] = yield* sql<{ id: string; state: string; projectId: ProjectId; compacting: number; back: number; goalRound: number }>`
-      SELECT d.id, d.state, t.project_id, d.prompt IS ${COMPACT} AS compacting, d.goal_round, ${wentBack(sql)} AS back FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+    const [last] = yield* sql<{
+      id: string
+      state: string
+      projectId: ProjectId
+      compacting: number
+      back: number
+      goalRound: number
+      stopped: number
+    }>`
+      SELECT d.id, d.state, t.project_id, d.prompt IS ${COMPACT} AS compacting, d.goal_round, ${wentBack(sql)} AS back, ${stoppedByPerson(sql)} AS stopped
+      FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
       WHERE d.thread_id = ${threadId} AND d.undone_at IS NULL ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
     const [session] = yield* sql<{ id: string; state: string }>`
       SELECT id, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`

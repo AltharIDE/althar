@@ -1278,7 +1278,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               aggregateId: turnId,
               revision,
               type: `turn_delivery.${state}`,
-              payload: { stopReason: ended?.stopReason, errorClass },
+              // Whose stop it was, which Try again reads (`stoppedByPerson`).
+              payload: { stopReason: ended?.stopReason, errorClass, stoppedBy: turnEnd.stoppedBy },
               actorId: instance.systemId,
             })
             // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next.

@@ -340,8 +340,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           interrupted = open.length > 0 || (last?.state === 'failed' && last.errorClass === 'agent_exited')
           for (const turn of open) {
             const stoppedBeforeDispatch = turn.state === 'pending' && outcome !== undefined
-            const turnState = stoppedBeforeDispatch ? 'interrupted' : 'failed'
-            const errorClass = stoppedBeforeDispatch ? null : 'agent_exited'
+            // Interrupted by the person, its agent never answering: stopped with its session, it is their stop all the same.
+            const stoppedBy = outcome !== undefined && running.stoppedBy === 'person' ? running.stoppedBy : undefined
+            const cutByStop = stoppedBeforeDispatch || stoppedBy !== undefined
+            const turnState = cutByStop ? 'interrupted' : 'failed'
+            const errorClass = cutByStop ? null : 'agent_exited'
             yield* Effect.logWarning('Turn ended').pipe(
               Effect.annotateLogs({
                 turn: turn.id,
@@ -359,6 +362,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               aggregateId: turn.id,
               revision,
               type: `turn_delivery.${turnState}`,
+              payload: { stoppedBy },
               actorId: instance.systemId,
             })
           }

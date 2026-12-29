@@ -678,6 +678,85 @@ describe('a fresh session on a chat', () => {
     )
   })
 
+  describe.each([
+    { how: 'its session stopped after', at: 'after' },
+    { how: 'its session stopped at once', at: 'once' },
+    { how: 'in a release that kept only the thread’s line of it', at: 'before' },
+  ])('tried again with the turn the person interrupted still its last, $how', ({ at }) => {
+    it.live.each(CHATS)('waits for the person’s words on $chat', (kind) => {
+      const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ steered: 'takes' }], [{ say: 'Thyme, then.' }]] })
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(database(), agent)
+          const { threadId } = yield* talked(runtime, kind)
+          yield* runtime.say(threadId, 'And the mint?')
+          yield* turnIs(runtime, threadId, 'delivered')
+          yield* runtime.client.Interrupt({ commandId: commandId(), threadId })
+          if (at !== 'once') yield* turnIs(runtime, threadId, 'interrupted')
+          yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+          yield* turnIs(runtime, threadId, 'interrupted')
+          yield* runtime.settled
+          if (at === 'before')
+            yield* runtime.sql(
+              (sql) => sql`UPDATE record_events SET payload = json_remove(payload, '$.stoppedBy') WHERE type = 'turn_delivery.interrupted'`,
+            )
+          // The turn's end says whose stop it was by itself: the line after it may not have been written.
+          else
+            yield* runtime.sql(
+              (sql) => sql`DELETE FROM thread_items WHERE thread_id = ${threadId} AND content ->> '$.role' = 'interrupted'`,
+            )
+          yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+          yield* runtime.settled
+          assert.lengthOf(agent.given, 2, 'what they stopped stays stopped')
+          yield* runtime.say(threadId, 'Never mind, thyme?')
+          yield* given(agent, 3)
+          carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the mint?', 'Never mind, thyme?'])
+        }),
+      )
+    })
+  })
+
+  it.live('waits for the person’s words where the agent they interrupted didn’t stop until its session was, and is tried again', () => {
+    const [, kind] = CHATS
+    const agent = script({ lead: [[{ say: 'Basil likes the sun.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent, { stopGrace: Duration.millis(300) })
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint? [lead:wedge-once]')
+        yield* turnIs(runtime, threadId, 'delivered')
+        yield* runtime.client.Interrupt({ commandId: commandId(), threadId })
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* turnIs(runtime, threadId, 'interrupted')
+        agent.lead.push([{ say: 'Thyme, then.' }])
+        yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 1, 'what they stopped stays stopped')
+        yield* runtime.say(threadId, 'Never mind, thyme?')
+        yield* given(agent, 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Basil likes the sun.', 'And the mint?', 'Never mind, thyme?'])
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('goes on with the turn on $chat that Althar interrupted, where it is tried again', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ steered: 'takes' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'delivered')
+        yield* runtime.store(Effect.flatMap(Sessions, (sessions) => sessions.interrupt(threadId, 'connection')))
+        yield* turnIs(runtime, threadId, 'interrupted')
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+        yield* given(agent, 3)
+        assert.lengthOf((agent.given[2]?.prompt ?? '').split('And the mint?'), 2)
+      }),
+    )
+  })
+
   it.live.each(CHATS)('sends what was said on $chat by itself, where the first read of its thread failed', (kind) => {
     const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }]] })
     const reads = replays(1)
