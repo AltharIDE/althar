@@ -117,12 +117,11 @@ pub async fn remove_project(asked: Commanded<RemoveProjectPayload>) -> Answered<
         .read(Lane::Interactive, move |connection, reading| {
             local_tasks_in(connection, &reading.instance.device_id, &of)
         });
-    // A checkout its tasks hold stays theirs until all of them has stopped, what an agent left running in it too; then it
-    // goes back.
-    if !local.await.map_err(read_failed(CALL))?.is_empty() {
-        let owed = ActError::owed("stopping what a project’s tasks left running in a checkout");
-        return Err(act_failed(CALL)(owed));
-    }
+    // A checkout its tasks hold stays theirs until all of them has stopped, counted from before it is removed; then it goes
+    // back.
+    let local = local.await.map_err(read_failed(CALL))?;
+    let course = services.checkouts.course();
+    let stopping: Vec<_> = local.iter().map(|task| course.counted(task)).collect();
     let cause = cause(&asked.caller.identity, &asked.command_id);
     let removing = project_id.clone();
     let removed = services.ledger.write(Some(cause), move |writing| {
@@ -133,7 +132,18 @@ pub async fn remove_project(asked: Commanded<RemoveProjectPayload>) -> Answered<
         by.remove(writing, &removing)
     });
     let threads = removed.await.map_err(act_failed(CALL))?;
-    services.going.project_removed(project_id, threads).await;
+    let going = &services.going;
+    going.project_removed(project_id.clone(), threads).await;
+    // What its Local tasks' agents left running in their checkouts, as a server outside their group, stops as a settled
+    // task's does.
+    for task in &local {
+        let settled = going.task_settled(project_id.clone(), task.clone(), true);
+        settled.await;
+    }
+    drop(stopping);
+    if !local.is_empty() {
+        services.checkouts.moved();
+    }
     Ok(())
 }
 

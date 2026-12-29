@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 
 import { Api, IsCommand } from '@althar/contracts'
 import { type Client, hearing, keptAfter, type Who } from '@althar/contracts/conformance'
@@ -6,7 +7,7 @@ import type { TestAsk } from '@althar/contracts/testing'
 import { played, type Received, type Script, script } from '@althar/provider-adapters/testing'
 import { Context, Effect, Exit, Scope } from 'effect'
 
-import { homeOn } from '../process/home'
+import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
 import { processRuntime } from '../process/processRuntime'
 import type { Program } from '../process/programs'
@@ -41,7 +42,7 @@ export interface Ran {
   readonly settles: ReadonlyArray<Places>
 }
 
-const nameOf = (step: Step) => ('call' in step ? step.call : 'watch' in step ? 'watch' : step.do)
+const nameOf = (step: Step) => ('call' in step ? step.call : 'watch' in step ? 'watch' : 'byHand' in step ? 'by hand' : step.do)
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -104,6 +105,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         repository: Object.fromEntries((scenario.repositories ?? []).map((name) => [name, home.repository(name)])),
         made: Object.fromEntries(Object.entries(scenario.folders ?? {}).map(([name, made]) => [name, home.folder(name, made)])),
         binding: bindingsIn(home.profile),
+        worktrees: join(home.root, 'worktrees'),
       }
       const turns = script(scenario.turns)
       const { path, received } = yield* scriptServer(turns)
@@ -157,6 +159,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             const next = yield* watching(resolved(step.watch, kept) as ReadonlyArray<string>, feed.at())
             yield* feed.close
             feed = next
+            return { answer: null }
+          }
+          if ('byHand' in step) {
+            for (const one of resolved(step.byHand, kept) as ReadonlyArray<ByHand>) yield* Effect.sync(() => home.byHand(one))
             return { answer: null }
           }
           if ('do' in step) {

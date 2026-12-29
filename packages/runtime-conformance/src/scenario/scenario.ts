@@ -4,7 +4,7 @@ import type { TestAsk } from '@althar/contracts/testing'
 import type { Role, Turn } from '@althar/provider-adapters/testing'
 import type { Rpc, RpcGroup } from 'effect/rpc'
 
-import type { Folder } from '../process/home'
+import type { ByHand, Folder } from '../process/home'
 import type { Seed } from '../process/seeds'
 
 /*
@@ -14,7 +14,7 @@ import type { Seed } from '../process/seeds'
  * does.
  */
 
-/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$binding.app`, the id of the seed's of that name. */
+/** Part of what an earlier step gave, by the name it was kept under: `$task.threadId`, `$board.tasks.0.id`; `$repository.app`, a repository's path, and `$made.notes`, a folder's, `$made.notes/deep`, one in it; `$worktrees/notes`, one in the folder tasks' worktrees go in; `$binding.app`, the id of the seed's of that name. */
 export type Ref = `$${string}`
 
 type Sent<T> = T extends string | number | boolean | null | undefined
@@ -46,6 +46,8 @@ export type Step =
   | Call
   /** What only a harness asks (`@althar/contracts/testing`), its strings references too; then a settle. */
   | (TestAsk & { readonly keep?: string })
+  /** What the person does on the disk themselves, in order; then a settle. */
+  | { readonly byHand: ReadonlyArray<ByHand> }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string> }
 

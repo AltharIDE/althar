@@ -4,9 +4,9 @@
 
 use althar_git::GitFailed;
 use althar_kit::errors::{
-    CommandRefusedWhy, DocumentRefusedWhy, ErrorCode as Code, FolderRefusal, GitSystem, Gone,
-    InstructionsRefusedWhy, LaunchRefusedWhy, NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal,
-    RepositoryRefusedWhy, TaskRefusal, gone,
+    ChangedSinceSeenWhat, CommandRefusedWhy, DocumentRefusedWhy, ErrorCode as Code, FolderRefusal,
+    GitSystem, Gone, InstructionsRefusedWhy, LaunchRefusedWhy, NoteRefusedWhy, PresetRefusedWhy,
+    ProjectRefusal, RepositoryRefusedWhy, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_store::{ActError, ReadError};
@@ -214,6 +214,15 @@ fn code_words(code: &Code) -> Option<String> {
                 TaskRefusal::PullOpen => table.pull_open,
                 TaskRefusal::NoBoard => table.no_board,
                 TaskRefusal::Unknown => return None,
+            }
+        }
+        Code::ChangedSinceSeen { what } => {
+            let table = &errors.general.codes.changed_since_seen;
+            match what {
+                Some(ChangedSinceSeenWhat::Branch) => table.branch,
+                Some(ChangedSinceSeenWhat::Folder) => table.folder,
+                None => table.pull_request,
+                Some(ChangedSinceSeenWhat::Unknown) => return None,
             }
         }
         Code::LaunchRefused {

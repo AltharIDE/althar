@@ -4,13 +4,15 @@
 
 mod beneath;
 mod disk;
+mod owned;
 
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
 pub use beneath::{Anchor, file_id, open_beneath};
-pub use disk::{Disk, disk_of};
+pub use disk::{Disk, device_of, disk_of};
+pub use owned::owned_bytes;
 
 /// Where a path really is, its links followed (`realpath`), as this system writes it: without the mark Windows puts
 /// before the paths it resolves, which git doesn't read.

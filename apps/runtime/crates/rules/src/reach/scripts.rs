@@ -12,12 +12,12 @@ patterns! {
 }
 
 /// The package managers, by the lockfile that names each.
-const MANAGERS: [(&str, &str); 5] = [
-    ("bun.lock", "bun"),
-    ("bun.lockb", "bun"),
-    ("pnpm-lock.yaml", "pnpm"),
-    ("yarn.lock", "yarn"),
-    ("package-lock.json", "npm"),
+const MANAGERS: [(&str, &str, &str); 5] = [
+    ("bun.lock", "bun", "bun install --frozen-lockfile"),
+    ("bun.lockb", "bun", "bun install --frozen-lockfile"),
+    ("pnpm-lock.yaml", "pnpm", "pnpm install --frozen-lockfile"),
+    ("yarn.lock", "yarn", "yarn install --frozen-lockfile"),
+    ("package-lock.json", "npm", "npm ci"),
 ];
 
 /// Scripts only an install, a publish or a version bump runs: never something to run by hand.
@@ -57,6 +57,15 @@ pub struct Script {
     pub command: String,
 }
 
+/// The workspaces a package.json names: npm's, Yarn's and Bun's list, or Yarn's `{ packages }`.
+fn patterns_of(manifest: &Object) -> &[Json] {
+    let named = manifest.get("workspaces");
+    named
+        .and_then(Json::array)
+        .or_else(|| named?.field("packages")?.array())
+        .unwrap_or(&[])
+}
+
 impl Repository<'_> {
     /// Whether a file is in the folder or at the root.
     pub fn has(&self, file: &str) -> bool {
@@ -67,10 +76,31 @@ impl Repository<'_> {
 
     /// The package manager its lockfile names, or none.
     pub fn manager(&self) -> Option<&'static str> {
-        MANAGERS
-            .iter()
-            .find(|(lockfile, _)| self.has(lockfile))
-            .map(|(_, name)| *name)
+        Some(self.managed()?.0)
+    }
+
+    /// The package manager its lockfile names, and what installs its packages without changing it.
+    fn managed(&self) -> Option<(&'static str, &'static str)> {
+        let found = MANAGERS.iter().find(|(lockfile, ..)| self.has(lockfile));
+        found.map(|(_, name, install)| (*name, *install))
+    }
+
+    /// What installs its packages, where its package.json has any: its own, or its workspaces' at the root of a monorepo,
+    /// which pnpm names in a file of its own (`installFor`).
+    pub fn install(&self) -> Option<&'static str> {
+        let manifest = self.manifest_in(self.folder)?;
+        let own = ["dependencies", "devDependencies", "optionalDependencies"]
+            .into_iter()
+            .filter_map(|field| manifest.get(field)?.object())
+            .any(|named| !named.keys().is_empty());
+        let pnpm = || {
+            let at = self.paths.join(&[self.folder, "pnpm-workspace.yaml"]);
+            self.disk.exists(&at)
+        };
+        (own || !patterns_of(&manifest).is_empty() || pnpm()).then(|| {
+            self.managed()
+                .map_or("npm install --no-package-lock", |(_, install)| install)
+        })
     }
 
     /// The package.json in a folder; none where it has none, or one that doesn't read.
@@ -117,12 +147,7 @@ impl Repository<'_> {
 
     /// Each workspace's folder and package.json, where it has one that reads.
     fn workspaces(&self, manifest: &Object) -> Vec<(String, Object)> {
-        let named = manifest.get("workspaces");
-        let patterns = named
-            .and_then(Json::array)
-            .or_else(|| named?.field("packages")?.array())
-            .unwrap_or(&[]);
-        let folders = patterns
+        let folders = patterns_of(manifest)
             .iter()
             .filter_map(Json::text)
             .flat_map(|pattern| self.workspace_folders(pattern));

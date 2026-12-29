@@ -610,6 +610,19 @@
       "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/mcpActs.json"]
     },
+    "packages/runtime/tests/workflow/tasks/shelves.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
+      "owed": "A task put on Scratch and taken off is held; an aside whose lead waits to be a task comes with sessions (R3)."
+    },
+    "packages/runtime/tests/workflow/tasks/tasks.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
+      "owed": "A task with no agent abandoned, done and opened again, its plan held, is held; one with a run, a review or a lead at work comes with sessions (R3)."
+    },
+    "packages/runtime/tests/workspace/launches/setups.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/reach.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
+      "owed": "What installs a repository, and one with nothing to run, are held; a setup run, its order and what it clones come with launches (R2)."
+    },
     "packages/runtime/tests/workspace/tasks/automationWords.test.ts": {
       "rust": ["apps/runtime/crates/rules/tests/kept.rs"],
       "vectors": ["apps/runtime/crates/rules/tests/vectors/automationWords.json"],
@@ -1054,12 +1067,17 @@
     },
     "packages/runtime/tests/workflow/tasks/folderCleanup.test.ts": {
       "rust": [
+        "apps/runtime/crates/workflow/tests/folders.rs",
+        "apps/runtime/crates/workflow/src/folders/own_files.rs",
+        "apps/runtime/crates/workflow/src/folders/words.rs",
+        "apps/runtime/crates/kit/src/files/owned.rs",
         "apps/runtime/crates/place/tests/worktrees/main.rs",
         "apps/runtime/crates/place/tests/worktrees/mending.rs",
         "apps/runtime/crates/place/tests/worktrees/work_kept.rs"
       ],
       "vectors": ["apps/runtime/crates/place/tests/vectors/records.json"],
-      "owed": "A folder brought back is held; what removes one, measures it and sets it up again comes with launches (R2)."
+      "scenarios": ["packages/runtime-conformance/scenarios/made.ts"],
+      "owed": "What holds a folder, its removal, its wait and it brought back are held; a teardown run first, a setup run again, what runs from one and what its lead kept to run come with launches and sessions (R2, R3)."
     },
     "packages/runtime/tests/workspace/worktrees/coordinatorCopies.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/coordinator.rs"],

@@ -4,6 +4,10 @@
     {
       "at": "answers › * GetRepositories.answer.*.workToward",
       "reason": "A repository whose tasks work toward its default says so with null, and the wire's generated type leaves it out: a client reads the two alike."
+    },
+    {
+      "at": "answers › * GetTaskFolders.answer.disk.*",
+      "reason": "What the computer's disk holds as each asks, which whatever else writes to it moves."
     }
   ]
 }

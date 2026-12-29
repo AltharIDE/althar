@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use althar_rules::push_guard::{GUARD, HOOK, HOOKS};
-use althar_rules::reach::{always, commands_in, hosts_in, hosts_of_remote, writes_in};
+use althar_rules::reach::{always, commands_in, hosts_in, hosts_of_remote, install_in, writes_in};
 use althar_rules::system::{Machine, Platform};
 use althar_rules::tool_places::{TOOL_PLACES, caches_of};
 use disk::MadeDisk;
@@ -110,4 +110,47 @@ fn lets_through_what_the_typescript_does() {
 fn lets_through_what_the_typescript_does_of_more() {
     let file = std::env::var("ALTHAR_FUZZ").expect("ALTHAR_FUZZ names a file");
     hold(&std::fs::read_to_string(file).expect("the file reads"));
+}
+
+/// As packages/runtime/tests/workspace/launches/setups.test.ts has them.
+#[test]
+fn installs_a_repositorys_packages_with_the_manager_its_lockfile_names() {
+    let installs = |files: &[(&str, &str)]| {
+        let files = files
+            .iter()
+            .map(|(at, text)| (format!("/code/{at}"), (*text).to_owned()));
+        let machine = Machine {
+            platform: Platform::Linux,
+            home: "/home/ada".to_owned(),
+            cwd: "/repo/packages/runtime".to_owned(),
+            drives: Vec::new(),
+            temp: "/tmp".to_owned(),
+            disk: Arc::new(MadeDisk::of_files(files.collect())),
+        };
+        install_in("/code", "/code", &machine)
+    };
+    let yarn = Some("yarn install --frozen-lockfile".to_owned());
+    for named in [
+        r#"{"private":true,"workspaces":["packages/*"]}"#,
+        r#"{"private":true,"workspaces":{"packages":["apps/*"]}}"#,
+    ] {
+        assert_eq!(
+            installs(&[("package.json", named), ("yarn.lock", "")]),
+            yarn
+        );
+    }
+    let pnpm = installs(&[
+        ("package.json", r#"{"private":true}"#),
+        ("pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n"),
+        ("pnpm-lock.yaml", ""),
+    ]);
+    assert_eq!(pnpm.as_deref(), Some("pnpm install --frozen-lockfile"));
+    assert_eq!(installs(&[("package.json", r#"{"workspaces":[]}"#)]), None);
+    assert_eq!(installs(&[("package.json", "{ not json")]), None);
+    assert_eq!(installs(&[]), None);
+    let optional = installs(&[(
+        "package.json",
+        r#"{"optionalDependencies":{"fsevents":"2"}}"#,
+    )]);
+    assert_eq!(optional.as_deref(), Some("npm install --no-package-lock"));
 }

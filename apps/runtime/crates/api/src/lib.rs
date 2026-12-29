@@ -10,6 +10,7 @@ mod folders;
 mod git_words;
 mod home;
 mod keeps;
+mod launches;
 mod marks;
 mod presets;
 mod projects;
@@ -19,6 +20,7 @@ pub mod router;
 mod rules;
 mod search;
 mod settings;
+mod task_folders;
 mod tasks;
 mod threads;
 mod workspace;
@@ -29,13 +31,18 @@ use std::sync::Arc;
 use althar_kit::background::AfterOpen;
 use althar_protocol::Caller;
 use althar_record::Ledger;
+use althar_rt_place::going::Going;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::found::HomeFolders;
 use althar_rt_place::projects::grants::Grants;
-use althar_rt_place::projects::removing::Going;
+use althar_rt_place::projects::tasks::Tasks;
+use althar_rt_place::setups::Setups;
+use althar_rt_place::worktrees::bring_back::Folders;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_store::{Lane, ReadError};
+use althar_rt_workflow::folders::Cleanup;
+use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
 use tokio::sync::watch;
 
@@ -76,6 +83,16 @@ pub struct Services {
     pub permissions: Permissions,
     /// The projects, as what they are made of is read with git and changed.
     pub projects: Projects,
+    /// What makes the projects' tasks, each with its worktrees.
+    pub tasks: Tasks,
+    /// Where the tasks work, as it changes, and with it their course as the person steers it.
+    pub checkouts: Checkouts,
+    /// The tasks' folders, as they come back to be opened.
+    pub task_folders: Arc<Folders>,
+    /// The tasks' folders set up, as one comes back.
+    pub setups: Setups,
+    /// Finished tasks' folders, removed to free the disk.
+    pub cleanup: Cleanup,
     /// The folders granted this launch.
     pub folders: GrantedFolders,
     /// What the person's work runs on this computer, told as what it runs for goes.

@@ -17,11 +17,11 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::commanded::Commanded;
-use crate::commands::{Gives, Request};
+use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, devices, folders, home, keeps, marks, presets, projects, repositories,
-    rules as project_rules, search, settings, tasks, threads, workspace,
+    Services, devices, folders, home, keeps, launches, marks, presets, projects, repositories,
+    rules as project_rules, search, settings, task_folders, tasks, threads, workspace,
 };
 
 /// The API, as far as it is served.
@@ -63,7 +63,8 @@ where
                 if let Some(refused) = refused {
                     return Box::pin(async move { Err(Failure::Fail(refused)) });
                 }
-                let answering = handle(asked);
+                let cause = cause(&asked.caller.identity, &asked.command_id);
+                let answering = cause.over(handle(asked));
                 Box::pin(async move { encode(&answering.await?) })
             }),
         };
@@ -137,6 +138,9 @@ served! {
     answer FindCode => search::find_code;
     answer ReadCode => search::read_code;
     answer GetFileDiff => search::get_file_diff;
+    answer GetTaskFolders => task_folders::get_task_folders;
+    answer PlaceInTask => launches::place_in_task;
+    answer PlaceOfCode => launches::place_of_code;
     answer GetTaskFindings => search::get_task_findings;
     answer ListClientDevices => projects::list_client_devices;
     command SetInstructions => settings::set_instructions;
@@ -166,6 +170,20 @@ served! {
     command DropProjectNote => marks::drop_project_note;
     command PinTask => marks::pin_task;
     command LeftHome => marks::left_home;
+    command CreateTask gives(
+        "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
+    ) => tasks::create_task;
+    command AbandonTask => tasks::abandon_task;
+    command MarkTaskDone => tasks::mark_task_done;
+    command ReopenTask => tasks::reopen_task;
+    command ShelveTask => tasks::shelve_task;
+    command MoveTask gives(
+        "kind", "why", "ask", "seen", "repository", "holdup", "files", "branch", "base", "head"
+    ) => tasks::move_task;
+    command DropMove => tasks::drop_move;
+    command SetFolderWait => task_folders::set_folder_wait;
+    command CleanUpFolders gives("freed", "failed") => task_folders::clean_up_folders;
+    command RemoveTaskFolder gives("freed", "failed") => task_folders::remove_task_folder;
     command RenameTask => tasks::rename_task;
     command SeeTask => tasks::see_task;
     command KeepTaskForLater => tasks::keep_task_for_later;

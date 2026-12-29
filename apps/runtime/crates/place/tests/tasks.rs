@@ -1,0 +1,248 @@
+//! Tasks made on real repositories, in the ways only Althar itself asks for one yet: a quick task's, an aside's, one that
+//! works Local or toward another branch; and what is there where making one stops halfway. What `CreateTask` answers and
+//! writes is held to the TypeScript's by the harness's scenario (packages/runtime-conformance/scenarios/made.ts).
+#![cfg(unix)]
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use althar_kit::errors::ErrorCode;
+use althar_record::json::Json;
+use althar_record::{Cause, Envelope, fields};
+use althar_rt_place::projects::tasks::{CreatedTask, NewTask, Parts, Shelf, Tasks};
+use althar_rt_place::setups::Setups;
+use althar_rt_place::worktrees::room::Room;
+use althar_rt_store::ActError;
+
+use common::support::home::{Home, PERSON, PROJECT};
+use common::{git as althar, instance};
+
+const AT: &str = "2026-11-02T08:00:00.000Z";
+
+fn asked(cwd: &Path, args: &[&str]) -> String {
+    let said = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .envs([
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_AUTHOR_NAME", "Test"),
+            ("GIT_AUTHOR_EMAIL", "test@althar.test"),
+            ("GIT_COMMITTER_NAME", "Test"),
+            ("GIT_COMMITTER_EMAIL", "test@althar.test"),
+        ])
+        .output()
+        .unwrap();
+    assert!(said.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&said.stdout).trim().to_owned()
+}
+
+/// A project whose one repository is `repo`, on `main`, with a branch `next`.
+struct Yard {
+    home: Home,
+    repo: PathBuf,
+    trees: PathBuf,
+    tasks: Tasks,
+}
+
+impl Yard {
+    fn new() -> Self {
+        let home = Home::of(&Json::Null);
+        let root = fs::canonicalize(home.root()).unwrap();
+        let (repo, trees) = (root.join("repo"), root.join("trees"));
+        fs::create_dir(&repo).unwrap();
+        asked(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("README.md"), "# Ledger\n").unwrap();
+        asked(&repo, &["add", "-A"]);
+        asked(&repo, &["commit", "-q", "-m", "Start"]);
+        asked(&repo, &["branch", "next"]);
+        let instance = instance();
+        let (device, person) = (&instance.device_id, &instance.person_id);
+        let system = &instance.system_id;
+        let (binding, location) = (
+            "repo_00000000000000000000000000000001",
+            "loc_00000000000000000000000000000001",
+        );
+        let path = repo.to_str().unwrap();
+        let seed = format!(
+            "INSERT INTO devices (id, name, created_at) VALUES ('{device}', 'Mac', '{AT}');
+             INSERT INTO actors (id, kind, display_name, created_at) VALUES ('{person}', 'person', 'You', '{AT}'),
+               ('{system}', 'system', 'Althar', '{AT}');
+             INSERT INTO projects (id, slug, name, created_by_actor_id, created_at)
+               VALUES ('{PROJECT}', 'meridian', 'Meridian', '{person}', '{AT}');
+             INSERT INTO repository_bindings (id, project_id, slug, role, display_name, default_base_ref, created_at)
+               VALUES ('{binding}', '{PROJECT}', 'repo', 'primary', 'Repo', 'main', '{AT}');
+             INSERT INTO repository_locations (id, project_id, binding_id, device_id, kind, path, state, created_at)
+               VALUES ('{location}', '{PROJECT}', '{binding}', '{device}', 'existing', '{path}', 'ready', '{AT}');"
+        );
+        home.beside.execute_batch(&seed).unwrap();
+        let setups = Setups::new(
+            home.ledger.clone(),
+            instance.clone(),
+            home.background.clone(),
+            home.scope.child(),
+        );
+        let tasks = Tasks::new(Parts {
+            git: althar(),
+            ledger: home.ledger.clone(),
+            instance,
+            worktree_root: trees.clone(),
+            room: Room::default(),
+            setups,
+        });
+        Self {
+            home,
+            repo,
+            trees,
+            tasks,
+        }
+    }
+
+    async fn make(
+        &self,
+        command: u8,
+        with: impl FnOnce(&mut NewTask),
+    ) -> Result<CreatedTask, ActError> {
+        let command = format!("cmd_{command:032}");
+        let envelope = Envelope {
+            command_id: command.clone(),
+            command_type: "task.create",
+            actor_id: PERSON.to_owned(),
+            on_behalf_of: None,
+            device_id: instance().device_id,
+            aggregate_id: None,
+            payload: fields! { "title" => "Pay" },
+        };
+        let cause = Cause {
+            actor_id: PERSON.to_owned(),
+            command_id: Some(command),
+        };
+        let mut task = NewTask::called(envelope, PROJECT, "Pay");
+        with(&mut task);
+        let made = self.tasks.create(&cause, task).await;
+        self.home.background.settled().await;
+        made
+    }
+
+    /// Its folder as the record has it: its state, its kind, its base, its branch, and whether that is made.
+    fn folder(&self, task: &str) -> String {
+        let read = format!(
+            "SELECT state, kind, base_ref, branch, branched_at IS NOT NULL FROM folders WHERE task_id = '{task}'"
+        );
+        self.home.read(&read).text()
+    }
+
+    fn branches(&self) -> String {
+        asked(&self.repo, &["branch", "--format", "%(refname:short)"]).replace('\n', " ")
+    }
+}
+
+#[tokio::test]
+async fn a_quick_tasks_folder_is_on_no_branch_until_it_changes_something() {
+    let yard = Yard::new();
+    let made = yard.make(1, |task| task.plain = true).await.unwrap();
+    let at = Path::new(&made.worktree);
+    assert_eq!(asked(at, &["branch", "--show-current"]), "");
+    assert_eq!(yard.branches(), "main next");
+    let kept = yard.folder(&made.task_id);
+    assert_eq!(kept, r#"[["ready",null,"main","althar/pay",0]]"#);
+}
+
+#[tokio::test]
+async fn one_that_works_local_touches_nothing_until_it_starts() {
+    let yard = Yard::new();
+    let made = yard.make(1, |task| task.local = true).await.unwrap();
+    assert_eq!(Path::new(&made.worktree), yard.repo);
+    assert_eq!(asked(&yard.repo, &["branch", "--show-current"]), "main");
+    assert_eq!(yard.branches(), "main next");
+    assert!(!yard.trees.exists());
+    let kept = yard.folder(&made.task_id);
+    assert_eq!(kept, r#"[["preparing","checkout","main","althar/pay",1]]"#);
+}
+
+#[tokio::test]
+async fn one_toward_another_branch_starts_there_and_is_not_made_where_there_is_none() {
+    let yard = Yard::new();
+    asked(&yard.repo, &["switch", "-q", "next"]);
+    asked(&yard.repo, &["commit", "-q", "--allow-empty", "-m", "Next"]);
+    let next = asked(&yard.repo, &["rev-parse", "next"]);
+    asked(&yard.repo, &["switch", "-q", "main"]);
+    let toward = |branch: &str| {
+        let branch = branch.to_owned();
+        move |task: &mut NewTask| task.toward = Some(branch)
+    };
+    let refused = yard.make(1, toward("nowhere")).await.unwrap_err();
+    assert!(
+        matches!(&refused, ActError::Refused(code) if matches!(**code, ErrorCode::BranchNotFound { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(yard.home.read("SELECT count(*) FROM tasks").text(), "[[0]]");
+    let made = yard.make(2, toward("next")).await.unwrap();
+    assert_eq!(
+        asked(Path::new(&made.worktree), &["rev-parse", "HEAD"]),
+        next
+    );
+    let kept = yard.folder(&made.task_id);
+    assert_eq!(kept, r#"[["ready",null,"next","althar/pay",1]]"#);
+}
+
+#[tokio::test]
+async fn an_aside_is_on_no_board_from_the_start() {
+    let yard = Yard::new();
+    let made = yard.make(1, |task| {
+        task.shelf = Shelf::Scratch;
+        task.draft = true;
+        task.plain = true;
+    });
+    let made = made.await.unwrap();
+    let kept = "SELECT shelf, state, artifact_chat, (SELECT count(*) FROM thread_items) FROM tasks";
+    assert_eq!(yard.home.read(kept).text(), r#"[["scratch","draft",0,0]]"#);
+    assert!(Path::new(&made.worktree).join("README.md").exists());
+    // Never set up: it is a copy to read.
+    let setup = yard.home.read("SELECT setup IS NULL FROM folders").text();
+    assert_eq!(setup, "[[1]]");
+}
+
+/// The task is there all the same, its folder said failed, and the same command asked again makes it.
+#[tokio::test]
+async fn a_folder_that_could_not_be_made_is_said_failed_and_made_when_asked_again() {
+    let yard = Yard::new();
+    let away = yard.repo.with_file_name("away");
+    fs::rename(&yard.repo, &away).unwrap();
+    yard.make(1, |_| {}).await.unwrap_err();
+    let task = yard.home.read("SELECT id FROM tasks").text();
+    let task = task.trim_matches(['[', ']', '"']).to_owned();
+    assert!(yard.folder(&task).starts_with(r#"[["failed""#));
+    fs::rename(&away, &yard.repo).unwrap();
+    let made = yard.make(1, |_| {}).await.unwrap();
+    assert_eq!(made.task_id, task);
+    assert!(yard.folder(&task).starts_with(r#"[["ready""#));
+    assert!(Path::new(&made.worktree).join("README.md").exists());
+}
+
+/// Althar stopped once git had made the worktree, before the record said so: what was made stays where it is, and the task
+/// has a folder with nothing of another's in it.
+#[tokio::test]
+async fn a_task_cut_short_between_the_disk_and_the_record_goes_on_and_loses_nothing() {
+    let yard = Yard::new();
+    let made = yard.make(1, |_| {}).await.unwrap();
+    let first = PathBuf::from(&made.worktree);
+    fs::write(first.join("work.md"), "work\n").unwrap();
+    let back = "UPDATE folders SET state = 'preparing', base_commit = NULL";
+    yard.home.beside.execute_batch(back).unwrap();
+    let again = yard.make(1, |_| {}).await.unwrap();
+    assert_eq!(again.task_id, made.task_id);
+    assert_eq!(fs::read_to_string(first.join("work.md")).unwrap(), "work\n");
+    let at = Path::new(&again.worktree);
+    assert_eq!(asked(at, &["branch", "--show-current"]), again.branch);
+    assert!(yard.folder(&made.task_id).starts_with(r#"[["ready""#));
+    // Asked a third time, it is as it stands.
+    let third = yard.make(1, |_| {}).await.unwrap();
+    assert_eq!(
+        (third.worktree, third.branch),
+        (again.worktree, again.branch)
+    );
+}

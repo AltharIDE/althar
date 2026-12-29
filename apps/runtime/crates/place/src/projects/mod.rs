@@ -21,6 +21,7 @@ pub mod removing;
 pub mod repositories;
 pub mod setting;
 pub mod setup;
+pub mod tasks;
 pub mod vocabulary;
 
 use std::collections::HashMap;

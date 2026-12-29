@@ -11,27 +11,8 @@ use althar_record::states::{Move, MoveFrom};
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_store::ActError;
 use althar_rt_store::reads::rows;
-use futures_util::future::BoxFuture;
 
 use super::{By, there};
-
-/// What the person's work runs on this computer, which the layers above this one start: agents' sessions, what a project
-/// launches, terminals. Told as what it runs for goes, it stops it.
-pub trait Going: Send + Sync {
-    /// Stops all of a project's that is removed: the agents on `threads`, and what it launched and had open. It never
-    /// fails: what can't be stopped is logged.
-    fn project_removed(&self, project_id: String, threads: Vec<String>) -> BoxFuture<'static, ()>;
-}
-
-/// A runtime that starts nothing has nothing to stop.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NothingGoes;
-
-impl Going for NothingGoes {
-    fn project_removed(&self, _: String, _: Vec<String>) -> BoxFuture<'static, ()> {
-        Box::pin(std::future::ready(()))
-    }
-}
 
 /// Whose moves these are.
 const BY: &str = "Projects.remove";

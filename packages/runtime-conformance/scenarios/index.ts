@@ -2,6 +2,7 @@ import type { Scenario } from '../src/index'
 import { commands } from './commands'
 import { folders } from './folders'
 import { keeps } from './keeps'
+import { made } from './made'
 import { marks } from './marks'
 import { openings } from './openings'
 import { presets } from './presets'
@@ -18,6 +19,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...rules,
   ...folders,
   ...openings,
+  ...made,
   ...projects,
   ...marks,
   ...keeps,

@@ -14,9 +14,25 @@ pub type Handed = (String, Option<String>);
 /// (`evidencePaths`): not committed, they are left out of what the task changed and of what it left uncommitted. Each kind
 /// by its own index (thread_items_gallery_reports, thread_items_pictures).
 pub fn handed_pictures(connection: &Connection, task_id: &str) -> Result<Vec<Handed>, ReadError> {
-    let found: Vec<(Option<String>, Option<String>)> = rows(
+    let all = handed(connection, task_id)?.into_iter();
+    Ok(all.map(|(handed, _)| handed).collect())
+}
+
+/// Of those, the pictures Althar keeps its own copy of (`keptEvidencePaths`): a finished task's folder can go without them.
+/// One with no copy, too large or of a kind it doesn't keep, is still only in its folder.
+pub fn kept_pictures(connection: &Connection, task_id: &str) -> Result<Vec<Handed>, ReadError> {
+    let all = handed(connection, task_id)?.into_iter();
+    Ok(all
+        .filter_map(|(handed, kept)| kept.then_some(handed))
+        .collect())
+}
+
+/// Each, and whether Althar keeps a copy of it.
+fn handed(connection: &Connection, task_id: &str) -> Result<Vec<(Handed, bool)>, ReadError> {
+    let found: Vec<(Option<String>, Option<String>, bool)> = rows(
         connection,
-        "SELECT DISTINCT json_extract(e.value, '$.path') AS path, json_extract(e.value, '$.worktree') AS worktree
+        "SELECT DISTINCT json_extract(e.value, '$.path') AS path, json_extract(e.value, '$.worktree') AS worktree,
+        json_extract(e.value, '$.picture.artifactId') IS NOT NULL AS kept
       FROM (
         SELECT i.content, '$.evidence' AS at FROM threads t JOIN thread_items i ON i.thread_id = t.id AND i.kind = 'step_result'
         WHERE t.task_id = ?1 AND t.kind = 'task'
@@ -25,11 +41,11 @@ pub fn handed_pictures(connection: &Connection, task_id: &str) -> Result<Vec<Han
         WHERE t.task_id = ?1 AND t.kind = 'task'
       ) handed, json_each(handed.content, handed.at) e",
         [task_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let named = found
         .into_iter()
-        .filter_map(|(path, worktree)| Some((path?, worktree)));
+        .filter_map(|(path, worktree, kept)| Some(((path?, worktree), kept)));
     Ok(named.collect())
 }
 

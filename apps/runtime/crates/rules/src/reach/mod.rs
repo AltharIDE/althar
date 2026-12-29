@@ -64,6 +64,21 @@ pub fn scripts_in(folder: &str, root: &str, machine: &Machine) -> Vec<Script> {
     repository.scripts()
 }
 
+/// What installs the packages of the repository in `folder`, as what is in it says, whether or not it says how it runs: its
+/// package.json's, or its workspaces', with the package manager its lockfile names. Run as it is, whatever is installed
+/// already: a task's worktree isn't taken as set up for a `node_modules` an install cut short left. None for nothing to
+/// install. It waits on the disk.
+pub fn install_in(folder: &str, root: &str, machine: &Machine) -> Option<String> {
+    let system = machine.system(None, None);
+    let repository = Repository {
+        folder,
+        root,
+        paths: &system.paths,
+        disk: machine.disk.as_ref(),
+    };
+    repository.install().map(str::to_owned)
+}
+
 /// The commands that run outside even without a repository's match. Seatbelt blocks process listing with `ps`, Launch
 /// Services and Apple Events, and container daemon sockets. Desktop tests use `env -i` to start with a clean environment.
 pub fn always(platform: Platform) -> Vec<String> {

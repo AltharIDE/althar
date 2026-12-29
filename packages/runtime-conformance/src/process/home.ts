@@ -1,7 +1,18 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 /*
  * A run's own folder, and in it all a runtime and its agents touch: the profile, a copy of the seed's; the home their
@@ -17,8 +28,17 @@ export interface Home {
   readonly repository: (name: string) => string
   /** A folder as a scenario says it, by its name: its path. */
   readonly folder: (name: string, made: Folder) => string
+  /** What the person does on the disk themselves, done. */
+  readonly byHand: (done: ByHand) => void
   readonly remove: () => void
 }
+
+/** What the person does on the disk between a runtime's steps: a file written, its folders with it; a path removed, whatever is there, or moved; git run at one. */
+export type ByHand =
+  | { readonly write: string; readonly text: string }
+  | { readonly erase: string }
+  | { readonly move: string; readonly to: string }
+  | { readonly git: ReadonlyArray<string>; readonly at: string }
 
 /** A folder made for a scenario, a repository or not. */
 export interface Folder {
@@ -112,6 +132,12 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
       for (const [ref, at] of Object.entries(made.tracked ?? {})) git('update-ref', ref, at)
       written(path, made.after)
       return path
+    },
+    byHand: (done) => {
+      if ('write' in done) written(dirname(done.write), { [basename(done.write)]: done.text })
+      else if ('erase' in done) rmSync(done.erase, { recursive: true })
+      else if ('move' in done) renameSync(done.move, done.to)
+      else execFileSync('git', done.git, { cwd: done.at, env, stdio: 'ignore' })
     },
     remove: () => {
       writable(root)

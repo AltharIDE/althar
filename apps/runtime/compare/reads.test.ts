@@ -257,9 +257,9 @@ describe('a call not served yet', () => {
         Effect.map(Effect.flip(asked), (error) => {
           assert.include(error as object, { _tag: 'ApiError', reason: 'NotYetServed', detail: call })
         })
-      assert.includeMembers([...calls], ['GetSettings', 'GetThread', 'AbandonTask', 'WatchAttention'])
-      yield* refused('GetSettings', rs.GetSettings({}))
-      yield* refused('GetThread', rs.GetThread({ threadId: 'thr_1' }))
+      assert.includeMembers([...calls], ['GetMachine', 'GetWorkers', 'StartTask', 'WatchAttention'])
+      yield* refused('GetMachine', rs.GetMachine({}))
+      yield* refused('GetWorkers', rs.GetWorkers({}))
       yield* refused('WatchAttention', Stream.runDrain(rs.WatchAttention({})))
     }).pipe(Effect.scoped),
   )
