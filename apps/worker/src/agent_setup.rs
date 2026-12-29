@@ -792,9 +792,20 @@ mod tests {
         if env::var_os(ALONE).is_none() {
             let name =
                 "agent_setup::tests::tools_are_installed_by_the_release_s_own_setup_commands";
+            // Its folders go on a PATH, which holds none with a colon in it, whatever the caller's settings say.
+            let given = env::temp_dir();
+            let root =
+                tempfile::tempdir_in(if given.as_os_str().as_encoded_bytes().contains(&b':') {
+                    Path::new("/tmp")
+                } else {
+                    &given
+                })?;
             let run = Command::new(env::current_exe()?)
                 .args([name, "--exact"])
                 .env(ALONE, "1")
+                .env("HOME", root.path())
+                .env("XDG_DATA_HOME", root.path().join("data"))
+                .env("TMPDIR", root.path())
                 .output()
                 .await?;
             let output = String::from_utf8_lossy(&run.stdout);
