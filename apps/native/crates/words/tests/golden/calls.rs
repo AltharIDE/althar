@@ -51,6 +51,7 @@ pub fn call(w: &'static Words, path: &str, a: &'static [Value], at: &'static [Va
         "errors.general.cantMerge.moved" => each(w.errors.general.cant_merge.moved(kept(args_merge(&a[0])))),
         "errors.general.cantMerge.missing" => each(w.errors.general.cant_merge.missing()),
         "errors.general.cantMerge.nothing" => each(w.errors.general.cant_merge.nothing(kept(args_merge(&a[0])))),
+        "errors.general.cantMerge.astray" => each(w.errors.general.cant_merge.astray(kept(args_merge(&a[0])))),
         "errors.general.cantMerge.unknown" => each(w.errors.general.cant_merge.unknown()),
         "errors.general.notInWorkspace.unsent" => each(w.errors.general.not_in_workspace.unsent(s(&a[0]))),
         "errors.general.notInWorkspace.kept" => each(w.errors.general.not_in_workspace.kept(s(&a[0]))),
@@ -1347,7 +1348,7 @@ pub fn call(w: &'static Words, path: &str, a: &'static [Value], at: &'static [Va
         "app.task.outputs.mergeHere" => each(w.app.task.outputs.merge_here(s(&a[0]), s(&a[1]))),
         "app.task.outputs.mergedAll" => each(w.app.task.outputs.merged_all(leak(list(&a[0], |v| args_merged(v))), s(&a[1]))),
         "app.task.outputs.merged" => each(w.app.task.outputs.merged(leak(list(&a[0], |v| args_merged(v))), s(&a[1]))),
-        "app.task.outputs.pushHere" => each(w.app.task.outputs.push_here(leak(list(&a[0], |v| args_merged(v))))),
+        "app.task.outputs.pushHere" => each(w.app.task.outputs.push_here(leak(list(&a[0], |v| args_merged(v))), n(&a[1]))),
         "app.task.outputs.newOn" => each(w.app.task.outputs.new_on(s(&a[0]), s(&a[1]))),
         "app.task.outputs.connectFor" => each(w.app.task.outputs.connect_for(s(&a[0]))),
         "app.task.shipControl.commits" => each(w.app.task.ship_control.commits(n(&a[0]))),
@@ -2391,7 +2392,7 @@ pub fn call(w: &'static Words, path: &str, a: &'static [Value], at: &'static [Va
 }
 
 fn args_merge(v: &'static Value) -> Merge<'static> {
-    Merge { into: opt(&v["into"], |v| s(v)), files: leak(list(&v["files"], |v| s(v))), detail: s(&v["detail"]) }
+    Merge { into: opt(&v["into"], |v| s(v)), files: leak(list(&v["files"], |v| s(v))), detail: s(&v["detail"]), change: opt(&v["change"], |v| s(v)) }
 }
 
 fn args_failed(v: &'static Value) -> Failed<'static> {
@@ -5513,8 +5514,8 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         ("kit.board.board.empty.next.how", "text", Value::from(w.kit.board.board.empty.next.how)),
         ("kit.board.board.empty.settled.title", "text", Value::from(w.kit.board.board.empty.settled.title)),
         ("kit.board.board.empty.settled.how", "text", Value::from(w.kit.board.board.empty.settled.how)),
-        ("kit.board.boardCard.kind.review", "text", Value::from(w.kit.board.board_card.kind.review)),
         ("kit.board.boardCard.kind.change", "text", Value::from(w.kit.board.board_card.kind.change)),
+        ("kit.board.boardCard.kind.review", "text", Value::from(w.kit.board.board_card.kind.review)),
         ("kit.board.boardCard.kind.plain", "text", Value::from(w.kit.board.board_card.kind.plain)),
         ("kit.board.boardCard.startedByLead", "text", Value::from(w.kit.board.board_card.started_by_lead)),
         ("kit.board.boardCard.offline", "text", Value::from(w.kit.board.board_card.offline)),
@@ -9406,6 +9407,7 @@ pub fn keys(w: &Words) -> Vec<(String, &'static str, Value)> {
         "errors.general.cantMerge.moved",
         "errors.general.cantMerge.missing",
         "errors.general.cantMerge.nothing",
+        "errors.general.cantMerge.astray",
         "errors.general.cantMerge.unknown",
         "errors.general.notInWorkspace.unsent",
         "errors.general.notInWorkspace.kept",

@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 import { type Access, type AccessLine, type AccessReason, line } from '../../checks/access'
 import { type AdapterOptions, authorizationOf } from '../../credentials/credential'
 import { updateInCopy } from '../branchUpdate'
-import { ConnectorFailed } from '../../http/errors'
+import { ConnectorFailed, nothingDone } from '../../http/errors'
 import { tail } from '../github/github'
 import { CloudParticipants, CloudRestrictions, cloudRulesOf } from './bitbucketRules'
 import { makeHttp, paged, withoutTrailingSlashes } from '../../http/http'
@@ -449,7 +449,7 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
    */
   const postMerge = (repository: Repository, change: ChangeRequest, how?: MergeHow) =>
     Effect.gen(function* () {
-      const now = yield* http.json(PullAnswer, 'GET', pull(repository, change.number))
+      const now = yield* nothingDone(http.json(PullAnswer, 'GET', pull(repository, change.number)))
       const head = now.source.commit?.hash ?? null
       // Bitbucket merges whatever the branch holds, so the head Althar last saw is checked first; a push since is a 409, as GitHub's.
       if (change.headSha !== null && head !== null && !sameCommit(head, change.headSha))
@@ -459,7 +459,7 @@ export const makeBitbucketCloud = (options: AdapterOptions): CodeHost => {
           status: 409,
           message: `The pull request moved on to ${head} since ${change.headSha.slice(0, 12)} was seen`,
         })
-      const branch = yield* http.cached(Strategies, branchOf(repository, now.destination.branch.name))
+      const branch = yield* nothingDone(http.cached(Strategies, branchOf(repository, now.destination.branch.name)))
       const allowed = branch.merge_strategies ?? []
       // The way asked for, where the branch allows one of its strategies; else the one the repository chose.
       const strategy =

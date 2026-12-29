@@ -357,11 +357,13 @@ export class Changes extends Context.Service<
      * Pushes each default branch the task merged into here to the remote it
      * follows, with the person's own git sign-in (their keychain or SSH
      * agent), not a code host's: what they would run themselves. `stands`, as
-     * mergeHere's, once it holds the locks.
+     * mergeHere's, once it holds the locks. `heads`: where the person saw
+     * each, refused where one has moved since.
      */
     pushHere(
       taskId: string,
       stands?: Effect.Effect<unknown, unknown>,
+      heads?: ReadonlyArray<{ readonly repository: string; readonly head: string }>,
     ): Effect.Effect<ReadonlyArray<{ readonly branch: string; readonly remote: string }>, unknown>
     /** Has a task's worker push its branch, and takes it into the workspace's copy (workerPush.ts): refused with why where it can't. */
     pushFromWorker(taskId: string): Effect.Effect<void, unknown>
@@ -937,7 +939,6 @@ export class Changes extends Context.Service<
         behindAny,
         bottomUp,
         branchRepositoryOf,
-        bringInWaiting,
         close,
         conflictHere,
         edit,
@@ -948,6 +949,7 @@ export class Changes extends Context.Service<
         lastSetBody,
         markReady,
         merge,
+        mergeFollows,
         mergeHere,
         mergeNote,
         nextOpening,
@@ -964,10 +966,10 @@ export class Changes extends Context.Service<
         replace,
         reply,
         repositoriesHere,
-        retargetAbove,
         seenNow,
         sentTo,
         settleAsked,
+        stackOf,
         stampMerged,
         tipBeforePush,
         waitingOn,
@@ -1060,7 +1062,6 @@ export class Changes extends Context.Service<
         askedOf,
         baseMoved,
         behindAny,
-        bringInWaiting,
         get checked(): ChangeListeningDependencies['checked'] {
           return checked
         },
@@ -1078,18 +1079,15 @@ export class Changes extends Context.Service<
         get lookAt(): ChangeListeningDependencies['lookAt'] {
           return lookAt
         },
+        mergeFollows,
         mergeNote,
         pushTargetOf,
-        retargetAbove,
         saveClosed,
         saveSnapshot,
         scope,
         sentTo,
         sessions,
         settleAsked,
-        get settleIfDone(): ChangeListeningDependencies['settleIfDone'] {
-          return settleIfDone
-        },
         stampMerged,
         stuckAfter,
         get taken(): ChangeListeningDependencies['taken'] {
@@ -1964,7 +1962,9 @@ export class Changes extends Context.Service<
           provide(
             locked(taskId)(
               Effect.gen(function* () {
-                const { link, snapshot } = yield* current(taskId, url)
+                // What the person saw, before anything below goes up: this one, and each beneath it in its stack.
+                const stack = yield* stackOf(taskId, url)
+                const heads = new Map(stack.map(({ snapshot }) => [snapshot.url, snapshot.headSha ?? null]))
                 // What its lead did on its worker comes back first, and goes up as its turn's end would send it, where the project's
                 // rules push it and nothing holds it: merged without it, the pull request would leave it out unseen. Gone up, the
                 // pull request's head is past what the person saw, and they are told so.
@@ -1972,8 +1972,9 @@ export class Changes extends Context.Service<
                 yield* pushLeft(taskId)
                 // Merged as it stands, the pull request would leave out what waits for Ship, unreviewed: Ship, Review and merge, or
                 // Merge now, each the person's word for them, take it.
-                if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
-                yield* merge(taskId, head, url, bypassQueue)
+                for (const { link, snapshot } of stack)
+                  if (yield* waitsForShip(taskId, link, snapshot)) return yield* new ShipRefused({ taskId, why: 'held' })
+                yield* merge(taskId, head, url, { bypassQueue: bypassQueue === true, heads })
               }),
             ),
           ),
@@ -1993,14 +1994,14 @@ export class Changes extends Context.Service<
                 if (snapshot.state !== 'open') return
                 yield* backFirst(taskId)
                 const read = yield* host.change(repository, snapshot.number)
-                yield* merge(taskId, read.headSha ?? snapshot.headSha ?? '', url, false, stands)
+                yield* merge(taskId, read.headSha ?? snapshot.headSha ?? '', url, { stands })
               }),
             ),
           ),
         mergeHere: (taskId, heads, stands = Effect.void) =>
           provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, mergeHere(taskId, heads))))),
-        pushHere: (taskId, stands = Effect.void) =>
-          provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, pushHere(taskId))))),
+        pushHere: (taskId, stands = Effect.void, heads) =>
+          provide(locked(taskId)(branches.withPermits(1)(Effect.andThen(stands, pushHere(taskId, heads))))),
         // Once at a time for a task, whoever looks.
         askRemotes: (taskId) =>
           Effect.suspend(() => {

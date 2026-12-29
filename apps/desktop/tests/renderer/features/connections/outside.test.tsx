@@ -1776,11 +1776,11 @@ describe('a project, reaching outside', () => {
     await userEvent.click(await screen.findByRole('radio', { name: /Outputs/ }))
     await userEvent.click(await screen.findByRole('button', { name: /^Push 1 commit/ }))
     await waitFor(() => expect(push).toHaveBeenCalled())
-    const here = screen.getByRole('button', { name: 'Push main to origin' }) as HTMLButtonElement
+    const here = screen.getByRole('button', { name: /^Push main to origin, / }) as HTMLButtonElement
     expect(here.disabled).toBe(true)
     expect(here.getAttribute('aria-busy')).toBeNull()
     done()
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Push main to origin' }) as HTMLButtonElement).disabled).toBe(false))
+    await waitFor(() => expect((screen.getByRole('button', { name: /^Push main to origin, / }) as HTMLButtonElement).disabled).toBe(false))
   })
 
   it('shows a task’s issue and pull request on its card, and its ending on its plan, which can change', async () => {

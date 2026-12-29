@@ -351,14 +351,14 @@ export interface FakeControls {
   readonly updated: ReadonlyArray<number>
   /**
    * The next call to `method` fails with this: when to try again for a rate limit, and the HTTP status a host would give; with
-   * `said`, in the host's words, and `after` calls that go through first.
+   * `said`, in the host's words, `after` calls that go through first, and `undone` where it failed before it was sent.
    */
   failNext(
     method: string,
     reason: ConnectorFailed['reason'],
     retryAt?: string,
     status?: number,
-    said?: { readonly message?: string; readonly after?: number },
+    said?: { readonly message?: string; readonly after?: number; readonly undone?: boolean },
   ): void
   /** The next call to `method` is done on the host and its answer lost on the way back, as `unreachable`: `openChange` so far. */
   loseAnswer(method: 'openChange'): void
@@ -529,7 +529,14 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const statusesOf = (issue: Issue) => (issue.ref.includes('#') ? OPEN_CLOSED : STATUSES)
   const failures = new Map<
     string,
-    { readonly reason: ConnectorFailed['reason']; readonly retryAt?: string; readonly status?: number; message?: string; after: number }
+    {
+      readonly reason: ConnectorFailed['reason']
+      readonly retryAt?: string
+      readonly status?: number
+      readonly message?: string
+      readonly undone?: boolean
+      after: number
+    }
   >()
   const calls: Array<string> = []
   const deleted: Array<number> = []
@@ -609,6 +616,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           message: failure.message ?? `The fake ${method} failed (${failure.reason})`,
           ...(failure.retryAt === undefined ? {} : { retryAt: failure.retryAt }),
           ...(failure.status === undefined ? {} : { status: failure.status }),
+          ...(failure.undone === undefined ? {} : { undone: failure.undone }),
         }),
       )
     })
@@ -1603,6 +1611,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
         ...(said?.message === undefined ? {} : { message: said.message }),
         ...(retryAt === undefined ? {} : { retryAt }),
         ...(status === undefined ? {} : { status }),
+        ...(said?.undone === undefined ? {} : { undone: said.undone }),
       }),
     loseAnswer: (method) => void lostAnswers.add(method),
     get reruns() {

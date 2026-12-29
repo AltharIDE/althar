@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 /**
  * Why a call to a code host or tracker didn't do what was asked, classified
@@ -27,7 +27,20 @@ export class ConnectorFailed extends Schema.TaggedError<ConnectorFailed>()('Conn
   retryAt: Schema.optional(Schema.String),
   /** The scope, or the token's permission, a `forbidden` call needs and the connection lacks, where the adapter knows it. */
   scope: Schema.optional(Schema.String),
+  /**
+   * Whether nothing was done: what was asked was never sent, as a question asked before it failed, or its service had refused
+   * it already. Without it, an answer that was lost (`unreachable`, `invalid_response`) may be to a call that was done.
+   */
+  undone: Schema.optional(Schema.Boolean),
 }) {}
+
+/** What is asked before something is done, or once its service refused it: failing, nothing was done. */
+export const nothingDone = <A, R>(asked: Effect.Effect<A, ConnectorFailed, R>): Effect.Effect<A, ConnectorFailed, R> =>
+  Effect.mapError(asked, ({ product, reason, message, sizeLimit, uploadLimit, status, retryAt, scope }) => {
+    const limits = { ...(sizeLimit === undefined ? {} : { sizeLimit }), ...(uploadLimit === undefined ? {} : { uploadLimit }) }
+    const said = { ...(status === undefined ? {} : { status }), ...(retryAt === undefined ? {} : { retryAt }) }
+    return new ConnectorFailed({ product, reason, message, ...limits, ...said, ...(scope === undefined ? {} : { scope }), undone: true })
+  })
 
 /**
  * A call Althar won't make of a host as it was asked (`HostCalls`), refused by Althar itself, before the host was asked

@@ -281,17 +281,26 @@ describe('merging a task here', () => {
       const mergedOf = Effect.map(queries.thread(task.threadId, {}), (snapshot) => snapshot.task.merged)
       assert.deepStrictEqual(yield* mergedOf, [])
       yield* mergeHere(task.taskId, [{ repository: slug, head }])
-      assert.deepStrictEqual(yield* mergedOf, [{ repository: slug, name: basename(root), branch: 'main', remote: 'origin/main', ahead: 1 }])
+      const tip = git(root, 'rev-parse', 'main')
+      const stands = { repository: slug, name: basename(root), branch: 'main', remote: 'origin/main' }
+      assert.deepStrictEqual(yield* mergedOf, [{ ...stands, ahead: 1, tip }])
       const changes = yield* Changes
-      assert.deepStrictEqual(yield* changes.pushHere(task.taskId), [{ branch: 'main', remote: 'origin/main' }])
+      // The person's own commit since goes with it: only what they saw does.
+      const more = commit(root, 'own.ts', 'own\n')
+      const unseen = yield* Effect.flip(changes.pushHere(task.taskId, undefined, [{ repository: slug, head: tip }]))
+      assert.strictEqual((unseen as { _tag?: string })._tag, 'ChangedSinceSeen')
+      assert.notStrictEqual(git(remote, 'rev-parse', 'main'), more)
+      assert.deepStrictEqual(yield* changes.pushHere(task.taskId, undefined, [{ repository: slug, head: more }]), [
+        { branch: 'main', remote: 'origin/main' },
+      ])
       // The task's commit as it merged: credited, Althar its co-author.
-      assert.strictEqual(git(remote, 'rev-parse', 'main'), git(worktrees[0]?.path ?? '', 'rev-parse', 'HEAD'))
-      assert.notStrictEqual(git(remote, 'rev-parse', 'main'), head)
-      assert.include(git(remote, 'log', '-1', '--format=%B', 'main'), coAuthorLine)
-      assert.deepStrictEqual(yield* mergedOf, [{ repository: slug, name: basename(root), branch: 'main', remote: 'origin/main', ahead: 0 }])
+      assert.strictEqual(git(remote, 'rev-parse', 'main~1'), git(worktrees[0]?.path ?? '', 'rev-parse', 'HEAD'))
+      assert.notStrictEqual(git(remote, 'rev-parse', 'main~1'), head)
+      assert.include(git(remote, 'log', '-1', '--format=%B', 'main~1'), coAuthorLine)
+      assert.deepStrictEqual(yield* mergedOf, [{ ...stands, ahead: 0, tip: more }])
       assert.include(
         (yield* notices(task.threadId)).map((notice) => notice.title),
-        'Pushed main.',
+        'Pushed main, 2 commits.',
       )
       // The remote moved on meanwhile: it refuses, and says how to put it right.
       const elsewhere = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))

@@ -10,3 +10,4 @@ mod reader;
 mod spawner;
 mod stopping;
 mod support;
+mod terminal;

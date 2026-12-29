@@ -126,6 +126,8 @@ enum HostAct {
         message: Option<String>,
         #[serde(default)]
         after: u32,
+        #[serde(default)]
+        undone: bool,
     },
 }
 
@@ -221,12 +223,14 @@ impl FakeService {
                 status,
                 message,
                 after,
+                undone,
             } => {
                 let failure = FakeFailure {
                     retry_at,
                     status,
                     message,
                     after,
+                    undone,
                 };
                 self.fail_next(&method, reason, failure);
             }

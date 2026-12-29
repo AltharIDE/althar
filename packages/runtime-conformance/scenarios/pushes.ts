@@ -3,25 +3,25 @@ import type { ByHand } from '../src/process/home'
 import type { Put } from '../src/scenario/tables'
 
 const token = 'made-up-for-a-test'
-const folders = {
+export const folders = {
   api: { git: 'committed', files: { 'README.md': '# api\n' }, remotes: { origin: 'https://github.test/kestrel/api.git' } },
   // What the harness's GitHub keeps of it: where a push there goes.
   kestrel: { git: 'started' },
 } as const
-const at = '2026-12-01T09:00:00.000Z'
+export const at = '2026-12-01T09:00:00.000Z'
 const worktree = '$worktrees/api/retry-checkout/api'
 
 /** The person's own git reaches it too. */
-const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
+export const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
 /** A commit made in the task's worktree, of a file that says `text`. */
-const commits = (file: string, text: string, ...how: ReadonlyArray<string>): ReadonlyArray<ByHand> => [
+export const commits = (file: string, text: string, ...how: ReadonlyArray<string>): ReadonlyArray<ByHand> => [
   { write: `${worktree}/${file}`, text: `${text}\n` },
   { git: ['add', '-A'], at: worktree },
   { git: ['commit', '-q', ...how, '-m', text], at: worktree },
 ]
 
 /** A project with a task at work in a worktree of its own. */
-const atWork: Scenario['steps'] = [
+export const atWork: Scenario['steps'] = [
   { watch: [] },
   { call: 'ConnectToken', with: { product: 'github', token }, keep: 'connection' },
   { call: 'GrantWorkspaceFolder', with: { path: '$made.api' }, keep: 'folder' },
@@ -32,9 +32,9 @@ const atWork: Scenario['steps'] = [
 ]
 
 /** Agents' models are known, as they are once anyone looked: what names the reviewer of a change opened. */
-const models: Scenario['steps'][number] = { call: 'GetModels' }
+export const models: Scenario['steps'][number] = { call: 'GetModels' }
 /** The run its lead would have made of the task, over: what it committed is the person's to open. */
-const ran: ReadonlyArray<Put> = [
+export const ran: ReadonlyArray<Put> = [
   { into: 'workflow_definitions', row: { id: `wdef_${'1'.repeat(32)}`, name: 'by hand', created_at: at } },
   {
     into: 'workflow_versions',
@@ -62,8 +62,83 @@ const ran: ReadonlyArray<Put> = [
   },
 ]
 const task = { taskId: '$task.id' }
+/** A Ship an earlier Althar left under way on the task: at its review, which waits to begin where `waits`, or with no step yet. */
+const stranded = (id: string, waits: boolean): ReadonlyArray<Put> => {
+  const [projectId, digits] = ['$project.id', id.repeat(32)]
+  const under = { project_id: projectId }
+  const review: ReadonlyArray<Put> = [
+    {
+      into: 'nodes',
+      row: {
+        ...under,
+        id: `node_${digits}`,
+        execution_id: `wexe_${digits}`,
+        node_key: 'review',
+        type: 'agent',
+        added_in_revision: 1,
+        state: 'pending',
+        created_at: at,
+      },
+    },
+    {
+      into: 'node_attempts',
+      row: {
+        ...under,
+        id: `natt_${digits}`,
+        node_id: `node_${digits}`,
+        attempt_number: 1,
+        run_attempt_id: `ratt_${digits}`,
+        controller_generation: 1,
+        state: 'held',
+        hold_reason: 'machine_busy',
+        output: { place: { how: 'start' }, since: at },
+        admitted_at: at,
+      },
+    },
+  ]
+  return [
+    {
+      into: 'runs',
+      row: {
+        ...under,
+        id: `run_${digits}`,
+        task_id: '$task.id',
+        workflow_version_id: `wver_${'1'.repeat(32)}`,
+        policy_id: { lastOf: 'policies' },
+        state: 'running',
+        parameters: { steps: [{ key: 'implement', skipped: true }, { key: 'review' }, { key: 'publish' }], ships: { from: {}, heads: {} } },
+        created_at: at,
+      },
+    },
+    {
+      into: 'run_attempts',
+      row: {
+        ...under,
+        id: `ratt_${digits}`,
+        run_id: `run_${digits}`,
+        attempt_number: 1,
+        device_id: { lastOf: 'devices' },
+        controller_instance_id: { lastOf: 'runtime_instances' },
+        state: 'active',
+        started_at: at,
+      },
+    },
+    {
+      into: 'workflow_executions',
+      row: {
+        ...under,
+        id: `wexe_${digits}`,
+        run_id: `run_${digits}`,
+        workflow_version_id: `wver_${'1'.repeat(32)}`,
+        state: 'running',
+        created_at: at,
+      },
+    },
+    ...(waits ? review : []),
+  ]
+}
 /** The harness's GitHub has main as the person's folder does. */
-const started: ReadonlyArray<ByHand> = [
+export const started: ReadonlyArray<ByHand> = [
   { git: ['config', 'receive.denyCurrentBranch', 'ignore'], at: '$made.kestrel' },
   { git: ['push', '-q', '$made.kestrel', 'main'], at: '$made.api' },
 ]
@@ -123,6 +198,83 @@ export const pushes: ReadonlyArray<Scenario> = [
       { call: 'OpenChange', with: task },
       { call: 'OpenChange', with: task, refused: true },
       { do: 'advance', ms: 30_000 },
+    ],
+  },
+  {
+    name: 'a task’s branch merged into main here at the head the person saw, never over what they have there, and pushed after',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached] },
+      {
+        byHand: [
+          { git: ['fetch', '-q', '$made.kestrel', 'main:refs/remotes/origin/main'], at: '$made.api' },
+          { git: ['branch', '-q', '--set-upstream-to=origin/main', 'main'], at: '$made.api' },
+        ],
+      },
+      { byHand: [...commits('a.txt', 'one'), ...commits('README.md', '# api, retried')] },
+      { commitAt: worktree, keep: 'one' },
+      // Nothing of the task's is on main yet to push.
+      { call: 'PushHere', with: task },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'web', head: '$one' }] }, refused: true },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '0'.repeat(40) }] }, refused: true },
+      // The person has a change of their own to a file it changes, and a file where it puts one.
+      { byHand: [{ write: '$made.api/README.md', text: '# mine\n' }] },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      {
+        byHand: [
+          { git: ['checkout', '-q', '--', 'README.md'], at: '$made.api' },
+          { write: '$made.api/a.txt', text: 'mine\n' },
+        ],
+      },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      { byHand: [{ git: ['clean', '-q', '-f'], at: '$made.api' }] },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] } },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      // Where the person saw main isn't where it is.
+      { call: 'PushHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '0'.repeat(40) }] }, refused: true },
+      { call: 'PushHere', with: task },
+    ],
+  },
+  {
+    name: 'a task’s branch that conflicts with main here, merged with a merge commit once its lead has settled it',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: commits('README.md', '# api, retried') },
+      { commitAt: worktree, keep: 'one' },
+      {
+        byHand: [
+          { write: '$made.api/README.md', text: '# api, limited\n' },
+          { git: ['commit', '-qam', 'Limit'], at: '$made.api' },
+        ],
+      },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      { byHand: [{ git: ['merge', '-q', '-X', 'ours', '--no-edit', 'main'], at: worktree }] },
+      { byHand: [{ git: ['commit', '-q', '--allow-empty', '-m', 'Main went on'], at: '$made.api' }] },
+      { commitAt: worktree, keep: 'two' },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
+    ],
+  },
+  {
+    name: 'a Ship left waiting on a merged task, and one cut short before its first step, ended as Althar starts with nothing sent',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      models,
+      { beside: ran },
+      { call: 'OpenChange', with: task },
+      ...merged(1),
+      { byHand: commits('b.txt', 'two') },
+      { beside: stranded('2', true) },
+      { relaunch: 'quit' },
+      { beside: stranded('3', false) },
+      { relaunch: 'crash' },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
     ],
   },
   {

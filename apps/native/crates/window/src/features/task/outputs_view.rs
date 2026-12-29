@@ -1183,7 +1183,7 @@ impl<'a> Face<'a> {
                 self.button(
                     "push-here",
                     doing::PUSH_HERE,
-                    t.push_here(&merged),
+                    t.push_here(&merged, merged.iter().map(|one| one.ahead).sum()),
                     ButtonVariant::Signal,
                     move |_| outputs.push_here(),
                 )

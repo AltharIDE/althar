@@ -154,7 +154,8 @@ impl BitbucketCloud {
         change: &ChangeRequest,
         how: MergeHow,
     ) -> Result<(), ConnectorFailed> {
-        let now = self.read(repository, change.number).await?;
+        let now = self.read(repository, change.number).await;
+        let now = now.map_err(ConnectorFailed::nothing_done)?;
         // Bitbucket merges whatever the branch holds, so a push since is a 409, as GitHub's.
         if let (Some(seen), Some(head)) = (&change.head_sha, now.head())
             && !same_commit(head, seen)
@@ -164,7 +165,8 @@ impl BitbucketCloud {
             return Err(failed(Reason::Rejected, message).with_status(409));
         }
         let into = self.branch(&repository.path, &now.destination.branch.name);
-        let branch: Strategies = self.http.cached(&into).await?;
+        let branch: Result<Strategies, _> = self.http.cached(&into).await;
+        let branch = branch.map_err(ConnectorFailed::nothing_done)?;
         let strategy =
             bitbucket::strategy_of(&STRATEGIES, branch.allowed(), how.method, branch.chosen());
         let body = strategy.map_or(json!({}), |one| json!({ "merge_strategy": one }));

@@ -33,6 +33,7 @@ impl Reached {
             key,
             request,
             retryable: true,
+            again: None,
         }
     }
 }
@@ -139,6 +140,7 @@ impl Listening {
         if let Some(head) = &read.head_sha {
             after.set("headSha", head.as_str());
         }
+        after.set("target", read.target.as_str());
         if read.queued == Some(true) {
             after.set("queued", true);
         }

@@ -47,6 +47,7 @@ const MergeRefusal = OpenLiterals(
     'moved',
     'missing',
     'nothing',
+    'astray',
   ],
   'unknown',
 )
@@ -219,7 +220,8 @@ export const ErrorCode = OpenUnion(
     /**
      * A task's branch that can't merge here: why; the branch it would merge into, left out for the default branch; the
      * files in the way, by their path in the repository; and where none are named, what the runtime said it was about
-     * (a file, a submodule, a branch).
+     * (a file, a submodule, a branch). One of its pull requests that goes into another branch on its host (`astray`, that
+     * branch its `detail`) is named (`change`: PR #12).
      */
     Schema.Struct({
       _tag: Schema.Literal('CantMerge'),
@@ -227,6 +229,7 @@ export const ErrorCode = OpenUnion(
       into: Schema.optional(Schema.String),
       files: Schema.Array(Schema.String),
       detail: Schema.String,
+      change: Schema.optional(Schema.String),
     }),
     /**
      * A task's work on its worker that didn't reach its code host, so nothing of it ships, merges or is pushed, nor its

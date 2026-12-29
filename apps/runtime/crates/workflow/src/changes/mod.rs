@@ -5,21 +5,27 @@
 
 mod ahead;
 mod aside;
+mod askable;
 mod branch_moves;
 mod branches;
 pub mod checks;
 mod closing;
+mod cut_short;
 mod describing;
+mod destinations;
 pub mod follow_up_words;
 pub(crate) mod heard;
 mod holding;
+mod in_line;
 mod its_branch;
 pub mod keeping;
 mod kept;
 pub mod lead;
+pub mod local_merge;
 mod look;
 mod merged;
 pub mod merging;
+mod merging_here;
 mod next_branch;
 mod open_change;
 mod opening;
@@ -146,6 +152,7 @@ impl Changes {
             outside,
             every,
             locks: KeyedLock::default(),
+            branches: KeyedLock::default(),
             pace: PaceKept::default(),
         };
         Self(Arc::new(Inner {
@@ -186,13 +193,14 @@ impl Changes {
         });
     }
 
-    /// At launch, once the first screen is there: a worktree's move onto its next pull request's branch that a stop left
-    /// unrecorded is taken up, then what a turn cut short by the stop committed is held for Ship, as its end would have.
+    /// At launch, once the first screen is there: a worktree's move onto its next pull request's branch, and a merge here, that a
+    /// stop left unrecorded are taken up, then what a turn cut short by the stop committed is held for Ship, as its end would have.
     pub fn sweep(&self) {
         let (inner, listening) = (self.0.clone(), &self.0.listening);
         let gate = listening.after_open.clone();
         let sweeping = async move {
             inner.listening.take_all_up().await;
+            inner.listening.take_merges_up().await;
             inner.listening.hold_after_restart().await;
         };
         (listening.background).after_open("Changes.sweep", &listening.scope, gate, sweeping);
@@ -350,6 +358,48 @@ impl Changes {
                     (listening.background).fork("Changes.afterMerge", &listening.scope, following);
                 }
                 merged
+            },
+        )
+        .await
+    }
+
+    /// Merges here the task's repositories with no pull request, each at the head the person saw, by its slug; one merge here at a
+    /// time, whichever task's, as they move the same branches.
+    pub async fn merge_here(
+        &self,
+        cause: Cause,
+        task_id: String,
+        heads: Vec<(String, String)>,
+    ) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Changes.mergeHere",
+            task_id,
+            move |of, task_id| async move {
+                let listening = &of.listening;
+                let merging = listening.merge_here(&task_id, &heads);
+                listening.branches.with_lock("", merging).await
+            },
+        )
+        .await
+    }
+
+    /// Pushes the default branches the task merged into here to the remotes they follow, as the person would.
+    /// `heads`: where the person saw each, by its repository's slug, refused where one has moved since.
+    pub async fn push_here(
+        &self,
+        cause: Cause,
+        task_id: String,
+        heads: Option<Vec<(String, String)>>,
+    ) -> Result<(), Failed> {
+        self.asked(
+            cause,
+            "Changes.pushHere",
+            task_id,
+            move |of, task_id| async move {
+                let listening = &of.listening;
+                let pushing = listening.push_here(&task_id, heads.as_deref());
+                listening.branches.with_lock("", pushing).await
             },
         )
         .await

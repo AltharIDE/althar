@@ -1,5 +1,6 @@
 //! A task's head in its thread: what its rows alone say of it (`thread`, packages/runtime/src/read/queries/thread.ts).
 
+use althar_rt_place::setups::UNSET;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_wire::generated::AttachedFile;
@@ -214,9 +215,9 @@ fn moving(connection: &Connection, task_id: &str) -> Result<Option<Value>, ReadE
 fn folder(facts: &Facts<'_>, task_id: &str) -> Result<Option<&'static str>, ReadError> {
     let found: Option<(i64, i64, i64)> = first(
         facts.connection,
-        "SELECT count(*) AS total, coalesce(sum(state = 'cleaned'), 0) AS removed,
-        coalesce(sum(state = 'ready' AND access = 'write' AND cleaned_at IS NOT NULL AND setup IS NULL), 0) AS coming_back
-      FROM folders WHERE task_id = ?1 AND device_id = ?2",
+        &format!("SELECT count(*) AS total, coalesce(sum(state = 'cleaned'), 0) AS removed,
+        coalesce(sum(state = 'ready' AND access = 'write' AND cleaned_at IS NOT NULL AND {UNSET}), 0) AS coming_back
+      FROM folders w WHERE task_id = ?1 AND device_id = ?2"),
         [task_id, &facts.instance.device_id],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;

@@ -31,6 +31,7 @@ pub mod same_content;
 pub mod sign_in;
 pub mod ssh_hosts;
 pub mod stands_on;
+pub mod submodules;
 pub mod worktree_links;
 
 pub use failure::{GitFailed, GitFailure};

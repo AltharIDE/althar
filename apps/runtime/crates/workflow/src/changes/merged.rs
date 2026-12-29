@@ -228,6 +228,7 @@ impl Listening {
             key: format!("retarget:{}:{}", its.id, merged.url()),
             request: fields! { "number" => json_of(&snapshot.number()), "base" => into },
             retryable: true,
+            again: None,
         };
         let asked = host.edit_change(&repository, &now, &edit);
         let edited = self.outside.act(action, None, |_| true, asked).await?;

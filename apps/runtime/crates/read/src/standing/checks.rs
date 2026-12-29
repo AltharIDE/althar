@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use althar_kit::js::date_parse;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
+use rusqlite::Connection;
 use serde_json::Value;
 
 use super::facts::Facts;
@@ -562,8 +563,21 @@ pub fn appearing(
     url: &str,
     head: &str,
 ) -> Result<bool, ReadError> {
+    let pushed = pushed_unread(facts.connection, (task_id, url, head), false, None)?;
+    Ok(pushed.is_some_and(|pushed| facts.is_within(Some(&pushed), APPEAR)))
+}
+
+/// When a head whose checks may still show was pushed; none where they were found unreadable, or where its repository isn't
+/// known to have any: from the checks heard on its pull requests, or `known`. One no push was recorded of is new from
+/// `first_seen`, where that's said.
+pub fn pushed_unread(
+    connection: &Connection,
+    (task_id, url, head): (&str, &str, &str),
+    known: bool,
+    first_seen: Option<String>,
+) -> Result<Option<String>, ReadError> {
     let found: Option<(Option<String>, bool, bool)> = first(
-        facts.connection,
+        connection,
         &format!(
             "SELECT (SELECT min(p.observed_at) FROM observations p
         WHERE p.subject_type = 'external_link' AND p.subject_id = l.id AND p.kind = 'pushed'
@@ -576,10 +590,10 @@ pub fn appearing(
         (task_id, url, head),
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    let Some((Some(pushed), false, true)) = found else {
-        return Ok(false);
-    };
-    Ok(facts.is_within(Some(&pushed), APPEAR))
+    Ok(match found {
+        Some((pushed, false, has)) if has || known => pushed.or(first_seen),
+        _ => None,
+    })
 }
 
 /// Whether Althar no longer sees the checks on a task's pull request's head through: they have run longer than it waits for

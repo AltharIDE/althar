@@ -6,13 +6,15 @@ import { dbDiff, tablesNamed } from './dbDiff'
 import { type Difference, differencesIn } from './differences'
 import { alike, naming } from './normalize'
 import { transcriptOf } from './transcript'
-import { withoutReceipts } from './without'
+import { withoutObserved, withoutReceipts } from './without'
 
 /** A difference let be: where, `*` for anything, in one scenario or any, and why. */
 export interface Accepted {
   readonly at?: string
   /** Or what one runtime keeps receipts of asking outside Althar and the other doesn't: neither's are compared (`withoutReceipts`). */
   readonly receipts?: string
+  /** Or what one runtime observes for itself and the other doesn't, as `subject_type.kind`: neither's are compared (`withoutObserved`). */
+  readonly observed?: string
   readonly scenario?: string
   /** What the first runtime has there and what the other, as the report shows each, where only that is let be. */
   readonly one?: string
@@ -44,9 +46,11 @@ const lets = ({ at, scenario, one, other }: Accepted, name: string) => {
 
 /** Where two runs of a scenario differ, in what they answered, their feed, what their agents received, their stores and what they left on the disk. */
 export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray<Accepted> = accepted()): ReadonlyArray<Difference> => {
-  const receipts = new Set(letBe.flatMap((one) => (one.receipts === undefined || (one.scenario ?? name) !== name ? [] : [one.receipts])))
+  const left = (of: 'receipts' | 'observed') =>
+    new Set(letBe.flatMap((one) => (one[of] === undefined || (one.scenario ?? name) !== name ? [] : [one[of]])))
+  const [receipts, observed] = [left('receipts'), left('observed')]
   const read = (whole: Ran) => {
-    const ran = withoutReceipts(whole, receipts)
+    const ran = withoutObserved(withoutReceipts(whole, receipts), observed)
     const names = naming(ran)
     // The transcript first: the rows' new ids are named by where a client met them, where one did.
     const { answers, feed, agents } = transcriptOf(ran, names)

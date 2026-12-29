@@ -7,7 +7,8 @@ import { type Client, hearing, keptAfter, type Who } from '@althar/contracts/con
 import type { HostAct } from '@althar/connectors/testing'
 import type { TestAsk } from '@althar/contracts/testing'
 import { played, type Received, type Script, script } from '@althar/provider-adapters/testing'
-import { Context, Effect, Exit, Scope } from 'effect'
+import { Context, Effect, Exit, Scope, Stream } from 'effect'
+import { RpcSchema } from 'effect/rpc'
 
 import { type ByHand, homeOn } from '../process/home'
 import { CLOCK } from '../process/processServer'
@@ -79,6 +80,16 @@ const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unkn
   if (typeof value === 'object' && value !== null)
     return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, resolved(one, kept)]))
   return value
+}
+
+const dataOf = (piece: unknown) => (piece as { readonly data?: string } | undefined)?.data ?? ''
+
+/** What a stream gave, with what a terminal printed in one piece, however it came. */
+const joined = (given: ReadonlyArray<unknown>, more: unknown): ReadonlyArray<unknown> => {
+  const [before, printed] = [given.at(-1), more] as ReadonlyArray<{ readonly _tag?: string; readonly data?: string } | undefined>
+  return before?._tag === 'Data' && printed?._tag === 'Data'
+    ? [...given.slice(0, -1), { ...before, data: `${before.data}${printed.data}` }]
+    : [...given, more]
 }
 
 /** What came on a connection, message by message: the last call's answer, and what its streams gave. */
@@ -180,6 +191,35 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         })
       let feed = yield* watching([], yield* positions)
 
+      /** What a stream says on a connection of its own, until it says `until`, and no further, or to its end. */
+      const listened = (step: Extract<Step, { readonly call: string }>, payload: unknown): Effect.Effect<Given, unknown> =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const said = wire()
+            const client = yield* runtime.connect(step.as ?? 'person', said.heard)
+            const stream = (client[step.call] as unknown as (payload: unknown) => Stream.Stream<unknown, unknown>)(payload)
+            let given: ReadonlyArray<unknown> = []
+            /** The end of the words waited for, in the last of what it gave. */
+            const upTo = () => {
+              const at = step.until === undefined ? -1 : dataOf(given.at(-1)).indexOf(step.until)
+              return at === -1 ? undefined : at + (step.until?.length ?? 0)
+            }
+            const listening = Stream.runForEachWhile(stream, (one) =>
+              Effect.sync(() => {
+                given = joined(given, one)
+                return upTo() === undefined
+              }),
+            )
+            yield* Effect.exit(Effect.timeout(listening, UNTIL))
+            const end = upTo()
+            if (end !== undefined) return { answer: [...given.slice(0, -1), { _tag: 'Data', data: dataOf(given.at(-1)).slice(0, end) }] }
+            const ended = said.answer()
+            if (ended === undefined || ('answer' in ended && step.until !== undefined))
+              return yield* Effect.fail(new Error(`${scenario.name}: ${step.call} never said ${step.until}: ${JSON.stringify(given)}`))
+            return 'refused' in ended ? ended : { answer: given }
+          }),
+        )
+
       const take = (step: Step, index: number): Effect.Effect<Given, unknown> =>
         Effect.gen(function* () {
           if ('watch' in step) {
@@ -222,6 +262,12 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             .digest('hex')
             .slice(0, 32)
           const payload = { ...(command ? { commandId: `cmd_${id}` } : {}), ...(resolved(step.with ?? {}, kept) as object) }
+          if (rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema)) {
+            const given = yield* listened(step, payload)
+            if ('refused' in given !== (step.refused === true))
+              return yield* Effect.fail(new Error(`${scenario.name}, step ${index + 1}: ${step.call} gave ${JSON.stringify(given)}`))
+            return given
+          }
           const call = client[step.call] as unknown as (payload: unknown) => Effect.Effect<unknown, unknown>
           const asked = Effect.gen(function* () {
             // What the connection was told before is no answer to this call: one its client refuses would take it for its own.

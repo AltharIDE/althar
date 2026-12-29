@@ -37,8 +37,8 @@ use rusqlite::Connection;
 use super::bring_back::Folders;
 use super::on_disk;
 use super::room::Room;
+use crate::setups::Setups;
 
-pub use letting_go::tears_down;
 pub use moving::{MoveConsent, Moved};
 pub use placing::{Agreed, CheckoutConsent, CheckoutSeen, Placed};
 pub use returning::{Given, Settling};
@@ -56,6 +56,8 @@ pub struct Parts {
     pub worktree_root: PathBuf,
     pub room: Room,
     pub folders: Arc<Folders>,
+    /// What tears a worktree down before it goes.
+    pub setups: Setups,
 }
 
 /// Where tasks work: their worktrees and the person's checkouts.
@@ -67,6 +69,7 @@ pub struct Local {
     worktree_root: PathBuf,
     room: Room,
     folders: Arc<Folders>,
+    setups: Setups,
     /// One at a time for each checkout: taking it, and giving it back, read again under the lock, so the loop that gives
     /// settled tasks' checkouts back and a task that asks for one never both act on what they read before.
     checkouts: KeyedLock,
@@ -118,6 +121,7 @@ impl Local {
             worktree_root: parts.worktree_root,
             room: parts.room,
             folders: parts.folders,
+            setups: parts.setups,
             checkouts: KeyedLock::new(),
         }
     }

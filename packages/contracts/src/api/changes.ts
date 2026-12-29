@@ -150,8 +150,18 @@ export const ChangesApi = RpcGroup.make(
     { taskId: Schema.String, heads: Schema.Array(Schema.Struct({ repository: Schema.String, head: Schema.String })) },
     Schema.Void,
   ),
-  /** Pushes the default branches a task merged into here to the remotes they follow, with the person's own git sign-in. */
-  command('PushHere', { taskId: Schema.String }, Schema.Void),
+  /**
+   * Pushes the default branches a task merged into here to the remotes they follow, with the person's own git sign-in: all
+   * they hold, the person's own commits too. With the commit the person saw each at, it is refused where one has moved since.
+   */
+  command(
+    'PushHere',
+    {
+      taskId: Schema.String,
+      heads: Schema.optional(Schema.Array(Schema.Struct({ repository: Schema.String, head: Schema.String }))),
+    },
+    Schema.Void,
+  ),
   /**
    * Has a task's worker push its branch again, with the worker's own git
    * sign-in, and takes it into the workspace's copy: Try again, where the last

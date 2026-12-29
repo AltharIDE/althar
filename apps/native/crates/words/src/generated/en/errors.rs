@@ -146,6 +146,7 @@ pub(crate) const ERRORS: Errors = Errors {
             moved: crate::generated::en::errors::general::general_cant_merge_moved,
             missing: crate::generated::en::errors::general::general_cant_merge_missing,
             nothing: crate::generated::en::errors::general::general_cant_merge_nothing,
+            astray: crate::generated::en::errors::general::general_cant_merge_astray,
             unknown: crate::generated::en::errors::general::general_cant_merge_unknown,
         },
         not_in_workspace: ErrorsGeneralNotInWorkspace {
@@ -942,6 +943,14 @@ pub(crate) mod general {
     pub(crate) fn few_of(files: &[&str]) -> String {
         let names = files.iter().copied().map(|item| { let file = item; js::slice(file, (js::last_index_of(file, "/")) + 1.0, None) }).collect::<Vec<String>>();
         return crate::formats::EN_GB.list(&(if ((names.len() as f64)) <= 2.0 { names } else { { let mut list_1: Vec<String> = Vec::new(); list_1.extend((js::slice_of(names.as_slice(), 0.0, Some(2.0))).iter().map(String::as_str).map(|e_2| e_2.to_string())); list_1.push(format!("{} more", js::Num(((names.len() as f64)) - 2.0))); list_1 } }), ListType::Conjunction);
+    }
+
+    /// `errors.general.cantMerge.astray`
+    pub(crate) fn general_cant_merge_astray(arg0: &Merge<'_>) -> String {
+        let into = match arg0.into { Some(v) => v, None => "the default branch" };
+        let detail = arg0.detail;
+        let change = match arg0.change { Some(v) => v, None => "It" };
+        format!("{} goes into {}, not {}. Point it at {} on its host, then merge again.", change, detail, into, into)
     }
 
     /// `errors.general.cantMerge.busy`

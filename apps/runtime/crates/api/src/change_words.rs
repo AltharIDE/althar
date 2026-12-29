@@ -132,6 +132,7 @@ pub fn code_words(code: &Code) -> Option<String> {
             into,
             files,
             detail,
+            change,
         } => {
             let table = &general.cant_merge;
             let files: Vec<&str> = files.iter().map(String::as_str).collect();
@@ -139,6 +140,7 @@ pub fn code_words(code: &Code) -> Option<String> {
                 into: into.as_deref(),
                 files: &files,
                 detail,
+                change: change.as_deref(),
             };
             match why {
                 MergeRefusal::PullRequest => table.pull_request(),
@@ -153,6 +155,7 @@ pub fn code_words(code: &Code) -> Option<String> {
                 MergeRefusal::Moved => table.moved(of),
                 MergeRefusal::Missing => table.missing()?,
                 MergeRefusal::Nothing => table.nothing(of),
+                MergeRefusal::Astray => table.astray(of),
                 MergeRefusal::Unknown => return None,
             }
         }

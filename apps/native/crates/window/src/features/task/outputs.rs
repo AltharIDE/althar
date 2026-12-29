@@ -747,7 +747,17 @@ impl Outputs {
 
     /// Pushes what it merged here to the remotes its default branches follow.
     pub fn push_here(&self) {
-        self.on_task::<calls::PushHere>(doing::PUSH_HERE, json!({}), |_, _| {});
+        let Some(head) = self.head() else { return };
+        // Where the person sees each, so only that is sent: a workspace of the release before doesn't say.
+        let heads = head.task.merged.iter().filter_map(|one| {
+            Some(json!({ "repository": one.repository, "head": one.tip.as_ref()? }))
+        });
+        let heads: Vec<Value> = heads.collect();
+        let given = match heads.is_empty() {
+            true => json!({}),
+            false => json!({ "heads": heads }),
+        };
+        self.on_task::<calls::PushHere>(doing::PUSH_HERE, given, |_, _| {});
     }
 
     /// Pushes its branch, with the person's own git: each repository with a remote, at the head the person saw.

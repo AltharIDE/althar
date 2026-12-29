@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use althar_agents::processes::Processes;
+use althar_agents::system::Variables;
 use althar_connectors::code_hosts::branch_copy::{CopyMerge, CopyMerged, MergeInCopy};
 use althar_connectors::http::{Fetch, NoReply, Request, Response};
 use althar_connectors::model::{ChangeRequest, CheckState, Product};
@@ -27,6 +29,7 @@ use althar_rt_place::connections::{
 use althar_rt_place::going::NothingGoes;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::secrets::{InMemory, Secrets as _};
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::room::Room;
@@ -37,6 +40,7 @@ use althar_rt_store::{ActError, Artifacts, Config, Instance, Reads};
 use althar_rt_workflow::changes::lead::{Lead, Told};
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::failed::Failed;
+use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_web::Secret;
 use futures_util::future::BoxFuture;
 
@@ -195,6 +199,9 @@ pub struct Stage {
     pub host: Arc<FakeService>,
     pub lead: Arc<Recorder>,
     pub changes: Changes,
+    /// The merge line, which a test of it begins.
+    pub line: MergeLine,
+    pub queries: Queries,
 }
 
 /// A check called `test`, ended as `state` says.
@@ -222,18 +229,20 @@ impl Stage {
         });
         seed(&home, &change);
         let lead = Arc::new(Recorder::new(home.ledger.clone()));
-        let changes = begin(&home, &host, &lead).await;
+        let (changes, line, queries) = begin(&home, &host, &lead).await;
         Self {
             home,
             host,
             lead,
             changes,
+            line,
+            queries,
         }
     }
 
     /// Althar starts again.
     pub async fn starts_again(&mut self) {
-        self.changes = begin(&self.home, &self.host, &self.lead).await;
+        (self.changes, self.line, self.queries) = begin(&self.home, &self.host, &self.lead).await;
         self.home.background.settled().await;
     }
 
@@ -306,7 +315,11 @@ pub fn quiet_git(clock: SharedClock) -> Git {
     })
 }
 
-async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Changes {
+async fn begin(
+    home: &Home,
+    host: &Arc<FakeService>,
+    lead: &Arc<Recorder>,
+) -> (Changes, MergeLine, Queries) {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
         workspace_id: id("ws", 1),
@@ -323,6 +336,17 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         worktree_root: home.root().join("trees"),
         room: Room::default(),
     }));
+    let setups = Setups::new(setups::Parts {
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        launch: id("rt", 1).as_str().into(),
+        processes: Processes::new(&home.background, Variables::of_this_process()),
+        shell: None,
+        within: None,
+        teardown_within: None,
+        background: home.background.clone(),
+        scope: home.scope.child(),
+    });
     let local = Local::new(local::Parts {
         git: git.clone(),
         ledger: home.ledger.clone(),
@@ -330,6 +354,7 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         worktree_root: home.root().join("trees"),
         room: Room::default(),
         folders,
+        setups,
     });
     let config = Config {
         worktree_root: home.root().join("trees"),
@@ -373,12 +398,13 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
     })
     .await;
     let launch_id = id("rt", 1);
+    let queries = Queries::new(reading, reads.clone(), git.clone());
     let changes = Changes::new(changes::Parts {
         ledger: home.ledger.clone(),
-        connections,
+        connections: connections.clone(),
         git: git.clone(),
         clock: home.clock.shared(),
-        queries: Queries::new(reading, reads.clone(), git),
+        queries: queries.clone(),
         policies: Policies::new(home.ledger.clone(), reads, instance.clone()),
         follow_ups: FollowUps::new(
             home.ledger.clone(),
@@ -386,10 +412,10 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
             home.scope.child(),
             launch_id.clone(),
         ),
-        instance,
+        instance: instance.clone(),
         going: Arc::new(NothingGoes),
         lead: lead.clone(),
-        launch_id,
+        launch_id: launch_id.clone(),
         agents: Agents::new([]),
         models: Arc::new(|| Box::pin(async { Vec::new() })),
         local: Arc::new(local),
@@ -400,8 +426,21 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
     changes.reconcile().await;
     changes.begin();
     changes.sweep();
+    let line = MergeLine::new(line::Parts {
+        ledger: home.ledger.clone(),
+        instance,
+        launch_id,
+        connections,
+        git,
+        clock: home.clock.shared(),
+        changes: changes.clone(),
+        hears: Arc::new(NobodyHears),
+        background: home.background.clone(),
+        scope: home.scope.child(),
+        after_open: AfterOpen::immediate(),
+    });
     home.background.settled().await;
-    changes
+    (changes, line, queries)
 }
 
 /// A task at work with a pull request opened for it, listened to.

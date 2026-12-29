@@ -739,7 +739,10 @@ export function Outputs({
           ? {
               actions: (
                 <Button variant="signal" {...pressed(doing.pushHere)} onClick={onPushHere}>
-                  {text.pushHere(task.merged)}
+                  {text.pushHere(
+                    task.merged,
+                    task.merged.reduce((sum, one) => sum + one.ahead, 0),
+                  )}
                 </Button>
               ),
             }

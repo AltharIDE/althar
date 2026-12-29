@@ -23,6 +23,7 @@ mod marks;
 mod models;
 mod plans;
 mod presets;
+mod previews;
 mod projects;
 mod receipts;
 mod repositories;
@@ -69,12 +70,14 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{Lane, Live, ReadError};
 use althar_rt_workflow::changes::Changes;
 use althar_rt_workflow::folders::Cleanup;
+use althar_rt_workflow::line::MergeLine;
 use althar_rt_workflow::runs::checkouts::Checkouts;
 use althar_wire::server::Answered;
 use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
 pub use commands::ApiCommands;
+pub use previews::PreviewSockets;
 pub use router::Api;
 
 /// The folders of this computer a call may name, each by the grant the person's choice of it made.
@@ -134,6 +137,8 @@ pub struct Services {
     pub cleanup: Cleanup,
     /// The tasks' changes on their code hosts, listened to.
     pub changes: Changes,
+    /// Merges the person asked for, each waiting for its checks and its turn.
+    pub merge_line: MergeLine,
     /// The person's connections to code hosts and trackers.
     pub connections: Connections,
     /// The folders granted this launch.
@@ -142,6 +147,8 @@ pub struct Services {
     pub going: Arc<dyn Going>,
     /// What the person runs of their projects, as it goes on.
     pub launches: Launches,
+    /// The connections windows keep open to what runs on workers serve.
+    pub previews: PreviewSockets,
     /// What is fetched from the repositories' hosts, and what there is there to run.
     pub fetches: Fetches,
     /// The agents: their programs, the person's accounts of each, and the models they offer.

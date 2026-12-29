@@ -9,6 +9,7 @@ import { TaskRefused } from '../../kit/errors/errors'
 import { makeScratch } from './firstWrite'
 import { branchExists, commitOf, git, restoreDetachedWorktree, restoreWorktree } from '../../kit/git/git'
 import { RuntimeConfig } from '../../store/instance/config'
+import { setUpOf } from '../launches/setups'
 import { roomFor } from './room'
 import { Instance } from '../../store/instance/instance'
 import { change, fact, timestamp } from '../../store/records/records'
@@ -214,11 +215,10 @@ export const folderOf = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const instance = yield* Instance
-    const [standing] = yield* sql<{ total: number; removed: number; comingBack: number }>`
-      SELECT count(*) AS total, coalesce(sum(state = 'cleaned'), 0) AS removed,
-        coalesce(sum(state = 'ready' AND access = 'write' AND cleaned_at IS NOT NULL AND setup IS NULL), 0) AS coming_back
+    const folders = yield* sql<{ state: string; back: number; setup: string | null }>`
+      SELECT state, (state = 'ready' AND access = 'write' AND cleaned_at IS NOT NULL) AS back, setup
       FROM folders WHERE task_id = ${taskId} AND device_id = ${instance.deviceId}`
-    if (standing === undefined || standing.total === 0) return undefined
-    if (standing.removed === standing.total) return 'removed' as const
-    return standing.comingBack > 0 ? ('returning' as const) : undefined
+    if (folders.length === 0) return undefined
+    if (folders.every((folder) => folder.state === 'cleaned')) return 'removed' as const
+    return folders.some((folder) => folder.back === 1 && setUpOf(folder.setup) === null) ? ('returning' as const) : undefined
   })

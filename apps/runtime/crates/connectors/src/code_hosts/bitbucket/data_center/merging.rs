@@ -173,7 +173,7 @@ impl BitbucketDataCenter {
         let can = match self.http.get::<DataCenterMerge>(&merge).await {
             Ok(can) if can.can_merge => return refused,
             Ok(can) => can,
-            Err(failed) => return failed,
+            Err(failed) => return failed.nothing_done(),
         };
         let vetoes = can.vetoes.unwrap_or_default().into_iter();
         let words = vetoes.filter_map(|veto| veto.detail.or(veto.summary));
@@ -193,7 +193,8 @@ impl BitbucketDataCenter {
         how: MergeHow,
     ) -> Result<ChangeRequest, ConnectorFailed> {
         let at = self.pull(repository, change.number);
-        let now: PullAnswer = self.http.get(&at).await?;
+        let now: Result<PullAnswer, _> = self.http.get(&at).await;
+        let now = now.map_err(ConnectorFailed::nothing_done)?;
         // The head Althar last saw, or a 409 as GitHub's; the version read guards the moment between.
         if let (Some(seen), Some(head)) = (&change.head_sha, now.head())
             && head != seen
@@ -207,7 +208,8 @@ impl BitbucketDataCenter {
             return Err(failed(Reason::Rejected, message).with_status(409));
         }
         let settings = format!("{}/settings/pull-requests", self.base(repository));
-        let settings: Settings = self.http.cached(&settings).await?;
+        let settings: Result<Settings, _> = self.http.cached(&settings).await;
+        let settings = settings.map_err(ConnectorFailed::nothing_done)?;
         let (enabled, chosen) = settings.strategies();
         let strategy = bitbucket::strategy_of(&STRATEGIES, &enabled, how.method, chosen.as_deref());
         let body = strategy.map_or(json!({}), |one| json!({ "strategyId": one }));

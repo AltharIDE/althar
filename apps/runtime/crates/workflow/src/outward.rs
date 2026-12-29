@@ -3,18 +3,20 @@
 //! intended; then the call is made, outside any transaction; then the receipt is confirmed with what came back, or marked
 //! failed, or uncertain when the answer was lost. The same action asked for again, by its key, gets the confirmed answer
 //! without calling again. One whose earlier answer was lost is called again only if calling again can't do it twice
-//! (`retryable`), such as opening a change, which adopts one already open; anything else stays uncertain for the person.
+//! (`retryable`), such as opening a change, which adopts one already open, or once its service has been read as not having
+//! done it for a while (`again`), such as a merge; anything else stays uncertain for the person.
 //!
 //! One cut short while it is asked, as by the runtime closing, stays intended: nobody knows whether its service did it, so
 //! it is as uncertain as one whose answer was lost.
 
 use std::future::Future;
+use std::time::Duration;
 
 use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_domain::{AggregateType, kinds};
 use althar_kit::clock::iso_of_millis;
 use althar_kit::errors::ErrorCode;
-use althar_kit::js;
+use althar_kit::js::{self, date_parse};
 use althar_record::json::Json;
 use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_store::reads::{first, rows};
@@ -53,6 +55,15 @@ pub struct Action {
     /// What is asked, for the record: never a secret.
     pub request: Json,
     pub retryable: bool,
+    pub again: Option<Again>,
+}
+
+/// When something its service was read just now as not having done is asked for again: once `after` has passed since it was
+/// last asked, whatever became of the answer, unless the one kept says it is `done` for good. Before that it may still land.
+#[derive(Clone, Copy, Debug)]
+pub struct Again {
+    pub after: Duration,
+    pub done: fn(&Json) -> bool,
 }
 
 /// Whether what it was wanted for still stands, read in the transaction that records its intent: failing, nothing is
@@ -69,8 +80,8 @@ enum Begun {
 
 /// Whether a failure leaves it unknown if the service did it: the answer, not the request, was lost, or came back in a shape
 /// Althar couldn't read, which a service that did it may send as well as one that didn't.
-fn lost(failed: &ConnectorFailed) -> bool {
-    matches!(failed.reason, Reason::Unreachable | Reason::InvalidResponse)
+pub(crate) fn lost(failed: &ConnectorFailed) -> bool {
+    !failed.undone && matches!(failed.reason, Reason::Unreachable | Reason::InvalidResponse)
 }
 
 impl Outside {
@@ -219,28 +230,34 @@ fn begin(
     action: &Action,
     stands: Option<Stands>,
 ) -> Result<Begun, ActError> {
-    let earlier: Option<(String, Option<String>)> = writing.read(|connection| {
+    let at = writing.timestamp()?;
+    let earlier: Option<(String, Option<String>, String)> = writing.read(|connection| {
         let kept = first(
             connection,
-            "SELECT state, response FROM mutation_receipts WHERE idempotency_key = ?1 AND project_id = ?2
+            "SELECT state, response, created_at FROM mutation_receipts WHERE idempotency_key = ?1 AND project_id = ?2
                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
             [&action.key, &action.project_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         );
         kept.map_err(ActError::from)
     })?;
-    match earlier {
-        Some((state, response)) if state == "confirmed" => {
-            let kept = response.and_then(|kept| Json::parse(&kept).ok());
+    if let Some((state, response, asked)) = earlier.filter(|(state, ..)| state != "failed") {
+        let kept = response.and_then(|kept| Json::parse(&kept).ok());
+        let since = date_parse(&asked).map(|asked| writing.millis() - asked);
+        let undone = action.again.is_some_and(|again| {
+            since.is_some_and(|since| since >= again.after.as_millis() as i64)
+                && !kept.as_ref().is_some_and(again.done)
+        });
+        if !undone && state == "confirmed" {
             return Ok(Begun::Done(kept.unwrap_or(Json::Null)));
         }
-        Some((state, _)) if state != "failed" && !action.retryable => return Ok(Begun::Uncertain),
-        _ => {}
+        if !undone && !action.retryable {
+            return Ok(Begun::Uncertain);
+        }
     }
     if let Some(stands) = stands {
         stands(writing)?;
     }
-    let at = writing.timestamp()?;
     let lease = iso_of_millis(writing.millis() + LEASE_MILLIS);
     let work = writing.id::<kinds::WorkItem>()?;
     writing.insert(&set!("work_items";

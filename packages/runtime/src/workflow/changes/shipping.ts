@@ -23,6 +23,7 @@ import {
   sourceOf,
 } from './changeRecords'
 import { isOnItsBranch } from './itsBranch'
+import { strayedFrom } from './destinations'
 import type { Connections } from '../../connections/connections'
 import { ChangedSinceSeen, GitFailed, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
@@ -659,7 +660,9 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * Where a task's change stands, by repository, as settling it reads it:
    * the pull requests still open or closed, each repository's latest,
    * and the repositories with none whose branch's head isn't in their
-   * default branch, here or on its remote. A pull request kept that doesn't read fails it: what isn't known isn't merged.
+   * default branch, here or on its remote; and each change's whose pull
+   * request merged where its work isn't to go (`strayedFrom`). A pull request kept that doesn't read fails it: what isn't
+   * known isn't merged.
    */
   const mergeOf = (taskId: string) =>
     Effect.gen(function* () {
@@ -694,11 +697,17 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         ).pipe(Effect.orElseSucceed(() => ''))
         if (head === '' || !(yield* inBranchOrItsRemote(repository.root, head, repository.base))) unmerged.push(repository.name)
       }
+      const astray: Array<string> = []
+      for (const one of seen) {
+        const into = one.state === 'merged' ? yield* strayedFrom(taskId, one, seen) : null
+        if (into !== null) astray.push(`${nameOf(one)} went into ${one.target}, not ${into}`)
+      }
       return {
         repositories,
         open,
         unmerged,
-        merged: latest.length > 0 && open.length === 0 && unmerged.length === 0,
+        astray,
+        merged: latest.length > 0 && open.length === 0 && unmerged.length === 0 && astray.length === 0,
         someMerged: seen.some((one) => one.state === 'merged'),
       }
     })
@@ -723,13 +732,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         ([run]) => run !== undefined,
       )
       if (yield* working) return yield* touchCard(taskId)
-      const { open, unmerged, someMerged } = yield* mergeOf(taskId)
+      const { open, unmerged, astray, someMerged } = yield* mergeOf(taskId)
       // Commits after a merged pull request are in none yet: a new one takes them.
       const after =
         open.length > 0
           ? []
           : (yield* unshippedWhole(taskId)).flatMap((one) => (one.change === null ? [] : [{ ...one, change: one.change }]))
-      if (open.length > 0 || unmerged.length > 0 || after.length > 0) {
+      if (open.length > 0 || unmerged.length > 0 || astray.length > 0 || after.length > 0) {
         // Abandoned, it is nobody's to finish: nothing is said. Nor where nothing of it merged yet, as when Ship opened another
         // of its changes' pull requests: what is open is said where one merged and the rest are still to go.
         if (task.state === 'abandoned') return
@@ -739,6 +748,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           ...(unmerged.length === 0
             ? []
             : [unmerged.length === 1 ? `${unmerged[0]} isn't merged` : `${countOf(unmerged.length, 'pull request')} aren't merged`]),
+          ...astray,
           ...(after.length === 0 ? [] : [`${commitsWord(after.reduce((sum, one) => sum + one.commits.length, 0))} in no pull request`]),
         ].join(', ')}.`
         const notice = { source: 'runtime', severity: 'info', title } as const

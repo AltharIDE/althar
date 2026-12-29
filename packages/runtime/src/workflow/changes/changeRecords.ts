@@ -429,10 +429,11 @@ export const checksFailed = (failing: ReadonlyArray<string>) =>
 /** Some of something, counted: "1 pull request", "2 pull requests". */
 export const countOf = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`)
 
-/** What was pushed, by its branch where there was one, or how many. */
-export const pushedWords = (branches: ReadonlyArray<string>) => {
+/** What was pushed, by its branch where there was one, or how many; and the commits that went, where they are counted. */
+export const pushedWords = (branches: ReadonlyArray<string>, commits: number | null = null) => {
   const unique = [...new Set(branches)]
-  return unique.length === 1 ? `Pushed ${unique[0]}.` : `Pushed ${unique.length} branches.`
+  const what = unique.length === 1 ? unique[0] : `${unique.length} branches`
+  return commits === null || commits === 0 ? `Pushed ${what}.` : `Pushed ${what}, ${countOf(commits, 'commit')}.`
 }
 
 /** Files named in a sentence, the first few. */

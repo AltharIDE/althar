@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use althar_connectors::errors::{ConnectorFailed, Reason};
-use althar_connectors::model::{ChangeRequest, ChangeState};
+use althar_connectors::model::{ChangeRequest, ChangeState, LeftQueue};
 use althar_kit::errors::{ChangedSinceSeenWhat, ErrorCode, ShipRefusal};
 use althar_record::rusqlite::Connection;
 use althar_record::{Writing, fields};
@@ -24,10 +24,11 @@ use super::records::{Link, links_of};
 use super::turns::Listening;
 use crate::conflicts::rounds::is_under_way;
 use crate::failed::Failed;
+use crate::outward::Again;
 
 /// How often a merge its host took but hasn't landed is asked about, and how many times.
 pub const LANDING_EVERY: Duration = Duration::from_secs(2);
-const LANDING_TURNS: usize = 30;
+const LANDING_TURNS: u32 = 30;
 
 /// What is done once a merge is let go of the task, so what was said on it last is heard after it is settled, not before.
 pub(super) enum After {
@@ -35,6 +36,16 @@ pub(super) enum After {
     Merged(Link),
     /// Taken by its host, but not landed yet.
     Taken(Link),
+}
+
+/// The commits here that a merge of a pull request as it stands would leave out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftOut {
+    Nothing,
+    /// They wait for Ship.
+    ForShip,
+    /// Althar was to send them, and hasn't.
+    Unsent,
 }
 
 fn moved() -> Failed {
@@ -109,16 +120,31 @@ impl Listening {
         self.merge_one(&on, head, without_queue, after).await
     }
 
-    /// Refuses one with commits here that merging it as it stands would leave out: those that wait for Ship, which Ship alone
-    /// sends, and those the project's rules have Althar send, which its lead's turn left. Where the rules leave a push to the
-    /// person, their Merge is their word for it without them.
+    /// Refuses one with commits here that merging it as it stands would leave out.
     async fn leaves_nothing(&self, on: &Reached) -> Result<(), Failed> {
+        match self.left_out(on).await? {
+            LeftOut::Nothing => Ok(()),
+            LeftOut::ForShip => {
+                let why = ShipRefusal::Held;
+                Err(ErrorCode::ShipRefused { why }.into())
+            }
+            LeftOut::Unsent => {
+                let what = Some(ChangedSinceSeenWhat::Branch);
+                Err(ErrorCode::ChangedSinceSeen { what }.into())
+            }
+        }
+    }
+
+    /// The commits here that merging one as it stands would leave out: those that wait for Ship, which Ship alone sends, and
+    /// those the project's rules have Althar send, which its lead's turn left. Where the rules leave a push to the person,
+    /// their Merge is their word for it without them.
+    pub(super) async fn left_out(&self, on: &Reached) -> Result<LeftOut, Failed> {
         let (task_id, url) = (on.link.task_id.as_str(), on.seen.url());
         let Some(folder) = self.worktree_of(task_id, url).await? else {
-            return Ok(());
+            return Ok(LeftOut::Nothing);
         };
         if !folder.path.exists() {
-            return Ok(());
+            return Ok(LeftOut::Nothing);
         }
         let (project, at) = (on.link.project_id.clone(), url.to_owned());
         let sent = self
@@ -131,11 +157,10 @@ impl Listening {
             _ => None,
         };
         if folder.held_at.is_some() {
-            let why = ShipRefusal::Held;
-            return match count {
-                Some(0) => Ok(()),
-                _ => Err(ErrorCode::ShipRefused { why }.into()),
-            };
+            return Ok(match count {
+                Some(0) => LeftOut::Nothing,
+                _ => LeftOut::ForShip,
+            });
         }
         // One Althar can't send as it is waits for the person, as does what is on another branch in its folder.
         if count.unwrap_or_default() == 0
@@ -143,10 +168,9 @@ impl Listening {
             || self.branch_in(&folder.path).await?.as_deref() != Some(folder.branch.as_str())
             || !self.sends(task_id, &on.link.project_id).await?
         {
-            return Ok(());
+            return Ok(LeftOut::Nothing);
         }
-        let what = Some(ChangedSinceSeenWhat::Branch);
-        Err(ErrorCode::ChangedSinceSeen { what }.into())
+        Ok(LeftOut::Unsent)
     }
 
     /// Whether Althar would send what the task's lead left on its branch: its project's rules say so, and neither its lead, at a
@@ -201,7 +225,7 @@ impl Listening {
     ) -> Result<(), Failed> {
         let (host, repository) = (on.host.as_ref(), &on.repository);
         let read = host.change(repository, on.seen.number(), true).await?;
-        if read.state != ChangeState::Open {
+        if read.state != ChangeState::Open || read.left_queue == Some(Some(LeftQueue::Merged)) {
             return self.look(&on.link).await.map(|_| ());
         }
         // Put in its merge queue from outside Althar before a turn heard it, it isn't merged again.
@@ -211,6 +235,7 @@ impl Listening {
         if read.head_sha.as_deref() != Some(head) {
             return Err(moved());
         }
+        self.goes_home(on, &read).await?;
         let ready = match read.draft {
             true => self.ready(on, read).await?,
             false => read,
@@ -235,6 +260,11 @@ impl Listening {
         };
         let mut merging = on.action("merge", key, request);
         merging.retryable = false;
+        // Read open just now, and in no queue: a merge asked for before this long, whatever became of the answer, didn't land.
+        merging.again = Some(Again {
+            after: LANDING_EVERY * LANDING_TURNS,
+            done: |kept| kept.text_of("state") == Some("merged"),
+        });
         let asking = async {
             if without_queue {
                 match host.merge_without_queue(repository, &seen) {

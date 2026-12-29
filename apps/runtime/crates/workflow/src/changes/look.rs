@@ -37,6 +37,9 @@ const RULES_EVERY: i64 = 5 * 60_000;
 /// How many reads a merge-queue send-back waits for its host to confirm the queue's build before it is told without.
 const QUEUE_WAITS: i64 = 5;
 
+/// Kept once a lead was told of a send-back there was nobody to tell of as it was heard.
+const QUEUE_TOLD: &str = "queue_told";
+
 /// A pull request being looked at, through its connection.
 pub(super) struct Look<'a> {
     pub of: &'a Listening,
@@ -69,16 +72,15 @@ struct Queueing {
 }
 
 impl Queueing {
-    /// `hears` is whether a lead can be told of a send-back: until one can, it waits.
-    fn of(before: &Snapshot, now: &ChangeRequest, hears: bool) -> Self {
+    fn of(before: &Snapshot, now: &ChangeRequest) -> Self {
         let open = now.state == ChangeState::Open;
         let was = before.is("queued") && open;
         let out = was && now.queued == Some(false);
         let lands = out && now.left_queue == Some(Some(LeftQueue::Merged));
         let leaving = out && !lands;
-        let unconfirmed =
-            now.queue_unconfirmed == Some(true) && before.times("queueWaits") < QUEUE_WAITS;
-        let waits = leaving && (unconfirmed || !hears);
+        let waits = leaving
+            && now.queue_unconfirmed == Some(true)
+            && before.times("queueWaits") < QUEUE_WAITS;
         Self {
             entered: !before.is("queued") && open && now.queued == Some(true),
             left: leaving && !waits,
@@ -180,6 +182,23 @@ impl Listening {
     }
 }
 
+/// Whether a send-back from its queue, its `left`th, was kept and its lead not told: by a look that never ended, or with nobody to
+/// tell then.
+fn queue_untold(connection: &Connection, link_id: &str, left: i64) -> Result<bool, ReadError> {
+    let id = format!("queue_left:{left}");
+    if heard::unfinished(connection, link_id, "queue_left", &id)? {
+        return Ok(true);
+    }
+    let untold: Option<i64> = first(
+        connection,
+        "SELECT 1 FROM observations WHERE subject_type = 'external_link' AND subject_id = ?1 AND kind = 'queue_left'
+          AND json_extract(payload, '$.id') = ?2 AND json_extract(payload, '$.untold') = 1 LIMIT 1",
+        [link_id, &id],
+        |row| row.get(0),
+    )?;
+    Ok(untold.is_some() && heard::heard_at(connection, link_id, QUEUE_TOLD, &id)?.is_none())
+}
+
 /// Whether a pull request's change waits for another of its task's to merge.
 fn waits_for_another(connection: &Connection, task_id: &str, url: &str) -> Result<bool, ReadError> {
     let waits: Option<i64> = first(
@@ -233,7 +252,7 @@ impl Look<'_> {
             }
             None => ChecksRead::as_before(before),
         };
-        let queueing = Queueing::of(before, now, hears);
+        let queueing = Queueing::of(before, now);
         // What merging needs, read again where anything happened on it, its head moved, or it was read a while ago (DEV-204).
         let outcome = |sum: Option<&ChecksSum>| sum.map(|sum| sum.outcome);
         let happened = spoke
@@ -245,16 +264,14 @@ impl Look<'_> {
             Some(Rules { kept, fresh: true }) => kept,
             _ => self.rules(before, now, happened).await?.kept,
         };
-        // Told of a send-back an earlier look kept and never ended, its lead still is.
+        // Told of a send-back an earlier look kept and never ended, or that nobody could be told of, its lead still is.
         let left = before.times("leftQueue") + i64::from(queueing.left);
         let id = self.link.id.clone();
         let untold = hears
             && now.state == ChangeState::Open
             && now.queued == Some(false)
             && self
-                .read(move |connection| {
-                    heard::unfinished(connection, &id, "queue_left", &format!("queue_left:{left}"))
-                })
+                .read(move |connection| queue_untold(connection, &id, left))
                 .await?;
         let leaves = queueing.left || untold;
         let queued = self.queue_detail(now, leaves).await;
@@ -272,7 +289,7 @@ impl Look<'_> {
         if queueing.stays {
             after.set("queued", true);
         }
-        if queueing.waits && now.queue_unconfirmed == Some(true) {
+        if queueing.waits {
             after.set("queueWaits", before.times("queueWaits") + 1);
         }
         if queueing.left || before.json().get("leftQueue").is_some() {
@@ -281,6 +298,8 @@ impl Look<'_> {
         let leaving = Leaving {
             why: now.left_queue.flatten(),
             times: left,
+            hears,
+            owed: untold,
             detail: queued,
             base: self.repository.default_branch.clone(),
             target: now.target.clone(),
@@ -313,6 +332,11 @@ impl Look<'_> {
             held,
         };
         self.follow_up(&looked, &checks, lead).await?;
+        if untold {
+            let id = format!("queue_left:{left}");
+            self.hear(QUEUE_TOLD, id, Json::Fields(Vec::new()), None)
+                .await?;
+        }
         let settled = !after.is_open();
         let link = self.link.clone();
         let ending = move |writing: &Writing<'_>| look_ended(writing, &link, cursor, settled);

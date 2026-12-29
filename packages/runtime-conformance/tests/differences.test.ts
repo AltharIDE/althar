@@ -81,6 +81,12 @@ describe('two runs compared', () => {
       const letBe = [{ receipts: 'rerun_check', reason: 'Said here.' }]
       assert.deepStrictEqual(compare(scenario.name, one, asked, letBe), [])
       assert.isAbove(compare(scenario.name, one, withReceipt(other, 'open_change'), letBe).length, 0)
+
+      // And what one observes for itself, by its kind.
+      const seen = withRows(other, 'observations', (rows) => [...rows, { id: 'obs_x', subject_type: 'merge_line', kind: 'gone' }])
+      assert.isAbove(placesOf(one, seen).length, 0)
+      assert.deepStrictEqual(compare(scenario.name, one, seen, [{ observed: 'merge_line.gone', reason: 'Said here.' }]), [])
+      assert.isAbove(compare(scenario.name, one, seen, [{ observed: 'merge_line.landed', reason: 'Said here.' }]).length, 0)
     }),
   )
 

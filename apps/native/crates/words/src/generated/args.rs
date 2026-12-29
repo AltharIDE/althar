@@ -10,6 +10,7 @@ pub struct Merge<'a> {
     pub into: Option<&'a str>,
     pub files: &'a [&'a str],
     pub detail: &'a str,
+    pub change: Option<&'a str>,
 }
 
 /// A service, by its name (GitHub, Linear), and the last line it said, or empty.

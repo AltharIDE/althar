@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { ConnectorFailed } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, Effect, Layer, Option } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
@@ -108,6 +108,13 @@ export interface AskedAction {
    * done, and otherwise it is done again, under a receipt of its own.
    */
   readonly recurs?: boolean
+  /**
+   * How long a call whose answer was lost may still land. Past it, one a
+   * fresh read shows not done, and ready to take, is asked for anew: else
+   * the lost answer of one word would refuse every word after it. Without
+   * it, only `absent` says so.
+   */
+  readonly landsWithin?: Duration.Duration
   /** Only ActionNotPerformed proves a refusal did not write; other errors require read-back. */
   readonly act: (fresh: FreshAction) => Effect.Effect<AskedResult, ToolRefused | ActionNotPerformed>
 }
@@ -697,7 +704,8 @@ export class Errands extends Context.Service<
               idempotencyKey: string
               state: string
               response: string | null
-            }>`SELECT id, work_item_id, idempotency_key, state, response FROM mutation_receipts WHERE project_id = ${access.projectId} AND (idempotency_key = ${base} OR idempotency_key LIKE ${`${base}#%`}) ORDER BY created_at DESC, rowid DESC LIMIT 1`
+              createdAt: string
+            }>`SELECT id, work_item_id, idempotency_key, state, response, created_at FROM mutation_receipts WHERE project_id = ${access.projectId} AND (idempotency_key = ${base} OR idempotency_key LIKE ${`${base}#%`}) ORDER BY created_at DESC, rowid DESC LIMIT 1`
             if (receipt !== undefined) key = receipt.idempotencyKey
             const finish = (answer: string, head: string | undefined) =>
               sql.withTransaction(
@@ -774,7 +782,11 @@ export class Errands extends Context.Service<
               key = `${base}#${receipt.id}`
               receipt = undefined
             }
-            if (receipt !== undefined && receipt.state !== 'failed' && fresh.state !== 'done' && fresh.state !== 'absent')
+            const gone =
+              receipt !== undefined &&
+              action.landsWithin !== undefined &&
+              (yield* Clock.currentTimeMillis) - Date.parse(receipt.createdAt) >= Duration.toMillis(action.landsWithin)
+            if (receipt !== undefined && receipt.state !== 'failed' && fresh.state !== 'done' && fresh.state !== 'absent' && !gone)
               return yield* refused(
                 'The earlier answer was lost. Read back whether it happened or is still in flight; it will not be acted on twice.',
               )

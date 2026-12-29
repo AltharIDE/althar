@@ -33,7 +33,7 @@ import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parame
 import { change, fact, timestamp } from '../../store/records/records'
 import { type CheckoutHold, type Place, type RunRow, type Store, type StuckInfo, waitingOf } from './runRecords'
 import type { Sessions } from '../../sessions/sessions'
-import { Setups } from '../../workspace/launches/setups'
+import { setUpOf, Setups } from '../../workspace/launches/setups'
 import { localRefusal, makeTaskPlaces, placementRefused, placesWaiting } from '../../workspace/workers/taskPlaces'
 import { summarize, toolRefusalWords, words } from '../../store/words/words'
 import { ToolRefused } from '../../kit/errors/toolErrors'
@@ -567,8 +567,12 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
         if (moved.kind === 'moved') {
           yield* sql.withTransaction(moveTo(taskId, to, actorId))
           yield* sessions.moved(thread.id)
-          if (to === 'worktree') yield* (yield* Setups).begin(taskId)
         }
+        // A new worktree is set up; so is one torn down to move, which stays after all.
+        const undone = yield* sql<{ setup: string | null }>`
+            SELECT setup FROM folders WHERE task_id = ${taskId} AND state = 'ready' AND kind IS NULL`
+        const stays = moved.kind !== 'moved' && undone.some(({ setup }) => setup !== null && setUpOf(setup) === null)
+        if ((to === 'worktree' && moved.kind === 'moved') || stays) yield* (yield* Setups).begin(taskId)
         yield* touchCard(taskId)
         return moved
       })

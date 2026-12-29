@@ -252,6 +252,8 @@ export const cantMerge = (slug: string, error: CantMerge) => {
       return `${slug} has no ${error.detail} here to merge into.`
     case 'nothing':
       return `${slug} has nothing to merge: its work is already in ${into}.`
+    case 'astray':
+      return `${error.change ?? 'Its pull request'} goes into ${error.detail} on its host, not ${into}, so its work would go nowhere. It is pointed at ${into} there first, then merged.`
   }
 }
 

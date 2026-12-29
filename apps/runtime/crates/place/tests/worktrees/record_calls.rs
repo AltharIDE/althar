@@ -3,12 +3,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use althar_agents::processes::Processes;
+use althar_agents::system::Variables;
 use althar_domain::MovePolicy;
 use althar_git::Git;
 use althar_kit::background::{AfterOpen, Background, Scope};
 use althar_kit::clock::{Clock as _, SystemClock};
 use althar_record::{Ledger, Making, Options, Store};
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bases_found::find_bases_again;
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::first_write::{Writes, branch_on_first_write, unbranched};
@@ -87,7 +91,8 @@ fn launch(git: &Git, file: &Path, worktree_root: PathBuf, rows: &[String]) -> La
     let scope = Scope::new();
     // Its own look at the links is left out: a case asks for it.
     let (gate, _) = AfterOpen::gate();
-    let mends = repair.begin(&Background::new(clock), &scope, gate);
+    let background = Background::new(clock);
+    let mends = repair.begin(&background, &scope, gate);
     let folders = Arc::new(Folders::new(bring_back::Parts {
         git: git.clone(),
         ledger: ledger.clone(),
@@ -95,6 +100,17 @@ fn launch(git: &Git, file: &Path, worktree_root: PathBuf, rows: &[String]) -> La
         worktree_root: worktree_root.clone(),
         room: Room::default(),
     }));
+    let setups = Setups::new(setups::Parts {
+        ledger: ledger.clone(),
+        instance: instance.clone(),
+        launch: "rt_00000000000000000000000000000001".into(),
+        processes: Processes::new(&background, Variables::of_this_process()),
+        shell: None,
+        within: None,
+        teardown_within: None,
+        background: background.clone(),
+        scope: scope.child(),
+    });
     let local = Local::new(local::Parts {
         git: git.clone(),
         ledger: ledger.clone(),
@@ -102,6 +118,7 @@ fn launch(git: &Git, file: &Path, worktree_root: PathBuf, rows: &[String]) -> La
         worktree_root,
         room: Room::default(),
         folders: folders.clone(),
+        setups,
     });
     Launched {
         reads: Reads::new(store),
@@ -134,6 +151,20 @@ impl OnRecord {
         let folders = (self.0.lock().await.as_ref()).map(|on| on.folders.clone());
         let back = folders.expect("a launch");
         back.bring_back(task, PERSON).await.map_err(act_failed)
+    }
+
+    /// Moves a task to Local, Althar stopping once `begun` is there: how that failed.
+    pub async fn cut_short(&self, task: &str, begun: &Path) -> String {
+        let on = self.0.lock().await;
+        let on = on.as_ref().expect("a launch");
+        let moving = on.local.move_to_local(task, None, None);
+        let (moved, ()) = tokio::join!(moving, async {
+            while !begun.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            on.scope.close().await;
+        });
+        moved.expect_err("it was cut short").to_string()
     }
 
     pub async fn call(&self, git: &Git, name: &str, args: &[Value]) -> Result<Value, Value> {

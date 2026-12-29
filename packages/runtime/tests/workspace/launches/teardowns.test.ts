@@ -4,23 +4,24 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { COMPOSE, composeOf } from '../../../src/kit/machine/machine'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
 import { recordedOf } from '../../../src/workspace/launches/recordedSetup'
-import type { SetUp } from '../../../src/workspace/launches/setups'
+import { type SetUp, setUpOf as setUpIn, Setups } from '../../../src/workspace/launches/setups'
 import { tornWords, workerTornDown } from '../../../src/workspace/launches/teardowns'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { FolderCleanup } from '../../../src/workflow/tasks/folderCleanup'
+import { LeftBehind } from '../../../src/workflow/tasks/leftBehind'
 import { Runs } from '../../../src/workflow/runs/runs'
 import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, items, lastSession, repository, runtime, until } from '../../support/support'
+import { callTool, items, lastSession, repository, runtime, settle, until } from '../../support/support'
 
 /*
  * A teardown beside a repository's setup (ADR-023): what undoes what the
@@ -42,6 +43,24 @@ const noted = (file: string) =>
 const tallied = (file: string) =>
   `node -e "require('fs').appendFileSync(${JSON.stringify(file).replaceAll('"', "'")}, process.cwd() + ' ' + (process.env.${COMPOSE} ?? '') + '\\n')"`
 
+/** A command that says it began, in `notes`, outside the task's folder, and ends once `go` is there. */
+const untilTold = (notes: string) => {
+  const at = (name: string) => JSON.stringify(join(notes, name)).replaceAll('"', "'")
+  return `node -e "const fs = require('fs'); fs.writeFileSync(${at('begun')}, ''); setInterval(() => { if (fs.existsSync(${at('go')})) process.exit(0) }, 50)"`
+}
+
+/** A setup that says it began, in `notes`, with its process, and never ends by itself: every line of it, however long it is let run. */
+const endless = (notes: string) => {
+  const begun = JSON.stringify(join(notes, 'begun')).replaceAll('"', "'")
+  return `node -e "require('fs').writeFileSync(${begun}, String(process.pid)); setInterval(() => {}, 1000)"`
+}
+
+/** A teardown that says, in `notes`, whether the setup `endless` began still runs as it starts. */
+const seesSetup = (notes: string) => {
+  const at = (name: string) => JSON.stringify(join(notes, name)).replaceAll('"', "'")
+  return `node -e "const fs = require('fs'); let up = 'running'; try { process.kill(Number(fs.readFileSync(${at('begun')}, 'utf8')), 0) } catch { up = 'stopped' } fs.appendFileSync(${at('torn')}, up + '\\n')"`
+}
+
 /** The lines `tallied` left, none where it never ran. */
 const tally = (file: string) =>
   existsSync(file)
@@ -53,8 +72,18 @@ const tally = (file: string) =>
 /** Where a test's commands leave what they saw, outside every task's folder. */
 const outside = () => realpathSync(mkdtempSync(join(tmpdir(), 'althar-teardown-')))
 
+/** Once a setup `endless` began. */
+const begun = (notes: string) =>
+  until(
+    Effect.sync(() => [existsSync(join(notes, 'begun')) ? readFileSync(join(notes, 'begun'), 'utf8') : '']),
+    ([pid]) => pid !== undefined && pid !== '',
+  )
+
 /** Opens a repository as a project, keeps the setup given as the person's where there is one, and makes a task in it. */
-const taskWith = (setup: { readonly copy: Array<string>; readonly commands: Array<string>; readonly teardown?: Array<string> } | null) =>
+const taskWith = (
+  setup: { readonly copy: Array<string>; readonly commands: Array<string>; readonly teardown?: Array<string> } | null,
+  settled = true,
+) =>
   Effect.gen(function* () {
     const projects = yield* Projects
     const path = repository()
@@ -66,7 +95,7 @@ const taskWith = (setup: { readonly copy: Array<string>; readonly commands: Arra
       projectId: project.projectId,
       title: 'Retry checkout',
     })
-    yield* setUpOf(task.taskId)
+    if (settled) yield* setUpOf(task.taskId)
     const lead: ToolAccess = { role: 'lead', projectId: project.projectId, threadId: task.threadId, sessionId: 'none', taskId: task.taskId }
     return { path, project, task, lead, repositoryId: bound?.id ?? '' }
   })
@@ -77,7 +106,7 @@ const setUpOf = (taskId: string) =>
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* until(
       sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${taskId}`,
-      (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
+      (rows) => rows.length > 0 && rows.every((one) => setUpIn(one.setup) !== null),
     )
     return JSON.parse(row?.setup ?? 'null') as SetUp
   })
@@ -131,6 +160,10 @@ const warnings = (threadId: string) =>
 
 const withCleanup = (more: Parameters<typeof runtime>[2] = {}) =>
   Queries.layer.pipe(Layer.provideMerge(runtime(undefined, undefined, more)))
+
+/** What `withCleanup` gives, on a store and folders of its own, to open again. */
+const withCleanupOn = (file: string, worktreeRoot: string) => () =>
+  Queries.layer.pipe(Layer.provideMerge(runtime(file, undefined, { worktreeRoot })))
 
 describe('a task’s folder going', () => {
   it.live('runs the recorded teardown in it first, with the stack its setup was given, and says nothing where it went through', () =>
@@ -197,6 +230,231 @@ describe('a task’s folder going', () => {
       )
     }).pipe(Effect.provide(withCleanup({ setups: { teardownWithin: Duration.millis(500) } }))),
   )
+
+  it.live('stays where the teardown wrote a file there nobody was told of, and goes once the person removes it knowing', () =>
+    Effect.gen(function* () {
+      const { task } = yield* taskWith({ copy: [], commands: [], teardown: [`node -e "require('fs').writeFileSync('dump.sql', 'kept')"`] })
+      yield* finish(task.taskId)
+      assert.strictEqual(readFileSync(join(task.worktree, 'dump.sql'), 'utf8'), 'kept')
+      const cleanup = yield* FolderCleanup
+      const personId = (yield* Instance).personId
+      const refused = yield* Effect.flip(cleanup.remove(task.taskId, null, personId))
+      assert.deepInclude(refused, { _tag: 'ChangedSinceSeen', what: 'folder' })
+      yield* cleanup.remove(task.taskId, { why: 'uncommitted', count: 1 }, personId)
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('goes as the person removes it while the sweep tears another down', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const slow = yield* taskWith({ copy: [], commands: [], teardown: [untilTold(notes)] })
+      const other = yield* taskWith({ copy: [], commands: [] })
+      const sweeping = yield* Effect.forkChild(finish(slow.task.taskId))
+      yield* until(
+        Effect.sync(() => [existsSync(join(notes, 'begun'))]),
+        ([begun]) => begun === true,
+      )
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE tasks SET state = 'done', settled_at = ${new Date().toISOString()} WHERE id = ${other.task.taskId}`
+      yield* (yield* FolderCleanup).remove(other.task.taskId, null, (yield* Instance).personId).pipe(Effect.timeout(Duration.seconds(20)))
+      assert.isFalse(existsSync(other.task.worktree))
+      assert.isTrue(existsSync(slow.task.worktree))
+      writeFileSync(join(notes, 'go'), '')
+      yield* Fiber.join(sweeping)
+      assert.isFalse(existsSync(slow.task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+})
+
+describe('a setup still under way as its task’s folder goes', () => {
+  /** A task whose folder's setup is under way, in a repository with a teardown. */
+  const settingUp = Effect.gen(function* () {
+    const notes = outside()
+    const made = yield* taskWith({ copy: [], commands: [endless(notes)], teardown: [seesSetup(notes)] }, false)
+    yield* begun(notes)
+    return { ...made, notes }
+  })
+  /** How its setup ended, as its thread and its process say. */
+  const ended = (threadId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [ran] = yield* sql<{ state: string }>`SELECT state FROM processes WHERE purpose = 'setup' ORDER BY rowid`
+      const [item] = (yield* items(threadId)).flatMap((row) => (row.kind === 'setup' ? [row.content.ended] : []))
+      return { state: ran?.state, item }
+    })
+
+  it.live('is stopped, then torn down, as the sweep removes it', () =>
+    Effect.gen(function* () {
+      const { task, notes } = yield* settingUp
+      yield* finish(task.taskId)
+      assert.isFalse(existsSync(task.worktree))
+      assert.deepStrictEqual(tally(join(notes, 'torn')), ['stopped'])
+      const { state, item } = yield* ended(task.threadId)
+      assert.strictEqual(state, 'killed')
+      assert.deepInclude(item as object, { code: null, stopped: true })
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('is stopped, then torn down, as the person removes it', () =>
+    Effect.gen(function* () {
+      const { task, notes } = yield* settingUp
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE tasks SET state = 'done', settled_at = ${new Date().toISOString()} WHERE id = ${task.taskId}`
+      yield* (yield* FolderCleanup).remove(task.taskId, null, (yield* Instance).personId)
+      assert.isFalse(existsSync(task.worktree))
+      assert.deepStrictEqual(tally(join(notes, 'torn')), ['stopped'])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('is stopped, then torn down, as it moves to Local', () =>
+    Effect.gen(function* () {
+      const { path, task, notes } = yield* settingUp
+      assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
+      assert.isFalse(existsSync(task.worktree))
+      assert.deepStrictEqual(tally(join(notes, 'torn')), ['stopped'])
+      const [folder] = yield* worktreesOf(task.taskId)
+      assert.deepInclude(folder, { kind: 'checkout', path })
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('is stopped as the task settles, and torn down as its folder goes later', () =>
+    Effect.gen(function* () {
+      const { task, notes } = yield* settingUp
+      const sql = yield* SqlClient.SqlClient
+      // One that waits for it, as its lead's turn does, never begins either.
+      yield* (yield* Setups).begin(task.taskId)
+      yield* sql`UPDATE tasks SET state = 'done', settled_at = ${new Date().toISOString()} WHERE id = ${task.taskId}`
+      yield* (yield* LeftBehind).settled(task.taskId)
+      yield* until(ended(task.threadId).pipe(Effect.map((one) => [one])), ([one]) => one?.state === 'killed' && one.item !== null)
+      yield* settle()
+      assert.lengthOf(
+        (yield* items(task.threadId)).filter((item) => item.kind === 'setup'),
+        1,
+      )
+      assert.deepStrictEqual(tally(join(notes, 'torn')), [])
+      assert.isTrue(existsSync(task.worktree))
+      yield* finish(task.taskId)
+      assert.isFalse(existsSync(task.worktree))
+      assert.deepStrictEqual(tally(join(notes, 'torn')), ['stopped'])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('is torn down as its folder goes after Althar quit during it', () =>
+    Effect.gen(function* () {
+      const profile = realpathSync(mkdtempSync(join(tmpdir(), 'althar-profile-')))
+      const again = withCleanupOn(join(profile, 'althar.sqlite'), join(profile, 'worktrees'))
+      const { task, notes } = yield* settingUp.pipe(Effect.provide(again()))
+      yield* Effect.gen(function* () {
+        yield* finish(task.taskId)
+        assert.isFalse(existsSync(task.worktree))
+        assert.deepStrictEqual(tally(join(notes, 'torn')), ['stopped'])
+      }).pipe(Effect.provide(again()))
+    }),
+  )
+})
+
+describe('a move to Local whose worktree is torn down', () => {
+  const branchOf = (path: string) => git(path, 'rev-parse', '--abbrev-ref', 'HEAD').trim()
+  const kept = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [row] = yield* sql<{ kind: string | null; movingTo: string | null; returnsTo: string | null }>`
+        SELECT kind, moving_to, returns_to FROM folders WHERE task_id = ${taskId}`
+      return row ?? assert.fail('no folder')
+    })
+  const tearing = (notes: string) =>
+    until(
+      Effect.sync(() => [existsSync(join(notes, 'begun'))]),
+      ([there]) => there === true,
+    )
+
+  it.live('leaves the person’s checkout as it was where Althar quits meanwhile, and carries on from there the next time', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const profile = realpathSync(mkdtempSync(join(tmpdir(), 'althar-profile-')))
+      const again = withCleanupOn(join(profile, 'althar.sqlite'), join(profile, 'worktrees'))
+      const { path, task, branch } = yield* Effect.gen(function* () {
+        const made = yield* taskWith({ copy: [], commands: [], teardown: [untilTold(notes)] })
+        const branch = branchOf(made.task.worktree)
+        yield* Effect.forkChild(move(made.task.taskId, 'checkout'))
+        yield* tearing(notes)
+        // Not switched before its worktree is ready to go, with what the checkout goes back to kept already.
+        assert.strictEqual(branchOf(made.path), 'main')
+        assert.deepStrictEqual(yield* kept(made.task.taskId), { kind: null, movingTo: 'checkout', returnsTo: 'main' })
+        return { ...made, branch }
+      }).pipe(Effect.provide(again()))
+      assert.strictEqual(branchOf(path), 'main')
+      assert.strictEqual(branchOf(task.worktree), branch)
+
+      writeFileSync(join(notes, 'go'), '')
+      yield* Effect.gen(function* () {
+        yield* (yield* Runs).checkoutsMoved
+        yield* until(
+          Effect.map(kept(task.taskId), (row) => [row]),
+          ([row]) => row?.kind === 'checkout',
+        )
+        assert.deepStrictEqual(yield* kept(task.taskId), { kind: 'checkout', movingTo: null, returnsTo: 'main' })
+        assert.strictEqual(branchOf(path), branch)
+        yield* until(
+          Effect.sync(() => [existsSync(task.worktree)]),
+          ([there]) => there === false,
+        )
+      }).pipe(Effect.provide(again()))
+    }),
+  )
+
+  it.live('gives the person’s own branch back though Althar stopped just as the checkout had switched', () =>
+    Effect.gen(function* () {
+      const { path, task } = yield* taskWith({ copy: [], commands: [] })
+      const branch = branchOf(task.worktree)
+      const sql = yield* SqlClient.SqlClient
+      git(path, 'switch', '-q', '-c', 'mine')
+      // As a move cut short there leaves them.
+      yield* sql`UPDATE folders SET moving_to = 'checkout', returns_to = 'mine' WHERE task_id = ${task.taskId}`
+      git(task.worktree, 'switch', '-q', '--detach')
+      git(path, 'switch', '-q', branch)
+      assert.deepStrictEqual(yield* move(task.taskId, 'checkout'), { kind: 'moved' })
+      assert.deepStrictEqual(yield* kept(task.taskId), { kind: 'checkout', movingTo: null, returnsTo: 'mine' })
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('puts a worktree back on its branch where Althar stopped before the checkout had switched', () =>
+    Effect.gen(function* () {
+      const { path, task } = yield* taskWith({ copy: [], commands: [] })
+      const branch = branchOf(task.worktree)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE folders SET moving_to = 'checkout', returns_to = 'main' WHERE task_id = ${task.taskId}`
+      git(task.worktree, 'switch', '-q', '--detach')
+      writeFileSync(join(path, 'README.md'), 'changed by the person\n')
+      assert.strictEqual((yield* move(task.taskId, 'checkout')).kind, 'waits')
+      assert.strictEqual(branchOf(task.worktree), branch)
+      assert.strictEqual(branchOf(path), 'main')
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('waits where the person changed their checkout meanwhile, its worktree set up again', () =>
+    Effect.gen(function* () {
+      const notes = outside()
+      const setups = join(notes, 'setups')
+      const { path, task } = yield* taskWith({ copy: [], commands: [tallied(setups)], teardown: [untilTold(notes)] })
+      const branch = branchOf(task.worktree)
+      const moving = yield* Effect.forkChild(move(task.taskId, 'checkout'))
+      yield* tearing(notes)
+      writeFileSync(join(path, 'README.md'), 'changed by the person\n')
+      writeFileSync(join(notes, 'go'), '')
+      assert.strictEqual((yield* Fiber.join(moving)).kind, 'waits')
+      assert.strictEqual(branchOf(path), 'main')
+      assert.strictEqual(branchOf(task.worktree), branch)
+      assert.strictEqual(readFileSync(join(path, 'README.md'), 'utf8'), 'changed by the person\n')
+      yield* until(
+        Effect.sync(() => [tally(setups).length]),
+        ([ran]) => ran === 2,
+      )
+      yield* setUpOf(task.taskId)
+    }).pipe(Effect.provide(withCleanup())),
+  )
 })
 
 describe('a teardown that didn’t go through', () => {
@@ -230,7 +488,7 @@ describe('a teardown a worker ran as it let a task’s folder go', () => {
       const ran = (code: number, timedOut = false) => ({
         projectId: folder.projectId,
         folderId: folder.id,
-        repositories: [{ folderId: folder.id, code, timedOut, printed: 'network in use' }],
+        repositories: [{ folderId: folder.id, code, timedOut, printed: 'network in use\nPASSWORD=made-up' }],
       })
       // One that went through says nothing, as here.
       yield* workerTornDown(workerId, [ran(0)])
@@ -242,7 +500,7 @@ describe('a teardown a worker ran as it let a task’s folder go', () => {
         new RegExp(`^${basename(path)}’s teardown on .+ failed with exit code 1, so what its setup started there may still be running\\.$`),
       )
       assert.include(said?.details ?? '', teardown)
-      assert.include(said?.details ?? '', 'network in use')
+      assert.include(said?.details ?? '', 'network in use\nPASSWORD=[REDACTED]')
     }).pipe(Effect.provide(withCleanup())),
   )
 })

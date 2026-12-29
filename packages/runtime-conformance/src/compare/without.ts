@@ -35,3 +35,11 @@ export const withoutReceipts = (ran: Ran, operations: ReadonlySet<string>): Ran 
     ),
   }
 }
+
+/** A run without its observations of `kinds`, each as `subject_type.kind`, as if it never made any: nothing else names one. */
+export const withoutObserved = (ran: Ran, kinds: ReadonlySet<string>): Ran => {
+  const { observations } = ran.tables
+  if (observations === undefined || kinds.size === 0) return ran
+  const rows = observations.rows.filter((row) => !kinds.has(`${String(row.subject_type)}.${String(row.kind)}`))
+  return { ...ran, tables: { ...ran.tables, observations: { ...observations, rows } } }
+}

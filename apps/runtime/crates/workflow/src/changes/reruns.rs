@@ -123,6 +123,7 @@ impl Look<'_> {
                 key: format!("rerun:{}:{sha}:{}:{ended}", self.link.id, check.id),
                 request: fields! { "sha" => sha, "check" => check.name.as_str() },
                 retryable: false,
+                again: None,
             };
             let asked = self.host.rerun(self.repository, check);
             any |= match self.of.outside.act(action, None, |_| true, asked).await {

@@ -15,7 +15,7 @@ use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
-use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
+use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::out_of_usage::{self, OutOfUsage};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
@@ -28,7 +28,7 @@ use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::projects::Projects;
 use althar_rt_place::projects::tasks::{self, Tasks};
 use althar_rt_place::secrets::Sealer;
-use althar_rt_place::setups::Setups;
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::bring_back::{self, Folders};
 use althar_rt_place::worktrees::copies::Copies;
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
@@ -49,8 +49,9 @@ use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
 use althar_rt_workflow::folders::{self, Cleanup, Disks};
+use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
-use althar_rt_workflow::runs::follow_person;
+use althar_rt_workflow::runs::{follow_person, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
@@ -266,12 +267,18 @@ impl Runtime {
             scope: scope.child(),
         });
         let projects = Projects::new(ledger.clone(), queries.git.clone(), launch.instance.clone());
-        let setups = Setups::new(
-            ledger.clone(),
-            launch.instance.clone(),
-            background.clone(),
-            scope.child(),
-        );
+        let setups = Setups::open(setups::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            launch: launch.id.as_str().into(),
+            processes: agents.processes.clone(),
+            shell: std::env::var("SHELL").ok(),
+            within: None,
+            teardown_within: None,
+            background: background.clone(),
+            scope: scope.child(),
+        })
+        .await;
         let tasks = Tasks::new(tasks::Parts {
             git: queries.git.clone(),
             ledger: ledger.clone(),
@@ -363,6 +370,7 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             room: Room::default(),
             folders: task_folders.clone(),
+            setups: setups.clone(),
         }));
         let course = Arc::new(Course::new(course::Parts {
             ledger: ledger.clone(),
@@ -390,6 +398,7 @@ impl Runtime {
             worktree_root: environment.worktrees.clone(),
             folders: task_folders.clone(),
             going: going.clone(),
+            setups: setups.clone(),
             disks: Disks::default(),
             background: background.clone(),
             scope: scope.child(),
@@ -425,6 +434,23 @@ impl Runtime {
         changes.reconcile().await;
         changes.begin();
         changes.sweep();
+        let merge_line = MergeLine::new(line::Parts {
+            ledger: ledger.clone(),
+            instance: launch.instance.clone(),
+            launch_id: launch.id.clone(),
+            connections: connections.clone(),
+            git: queries.git.clone(),
+            clock: background.clock().clone(),
+            changes: changes.clone(),
+            // Nor does one hear how its merge goes: that waits for the tools it merges with.
+            hears: Arc::new(NobodyHears),
+            background: background.clone(),
+            scope: scope.child(),
+            after_open: after_open.clone(),
+        });
+        merge_line.begin();
+        // No runtime here carries a Ship's steps on yet: one that would go on is left for one that does.
+        mend_stranded_ships(&ledger, &launch.instance, false).await;
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;
@@ -440,9 +466,11 @@ impl Runtime {
             setups,
             cleanup,
             changes,
+            merge_line,
             folders,
             going,
             launches,
+            previews: PreviewSockets::new(background.clone(), scope.child()),
             fetches,
             after_open,
             ledger: ledger.clone(),

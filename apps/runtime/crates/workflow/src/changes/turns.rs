@@ -123,6 +123,8 @@ pub(super) struct Listening {
     pub every: f64,
     /// One thing at a time on a task's pull requests.
     pub locks: KeyedLock,
+    /// One thing at a time on the repositories' own branches, whichever task moves them: by no name.
+    pub branches: KeyedLock,
     pub pace: PaceKept,
 }
 

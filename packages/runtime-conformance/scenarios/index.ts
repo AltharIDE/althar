@@ -8,6 +8,7 @@ import { leads } from './leads'
 import { made } from './made'
 import { marks } from './marks'
 import { openings } from './openings'
+import { mergeLine } from './mergeLine'
 import { models } from './models'
 import { presets } from './presets'
 import { projects } from './projects'
@@ -16,7 +17,9 @@ import { pushes } from './pushes'
 import { reads } from './reads'
 import { rules } from './rules'
 import { runs } from './runs'
+import { setups } from './setups'
 import { settings } from './settings'
+import { stacks } from './stacks'
 import { tasks } from './tasks'
 import { tools } from './tools'
 import { turns } from './turns'
@@ -33,6 +36,8 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...projects,
   ...pullRequests,
   ...pushes,
+  ...stacks,
+  ...mergeLine,
   ...marks,
   ...keeps,
   ...presets,
@@ -45,5 +50,6 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...turns,
   ...leads,
   ...runs,
+  ...setups,
   ...tasks,
 ]

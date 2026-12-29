@@ -18,6 +18,7 @@ use rusqlite::Connection;
 
 use super::super::checkouts::{
     Checkout, GaveBack, KEEPING_IGNORED, give_back, listed, overwritten_by, read_checkout,
+    switch_refused,
 };
 use super::super::restored::restore_worktree;
 use super::placing::on_a_branch;
@@ -46,6 +47,39 @@ pub struct MoveConsent {
 
 fn has(files: &[String]) -> &'static str {
     if files.len() == 1 { "is" } else { "are" }
+}
+
+/// Why a move waits over files git doesn't track in a checkout, which it won't switch over.
+fn over_words(spot: &Spot, over: &[String]) -> String {
+    format!(
+        "Moves to Local once {}, which git doesn’t track in {}’s checkout, {} moved or removed.",
+        listed(over),
+        spot.name,
+        has(over)
+    )
+}
+
+/// The branch a task's checkout goes back to where none is kept: the one its work goes into.
+fn base_of(spot: &Spot) -> &str {
+    spot.toward.as_deref().unwrap_or(spot.default_base())
+}
+
+/// A worktree that moves, and the checkout it moves to, as it is.
+struct Taking {
+    spot: Spot,
+    was: Checkout,
+}
+
+impl Taking {
+    /// What the checkout goes back to once the task is done with it: what it is on; or, on the task's branch already, as a
+    /// move cut short left it, what it was on then.
+    fn goes_back_to(&self) -> &str {
+        if self.was.branch.as_ref() == Some(&self.spot.branch) {
+            let kept = self.spot.returns_to.as_deref();
+            return kept.unwrap_or(base_of(&self.spot));
+        }
+        self.was.returns_to()
+    }
 }
 
 fn althar() -> Variables {
@@ -108,9 +142,13 @@ impl Local {
             );
             fields! { "to" => to.as_str(), "why" => why, "seen" if seen }
         });
+        // Called off, a worktree has no checkout to give back.
+        let forgets = to.is_none() && spot.kind == Kind::Worktree;
         let kept = move |_: &Writing<'_>| {
             Ok(Kept {
-                set: set!("folders"; "moving_to" => to.map(|to| to.as_str().to_owned())),
+                set: set!("folders";
+                    "moving_to" => to.map(|to| to.as_str().to_owned()), "returns_to" if forgets.then_some(None::<String>)
+                ),
                 fact: if to.is_none() {
                     "folder.move_dropped"
                 } else {
@@ -152,6 +190,18 @@ impl Local {
         }
         let added = self.git.git(&spot.path, ["add", "-A"]).await;
         added.map_err(git_failed)?;
+        // What a submodule hasn't committed isn't the project's to commit: it stays where it is, and the worktree with it.
+        let staged = [
+            "diff",
+            "--cached",
+            "--name-only",
+            "--ignore-submodules=dirty",
+            "HEAD",
+        ];
+        let staged = self.git.git(&spot.path, staged).await;
+        if staged.map_err(git_failed)?.is_empty() {
+            return Ok(());
+        }
         let message = "Work in progress, as the task moved to Local";
         self.commit_as(spot, &spot.path, message).await
     }
@@ -176,6 +226,10 @@ impl Local {
     /// the person's checkout is free and clean, it switches to the task's branch, remembering where it was, and the worktree
     /// folder goes. On a branch of the person's own, it asks first, and their word holds while the checkout is as it was when
     /// they were asked.
+    ///
+    /// What takes long, undoing what the worktree's setup started, comes before the checkout switches, and what the folder is
+    /// now is kept as soon as it has: a launch after one that quit meanwhile finds the checkout as it was, or the task's,
+    /// with what it goes back to.
     pub async fn move_to_local(
         &self,
         task_id: &str,
@@ -206,53 +260,163 @@ impl Local {
         if moving.is_empty() {
             return Ok(Moved::Moved);
         }
-        self.no_teardown(&moving.iter().collect::<Vec<_>>()).await?;
+        for spot in &moving {
+            self.back_on_branch(spot).await?;
+        }
         for spot in &moving {
             self.commit_left(spot).await?;
         }
-        // First, whether each checkout can be taken, changing nothing: a task never takes one while it waits for another.
-        let mut taking = Vec::new();
-        for spot in moving {
-            match self.can_take(&spot, consent).await? {
-                Ok(was) => taking.push((spot, was)),
+        let taking = match self.takeable(moving, consent).await? {
+            Ok(taking) => taking,
+            Err(waits) => return Ok(waits),
+        };
+        // Asked of git before anything is torn down for nothing; asked again as each switches.
+        for one in &taking {
+            let (repository, branch) = (&one.spot.repository, &one.spot.branch);
+            let over = switch_refused(&self.git, repository, branch).await;
+            if !over.is_empty() {
+                let why = over_words(&one.spot, &over);
+                return self.waits(&one.spot, To::Checkout, why).await;
+            }
+        }
+        // Each one's setup is stopped first, so nothing it starts comes up once it is torn down.
+        let ids: Vec<String> = taking.iter().map(|one| one.spot.id.clone()).collect();
+        let moves = self.takes(taking, task_id, change, consent);
+        let ids = ids.iter().map(String::as_str);
+        self.setups.while_they_go(ids, moves).await
+    }
+
+    /// Moves the worktrees that can be, their setups stopped.
+    async fn takes(
+        &self,
+        mut taking: Vec<Taking>,
+        task_id: &str,
+        change: Option<&str>,
+        consent: Option<&MoveConsent>,
+    ) -> Result<Moved, ActError> {
+        for one in &taking {
+            self.keep_moving(one).await?;
+        }
+        // What each worktree's setup started outside it is undone, in it, before it goes. That has minutes: the person may
+        // have used their checkout since, or called the move off.
+        let mut torn = false;
+        for one in &taking {
+            torn |= self.tear_down(&one.spot).await?;
+        }
+        if torn {
+            let mut now = self.change_spots(task_id, change).await?;
+            now.retain(|spot| taking.iter().any(|one| one.spot.id == spot.id));
+            if now.iter().any(|spot| spot.moving_to != Some(To::Checkout)) {
+                return Ok(Moved::Waits("Stays in its worktree.".to_owned()));
+            }
+            taking = match self.takeable(now, consent).await? {
+                Ok(taking) => taking,
                 Err(waits) => return Ok(waits),
+            };
+            for one in &taking {
+                if one.spot.returns_to.as_deref() != Some(one.goes_back_to()) {
+                    self.keep_moving(one).await?;
+                }
             }
         }
         if let Some(waits) = self.switch_all(&taking).await? {
             return Ok(waits);
         }
+        for one in &taking {
+            self.taken(one).await?;
+        }
         // Then each worktree goes, its branch in the checkout now.
-        for (spot, was) in taking {
-            let stays = self.let_go(&spot).await;
-            let said = Said::new(
-                format!("{}: checked out {}", spot.name, spot.branch),
-                format!(
-                    "It was on {}, and goes back when you settle this task.",
-                    was.on()
-                ),
-            );
-            let path = |path: &Path| path.to_string_lossy().into_owned();
-            let (from, to) = (path(&spot.path), path(&spot.repository));
-            let kept = move |_: &Writing<'_>| {
-                let returns_to = was.returns_to().to_owned();
-                Ok(Kept {
-                    set: set!("folders";
-                        "kind" => "checkout".to_owned(), "path" => to, "returns_to" => returns_to.clone(),
-                        "returned_at" => None::<String>, "moving_to" => None::<String>, "setup" => None::<String>
-                    ),
-                    fact: "folder.moved",
-                    // What git didn't track there as it was taken: the person's.
-                    payload: Some(fields! {
-                        "to" => "checkout", "from" => from, "returnsTo" => returns_to, "untracked" => was.untracked
-                    }),
-                })
-            };
-            self.keep(&spot, kept, Some(said)).await?;
-            if let Some(stays) = stays {
-                self.say(&spot, stays).await?;
+        for one in &taking {
+            if let Some(stays) = self.let_go(&one.spot).await {
+                self.say(&one.spot, stays).await?;
             }
         }
         Ok(Moved::Moved)
+    }
+
+    /// Keeps on a worktree's folder that it moves, and what its checkout goes back to, before anything of either changes:
+    /// cut short, as Althar quits, the move is carried on by the next launch, from where it was.
+    async fn keep_moving(&self, one: &Taking) -> Result<(), ActError> {
+        let spot = &one.spot;
+        let why = format!(
+            "Moves to Local as {}’s checkout switches to {}.",
+            spot.name, spot.branch
+        );
+        let returns_to = one.goes_back_to().to_owned();
+        let kept = move |_: &Writing<'_>| {
+            Ok(Kept {
+                set: set!("folders"; "moving_to" => "checkout".to_owned(), "returns_to" => returns_to),
+                fact: "folder.move_waits",
+                payload: Some(fields! { "to" => "checkout", "why" => why }),
+            })
+        };
+        self.keep(spot, kept, None).await
+    }
+
+    /// Says a checkout is the task's now, as it has switched.
+    async fn taken(&self, one: &Taking) -> Result<(), ActError> {
+        let spot = &one.spot;
+        let returns_to = one.goes_back_to().to_owned();
+        let said = Said::new(
+            format!("{}: checked out {}", spot.name, spot.branch),
+            format!(
+                "It was on {}, and goes back when you settle this task.",
+                short_ref(&returns_to)
+            ),
+        );
+        let path = |path: &Path| path.to_string_lossy().into_owned();
+        let (from, to) = (path(&spot.path), path(&spot.repository));
+        let untracked = one.was.untracked.clone();
+        let kept = move |_: &Writing<'_>| {
+            Ok(Kept {
+                set: set!("folders";
+                    "kind" => "checkout".to_owned(), "path" => to, "returns_to" => returns_to.clone(),
+                    "returned_at" => None::<String>, "moving_to" => None::<String>, "setup" => None::<String>
+                ),
+                fact: "folder.moved",
+                // What git didn't track there as it was taken: the person's.
+                payload: Some(fields! {
+                    "to" => "checkout", "from" => from, "returnsTo" => returns_to, "untracked" => untracked
+                }),
+            })
+        };
+        self.keep(spot, kept, Some(said)).await
+    }
+
+    /// Puts a worktree a move cut short left detached back on its branch, unless its checkout has the branch already: its
+    /// lead works on there until it moves. One detached at another commit is as its lead left it.
+    async fn back_on_branch(&self, spot: &Spot) -> Result<(), ActError> {
+        let git = &self.git;
+        if spot.moving_to != Some(To::Checkout) || git.current_branch(&spot.path).await.is_some() {
+            return Ok(());
+        }
+        if git.current_branch(&spot.repository).await.as_ref() == Some(&spot.branch) {
+            return Ok(());
+        }
+        let head = git.commit_of(&spot.path, "HEAD").await;
+        let tip = git.commit_of(&spot.path, &spot.branch).await;
+        if head.map_err(git_failed)? == tip.map_err(git_failed)? {
+            let on = self.switch(&spot.path, &[&spot.branch]).await;
+            on.map_err(git_failed)?;
+        }
+        Ok(())
+    }
+
+    /// Whether each checkout can be taken, changing nothing: a task never takes one while it waits for another. Else what
+    /// holds the move.
+    async fn takeable(
+        &self,
+        moving: Vec<Spot>,
+        consent: Option<&MoveConsent>,
+    ) -> Result<Result<Vec<Taking>, Moved>, ActError> {
+        let mut taking = Vec::new();
+        for spot in moving {
+            match self.can_take(&spot, consent).await? {
+                Ok(was) => taking.push(Taking { spot, was }),
+                Err(waits) => return Ok(Err(waits)),
+            }
+        }
+        Ok(Ok(taking))
     }
 
     /// The checkout a worktree would move to, as it is, where it can be taken; else what holds the move.
@@ -280,7 +444,7 @@ impl Local {
             );
             return self.waits(spot, To::Checkout, why).await.map(Err);
         }
-        let base = spot.toward.as_deref().unwrap_or(spot.default_base());
+        let base = base_of(spot);
         let own = was.branch.as_ref().filter(|branch| {
             *branch != base && Some(*branch) != spot.base.as_ref() && **branch != spot.branch
         });
@@ -305,9 +469,9 @@ impl Local {
     /// Switches each checkout to its task's branch, which its worktree lets go of first, detached where it is. Untracked
     /// files hold nothing back, but git won't switch over one the branch has: refused, each goes back as it was, the move
     /// waits, and no worktree has gone.
-    async fn switch_all(&self, taking: &[(Spot, Checkout)]) -> Result<Option<Moved>, ActError> {
+    async fn switch_all(&self, taking: &[Taking]) -> Result<Option<Moved>, ActError> {
         for (at, one) in taking.iter().enumerate() {
-            let spot = &one.0;
+            let spot = &one.spot;
             let let_go = self.switch(&spot.path, &["--detach"]).await;
             let_go.map_err(git_failed)?;
             let Err(refused) = self.switch(&spot.repository, &[&spot.branch]).await else {
@@ -315,7 +479,7 @@ impl Local {
             };
             let on = self.switch(&spot.path, &[&spot.branch]).await;
             on.map_err(git_failed)?;
-            for (spot, was) in taking.iter().take(at).rev() {
+            for Taking { spot, was } in taking.iter().take(at).rev() {
                 let back = match &was.branch {
                     Some(branch) => self.switch(&spot.repository, &[branch]).await,
                     None => {
@@ -331,12 +495,7 @@ impl Local {
             if over.is_empty() {
                 return Err(git_failed(refused));
             }
-            let why = format!(
-                "Moves to Local once {}, which git doesn’t track in {}’s checkout, {} moved or removed.",
-                listed(&over),
-                spot.name,
-                has(&over)
-            );
+            let why = over_words(spot, &over);
             return self.waits(spot, To::Checkout, why).await.map(Some);
         }
         Ok(None)

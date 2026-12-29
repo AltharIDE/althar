@@ -21,8 +21,8 @@ use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
     Services, accounts, changes, connections, devices, folders, home, keeps, launches, live_lane,
-    marks, models, plans, presets, projects, repositories, rules as project_rules, runs, search,
-    sending, sessions, settings, skills, task_folders, tasks, threads, tools, workspace,
+    marks, models, plans, presets, previews, projects, repositories, rules as project_rules, runs,
+    search, sending, sessions, settings, skills, task_folders, tasks, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -152,6 +152,11 @@ served! {
     answer PlaceOfCode => launches::place_of_code;
     answer ListLaunches => runs::list_launches;
     answer ReadLaunchOutput => runs::read_launch_output;
+    answer ReadLaunchPreview => previews::read_launch_preview;
+    answer OpenLaunchPreviewSocket => previews::open_launch_preview_socket;
+    stream ReadLaunchPreviewSocket => previews::read_launch_preview_socket;
+    answer WriteLaunchPreviewSocket => previews::write_launch_preview_socket;
+    answer CloseLaunchPreviewSocket => previews::close_launch_preview_socket;
     answer GetRunnableRefs => runs::get_runnable_refs;
     answer GetTaskFindings => search::get_task_findings;
     answer GetLineComments => search::get_line_comments;
@@ -245,8 +250,12 @@ served! {
     command Push => changes::push;
     command ReplacePullRequest => changes::replace_pull_request;
     command Merge => changes::merge;
+    command MergeHere => changes::merge_here;
+    command MergeWhenGreen => changes::merge_when_green;
+    command LeaveMergeLine => changes::leave_merge_line;
     command MergeNote => changes::merge_note;
     command PushBranch => changes::push_branch;
+    command PushHere => changes::push_here;
     command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
     command LineOldestFirst => plans::line_oldest_first;

@@ -222,14 +222,19 @@ export const worktreeFacts = (instance: InstanceInfo) => {
       return theirs !== null && theirs !== tip && (yield* inHistory(root, head, theirs)) ? ('there' as const) : null
     })
 
-  /** The branch a default branch follows on its remote (origin/main), and how many commits the remote doesn't have; none without one. */
+  /**
+   * The branch a default branch follows on its remote (origin/main), how many commits the remote doesn't have, none without
+   * one, and the commit they are counted to.
+   */
   const aheadOf = (root: string, branch: string) =>
     Effect.gen(function* () {
       const followed = yield* gitOutcome(root, 'for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`)
       const remote = followed.code === 0 && followed.stdout !== '' ? followed.stdout : null
       if (remote === null) return { remote, ahead: 0 }
-      const counted = yield* gitOutcome(root, 'rev-list', '--count', `${remote}..refs/heads/${branch}`)
-      return { remote, ahead: counted.code === 0 ? Number(counted.stdout) || 0 : 0 }
+      const [tip = null] = yield* commitsOf(root, [`refs/heads/${branch}`])
+      if (tip === null) return { remote, ahead: 0 }
+      const counted = yield* gitOutcome(root, 'rev-list', '--count', `${remote}..${tip}`)
+      return { remote, ahead: counted.code === 0 ? Number(counted.stdout) || 0 : 0, tip }
     })
 
   /**

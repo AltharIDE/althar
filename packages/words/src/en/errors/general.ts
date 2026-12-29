@@ -23,6 +23,7 @@ interface Merge {
   readonly into?: string | undefined
   readonly files: ReadonlyArray<string>
   readonly detail: string
+  readonly change?: string | undefined
 }
 
 const DEFAULT_BRANCH = 'the default branch'
@@ -213,6 +214,8 @@ export const general = {
     moved: ({ detail }: Merge) => `${detail} moved meanwhile. Merge again.`,
     missing: () => undefined,
     nothing: ({ into = DEFAULT_BRANCH }: Merge) => `Its work is already in ${into}: there's nothing to merge.`,
+    astray: ({ into = DEFAULT_BRANCH, detail, change = 'It' }: Merge) =>
+      `${change} goes into ${detail}, not ${into}. Point it at ${into} on its host, then merge again.`,
     unknown: () => undefined,
   },
 

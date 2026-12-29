@@ -9,11 +9,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use althar_agents::processes::Processes;
+use althar_agents::system::Variables;
 use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
 use althar_record::{Cause, Envelope, fields};
 use althar_rt_place::projects::tasks::{CreatedTask, NewTask, Parts, Shelf, Tasks};
-use althar_rt_place::setups::Setups;
+use althar_rt_place::setups::{self, Setups};
 use althar_rt_place::worktrees::cut_short::settle_cut_short;
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_store::ActError;
@@ -80,12 +82,17 @@ impl Yard {
                VALUES ('{location}', '{PROJECT}', '{binding}', '{device}', 'existing', '{path}', 'ready', '{AT}');"
         );
         home.beside.execute_batch(&seed).unwrap();
-        let setups = Setups::new(
-            home.ledger.clone(),
-            instance.clone(),
-            home.background.clone(),
-            home.scope.child(),
-        );
+        let setups = Setups::new(setups::Parts {
+            ledger: home.ledger.clone(),
+            instance: instance.clone(),
+            launch: "rt_1".into(),
+            processes: Processes::new(&home.background, Variables::of_this_process()),
+            shell: None,
+            within: None,
+            teardown_within: None,
+            background: home.background.clone(),
+            scope: home.scope.child(),
+        });
         let tasks = Tasks::new(Parts {
             git: althar(),
             ledger: home.ledger.clone(),
