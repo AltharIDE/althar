@@ -1710,6 +1710,8 @@ export class Sessions extends Context.Service<
           readonly accountId?: string
           readonly recovering?: string
           readonly goalRevision?: number
+          /** Asked to go on with a turn that was cut short: a chat's start then goes on at once (`carriesChatOn`). */
+          readonly goesOn?: boolean
           /** Who it stands in for, as the session it starts again after did. */
           readonly standsIn?: StandIn
           /** The thread's stops counted as its start was asked for (`stopsOf`). */
@@ -1849,10 +1851,12 @@ export class Sessions extends Context.Service<
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
                 beforeTakingOver(connected),
               )
+              const waits = input.goesOn !== true && (yield* carriesChatOn(thread).pipe(beforeTakingOver(connected)))
               const activated = yield* activate(
                 connected,
                 {
                   text: brief,
+                  ...(waits ? { waitsForWords: true } : {}),
                   closing: thread.role === 'reviewer' ? 'Review the change.' : 'Start on the task.',
                   ...(input.goalRevision === undefined ? {} : { onlyForGoal: true }),
                 },
@@ -2392,7 +2396,7 @@ export class Sessions extends Context.Service<
             title: `Effort changed to ${(named?.name ?? input.effort).toLowerCase()}.`,
           })
         })
-      const { afterCompaction, asideState, briefFor, handoverBrief, reviewingOf, taskBrief } = makeSessionBriefs({
+      const { afterCompaction, asideState, briefFor, carriesChatOn, handoverBrief, reviewingOf, taskBrief } = makeSessionBriefs({
         instance,
         policies,
         threads,
@@ -3045,7 +3049,7 @@ export class Sessions extends Context.Service<
           })
         })
 
-      const startLastOnce = (threadId: string, recovering?: string, goalRevision?: number) =>
+      const startLastOnce = (threadId: string, recovering?: string, goalRevision?: number, goesOn = false) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [last] = yield* sql<{
@@ -3083,6 +3087,7 @@ export class Sessions extends Context.Service<
                 again,
                 ...(recovering === undefined ? {} : { recovering }),
                 ...(goalRevision === undefined ? {} : { goalRevision }),
+                goesOn,
                 ...(asked.model === undefined ? {} : { model: asked.model }),
                 ...(asked.effort === undefined ? {} : { effort: asked.effort }),
                 ...(asked.accountId === undefined ? {} : { accountId: asked.accountId }),
@@ -3120,6 +3125,7 @@ export class Sessions extends Context.Service<
               again,
               ...(recovering === undefined ? {} : { recovering }),
               ...(goalRevision === undefined ? {} : { goalRevision }),
+              goesOn,
               ...(standing.model === null ? {} : { model: standing.model }),
               ...(standing.effort === null ? {} : { effort: standing.effort }),
             })
@@ -3143,6 +3149,7 @@ export class Sessions extends Context.Service<
             again,
             ...(recovering === undefined ? {} : { recovering }),
             ...(goalRevision === undefined ? {} : { goalRevision }),
+            goesOn,
             ...(on.model === null ? {} : { model: on.model }),
             ...(on.effort == null ? {} : { effort: on.effort }),
             ...(standing === undefined ? {} : { standsIn: standing }),
@@ -3153,10 +3160,10 @@ export class Sessions extends Context.Service<
        * Starts the agent last on the thread again (`startLastOnce`): read again from the start where the agent the person
        * asked for changed between reading it and starting, as a start the window made meanwhile keeps one.
        */
-      const startLast = (threadId: string, recovering?: string, goalRevision?: number) =>
+      const startLast = (threadId: string, recovering?: string, goalRevision?: number, goesOn = false) =>
         Effect.gen(function* () {
           for (;;) {
-            const started = yield* startLastOnce(threadId, recovering, goalRevision)
+            const started = yield* startLastOnce(threadId, recovering, goalRevision, goesOn)
             if (started !== PICK_CHANGED) return started
           }
         })
@@ -3484,7 +3491,9 @@ export class Sessions extends Context.Service<
             return true
           }
           // A lost idle session, including an error kept by an older version: start afresh from the thread's record.
-          if (last?.state !== 'failed') return yield* startLast(threadId)
+          // One cut short goes on; after one that was done, a chat waits for what is asked next.
+          if (last?.state !== 'failed')
+            return yield* startLast(threadId, undefined, undefined, last !== undefined && last.state !== 'completed')
           const sql = yield* SqlClient.SqlClient
           // Its input, including news, unless it waits already, as after a usage limit or a lost connection. Tried again by
           // anyone but the person, what they said in it is held for them, and goes only at their own word.
@@ -3520,7 +3529,7 @@ export class Sessions extends Context.Service<
             running.deliveryHeld = null
             if (running.retryBrief !== undefined) running.brief = running.retryBrief
             yield* Queue.offer(running.wake, undefined)
-          } else return yield* startLast(threadId)
+          } else return yield* startLast(threadId, undefined, undefined, true)
           return true
         })
 

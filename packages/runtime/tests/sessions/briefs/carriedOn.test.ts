@@ -19,7 +19,7 @@ import { Sessions } from '../../../src/sessions/sessions'
 import { PROMPT_BUDGET } from '../../../src/sessions/state'
 import { addItem } from '../../../src/store/threads/threads'
 import { Folders } from '../../../src/workspace/projects/folders'
-import { fakeAgents, fakeConnectors, repository, ROOMY } from '../../support/support'
+import { fakeAgents, fakeConnectors, repository, ROOMY, settle } from '../../support/support'
 
 /*
  * What a fresh session on a chat reads of it: a chat with no project, an aside and an artifact's own chat have light briefs,
@@ -109,7 +109,9 @@ const connected = (database: string, agent: Script) =>
         (sql) => sql<{ id: string; agentId: string; state: string }>`
           SELECT id, agent_id, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at, rowid`,
       )
-    return { client, store, sql, answered, say, sayAfresh, sayAndTakeBack, sessions }
+    /** Long enough for a turn nobody asked for to have begun. */
+    const settled = Effect.andThen(Effect.sleep(Duration.millis(500)), store(settle()))
+    return { client, store, sql, settled, answered, say, sayAfresh, sayAndTakeBack, sessions }
   })
 type Connected = Effect.Success<ReturnType<typeof connected>>
 
@@ -239,6 +241,71 @@ describe('a fresh session on a chat', () => {
         played(agent)
         assert.lengthOf(yield* runtime.sessions(threadId), 2)
         carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('waits for the person’s words on $chat started again with nothing said, then reads it once', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }], [{ say: 'Unasked.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        // As picking another agent or model does once the last has stopped: nothing waits in the queue.
+        yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 1, 'nothing asked, nothing done')
+        assert.deepStrictEqual(
+          (yield* runtime.sessions(threadId)).map((session) => [session.agentId, session.state]),
+          [
+            ['codex', 'completed'],
+            ['claude-code', 'active'],
+          ],
+        )
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+        assert.notInclude(agent.given[1]?.prompt, 'Start on the task.')
+      }),
+    )
+  })
+
+  it.live('goes on at once with what an aside was started for, where its turn failed and is tried again', () => {
+    const [, kind] = CHATS
+    const agent = script({
+      lead: [[{ say: 'Looking at the sill.' }, { uses: 'Read sill.md' }, { fail: 'service' }], [{ say: 'Basil likes the sun.' }]],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const chat = yield* runtime.client.StartTask({
+          commandId: commandId(),
+          projectId: yield* opened(runtime),
+          title: 'Herbs',
+          description: 'Which herb goes on the sill?',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+          chat: true,
+        })
+        yield* until(
+          runtime.sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${chat.threadId}`),
+          (rows) => rows.some((row) => row.state === 'failed'),
+        )
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId: chat.threadId })
+        // Nothing waits in the queue, as what it was asked is in its brief: the press is what asks for it.
+        yield* runtime.client.TryAgain({ commandId: commandId(), threadId: chat.threadId })
+        yield* until(
+          Effect.sync(() => agent.given.length),
+          (turns) => turns === 2,
+        )
+        played(agent)
+        const prompt = agent.given[1]?.prompt ?? ''
+        assert.match(prompt, new RegExp(`^You are carrying on ${kind.of}`))
+        assert.include(prompt, 'Looking at the sill.')
+        assert.isTrue(prompt.endsWith('Start on the task.'))
+        assert.lengthOf(yield* runtime.sessions(chat.threadId), 2)
       }),
     )
   })

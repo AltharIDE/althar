@@ -441,7 +441,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const readying = yield* Clock.currentTimeMillis
       // A lead changed meanwhile takes up what is said to it now, between turns: another agent takes over with it. A session's
       // first turn, its brief, takes up the lead picked while it started (`adopt`), though nothing else waits.
-      const briefing = running.adoptedLead === true && running.brief !== undefined && running.waitsForWords !== true
+      const waitsForWords = running.waitsForWords === true || running.brief?.waitsForWords === true
+      const briefing = running.adoptedLead === true && running.brief !== undefined && !waitsForWords
       const availableGoal = thread.role === 'task' && thread.helper === undefined ? yield* runnableGoal(thread.threadId) : null
       if (availableGoal !== null && availableGoal.rounds >= availableGoal.roundLimit)
         yield* endGoalRound(thread.threadId, availableGoal.revision, null)
@@ -540,8 +541,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const activeGoal = compacting ? null : goal
       const goalRound = activeGoal !== null && !asking
       if (!asking && !goalRound && (running.brief === undefined || running.brief.onlyForGoal === true)) return false
-      // An aside opened with + waits for the person's first message or goal. The coordinator only answers messages.
-      if (!asking && (thread.role === 'coordinator' || (running.waitsForWords === true && !goalRound))) return false
+      // An aside opened with + waits for the person's first message or goal, and a chat started again for the next: what its
+      // brief replays was asked before. The coordinator only answers messages.
+      if (!asking && (thread.role === 'coordinator' || (waitsForWords && !goalRound))) return false
       // The images the person sent with each, read from the store for this turn: only an agent that takes images is sent them.
       const sent = yield* imagesFor(
         selected.map((input) => input.id),

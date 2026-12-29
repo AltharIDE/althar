@@ -130,6 +130,30 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return said === undefined ? why : { kind: 'resume' }
     })
 
+  /** Which of the chats briefed lightly a task is, if one: an artifact's own, one with no project, or an aside, still one. */
+  const lightChat = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      // An artifact's own chat is about its artifact, never a task's work, nor an aside of the coordinator's.
+      const [task] = yield* sql<{ artifactChat: number; canvasId: string | null; kind: string }>`
+        SELECT k.artifact_chat, k.artifact_canvas_id AS canvas_id, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${taskId}`
+      if (task?.artifactChat === 1) return { kind: 'artifact', canvasId: task.canvasId } as const
+      // A chat with no project, on the person's own computer, is only ever a chat: it has no project to brief it on.
+      if (task?.kind === 'computer') return { kind: 'computer' } as const
+      // An aside the person started, still one, is briefed lightly: a quick word, not a task's work.
+      return (yield* asideState(taskId)).aside ? ({ kind: 'aside' } as const) : null
+    })
+
+  /**
+   * Whether a session starting on the thread carries a chat on (`carriedOn`): what its brief replays was asked, and mostly
+   * done, before, so it starts nothing until something is asked of it.
+   */
+  const carriesChatOn = (thread: ThreadContext) =>
+    Effect.gen(function* () {
+      if (thread.role !== 'task' || thread.helper !== undefined || thread.review !== null) return false
+      return (yield* lightChat(thread.taskId)) !== null && (yield* carriedOn(thread, { kind: 'start' })).kind === 'resume'
+    })
+
   /** Why a chat's session was started afresh, in the words its brief carries it on with. */
   const afreshAs = (why: ChatWhy, otherwise: string) =>
     why.kind === 'resume'
@@ -391,14 +415,10 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
   const taskBrief = (thread: TaskThread, why: Why, replayed = true): Effect.Effect<string, SqlError.SqlError, Store> =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      // An artifact's own chat is about its artifact, never a task's work, nor an aside of the coordinator's.
-      const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null; kind: string }>`
-        SELECT k.artifact_chat, k.artifact_canvas_id, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${thread.taskId}`
-      if (artifact?.artifactChat === 1) return yield* artifactBrief(thread, yield* carriedOn(thread, why), artifact.artifactCanvasId)
-      // A chat with no project, on the person's own computer, is only ever a chat: it has no project to brief it on.
-      if (artifact?.kind === 'computer') return yield* chatBrief(thread, yield* carriedOn(thread, why))
-      // An aside the person started, still one, is briefed lightly: a quick word, not a task's work.
-      if (replayed && (yield* asideState(thread.taskId)).aside) return yield* asideBrief(thread, yield* carriedOn(thread, why))
+      const chat = yield* lightChat(thread.taskId)
+      if (chat?.kind === 'artifact') return yield* artifactBrief(thread, yield* carriedOn(thread, why), chat.canvasId)
+      if (chat?.kind === 'computer') return yield* chatBrief(thread, yield* carriedOn(thread, why))
+      if (replayed && chat?.kind === 'aside') return yield* asideBrief(thread, yield* carriedOn(thread, why))
       // The project's repositories the task doesn't change, which it may read where the person keeps them.
       const others = yield* sql<{ name: string; role: string; path: string }>`
             SELECT b.display_name AS name, b.role, l.path FROM repository_bindings b
@@ -825,5 +845,5 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return `Current Althar records after compaction. Earlier conversation is available through read_thread.\n\n${brief}`
     })
 
-  return { afterCompaction, asideState, briefFor, handoverBrief, reviewingOf, taskBrief }
+  return { afterCompaction, asideState, briefFor, carriesChatOn, handoverBrief, reviewingOf, taskBrief }
 }

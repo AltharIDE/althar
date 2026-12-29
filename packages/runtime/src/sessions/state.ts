@@ -645,6 +645,8 @@ export interface Brief {
   readonly closing: string
   /** A session opened just to pursue a goal needs ordinary input if the goal was stopped. */
   readonly onlyForGoal?: true
+  /** A chat's with a conversation already: it waits for what is asked next, a message or a goal, and starts nothing on its own. */
+  readonly waitsForWords?: true
   /** The person started or switched to the agent: its first turn is theirs, and goes on at once (ADR-037). */
   readonly byPerson?: boolean
   /** A fresh session taking over from one whose context was full, rather than one started for the work: its first turn's line says which. */
