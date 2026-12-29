@@ -141,6 +141,8 @@ export interface SessionConnectionsDependencies {
   /** Whether the account's usage was last read as needing its sign-in again (PlanUsage). */
   readonly signInFault: (accountId: string) => Effect.Effect<boolean>
   readonly skillsConfig: RuntimeOptions['skills']
+  /** Starts an agent again on what the person said as the last one stopped, where they haven't stopped the thread `since`. */
+  readonly startOnWhatWasSaid: (threadId: string, since: number) => Effect.Effect<void>
   readonly stopGrace: Duration.Duration
   readonly stopTrees: (running: Running, trees: ReadonlyArray<ReadonlyArray<number>>) => Effect.Effect<void>
   readonly threads: Map<string, Running>
@@ -402,6 +404,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           ...(Option.isSome(exit) ? { exitCode: exit.value.code ?? 'none', signal: exit.value.signal ?? 'none' } : {}),
         }),
       )
+      // What the person said as it stopped is for an agent all the same, where they haven't stopped the thread since.
+      if (outcome?.state === 'completed' && outcome.reason === 'stopped' && running.saidAt !== undefined)
+        yield* dependencies.startOnWhatWasSaid(running.thread.threadId, running.saidAt)
       // One that went on its own is reported (ADR-047), by its agent and how its process ended: never what it wrote.
       if (state === 'lost' && interrupted)
         yield* failures.report(Cause.die(agentLost(running.entry.definition.id, exit)), 'agent', running.entry.definition.id)

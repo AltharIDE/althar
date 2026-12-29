@@ -485,6 +485,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       }
       const waiting = yield* sql<{
         id: string
+        sequence: number
         body: string
         disposition: string
         dictated: number
@@ -496,7 +497,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         inputOrigin: string
         state: string
       }>`
-            SELECT i.id, i.body, i.disposition, i.dictated, i.sender_kind, i.input_origin, i.state, a.kind AS author,
+            SELECT i.id, i.sequence, i.body, i.disposition, i.dictated, i.sender_kind, i.input_origin, i.state, a.kind AS author,
               EXISTS (SELECT 1 FROM thread_items ti WHERE ti.user_input_id = i.id) AS shown,
               -- An earlier turn gave it to an agent already: the thread shows it where that one read it.
               EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
@@ -535,13 +536,18 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // Starting for an unsent message doesn't authorize another queued input, or a brief alone if that message was withdrawn.
       if (!asking && running.blockedInputs !== undefined) {
         if (waiting.some((input) => input.state === 'queued' && running.blockedInputs?.has(input.id))) running.deliveryHeld = 'recovery'
+        running.stopNext = undefined
         return false
       }
       const activeGoal = compacting ? null : goal
       const goalRound = activeGoal !== null && !asking
-      if (!asking && !goalRound && (running.brief === undefined || running.brief.onlyForGoal === true)) return false
+      const nothing = !asking && !goalRound && (running.brief === undefined || running.brief.onlyForGoal === true)
       // An aside opened with + waits for the person's first message or goal. The coordinator only answers messages.
-      if (!asking && (thread.role === 'coordinator' || (running.waitsForWords === true && !goalRound))) return false
+      if (nothing || (!asking && (thread.role === 'coordinator' || (running.waitsForWords === true && !goalRound)))) {
+        // A stop asked for meanwhile had nothing to stop.
+        running.stopNext = undefined
+        return false
+      }
       // The images the person sent with each, read from the store for this turn: only an agent that takes images is sent them.
       const sent = yield* imagesFor(
         selected.map((input) => input.id),
@@ -766,8 +772,16 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         if (knowsTime && (brief !== undefined || timeNews !== null)) running.timeTold = { at: timeNow, zone }
         if (instructionsNow !== undefined) running.instructionsTold = instructionsNow
       } else if (!autoCompact && contextFull(before, thread.role === 'task')) running.compactAttempted = true
+      // Stopped by the person as it was made ready, it never goes out; nor before that, unless it gives what they said since.
+      const stop = running.stopNext
+      running.stopNext = undefined
+      const stopped =
+        stop !== undefined && inputs.every((input) => input.sequence <= stop.after) && (stop.readied || inputs.length > 0)
+          ? stop
+          : undefined
+      running.calledOff = stopped
       running.turnRunning = true
-      running.stoppedBy = undefined
+      running.stoppedBy = stopped === undefined || autoCompact ? undefined : 'person'
       running.turnStartedAt = yield* Clock.currentTimeMillis
       const ready = running.turnStartedAt - readying
       // The agent's first word, thought or call: how long the model took before it said anything.
@@ -964,6 +978,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // A turn that fails before its prompt reaches the agent never has one to stop: told either way, so an interrupt
       // waiting for it doesn't wait forever.
       let prevented = false
+      // Nor is there anything of it to cancel: its stop leaves the agent alone.
+      const prevent = () => {
+        prevented = true
+        running.promptSent = null
+      }
       const streamed = yield* Effect.suspend(() => {
         // Preparation, the place's begun hook and the listening baseline can all yield. Ownership is checked at dispatch,
         // so a stop or takeover during any of them never sends a prompt to the outgoing agent, nor a move that began meanwhile
@@ -974,9 +993,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           running.moving === true ||
           // Moved while it was readied: its prompt goes where the task is now, never to the connection it moved off.
           running.moved ||
+          // Stopped by the person as it was made ready.
+          running.calledOff !== undefined ||
           threads.get(thread.threadId) !== running
         ) {
-          prevented = true
+          prevent()
           return Effect.void
         }
         return Effect.gen(function* () {
@@ -1016,17 +1037,18 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             ),
           )
           if (!admitted) {
-            prevented = true
+            prevent()
             return
           }
           // Recording delivery and dispatch are one boundary: any crash from here may have reached the agent.
           if (
             running.stopping ||
             running.handover === 'under_way' ||
+            running.calledOff !== undefined ||
             threads.get(thread.threadId) !== running ||
             (autoCompact && (inputBatches.pending(thread.threadId) || !(yield* idleDue(running))))
           ) {
-            prevented = true
+            prevent()
             return
           }
           if (autoCompact) running.compactAttempted = true
@@ -1118,7 +1140,14 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
 
       const failure = Exit.isFailure(streamed) ? Cause.findErrorOption(streamed.cause) : Option.none()
       if (Exit.isFailure(streamed) && outOfRoom(streamed.cause)) unsaved = true
-      const errorClass = unsaved && !prevented ? DISK_FULL : (errorClassOf(failure, Exit.isFailure(streamed)) ?? ended?.failure?.failure)
+      const wentWrong = unsaved && !prevented ? DISK_FULL : (errorClassOf(failure, Exit.isFailure(streamed)) ?? ended?.failure?.failure)
+      // Refused, its agent never had it: stopped by the person meanwhile, it is called off as one that never went out, rather
+      // than tried again.
+      const refusedAsStopped = wentWrong === 'turn_in_progress' && running.stoppedBy === 'person'
+      if (refusedAsStopped) prevented = true
+      const errorClass = refusedAsStopped ? undefined : wentWrong
+      const calledOff = prevented && running.stoppedBy === 'person' ? running.calledOff : undefined
+      running.calledOff = undefined
       // The agent refused the prompt: nothing was delivered, so the input goes back in the queue.
       const refused = errorClass === 'turn_in_progress'
       // The agent no longer has the session, as Claude Code's adapter drops one whose process died: nothing was delivered,
@@ -1131,6 +1160,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // message past what the person said and was held"). A usage limit's wait is the account's, which its reset ends. Read
       // as its end is written, with what was said in it as it went.
       let heldTheirs: ReadonlyArray<string> = []
+      // What was said by the time the person called it off, which waits aside for their own word.
+      let aside: ReadonlyArray<string> = []
       const state = prevented
         ? 'interrupted'
         : errorClass !== undefined
@@ -1227,10 +1258,17 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             }
             // Refused, nothing was delivered. Out of usage, or its service out of reach, what the person said waits for the
             // agent that carries on; Althar's own prompts are given again by what carries the work on.
+            const saidBy =
+              calledOff === undefined
+                ? []
+                : yield* sql<{ id: string; state: string; author: string; senderKind: string }>`
+                    SELECT i.id, i.state, i.sender_kind, a.kind AS author FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+                    WHERE i.thread_id = ${thread.threadId} AND i.sequence <= ${calledOff.after}`
+            const said = new Set(saidBy.map((input) => input.id))
             heldTheirs =
-              !compacting && errorClass === 'transient'
+              calledOff !== undefined || (!compacting && errorClass === 'transient')
                 ? given()
-                    .filter(personsWord)
+                    .filter((input) => personsWord(input) && (calledOff === undefined || said.has(input.id)))
                     .map((input) => input.id)
                 : []
             const back =
@@ -1257,11 +1295,26 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                 actorId: instance.systemId,
               })
             }
+            // What else the person had said as they called it off waits for their word with it: it would send what they stopped.
+            const ours = new Set(given().map((input) => input.id))
+            const others = saidBy.filter((input) => input.state === 'queued' && personsWord(input) && !ours.has(input.id))
+            for (const input of others) {
+              const inputRevision = yield* change('user_inputs', input.id, { heldForPerson: 1 })
+              yield* fact({
+                projectId: thread.projectId,
+                aggregateType: 'user_input',
+                aggregateId: input.id,
+                revision: inputRevision,
+                type: 'user_input.requeued',
+                actorId: instance.systemId,
+              })
+            }
+            aside = [...ours].filter((id) => said.has(id)).concat(others.map((input) => input.id))
           }),
         ),
       )
       // What the person said waits aside from here, as it does for any session the thread starts later.
-      if (heldTheirs.length > 0) running.blockedInputs = new Set([...(running.blockedInputs ?? []), ...heldTheirs])
+      if (heldTheirs.length + aside.length > 0) running.blockedInputs = new Set([...(running.blockedInputs ?? []), ...heldTheirs, ...aside])
       // A brief the agent never read goes with the next turn: refused, or out of usage before it began.
       // A compaction left the brief where it was.
       // So does the time it was told first, after a gap: its turn has ended since, so it isn't owed it by the gap any more.

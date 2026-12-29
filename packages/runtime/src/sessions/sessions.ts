@@ -603,8 +603,11 @@ export class Sessions extends Context.Service<
       // A flush that meets an idle retirement starts the last coordinator again once its lifecycle lock is free.
       const retired = new Set<string>()
       let wakeRetired: (threadId: string) => Effect.Effect<void> = () => Effect.void
+      // What the person said as an agent stopped starts one again, once it has.
+      let startOnWhatWasSaid: (threadId: string, since: number) => Effect.Effect<void> = () => Effect.void
       // Snapshot the old queue before callers can add new work. Only input never dispatched is replayable; an uncertain
-      // delivery belongs to the person or its workflow. First stop intent makes Stop durable even if cancellation crashed.
+      // delivery belongs to the person or its workflow. First stop intent makes Stop durable even if cancellation crashed; what
+      // the person said after it, or after the session's end, is for an agent all the same.
       const recoverable = sessionsSql<{ threadId: string; sessionId: string; inputId: string; projectId: ProjectId }>`
         SELECT t.id AS thread_id, s.id AS session_id, i.id AS input_id, t.project_id
         FROM threads t JOIN projects p ON p.id = t.project_id
@@ -619,12 +622,17 @@ export class Sessions extends Context.Service<
           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state IN ('running', 'suspended'))
           AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
             WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id AND f.type = 'provider_session.stop_requested'
+          AND ((
+            NOT EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id AND f.type = 'provider_session.stop_requested'
             AND (json_extract(f.payload, '$.state') <> 'completed' OR coalesce(json_extract(f.payload, '$.reason'), '') NOT IN ('shutdown', 'idle')))
-          AND ((s.state = 'completed' AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+            AND ((s.state = 'completed' AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
               AND f.type = 'provider_session.completed' AND json_extract(f.payload, '$.reason') IN ('shutdown', 'idle')))
             OR (s.state IN ('lost', 'failed') AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
-              AND f.type IN ('provider_session.lost', 'provider_session.failed') AND json_extract(f.payload, '$.reason') = 'runtime_restarted')))`
+              AND f.type IN ('provider_session.lost', 'provider_session.failed') AND json_extract(f.payload, '$.reason') = 'runtime_restarted'))))
+            OR (i.author_actor_id IN (SELECT a.id FROM actors a WHERE a.kind = 'person') AND i.sender_kind IN ('window', 'paired_device')
+              AND (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'user_input' AND f.aggregate_id = i.id)
+                > (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+                  AND f.type IN ('provider_session.stop_requested', 'provider_session.completed', 'provider_session.lost', 'provider_session.failed'))))`
       const recovery = yield* recoverable.pipe(Effect.orDie)
       const recoveryInputs = new Set(recovery.map((one) => one.inputId))
       /* What any turn of a task's lead starts, once Changes says (onLeadTurn): until then, nothing. */
@@ -1664,6 +1672,7 @@ export class Sessions extends Context.Service<
           sessionsScope,
           sessionsSql,
           setups,
+          startOnWhatWasSaid: (threadId, since) => startOnWhatWasSaid(threadId, since),
           skillsConfig,
           stopGrace,
           stopTrees,
@@ -2172,6 +2181,7 @@ export class Sessions extends Context.Service<
           if (undo !== undefined) yield* Deferred.await(undo)
           const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${input.threadId}`
           if (thread === undefined) return yield* new NotFound({ kind: 'thread', id: input.threadId })
+          const before = threads.get(input.threadId)
           let acceptedNow = false
           // The person's word: what waits on it hears it as they send, not when a turn takes it up. Althar's own words, what other
           // tasks' leads and the coordinator pass on, and a socket's message are not the person's: a socket's goes on its own.
@@ -2316,6 +2326,12 @@ export class Sessions extends Context.Service<
           if (running !== undefined && personSays) {
             running.blockedInputs = undefined
             if (running.deliveryHeld === 'transient' || running.deliveryHeld === 'recovery') running.deliveryHeld = null
+          }
+          // Said as its agent stopped, it starts one again: as that ends (`supervise`), or here where that is over already.
+          if (personSays) {
+            const since = stopsOf(input.threadId)
+            if (running !== undefined) running.saidAt = since
+            else if (before !== undefined) yield* startOnWhatWasSaid(input.threadId, since)
           }
           // The person's word, said now, and what follows from it given in the same step.
           const words = owed
@@ -3161,6 +3177,22 @@ export class Sessions extends Context.Service<
           }
         })
 
+      const startingAgain = yield* Background
+      startOnWhatWasSaid = (threadId, since) =>
+        Effect.asVoid(
+          startingAgain.fork(
+            'Sessions.startAgain',
+            Effect.gen(function* () {
+              if (stopsOf(threadId) !== since || !(yield* recoverable).some((one) => one.threadId === threadId)) return
+              yield* run(startLast(threadId))
+            }).pipe(
+              Effect.catchTag('SessionRunning', () => Effect.void),
+              Effect.catchCause((cause) => Effect.logWarning('Could not start an agent on what was said as the last one stopped', cause)),
+            ),
+            sessionsScope,
+          ),
+        )
+
       wakeRetired = (threadId) =>
         Effect.asVoid(
           Effect.forkIn(
@@ -3814,9 +3846,28 @@ export class Sessions extends Context.Service<
         hostMoved: (projectId) => run(hostMoved(projectId)),
         ...threadMoves,
         interrupt: (threadId, by, background = false) =>
-          Effect.suspend(() => {
+          Effect.gen(function* () {
+            // Where the thread's line stands as the person stops it. Not known, all that comes counts as said before.
+            const after =
+              by !== 'person'
+                ? undefined
+                : yield* sessionsSql<{ after: number }>`
+                    SELECT coalesce(max(sequence), 0) AS after FROM user_inputs WHERE thread_id = ${threadId}`.pipe(
+                    Effect.map((rows) => rows[0]?.after ?? 0),
+                    Effect.orElseSucceed(() => Number.MAX_SAFE_INTEGER),
+                  )
             const running = threads.get(threadId)
-            if (running === undefined) return Effect.fail(new NoSession({ threadId }))
+            if (running === undefined) return yield* new NoSession({ threadId })
+            // Their stop of a turn yet to begin calls that one off, and of one whose prompt hasn't gone out, that prompt.
+            if (after !== undefined) {
+              if (running.turnRunning) running.calledOff = { after }
+              else running.stopNext = { after, readied: running.leadHeld }
+              // Its prompt hasn't begun to go out: called off, there is nothing of it to cancel.
+              if (running.turnRunning && running.promptSent === null) {
+                running.stoppedBy ??= by
+                return
+              }
+            }
             // Who stops a turn running: its end says so, and the person's stop in the thread. The first stop's cancellation is
             // the one the agent answers, so a stop asked while it is still answering it (the person's Stop after a stall's,
             // or the other way about) never takes its cause.
@@ -3839,7 +3890,7 @@ export class Sessions extends Context.Service<
                 ),
               ),
             )
-            return background ? Effect.asVoid(Effect.forkIn(cancel, running.scope)) : cancel
+            yield* background ? Effect.forkIn(cancel, running.scope) : cancel
           }),
         stop: (threadId) =>
           Effect.gen(function* () {
