@@ -1307,6 +1307,12 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /** Text a card kept, or none where it kept none or something else. */
 const textIn = (value: unknown) => (typeof value === 'string' ? value : '')
 
+/** Where a message is that no agent will read: the person took it back, or a later one took its place. */
+const NEVER_READ = ['withdrawn', 'superseded'] as const
+
+/** Where a message is that no agent has read: one still waiting, for the next turn to say, or one that never will be. */
+export const UNREAD = ['queued', 'noted', ...NEVER_READ] as const
+
 /** The thread's lines as text, oldest first, each with the kind of item it says: what `transcript` keeps a part of. */
 export const transcriptLines = (threadId: string, options: Saying = {}) =>
   Effect.gen(function* () {
@@ -1333,11 +1339,10 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
       FROM thread_items i
       LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
       LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = i.subject_id
-      WHERE i.thread_id = ${threadId} AND i.undone_at IS NULL${
-        options.waiting === false
-          ? sql` AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id AND u.state IN ('queued', 'noted'))`
-          : sql``
-      } ORDER BY i.sequence`
+      WHERE i.thread_id = ${threadId} AND i.undone_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id
+          AND u.state IN ${sql.in(options.waiting === false ? UNREAD : NEVER_READ)})
+      ORDER BY i.sequence`
     // Each item is read through its kind's schema (itemContent.ts): a field of another shape reads as absent, as it
     // reads nothing here. A card Althar writes whole that doesn't read whole reads as it was kept, so what it says is
     // read as far as it goes.

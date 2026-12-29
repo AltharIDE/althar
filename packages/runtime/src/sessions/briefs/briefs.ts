@@ -51,7 +51,7 @@ import {
   canvasesFolderOf,
   localBrief,
 } from '../state'
-import { transcript } from '../../store/threads/threads'
+import { transcript, UNREAD } from '../../store/threads/threads'
 import { askedSince } from './askedSince'
 
 /** What a lead's and the coordinator's brief says of canvases: when to draw one, and to look before saying it's done. */
@@ -114,7 +114,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
   /**
    * Why a chat's brief is written, where a session starts on it: `resume` where its thread has a conversation already, whatever
    * ended the session before (Althar restarting, a stop, a crash, let go when idle), as the new one knows none of it.
-   * Only what the thread's replay would say counts: not what the person undid, nor what waits for the turn to say. One
+   * Only what the thread's replay would say counts: not what the person undid or took back, nor what waits for the turn to say. One
    * brought in from another tool starts as such, its brief replaying it from the first.
    */
   const carriedOn = (thread: TaskThread, why: Why): Effect.Effect<ChatWhy, SqlError.SqlError, Store> =>
@@ -124,7 +124,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const [said] = yield* sql`
             SELECT 1 FROM thread_items i WHERE i.thread_id = ${thread.threadId} AND i.kind IN ('user_message', 'agent_message', 'tool_call', 'question')
               AND i.undone_at IS NULL
-              AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id AND u.state IN ('queued', 'noted'))
+              AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id AND u.state IN ${sql.in(UNREAD)})
               AND NOT EXISTS (SELECT 1 FROM brought_in b WHERE b.task_id = ${thread.taskId} AND b.kind = 'conversation')
             LIMIT 1`
       return said === undefined ? why : { kind: 'resume' }

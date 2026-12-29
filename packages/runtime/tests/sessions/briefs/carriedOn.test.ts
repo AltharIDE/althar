@@ -15,6 +15,7 @@ import { SqlClient } from 'effect/sql'
 
 import { connection, services } from '../../../src/api/api'
 import { Secrets } from '../../../src/connections/secrets'
+import { Sessions } from '../../../src/sessions/sessions'
 import { PROMPT_BUDGET } from '../../../src/sessions/state'
 import { addItem } from '../../../src/store/threads/threads'
 import { Folders } from '../../../src/workspace/projects/folders'
@@ -92,7 +93,23 @@ const connected = (database: string, agent: Script) =>
           ),
         ),
       )
-    return { client, store, sql, answered, say, sayAfresh }
+    /** Says it where no session is left, and takes it back before any reads it. */
+    const sayAndTakeBack = (threadId: string, body: string) =>
+      Effect.gen(function* () {
+        yield* say(threadId, body)
+        const [item] = yield* sql(
+          (sql) => sql<{ id: string }>`
+            SELECT i.id FROM thread_items i JOIN user_inputs u ON u.id = i.user_input_id WHERE i.thread_id = ${threadId} AND u.body = ${body}`,
+        )
+        yield* client.TakeBack({ commandId: commandId(), itemId: item?.id ?? assert.fail('Not said') })
+      })
+    /** The thread's sessions, oldest first: each one's agent, and where it stands. */
+    const sessions = (threadId: string) =>
+      sql(
+        (sql) => sql<{ id: string; agentId: string; state: string }>`
+          SELECT id, agent_id, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at, rowid`,
+      )
+    return { client, store, sql, answered, say, sayAfresh, sayAndTakeBack, sessions }
   })
 type Connected = Effect.Success<ReturnType<typeof connected>>
 
@@ -198,6 +215,30 @@ describe('a fresh session on a chat', () => {
         const said = ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?']
         carriesOn(agent.given[1]?.prompt, kind, said)
         carriesOn(agent.given[2]?.prompt, kind, [...said, 'Mint prefers shade.', 'Both, then?'])
+        const agents = (yield* runtime.sessions(threadId)).map((session) => session.agentId)
+        assert.deepStrictEqual(agents, ['codex', 'codex', 'claude-code'])
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('carries on $chat whose session was let go when idle', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        const [first] = yield* runtime.sessions(threadId)
+        const letGo = Effect.flatMap(Sessions, (sessions) => sessions.retireIdle(threadId, first?.id ?? ''))
+        yield* until(runtime.store(letGo), (gone) => gone)
+        assert.deepStrictEqual(
+          (yield* runtime.sessions(threadId)).map((session) => session.state),
+          ['completed'],
+        )
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        played(agent)
+        assert.lengthOf(yield* runtime.sessions(threadId), 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
       }),
     )
   })
@@ -244,6 +285,43 @@ describe('a fresh session on a chat', () => {
         yield* runtime.answered(threadId, 3)
         played(agent)
         isNew(agent.given[2]?.prompt, kind)
+      }),
+    )
+  })
+
+  it.live('leaves out what the person took back, and is a new chat where nothing else was said', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'Yes.' }], [{ say: 'Hello.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sayAndTakeBack(threadId, 'Is thyme hardy?')
+        // One a later message took the place of reads the same.
+        yield* runtime.sayAndTakeBack(threadId, 'Is sage?')
+        yield* runtime.sql(
+          (sql) => sql`UPDATE user_inputs SET state = 'superseded',
+              superseded_by_input_id = (SELECT id FROM user_inputs WHERE thread_id = ${threadId} AND body = 'Is thyme hardy?')
+            WHERE thread_id = ${threadId} AND body = 'Is sage?'`,
+        )
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+        assert.notInclude(agent.given[1]?.prompt, 'Is thyme hardy?')
+        assert.notInclude(agent.given[1]?.prompt, 'Is sage?')
+
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sql(
+          (sql) => sql`UPDATE thread_items SET undone_at = created_at WHERE thread_id = ${threadId}
+            AND (user_input_id IS NULL OR user_input_id NOT IN (SELECT id FROM user_inputs WHERE state IN ('withdrawn', 'superseded')))`,
+        )
+        yield* runtime.sayAfresh(threadId, 'Hi again')
+        yield* runtime.answered(threadId, 3)
+        played(agent)
+        isNew(agent.given[2]?.prompt, kind)
+        assert.notInclude(agent.given[2]?.prompt, 'Is thyme hardy?')
+        assert.notInclude(agent.given[2]?.prompt, 'Is sage?')
       }),
     )
   })
