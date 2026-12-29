@@ -8,7 +8,7 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { type Socket, connect } from 'node:net'
 import { cpus, freemem, totalmem } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve as whole } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
@@ -18,6 +18,9 @@ const sdk = process.env.ANDROID_HOME ?? ''
 const APP = 'dev.althar.trial'
 const TASKS = 2
 mkdirSync(out, { recursive: true })
+// Said to both, as `avdmanager` and the emulator each look somewhere else for a device where it isn't.
+process.env.ANDROID_AVD_HOME = whole(out, 'avd')
+mkdirSync(process.env.ANDROID_AVD_HOME, { recursive: true })
 
 const run = async (program: string, ...args: string[]) =>
   (await promisify(execFile)(program, args, { maxBuffer: 64 << 20, timeout: 240_000 })).stdout.trim()
@@ -171,6 +174,7 @@ await part('first boot', async () => {
   first = started.port
   return started
 })
+if (failures.includes('first boot')) process.exit(1)
 await part('install and open', async () => {
   await sleep(5_000)
   const installed = await timed(() => on(first, 'install', '-r', apk))
