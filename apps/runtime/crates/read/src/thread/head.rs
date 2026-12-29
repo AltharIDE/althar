@@ -148,7 +148,11 @@ pub fn beside(
         "folder",
         folder(facts, task_id)?.map(|folder| folder.into()),
     );
-    put("placing", placing(connection, task_id)?);
+    // Said as null where there is none, as the TypeScript says it.
+    put(
+        "placing",
+        Some(placing(connection, task_id)?.unwrap_or_default()),
+    );
     let worker: Option<Option<String>> = first(
         connection,
         "SELECT json_extract(parameters, '$.workerId') AS worker_id FROM task_plans
