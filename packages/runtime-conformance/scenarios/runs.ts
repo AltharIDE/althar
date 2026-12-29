@@ -109,7 +109,7 @@ export const runs: ReadonlyArray<Scenario> = [
         keep: 'words',
       },
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, runnableId: '$words.id' }, keep: 'said' },
-      { call: 'ListLaunches', with: { projectId: BOOKS }, until: 'localhost:6006/words' },
+      { call: 'ListLaunches', with: { projectId: BOOKS }, until: '"url":"http://localhost:6006' },
       { call: 'ReadLaunchOutput', with: { id: '$said.id' } },
       { call: 'RunProject', with: { projectId: BOOKS, taskId: null, threadId: null, repository: 'ledger' } },
       { call: 'ListLaunches', with: { projectId: BOOKS }, until: 'localhost:4123' },
