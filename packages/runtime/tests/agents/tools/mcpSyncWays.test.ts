@@ -18,7 +18,7 @@ import {
   turnOn,
   undoSince,
 } from '../../../src/agents/tools/mcpSync'
-import { removeServer } from '../../../src/coordinator/tools/mcpAdd'
+import { addServer, removeServer } from '../../../src/coordinator/tools/mcpAdd'
 
 /*
  * How sync writes each kind of server in each agent's own way, what it can't
@@ -217,6 +217,19 @@ describe('the steps around sync', () => {
       ['twice', 'one'],
       ['z', 'z'],
     ])
+  })
+
+  it('says why an agent’s command failed without the values it was given', async () => {
+    const environment = { KEY: 'made-up-for-a-test', NAME: '{env:NAME}' }
+    const home = homeWith({ opencode: JSON.stringify({ mcp: { a: { type: 'local', command: ['a', '{'], environment } } }) })
+    const { io } = fakeAgents(home)
+    const echoing: SyncIo = { ...io, run: async (_, args) => ({ code: 1, output: `no: ${args.join(' ')}` }) }
+    const { errors } = await turnOn(echoing)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatch(/^Claude Code: no: .*"KEY":"••••","NAME":"\$\{NAME\}"/)
+    // Said as a server is added, too.
+    const server = { name: 'b', command: 'b', env: { KEY: 'made-up-for-a-test' } }
+    await expect(addServer(echoing, server, ['codex'])).rejects.toThrow('KEY=••••')
   })
 
   it('says a failure that isn’t an error in its own words', async () => {

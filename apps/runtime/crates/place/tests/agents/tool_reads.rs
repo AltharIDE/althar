@@ -109,18 +109,7 @@ async fn reads_the_persons_servers_and_skills_as_the_typescript_does() {
         let mut theirs: VecDeque<Value> = serde_json::from_value(output).unwrap();
         for ask in input["asks"].as_array().unwrap() {
             let mine = asked(&tools, ask).await;
-            let mut came = theirs.pop_front().unwrap();
-            // The TypeScript gives each to every role; the Rust to none, as who was kept from what isn't known.
-            if name == "roles that can’t be read are every role’s" {
-                match came.get_mut("servers") {
-                    Some(servers) => {
-                        for server in servers.as_array_mut().unwrap() {
-                            server["roles"] = json!([]);
-                        }
-                    }
-                    None => came = json!([]),
-                }
-            }
+            let came = theirs.pop_front().unwrap();
             same(&format!("{name}: {ask}"), &said(&mine, &ground.at()), &came);
         }
         ground.base.scope.close().await;

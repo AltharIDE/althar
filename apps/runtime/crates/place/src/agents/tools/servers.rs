@@ -43,7 +43,8 @@ fn refused(why: ServerRefusedWhy, name: Option<&str>, agents: Option<Vec<String>
 pub(super) fn kept(error: std::io::Error) -> ActError {
     // What it keeps can't be read, which it says itself (`records`).
     if error.kind() == std::io::ErrorKind::InvalidData {
-        return unchanged(error.to_string());
+        let words = error.to_string();
+        return ActError::Read(ReadError::Refused { by: "Error", words });
     }
     ActError::Read(ReadError::unreadable(
         "what Althar keeps of the agents' settings",
@@ -311,19 +312,14 @@ fn not_changed(failures: Vec<(SyncedAgent, String)>) -> Result<(), ActError> {
         let why = why.strip_suffix('.').unwrap_or(why);
         format!("{} wasn’t changed: {why}.", keeper_of(*agent).name)
     });
-    Err(unchanged(said.collect::<Vec<_>>().join(" ")))
-}
-
-/// Nothing changed, or not everywhere, in these words.
-fn unchanged(words: String) -> ActError {
-    ActError::Said {
-        words,
+    Err(ActError::Said {
+        words: said.collect::<Vec<_>>().join(" "),
         code: Box::new(ErrorCode::ServerRefused {
             why: ServerRefusedWhy::Unchanged,
             name: None,
             agents: None,
         }),
-    }
+    })
 }
 
 fn has(found: &AgentServers, name: &str) -> bool {
