@@ -128,8 +128,7 @@ describe('what Rust works out as the TypeScript does', () => {
       [`A. ${'b'.repeat(196)}.`, []],
       [`A. ${'b'.repeat(197)}.`, []],
     ]
-    for (const [said, asked] of cases)
-      vector(said ?? 'nothing', { said: said ?? null, asked }, reasonOf(said, asked) ?? null)
+    for (const [said, asked] of cases) vector(said ?? 'nothing', { said: said ?? null, asked }, reasonOf(said, asked) ?? null)
     kept()
   })
 
