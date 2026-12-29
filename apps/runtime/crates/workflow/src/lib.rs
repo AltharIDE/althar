@@ -3,6 +3,7 @@
 
 pub mod changes;
 pub mod choices;
+pub mod conflicts;
 pub mod course;
 pub mod drafts;
 pub mod folders;

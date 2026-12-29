@@ -302,6 +302,7 @@ impl Runtime {
             task_folders,
             setups,
             cleanup,
+            changes,
             folders: GrantedFolders::new(person_home),
             going,
             after_open,

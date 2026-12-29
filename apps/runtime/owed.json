@@ -165,7 +165,6 @@
     "StopBackground",
     "StopHelper",
     "StopLaunch",
-    "StopListening",
     "StopRunning",
     "StopSavingCanvas",
     "StopSession",

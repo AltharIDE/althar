@@ -18,6 +18,29 @@ const waits = (name: 'one' | 'two', target: string): ReadonlyArray<Put> => {
   ]
 }
 
+/** A task's pull request on the harness's GitHub, followed as if Althar had opened it: its link, as `seen` was last. */
+const follows = (n: number, seen: Readonly<Record<string, unknown>> = {}): Put => {
+  const url = `https://github.test/kestrel/api/pull/${n}`
+  const at = `2026-12-01T09:00:0${n}.000Z`
+  const words = { noun: 'pull request', short: 'PR', prefix: '#' }
+  const lines = { additions: 1, deletions: 0, changedFiles: 1 }
+  const stands = { number: n, title: 'Retry checkout', url, state: 'open', draft: false, headSha: null, ...lines }
+  const snapshot = { ...stands, repository: path, words, checks: null, target: 'main', conflicts: null, ...seen }
+  const on = { project_id: '$project.id', task_id: '$task.id', connection_id: '$connection.id', product: 'github', kind: 'change' }
+  const named = { external_id: String(n), ref: `kestrel/api#${n}`, key: `#${n}`, url }
+  const kept = { snapshot, state: 'open', listening: 1, created_at: at, updated_at: at }
+  return { into: 'external_links', row: { id: `xlink_${String(n).repeat(32)}`, ...on, ...named, ...kept } }
+}
+
+/** A round of the task's lead resolving the conflict its pull request has, or waiting on the checks of what it pushed. */
+const resolves = (n: number, state: 'resolving' | 'checking'): Put => {
+  const at = '2026-12-01T09:00:00.000Z'
+  const conflict = { repository: 'api', name: 'api', branch: 'main', ref: 'origin/main', target: '1', from: '2', files: ['README.md'] }
+  const on = { project_id: '$project.id', task_id: '$task.id', pull_request_url: `https://github.test/kestrel/api/pull/${n}` }
+  const stands = { conflicts: [conflict], state, pushed_head: state === 'checking' ? '2' : null, created_at: at, updated_at: at }
+  return { into: 'conflict_resolutions', row: { id: `cres_${String(n).repeat(32)}`, ...on, ...stands } }
+}
+
 /** The pull requests of a project's repository on the harness's GitHub, whoever opened them. */
 export const pullRequests: ReadonlyArray<Scenario> = [
   {
@@ -129,6 +152,26 @@ export const pullRequests: ReadonlyArray<Scenario> = [
       },
       { do: 'advance', ms: 30_000 },
       { do: 'advance', ms: 110_000 },
+    ],
+  },
+  {
+    name: 'a task’s pull requests listened to no more, and what waited for them ended',
+    seed: 'fresh',
+    folders,
+    steps: [
+      { watch: [] },
+      { call: 'ConnectToken', with: { product: 'github', token }, keep: 'connection' },
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.api' }, keep: 'folder' },
+      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+      { call: 'CreateTask', with: { projectId: '$project.id', title: 'Retry checkout' }, keep: 'task' },
+      { beside: [follows(1), follows(2), follows(3), resolves(1, 'resolving')] },
+      { call: 'StopListening', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/1' } },
+      { beside: [resolves(2, 'checking')] },
+      { call: 'StopListening', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/2' } },
+      { call: 'StopListening', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/3' } },
+      // Said again, and of one it has none of, it changes nothing.
+      { call: 'StopListening', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/3' } },
+      { call: 'StopListening', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/4' } },
     ],
   },
 ]
