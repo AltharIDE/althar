@@ -126,6 +126,62 @@ export const pushes: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task’s branch merged into main here at the head the person saw, never over what they have there, and pushed after',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached] },
+      {
+        byHand: [
+          { git: ['fetch', '-q', '$made.kestrel', 'main:refs/remotes/origin/main'], at: '$made.api' },
+          { git: ['branch', '-q', '--set-upstream-to=origin/main', 'main'], at: '$made.api' },
+        ],
+      },
+      { byHand: [...commits('a.txt', 'one'), ...commits('README.md', '# api, retried')] },
+      { commitAt: worktree, keep: 'one' },
+      // Nothing of the task's is on main yet to push.
+      { call: 'PushHere', with: task },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'web', head: '$one' }] }, refused: true },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '0'.repeat(40) }] }, refused: true },
+      // The person has a change of their own to a file it changes, and a file where it puts one.
+      { byHand: [{ write: '$made.api/README.md', text: '# mine\n' }] },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      {
+        byHand: [
+          { git: ['checkout', '-q', '--', 'README.md'], at: '$made.api' },
+          { write: '$made.api/a.txt', text: 'mine\n' },
+        ],
+      },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      { byHand: [{ git: ['clean', '-q', '-f'], at: '$made.api' }] },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] } },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      { call: 'PushHere', with: task },
+    ],
+  },
+  {
+    name: 'a task’s branch that conflicts with main here, merged with a merge commit once its lead has settled it',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: commits('README.md', '# api, retried') },
+      { commitAt: worktree, keep: 'one' },
+      {
+        byHand: [
+          { write: '$made.api/README.md', text: '# api, limited\n' },
+          { git: ['commit', '-qam', 'Limit'], at: '$made.api' },
+        ],
+      },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      { byHand: [{ git: ['merge', '-q', '-X', 'ours', '--no-edit', 'main'], at: worktree }] },
+      { byHand: [{ git: ['commit', '-q', '--allow-empty', '-m', 'Main went on'], at: '$made.api' }] },
+      { commitAt: worktree, keep: 'two' },
+      { call: 'MergeHere', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
+    ],
+  },
+  {
     name: 'a task’s folder on a branch looked at, which never goes up as the task’s, and its own sent with no tag beside it',
     seed: 'fresh',
     folders,

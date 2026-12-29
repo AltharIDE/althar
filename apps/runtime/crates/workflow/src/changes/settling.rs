@@ -4,13 +4,14 @@ use std::path::Path;
 
 use althar_connectors::model::ChangeState;
 use althar_domain::{AggregateType, TaskState};
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::states::tasks::move_task_from;
 use althar_record::states::{Move, MoveFrom};
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_read::standing::{commits_in, shipped};
 use althar_rt_store::cards::touch_card;
-use althar_rt_store::items::{At, add_item};
+use althar_rt_store::items::{At, Content, add_item};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 
@@ -71,6 +72,20 @@ fn repositories_of(
     )
 }
 
+/// A task's state, its project and its thread.
+fn led_by(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Option<(String, String, String)>, ReadError> {
+    first(
+        connection,
+        "SELECT k.state, k.project_id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+            WHERE k.id = ?1",
+        [task_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+}
+
 /// Whether a round of work is under way on a task, which settles it when it ends, by what it left (ADR-034).
 fn working(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
     let running = "SELECT 1 FROM runs WHERE task_id = ?1 AND state = 'running' LIMIT 1";
@@ -115,10 +130,63 @@ impl Left {
     }
 }
 
+/// What the person merged here, which settles the task as theirs, with what its thread says of it.
+#[derive(Clone)]
+pub(super) struct Here {
+    pub lines: Vec<Content>,
+    /// Each repository that merged, for the record.
+    pub merged: Json,
+    /// When the merge began: lines said since are its own, which a stop came after.
+    pub since: String,
+}
+
+impl Here {
+    /// Says it, once; whether it wasn't said before.
+    fn say(&self, writing: &Writing<'_>, at: &At, thread_id: &str) -> Result<bool, ActError> {
+        let last = self.lines.last().map(Content::stored);
+        let said: Option<i64> = writing.read(|connection| {
+            let said: Result<_, ReadError> = first(
+                connection,
+                "SELECT 1 FROM thread_items WHERE thread_id = ?1 AND kind = 'notice' AND content = ?2 AND created_at >= ?3 LIMIT 1",
+                (thread_id, &last, &self.since),
+                |row| row.get(0),
+            );
+            said.map_err(ActError::from)
+        })?;
+        if said.is_some() {
+            return Ok(false);
+        }
+        for line in &self.lines {
+            add_item(writing, at, line)?;
+        }
+        Ok(true)
+    }
+}
+
+/// A task as it settles, with what the person merged here where that is why.
+struct Settling {
+    task_id: String,
+    project_id: String,
+    thread_id: String,
+    here: Option<Here>,
+}
+
+impl Settling {
+    fn say_here(&self, writing: &Writing<'_>) -> Result<bool, ActError> {
+        let at = At::of(&self.project_id, &self.thread_id);
+        match &self.here {
+            Some(here) => here.say(writing, &at, &self.thread_id),
+            None => Ok(false),
+        }
+    }
+}
+
 impl Listening {
-    async fn touch(&self, task_id: &str) -> Result<(), Failed> {
-        let task = task_id.to_owned();
-        let touching = move |writing: &Writing<'_>| touch_card(writing, &task);
+    async fn touch(&self, of: Settling) -> Result<(), Failed> {
+        let touching = move |writing: &Writing<'_>| {
+            of.say_here(writing)?;
+            touch_card(writing, &of.task_id)
+        };
         Ok(self.ledger.write(None, touching).await?)
     }
 
@@ -190,16 +258,33 @@ impl Listening {
     /// commits after a merged one, which a new pull request takes (ADR-034). Not done yet, what is still open is said in the
     /// thread.
     pub(super) async fn settle_if_done(&self, task_id: &str) -> Result<(), Failed> {
+        self.settle_as(task_id, None).await
+    }
+
+    /// The same once the person merged it here, which its thread says first, whatever is left of it: said and settled in one
+    /// piece, or, where what is left can't be read, said alone.
+    pub(super) async fn settle_merged_here(&self, task_id: &str, here: Here) -> Result<(), Failed> {
+        let settled = self.settle_as(task_id, Some(here.clone())).await;
+        if settled.is_err() {
+            let task = task_id.to_owned();
+            let saying = move |writing: &Writing<'_>| {
+                let led =
+                    writing.read(|connection| Ok::<_, ActError>(led_by(connection, &task)?))?;
+                if let Some((_, project_id, thread_id)) = led {
+                    here.say(writing, &At::of(&project_id, &thread_id), &thread_id)?;
+                }
+                Ok::<_, ActError>(())
+            };
+            self.ledger.write(None, saying).await?;
+        }
+        settled
+    }
+
+    async fn settle_as(&self, task_id: &str, here: Option<Here>) -> Result<(), Failed> {
         let task = task_id.to_owned();
         let standing: Option<(String, String, String, bool)> = self
             .read(move |connection| {
-                let standing = first(
-                    connection,
-                    "SELECT k.state, k.project_id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-                        WHERE k.id = ?1",
-                    [&task],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )?;
+                let standing = led_by(connection, &task)?;
                 let works = working(connection, &task)?;
                 Ok(standing.map(|(state, project, thread)| (state, project, thread, works)))
             })
@@ -210,49 +295,59 @@ impl Listening {
         else {
             return Ok(());
         };
+        let of = Settling {
+            task_id: task_id.to_owned(),
+            project_id,
+            thread_id,
+            here,
+        };
         if works {
-            return self.touch(task_id).await;
+            return self.touch(of).await;
         }
         let (left, some_merged) = self.left_of(task_id).await?;
         let Some(title) = left.line() else {
-            return self.settle(task_id, project_id).await;
+            return self.settle(of).await;
         };
         // Abandoned, it is nobody's to finish: nothing is said. Nor where nothing of it merged yet, as when Ship opened another of
         // its changes' pull requests: what is open is said where one merged and the rest are still to go.
         if state == "abandoned" {
             return Ok(());
         }
-        let task = task_id.to_owned();
         let saying = move |writing: &Writing<'_>| {
+            let here = of.say_here(writing)?;
             let notice = line(title);
-            // Each read of a merge comes here: what it says is said again only once it changed.
+            // Each read of a merge comes here: what it says is said again only once it changed, or where the person merged.
             let last: Option<String> = writing.read(|connection| {
                 let last: Result<_, ReadError> = first(
                     connection,
                     "SELECT content FROM thread_items WHERE thread_id = ?1 AND kind = 'notice' AND undone_at IS NULL
                         AND instr(content, '\"title\":\"Not done yet: ') > 0 ORDER BY sequence DESC LIMIT 1",
-                    [&thread_id],
+                    [&of.thread_id],
                     |row| row.get(0),
                 );
                 last.map_err(ActError::from)
             })?;
-            if some_merged && last.as_deref() != Some(&notice.stored()) {
-                add_item(writing, &At::of(&project_id, &thread_id), &notice)?;
+            if here || some_merged && last.as_deref() != Some(&notice.stored()) {
+                add_item(writing, &At::of(&of.project_id, &of.thread_id), &notice)?;
             }
-            touch_card(writing, &task)
+            touch_card(writing, &of.task_id)
         };
         Ok(self.ledger.write(None, saying).await?)
     }
 
     /// Done, as all of it merged. Its agents, what they left running and its runs stop in the background: the merge never waits
     /// on them.
-    async fn settle(&self, task_id: &str, project_id: String) -> Result<(), Failed> {
-        let (task, project) = (task_id.to_owned(), project_id.clone());
-        let system = self.instance.system_id.clone();
+    async fn settle(&self, of: Settling) -> Result<(), Failed> {
+        let (task_id, project_id) = (of.task_id.clone(), of.project_id.clone());
+        let actor = match of.here {
+            Some(_) => self.instance.person_id.clone(),
+            None => self.instance.system_id.clone(),
+        };
         let done = move |writing: &Writing<'_>| {
+            let (task, project) = (&of.task_id, &of.project_id);
+            of.say_here(writing)?;
             // A round that opened while git looked settles it when it ends, as one under way before.
-            let works =
-                writing.read(|connection| Ok::<_, ActError>(working(connection, &task)?))?;
+            let works = writing.read(|connection| Ok::<_, ActError>(working(connection, task)?))?;
             let mut done = false;
             if !works {
                 // Done only from where this read it may be, before git's work: one reopened as a draft meanwhile is left a draft,
@@ -260,7 +355,7 @@ impl Listening {
                 // made is in; one settled meanwhile is settled once.
                 let moved = move_task_from(
                     writing,
-                    &task,
+                    task,
                     MoveFrom {
                         from: &[TaskState::Open, TaskState::Abandoned],
                         edge: Move {
@@ -271,27 +366,29 @@ impl Listening {
                     },
                 )?;
                 if let Some(revision) = moved {
+                    let payload = match &of.here {
+                        Some(here) => fields! { "merged" => true, "here" => here.merged.clone() },
+                        None => fields! { "merged" => true },
+                    };
                     writing.record(&Fact {
-                        project_id: Some(&project),
+                        project_id: Some(project),
                         aggregate_type: AggregateType::Task,
-                        aggregate_id: &task,
+                        aggregate_id: task,
                         revision,
                         kind: "task.done",
-                        payload: fields! { "merged" => true },
-                        actor_id: &system,
+                        payload,
+                        actor_id: &actor,
                         command_id: None,
                     })?;
                     done = true;
                 }
             }
-            touch_card(writing, &task)?;
+            touch_card(writing, task)?;
             Ok::<_, ActError>(done)
         };
         if self.ledger.write(None, done).await? {
             let going = self.going.clone();
-            going
-                .task_settled(project_id, task_id.to_owned(), false)
-                .await;
+            going.task_settled(project_id, task_id, false).await;
         }
         Ok(())
     }

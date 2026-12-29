@@ -1978,6 +1978,15 @@
       "rust": ["apps/runtime/crates/workflow/tests/changes/next_branch.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
       "owed": "What a lead's turn ending makes of a folder moved and not recorded, in `followBranches`, comes with sessions."
+    },
+    "packages/runtime/tests/workflow/changes/localMerge.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/merging_here.rs", "apps/runtime/crates/workflow/tests/changes/pushing.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"]
+    },
+    "packages/runtime/tests/workflow/changes/mergeHereEdges.test.ts": {
+      "rust": ["apps/runtime/crates/workflow/tests/changes/merging_here.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/pushes.ts"],
+      "owed": "A lead asked to resolve what conflicts comes with sessions' part in pull requests."
     }
   }
 }

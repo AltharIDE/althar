@@ -11,6 +11,7 @@ mod describing;
 mod listening;
 mod merged;
 mod merging;
+mod merging_here;
 mod moved;
 mod moving;
 mod next_branch;

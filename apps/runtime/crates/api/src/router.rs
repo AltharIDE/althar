@@ -245,8 +245,10 @@ served! {
     command Push => changes::push;
     command ReplacePullRequest => changes::replace_pull_request;
     command Merge => changes::merge;
+    command MergeHere => changes::merge_here;
     command MergeNote => changes::merge_note;
     command PushBranch => changes::push_branch;
+    command PushHere => changes::push_here;
     command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
     command LineOldestFirst => plans::line_oldest_first;
