@@ -10,6 +10,7 @@ pub mod downloads;
 mod fetching;
 pub mod install;
 mod keeping;
+pub mod start_cause;
 mod unpacking;
 
 use std::collections::{HashMap, HashSet};

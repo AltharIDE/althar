@@ -770,6 +770,19 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/catalog.json"],
       "owed": "the check that passes, a scenario once the runtime serves it"
     },
+    "packages/runtime/tests/agents/installs/localCauseVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"]
+    },
+    "packages/runtime/tests/agents/installs/localWords.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"]
+    },
+    "packages/runtime/tests/agents/installs/localCause.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/start_cause.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/start-cause.json"],
+      "owed": "the steps held, told and carried on, and the coordinator asked to fix it, with the runs"
+    },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     },
