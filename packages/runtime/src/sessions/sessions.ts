@@ -3528,6 +3528,11 @@ export class Sessions extends Context.Service<
             running.blockedInputs = aside === undefined && holds.length === 0 ? undefined : new Set([...(aside ?? []), ...holds])
             running.deliveryHeld = null
             if (running.retryBrief !== undefined) running.brief = running.retryBrief
+            // Asked to go on, as `startLast` is below: a chat's session that waited for the person's words waits no longer.
+            if (running.brief?.waitsForWords === true) {
+              const { waitsForWords: _, ...brief } = running.brief
+              running.brief = brief
+            }
             yield* Queue.offer(running.wake, undefined)
           } else return yield* startLast(threadId, undefined, undefined, true)
           return true

@@ -310,6 +310,46 @@ describe('a fresh session on a chat', () => {
     )
   })
 
+  it.live('goes on at once with what an aside was started for, where another agent waits as its failed turn is tried again', () => {
+    const [, kind] = CHATS
+    const agent = script({
+      lead: [[{ say: 'Looking at the sill.' }, { uses: 'Read sill.md' }, { fail: 'service' }], [{ say: 'Basil likes the sun.' }]],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const chat = yield* runtime.client.StartTask({
+          commandId: commandId(),
+          projectId: yield* opened(runtime),
+          title: 'Herbs',
+          description: 'Which herb goes on the sill?',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+          chat: true,
+        })
+        yield* until(
+          runtime.sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${chat.threadId}`),
+          (rows) => rows.some((row) => row.state === 'failed'),
+        )
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId: chat.threadId })
+        yield* runtime.client.StartSession({ commandId: commandId(), threadId: chat.threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 1, 'picking another agent asks for nothing')
+        // The session that waits already is the one the press sets going.
+        yield* runtime.client.TryAgain({ commandId: commandId(), threadId: chat.threadId })
+        yield* until(
+          Effect.sync(() => agent.given.length),
+          (turns) => turns === 2,
+        )
+        played(agent)
+        const prompt = agent.given[1]?.prompt ?? ''
+        assert.match(prompt, new RegExp(`^You are carrying on ${kind.of}`))
+        assert.include(prompt, 'Looking at the sill.')
+        assert.isTrue(prompt.endsWith('Start on the task.'))
+        assert.lengthOf(yield* runtime.sessions(chat.threadId), 2)
+      }),
+    )
+  })
+
   it.live('carries on a chat whose agent crashed', () => {
     const [kind] = CHATS
     const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ fail: 'gone' }], [{ say: 'Yes.' }]] })
