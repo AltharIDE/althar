@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   closeSync,
@@ -151,6 +152,12 @@ const heldIndex = (root: string) =>
     })
   })
 
+/** Hides a folder in Windows' Explorer; one it can't is only seen there. */
+const hidden = (path: string) =>
+  Effect.callback<void>((resume) => {
+    execFile('attrib', ['+h', path], { windowsHide: true }, () => resume(Effect.void))
+  })
+
 /**
  * Makes the folder at `path` ready to be a project's repository: git, and a
  * first commit, where it hasn't them. A folder inside a repository is that
@@ -200,6 +207,8 @@ export const prepareFolder = (opened: string, most = MOST_FILES): Effect.Effect<
         },
         catch: () => new FolderRefused({ reason: 'broken_repository', path }),
       })
+      // Git hides only one it makes itself.
+      if (process.platform === 'win32') yield* hidden(join(path, '.git'))
       yield* git(path, 'init', '--quiet', '--initial-branch=main')
       if (!listed.includes('.gitignore'))
         yield* Effect.try({
