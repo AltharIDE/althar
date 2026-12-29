@@ -4,6 +4,7 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::disallowed_methods, reason = "a test's own server and waits")]
 
+mod at_rest;
 mod chats;
 mod chats_switched;
 #[path = "../common/mod.rs"]

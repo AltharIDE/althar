@@ -31,6 +31,7 @@ mod outfitting;
 pub mod ports;
 mod readings;
 mod recovering;
+mod resting;
 mod resuming;
 mod retrying;
 mod routing;

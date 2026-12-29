@@ -100,6 +100,7 @@ impl Sessions {
             }
         });
         core.recover_undos().await?;
+        core.looks_at_rest();
         Ok(Self(core))
     }
 

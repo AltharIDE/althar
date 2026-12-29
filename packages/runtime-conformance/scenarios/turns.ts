@@ -234,6 +234,22 @@ export const turns: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a coordinator let go of as it rests, which starts again on what is said next',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'They still are.' }]] },
+    steps: [
+      ...opened,
+      said('What are amounts in?'),
+      goesBy,
+      { do: 'advance', ms: 29 * 60_000 },
+      { call: 'GetHome' },
+      { do: 'advance', ms: 3 * 60_000 },
+      { call: 'GetHome' },
+      said('Are they still?'),
+      goesBy,
+    ],
+  },
+  {
     name: 'a command a coordinator leaves running past its turn, which goes with its session',
     seed: 'opened',
     turns: { coordinator: [[{ serve: true }, { say: 'It runs.' }], [{ say: 'It still does.' }]] },

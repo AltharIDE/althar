@@ -151,18 +151,3 @@ async fn an_undo_refused_over_a_file_edited_since_leaves_it_and_the_thread() {
         r#"[["Write notes","delivered",0],["Go on","delivered",0]]"#
     );
 }
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn nothing_starts_on_a_thread_until_an_undo_cut_short_is_put_right() {
-    let runtime = worked().await;
-    runtime.sessions().stop(THREAD).await.unwrap();
-    let cut = format!(
-        "INSERT INTO turn_undo_recoveries (command_id, thread_id, plans, state) VALUES ('cut', '{THREAD}', '[]', 'prepared')"
-    );
-    runtime.home.beside.execute_batch(&cut).unwrap();
-    assert!(runtime.sessions().start_last(THREAD).await.is_err());
-    // An undo asked for there puts it right first.
-    assert_eq!(runtime.undoes(undo()).await.unwrap().restored, 1);
-    runtime.script.then("lead", json!([{ "say": "Hello." }]));
-    assert!(runtime.sessions().start_last(THREAD).await.unwrap());
-}

@@ -144,7 +144,7 @@ impl Core {
     /// What was said to a session as it stopped is for an agent all the same, and so is what was said as its agent went by
     /// itself between turns: one starts again on it, as it would had it been said once the session had ended. Not where the
     /// person stopped it since, nor where a turn was cut short, whose thread offers the way on; and as the runtime closes, its
-    /// next launch finds it (`recovering`).
+    /// next launch finds it (`recovering`). One let go of as it rested starts again by itself ([`super::resting`]).
     fn starts_on_what_was_said(
         self: &Arc<Self>,
         running: &Running,
@@ -153,7 +153,7 @@ impl Core {
     ) {
         let ends = matches!(
             request,
-            StopRequest::Lost | StopRequest::Completed(StopReason::Stopped | StopReason::Idle)
+            StopRequest::Lost | StopRequest::Completed(StopReason::Stopped)
         );
         let said = running.now().said;
         let Some(said) = said.filter(|said| ends && (said.stopping || !cut_short)) else {

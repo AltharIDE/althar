@@ -77,6 +77,12 @@ async fn an_hour_goes(runtime: &Runtime) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_coordinator_out_of_usage_is_stood_in_for_and_takes_its_thread_back() {
+    // From one still there, which had more to say, and from one let go of as it rested.
+    takes_its_thread_back(false).await;
+    takes_its_thread_back(true).await;
+}
+
+async fn takes_its_thread_back(rested: bool) {
     let runtime = led().await;
     let script = &runtime.script;
     script.then("coordinator", json!([{ "fail": "usage-limit" }]));
@@ -94,16 +100,25 @@ async fn a_coordinator_out_of_usage_is_stood_in_for_and_takes_its_thread_back() 
     let taken =
         "Small on Codex ran out of usage. Claude Code takes over until Small on Codex is back.";
     assert!(said.contains(taken), "{said}");
-    // It has usage again: it leads from the next turn.
-    an_hour_goes(&runtime).await;
-    runtime.settled().await;
+    // It has usage again an hour later: it leads from the next turn.
+    let mut turns = 3;
+    for minutes in [25, 25, 11] {
+        runtime.goes_by(Duration::from_secs(minutes * 60)).await;
+        if !rested && turns < 5 {
+            script.then("coordinator", json!([{ "say": "Go on." }]));
+            runtime.sends(hello("Then?")).await;
+            turns += 1;
+            runtime.turns(turns).await;
+        }
+    }
     runtime.sends(hello("And rates?")).await;
-    runtime.turns(4).await;
+    runtime.turns(turns + 1).await;
     let said = runtime.rows(NOTICES);
     assert!(said.contains("Small on Codex is back"), "{said}");
+    let ended = if rested { "completed" } else { "superseded" };
     assert_eq!(
         runtime.rows(SESSIONS),
-        r#"[["codex","superseded"],["claude-code","superseded"],["codex","active"]]"#
+        format!(r#"[["codex","superseded"],["claude-code","{ended}"],["codex","active"]]"#)
     );
     // Nothing the turns' ends owed is left.
     runtime.settled().await;

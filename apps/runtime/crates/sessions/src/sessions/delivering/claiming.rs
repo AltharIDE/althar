@@ -10,8 +10,8 @@ use althar_record::{Fact, Writing, fields, set};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
-use super::super::{Core, locked};
 use super::super::running::{Running, TurnNow};
+use super::super::{Core, locked};
 use super::choosing::Input;
 use super::telling::Ready;
 use crate::briefs::news::{Told, coordinator_news};
