@@ -4,10 +4,12 @@ import { type Words, words } from '@althar/words'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
+import { useControlled } from '../../lib/dom/controlled'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
+import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import { firstRunning, type PlanAccount, type PlanAgent, type PlanWindow, SAY_UNDER, usageTone } from './plan'
 import s from './PlanPeek.module.css'
@@ -19,6 +21,7 @@ import s from './PlanPeek.module.css'
  * window: where there are several, each account a card of its own, one
  * signed out on the danger wash with its Sign in; a read that will try again
  * said quietly, with how old its figures are. Every bar is the row's own.
+ * Agents nothing reads the usage of are hidden until the foot's button shows them.
  * Ink only, deeper as a window runs down; no new colour.
  */
 
@@ -99,12 +102,12 @@ function Window({ window, quiet, t }: { window: PlanWindow; quiet: boolean; t: P
 
 function Windows({ account, t }: { account: PlanAccount; t: PlanPeekText }) {
   if (account.windows.length === 0) return null
-  // The last good reading, which a failed read, a sign-in gone or running out since left: faded, whatever is left.
-  const quiet = account.stale === true || account.signedOut === true || account.limited !== undefined
+  // The last good reading, which a failed read or a sign-in gone left: faded, whatever is left.
+  const quiet = account.stale === true || account.signedOut === true
   return (
     <ul className={s.windows}>
       {account.windows.map((window) => (
-        <Window key={window.id} window={window} quiet={quiet} t={t} />
+        <Window key={window.id} window={window} quiet={window.quiet ?? quiet} t={t} />
       ))}
     </ul>
   )
@@ -122,16 +125,6 @@ const standing = (agent: PlanAgent, account: PlanAccount) => {
 
 /** A read that failed and tries again by itself, over figures it left; else why there are none, or none fresh. */
 const noteIcon = (account: PlanAccount): IconName => (account.stale === true ? 'reload' : 'info')
-
-/** That an account ran out, or a provider through it, first, as it is what stops work there. */
-const Limited = ({ account }: { account: PlanAccount }) =>
-  account.signedOut === true
-    ? null
-    : [...(account.limited === undefined ? [] : [account.limited]), ...(account.othersLimited ?? [])].map((line) => (
-        <Note key={line} icon="clock">
-          {line}
-        </Note>
-      ))
 
 /** An account, where it is the agent's only one: its windows, under what is wrong. */
 function Only({ agent, account, t, onSignIn }: { agent: PlanAgent; account: PlanAccount; t: PlanPeekText; onSignIn: SignIn | undefined }) {
@@ -155,7 +148,6 @@ function Only({ agent, account, t, onSignIn }: { agent: PlanAgent; account: Plan
           {t.signedOut}
         </Problem>
       )}
-      <Limited account={account} />
       {note !== null && (
         <Note icon={noteIcon(account)} age={account.age}>
           {note}
@@ -194,9 +186,13 @@ function Card({ agent, account, t, onSignIn }: { agent: PlanAgent; account: Plan
         <div className={s.cardHead}>
           {name}
           {note === null && account.age !== null && <span className={s.age}>{account.age}</span>}
+          {account.noReading !== undefined && account.windows.length === 0 && (
+            <span className={s.age} title={account.noReading}>
+              {t.noUsage}
+            </span>
+          )}
         </div>
       )}
-      <Limited account={account} />
       {note !== null && (
         <Note icon={noteIcon(account)} age={account.age}>
           {note}
@@ -213,11 +209,7 @@ function Detail({ agent, t, onSignIn }: { agent: PlanAgent; t: PlanPeekText; onS
   const several = agent.accounts.length > 1
   // Nothing read of it: every account without windows, and nothing said of why but a sign-in the row puts right.
   const nothing = agent.accounts.every(
-    (account) =>
-      account.windows.length === 0 &&
-      account.limited === undefined &&
-      account.othersLimited === undefined &&
-      (account.fault === null || agent.stopped !== undefined),
+    (account) => account.windows.length === 0 && account.noReading === undefined && (account.fault === null || agent.stopped !== undefined),
   )
   return (
     <>
@@ -238,6 +230,20 @@ function AgentRow({ agent, t, onSignIn }: { agent: PlanAgent; t: PlanPeekText; o
   // A sign-in that stops it is the button beside it, which says so: nothing in place of the figure then.
   const signIn = agent.signIn === true && onSignIn !== undefined
   const instead = agent.stopped ?? agent.unread ?? agent.connected
+  const name = (
+    <>
+      {agent.brand !== undefined && <BrandMark brand={agent.brand} size={13} />}
+      <span className={s.agentText}>{agent.name}</span>
+    </>
+  )
+  // Nothing in it to open: no window, and no account to sign in.
+  if (agent.unmetered === true && agent.accounts.every((account) => account.windows.length === 0 && account.signedOut !== true))
+    return (
+      <li className={cx(s.agent, s.plain)} title={agent.accounts.find((account) => account.noReading !== undefined)?.noReading}>
+        <span className={s.agentName}>{name}</span>
+        <span className={s.agentLeft}>{instead}</span>
+      </li>
+    )
   return (
     <li className={signIn ? s.withAction : undefined}>
       <button
@@ -250,8 +256,7 @@ function AgentRow({ agent, t, onSignIn }: { agent: PlanAgent; t: PlanPeekText; o
       >
         <span className={s.agentName}>
           <Icon name="chevron" size={9} className={s.chev} />
-          {agent.brand !== undefined && <BrandMark brand={agent.brand} size={13} />}
-          <span className={s.agentText}>{agent.name}</span>
+          {name}
         </span>
         {instead === undefined ? (
           <>
@@ -283,25 +288,46 @@ export type PlanPeekProps = RootProps<
     /** Least room first. */
     agents: readonly PlanAgent[]
     headingLevel?: HeadingLevel
+    /** Whether the agents nothing reads the usage of (`unmetered`) are shown, under the rest. Hidden to start with. */
+    showUnmetered?: boolean
+    onShowUnmeteredChange?: (show: boolean) => void
     /** Puts right a sign-in: the one that stops an agent (`signIn`), by its id, or one account's, by the agent's and the account's. */
     onSignIn?: SignIn
     text?: Partial<PlanPeekText>
   }
 >
 
-export function PlanPeek({ agents, headingLevel = 2, onSignIn, text, className, ...rest }: PlanPeekProps) {
+export function PlanPeek({
+  agents,
+  headingLevel = 2,
+  showUnmetered,
+  onShowUnmeteredChange,
+  onSignIn,
+  text,
+  className,
+  ...rest
+}: PlanPeekProps) {
   const t = { ...planPeekText, ...text }
+  const [all, setAll] = useControlled(showUnmetered, false, onShowUnmeteredChange)
+  const metered = agents.filter((agent) => agent.unmetered !== true)
+  const unmetered = agents.filter((agent) => agent.unmetered === true)
+  const shown = all ? [...metered, ...unmetered] : metered
   return (
     <div className={cx(s.peek, className)} {...rest}>
       <Heading level={headingLevel} className={s.heading}>
         {t.heading}
       </Heading>
-      {agents.length > 0 && (
+      {shown.length > 0 && (
         <ul className={s.agents}>
-          {agents.map((agent) => (
+          {shown.map((agent) => (
             <AgentRow key={agent.id} agent={agent} t={t} onSignIn={onSignIn} />
           ))}
         </ul>
+      )}
+      {unmetered.length > 0 && (
+        <LinkButton className={s.more} onClick={() => setAll(!all)}>
+          {all ? t.hideUnmetered : t.showUnmetered(unmetered.length)}
+        </LinkButton>
       )}
     </div>
   )

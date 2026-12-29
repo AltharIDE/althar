@@ -40,7 +40,9 @@ export const usage = {
     /** What the figure of an account that ran out is of, where no window of its plan says it. */
     usageLimit: 'usage limit',
     usageLimitNoReset: 'usage limit, no reset time',
-    /** An account that ran out: when it resets, and the time left. */
+    /** The row of what ran out, among its windows, where none of them is it. */
+    limitRow: 'Limit',
+    /** An account that ran out, on hover: when it resets, and the time left. */
     limited: (at: string, left: string | null) => (left === null ? `Out of usage. Resets ${at}.` : `Out of usage. Resets ${at}, ${left}.`),
     /** The same, where nothing said when it resets: `at` is when Althar tries it again. */
     limitedNoReset: (at: string) => `Out of usage, with no reset time given. It’s tried again at ${at}.`,

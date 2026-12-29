@@ -270,14 +270,16 @@ export const Copilot: Story = {
   },
 }
 
-/** OpenCode Go signed in with its key alone: connected, with no bar, and why in its detail. */
+/** OpenCode Go signed in with its key alone, so nothing reads its usage: hidden until the foot shows it, connected, with why on hover. */
 export const OpenCodeGoConnected: Story = {
   args: { agents: [CLAUDE_PLENTY, OPENCODE_GO_CONNECTED], defaultOpen: true },
   play: async () => {
     const page = within(document.body)
+    await expect(page.queryByText('OpenCode Go')).toBeNull()
+    await userEvent.click(page.getByRole('button', { name: 'Show 1 without usage' }))
     await expect(page.getByText('Connected')).toBeInTheDocument()
-    await userEvent.click(page.getByRole('button', { name: /^OpenCode Go/ }))
-    await expect(page.getByText(/only through an OpenCode Console sign-in/)).toBeInTheDocument()
+    await expect(page.getByTitle(/only through an OpenCode Console sign-in/)).toBeInTheDocument()
+    await expect(page.queryByText(/only through an OpenCode Console sign-in/)).toBeNull()
   },
 }
 
@@ -294,47 +296,55 @@ export const OpenCodeGoSignIn: Story = {
   },
 }
 
-/**
- * Out of usage, as a turn on them said, though nothing reads either's usage: OpenCode Go with its reset, and Junie, whose
- * reset no one gave, with when it is tried again.
- */
-export const OutUnread: Story = {
-  args: { agents: [OPENCODE_GO_OUT, JUNIE_OUT, CLAUDE_PLENTY], defaultOpen: true },
+/** Agents nothing reads the usage of are hidden, and never the gauge's figure: the foot's button says how many. */
+export const Unmetered: Story = {
+  args: { agents: [CLAUDE_PLENTY, CODEX_PLENTY, OPENCODE_GO_OUT, JUNIE_OUT], defaultOpen: true },
   play: async ({ canvasElement }) => {
     const page = within(document.body)
-    await expect(
-      within(canvasElement).getByRole('button', { name: 'Plan usage: OpenCode Go has 0% left, until Fri 09:00' }),
-    ).toBeInTheDocument()
+    await expect(within(canvasElement).getByRole('button', { name: /^Plan usage: Claude Code has 62% left/ })).toBeInTheDocument()
+    await expect(page.queryByText('Junie')).toBeNull()
+    await expect(page.getByRole('button', { name: 'Show 2 without usage' })).toBeInTheDocument()
+  },
+}
+
+/** Shown: each out as a turn on it said, in the rows every plan has, OpenCode Go with its reset and Junie with none given. */
+export const UnmeteredShown: Story = {
+  args: { ...Unmetered.args, showUnmetered: true },
+  play: async () => {
+    const page = within(document.body)
     await expect(page.getByText('Usage limit · until Fri 09:00')).toBeInTheDocument()
     await expect(page.getByText('Usage limit, no reset time')).toBeInTheDocument()
     await userEvent.click(page.getByRole('button', { name: /^OpenCode Go/ }))
     await userEvent.click(page.getByRole('button', { name: /^Junie/ }))
-    await expect(page.getByText('Out of usage. Resets Fri 09:00, in 2d 18h.')).toBeInTheDocument()
-    await expect(page.getByText('Out of usage, with no reset time given. It’s tried again at 15:40.')).toBeInTheDocument()
-    // Nothing to put right: it is said, not raised.
+    await expect(page.getByTitle('Out of usage. Resets Fri 09:00, in 2d 18h.')).toHaveTextContent('in 2d 18h')
+    await expect(page.getByTitle(/no reset time given/)).toHaveTextContent('no reset time')
+    await expect(page.getByRole('button', { name: 'Hide those without usage' })).toBeInTheDocument()
+    // Nothing to put right, and nothing to read: no line of why.
     await expect(page.queryAllByRole('alert')).toHaveLength(0)
+    await expect(page.queryByText(/\/stats|Console sign-in/)).toBeNull()
   },
 }
 
-/** One account out since its last reading: said first on its card, over numbers from before, while the other takes the work. */
+/** One account out since its last reading: a row of its own first on its card, over numbers from before, while the other takes the work. */
 export const AccountOut: Story = {
   args: { agents: [CLAUDE_ONE_OUT, CODEX_PLENTY], defaultOpen: true },
   play: async () => {
     const page = within(document.body)
     await userEvent.click(page.getByRole('button', { name: /^Claude Code/ }))
-    await expect(within(page.getByRole('group', { name: 'Work' })).getByText('Out of usage. Resets 17:00, in 2h 10m.')).toBeInTheDocument()
-    await expect(within(page.getByRole('group', { name: 'Personal' })).queryByText(/Out of usage/)).toBeNull()
+    await expect(within(page.getByRole('group', { name: 'Work' })).getByTitle('Out of usage. Resets 17:00, in 2h 10m.')).toBeInTheDocument()
+    await expect(within(page.getByRole('group', { name: 'Personal' })).queryByTitle(/Out of usage/)).toBeNull()
   },
 }
 
-/** One provider through OpenCode out, while OpenCode Go has room: said first, over Go's figures, which stand as they are. */
+/** One provider through OpenCode out, while OpenCode Go has room: a row first, over Go's figures, which stand as they are. */
 export const ProviderOut: Story = {
   args: { agents: [OPENCODE_CHATGPT_OUT, CLAUDE_PLENTY], defaultOpen: true },
   play: async ({ canvasElement }) => {
     const page = within(document.body)
     await expect(within(canvasElement).getByRole('button', { name: /^Plan usage: OpenCode Go has 58% left/ })).toBeInTheDocument()
     await userEvent.click(page.getByRole('button', { name: /^OpenCode Go/ }))
-    await expect(page.getByText('ChatGPT is out of usage. Resets Fri 09:00, in 2d 18h.')).toBeInTheDocument()
+    await expect(page.getByText('ChatGPT')).toBeInTheDocument()
+    await expect(page.getByTitle('ChatGPT is out of usage. Resets Fri 09:00, in 2d 18h.')).toBeInTheDocument()
     await expect(page.getByText('Week')).toBeInTheDocument()
   },
 }

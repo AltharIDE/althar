@@ -914,6 +914,7 @@ export class PlanUsage extends Context.Service<
                         checksAt: block.triedAgainAt,
                       })),
                     }),
+                ...(check.status === 'signed_in' ? { signedIn: true } : {}),
                 ...(mine?.lapsed === true && mine.fault?.kind === 'sign_in_again' ? { lapsed: true } : {}),
               })
             }

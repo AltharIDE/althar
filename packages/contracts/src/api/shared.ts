@@ -239,6 +239,8 @@ export const AccountUsage = Schema.Struct({
   ),
   /** Its plan was read here while it was signed in, and its sign-in has ended since: the numbers are gone with it. */
   lapsed: Schema.optional(Schema.Boolean),
+  /** Its agent said it is signed in, as last checked: absent where it isn't, or can't say. */
+  signedIn: Schema.optional(Schema.Boolean),
 })
 export type AccountUsage = typeof AccountUsage.Type
 

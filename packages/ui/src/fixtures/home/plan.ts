@@ -327,12 +327,14 @@ export const OPENCODE_GO_CONNECTED: PlanAgent = {
   until: null,
   account: null,
   connected: 'Connected',
+  unmetered: true,
   accounts: [
     {
       id: 'opencode-usual',
       name: null,
       age: null,
-      fault: 'OpenCode reads Go’s usage only through an OpenCode Console sign-in, and this account has none.',
+      fault: null,
+      noReading: 'OpenCode reads Go’s usage only through an OpenCode Console sign-in, and this account has none.',
       windows: [],
     },
   ],
@@ -358,7 +360,20 @@ export const OPENCODE_GO_OUT: PlanAgent = {
   connected: undefined,
   limit: 'usage limit',
   until: 'Fri 09:00',
-  accounts: OPENCODE_GO_CONNECTED.accounts.map((account) => ({ ...account, limited: 'Out of usage. Resets Fri 09:00, in 2d 18h.' })),
+  accounts: OPENCODE_GO_CONNECTED.accounts.map((account) => ({
+    ...account,
+    windows: [
+      {
+        id: 'limit',
+        label: 'Limit',
+        left: 0,
+        until: 'Fri 09:00',
+        resets: 'in 2d 18h',
+        resetsTitle: 'Out of usage. Resets Fri 09:00, in 2d 18h.',
+        quiet: false,
+      },
+    ],
+  })),
 }
 
 /** OpenCode Go with room, and the ChatGPT sign-in beside it out: Go's figures stand, and ChatGPT's end is said apart. */
@@ -366,7 +381,18 @@ export const OPENCODE_CHATGPT_OUT: PlanAgent = {
   ...OPENCODE_GO,
   accounts: OPENCODE_GO.accounts.map((account) => ({
     ...account,
-    othersLimited: ['ChatGPT is out of usage. Resets Fri 09:00, in 2d 18h.'],
+    windows: [
+      {
+        id: 'limit:ChatGPT',
+        label: 'ChatGPT',
+        left: 0,
+        until: 'Fri 09:00',
+        resets: 'in 2d 18h',
+        resetsTitle: 'ChatGPT is out of usage. Resets Fri 09:00, in 2d 18h.',
+        quiet: false,
+      },
+      ...account.windows,
+    ],
   })),
 }
 
@@ -432,14 +458,25 @@ export const JUNIE_OUT: PlanAgent = {
   limit: 'usage limit, no reset time',
   until: null,
   account: null,
+  unmetered: true,
   accounts: [
     {
       id: 'junie-usual',
       name: null,
       age: null,
-      fault: 'Junie shows its JetBrains AI credits only in its own /stats, not to other apps.',
-      limited: 'Out of usage, with no reset time given. It’s tried again at 15:40.',
-      windows: [],
+      fault: null,
+      noReading: 'Junie shows its JetBrains AI credits only in its own /stats, not to other apps.',
+      windows: [
+        {
+          id: 'limit',
+          label: 'Limit',
+          left: 0,
+          until: null,
+          resets: 'no reset time',
+          resetsTitle: 'Out of usage, with no reset time given. It’s tried again at 15:40.',
+          quiet: false,
+        },
+      ],
     },
   ],
 }
@@ -467,10 +504,34 @@ export const CLAUDE_ONE_OUT: PlanAgent = {
       name: 'Work',
       age: null,
       fault: null,
-      limited: 'Out of usage. Resets 17:00, in 2h 10m.',
       windows: [
-        { id: 'five_hour', label: '5 hours', left: 4, until: '17:00', resets: 'in 2h 10m', resetsTitle: 'Resets 17:00 · in 2h 10m' },
-        { id: 'weekly', label: 'Week', left: 52, until: 'Mon 09:00', resets: 'in 3d 18h', resetsTitle: 'Resets Mon 09:00 · in 3d 18h' },
+        {
+          id: 'limit',
+          label: 'Limit',
+          left: 0,
+          until: '17:00',
+          resets: 'in 2h 10m',
+          resetsTitle: 'Out of usage. Resets 17:00, in 2h 10m.',
+          quiet: false,
+        },
+        {
+          id: 'five_hour',
+          label: '5 hours',
+          left: 4,
+          until: '17:00',
+          resets: 'in 2h 10m',
+          resetsTitle: 'Resets 17:00 · in 2h 10m',
+          quiet: true,
+        },
+        {
+          id: 'weekly',
+          label: 'Week',
+          left: 52,
+          until: 'Mon 09:00',
+          resets: 'in 3d 18h',
+          resetsTitle: 'Resets Mon 09:00 · in 3d 18h',
+          quiet: true,
+        },
       ],
     },
   ],

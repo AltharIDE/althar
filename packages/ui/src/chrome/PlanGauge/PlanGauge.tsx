@@ -42,15 +42,32 @@ export type PlanGaugeProps = RootProps<
     open?: boolean
     defaultOpen?: boolean
     onOpenChange?: (open: boolean) => void
+    /** Whether its peek shows the agents nothing reads the usage of (`PlanPeek`). */
+    showUnmetered?: boolean
+    onShowUnmeteredChange?: (show: boolean) => void
     /** Puts right a sign-in: the one that stops an agent, by its id, or one account's, by the agent's and the account's (`PlanPeek`). */
     onSignIn?: (agentId: string, accountId?: string) => void
     text?: Partial<PlanGaugeText>
   }
 >
 
-export function PlanGauge({ agents, headingLevel, open, defaultOpen, onOpenChange, onSignIn, text, className, ...rest }: PlanGaugeProps) {
+export function PlanGauge({
+  agents,
+  headingLevel,
+  open,
+  defaultOpen,
+  onOpenChange,
+  showUnmetered,
+  onShowUnmeteredChange,
+  onSignIn,
+  text,
+  className,
+  ...rest
+}: PlanGaugeProps) {
   const t = { ...planGaugeText, ...text }
   const [shown, setShown] = useControlled(open, defaultOpen ?? false, onOpenChange)
+  // Kept here, as the peek goes with the popover.
+  const [all, setAll] = useControlled(showUnmetered, false, onShowUnmeteredChange)
   const first = firstRunning(agents)
   const left = first?.left ?? 100
   const low = first !== undefined && left <= SAY_UNDER
@@ -75,7 +92,14 @@ export function PlanGauge({ agents, headingLevel, open, defaultOpen, onOpenChang
           </button>
         }
       >
-        <PlanPeek agents={agents} headingLevel={headingLevel} text={t} {...(onSignIn === undefined ? {} : { onSignIn })} />
+        <PlanPeek
+          agents={agents}
+          headingLevel={headingLevel}
+          text={t}
+          showUnmetered={all}
+          onShowUnmeteredChange={setAll}
+          {...(onSignIn === undefined ? {} : { onSignIn })}
+        />
       </Popover>
     </span>
   )

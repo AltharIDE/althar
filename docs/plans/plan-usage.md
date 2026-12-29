@@ -190,11 +190,12 @@ something to read.
 - **Its peek**, on a click or Cmd/Ctrl+U (`PlanPeek`): a row per agent, least
   room first, its tightest limit and reset; a row opens in place to every
   account and window, each account a card of its own where there are
-  several, the one work starts on first. An account signed out is on the
-  danger wash with its own Sign in, and no numbers; one out of usage says so
-  first, and until when; a read that tries again by itself is
-  said quietly; old numbers are faded and say how old. Agents with no reading
-  share one line at the foot that opens to why. Opening it reads every
+  several, the one work starts on first. What ran out is a row like a window's,
+  with its reset. An account signed out is on the
+  danger wash with its own Sign in, and no numbers; a read that tries again by itself is
+  said quietly; old numbers are faded and say how old. Signed-in agents
+  with no reading are hidden, out or not, and never the gauge's figure: a
+  button at the foot shows them, as the window keeps it, with why on hover. Opening it reads every
   account again, each at most once a minute.
 - **Each model's room in the pickers** (`ModelPick`, All models): the share
   left of the tightest window of the account the work would start on, by the

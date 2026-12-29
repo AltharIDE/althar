@@ -30,6 +30,8 @@ export interface PlanWindow {
   elapsed?: number
   /** It has reset since it was read: how much of it is used no one has said yet, so no figure or bar, and never an empty limit. */
   unread?: boolean
+  /** From before it ran out, or, `false`, what ran out itself, said since the last reading: drawn quieter or not, whatever its account is. */
+  quiet?: boolean
 }
 
 export interface PlanAccount {
@@ -44,10 +46,8 @@ export interface PlanAccount {
   stale?: boolean
   /** Its sign-in has gone: no work starts on it until it is signed in again. */
   signedOut?: boolean
-  /** That it ran out, and until when, in a sentence, where no window of its says so: its windows, if any, are from before. */
-  limited?: string
-  /** Which of its providers ran out, each in a sentence, where the agent reaches several and the rest still run: its windows hold. */
-  othersLimited?: readonly string[]
+  /** Why nothing reads its usage, where nothing does: on hover, never a line of its own. */
+  noReading?: string
   windows: readonly PlanWindow[]
 }
 
@@ -84,16 +84,20 @@ export interface PlanAgent {
   /**
    * Its plan is signed in and can run, but nothing reads how much of it is
    * left (OpenCode Go without an OpenCode Console sign-in): Connected. Said
-   * in place of a figure, with why in the detail.
+   * in place of a figure, with why on hover.
    */
   connected?: string
+  /** No reading says how much of it is left, though it may be known to be out: shown only when asked for, and never the gauge's figure. */
+  unmetered?: boolean
   /** A sign-in that stops it is put right from the row: a button beside it, which the peek's `onSignIn` answers. */
   signIn?: boolean
 }
 
 /** The agent with least room that work can start on, of those with a figure: the figure that counts. */
 export const firstRunning = (agents: readonly PlanAgent[]): PlanAgent | undefined =>
-  agents.find((agent) => agent.stopped === undefined && agent.unread === undefined && agent.connected === undefined)
+  agents.find(
+    (agent) => agent.stopped === undefined && agent.unread === undefined && agent.connected === undefined && agent.unmetered !== true,
+  )
 
 /** Under this share left, the gauge is in full ink. */
 export const SAY_UNDER = 10
