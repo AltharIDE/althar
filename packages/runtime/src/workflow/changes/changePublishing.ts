@@ -14,7 +14,6 @@ import { withContributorGit } from './changeHost'
 import {
   type AttachInput,
   type Attached,
-  type ChangeSummary,
   type Host,
   type IssueLinkRow,
   type LinkRow,
@@ -70,6 +69,7 @@ import {
   gitOutcome,
   currentBranch,
   IN_TARGET,
+  LEFT_OUT,
   inBranchOrItsRemote,
   isUnder,
   namedRemotes,
@@ -515,7 +515,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     projectId: ProjectId,
     taskId: string,
     task: PublishRow,
-    next: Unshipped & { readonly change: ChangeSummary },
+    /** After its last pull request, or, where it has had none, what the person left out of its first. */
+    next: Unshipped,
     /** Where the branch goes: the fork, for a pull request from one. */
     pushTarget: { readonly url: string; readonly header: string | null },
     /** Where the pull request opens, whose default branch it starts from: the repository a fork came from, for one into it. */
@@ -551,7 +552,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       let base = task.baseCommit
       // Where the new branch starts, the commits after `head` cherry-picked onto it; null where it is the task's branch as it is.
       let start: string | null = leftOut ? next.shipped : null
-      if (next.change.state === 'merged') {
+      if (next.change?.state === 'merged') {
         // The default branch as its host has it now, with what merged: as this Mac last saw it, it may not have that yet.
         // Where it can't be fetched, git's own words say why.
         const tip = yield* fetchedInto(task.path, baseTarget, target, `refs/althar/base/${target}`)
@@ -620,7 +621,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             aggregateId: task.folderId,
             revision,
             type: 'folder.branched',
-            payload: { from: task.branch, to: fresh, base, after: next.change.url, commits: next.commits.length },
+            payload: { from: task.branch, to: fresh, base, after: next.change?.url ?? null, commits: next.commits.length },
             actorId: instance.personId,
           })
           yield* indexTask(taskId)
@@ -691,10 +692,6 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       }
     })
 
-  /**
-   * Publishes one of the task's repositories: pushes its branch, and opens or adopts its pull request where the ending says to.
-   * With `next`, its next pull request, after its last merged or closed: on a new branch, described from what came since.
-   */
   /** See `keptOpen`: the task's plan says so, as changing its ending to its branch from a pull request marks it. */
   const keptOpenOf = (taskId: string) =>
     Effect.gen(function* () {
@@ -739,15 +736,32 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       })
     })
 
+  /** Whether the person left out commits a worktree still has before its first pull request, which goes without them. */
+  const leavesOut = (task: PublishRow) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const base = task.baseCommit ?? task.baseRef
+      const left = yield* gitOutcome(task.path, 'rev-parse', '--verify', '-q', `${LEFT_OUT}${task.folderId}^{commit}`)
+      if (base === null || left.code !== 0 || !(yield* onHead(task.path, left.stdout)) || (yield* isUnder(task.path, left.stdout, base)))
+        return false
+      const had = yield* sql`SELECT 1 FROM repository_changes WHERE folder_id = ${task.folderId} AND pull_request_url IS NOT NULL LIMIT 1`
+      return had.length === 0
+    })
+
+  /**
+   * Publishes one of the task's repositories: pushes its branch, and opens or adopts its pull request where the ending says to.
+   * With `after`, its next pull request, after its last merged or closed: on a new branch, described from what came since.
+   */
   const publishOne = (
     input: PublishInput,
     given: PublishRow,
     /** Whether the task changes several repositories, and whether its project has several. */
     { several, ofSeveral }: { readonly several: boolean; readonly ofSeveral: boolean },
-    next?: Unshipped,
+    after?: Unshipped,
   ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      let next = after
       // A plain task's worktree with no branch yet holds nothing of its own: there is no branch to push (DEV-96).
       if (given.branched === 0) return { kind: 'nothing', left: [] } as const
       if (input.heads !== undefined && input.heads[given.folderId] === undefined) return { kind: 'nothing', left: [] } as const
@@ -832,6 +846,10 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       // Attached to an open pull request it didn't open, its branch goes there, and nothing else opens (ADR-052).
       const attached = next === undefined ? yield* attachedOf(input.taskId, task.folderId) : undefined
       if (attached !== undefined) return yield* publishAttached(input, task, attached, pushTarget, { host, repository, own })
+      if (next === undefined && (yield* leavesOut(task))) {
+        next = (yield* dependencies.unshippedOf(input.taskId)).find((one) => one.folderId === task.folderId)
+        if (next === undefined) return { kind: 'nothing', left: [] } as const
+      }
       // The next pull request describes only accepted commits, before a rebranch gives them new identities.
       const described =
         next === undefined || task.acceptedHead === undefined
@@ -847,12 +865,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             }
       // Its next pull request goes on a branch of its own, the merged or closed one left as it is: from the default branch of the
       // repository it opens on, which for one from a fork into the repository it came from isn't the fork's, behind what merged.
-      if (next?.change != null)
+      // So does a first one whose task has commits the person left out: it starts from where the task did.
+      if (next !== undefined && (next.change !== null || next.head !== next.shipped))
         task = yield* rebranch(
           input.projectId,
           input.taskId,
           task,
-          { ...next, change: next.change },
+          next,
           pushTarget,
           from === undefined ? pushTarget : yield* host.pushTarget(repository),
           target,

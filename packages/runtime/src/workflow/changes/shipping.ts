@@ -34,6 +34,7 @@ import {
   countBetween,
   git,
   IN_TARGET,
+  LEFT_OUT,
   gitOutcome,
   inBranchOrItsRemote,
   isUnder,
@@ -183,9 +184,6 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     sessions,
     worktreeOf,
   } = dependencies
-
-  /** Where Althar keeps, by worktree, the commit the person left out what came before (ADR-034): only what comes after counts. */
-  const LEFT_OUT = 'refs/althar/left-out/'
 
   /** The default branch's refs a worktree is read against (`notOnDefault`): as Althar fetched it, as the worktree started, and its own. */
   const defaultsOf = (repository: { readonly baseRef: string | null; readonly defaultBase: string | null }) => {

@@ -1323,6 +1323,9 @@ export const PUSHED = 'refs/althar/pushed/'
  */
 export const IN_TARGET = 'refs/althar/in-target/'
 
+/** Where Althar keeps, by worktree, the commit the person left out what came before (ADR-034): only what comes after counts. */
+export const LEFT_OUT = 'refs/althar/left-out/'
+
 /**
  * Pushes HEAD to a branch of a remote by URL, never forced, unless `lease`
  * names the commit the branch must still be on there: then it replaces what
