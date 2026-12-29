@@ -49,8 +49,9 @@ const program = found || (/[\\/]/.test(command) ? resolve(cwd, command) : comman
 const options = { cwd, stdio: 'inherit', windowsHide: true }
 let child
 if (/\.(?:cmd|bat)$/i.test(program)) {
-  if (args.some((one) => /["\r\n]|%[^%]*:[^%]*%/.test(one))) stop('An argument has a character a batch file cannot be given: ' + command)
-  const held = (text) => text.replace(/[()\][%!^"<>&|;, *?` +
+  // cmd.exe reads %NAME:from=to% over the whole line, so from one argument into the next, though no name reaches past a quote.
+  if (args.some((one) => /["\r\n]/.test(one)) || /%[^%:"]*:[^%]*%/.test(args.join('"'))) stop('An argument has a character a batch file cannot be given: ' + command)
+  const held = (text) => text.replace(/[()\][%!^"<>&|;,= \t*?` +
   '`' +
   String.raw`]/g, '^$&')
   const line = [held(program), ...args.map((one) => held('"' + one.replace(/\\+$/, '$&$&') + '"'))].join(' ')

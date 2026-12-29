@@ -11,7 +11,7 @@ import { startedIn } from '../../src/connection/startedIn'
 
 /** A folder whose name a shell would act on, with a `tools/mcp.js` that says which one it is of, where it runs and what it was given. */
 const holding = (which: string) => {
-  const root = mkdtempSync(join(tmpdir(), `althar it's %TEMP% & ${which} `))
+  const root = mkdtempSync(join(tmpdir(), `althar it's %TEMP% & a=b;c,d ${which} `))
   mkdirSync(join(root, 'tools'))
   writeFileSync(
     join(root, 'tools', 'mcp.js'),
@@ -33,7 +33,7 @@ const ran = (server: Parameters<typeof startedIn>[0], from: string, platform = p
   return { ...rest, cwd: realpathSync.native(said.cwd) }
 }
 
-const plain = ['two words', '%TEMP%', 'a&b', 'a & %TEMP%', '^c', '!d!', 'e|f>g', 'C:\\dir\\', 'C:\\my dir\\', '']
+const plain = ['two words', '%TEMP%', 'a&b', 'a & %TEMP%', '^c', '!d!', 'e|f>g', 'C:\\dir\\', 'C:\\my dir\\', 'a=b', 'a\tb', '']
 
 describe('a server started in a folder of its own', () => {
   // Windows' launcher is Node's, so its start of a program runs on every computer.
@@ -67,14 +67,22 @@ describe('a server started in a folder of its own', () => {
     expect(said).toContain('PATH=')
   })
 
-  it.runIf(process.platform === 'win32')(
-    'runs the checkout’s batch file with its arguments as they are, and refuses one it can’t be given',
-    () => {
-      const checkout = holding('checkout')
-      const server = { command: './tools/serve', args: plain, env: { DOCS: 'kept' }, cwd: checkout }
-      const from = holding('copy')
-      expect(ran(server, from)).toEqual({ which: 'checkout', cwd: realpathSync.native(checkout), args: plain, docs: 'kept' })
-      expect(() => ran({ ...server, args: ['say "x"'] }, from)).toThrow('cannot be given')
+  it.runIf(process.platform === 'win32')('runs the checkout’s batch file with its arguments as they are', () => {
+    const checkout = holding('checkout')
+    const server = { command: './tools/serve', args: plain, env: { DOCS: 'kept' }, cwd: checkout }
+    const from = holding('copy')
+    const encoded = ['http://a.test/%20b', 'http://c.test/%20d']
+    for (const args of [plain, encoded])
+      expect(ran({ ...server, args }, from)).toEqual({ which: 'checkout', cwd: realpathSync.native(checkout), args, docs: 'kept' })
+  })
+
+  // Refused before cmd.exe is asked, so on every computer.
+  it.each([[['say "x"']], [['two\nlines']], [['%TEMP:x=y%']], [['%TEMP:x=y', '%']], [['%TEMP:~0', 'between', '1%']]])(
+    'refuses a batch file the arguments %j, which it can’t be given as they are',
+    (args) => {
+      const server = { command: './tools/serve.cmd', args, env: {}, cwd: holding('checkout') }
+      // The whole message, as the launcher's own text, which has its start, is in the error too.
+      expect(() => ran(server, tmpdir(), 'win32')).toThrow('cannot be given: ./tools/serve.cmd')
     },
   )
 
