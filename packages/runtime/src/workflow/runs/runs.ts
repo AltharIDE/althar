@@ -44,7 +44,7 @@ import { admitAttempt, moveAttempt, reopenAttempt } from '../../store/records/no
 import { roundsNow } from '../../policy/plansAndReviews'
 import { Policies, usageLimitOf } from '../../policy/policies'
 import { filesLine } from '../../connections/codeHosts/pullRequestWords'
-import { type Answered, Questions } from '../../policy/permissions/questions'
+import { type Answered, answerEnvelope, Questions, tellAnswer } from '../../policy/permissions/questions'
 import { change, fact, letRefusalThrough, timestamp } from '../../store/records/records'
 import { evidenceFolderOf, reviewCopyOf, snapshotForReview } from '../../workspace/worktrees/reviewCopy'
 import { type LimitedStep, type RunCapacityDependencies, makeRunCapacity } from './capacity'
@@ -166,7 +166,13 @@ export class Runs extends Context.Service<
      */
     resume(input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }): Effect.Effect<void, unknown>
     /** Tells the person's answer to a question whose agent has gone since it asked: to the agent on its thread next, started for it. */
-    answered(input: { readonly envelope: CommandEnvelope; readonly threadId: string; readonly body: string }): Effect.Effect<void, unknown>
+    answered(input: {
+      readonly envelope: CommandEnvelope
+      readonly threadId: string
+      readonly body: string
+      /** The question it answers, by its call. */
+      readonly answers?: string
+    }): Effect.Effect<void, unknown>
     /**
      * The person's answer to a question a task's lead or reviewer asked:
      * told to it once it has a place among the agents at work on this
@@ -3453,11 +3459,16 @@ export class Runs extends Context.Service<
             Effect.gen(function* () {
               const told = yield* questions.tell(row.id)
               if (told.told) return
-              yield* answered({
-                envelope: yield* envelope('thread.send', { threadId: told.threadId, answered: row.id }),
-                threadId: told.threadId,
-                body: told.body,
-              })
+              yield* tellAnswer(
+                row.id,
+                told,
+                answered({
+                  envelope: yield* answerEnvelope(told.threadId, row.id),
+                  threadId: told.threadId,
+                  body: told.body,
+                  answers: row.id,
+                }),
+              )
             }),
           ),
         }))
@@ -3842,11 +3853,16 @@ export class Runs extends Context.Service<
                   ? Effect.void
                   : provide(
                       Effect.gen(function* () {
-                        yield* answered({
-                          envelope: yield* envelope('thread.send', { threadId: told.threadId, answered: input.attentionId }),
-                          threadId: told.threadId,
-                          body: told.body,
-                        })
+                        yield* tellAnswer(
+                          input.attentionId,
+                          told,
+                          answered({
+                            envelope: yield* answerEnvelope(told.threadId, input.attentionId),
+                            threadId: told.threadId,
+                            body: told.body,
+                            answers: input.attentionId,
+                          }),
+                        )
                       }),
                     )
               const answering = (keep: boolean) => questions.answer({ ...input, keep })

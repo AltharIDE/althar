@@ -461,6 +461,8 @@ export class Coordinator extends Context.Service<
       readonly origin?: 'news' | 'system'
       /** Written by Althar for the person, such as an answer to a question the coordinator asked before it went: not shown as their message. */
       readonly quiet?: boolean
+      /** The question whose answer it tells, by its call (`Sessions.send`). */
+      readonly answers?: string
     }): Effect.Effect<void, unknown>
     /**
      * Carries on what the person said to a coordinator no agent ever started on, as where the launch before this one stopped
@@ -536,6 +538,7 @@ export class Coordinator extends Context.Service<
         readonly sender?: MessageSender
         readonly origin?: 'news' | 'system'
         readonly quiet?: boolean
+        readonly answers?: string
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
