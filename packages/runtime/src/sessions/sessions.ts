@@ -3443,8 +3443,9 @@ export class Sessions extends Context.Service<
           }
           // A lost idle session, including an error kept by an older version: start afresh from the thread's record.
           // One cut short goes on; after one that was done, a chat waits for what is asked next. A compaction asks for nothing of
-          // a chat's work, however it ended: tried again, it only compacts.
-          const goesOn = last !== undefined && last.state !== 'completed' && last.compacting === 0
+          // a chat's work, however it ended: tried again, it only compacts. Nor is there anything to go on with once what a turn
+          // was asked went back to the queue, or was taken back from there.
+          const goesOn = last !== undefined && last.state !== 'completed' && last.compacting === 0 && last.back === 0
           if (last?.state !== 'failed') return yield* startLast(threadId, undefined, undefined, goesOn)
           const sql = yield* SqlClient.SqlClient
           // Its input, including news, unless it waits already, as after a usage limit or a lost connection. Tried again by
@@ -3475,18 +3476,21 @@ export class Sessions extends Context.Service<
               { discard: true },
             ),
           )
+          // Back in the queue, it asks for itself, and for nothing if it is taken back from there: only a request that came with
+          // the brief is the brief's to ask again.
+          const briefAsks = goesOn && said.length === 0
           const running = threads.get(threadId)
           if (running !== undefined && !running.stopping) {
             running.blockedInputs = aside === undefined && holds.length === 0 ? undefined : new Set([...(aside ?? []), ...holds])
             running.deliveryHeld = null
             if (running.retryBrief !== undefined) running.brief = running.retryBrief
             // Asked to go on, as `startLast` is below: a chat's session that waited for the person's words waits no longer.
-            if (goesOn && running.brief?.waitsForWords === true) {
+            if (briefAsks && running.brief?.waitsForWords === true) {
               const { waitsForWords: _, ...brief } = running.brief
               running.brief = brief
             }
             yield* Queue.offer(running.wake, undefined)
-          } else return yield* startLast(threadId, undefined, undefined, goesOn)
+          } else return yield* startLast(threadId, undefined, undefined, briefAsks)
           return true
         })
 

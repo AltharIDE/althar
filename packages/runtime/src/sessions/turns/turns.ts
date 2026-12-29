@@ -446,11 +446,17 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           // Said with the next try instead, where the record can't be written either.
           Effect.catchCause((said) => Effect.logWarning('Could not say a chat’s history can’t be read', said)),
         )
+      // One wait at a time: a message meanwhile is a try of its own, and the wait under way still ends in one.
+      if (running.briefRetrying === true) return
+      running.briefRetrying = true
       yield* background.fork(
         'Sessions.briefAgain',
         Effect.andThen(
           Effect.sleep(Duration.seconds(Math.min(30, 2 ** (failed - 1)))),
-          Effect.suspend(() => (running.stopping ? Effect.void : Effect.asVoid(Queue.offer(running.wake, undefined)))),
+          Effect.suspend(() => {
+            running.briefRetrying = undefined
+            return running.stopping ? Effect.void : Effect.asVoid(Queue.offer(running.wake, undefined))
+          }),
         ),
         running.scope,
       )

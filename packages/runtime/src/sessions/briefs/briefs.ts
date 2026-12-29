@@ -12,6 +12,7 @@ import { scratchOf } from '../../workspace/worktrees/firstWrite'
 import { PUSHED, git, looking } from '../../kit/git/git'
 import { COMPACT } from './compact'
 import { HANDED_OVER, type Recent, TOOK_OVER, coordinatorRecord, notesSection } from './handover'
+import { wentBack } from '../retries'
 import type { InstanceInfo } from '../../store/instance/instance'
 import { quickIn, startedAtOnceIn } from '../../workspace/tasks/kinds'
 import { ASIDE_BUILDS } from '../../workspace/tasks/scratch'
@@ -185,9 +186,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const sql = yield* SqlClient.SqlClient
       const [last] = yield* sql<{ id: string; state: string; sessionId: string; back: number }>`
         SELECT d.id, d.state, d.provider_session_id AS session_id,
-          EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.delivery_id = d.id)
-            AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN user_inputs u ON u.id = di.user_input_id
-              WHERE di.delivery_id = d.id AND u.state NOT IN ${sql.in(UNREAD)}) AS back
+          ${wentBack(sql)} AS back
         FROM turn_deliveries d
         WHERE d.thread_id = ${previous.thread.threadId} AND d.undone_at IS NULL AND d.prompt IS NOT ${COMPACT}
         ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`

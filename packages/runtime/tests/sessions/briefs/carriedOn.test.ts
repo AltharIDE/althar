@@ -10,13 +10,13 @@ import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { until } from '@althar/testing/effect'
 import { install } from '../../../../skills/tests/support'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Duration, Effect, Layer, Tracer } from 'effect'
+import { Context, Duration, Effect, Fiber, Layer, Tracer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
 import { connection, services } from '../../../src/api/api'
 import { Secrets } from '../../../src/connections/secrets'
-import type { RuntimeOptions } from '../../../src/store/instance/config'
+import { Background } from '../../../src/kit/background/background'
 import { Sessions } from '../../../src/sessions/sessions'
 import { PROMPT_BUDGET } from '../../../src/sessions/state'
 import { addItem } from '../../../src/store/threads/threads'
@@ -32,7 +32,7 @@ import { fakeAgents, fakeConnectors, repository, ROOMY, settle } from '../../sup
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
 /** A window's connection to a runtime on `database`, on the person's own computer, its agent playing `agent`. */
-const connected = (database: string, agent: Script, more: Partial<RuntimeOptions> = {}) =>
+const connected = (database: string, agent: Script, more: Partial<Parameters<typeof services>[0]> = {}) =>
   Effect.gen(function* () {
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
@@ -189,6 +189,20 @@ const turnIs = ({ sql }: Connected, threadId: string, state: string) =>
     sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`),
     (rows) => rows.some((row) => row.state === state),
   )
+
+/** Takes back what a failed turn put in the queue again. */
+const takenBack = ({ client, sql }: Connected, threadId: string, body: string) =>
+  Effect.gen(function* () {
+    const [item] = yield* until(
+      sql(
+        (sql) => sql<{ id: string }>`
+          SELECT i.id FROM thread_items i JOIN user_inputs u ON u.id = i.user_input_id
+          WHERE i.thread_id = ${threadId} AND u.body = ${body} AND u.state = 'queued'`,
+      ),
+      (rows) => rows.length === 1,
+    )
+    yield* client.TakeBack({ commandId: commandId(), itemId: item?.id ?? assert.fail('Not said') })
+  })
 
 /** Waits until the agent was given this many turns. */
 const given = (agent: Script, count: number) =>
@@ -562,18 +576,7 @@ describe('a fresh session on a chat', () => {
         const { threadId } = yield* talked(runtime, kind)
         yield* runtime.say(threadId, 'And the mint?')
         yield* turnIs(runtime, threadId, 'failed')
-        yield* until(
-          runtime.sql(
-            (sql) => sql<{ state: string }>`SELECT state FROM user_inputs WHERE thread_id = ${threadId} AND body = 'And the mint?'`,
-          ),
-          ([input]) => input?.state === 'queued',
-        )
-        const [item] = yield* runtime.sql(
-          (sql) => sql<{ id: string }>`
-            SELECT i.id FROM thread_items i JOIN user_inputs u ON u.id = i.user_input_id
-            WHERE i.thread_id = ${threadId} AND u.body = 'And the mint?'`,
-        )
-        yield* runtime.client.TakeBack({ commandId: commandId(), itemId: item?.id ?? assert.fail('Not said') })
+        yield* takenBack(runtime, threadId, 'And the mint?')
         yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
         yield* runtime.settled
         assert.lengthOf(agent.given, 2, 'nothing asked is left')
@@ -727,6 +730,84 @@ describe('a fresh session on a chat', () => {
         assert.strictEqual(reads.count(), 5)
         assert.lengthOf(yield* told, 1)
         carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    ).pipe(Effect.provideService(Tracer.Tracer, reads.tracer))
+  })
+
+  describe.each([
+    { how: 'its session stopped', replaced: false },
+    { how: 'another agent waiting already', replaced: true },
+  ])('tried again after its failed request was taken back, $how', ({ replaced }) => {
+    it.live.each(CHATS)('waits for the person’s words on $chat', (kind) => {
+      const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'service' }], [{ say: 'Thyme, then.' }]] })
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(database(), agent)
+          const { threadId } = yield* talked(runtime, kind)
+          yield* runtime.say(threadId, 'And the mint?')
+          yield* turnIs(runtime, threadId, 'failed')
+          yield* takenBack(runtime, threadId, 'And the mint?')
+          yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+          if (replaced) yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+          yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+          yield* runtime.settled
+          assert.lengthOf(agent.given, 2, 'nothing asked is left to try')
+          yield* runtime.say(threadId, 'And the thyme?')
+          yield* given(agent, 3)
+          carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the thyme?'])
+          assert.notInclude(agent.given[2]?.prompt, 'And the mint?')
+        }),
+      )
+    })
+  })
+
+  it.live('waits for the person’s words where they take back a chat’s failed request as Try again starts its agent', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ fail: 'signed-out' }], [{ say: 'Thyme, then.' }]] })
+    let starting = Promise.resolve()
+    let started = () => {}
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const agents = fakeAgents({ script: agent, beforeNewSession: () => starting })
+        const runtime = yield* connected(database(), agent, { agents })
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'failed')
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        starting = new Promise((resolve) => (started = resolve))
+        const trying = yield* Effect.forkChild(runtime.client.TryAgain({ commandId: commandId(), threadId }))
+        yield* takenBack(runtime, threadId, 'And the mint?')
+        started()
+        yield* Fiber.join(trying)
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2, 'nothing asked is left to try')
+        yield* runtime.say(threadId, 'And the thyme?')
+        yield* given(agent, 3)
+        carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the thyme?'])
+      }),
+    )
+  })
+
+  it.live('keeps one retry of a chat’s history at a time, however many messages come while it can’t be read', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'All three.' }]] })
+    const reads = replays(3)
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        const said = ['And the mint?', 'And the thyme?', 'And the sage?']
+        for (const [index, words] of said.entries()) {
+          yield* runtime.say(threadId, words)
+          yield* until(Effect.sync(reads.count), (count) => count > index)
+        }
+        const retries = yield* runtime.store(Effect.flatMap(Background, (background) => background.running))
+        assert.isAtMost(retries.filter((work) => work.name === 'Sessions.briefAgain').length, 1)
+        yield* given(agent, 2)
+        for (const words of said) assert.lengthOf((agent.given[1]?.prompt ?? '').split(words), 2)
       }),
     ).pipe(Effect.provideService(Tracer.Tracer, reads.tracer))
   })

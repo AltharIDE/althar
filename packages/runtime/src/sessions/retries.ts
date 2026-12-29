@@ -2,10 +2,20 @@ import type { ProjectId } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { UNREAD } from '../store/threads/threads'
 import { COMPACT } from './briefs/compact'
 import type { Running } from './state'
 
 /* What Try again reads of a thread (`Sessions.tryAgain`): how its last turn or start ended, and whose words it would say again. */
+
+/**
+ * Whether what a turn (`d`) was asked is no longer its own to go on with: all of it went back to the queue, which asks for
+ * itself, or was taken back from there. False for one whose request came with its brief, with nothing said in it.
+ */
+export const wentBack = (sql: SqlClient.SqlClient) => sql`(
+  EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.delivery_id = d.id)
+  AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN user_inputs u ON u.id = di.user_input_id
+    WHERE di.delivery_id = d.id AND u.state NOT IN ${sql.in(UNREAD)}))`
 
 /** What the thread's last start that failed was started on, as its notice says (sessionConnections.ts, `unstarted`). */
 const failedStartOf = (threadId: string) =>
@@ -25,12 +35,12 @@ const failedStartOf = (threadId: string) =>
     }
   })
 
-/** The thread's last turn, whether it only compacted the agent's context, and whether Try again has anything to go on: a turn that failed, a session gone, or a start that failed. */
+/** The thread's last turn, whether it only compacted the agent's context, whether what it was asked went back (`wentBack`), and whether Try again has anything to go on: a turn that failed, a session gone, or a start that failed. */
 export const retryOf = (threads: ReadonlyMap<string, Running>, threadId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [last] = yield* sql<{ id: string; state: string; projectId: ProjectId; compacting: number }>`
-      SELECT d.id, d.state, t.project_id, d.prompt IS ${COMPACT} AS compacting FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+    const [last] = yield* sql<{ id: string; state: string; projectId: ProjectId; compacting: number; back: number }>`
+      SELECT d.id, d.state, t.project_id, d.prompt IS ${COMPACT} AS compacting, ${wentBack(sql)} AS back FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
       WHERE d.thread_id = ${threadId} ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
     const [session] = yield* sql<{ id: string; state: string }>`
       SELECT id, state FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`

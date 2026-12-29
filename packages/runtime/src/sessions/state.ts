@@ -447,6 +447,8 @@ export interface Running {
   waitsForWords?: boolean | undefined
   /** How many times running its brief couldn't be written as its turn was made: each waits longer before it is tried again. */
   briefFailed?: number | undefined
+  /** It is to be woken for another try at its brief: one at a time, however many messages wake it before then. */
+  briefRetrying?: boolean | undefined
   /** The thread says its history can't be read (`briefAgain`): once, until it can be again. */
   briefFailedSaid?: boolean | undefined
   /** In a task of several changes, where each change's branch stood as its turn started: what it committed to each is counted from. */
