@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use althar_agents::processes::Processes;
 use althar_agents::system::Variables;
@@ -150,6 +151,20 @@ impl OnRecord {
         let folders = (self.0.lock().await.as_ref()).map(|on| on.folders.clone());
         let back = folders.expect("a launch");
         back.bring_back(task, PERSON).await.map_err(act_failed)
+    }
+
+    /// Moves a task to Local, Althar stopping once `begun` is there: how that failed.
+    pub async fn cut_short(&self, task: &str, begun: &Path) -> String {
+        let on = self.0.lock().await;
+        let on = on.as_ref().expect("a launch");
+        let moving = on.local.move_to_local(task, None, None);
+        let (moved, ()) = tokio::join!(moving, async {
+            while !begun.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            on.scope.close().await;
+        });
+        moved.expect_err("it was cut short").to_string()
     }
 
     pub async fn call(&self, git: &Git, name: &str, args: &[Value]) -> Result<Value, Value> {

@@ -180,14 +180,99 @@ async fn an_ignored_file_is_never_written_over_as_a_running_task_moves() {
     assert_eq!(git(&tree, &["branch", "--show-current"]), "althar/pay");
 }
 
+/// The launch that runs it.
+const LAUNCH: &str = "INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) SELECT 'rt_' || printf('%032d', 1), id, 1, 'test', created_at FROM devices";
+const SET_UP: &str = r#"UPDATE folders SET setup = '{"command":"make","code":0}'"#;
+
+fn torn_down_by(line: &str) -> String {
+    let recorded = json!({ "copy": [], "commands": [], "teardown": [line], "at": "2026-12-01T09:00:00.000Z", "taskId": null });
+    let recorded = recorded.to_string().replace('\'', "''");
+    format!("UPDATE repository_bindings SET recorded_setup = '{recorded}'")
+}
+
+/// Where it works, where it is moving, and what the checkout goes back to.
+async fn kept(on: &Functions) -> Value {
+    let query = "SELECT json_array(kind, moving_to, returns_to) AS row FROM folders";
+    on.call("rows", &[query.into()]).await.unwrap()[0].clone()
+}
+
+async fn moves(on: &Functions) -> Value {
+    let args = [json!(TASK), Value::Null, Value::Null];
+    on.call("moveToLocal", &args).await.unwrap()
+}
+
+/// A teardown has minutes: the person's checkout is theirs until it is over, and the next launch carries on from there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_althar_stops_during_leaves_the_persons_checkout_as_it_was_for_the_next_launch() {
+    let waits = "touch ../begun; while [ ! -e ../go ]; do sleep 0.05; done";
+    let (stage, on, repo, tree) = unused(&[LAUNCH, SET_UP, &torn_down_by(waits)]).await;
+    let said = on.cut_short(TASK, &tree.with_file_name("begun")).await;
+    assert_eq!(said, "The store is closed.");
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "main");
+    assert_eq!(git(&tree, &["branch", "--show-current"]), "althar/pay");
+
+    fs::write(tree.with_file_name("go"), "").unwrap();
+    let store = [
+        json!(stage.root.join("record.sqlite")),
+        json!(stage.root.join("trees")),
+        json!([]),
+    ];
+    on.call("launch", &store).await.unwrap();
+    assert_eq!(kept(&on).await, json!([null, "checkout", "main"]));
+    assert_eq!(moves(&on).await, json!({ "kind": "moved" }));
+    assert_eq!(kept(&on).await, json!(["checkout", null, "main"]));
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "althar/pay");
+    assert!(!tree.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_cut_short_as_the_checkout_switched_still_gives_the_persons_branch_back() {
+    let cut = "UPDATE folders SET moving_to = 'checkout', returns_to = 'mine'";
+    let (_stage, on, repo, tree) = unused(&[cut]).await;
+    git(&repo, &["branch", "mine"]);
+    git(&tree, &["switch", "-q", "--detach"]);
+    git(&repo, &["switch", "-q", "althar/pay"]);
+    assert_eq!(moves(&on).await, json!({ "kind": "moved" }));
+    assert_eq!(kept(&on).await, json!(["checkout", null, "mine"]));
+    assert!(!tree.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_cut_short_before_the_checkout_switched_puts_the_worktree_back_on_its_branch() {
+    let cut = "UPDATE folders SET moving_to = 'checkout', returns_to = 'main'";
+    let (_stage, on, repo, tree) = unused(&[cut]).await;
+    git(&tree, &["switch", "-q", "--detach"]);
+    write(&repo.join("README.md"), "the person’s\n");
+    git(&repo, &["add", "README.md"]);
+    assert_eq!(moves(&on).await["kind"], "waits");
+    assert_eq!(git(&tree, &["branch", "--show-current"]), "althar/pay");
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "main");
+    // Called off, nothing is kept of what the checkout would have gone back to.
+    on.call("dropMove", &[json!(TASK)]).await.unwrap();
+    assert_eq!(kept(&on).await, json!([null, null, null]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_waits_where_the_checkout_changed_as_its_worktree_was_torn_down() {
+    let changes = "cd \"$(git worktree list | head -1 | cut -d' ' -f1)\" && echo changed > README.md && git add README.md";
+    let (_stage, on, repo, tree) = unused(&[LAUNCH, SET_UP, &torn_down_by(changes)]).await;
+    assert_eq!(moves(&on).await["kind"], "waits");
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "main");
+    assert_eq!(git(&tree, &["branch", "--show-current"]), "althar/pay");
+    assert_eq!(
+        fs::read_to_string(repo.join("README.md")).unwrap(),
+        "changed\n"
+    );
+    let query = "SELECT json_array(json_extract(setup, '$.unfinished')) FROM folders";
+    let unfinished = on.call("rows", &[query.into()]).await.unwrap();
+    assert_eq!(unfinished, json!([[1]]));
+}
+
 /// What its setup started outside it is undone first, in it; then it goes as it would have, or stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_is_torn_down_before_it_goes_or_stays() {
-    let setup = r#"UPDATE folders SET setup = '{"command":"make","code":0}'"#;
     let recorded = r#"UPDATE repository_bindings SET recorded_setup =
         '{"copy":[],"commands":[],"teardown":["test -e .git && echo \"$COMPOSE_PROJECT_NAME\" >> ../went.txt"],"at":"2026-12-01T09:00:00.000Z","taskId":null}'"#;
-    // The launch that runs it.
-    let launch = "INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) SELECT 'rt_' || printf('%032d', 1), id, 1, 'test', created_at FROM devices";
     for (function, args, kind) in [
         ("place", json!([TASK, "checkout", [], {}]), "ready"),
         ("moveToLocal", json!([TASK, null, null]), "moved"),
@@ -196,7 +281,7 @@ async fn one_is_torn_down_before_it_goes_or_stays() {
             // What it writes there itself is looked at as anything is.
             let more = if late { "; echo > late.md" } else { "" };
             let recorded = recorded.replace("went.txt", &format!("went.txt{more}"));
-            let (_stage, on, repo, tree) = unused(&[launch, setup, &recorded]).await;
+            let (_stage, on, repo, tree) = unused(&[LAUNCH, SET_UP, &recorded]).await;
             let went = on.call(function, args.as_array().unwrap()).await;
             assert_eq!(went, Ok(json!({ "kind": kind })));
             assert_eq!(

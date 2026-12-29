@@ -5,6 +5,8 @@
 //! list, said in the task's thread.
 
 use althar_git::Git;
+use althar_record::{StoreError, WriteError};
+use althar_rt_store::ActError;
 
 use super::super::checkouts::listed;
 use super::super::making::is_there;
@@ -23,8 +25,6 @@ enum Stays {
     Submodules,
     /// Git couldn't say what it holds, or couldn't remove it.
     Unknown,
-    /// Althar stopped as it was torn down.
-    Cut,
 }
 
 impl Stays {
@@ -38,7 +38,6 @@ impl Stays {
             Self::Commits => "It has commits on no branch".to_owned(),
             Self::Submodules => "A submodule in it has commits pushed nowhere".to_owned(),
             Self::Unknown => "Git couldn’t remove it".to_owned(),
-            Self::Cut => "Althar stopped as it was torn down".to_owned(),
         };
         Said::new(
             format!("{}: its worktree stays", spot.name),
@@ -99,18 +98,21 @@ async fn held_in(git: &Git, spot: &Spot) -> Option<Stays> {
 }
 
 impl Local {
-    /// Undoes what a worktree's setup started outside it, then lets it go as [`Self::let_go`] does. Left where it is where
-    /// Althar stops meanwhile.
-    pub(super) async fn tear_down(&self, spot: &Spot) -> Option<Said> {
-        match self.setups.tear_down(&spot.id).await {
-            Torn::Down => self.let_go(spot).await,
-            Torn::Cut => Some(Stays::Cut.said(spot)),
+    /// Undoes what a worktree's setup started outside it, in it, before it goes: whether there was anything to. Fails where
+    /// Althar stops meanwhile, so nothing goes, and the next launch carries on from there.
+    pub(super) async fn tear_down(&self, spot: &Spot) -> Result<bool, ActError> {
+        let Some(teardown) = self.setups.teardown_of(&spot.id).await else {
+            return Ok(false);
+        };
+        match self.setups.run_teardown(&teardown).await {
+            Torn::Down => Ok(true),
+            Torn::Cut => Err(WriteError::from(StoreError::Closed).into()),
         }
     }
 
     /// Removes a task's worktree where nothing in it would go with it; else, and where git won't, leaves it, and says so.
     /// What its thread is told, where it stays.
-    async fn let_go(&self, spot: &Spot) -> Option<Said> {
+    pub(super) async fn let_go(&self, spot: &Spot) -> Option<Said> {
         if spot.kind != Kind::Worktree || !is_there(&spot.path).await {
             return None;
         }

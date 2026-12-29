@@ -145,7 +145,8 @@ impl Local {
             }
         }
         for spot in &unused {
-            self.to_checkout(spot).await?;
+            let going = self.to_checkout(spot);
+            self.setups.while_they_go([spot.id.as_str()], going).await?;
         }
         // First, whether each can be taken, changing nothing.
         let mut taking = Vec::new();
@@ -389,7 +390,8 @@ impl Local {
     /// on it. The folder is the checkout from now on, waiting to be taken. One that holds anything stays as it is, with its
     /// branch, and the task's thread says where.
     async fn to_checkout(&self, spot: &Spot) -> Result<(), ActError> {
-        let stays = self.tear_down(spot).await;
+        self.tear_down(spot).await?;
+        let stays = self.let_go(spot).await;
         if stays.is_none()
             && let Some(base) = spot.base_commit.as_ref().filter(|_| spot.branched)
             && self.git.branch_exists(&spot.repository, &spot.branch).await
