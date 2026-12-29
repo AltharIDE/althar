@@ -711,24 +711,28 @@ describe('the brief of an artifact chat', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
-  it.live('says why it started afresh, and carries the thread on, unless it is the first session', () =>
+  it.live('says why it started afresh, and carries the thread on, unless nothing was said in it yet', () =>
     Effect.gen(function* () {
       const { briefFor } = yield* briefs
       const { project, task: created } = yield* task('Drawing')
       yield* asArtifact(created.taskId)
+      const thread = threadOf(created, project.projectId)
+      const first = yield* briefFor(thread, { kind: 'start' })
+      assert.include(first, "You are an artifact's own chat")
+      assert.notInclude(first, 'The thread so far')
       yield* addItem({ projectId: project.projectId as ProjectId, threadId: created.threadId }, 'agent_message', {
         text: 'Here is the draft.',
       })
-      const thread = threadOf(created, project.projectId)
       const lost = yield* briefFor(thread, { kind: 'handover', lost: true })
       assert.include(lost, 'because the session before was lost')
       assert.include(lost, 'Here is the draft.')
       const moved = yield* briefFor(thread, { kind: 'handover', lost: false })
-      assert.include(moved, 'to keep your context small')
+      assert.include(moved, 'because its folder moved')
       const compacted = yield* briefFor(thread, { kind: 'compaction' })
       assert.include(compacted, 'to keep your context small')
-      const first = yield* briefFor(thread, { kind: 'start' })
-      assert.notInclude(first, 'Here is the draft.')
+      const again = yield* briefFor(thread, { kind: 'start' })
+      assert.include(again, 'because the session before ended')
+      assert.include(again, 'Here is the draft.')
     }).pipe(Effect.provide(runtime())),
   )
 

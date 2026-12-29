@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path'
 import { CANVASES_FOLDER, isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
-import type { CommandIdReused, Commands, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
+import type { CommandIdReused, Commands, Database, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import type { AgentCommand, AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
 import { type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope, type Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -445,6 +445,12 @@ export interface Running {
   aside?: { readonly sandbox: string | null } | undefined
   /** An aside opened with + with nothing said in it yet: its brief waits for the person's first words, as the coordinator's does. */
   waitsForWords?: boolean | undefined
+  /** How many times running its brief couldn't be written as its turn was made: each waits longer before it is tried again. */
+  briefFailed?: number | undefined
+  /** It is to be woken for another try at its brief: one at a time, however many messages wake it before then. */
+  briefRetrying?: boolean | undefined
+  /** The thread says its history can't be read (`briefAgain`): once, until it can be again. */
+  briefFailedSaid?: boolean | undefined
   /** In a task of several changes, where each change's branch stood as its turn started: what it committed to each is counted from. */
   turnHeads?: ReadonlyArray<{ readonly name: string; readonly path: string; readonly head: string }> | undefined
   /** When its last turn ended, in milliseconds; null before its first. */
@@ -645,6 +651,16 @@ export interface Brief {
   readonly closing: string
   /** A session opened just to pursue a goal needs ordinary input if the goal was stopped. */
   readonly onlyForGoal?: true
+  /** A chat's with a conversation already: it waits for what is asked next, a message or a goal, and starts nothing on its own. */
+  readonly waitsForWords?: true
+  /**
+   * A chat's with a conversation already: `text` is empty until its first turn is made, which writes it from the thread as it
+   * stands then, since that may be long after it started, and what was said may wait in the queue by then (Try again). Why
+   * it was started, for its words.
+   */
+  readonly carriesOn?: Why
+  /** What its session was given, said last in `text`: what its sandbox lets through, and its skills (`activate`). */
+  readonly given?: ReadonlyArray<string>
   /** The person started or switched to the agent: its first turn is theirs, and goes on at once (ADR-037). */
   readonly byPerson?: boolean
   /** A fresh session taking over from one whose context was full, rather than one started for the work: its first turn's line says which. */
@@ -653,6 +669,7 @@ export interface Brief {
 
 export type Store =
   | Artifacts
+  | Database.ReadLane
   | SqlClient.SqlClient
   | Ledger
   | Commands

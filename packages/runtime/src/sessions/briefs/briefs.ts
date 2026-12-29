@@ -10,7 +10,9 @@ import { evidenceForReview } from '../../store/artifacts/evidence'
 import { taskWorker } from '../../store/plans/workerExecution'
 import { scratchOf } from '../../workspace/worktrees/firstWrite'
 import { PUSHED, git, looking } from '../../kit/git/git'
+import { COMPACT } from './compact'
 import { HANDED_OVER, type Recent, TOOK_OVER, coordinatorRecord, notesSection } from './handover'
+import { wentBack } from '../retries'
 import type { InstanceInfo } from '../../store/instance/instance'
 import { quickIn, startedAtOnceIn } from '../../workspace/tasks/kinds'
 import { ASIDE_BUILDS } from '../../workspace/tasks/scratch'
@@ -38,6 +40,7 @@ import {
   OTHER_TASKS,
   PROMPT_BUDGET,
   type ReviewThread,
+  type Brief,
   type Running,
   STANDING_DICTATED,
   type Store,
@@ -51,7 +54,7 @@ import {
   canvasesFolderOf,
   localBrief,
 } from '../state'
-import { transcript } from '../../store/threads/threads'
+import { transcriptEnd, UNREAD } from '../../store/threads/threads'
 import { askedSince } from './askedSince'
 
 /** What a lead's and the coordinator's brief says of canvases: when to draw one, and to look before saying it's done. */
@@ -61,6 +64,9 @@ const CANVAS_BRIEF =
 /** How an agent looks at what it draws: Althar's own headless drawing, never a browser or a server of its own. */
 const CANVAS_LOOK =
   'Look at what you draw with canvas_look before you say it is done: it draws a board at its own size, or a page, SVG or picture of the canvas, from your copy as it stands, published or not, headless, and gives it back as a picture. It doesn’t draw Markdown or Mermaid yet: for those, read the words you wrote. That is the way to look: never start a server of your own (python -m http.server and the like) or open a browser to see a canvas, your own or a Playwright MCP’s, which opens a window on the person’s screen. To see a page served on this computer, a dev server’s say, use the screenshot tool, which Althar draws headless too.'
+
+/** Why a chat's light brief is written: as any session's, or a start on a thread that has a conversation already (`carriedOn`). */
+type ChatWhy = Why | { readonly kind: 'resume' }
 
 interface SessionBriefsDependencies {
   readonly instance: InstanceInfo
@@ -97,7 +103,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
 
   /** The thread so far, for a brief, oldest first, within the prompt's budget: what waits in its queue the turn says itself. */
   const threadSoFar = (threadId: string) =>
-    Effect.map(transcript(threadId, PROMPT_BUDGET, { waiting: false }), (record) =>
+    Effect.map(transcriptEnd(threadId, PROMPT_BUDGET, { waiting: false }), (record) =>
       record.text === ''
         ? []
         : [
@@ -107,6 +113,121 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
             record.text,
           ],
     )
+
+  /**
+   * Why a chat's brief is written, where a session starts on it: `resume` where its thread has a conversation already, whatever
+   * ended the session before (Althar restarting, a stop, a crash, let go when idle), as the new one knows none of it.
+   * Only what the thread's replay would say counts: not what the person undid or took back, nor what waits for the turn to say. One
+   * brought in from another tool starts as such, its brief replaying it from the first.
+   */
+  const carriedOn = (thread: TaskThread, why: Why): Effect.Effect<ChatWhy, SqlError.SqlError, Store> =>
+    Effect.gen(function* () {
+      if (why.kind !== 'start') return why
+      const sql = yield* SqlClient.SqlClient
+      const [said] = yield* sql`
+            SELECT 1 FROM thread_items i WHERE i.thread_id = ${thread.threadId} AND i.kind IN ('user_message', 'agent_message', 'tool_call', 'question')
+              AND i.undone_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id AND u.state IN ${sql.in(UNREAD)})
+              AND NOT EXISTS (SELECT 1 FROM brought_in b WHERE b.task_id = ${thread.taskId} AND b.kind = 'conversation')
+            LIMIT 1`
+      return said === undefined ? why : { kind: 'resume' }
+    })
+
+  /** Which of the chats briefed lightly a task is, if one: an artifact's own, one with no project, or an aside, still one. */
+  const lightChat = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      // An artifact's own chat is about its artifact, never a task's work, nor an aside of the coordinator's.
+      const [task] = yield* sql<{ artifactChat: number; canvasId: string | null; kind: string }>`
+        SELECT k.artifact_chat, k.artifact_canvas_id AS canvas_id, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${taskId}`
+      if (task?.artifactChat === 1) return { kind: 'artifact', canvasId: task.canvasId } as const
+      // A chat with no project, on the person's own computer, is only ever a chat: it has no project to brief it on.
+      if (task?.kind === 'computer') return { kind: 'computer' } as const
+      // An aside the person started, still one, is briefed lightly: a quick word, not a task's work.
+      return (yield* asideState(taskId)).aside ? ({ kind: 'aside' } as const) : null
+    })
+
+  /**
+   * Whether a chat's own request, the one it was opened with, is still to be done, which its brief asks for with nothing said:
+   * no turn has had it yet, or every one that did failed, whatever it said before it did. One that ended any other way, done or
+   * stopped by the person, leaves nothing of it, nor does what they undid. One opened with none asks for nothing, whatever
+   * became of what was said.
+   */
+  const asksItself = (thread: TaskThread) =>
+    Effect.gen(function* () {
+      if ((thread.request ?? '').trim() === '') return false
+      const sql = yield* SqlClient.SqlClient
+      const [turns] = yield* sql<{ had: number; failed: number; ended: number }>`
+        SELECT count(*) AS had, coalesce(sum(own AND state = 'failed'), 0) AS failed, coalesce(sum(own AND state != 'failed'), 0) AS ended
+        FROM (SELECT state, undone_at IS NULL AND prompt IS NOT ${COMPACT} AS own FROM turn_deliveries WHERE thread_id = ${thread.threadId})`
+      return turns === undefined || turns.had === 0 || (turns.failed > 0 && turns.ended === 0)
+    })
+
+  /**
+   * What a session starts with, however it came to: started, switched to, or fresh after a loss or a move. A chat's that waits
+   * or is carried on is left for its first turn to write (`Brief.carriesOn`), so a long thread is read once, and not at all
+   * while it waits. And it waits for what is asked next, whichever way it started, with a conversation to replay or none,
+   * unless work it was asked for is left undone (`goesOn`: Try again, or `leftUndone`) or it is yet to do what it was opened
+   * for (`asksItself`): anything else its thread says was asked, and mostly done, before. Decided here alone, for every start.
+   */
+  const openingBrief = (
+    thread: ThreadContext,
+    why: Why,
+    goesOn: boolean,
+  ): Effect.Effect<Pick<Brief, 'text' | 'carriesOn' | 'waitsForWords'>, SqlError.SqlError, Store> =>
+    Effect.gen(function* () {
+      const chat = thread.role === 'task' && thread.helper === undefined && thread.review === null ? thread : undefined
+      if (chat === undefined || (yield* lightChat(chat.taskId)) === null) return { text: yield* briefFor(thread, why) }
+      const replays = (yield* carriedOn(chat, { kind: 'start' })).kind === 'resume'
+      const owed = goesOn || (yield* asksItself(chat))
+      // One brought in from another tool is its own first session's to read, and starts as it always has.
+      if (!replays && (owed || (yield* asideState(chat.taskId)).brought)) return { text: yield* briefFor(thread, why) }
+      if (owed) return { text: '', carriesOn: why }
+      // With nothing to take over, one switched to carries the chat on as one started does.
+      return { text: '', carriesOn: why.kind === 'takeover' || !replays ? { kind: 'start' } : why, waitsForWords: true }
+    })
+
+  /**
+   * Whether a session being replaced leaves undone what it was asked: it was about to begin it, its last turn failed, or the
+   * replacing itself cut that very turn short (`cut`, by `turnAt`; a compaction cut says nothing of the one before). One done,
+   * stopped by the person before, or given no turn yet leaves nothing; nor does what went back to the queue, which asks for
+   * itself, or was taken back from there; nor a goal's own round, which its goal asks for again, once resumed where it is
+   * blocked. Gone by the time it is replaced (no `previous`), only a last turn that failed is left, whichever session's it was.
+   */
+  const leftUndone = (threadId: string, previous: Running | undefined, cut?: string) =>
+    Effect.gen(function* () {
+      if (previous?.brief !== undefined && previous.brief.waitsForWords !== true && previous.waitsForWords !== true) return true
+      const sql = yield* SqlClient.SqlClient
+      const [last] = yield* sql<{ id: string; state: string; sessionId: string; back: number; goalRound: number }>`
+        SELECT d.id, d.state, d.provider_session_id AS session_id, d.goal_round, ${wentBack(sql)} AS back
+        FROM turn_deliveries d
+        WHERE d.thread_id = ${threadId} AND d.undone_at IS NULL AND d.prompt IS NOT ${COMPACT}
+        ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
+      if (last === undefined || last.back === 1 || last.goalRound === 1) return false
+      if (previous !== undefined && last.sessionId !== previous.sessionId) return false
+      return last.state === 'failed' || (last.id === cut && last.state !== 'completed')
+    })
+
+  /** The turn a session is at, if any, a compaction too: none where the person asked it to stop, as that leaves nothing to go on with. */
+  const turnAt = (running: Running) =>
+    Effect.gen(function* () {
+      if (running.stoppedBy === 'person') return undefined
+      const sql = yield* SqlClient.SqlClient
+      const [turn] = yield* sql<{ id: string }>`
+        SELECT id FROM turn_deliveries WHERE provider_session_id = ${running.sessionId} AND state IN ('pending', 'delivered')
+        ORDER BY requested_at DESC, rowid DESC LIMIT 1`
+      return turn?.id
+    })
+
+  /** Why a chat's session was started afresh, in the words its brief carries it on with. */
+  const afreshAs = (why: ChatWhy, otherwise: string) =>
+    why.kind === 'resume'
+      ? 'because the session before ended'
+      : why.kind === 'handover'
+        ? why.lost === true
+          ? 'because the session before was lost'
+          : 'because its folder moved'
+        : otherwise
 
   /**
    * The pull request a task reviews, where reviewing is all it does, and how far its code is trusted: a task with work of
@@ -262,7 +383,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
    * brief, which it is told with its next turn once it becomes work and leaves Scratch. No thread replayed but its own, where a
    * fresh session carries it on, and no news. What the person says comes with it, in the same turn.
    */
-  const asideBrief = (thread: TaskThread, why: Why) =>
+  const asideBrief = (thread: TaskThread, why: ChatWhy) =>
     Effect.gen(function* () {
       const [first] = thread.repositories
       const errands = yield* errandLines(thread.projectId, thread.taskId)
@@ -271,7 +392,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return [
         why.kind === 'start' || why.kind === 'compaction'
           ? "You are an aside of this project's coordinator, in Althar: a quick chat the person opened beside their conversation with the coordinator, off the board. Answer what they ask, in your reply, as briefly as it allows; a greeting gets a greeting back. Your reply is the answer: there is no step to finish, no report, and no finish_step or evidence to give."
-          : `You are carrying on an aside of this project's coordinator, in Althar, a quick chat the person opened beside their conversation with the coordinator: Althar started you afresh ${why.kind === 'handover' ? (why.lost === true ? 'because the session before was lost' : 'because its folder moved') : 'to carry on the conversation'}. Its thread so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.`,
+          : `You are carrying on an aside of this project's coordinator, in Althar, a quick chat the person opened beside their conversation with the coordinator: Althar started you afresh ${afreshAs(why, 'to carry on the conversation')}. Its thread so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.`,
         ...askedFor(thread),
         first === undefined
           ? `Read and search ${thread.cwd} to answer.`
@@ -298,13 +419,13 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
    * the person's own instructions; no coordinator, board or project to speak of. Its own thread where a fresh session
    * carries it on.
    */
-  const chatBrief = (thread: TaskThread, why: Why) =>
+  const chatBrief = (thread: TaskThread, why: ChatWhy) =>
     Effect.gen(function* () {
       const [first] = thread.repositories
       return [
         why.kind === 'start' || why.kind === 'compaction'
           ? `You are a quick chat in Althar, which the person opened from Althar's workspace, on their own computer, ${thisDevice()}, about no project of theirs. Answer what they ask, in your reply, as briefly as it allows; a greeting gets a greeting back. Your reply is the answer: there is no step to finish, no report, and no finish_step or evidence to give.`
-          : `You are carrying on a quick chat in Althar, which the person opened from Althar's workspace on their own computer, ${thisDevice()}, about no project of theirs: Althar started you afresh ${why.kind === 'handover' ? (why.lost === true ? 'because the session before was lost' : 'because its folder moved') : 'to carry on the conversation'}. Its thread so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.`,
+          : `You are carrying on a quick chat in Althar, which the person opened from Althar's workspace on their own computer, ${thisDevice()}, about no project of theirs: Althar started you afresh ${afreshAs(why, 'to carry on the conversation')}. Its thread so far is below. Your reply is the answer: there is no step to finish and no finish_step to call.`,
         ...askedFor(thread),
         `You start in a folder of your own, ${first?.worktree ?? thread.cwd}, empty but for what you put there: use it for what you make or work out. The person's files are on this computer, outside it: read them where they are to answer, and change them where they ask you to. Deleting or moving away what isn't your own asks them first, as does anything that can't be undone; their keys and sign-ins are never read.`,
         "Althar's tools here are those about no project: screenshot and the page tools to look at a web page and use it beside the chat, show_pictures to show the person pictures, and computer to use this computer's apps as they would.",
@@ -319,7 +440,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
    * changing it is publishing a new version of it. Light, as an aside's is, with the artifact named, or what to draw where it
    * draws a new one; never a task's, nor anything that waits on the person.
    */
-  const artifactBrief = (thread: TaskThread, why: Why, canvasId: string | null) =>
+  const artifactBrief = (thread: TaskThread, why: ChatWhy, canvasId: string | null) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [canvas] =
@@ -338,7 +459,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return [
         why.kind === 'start'
           ? "You are an artifact's own chat in Althar: the person opened an artifact, a design, a diagram or a page the project's agents drew, and talks to it here, beside it, to ask about it or have it changed. Answer in your reply, briefly. When they ask for a change, make it and publish the artifact again: they see the new version beside the conversation as you publish it. There is no step to finish, no report, no finish_step or evidence to give, and nothing waits on the person: ask in your reply where you must."
-          : `You are carrying on an artifact's own chat in Althar: Althar started you afresh ${why.kind === 'handover' && why.lost === true ? 'because the session before was lost' : 'to keep your context small'}. Its thread so far is below. Your reply is the answer; publishing a new version is how the artifact changes.`,
+          : `You are carrying on an artifact's own chat in Althar: Althar started you afresh ${afreshAs(why, 'to keep your context small')}. Its thread so far is below. Your reply is the answer; publishing a new version is how the artifact changes.`,
         about,
         ...askedFor(thread),
         first === undefined
@@ -359,14 +480,10 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
   const taskBrief = (thread: TaskThread, why: Why, replayed = true): Effect.Effect<string, SqlError.SqlError, Store> =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      // An artifact's own chat is about its artifact, never a task's work, nor an aside of the coordinator's.
-      const [artifact] = yield* sql<{ artifactChat: number; artifactCanvasId: string | null; kind: string }>`
-        SELECT k.artifact_chat, k.artifact_canvas_id, p.kind FROM tasks k JOIN projects p ON p.id = k.project_id WHERE k.id = ${thread.taskId}`
-      if (artifact?.artifactChat === 1) return yield* artifactBrief(thread, why, artifact.artifactCanvasId)
-      // A chat with no project, on the person's own computer, is only ever a chat: it has no project to brief it on.
-      if (artifact?.kind === 'computer') return yield* chatBrief(thread, why)
-      // An aside the person started, still one, is briefed lightly: a quick word, not a task's work.
-      if (replayed && (yield* asideState(thread.taskId)).aside) return yield* asideBrief(thread, why)
+      const chat = yield* lightChat(thread.taskId)
+      if (chat?.kind === 'artifact') return yield* artifactBrief(thread, yield* carriedOn(thread, why), chat.canvasId)
+      if (chat?.kind === 'computer') return yield* chatBrief(thread, yield* carriedOn(thread, why))
+      if (replayed && chat?.kind === 'aside') return yield* asideBrief(thread, yield* carriedOn(thread, why))
       // The project's repositories the task doesn't change, which it may read where the person keeps them.
       const others = yield* sql<{ name: string; role: string; path: string }>`
             SELECT b.display_name AS name, b.role, l.path FROM repository_bindings b
@@ -793,5 +910,5 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return `Current Althar records after compaction. Earlier conversation is available through read_thread.\n\n${brief}`
     })
 
-  return { afterCompaction, asideState, briefFor, handoverBrief, reviewingOf, taskBrief }
+  return { afterCompaction, asideState, briefFor, handoverBrief, leftUndone, openingBrief, reviewingOf, taskBrief, turnAt }
 }

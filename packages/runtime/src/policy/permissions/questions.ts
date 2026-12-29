@@ -1,5 +1,5 @@
 import { type CommandEnvelope, Ids, newId, type ProjectId } from '@althar/domain'
-import { Commands, type Ledger } from '@althar/persistence-sqlite'
+import { canonicalJson, Commands, type Ledger, sha256Hex } from '@althar/persistence-sqlite'
 import {
   type FieldAnswer,
   type Question,
@@ -63,6 +63,13 @@ export interface QuestionPayload {
    * (workflow/busy/busy.ts). Gone once told.
    */
   readonly waitsForPlace?: string
+  /** The message its answer was put in the thread's queue as, where its agent had gone: while that waits, the queue says it. */
+  readonly toldAs?: string
+  /**
+   * Answered, and not yet with the agent that asked or in the queue: the launch that is telling it, as one that ended tells
+   * nothing any more. A replay leaves the answer to it (store/threads/threads.ts).
+   */
+  readonly telling?: string
   /** Withdrawn because the agent took it back or its turn was stopped. */
   readonly withdrawn?: 'turn'
 }
@@ -177,6 +184,71 @@ export const touchQuestion = (attentionId: string) =>
     if (row !== undefined) yield* updateItem(row.projectId, row.itemId, 'question', contentOf('question', row.content) ?? {})
   })
 
+/** Keeps which message of the thread's queue tells an answer (`toldAs`), in the transaction that puts it there. */
+export const answerQueued = (attentionId: string, inputId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE id = ${attentionId} AND kind = 'question'`
+    if (row === undefined) return
+    const { telling: _, ...payload } = JSON.parse(row.payload) as QuestionPayload
+    yield* change('attention_requests', attentionId, { payload: JSON.stringify({ ...payload, toldAs: inputId } satisfies QuestionPayload) })
+  })
+
+/** Where a store that had messages before keeps that its answers queued before `toldAs` have been given their questions. */
+const LINKED = 'questions.queued_answers_linked'
+
+/**
+ * Gives each answer an earlier release left in a thread's queue its question (`toldAs`), which that release didn't keep: once
+ * for a store, before any session starts; a new one, with no message yet, has none to give and keeps nothing. The command that queued it named the question, and its receipt keeps the digest of
+ * what it carried, so each question answered on the thread is tried against that, and only its own matches, whatever words
+ * others were answered in, and when.
+ */
+export const linkQueuedAnswers = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const done = yield* sql`SELECT 1 FROM settings WHERE key = ${LINKED}`
+  if (done.length > 0) return
+  const said = yield* sql`SELECT 1 FROM user_inputs LIMIT 1`
+  if (said.length === 0) return
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const waiting = yield* sql<{ id: string; threadId: string; payloadDigest: string }>`
+        SELECT u.id, u.thread_id, r.payload_digest FROM user_inputs u CROSS JOIN actors a
+        JOIN command_receipts r ON r.actor_id = a.id AND r.command_id = u.command_id
+        WHERE u.state IN ('queued', 'noted') AND u.sender_kind = 'internal' AND r.command_type = 'thread.send'`
+      for (const threadId of new Set(waiting.map((input) => input.threadId))) {
+        const told = new Map(waiting.flatMap((input) => (input.threadId === threadId ? [[input.payloadDigest, input.id] as const] : [])))
+        const asked = yield* sql<{ id: string }>`
+          SELECT id FROM attention_requests WHERE thread_id = ${threadId} AND kind = 'question' AND state = 'answered'`
+        for (const { id } of asked) {
+          // As `Commands.execute` makes a receipt's digest.
+          const carried = { commandType: 'thread.send', onBehalfOf: null, payload: { threadId, answered: id } }
+          const input = told.get(sha256Hex(canonicalJson(carried)))
+          if (input !== undefined) yield* answerQueued(id, input)
+        }
+      }
+      yield* sql`INSERT INTO settings ${sql.insert({ key: LINKED, value: 'true', updatedAt: yield* timestamp })}`
+    }),
+  )
+}).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not give the answers queued before their questions', cause)))
+
+/**
+ * An answer is no longer on its way (`telling`): the agent that asked has it, or its telling ended, whether or not it reached
+ * the queue. Whoever tells one ends with this, so an answer that couldn't be queued is the thread's to say again.
+ */
+export const answerTold = (attentionId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const [row] = yield* sql<{ payload: string }>`
+          SELECT payload FROM attention_requests WHERE id = ${attentionId} AND payload ->> '$.telling' IS NOT NULL`
+        if (row === undefined) return
+        const { telling: _, ...payload } = JSON.parse(row.payload) as QuestionPayload
+        yield* change('attention_requests', attentionId, { payload: JSON.stringify(payload satisfies QuestionPayload) })
+      }),
+    )
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep that an answer was told', cause)))
+
 type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom | Instance | Live
 
 export class Questions extends Context.Service<
@@ -184,7 +256,10 @@ export class Questions extends Context.Service<
   {
     /** Asks the person: the adapter's `onQuestion`. */
     ask(context: AskContext, question: Question): Effect.Effect<QuestionAnswer>
-    /** The person's answer, field by field; its decision keeps the client it came over (`sender`) and the envelope's device. */
+    /**
+     * The person's answer, field by field; its decision keeps the client it came over (`sender`) and the envelope's device.
+     * Not told, as by `tell`, it is the caller's to queue (`Sessions.send`, `answers`), and to end with `answerTold`.
+     */
     answer(input: {
       readonly envelope: CommandEnvelope
       readonly sender?: DecisionSender
@@ -207,6 +282,7 @@ export class Questions extends Context.Service<
       const live = yield* Live
       const waiting = new Map<string, Waiting>()
       const run = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
+      yield* run(linkQueuedAnswers)
 
       /** Withdraws a question still open: the agent took it back, or its turn was stopped. Only the first call does anything. */
       const withdraw = (attentionId: string, waiter: Waiting) =>
@@ -333,7 +409,8 @@ export class Questions extends Context.Service<
           const answers: Record<string, FieldAnswer> = {}
           for (const field of payload.fields) {
             const said = input.answers[field.id]
-            const values = (said?.values ?? []).filter((value) => field.options.some((option) => option.value === value))
+            // Each option picked counts once, however often it was sent.
+            const values = [...new Set(said?.values)].filter((value) => field.options.some((option) => option.value === value))
             const written = takesWords(field) ? (said?.words?.trim() ?? '') : ''
             // A number asked for is a number: other words would reach the agent as nothing.
             const words = field.type === 'number' && !Number.isFinite(Number(written)) ? '' : written
@@ -358,7 +435,7 @@ export class Questions extends Context.Service<
                   payload: JSON.stringify({
                     ...payload,
                     answers,
-                    ...(input.keep === true ? { waitsForPlace: at } : {}),
+                    ...(input.keep === true ? { waitsForPlace: at } : { telling: instance.id }),
                   } satisfies QuestionPayload),
                 },
                 by: 'Questions.answer',
@@ -426,7 +503,10 @@ export class Questions extends Context.Service<
             waiter !== undefined &&
             !waiter.released &&
             (yield* Deferred.succeed(waiter.deferred, { action: 'accept', content: questionContent(waiter.question, answers) }))
-          if (reached) return { told: true } as const
+          if (reached) {
+            yield* answerTold(attentionId)
+            return { told: true } as const
+          }
           return {
             told: false,
             threadId: payload.threadId,
@@ -450,7 +530,9 @@ export class Questions extends Context.Service<
               if (row === undefined || row.state !== 'answered') return undefined
               const { waitsForPlace, ...payload } = JSON.parse(row.payload) as QuestionPayload
               if (waitsForPlace === undefined) return undefined
-              yield* change('attention_requests', attentionId, { payload: JSON.stringify(payload satisfies QuestionPayload) })
+              yield* change('attention_requests', attentionId, {
+                payload: JSON.stringify({ ...payload, telling: instance.id } satisfies QuestionPayload),
+              })
               return { row, payload }
             }),
           )
