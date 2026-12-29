@@ -3,7 +3,7 @@ import { relative } from 'node:path'
 
 import { toolPhrase } from '@althar/contracts'
 import { Ids, newId, type ProjectId, type ThreadItemKind } from '@althar/domain'
-import { canonicalJson, Ledger } from '@althar/persistence-sqlite'
+import { canonicalJson, Database, Ledger } from '@althar/persistence-sqlite'
 import {
   answerWords,
   type FieldAnswer,
@@ -1313,149 +1313,171 @@ const NEVER_READ = ['withdrawn', 'superseded'] as const
 /** Where a message is that no agent has read: one still waiting, for the next turn to say, or one that never will be. */
 export const UNREAD = ['queued', 'noted', ...NEVER_READ] as const
 
+/** An item of the thread as its words are read from: its content, and what the records it stands for say. */
+interface SaidItem {
+  readonly sequence: number
+  readonly kind: ItemKind
+  readonly content: string
+  readonly agentId: string | null
+  readonly task: string | null
+  readonly draft: string | null
+  readonly review: string | null
+  readonly changes: string | null
+  readonly asked: string | null
+  readonly askedState: string | null
+}
+
+/** The thread's items as `saidIn` reads them, without what was undone or no agent will read; `content` is what is read of each one's. */
+const saidItems = (sql: SqlClient.SqlClient, threadId: string, options: Saying, content = sql`i.content`) => sql<SaidItem>`
+  SELECT i.sequence, i.kind, ${content} AS content, s.agent_id,
+    (SELECT k.slug || ': ' || k.title FROM tasks k WHERE i.kind = 'task' AND k.id = i.subject_id) AS task,
+    (SELECT d.title || ' (' || d.state || CASE WHEN d.issue_key IS NULL THEN '' ELSE ', ' || d.issue_key || ' ' || d.issue_url END || ')'
+      FROM issue_drafts d WHERE i.kind = 'issue_draft' AND d.id = i.subject_id) AS draft,
+    (SELECT 'of #' || r.number || ', suggesting ' || r.suggested || ' (' || r.state || CASE WHEN r.review_url IS NULL THEN '' ELSE ', ' || r.review_url END || ')'
+      FROM review_drafts r WHERE i.kind = 'review_draft' AND r.id = i.subject_id) AS review,
+    (SELECT c.state FROM issue_changes c WHERE i.kind = 'issue_changes' AND c.id = i.subject_id) AS changes,
+    a.payload AS asked, a.state AS asked_state
+  FROM thread_items i
+  LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
+  LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = i.subject_id
+  WHERE i.thread_id = ${threadId} AND i.undone_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id
+      AND u.state IN ${sql.in(options.waiting === false ? UNREAD : NEVER_READ)})`
+
+/** Items that say nothing to an agent reading the thread: they have no lines, and its end is read without them. */
+const SILENT: ReadonlyArray<ItemKind> = [
+  'agent_thought',
+  'plan',
+  'arrival',
+  'run',
+  'setup',
+  'automation',
+  'setting',
+  'small_change',
+  'model_move',
+  'canvas',
+  'merge_line',
+]
+
+/**
+ * An item's lines. Each item is read through its kind's schema (itemContent.ts): a field of another shape reads as absent, as
+ * it reads nothing here. A card Althar writes whole that doesn't read whole reads as it was kept, so what it says is read as
+ * far as it goes.
+ */
+const saidIn = (item: SaidItem, options: Saying): ReadonlyArray<string> => {
+  if (SILENT.includes(item.kind)) return []
+  // A message brought in from another tool (workflow/tasks/elsewhere.ts) was said by the agent there, in no session of Althar's.
+  const agentOf = (brought: unknown) => broughtTool(brought)?.agentId ?? options.agent ?? item.agentId ?? 'agent'
+  switch (item.kind) {
+    case 'user_message': {
+      const content = contentOf('user_message', item.content)
+      // Images the person sent are said, though only the agent they went to saw them.
+      const pictures = content?.pictures?.length ?? 0
+      const sent = pictures === 0 ? '' : ` [sent ${pictures === 1 ? 'an image' : `${pictures} images`}]`
+      // Files they sent are said by where their copies are, so an agent taking over can open them too.
+      const files = (content?.files ?? []).flatMap((file) => (isRecord(file) && typeof file.path === 'string' ? [file.path] : []))
+      const filed = files.length === 0 ? '' : ` [sent ${files.length === 1 ? 'a file' : `${files.length} files`}: ${files.join(', ')}]`
+      return [`[person] ${content?.text ?? ''}${sent}${filed}`]
+    }
+    case 'agent_message': {
+      const content = contentOf('agent_message', item.content)
+      return [`[${agentOf(content?.brought)}] ${content?.text ?? ''}`]
+    }
+    case 'tool_call': {
+      const content = contentOf('tool_call', item.content)
+      // What a failed command printed, in short: what the tool reported, not why it failed.
+      const printed = diagnosticIn(content?.diagnostic)
+      return [`[tool] ${content?.title ?? ''} (${content?.status ?? ''})${printed === null ? '' : `\n[it printed] ${printed.text}`}`]
+    }
+    case 'notice': {
+      const content = contentOf('notice', item.content)
+      // What an agent could see is the person's to read: its own agent finds what it finds.
+      if (content?.role === 'skills') return []
+      const description = content?.description ?? ''
+      return [`[note] ${content?.title ?? ''}${description === '' ? '' : `: ${description}`}`]
+    }
+    // What the lead showed the person, by its captions: an agent that takes the thread over knows what they have seen.
+    case 'pictures': {
+      const content = contentOf('pictures', item.content)
+      const captions = (content?.pictures ?? []).flatMap((piece) =>
+        isRecord(piece) && typeof piece.caption === 'string' ? [piece.caption] : [],
+      )
+      return [`[${agentOf(content === undefined ? undefined : asKept(content, 'brought'))} showed the person] ${captions.join(' / ')}`]
+    }
+    case 'step_result': {
+      const content = contentOf('step_result', item.content)
+      const verdict = content?.verdict ?? ''
+      return [`[${content?.step ?? ''}${verdict === '' ? '' : `, ${verdict}`}] ${content?.summary ?? ''}`]
+    }
+    case 'task':
+      return item.task === null ? [] : [`[task] ${item.task}`]
+    case 'issue_draft':
+      return item.draft === null ? [] : [`[issue draft] ${item.draft}`]
+    // Changes to issues, and where they stand: an agent that takes the thread over doesn't propose again what was applied.
+    case 'issue_changes': {
+      const issues: unknown = contentOf('issue_changes', item.content)?.issues
+      const said = Array.isArray(issues)
+        ? issues
+            .map((issue) => `${isRecord(issue) ? textIn(issue.key) : ''}: ${changeLinesWords(isRecord(issue) ? issue.changes : undefined)}`)
+            .join('; ')
+        : ''
+      return item.changes === null ? [] : [`[issue changes] ${said} (${item.changes})`]
+    }
+    // The lead's review draft, and where it stands: an agent that takes the thread over doesn't draft again what was posted.
+    case 'review_draft':
+      return item.review === null ? [] : [`[review draft] ${item.review}`]
+    case 'question': {
+      const content = contentOf('question', item.content)
+      // What was asked of the person, and what they answered: an agent that takes the thread over knows both.
+      const fields = (content?.fields ?? []) as ReadonlyArray<QuestionField>
+      const asked = fields.map((field) => field.question).filter((question) => question !== '')
+      const line = `[${agentOf(content === undefined ? undefined : asKept(content, 'brought'))} asked the person] ${asked.length > 0 ? asked.join(' / ') : (content?.message ?? '')}`
+      // The call's payload, which keeps the answers: not an item's.
+      const answers =
+        item.asked === null ? undefined : (JSON.parse(item.asked) as { answers?: Readonly<Record<string, FieldAnswer>> }).answers
+      if (item.askedState === 'answered' && answers !== undefined)
+        return [line, `[person answered] ${answerWords(fields, answers).join(' / ')}`]
+      return item.askedState === 'withdrawn' ? [line, '[not answered]'] : [line]
+    }
+    case 'push_request': {
+      const content = contentOf('push_request', item.content)
+      // What the lead asked the person to push, and how it stands: an agent that takes the thread over doesn't ask again for what went.
+      const count: unknown = content?.count
+      const states: Readonly<Record<string, string>> = {
+        pushed: 'pushed',
+        replaced: 'asked again later',
+        closed: 'not pushed: the pull request closed',
+      }
+      const blocked: Readonly<Record<string, string>> = {
+        rewritten: 'not pushed yet: the branch no longer has what the pull request has',
+        behind: "not pushed yet: the pull request has commits the branch doesn't",
+        unknown: "not pushed yet: Althar can't tell what the pull request has",
+      }
+      const how = states[textIn(content?.state)] ?? blocked[textIn(content?.blocked)]
+      const commits = typeof count === 'number' ? count : 0
+      return [
+        `[the lead asked the person to push] ${commits === 1 ? '1 commit' : `${commits} commits`} to ${textIn(content?.where)}: ${how ?? 'not pushed yet'}`,
+      ]
+    }
+    case 'task_ask': {
+      const content = contentOf('task_ask', item.content)
+      // What the coordinator asked the person to do to a task, and how they answered: one taking over doesn't ask again.
+      const states: Readonly<Record<string, string>> = { open: 'not answered yet', done: 'done', declined: 'they said not now' }
+      return [
+        `[asked the person] ${textIn(content?.move).replaceAll('_', ' ')} ${textIn(content?.slug)}: ${states[textIn(content?.state)] ?? textIn(content?.said)}`,
+      ]
+    }
+    default:
+      return []
+  }
+}
+
 /** The thread's lines as text, oldest first, each with the kind of item it says: what `transcript` keeps a part of. */
 export const transcriptLines = (threadId: string, options: Saying = {}) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const items = yield* sql<{
-      kind: ItemKind
-      content: string
-      agentId: string | null
-      task: string | null
-      draft: string | null
-      review: string | null
-      changes: string | null
-      asked: string | null
-      askedState: string | null
-    }>`
-      SELECT i.kind, i.content, s.agent_id,
-        (SELECT k.slug || ': ' || k.title FROM tasks k WHERE i.kind = 'task' AND k.id = i.subject_id) AS task,
-        (SELECT d.title || ' (' || d.state || CASE WHEN d.issue_key IS NULL THEN '' ELSE ', ' || d.issue_key || ' ' || d.issue_url END || ')'
-          FROM issue_drafts d WHERE i.kind = 'issue_draft' AND d.id = i.subject_id) AS draft,
-        (SELECT 'of #' || r.number || ', suggesting ' || r.suggested || ' (' || r.state || CASE WHEN r.review_url IS NULL THEN '' ELSE ', ' || r.review_url END || ')'
-          FROM review_drafts r WHERE i.kind = 'review_draft' AND r.id = i.subject_id) AS review,
-        (SELECT c.state FROM issue_changes c WHERE i.kind = 'issue_changes' AND c.id = i.subject_id) AS changes,
-        a.payload AS asked, a.state AS asked_state
-      FROM thread_items i
-      LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
-      LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = i.subject_id
-      WHERE i.thread_id = ${threadId} AND i.undone_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id
-          AND u.state IN ${sql.in(options.waiting === false ? UNREAD : NEVER_READ)})
-      ORDER BY i.sequence`
-    // Each item is read through its kind's schema (itemContent.ts): a field of another shape reads as absent, as it
-    // reads nothing here. A card Althar writes whole that doesn't read whole reads as it was kept, so what it says is
-    // read as far as it goes.
-    const said = (item: (typeof items)[number]): ReadonlyArray<string> => {
-      // A message brought in from another tool (workflow/tasks/elsewhere.ts) was said by the agent there, in no session of Althar's.
-      const agentOf = (brought: unknown) => broughtTool(brought)?.agentId ?? options.agent ?? item.agentId ?? 'agent'
-      switch (item.kind) {
-        case 'user_message': {
-          const content = contentOf('user_message', item.content)
-          // Images the person sent are said, though only the agent they went to saw them.
-          const pictures = content?.pictures?.length ?? 0
-          const sent = pictures === 0 ? '' : ` [sent ${pictures === 1 ? 'an image' : `${pictures} images`}]`
-          // Files they sent are said by where their copies are, so an agent taking over can open them too.
-          const files = (content?.files ?? []).flatMap((file) => (isRecord(file) && typeof file.path === 'string' ? [file.path] : []))
-          const filed = files.length === 0 ? '' : ` [sent ${files.length === 1 ? 'a file' : `${files.length} files`}: ${files.join(', ')}]`
-          return [`[person] ${content?.text ?? ''}${sent}${filed}`]
-        }
-        case 'agent_message': {
-          const content = contentOf('agent_message', item.content)
-          return [`[${agentOf(content?.brought)}] ${content?.text ?? ''}`]
-        }
-        case 'tool_call': {
-          const content = contentOf('tool_call', item.content)
-          // What a failed command printed, in short: what the tool reported, not why it failed.
-          const printed = diagnosticIn(content?.diagnostic)
-          return [`[tool] ${content?.title ?? ''} (${content?.status ?? ''})${printed === null ? '' : `\n[it printed] ${printed.text}`}`]
-        }
-        case 'notice': {
-          const content = contentOf('notice', item.content)
-          // What an agent could see is the person's to read: its own agent finds what it finds.
-          if (content?.role === 'skills') return []
-          const description = content?.description ?? ''
-          return [`[note] ${content?.title ?? ''}${description === '' ? '' : `: ${description}`}`]
-        }
-        // What the lead showed the person, by its captions: an agent that takes the thread over knows what they have seen.
-        case 'pictures': {
-          const content = contentOf('pictures', item.content)
-          const captions = (content?.pictures ?? []).flatMap((piece) =>
-            isRecord(piece) && typeof piece.caption === 'string' ? [piece.caption] : [],
-          )
-          return [`[${agentOf(content === undefined ? undefined : asKept(content, 'brought'))} showed the person] ${captions.join(' / ')}`]
-        }
-        case 'step_result': {
-          const content = contentOf('step_result', item.content)
-          const verdict = content?.verdict ?? ''
-          return [`[${content?.step ?? ''}${verdict === '' ? '' : `, ${verdict}`}] ${content?.summary ?? ''}`]
-        }
-        case 'task':
-          return item.task === null ? [] : [`[task] ${item.task}`]
-        case 'issue_draft':
-          return item.draft === null ? [] : [`[issue draft] ${item.draft}`]
-        // Changes to issues, and where they stand: an agent that takes the thread over doesn't propose again what was applied.
-        case 'issue_changes': {
-          const issues: unknown = contentOf('issue_changes', item.content)?.issues
-          const said = Array.isArray(issues)
-            ? issues
-                .map(
-                  (issue) =>
-                    `${isRecord(issue) ? textIn(issue.key) : ''}: ${changeLinesWords(isRecord(issue) ? issue.changes : undefined)}`,
-                )
-                .join('; ')
-            : ''
-          return item.changes === null ? [] : [`[issue changes] ${said} (${item.changes})`]
-        }
-        // The lead's review draft, and where it stands: an agent that takes the thread over doesn't draft again what was posted.
-        case 'review_draft':
-          return item.review === null ? [] : [`[review draft] ${item.review}`]
-        case 'question': {
-          const content = contentOf('question', item.content)
-          // What was asked of the person, and what they answered: an agent that takes the thread over knows both.
-          const fields = (content?.fields ?? []) as ReadonlyArray<QuestionField>
-          const asked = fields.map((field) => field.question).filter((question) => question !== '')
-          const line = `[${agentOf(content === undefined ? undefined : asKept(content, 'brought'))} asked the person] ${asked.length > 0 ? asked.join(' / ') : (content?.message ?? '')}`
-          // The call's payload, which keeps the answers: not an item's.
-          const answers =
-            item.asked === null ? undefined : (JSON.parse(item.asked) as { answers?: Readonly<Record<string, FieldAnswer>> }).answers
-          if (item.askedState === 'answered' && answers !== undefined)
-            return [line, `[person answered] ${answerWords(fields, answers).join(' / ')}`]
-          return item.askedState === 'withdrawn' ? [line, '[not answered]'] : [line]
-        }
-        case 'push_request': {
-          const content = contentOf('push_request', item.content)
-          // What the lead asked the person to push, and how it stands: an agent that takes the thread over doesn't ask again for what went.
-          const count: unknown = content?.count
-          const states: Readonly<Record<string, string>> = {
-            pushed: 'pushed',
-            replaced: 'asked again later',
-            closed: 'not pushed: the pull request closed',
-          }
-          const blocked: Readonly<Record<string, string>> = {
-            rewritten: 'not pushed yet: the branch no longer has what the pull request has',
-            behind: "not pushed yet: the pull request has commits the branch doesn't",
-            unknown: "not pushed yet: Althar can't tell what the pull request has",
-          }
-          const how = states[textIn(content?.state)] ?? blocked[textIn(content?.blocked)]
-          const commits = typeof count === 'number' ? count : 0
-          return [
-            `[the lead asked the person to push] ${commits === 1 ? '1 commit' : `${commits} commits`} to ${textIn(content?.where)}: ${how ?? 'not pushed yet'}`,
-          ]
-        }
-        case 'task_ask': {
-          const content = contentOf('task_ask', item.content)
-          // What the coordinator asked the person to do to a task, and how they answered: one taking over doesn't ask again.
-          const states: Readonly<Record<string, string>> = { open: 'not answered yet', done: 'done', declined: 'they said not now' }
-          return [
-            `[asked the person] ${textIn(content?.move).replaceAll('_', ' ')} ${textIn(content?.slug)}: ${states[textIn(content?.state)] ?? textIn(content?.said)}`,
-          ]
-        }
-        default:
-          return []
-      }
-    }
-    return items.flatMap((item) => said(item).map((text): TranscriptLine => ({ kind: item.kind, text })))
+    const items = yield* sql<SaidItem>`${saidItems(sql, threadId, options)} ORDER BY i.sequence`
+    return items.flatMap((item) => saidIn(item, options).map((text): TranscriptLine => ({ kind: item.kind, text })))
   })
 
 /** The last of these lines that fit the budget, and at most `last` of them; what doesn't fit is left out from the start. */
@@ -1497,6 +1519,57 @@ export const transcript = (
     const read = pieces.slice(0, Math.max(0, Math.min(options.before ?? pieces.length, pieces.length)))
     const { kept, omitted } = lastWithin(read, budget, options.last)
     return { text: kept.map((line) => line.text).join('\n'), omitted }
+  })
+
+/** At most so many items are read of a thread's end at a time. */
+const END_PAGE = 200
+
+/**
+ * A thread's items from its newest, before `before`: as many as may fill `room` by the length of their content, one at least,
+ * and whether none come before them. Read on the store's readers, which work out there what is read of each: of a tool call
+ * only what is said of it, and of a message longer than `budget` only its end, so what comes back to be decoded is bounded
+ * however long the thread or a message in it is.
+ */
+export const endPage = (threadId: string, before: number, room: number, budget: number, options: Saying = {}) =>
+  Effect.gen(function* () {
+    const sql = (yield* Database.ReadLane).client
+    const most = Math.max(1, budget - 200)
+    const content = sql`CASE
+      WHEN i.kind = 'tool_call' THEN json_object('title', i.content -> '$.title', 'status', i.content -> '$.status', 'diagnostic', i.content -> '$.diagnostic')
+      WHEN i.kind IN ('user_message', 'agent_message') AND length(i.content ->> '$.text') > ${most}
+        THEN json_set(json_remove(i.content, '$.links', '$.comments'), '$.text', ${GOES_ON} || substr(i.content ->> '$.text', ${-most}))
+      ELSE i.content END`
+    const items = yield* sql<SaidItem & { readonly found: number }>`
+      WITH page AS (${saidItems(sql, threadId, options, content)} AND i.kind NOT IN ${sql.in(SILENT)} AND i.sequence < ${before} ORDER BY i.sequence DESC LIMIT ${END_PAGE}),
+        sized AS (SELECT *, count(*) OVER () AS found, sum(length(content)) OVER (ORDER BY sequence DESC) - length(content) AS newer FROM page)
+      SELECT * FROM sized WHERE newer < ${room} OR newer = 0 ORDER BY sequence DESC`
+    const found = items[0]?.found ?? 0
+    return { items, first: found < END_PAGE && items.length === found }
+  }).pipe(Effect.provideService(Database.ReadPriority, 'interactive'))
+
+/**
+ * The end of the thread as text, as `transcript` gives it, read from its newest item until the budget is full: what a session
+ * that carries it on is told, which the person waits on. `omitted` counts the thread's items up to the last one left out.
+ */
+export const transcriptEnd = (threadId: string, budget: number, options: Saying = {}) =>
+  Effect.gen(function* () {
+    const kept: Array<string> = []
+    let used = 0
+    let before = Number.MAX_SAFE_INTEGER
+    for (;;) {
+      const page = yield* endPage(threadId, before, budget - used, budget, options)
+      for (const item of page.items) {
+        for (const line of saidIn(item, options)
+          .flatMap((text) => piecesOf(text, budget))
+          .toReversed()) {
+          if (used + line.length > budget) return { text: kept.toReversed().join('\n'), omitted: item.sequence }
+          kept.push(line)
+          used += line.length + 1
+        }
+        before = item.sequence
+      }
+      if (page.first) return { text: kept.toReversed().join('\n'), omitted: 0 }
+    }
   })
 
 /**

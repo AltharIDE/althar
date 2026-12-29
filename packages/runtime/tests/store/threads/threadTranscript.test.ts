@@ -1,14 +1,18 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import type { QuestionField } from '@althar/provider-adapters'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber } from 'effect'
+import { Deferred, Duration, Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Questions } from '../../../src/policy/permissions/questions'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { addItem, transcript } from '../../../src/store/threads/threads'
+import { addItem, endPage, transcript, transcriptEnd } from '../../../src/store/threads/threads'
 import { runtime, task, turns, until } from '../../support/support'
 
 /*
@@ -118,5 +122,73 @@ describe('a task’s course, where there is nothing to do', () => {
       yield* tasks.bringBack('task_gone')
       assert.deepStrictEqual(yield* all, was)
     }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('reads its end from the newest item, as the whole read gives it, and no more than the budget may hold', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { project, task: created } = yield* task()
+      const at = { projectId: project.projectId as ProjectId, threadId: created.threadId }
+      yield* sql.withTransaction(
+        Effect.forEach(
+          Array.from({ length: 700 }, (_, n) => n),
+          (n) =>
+            n % 7 === 3
+              ? addItem(at, 'notice', { source: 'runtime', severity: 'info', title: `Note ${n}.` })
+              : n % 7 === 5
+                ? addItem(at, 'agent_thought', { text: `Thinking of ${n}.` })
+                : addItem(at, 'agent_message', { text: `Step ${n}: ${'watered the basil. '.repeat(n % 40)}` }),
+          { discard: true },
+        ),
+      )
+      for (const budget of [2_000, 5_000, 60_000, 10_000_000]) {
+        const whole = yield* transcript(created.threadId, budget)
+        const end = yield* transcriptEnd(created.threadId, budget)
+        assert.strictEqual(end.text, whole.text)
+        assert.strictEqual(end.omitted === 0, whole.omitted === 0)
+      }
+      // What comes back to be decoded fills the budget, and no more than one item past it.
+      const { items, first } = yield* endPage(created.threadId, Number.MAX_SAFE_INTEGER, 5_000, 5_000)
+      assert.isFalse(first)
+      assert.isBelow(
+        items.slice(0, -1).reduce((length, item) => length + item.content.length, 0),
+        5_000,
+      )
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('takes only the end of a message longer than the budget, and of a tool call only what is said of it', () =>
+    Effect.gen(function* () {
+      const { project, task: created } = yield* task()
+      const at = { projectId: project.projectId as ProjectId, threadId: created.threadId }
+      yield* addItem(at, 'agent_message', { text: `${'watered the basil. '.repeat(50_000)}The mint is next.` })
+      const kept = { title: 'Read sill.md', status: 'completed', rawInput: { path: 'x'.repeat(100_000) } }
+      yield* addItem(at, 'tool_call', kept as never, { toolCallId: 'call_1' })
+      yield* addItem(at, 'agent_message', { text: 'Read the notes.' })
+      const { items } = yield* endPage(created.threadId, Number.MAX_SAFE_INTEGER, 5_000, 5_000)
+      for (const item of items) assert.isAtMost(item.content.length, 5_000)
+      const { text } = yield* transcriptEnd(created.threadId, 5_000)
+      assert.isAtMost(text.length, 5_000)
+      assert.isTrue(text.endsWith('The mint is next.\n[tool] Read sill.md (completed)\n[agent] Read the notes.'), text.slice(-200))
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('reads its end without waiting for a write under way, on the store’s readers', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { project, task: created } = yield* task()
+      const at = { projectId: project.projectId as ProjectId, threadId: created.threadId }
+      yield* addItem(at, 'agent_message', { text: 'Basil likes the sun.' })
+      const writing = yield* Deferred.make<void>()
+      const written = yield* Deferred.make<void>()
+      const write = yield* Effect.forkChild(
+        sql.withTransaction(Effect.andThen(Deferred.succeed(writing, undefined), Deferred.await(written))),
+      )
+      yield* Deferred.await(writing)
+      const { text } = yield* transcriptEnd(created.threadId, 5_000).pipe(Effect.timeout(Duration.seconds(5)))
+      assert.include(text, 'Basil likes the sun.')
+      yield* Deferred.succeed(written, undefined)
+      yield* Fiber.join(write)
+    }).pipe(Effect.provide(runtime(join(mkdtempSync(join(tmpdir(), 'althar-transcript-')), 'althar.sqlite')))),
   )
 })

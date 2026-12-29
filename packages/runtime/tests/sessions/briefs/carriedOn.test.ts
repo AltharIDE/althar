@@ -204,6 +204,10 @@ const takenBack = ({ client, sql }: Connected, threadId: string, body: string) =
     yield* client.TakeBack({ commandId: commandId(), itemId: item?.id ?? assert.fail('Not said') })
   })
 
+/** Moves the chat on to another agent as Althar does by itself for a usage limit. */
+const movedOn = ({ store }: Connected, threadId: string, agentId: string) =>
+  store(Effect.flatMap(Sessions, (sessions) => sessions.switchAgent({ threadId, agentId, about: 'limit' })))
+
 /** Waits until the agent was given this many turns. */
 const given = (agent: Script, count: number) =>
   until(
@@ -756,6 +760,77 @@ describe('a fresh session on a chat', () => {
           yield* given(agent, 3)
           carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the thyme?'])
           assert.notInclude(agent.given[2]?.prompt, 'And the mint?')
+        }),
+      )
+    })
+  })
+
+  it.live.each(CHATS)('waits on $chat where Althar’s own switch finds its agent stopped and its request taken back', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'service' }], [{ say: 'Thyme, then.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'failed')
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* takenBack(runtime, threadId, 'And the mint?')
+        // As a usage limit's does, which looked for another agent while the person did both.
+        yield* movedOn(runtime, threadId, 'claude-code')
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2, 'nothing asked is left')
+        yield* runtime.say(threadId, 'And the thyme?')
+        yield* given(agent, 3)
+        carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the thyme?'])
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('goes on with the turn on $chat that failed, where Althar’s own switch finds its agent gone', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'signed-out' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'failed')
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* movedOn(runtime, threadId, 'claude-code')
+        yield* given(agent, 3)
+        assert.lengthOf((agent.given[2]?.prompt ?? '').split('And the mint?'), 2)
+      }),
+    )
+  })
+
+  describe.each([
+    { how: 'its agent is switched', after: 'switch' },
+    { how: 'it is tried again once stopped', after: 'try' },
+  ])('with a goal blocked as its round failed, where $how', ({ after }) => {
+    it.live.each(CHATS)('leaves the goal to be resumed on $chat, and starts nothing', (kind) => {
+      const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'signed-out' }], [{ say: 'Thyme, then.' }]] })
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(database(), agent)
+          const { threadId } = yield* talked(runtime, kind)
+          yield* runtime.client.SetThreadGoal({
+            commandId: commandId(),
+            threadId,
+            control: { action: 'set', objective: 'Plan the whole sill' },
+          })
+          yield* until(
+            runtime.sql((sql) => sql<{ status: string }>`SELECT status FROM thread_goals WHERE thread_id = ${threadId}`),
+            ([goal]) => goal?.status === 'blocked',
+          )
+          assert.lengthOf(agent.given, 2)
+          if (after === 'try') {
+            yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+            yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+          } else yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+          yield* runtime.settled
+          assert.lengthOf(agent.given, 2, 'the goal asks for itself, once resumed')
+          yield* runtime.say(threadId, 'And the thyme?')
+          yield* given(agent, 3)
+          assert.lengthOf((agent.given[2]?.prompt ?? '').split('And the thyme?'), 2)
         }),
       )
     })

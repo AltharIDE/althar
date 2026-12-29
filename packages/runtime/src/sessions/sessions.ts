@@ -2558,7 +2558,8 @@ export class Sessions extends Context.Service<
                     ...(input.message.comments === undefined ? {} : { comments: input.message.comments }),
                   })
                 // The one before gone by now, only Althar's own switch (`about`) carries on what it left: the person's is a start.
-                const goesOn = previous === undefined ? input.about !== undefined : yield* leftUndone(previous, cut)
+                const carries = previous !== undefined || input.about !== undefined
+                const goesOn = carries && (yield* leftUndone(input.threadId, previous, cut))
                 return yield* openingBrief(thread, { kind: 'takeover', from }, goesOn).pipe(unlessCalledOff(call, input.agentId))
               }).pipe(beforeTakingOver(connected))
               // The person's switch lets go of what was held for them, for the new agent; anyone else's leaves it aside.
@@ -2630,7 +2631,7 @@ export class Sessions extends Context.Service<
             const brief = yield* (
               thread.role === 'coordinator'
                 ? Effect.map(handoverBrief(thread), (text) => ({ text }))
-                : Effect.flatMap(leftUndone(previous), (goesOn) =>
+                : Effect.flatMap(leftUndone(thread.threadId, previous), (goesOn) =>
                     openingBrief(thread, { kind: 'handover', lost: reason !== 'moved' }, goesOn),
                   )
             ).pipe(unlessCalledOff(call, previous.entry.definition.id))
@@ -3444,8 +3445,9 @@ export class Sessions extends Context.Service<
           // A lost idle session, including an error kept by an older version: start afresh from the thread's record.
           // One cut short goes on; after one that was done, a chat waits for what is asked next. A compaction asks for nothing of
           // a chat's work, however it ended: tried again, it only compacts. Nor is there anything to go on with once what a turn
-          // was asked went back to the queue, or was taken back from there.
-          const goesOn = last !== undefined && last.state !== 'completed' && last.compacting === 0 && last.back === 0
+          // was asked went back to the queue, or was taken back from there; and a goal asks for its own rounds.
+          const own = last !== undefined && last.compacting === 0 && last.back === 0 && last.goalRound === 0
+          const goesOn = own && last.state !== 'completed'
           if (last?.state !== 'failed') return yield* startLast(threadId, undefined, undefined, goesOn)
           const sql = yield* SqlClient.SqlClient
           // Its input, including news, unless it waits already, as after a usage limit or a lost connection. Tried again by

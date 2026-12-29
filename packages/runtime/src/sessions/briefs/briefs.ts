@@ -54,7 +54,7 @@ import {
   canvasesFolderOf,
   localBrief,
 } from '../state'
-import { transcript, UNREAD } from '../../store/threads/threads'
+import { transcriptEnd, UNREAD } from '../../store/threads/threads'
 import { askedSince } from './askedSince'
 
 /** What a lead's and the coordinator's brief says of canvases: when to draw one, and to look before saying it's done. */
@@ -103,7 +103,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
 
   /** The thread so far, for a brief, oldest first, within the prompt's budget: what waits in its queue the turn says itself. */
   const threadSoFar = (threadId: string) =>
-    Effect.map(transcript(threadId, PROMPT_BUDGET, { waiting: false }), (record) =>
+    Effect.map(transcriptEnd(threadId, PROMPT_BUDGET, { waiting: false }), (record) =>
       record.text === ''
         ? []
         : [
@@ -177,24 +177,23 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
 
   /**
    * Whether a session being replaced leaves undone what it was asked: it was about to begin it, its last turn failed, or the
-   * replacing itself cut that very turn short (`cut`, by `turnAt`; a compaction cut says nothing of the one before). One done, stopped by the person before, or given no turn yet leaves nothing;
-   * nor does what went back to the queue, which asks for itself, or was taken back from there.
+   * replacing itself cut that very turn short (`cut`, by `turnAt`; a compaction cut says nothing of the one before). One done,
+   * stopped by the person before, or given no turn yet leaves nothing; nor does what went back to the queue, which asks for
+   * itself, or was taken back from there; nor a goal's own round, which its goal asks for again, once resumed where it is
+   * blocked. Gone by the time it is replaced (no `previous`), only a last turn that failed is left, whichever session's it was.
    */
-  const leftUndone = (previous: Running, cut?: string) =>
+  const leftUndone = (threadId: string, previous: Running | undefined, cut?: string) =>
     Effect.gen(function* () {
-      if (previous.brief !== undefined && previous.brief.waitsForWords !== true && previous.waitsForWords !== true) return true
+      if (previous?.brief !== undefined && previous.brief.waitsForWords !== true && previous.waitsForWords !== true) return true
       const sql = yield* SqlClient.SqlClient
-      const [last] = yield* sql<{ id: string; state: string; sessionId: string; back: number }>`
-        SELECT d.id, d.state, d.provider_session_id AS session_id,
-          ${wentBack(sql)} AS back
+      const [last] = yield* sql<{ id: string; state: string; sessionId: string; back: number; goalRound: number }>`
+        SELECT d.id, d.state, d.provider_session_id AS session_id, d.goal_round, ${wentBack(sql)} AS back
         FROM turn_deliveries d
-        WHERE d.thread_id = ${previous.thread.threadId} AND d.undone_at IS NULL AND d.prompt IS NOT ${COMPACT}
+        WHERE d.thread_id = ${threadId} AND d.undone_at IS NULL AND d.prompt IS NOT ${COMPACT}
         ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
-      return (
-        last?.sessionId === previous.sessionId &&
-        last.back === 0 &&
-        (last.state === 'failed' || (last.id === cut && last.state !== 'completed'))
-      )
+      if (last === undefined || last.back === 1 || last.goalRound === 1) return false
+      if (previous !== undefined && last.sessionId !== previous.sessionId) return false
+      return last.state === 'failed' || (last.id === cut && last.state !== 'completed')
     })
 
   /** The turn a session is at, if any, a compaction too: none where the person asked it to stop, as that leaves nothing to go on with. */

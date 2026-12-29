@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path'
 import { CANVASES_FOLDER, isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
-import type { CommandIdReused, Commands, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
+import type { CommandIdReused, Commands, Database, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import type { AgentCommand, AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
 import { type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope, type Semaphore } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -669,6 +669,7 @@ export interface Brief {
 
 export type Store =
   | Artifacts
+  | Database.ReadLane
   | SqlClient.SqlClient
   | Ledger
   | Commands
