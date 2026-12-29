@@ -1,0 +1,38 @@
+name: device trial
+
+# Whether baguette holds up as what draws and drives a task's simulator (DEV-164, apps/device/trial). It runs on the
+# branch the trial is made on alone, reads no secret, and goes before that branch is merged.
+on:
+  push:
+    branches: [claude/inspiring-ramanujan-kthmoj]
+    paths: ['apps/device/trial/**', '.github/workflows/device-trial.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - name: What this Mac has
+        run: ls -d /Applications/Xcode*.app; xcode-select -p; xcrun simctl list runtimes
+      - run: brew install baguette
+      - run: node apps/device/trial/ios.ts trial-results
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ios
+          path: |
+            trial-results/*.json
+            trial-results/*.jpg
