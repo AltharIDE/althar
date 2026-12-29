@@ -24,7 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { altharToolOf, type McpCall, mcpCallOf, namedCall, ownToolAsked, servedAs, type ToolNames } from '../servers/mcpCalls'
+import { altharToolOf, disagrees, type McpCall, mcpCallOf, namedCall, ownToolAsked, servedAs, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -397,7 +397,8 @@ const sameCall = (one: McpCall, other: McpCall): boolean => one.server === other
 /**
  * A permission request as Althar reads it. Whose tool it asks for is what the agent's bridge itself says, where `names`
  * says it speaks: on the request, or on the tool call the request follows (`known`), as Claude Code's and Codex's bridges
- * name a call when it begins and ask about it by its id. Where the two disagree it is none of Althar's. Never its title or
+ * name a call when it begins and ask about it by its id. Where the two disagree it is none of Althar's: `contrary` says the
+ * request's own words do, before what it left out was filled in from the call. Never its title or
  * its input alone: by those it is only read as a call to someone else's server (`mcp`), which the rules hold to what its
  * tool does.
  */
@@ -406,17 +407,17 @@ const permissionRequest = (
   names: ToolNames | undefined,
   offered: (tool: string) => boolean,
   known?: McpCall,
+  contrary = false,
 ): PermissionRequest => {
   const { title, kind, _meta: meta, rawInput: input } = params.toolCall
   const said = { title: title ?? '', kind, meta, input }
   const asked = namedCall(said, names)
-  const call = asked === undefined ? known : known === undefined || sameCall(asked, known) ? asked : undefined
+  const call = contrary ? undefined : asked === undefined ? known : known === undefined || sameCall(asked, known) ? asked : undefined
   const althar = ownToolAsked(call, meta, names, offered)
   // A call that isn't Althar's own by everything its bridge says is someone else's: read by its tool and arguments, its server
   // by the name the bridge says on the request.
-  const named = call ?? asked
-  const mcp =
-    althar !== undefined ? undefined : named === undefined ? mcpCallOf(said, undefined) : names === 'meta' ? servedAs(named, meta) : named
+  const named = call ?? asked ?? mcpCallOf(said, undefined) ?? known
+  const mcp = althar !== undefined || named === undefined ? undefined : names === 'meta' ? servedAs(named, meta) : named
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
@@ -544,8 +545,9 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       params: acp.RequestPermissionRequest,
       fromAgent: AbortSignal,
       known?: McpCall,
+      contrary = false,
     ): Promise<acp.RequestPermissionResponse> => {
-      const request = permissionRequest(params, names, offered, known)
+      const request = permissionRequest(params, names, offered, known, contrary)
       const callKey = `${params.sessionId}\u0000${params.toolCall.toolCallId}`
       // Shown as one of Althar's own tools since it began, and by its request not that one: what follows it is told so before
       // anything is decided, by what it was shown as, whatever its updates have named since.
@@ -759,6 +761,17 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       }
     }
 
+    const askedAbout = (params: acp.RequestPermissionRequest, signal: AbortSignal) => {
+      const { toolCallId, title, kind, _meta: meta, rawInput: input } = params.toolCall
+      const known = calls.get(`${params.sessionId}\u0000${toolCallId}`)?.called
+      return answerPermission(
+        described(params),
+        signal,
+        known,
+        known !== undefined && disagrees({ title, kind, meta, input }, known, names),
+      )
+    }
+
     // Updates are handled before anything else, so each is in its session's inbox before a later message is looked at.
     const app = acp
       .client({ name: 'althar' })
@@ -770,11 +783,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       .onRequest(acp.methods.client.session.requestPermission, (request) =>
         options.permissions?.questions !== undefined && request.params.toolCall.toolCallId.startsWith(options.permissions.questions)
           ? askChoice(request.params, request.signal)
-          : answerPermission(
-              described(request.params),
-              request.signal,
-              calls.get(`${request.params.sessionId}\u0000${request.params.toolCall.toolCallId}`)?.called,
-            ),
+          : askedAbout(request.params, request.signal),
       )
       .onRequest(acp.methods.client.elicitation.create, (request) => askQuestion(request.params, request.signal))
 

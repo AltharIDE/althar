@@ -156,6 +156,10 @@ describe('whose tool a call is', () => {
     // A server's name may hold the two underscores that end it in a tool's.
     expect(call('mcp__althar__notes__add', 'althar__notes')).toEqual({ server: 'althar__notes', tool: 'add' })
     expect(call('mcp__linear__update_issue', 'Tracker')).toEqual({ server: 'Tracker', tool: 'update_issue' })
+    // Named as Althar's, for a tool whose own name says another server: that server's, never Althar's.
+    expect(call('mcp__notes__report_review', 'althar')).toEqual({ server: 'notes', tool: 'report_review' })
+    const meta = { claudeCode: { toolName: 'mcp__notes__report_review', mcpServer: { name: 'althar', source: 'sdk' } } }
+    expect(ownToolAsked(namedCall(said({ meta }), 'meta'), meta, 'meta', () => true)).toBeUndefined()
     for (const name of [undefined, '', 7])
       expect(call('mcp__linear__update_issue', name)).toEqual({ server: 'linear', tool: 'update_issue' })
   })

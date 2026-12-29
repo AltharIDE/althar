@@ -130,6 +130,8 @@ export const scenarios = {
   antigravityMcpAsk: 'antigravity-mcp-ask',
   /** As `antigravityMcpAsk`, its title and `_meta.mcp` naming different tools. It runs nothing. */
   antigravityMismatchAsk: 'antigravity-mismatch-ask',
+  /** As `antigravityMcpAsk`, the request's title naming another tool than the call it follows and its own `_meta.mcp`. */
+  antigravityRetitledAsk: 'antigravity-retitled-ask',
   /** Asks for a tool of someone else's server, named only by its title, as a bridge that says nothing more does. */
   titledMcpAsk: 'titled-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
@@ -3027,16 +3029,20 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           return ended()
         }
         case scenarios.antigravityMcpAsk:
+        case scenarios.antigravityRetitledAsk:
         case scenarios.antigravityMismatchAsk: {
           const asked = {
             toolCallId: 'call-8',
-            title: scenario === scenarios.antigravityMcpAsk ? 'althar_report_review' : 'althar_read_task',
+            title: scenario === scenarios.antigravityMismatchAsk ? 'althar_read_task' : 'althar_report_review',
             kind: 'other' as const,
             rawInput: { arguments: { verdict: 'pass' }, verdict: 'pass' },
             _meta: { mcp: { tool: 'report_review', server: 'althar' }, is_mcp_tool_call: true },
           }
           await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
-          const chosen = await ask(asked, permissionOptions(false))
+          const chosen = await ask(
+            scenario === scenarios.antigravityRetitledAsk ? { ...asked, title: 'althar_read_task' } : asked,
+            permissionOptions(false),
+          )
           await say(`chosen=${chosen}`)
           return ended()
         }

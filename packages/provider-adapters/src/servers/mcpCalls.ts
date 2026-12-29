@@ -98,13 +98,16 @@ const serverSaid = (meta: unknown): Readonly<Record<string, unknown>> | undefine
 /**
  * A call named by its tool's whole name (`mcp__server__tool`), to the server its bridge says serves it, where it says one:
  * the server's name as its configuration gives it, which the tool's name writes with an underscore for what it can't hold.
+ * Where the two say different servers the bridge's stands, for showing it and the rules, except Althar's name: a tool
+ * whose own name says another server is that server's.
  */
 export const servedAs = (call: McpCall, meta: unknown): McpCall => {
   const server = serverSaid(meta)?.['name']
   if (typeof server !== 'string' || server === '') return call
   const whole = `${call.server}__${call.tool}`
   const prefix = `${server.replace(/[^A-Za-z0-9_-]/g, '_')}__`
-  return { server, tool: whole.startsWith(prefix) && whole.length > prefix.length ? whole.slice(prefix.length) : call.tool }
+  if (whole.startsWith(prefix) && whole.length > prefix.length) return { server, tool: whole.slice(prefix.length) }
+  return server.toLowerCase() === ALTHAR ? call : { server, tool: call.tool }
 }
 
 /**
@@ -130,6 +133,47 @@ export const namedCall = (said: SaidOfCall, names: ToolNames | undefined): McpCa
     }
     default:
       return undefined
+  }
+}
+
+/**
+ * Whether what a request itself says of whose tool it asks for disagrees with the call it follows, `known`: a request that
+ * says nothing of it asks about that call, and one that says another thing names none. `said` is the request's own words,
+ * none filled in from the call.
+ */
+export const disagrees = (
+  said: {
+    readonly title?: string | null | undefined
+    readonly kind?: string | null | undefined
+    readonly meta?: unknown
+    readonly input?: unknown
+  },
+  known: McpCall,
+  names: ToolNames | undefined,
+): boolean => {
+  const meta = record(said.meta)
+  const other = (call: McpCall | undefined) => call === undefined || call.server !== known.server || call.tool !== known.tool
+  const unmarked = meta?.['is_mcp_tool_call'] !== undefined && meta['is_mcp_tool_call'] !== true
+  switch (names) {
+    case 'meta': {
+      const toolName = record(meta?.['claudeCode'])?.['toolName']
+      return toolName !== undefined && other(typeof toolName === 'string' ? fromName(toolName) : undefined)
+    }
+    case 'input':
+      return unmarked || (said.input !== undefined && said.input !== null && other(mcpCallInInput(said.input)))
+    case 'own': {
+      const own = record(meta?.['althar'])?.['mcp']
+      return own !== undefined && other(pairIn(own))
+    }
+    case 'envelope':
+      return (
+        unmarked ||
+        (meta?.['mcp'] !== undefined && other(pairIn(meta['mcp']))) ||
+        (said.kind !== undefined && said.kind !== null && said.kind !== 'other') ||
+        (said.title !== undefined && said.title !== null && said.title !== '' && said.title !== `${known.server}_${known.tool}`)
+      )
+    default:
+      return false
   }
 }
 
