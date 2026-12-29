@@ -350,6 +350,34 @@ describe('a fresh session on a chat', () => {
     )
   })
 
+  it.live.each(CHATS)('asks once for what $chat was asked, where another agent waits as its failed turn is tried again', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'signed-out' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* until(
+          runtime.sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`),
+          (rows) => rows.some((row) => row.state === 'failed'),
+        )
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.client.StartSession({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2, 'picking another agent asks for nothing')
+        // Its brief was written with the message as one read already: the press puts it back in the queue.
+        yield* runtime.client.TryAgain({ commandId: commandId(), threadId })
+        yield* until(
+          Effect.sync(() => agent.given.length),
+          (turns) => turns === 3,
+        )
+        played(agent)
+        carriesOn(agent.given[2]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+        assert.lengthOf(yield* runtime.sessions(threadId), 2)
+      }),
+    )
+  })
+
   it.live('carries on a chat whose agent crashed', () => {
     const [kind] = CHATS
     const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ fail: 'gone' }], [{ say: 'Yes.' }]] })

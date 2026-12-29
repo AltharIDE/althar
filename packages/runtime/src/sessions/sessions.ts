@@ -1851,12 +1851,13 @@ export class Sessions extends Context.Service<
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
                 beforeTakingOver(connected),
               )
-              const waits = input.goesOn !== true && (yield* carriesChatOn(thread).pipe(beforeTakingOver(connected)))
+              const carriesOn = yield* carriesChatOn(thread).pipe(beforeTakingOver(connected))
               const activated = yield* activate(
                 connected,
                 {
                   text: brief,
-                  ...(waits ? { waitsForWords: true } : {}),
+                  ...(carriesOn ? { carriesOn } : {}),
+                  ...(carriesOn && input.goesOn !== true ? { waitsForWords: true } : {}),
                   closing: thread.role === 'reviewer' ? 'Review the change.' : 'Start on the task.',
                   ...(input.goalRevision === undefined ? {} : { onlyForGoal: true }),
                 },

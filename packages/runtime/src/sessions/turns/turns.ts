@@ -30,6 +30,7 @@ import { filesForTurn } from '../input/sentFiles'
 import {
   COPIES_FRESH,
   INTERRUPTED,
+  type Brief,
   type Running,
   STREAM_EVERY,
   type Store,
@@ -408,6 +409,18 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       ].join('\n\n')
     }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not brief an aside that became work', cause), null)))
 
+  /**
+   * A brief as its turn is made: a chat's carried on is written again, once, from the thread as it stands after the queue was
+   * read, so what the turn says itself is never in the thread so far too. Any other stays as it was written.
+   */
+  const asItStands = (thread: ThreadContext, { carriesOn, ...brief }: Brief): Effect.Effect<Brief, never, Store> =>
+    carriesOn !== true || thread.role !== 'task'
+      ? Effect.succeed(brief)
+      : dependencies.taskBrief(thread, { kind: 'start' }).pipe(
+          Effect.map((text) => ({ ...brief, text })),
+          Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not write a chat’s brief again', cause), brief)),
+        )
+
   /** Whether a move holds the thread now (`holdForMove`), read afresh after a wait. */
   const movingNow = (running: Running) => running.moving === true
 
@@ -565,7 +578,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         }
       })
       // A compaction says nothing of the brief: that is read with the next turn.
-      const briefOf = compacting ? undefined : running.brief
+      const briefOf = compacting || running.brief === undefined ? undefined : yield* asItStands(thread, running.brief)
       // Its copies of the repositories are fresh for each turn: made so as its last turn ended, while the person read and wrote,
       // or now, where they weren't; offline, it reads what it has.
       const copying = yield* Clock.currentTimeMillis
