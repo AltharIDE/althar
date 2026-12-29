@@ -95,7 +95,10 @@ export class PermissionJudge extends Context.Service<
               ...(choice.model === null ? {} : { model: choice.model }),
             })
             accountId = account.id
-            if ((yield* signIns.account(account)).status === 'signed_out' || Option.isSome(yield* limits.outAccount(account.id)))
+            if (
+              (yield* signIns.account(account)).status === 'signed_out' ||
+              Option.isSome(yield* limits.outAccount(account.id, { model: choice.model }))
+            )
               return ask('The coordinator’s account is unavailable. Please decide this request.')
             const [task] = yield* sql<{ title: string; description: string; request: string | null }>`
           SELECT title, substr(description, 1, 6000) AS description, substr(request, 1, 6000) AS request FROM tasks

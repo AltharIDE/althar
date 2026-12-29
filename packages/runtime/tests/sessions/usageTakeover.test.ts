@@ -27,6 +27,7 @@ import { Sessions } from '../../src/sessions/sessions'
 import { SignIns } from '../../src/agents/accounts/signIns'
 import { Coordinator } from '../../src/coordinator/coordinator'
 import { suggestedCoordinator } from '../../src/agents/models/coordinatorChoice'
+import { usableModels } from '../../src/agents/models/usableModels'
 import { turnAgentOff } from '../../src/sessions/turningOff'
 import { isBack, type StandIn, standInOf } from '../../src/sessions/standIn'
 import { atReset, fakeAgents, items, later, onTestClock, repository, runtime, turns, until, withWork } from '../support/support'
@@ -423,6 +424,51 @@ describe('automatic usage takeover by model', () => {
       assert.deepStrictEqual(yield* limits.standing(planned), { kind: 'ok' })
     }).pipe(Effect.provide(withAgents({}))),
   )
+
+  it.live('keeps work off a provider that ran out, whatever another through the same agent shows since', () => {
+    const chatGpt = { id: 'openai/gpt-strong', name: 'ChatGPT/GPT Strong' }
+    return Effect.gen(function* () {
+      yield* until((yield* Models).catalog, (all) => all.every((agent) => !agent.probing))
+      const { projectId } = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const limits = yield* Limits
+      const [account] = yield* (yield* Accounts).of('opencode')
+      const sql = yield* SqlClient.SqlClient
+      const principalId = yield* newId(Ids.principal)
+      const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+      const back = ago(-3 * 86_400_000)
+      yield* sql`INSERT INTO principals ${sql.insert({ id: principalId, agentId: 'opencode', accountId: account!.id, deviceId: (yield* Instance).deviceId, subjectHint: 'Fake sign-in', authMode: 'vendor_cli', observedAt: ago(60_000) })}`
+      yield* sql`INSERT INTO account_statuses ${sql.insert({
+        id: yield* newId(Ids.accountStatus),
+        principalId,
+        state: 'limited',
+        windows: JSON.stringify([{ kind: 'usage', resetsAt: back, provider: 'openai' }]),
+        source: 'error',
+        observedAt: ago(60_000),
+      })}`
+      // OpenCode Go read with room after ChatGPT ran out.
+      yield* sql`INSERT INTO plan_usage_readings ${sql.insert({
+        accountId: account!.id,
+        agentId: 'opencode',
+        source: 'agent',
+        plan: 'OpenCode Go',
+        windows: JSON.stringify([{ kind: 'weekly', usedPercent: 10, resetsAt: back }]),
+        observedAt: ago(1000),
+      })}`
+      const on = (model: string) => limits.standing({ agentId: 'opencode', model, projectId })
+      const stuck = yield* on(chatGpt.id)
+      assert.deepStrictEqual(stuck.kind === 'instead' ? stuck.because : stuck, { agent: 'Fake opencode', why: 'out', until: back })
+      assert.deepStrictEqual(yield* on(third.id), { kind: 'ok' })
+      assert.strictEqual((yield* limits.free({ besides: ['claude-code', 'codex'], projectId }))?.model, third.id)
+      const routes = (yield* usableModels(projectId)).flatMap((one) => one.routes.filter((route) => route.agentId === 'opencode'))
+      assert.deepStrictEqual(
+        routes.map((route) => route.model),
+        [third.id],
+      )
+      // The agent as a whole has a model it can run; and where the model isn't known, any of its providers may be it.
+      assert.isTrue(Option.isNone(yield* limits.out('opencode', projectId)))
+      assert.isTrue(Option.isSome(yield* limits.out('opencode', projectId, { model: null })))
+    }).pipe(Effect.provide(withAgents({ opencode: { models: [chatGpt, third] } }, [], true)))
+  })
 
   it.live('reviews with a third maker even when its agent also offers a stronger model from the lead’s maker', () => {
     const back = Date.now() + 3_600_000

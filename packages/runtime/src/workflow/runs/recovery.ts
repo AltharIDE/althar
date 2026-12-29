@@ -1280,7 +1280,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           kind === 'implement' || kind === 'settle' ? yield* lastLead(current) : { agentId: step.ranOn, model: step.ranModel, effort: null }
         const info: StuckInfo = { step: kind, why: 'restarted', detail: null, agentId, round: step.iteration, open: 0 }
         // Out of usage on what the project runs it on, it goes the way a limit takes it, with the account that is out.
-        const out = agentId === null ? Option.none() : yield* limits.out(agentId, current.projectId)
+        const out = agentId === null ? Option.none() : yield* limits.out(agentId, current.projectId, { model: model ?? null })
         const carried = yield* Effect.exit(
           Option.isSome(out)
             ? outOfUsage(
@@ -1825,8 +1825,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         // Offline, nothing waiting for the connection is due: the computer coming back says so.
         const online = yield* connectivity.online
         // Any retained input waits where the thread's last turn reached the limit, outside a step, including quiet news.
-        const messages = yield* sql<{ threadId: string; turnId: string; agentId: string; accountId: string | null }>`
-            SELECT t.id AS thread_id, d.id AS turn_id, s.agent_id, s.account_id FROM threads t
+        const messages = yield* sql<{ threadId: string; turnId: string; agentId: string; accountId: string | null; model: string | null }>`
+            SELECT t.id AS thread_id, d.id AS turn_id, s.agent_id, s.account_id, coalesce(d.model, s.model) AS model FROM threads t
             JOIN turn_deliveries d ON d.id = (SELECT id FROM turn_deliveries WHERE thread_id = t.id ORDER BY requested_at DESC LIMIT 1)
             JOIN provider_sessions s ON s.id = d.provider_session_id
             WHERE t.kind IN ('coordinator', 'task') AND d.error_class = 'usage_limit'
@@ -1887,7 +1887,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               hold.why !== undefined &&
               hold.left === undefined &&
               Option.isNone(
-                yield* (hold.account != null ? limits.outAccount(hold.account) : limits.out(hold.heldFor, step.projectId)).pipe(
+                yield* (
+                  hold.account != null
+                    ? limits.outAccount(hold.account, { model: hold.model ?? null })
+                    : limits.out(hold.heldFor, step.projectId, { model: hold.model ?? null })
+                ).pipe(
                   contained('Runs.held', () =>
                     Option.some<Out>({ agentId: hold.heldFor, accountId: '', resetsAt: null, until: hold.until }),
                   ),
@@ -1904,9 +1908,9 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         for (const message of messages) {
           if (given.has(message.turnId)) continue
           // One whose agent's limit can't be read waits, left out until it can be.
-          const out = yield* (message.accountId === null ? limits.out(message.agentId) : limits.outAccount(message.accountId)).pipe(
-            contained('Runs.held', () => undefined),
-          )
+          const out = yield* (
+            message.accountId === null ? limits.out(message.agentId, undefined, message) : limits.outAccount(message.accountId, message)
+          ).pipe(contained('Runs.held', () => undefined))
           if (out === undefined) continue
           // Waiting on an agent the person turned off since, it goes now: its start goes where its work goes (`route`).
           const off = yield* isAgentOff(message.agentId).pipe(contained('Runs.held', () => false))

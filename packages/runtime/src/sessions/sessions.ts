@@ -103,7 +103,7 @@ import {
   summaryOf,
 } from './state'
 import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './turns/turns'
-import { providerOfTurn } from './turns/turnProvider'
+import { providerOfTurn, sessionOut } from './turns/turnProvider'
 import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
@@ -2447,7 +2447,9 @@ export class Sessions extends Context.Service<
           if (given.agentId === agentId && (model === undefined || model === given.model)) return undefined
           if (kept !== undefined) return kept
           if (why === 'stall') return { ...given, until: null, why, ...(attemptId === undefined ? {} : { attemptId }) } satisfies StandIn
-          const out = yield* given.accountId === null ? limits.out(given.agentId, projectId) : limits.outAccount(given.accountId)
+          const out = yield* given.accountId === null
+            ? limits.out(given.agentId, projectId, given)
+            : limits.outAccount(given.accountId, given)
           if (Option.isSome(out)) return { ...given, until: out.value.until } satisfies StandIn
           // Handed on while only nearly out, it isn't out at all: it is back once its window resets, not at once.
           const low = yield* limits.nearlyOut(given.agentId, projectId, given.model ?? undefined)
@@ -3315,7 +3317,7 @@ export class Sessions extends Context.Service<
                   if (canCompactWhileIdle(one)) {
                     // A full coordinator stays awake through the cache window so it can compact before retiring.
                     if (!idleCompactionDue(one, now, compactionIdle)) return
-                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
+                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* sessionOut(limits, one))) {
                       yield* Queue.offer(one.wake, undefined)
                       return
                     }

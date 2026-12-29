@@ -51,6 +51,7 @@ import type { Setups } from '../../workspace/launches/setups'
 import { addItem, compactedSpan, recorder } from '../../store/threads/threads'
 import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from '../threadGoals'
 import { toolClock } from './times'
+import { sessionOut } from './turnProvider'
 import type { BackgroundService } from '../../kit/background/background'
 import { checkpointAfterTurn, checkpointBeforeTurn } from './undo'
 
@@ -1472,7 +1473,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
 
   const compactWhileIdle = (running: Running) =>
     Effect.gen(function* () {
-      if (!(yield* idleDue(running)) || Option.isSome(yield* limits.outAccount(running.account.id))) return false
+      if (!(yield* idleDue(running)) || Option.isSome(yield* sessionOut(limits, running))) return false
       return yield* deliver(running, true)
     })
 
@@ -1519,7 +1520,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         if (running.deliveryHeld === 'usage_limit') {
           // Its agent turned off since, it waits for no reset of its: delivery goes on, to the handover to where its work goes.
           const off = yield* run(isAgentOff(running.entry.definition.id))
-          const out = off ? Option.none<Out>() : yield* run(limits.outAccount(running.account.id))
+          const out = off ? Option.none<Out>() : yield* run(sessionOut(limits, running))
           if (Option.isSome(out)) {
             yield* heldForUsage(running, out.value)
             yield* Effect.sleep(
@@ -1587,9 +1588,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           }),
         )
         const out =
-          inWorkflow || (yield* run(isAgentOff(running.entry.definition.id)))
-            ? Option.none()
-            : yield* run(limits.outAccount(running.account.id))
+          inWorkflow || (yield* run(isAgentOff(running.entry.definition.id))) ? Option.none() : yield* run(sessionOut(limits, running))
         if (Option.isSome(out)) {
           running.deliveryHeld = 'usage_limit'
           yield* heldForUsage(running, out.value)
