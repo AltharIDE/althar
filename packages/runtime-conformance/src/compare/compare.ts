@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { Ran } from '../scenario/run'
 import { dbDiff, tablesNamed } from './dbDiff'
 import { type Difference, differencesIn } from './differences'
-import { naming } from './normalize'
+import { alike, naming } from './normalize'
 import { transcriptOf } from './transcript'
 
 /** A difference let be: where, `*` for anything, in one scenario or any, and why. */
@@ -31,13 +31,13 @@ const lets = ({ at, scenario }: Accepted, name: string) => {
   return (difference: Difference) => (scenario === undefined || scenario === name) && pattern.test(difference.at)
 }
 
-/** Where two runs of a scenario differ, in what they answered, their feed, what their agents received and their stores. */
+/** Where two runs of a scenario differ, in what they answered, their feed, what their agents received, their stores and what they left on the disk. */
 export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray<Accepted> = accepted()): ReadonlyArray<Difference> => {
   const read = (ran: Ran) => {
     const names = naming(ran)
     // The transcript first: the rows' new ids are named by where a client met them, where one did.
     const { answers, feed, agents } = transcriptOf(ran, names)
-    return { answers, feed, agents, tables: tablesNamed(ran, names) }
+    return { answers, feed, agents, tables: tablesNamed(ran, names), disk: alike(ran.disk, names.named) }
   }
   const [here, there] = [read(one), read(other)]
   const waived = letBe.map((one) => lets(one, name))
@@ -46,6 +46,7 @@ export const compare = (name: string, one: Ran, other: Ran, letBe: ReadonlyArray
     ...differencesIn(here.feed, there.feed, 'feed › '),
     ...differencesIn(here.agents, there.agents, 'agents › '),
     ...dbDiff(here.tables, there.tables),
+    ...differencesIn(here.disk, there.disk, 'disk › '),
   ].filter((difference) => !waived.some((let_) => let_(difference)))
 }
 

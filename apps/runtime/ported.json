@@ -1,5 +1,5 @@
 {
-  "about": "Each TypeScript test file of the runtime's side and where the Rust holds it (docs/plans/native/runtime.md, 4c): its Rust tests, the vectors it keeps, or what is still owed and to which wave. The files not held may only fall.",
+  "about": "Each TypeScript test file of the runtime's side and where the Rust holds it (docs/plans/native/runtime.md, 4c): its Rust tests, the vectors it keeps, the harness's scenarios that hold it, or what is still owed and to which wave. The files not held may only fall.",
   "files": {
     "packages/domain/tests/states/lifecycles.test.ts": {
       "rust": ["apps/runtime/crates/domain/tests/lifecycles.rs", "apps/runtime/crates/domain/tests/moves.rs"],
@@ -999,6 +999,48 @@
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs", "apps/runtime/crates/place/tests/worktrees/stays.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/local.json"],
       "owed": "The checkout taken, asked about, given back and moved to and from is held; a Local plan's waits on its card, the coordinator's word and a task made come with tasks and sessions (R2, R3)."
+    },
+    "packages/runtime/tests/api/clients/workspaceFolders.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/projects.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"],
+      "owed": "What is found, granted, placed and made is held; cloning comes with the code hosts (R4), and what the machine is with the workspace's status."
+    },
+    "packages/runtime/tests/kit/machine/runScripts.test.ts": {
+      "rust": ["apps/runtime/crates/rules/tests/reach.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"],
+      "owed": "How a repository runs and is made ready, `runOf` and its installs, comes with launches and setups (R2)."
+    },
+    "packages/runtime/tests/workspace/launches/recordedSetups.test.ts": {
+      "rust": ["apps/runtime/crates/place/src/projects/setup.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"],
+      "owed": "What a setup copies and keeps, and the person's edits of it, are held; running one, and what a lead records, come with setups (R2)."
+    },
+    "packages/runtime/tests/workspace/projects/folderSetup.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/projects.rs", "apps/runtime/crates/place/src/projects/folder_setup.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"],
+      "owed": "A folder made ready is held; clones and what is published to a host come with the code hosts (R4)."
+    },
+    "packages/runtime/tests/workspace/projects/newRepository.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/projects.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"]
+    },
+    "packages/runtime/tests/workspace/projects/projectEdges.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"],
+      "owed": "A project's repositories, and what is set of them, are held; the commands its rules name come with the sandbox's reach."
+    },
+    "packages/runtime/tests/workspace/projects/projects.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/projects.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/projectNames.json"],
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"]
+    },
+    "packages/runtime/tests/workspace/projects/repositories.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/openings.ts"],
+      "owed": "Opening a folder with the repositories kept is held; reviews and pull requests of each come with changes (R4)."
+    },
+    "packages/runtime/tests/workspace/projects/repositoriesFound.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/projects.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/folders.ts"],
+      "owed": "The ids the app's own first screen has them by are its main process's."
     },
     "packages/runtime/tests/workspace/projects/workToward.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/worktrees/main.rs"],

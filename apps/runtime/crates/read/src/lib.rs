@@ -25,6 +25,7 @@ pub mod finder;
 pub mod home;
 pub mod items;
 mod json;
+pub mod links;
 pub mod looked;
 mod merge_needs;
 pub mod moved;

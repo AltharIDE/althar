@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 /*
  * A run's own folder, and in it all a runtime and its agents touch: the profile, a copy of the seed's; the home their
@@ -15,7 +15,38 @@ export interface Home {
   readonly env: Readonly<Record<string, string>>
   /** A repository of its own by this name, with one commit on `main`, the same in every run. */
   readonly repository: (name: string) => string
+  /** A folder as a scenario says it, by its name: its path. */
+  readonly folder: (name: string, made: Folder) => string
   readonly remove: () => void
+}
+
+/** A folder made for a scenario, a repository or not. */
+export interface Folder {
+  /** What is in it, each file by its path there; one that ends in `/` is a folder. */
+  readonly files?: Readonly<Record<string, string>>
+  /** Links in it, each to a path beside it or in it. */
+  readonly links?: Readonly<Record<string, string>>
+  /** A repository on main: with no commit yet, or with what is in it as its first. */
+  readonly git?: 'started' | 'committed'
+  /** Its remotes, by name. */
+  readonly remotes?: Readonly<Record<string, string>>
+  /** Branches from its first commit. */
+  readonly branches?: ReadonlyArray<string>
+  /** Refs of its own, as a remote's branches a fetch brought, each at a commit it names. */
+  readonly tracked?: Readonly<Record<string, string>>
+  /** Files there once it is committed, which git has not. */
+  readonly after?: Readonly<Record<string, string>>
+}
+
+/** Writes files in a folder, by their paths. */
+const written = (path: string, files: Readonly<Record<string, string>> = {}) => {
+  for (const [name, text] of Object.entries(files)) {
+    if (name.endsWith('/')) mkdirSync(join(path, name), { recursive: true })
+    else {
+      mkdirSync(dirname(join(path, name)), { recursive: true })
+      writeFileSync(join(path, name), text)
+    }
+  }
 }
 
 /** Opens every folder in `folder` to its owner: the runtime keeps a skill's read-only, and what is in one can't be removed. */
@@ -28,7 +59,7 @@ const writable = (folder: string) => {
 export const homeOn = (from: string | undefined, clock: string): Home => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-run-')))
   const inside = (name: string) => join(root, name)
-  for (const name of ['home', 'tmp', 'worktrees', 'logs', 'repositories']) mkdirSync(inside(name))
+  for (const name of ['home', 'tmp', 'worktrees', 'logs', 'repositories', 'folders']) mkdirSync(inside(name))
   const profile = inside('profile')
   if (from !== undefined) cpSync(from, profile, { recursive: true })
   writeFileSync(
@@ -63,6 +94,23 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
       writeFileSync(join(path, 'README.md'), `# ${name}\n`)
       git('add', '.')
       git('commit', '-q', '-m', 'Start')
+      return path
+    },
+    folder: (name, made) => {
+      const path = join(inside(name.startsWith('~') ? 'home' : 'folders'), name.replace(/^~/, ''))
+      mkdirSync(path, { recursive: true })
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: path, env })
+      written(path, made.files)
+      for (const [link, to] of Object.entries(made.links ?? {})) symlinkSync(to, join(path, link))
+      if (made.git !== undefined) git('init', '-q')
+      if (made.git === 'committed') {
+        git('add', '.')
+        git('commit', '-q', '--allow-empty', '-m', 'Start')
+      }
+      for (const [remote, url] of Object.entries(made.remotes ?? {})) git('remote', 'add', remote, url)
+      for (const branch of made.branches ?? []) git('branch', branch)
+      for (const [ref, at] of Object.entries(made.tracked ?? {})) git('update-ref', ref, at)
+      written(path, made.after)
       return path
     },
     remove: () => {

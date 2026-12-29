@@ -6,6 +6,7 @@ mod commanded;
 pub mod commands;
 mod devices;
 pub mod errors;
+mod folders;
 mod git_words;
 mod home;
 mod keeps;
@@ -13,6 +14,7 @@ mod marks;
 mod presets;
 mod projects;
 mod receipts;
+mod repositories;
 pub mod router;
 mod rules;
 mod search;
@@ -21,12 +23,17 @@ mod tasks;
 mod threads;
 mod workspace;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use althar_kit::background::AfterOpen;
 use althar_protocol::Caller;
 use althar_record::Ledger;
 use althar_rt_place::policy::permissions::Permissions;
+use althar_rt_place::projects::Projects;
+use althar_rt_place::projects::found::HomeFolders;
+use althar_rt_place::projects::grants::Grants;
+use althar_rt_place::projects::removing::Going;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_store::{Lane, ReadError};
 use althar_wire::server::Answered;
@@ -34,6 +41,27 @@ use tokio::sync::watch;
 
 pub use commands::ApiCommands;
 pub use router::Api;
+
+/// The folders of this computer a call may name, each by the grant the person's choice of it made.
+pub struct GrantedFolders {
+    pub grants: Grants,
+    /// Those the workspace offers a window that isn't on its computer.
+    pub home: HomeFolders,
+    /// The person's own folder, too wide to be a project.
+    pub person_home: PathBuf,
+}
+
+impl GrantedFolders {
+    /// None granted yet, for the person whose own folder is `person_home`.
+    pub fn new(person_home: PathBuf) -> Self {
+        let grants = Grants::default();
+        Self {
+            home: HomeFolders::new(grants.clone(), person_home.clone()),
+            grants,
+            person_home,
+        }
+    }
+}
 
 /// What the handlers answer from. One a runtime, behind an `Arc`.
 pub struct Services {
@@ -46,6 +74,12 @@ pub struct Services {
     pub commands: Arc<ApiCommands>,
     /// Every session's requests for leave, and what of them waits on the person.
     pub permissions: Permissions,
+    /// The projects, as what they are made of is read with git and changed.
+    pub projects: Projects,
+    /// The folders granted this launch.
+    pub folders: GrantedFolders,
+    /// What the person's work runs on this computer, told as what it runs for goes.
+    pub going: Arc<dyn Going>,
     /// Moved each time the feed grows by what this runtime writes, so a watch reads it at once.
     pub grown: watch::Receiver<u64>,
 }

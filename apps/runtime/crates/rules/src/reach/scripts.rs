@@ -45,7 +45,11 @@ pub(super) struct Repository<'a> {
 }
 
 /// A script a package.json says.
-pub(super) struct Script {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Script {
+    /// The package it is in, by its name, else by its folder: `althar`, `@althar/ui`.
+    pub package: String,
+    /// Its name there: `dev`.
     pub name: String,
     /// What the script itself says.
     pub body: String,
@@ -154,9 +158,14 @@ impl Repository<'_> {
             return Vec::new();
         };
         let manager = self.manager().unwrap_or("npm");
+        let own = manifest.get("name").and_then(Json::text);
+        let own = own
+            .unwrap_or_else(|| self.paths.basename(self.folder))
+            .to_owned();
         let mut scripts: Vec<Script> = scripts_of(&manifest)
             .into_iter()
             .map(|(name, body)| Script {
+                package: own.clone(),
                 name: name.to_owned(),
                 body: body.to_owned(),
                 command: format!("{manager} run {name}"),
@@ -174,6 +183,7 @@ impl Repository<'_> {
             let workspace = named.map_or_else(|| format!("./{path}"), str::to_owned);
             for (name, body) in scripts_of(&inner) {
                 scripts.push(Script {
+                    package: named.unwrap_or(&path).to_owned(),
                     name: name.to_owned(),
                     body: body.to_owned(),
                     command: in_workspace(manager, &workspace, name),

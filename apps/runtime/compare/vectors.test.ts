@@ -4,11 +4,12 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { vectors } from '@althar/testing/vectors'
 
-import { mcpNameOf, plainTitle } from '@althar/contracts'
+import { inkFor, mcpNameOf, plainTitle } from '@althar/contracts'
 import { taskOfChange, threadOfChange } from '../../../packages/persistence-sqlite/src/writes/changeOf'
 import { words } from '../../../packages/words/src'
 import { backgroundOf, headlineOf, reasonOf } from '../../../packages/runtime/src/policy/permissions/questions'
 import { shortCommand } from '../../../packages/runtime/src/policy/rules/shellCommands'
+import { freeSlug, roleFor, slugify } from '../../../packages/runtime/src/workspace/projects/projects'
 
 /*
  * What the TypeScript answers where the Rust runtime works the same thing out itself, kept beside the crate that does and
@@ -173,6 +174,37 @@ describe('what Rust works out as the TypeScript does', () => {
       '1.no 2. yes',
     ]
     for (const text of asked) vector(text, text, { headline: headlineOf(text), background: backgroundOf(text) })
+    kept()
+  })
+
+  it('what a project and its repositories are called and drawn in', () => {
+    const { vector, kept } = vectors(join(crates, 'place/tests/vectors/projectNames.json'))
+    const names = [
+      '',
+      ' -- ',
+      'Northwind Ops',
+      'meridian-web',
+      'Crème Brûlée',
+      'ﬁne ①  ½',
+      'İstanbul ΑΣ',
+      'app.API_server',
+      '日本語',
+      `${'a'.repeat(47)} b`,
+      `${'long name '.repeat(9)}`,
+      'infra',
+      'the-docs-app',
+      'my_lib',
+      'webapp',
+      'K8S helm',
+      '🙂 ops',
+    ]
+    for (const name of names) {
+      const slug = slugify(name, 'project')
+      const taken = [slug, `${slug}-2`, `${slug}-4`]
+      const ink = inkFor(name, [])
+      const said = { slug, folder: slugify(name, ''), taken, free: freeSlug(slug, taken), role: roleFor(name), ink, inked: inkFor(name, [ink]) }
+      vector(name === '' ? 'nothing' : name, name, said)
+    }
     kept()
   })
 })

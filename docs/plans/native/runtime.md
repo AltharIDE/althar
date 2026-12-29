@@ -33,10 +33,11 @@ it, but for the wire's types the native app stands on, and the merge queue doesn
 | The harness, A/A (task 3) | Done: [`packages/runtime-conformance`](../../../packages/runtime-conformance), and the test control it asks (`packages/contracts/src/testing/control.ts`). The contract's 15 cases pass against the TypeScript runtime as a process, and four scenarios give no difference in ten runs each. The Rust answers the control too, behind the cargo feature `testing`, which no build for people has; the recorded end-to-end transcripts are still to come. CI runs it (`runtime.yml`, `compared`), the Rust on the scenarios whose calls it serves. |
 | The write path (task 6) | Done, but for what sessions, runs and git do on it: the ledger with receipts and digests, `move` and the modules that alone write a state, FollowUps, and the card watcher. What either runtime left owed the other does, once (`apps/runtime/compare/switch.test.ts`). |
 
-**R1, the reads of a real profile, is under way** (task 5). `althar-runtime` starts as the app starts it and serves 69 of the contract's 361
-calls. 32 are reads: the home, the board, a thread's items and its code, the collections a window keeps, what a project's screens show, search,
-and the change feed, each held to the TypeScript's answers on seeded stores (`apps/runtime/compare`, run by CI). 37 are commands that only write rows,
-each held by a scenario of the harness: answers, refusals, commands sent again, the feed and every table. What isn't served is
+**R1, the reads of a real profile, is under way** (task 5). `althar-runtime` starts as the app starts it and serves 88 of the contract's 361
+calls. 40 are reads: the home, the board, a thread's items and its code, the collections a window keeps, what a project's screens show, its
+repositories and folders, search, and the change feed, each held to the TypeScript's answers on seeded stores (`apps/runtime/compare`, run by CI). 48 are commands: most only write rows, and
+a project's open, make and change folders and repositories. Each is held by a scenario of the harness: answers, refusals, commands sent again, the
+feed, every table and what is on the disk after. What isn't served is
 refused by name, and listed in [`owed.json`](../../../apps/runtime/owed.json), which only shrinks. The other reads that need git, sessions
 or the agents' settings come with those. A task's card is worked out whole, git asked, and no read is refused for one, however far behind the
 cards are written.

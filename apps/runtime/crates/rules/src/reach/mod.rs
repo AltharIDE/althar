@@ -12,6 +12,8 @@ mod scripts;
 
 pub use hosts::{hosts_of_remote, hosts_of_tracker};
 
+pub use scripts::Script;
+
 use native::native_in;
 use scripts::Repository;
 
@@ -47,6 +49,20 @@ const SERVERS_AND_TESTS: [&str; 14] = [
     "vp dev",
     "vp test",
 ];
+
+/// The scripts worth running by hand of the repository in `folder`, whose root is `root` where that is above it: its
+/// package.json's, then each workspace's, each with the command that runs it from `folder` with the package manager its
+/// lockfile names. None where it has no package.json. It waits on the disk.
+pub fn scripts_in(folder: &str, root: &str, machine: &Machine) -> Vec<Script> {
+    let system = machine.system(None, None);
+    let repository = Repository {
+        folder,
+        root,
+        paths: &system.paths,
+        disk: machine.disk.as_ref(),
+    };
+    repository.scripts()
+}
 
 /// The commands that run outside even without a repository's match. Seatbelt blocks process listing with `ps`, Launch
 /// Services and Apple Events, and container daemon sockets. Desktop tests use `env -i` to start with a clean environment.

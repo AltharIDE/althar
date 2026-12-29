@@ -13,9 +13,11 @@ use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
-use althar_rt_api::{Api, ApiCommands, Services};
+use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
 use althar_rt_place::policy::permissions::judge::NobodyJudges;
 use althar_rt_place::policy::permissions::{self, Permissions};
+use althar_rt_place::projects::Projects;
+use althar_rt_place::projects::removing::NothingGoes;
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_read::card_watcher::watch_cards;
 use althar_rt_read::{Queries, Reading, feed, finder};
@@ -172,8 +174,14 @@ impl Runtime {
             background: background.clone(),
             scope: scope.child(),
         });
+        let projects = Projects::new(ledger.clone(), queries.git.clone(), launch.instance.clone());
+        let person_home = std::env::home_dir().unwrap_or_default();
         let services = Services {
             queries,
+            projects,
+            folders: GrantedFolders::new(person_home),
+            // No session, launch or terminal of this runtime's yet, so nothing goes on that a project's removal stops.
+            going: Arc::new(NothingGoes),
             after_open,
             ledger: ledger.clone(),
             commands: Arc::new(commands),

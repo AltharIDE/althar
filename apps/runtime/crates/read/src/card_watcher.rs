@@ -344,6 +344,12 @@ impl Watcher {
                     cause: caused(&found.changes, of),
                 });
                 whole.push((id.clone(), shown.as_ref().map(|shown| shown.whole.clone())));
+            } else if let Some(shown) = &shown
+                && (matches!(why, Why::Shown(_)) || self.behind.contains(&id))
+                && shown.before.as_ref() == Some(&shown.view)
+            {
+                // Looked at again, and still as a window opened on it: as if said.
+                whole.push((id.clone(), Some(shown.whole.clone())));
             }
             if let Some(shown) = &shown
                 && shown.before.as_ref() != Some(&shown.view)

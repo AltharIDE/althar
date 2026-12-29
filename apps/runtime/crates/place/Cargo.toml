@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 althar-agents = { path = "../agents" }
+althar-connectors = { path = "../connectors" }
 althar-domain = { path = "../domain" }
 althar-git = { path = "../git" }
 althar-kit = { path = "../kit" }
@@ -24,6 +25,7 @@ althar-rules = { path = "../rules" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 base64.workspace = true
 futures-util = { workspace = true, features = ["std"] }
+getrandom.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -31,6 +33,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }

@@ -20,8 +20,8 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, devices, home, keeps, marks, presets, projects, rules as project_rules, search,
-    settings, tasks, threads, workspace,
+    Services, devices, folders, home, keeps, marks, presets, projects, repositories,
+    rules as project_rules, search, settings, tasks, threads, workspace,
 };
 
 /// The API, as far as it is served.
@@ -117,6 +117,16 @@ served! {
     answer GetProjectPulse => projects::get_project_pulse;
     answer GetProjectNotes => projects::get_project_notes;
     answer GetProjectTracker => projects::get_project_tracker;
+    answer FindProjects => repositories::find_projects;
+    answer GetRepositories => repositories::get_repositories;
+    answer ListRepositoryFolders => repositories::list_repository_folders;
+    answer GetRepositoryScripts => repositories::get_repository_scripts;
+    answer GetVocabulary => repositories::get_vocabulary;
+    answer ReadFolder => folders::read_folder;
+    answer FindWorkspaceFolders => folders::find_workspace_folders;
+    answer GrantWorkspaceFolder => folders::grant_workspace_folder;
+    answer PlaceRepository => folders::place;
+    answer MakeRepository => folders::make;
     answer GetInstructions => projects::get_instructions;
     answer GetAutomations => projects::get_automations;
     answer GetAutomation => projects::get_automation;
@@ -139,6 +149,15 @@ served! {
     command SetSendMidTurn => settings::set_send_mid_turn;
     command SetShipRoute => settings::set_ship_route;
     command SetRunOutside => settings::set_run_outside;
+    command PrepareFolder gives("did", "path", "branch", "files") => folders::prepare;
+    command OpenProject gives(
+        "id", "name", "slug", "ink", "lastWorkAt", "repository", "repositories", "worktrees", "tasks", "running", "yours",
+        "working", "usageLimit", "rotateAccounts", "onlyAccounts", "coordinatorThreadId"
+    ) => repositories::open_project;
+    command RemoveProject => repositories::remove_project;
+    command AddRepositories => repositories::add_repositories;
+    command SetRepository => repositories::set_repository;
+    command AddParentRemote => repositories::add_parent_remote;
     command RenameProject => marks::rename_project;
     command SetProjectInk => marks::set_project_ink;
     command SetProjectTracker => marks::set_project_tracker;

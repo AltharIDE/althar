@@ -18,6 +18,7 @@ const made = (changed: Partial<Ran> = {}): Ran => ({
   steps: [],
   agents: { prompts: [], sessions: [], tools: {}, given: [], answered: [] },
   tables: {},
+  disk: {},
   settles: [],
   ...changed,
 })

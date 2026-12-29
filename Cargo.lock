@@ -244,6 +244,7 @@ name = "althar-rt-place"
 version = "0.0.0"
 dependencies = [
  "althar-agents",
+ "althar-connectors",
  "althar-domain",
  "althar-git",
  "althar-kit",
@@ -253,6 +254,7 @@ dependencies = [
  "althar-wire",
  "base64 0.22.1",
  "futures-util",
+ "getrandom 0.4.3",
  "regex",
  "rusqlite",
  "rustix",
@@ -263,6 +265,8 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "unicode-normalization",
+ "url",
 ]
 
 [[package]]

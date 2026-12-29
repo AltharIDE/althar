@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use althar_domain::{AggregateType, kinds};
 use althar_kit::errors::{ErrorCode, RuleOnAnotherListList};
 use althar_kit::js;
+use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Ledger, Writing, fields, set};
 use althar_rt_store::reads::{Lane, first};
@@ -70,6 +71,32 @@ fn never_said(rules: &ProjectRules) -> bool {
     rules.allow_everything.is_none() && rules.permissions != Some(Permissions::Allow)
 }
 
+/// The order a project's first rules are written in, as they are put together: the built-in ones, then what the person
+/// chose for new projects. A later revision's is that of one read back.
+const MADE: [&str; 11] = [
+    "source",
+    "alwaysAsk",
+    "allowEverything",
+    "usageLimit",
+    "accounts",
+    "end",
+    "pushCommits",
+    "postScreenshots",
+    "resolveConflicts",
+    "moveIssues",
+    "afterMergeReview",
+];
+
+/// A project's first rules in the order they are made in ([`MADE`]).
+fn as_made(rules: Json) -> Json {
+    let Json::Fields(mut fields) = rules else {
+        return rules;
+    };
+    let place = |name: &str| MADE.iter().position(|made| *made == name);
+    fields.sort_by_key(|(name, _)| place(name).unwrap_or(MADE.len()));
+    Json::Fields(fields)
+}
+
 /// Writes a revision of a project's rules, recorded as a fact by whoever made it.
 pub fn insert_revision(
     writing: &Writing<'_>,
@@ -79,7 +106,10 @@ pub fn insert_revision(
     actor_id: &str,
 ) -> Result<Revision, ActError> {
     let id = writing.id::<kinds::Policy>()?;
-    let kept = rules.json()?;
+    let kept = match revision {
+        1 => as_made(rules.json()?),
+        _ => rules.json()?,
+    };
     writing.insert(&set!("policies";
         "id" => id.clone(),
         "project_id" => project_id.to_owned(),

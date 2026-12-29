@@ -4,9 +4,9 @@
 
 use althar_git::GitFailed;
 use althar_kit::errors::{
-    CommandRefusedWhy, DocumentRefusedWhy, ErrorCode as Code, GitSystem, Gone,
+    CommandRefusedWhy, DocumentRefusedWhy, ErrorCode as Code, FolderRefusal, GitSystem, Gone,
     InstructionsRefusedWhy, LaunchRefusedWhy, NoteRefusedWhy, PresetRefusedWhy, ProjectRefusal,
-    TaskRefusal, gone,
+    RepositoryRefusedWhy, TaskRefusal, gone,
 };
 use althar_record::WriteError;
 use althar_rt_store::{ActError, ReadError};
@@ -15,7 +15,7 @@ use althar_wire::generated::{
     ErrorCodeSnapshotRequiredWhy,
 };
 use althar_wire::server::Failure;
-use althar_words::args::Launch;
+use althar_words::args::{Folder, Launch};
 use althar_words::words;
 use serde_json::Value;
 
@@ -178,9 +178,19 @@ fn code_words(code: &Code) -> Option<String> {
             match why {
                 ProjectRefusal::NoName => table.no_name,
                 ProjectRefusal::LastRepository => table.last_repository,
-                _ => return None,
+                ProjectRefusal::NoRole => table.no_role,
+                ProjectRefusal::NotAFork => table.not_a_fork,
+                ProjectRefusal::NoUpstreamAccess => table.no_upstream_access,
+                ProjectRefusal::IdTaken => table.id_taken,
+                ProjectRefusal::BadSetup => table.bad_setup,
+                ProjectRefusal::Unknown => return None,
             }
         }
+        Code::FolderRefused { .. }
+        | Code::RepositoryRefused { .. }
+        | Code::NotARepository { .. }
+        | Code::RepositoriesNeeded { .. }
+        | Code::BranchNotFound { .. } => return repository_words(code),
         Code::NoteRefused { why, most } => {
             let table = &errors.project.note_refused;
             return match (why, most) {
@@ -247,6 +257,67 @@ fn code_words(code: &Code) -> Option<String> {
     Some(said.to_owned())
 }
 
+/// What is said of a folder or a repository that can't be used as it is.
+fn repository_words(code: &Code) -> Option<String> {
+    let errors = words().errors;
+    let general = errors.general.codes;
+    match code {
+        Code::FolderRefused {
+            why,
+            folder,
+            r#in,
+            count,
+            names,
+        } => {
+            let names: Option<Vec<&str>> = names
+                .as_ref()
+                .map(|names| names.iter().map(String::as_str).collect());
+            let of = Folder {
+                folder,
+                r#in: r#in.as_deref(),
+                count: *count,
+                names: names.as_deref(),
+            };
+            let table = &errors.project.folder_refused;
+            Some(match why {
+                FolderRefusal::Unreadable => table.unreadable(&of),
+                FolderRefusal::TooWide => table.too_wide(&of),
+                FolderRefusal::TooMany => table.too_many(&of),
+                FolderRefusal::BrokenRepository => table.broken_repository(&of),
+                FolderRefusal::RepositoriesInside => table.repositories_inside(&of),
+                FolderRefusal::Taken => table.taken(&of),
+                FolderRefusal::Unknown => return None,
+            })
+        }
+        Code::RepositoryRefused { why, name, r#in } => {
+            let table = &errors.project.repository_refused;
+            let (name, within) = (name.as_deref(), r#in.as_deref());
+            match why {
+                RepositoryRefusedWhy::Taken => {
+                    Some(table.taken(name.unwrap_or_default(), within.unwrap_or_default()))
+                }
+                RepositoryRefusedWhy::NoName => Some(table.no_name.to_owned()),
+                RepositoryRefusedWhy::Unknown => None,
+            }
+        }
+        Code::NotARepository { path } => Some(general.not_a_repository(path)),
+        Code::RepositoriesNeeded { unknown, choices } => {
+            let table = &errors.project.repositories_needed;
+            let unknown: Vec<&str> = unknown.iter().map(String::as_str).collect();
+            let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
+            Some(if unknown.is_empty() {
+                table.which(&choices)
+            } else {
+                table.no_such(&unknown, &choices)
+            })
+        }
+        Code::BranchNotFound { repository, branch } => {
+            Some(general.branch_not_found(repository, branch))
+        }
+        _ => None,
+    }
+}
+
 /// The error of a code, by its name.
 pub fn coded(code: &Code) -> Box<ApiError> {
     coded_as(code.tag(), code)
@@ -265,7 +336,13 @@ fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box<ApiError> 
     });
     // The contract's own type of it: one that didn't read there would be said by its message.
     let said = serde_json::to_value(code).ok();
+    // A folder refused says why beside its code too, for a client from before codes to offer what puts it right.
+    let why = match code {
+        Code::FolderRefused { why, .. } => Some(why.as_str().to_owned()),
+        _ => None,
+    };
     Box::new(ApiError {
+        why,
         reason: reason.to_owned(),
         message,
         code: said.and_then(|code| serde_json::from_value(code).ok()),

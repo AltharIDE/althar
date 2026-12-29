@@ -101,8 +101,11 @@ export const naming = ({ root, known }: Pick<Ran, 'root' | 'known'>): Naming => 
   return { named: (text) => through(text, made), ordered: (text) => through(text, (_, kind) => `${kind}#`) }
 }
 
-/** Whether a field of an answer isn't compared but for being there: its place in that order, or how the computer's disk stands. */
-export const isApart = (field: string, value: unknown) => isOrder(field, value) || field === 'disk'
+/**
+ * Whether a field of an answer isn't compared but for being there: its place in that order, how the computer's disk
+ * stands, or when a repository found there was last worked on, which its files' own times say.
+ */
+export const isApart = (field: string, value: unknown) => isOrder(field, value) || field === 'disk' || field === 'worked'
 
 /** A value as JSON has it, each text in it through `text`, its keys too; of a field `apart`, only that it holds something. */
 export const alike = (
@@ -121,6 +124,18 @@ export const alike = (
     )
   return value
 }
+
+/** A value with each object's fields by their names, so what is named in turn is named alike whichever order they came in. */
+export const byName = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(byName)
+    : typeof value === 'object' && value !== null
+      ? Object.fromEntries(
+          Object.entries(value)
+            .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([field, one]) => [field, byName(one)]),
+        )
+      : value
 
 /**
  * A value as text to put it in order by: each object's fields by their names, as two runtimes may write the same one's in
