@@ -181,7 +181,7 @@ impl Core {
             if !waits {
                 return;
             }
-            match core.start_last(&thread_id, None, None, since).await {
+            match core.start_last(&thread_id, None, None, false, since).await {
                 Err(error) if !error.is_stopped() && core.on(&thread_id).is_none() => {
                     tracing::warn!(%error, thread = thread_id, "Could not start an agent on what was said as the last one stopped");
                     // A session that was made says why it couldn't start.

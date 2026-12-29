@@ -74,6 +74,13 @@ pub struct Owed {
     _given: oneshot::Sender<()>,
 }
 
+impl Owed {
+    /// Its work item, `claimed` for as long as it is owed.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 /// What of a follow-up is still to end: each reaction given it, and the work each handed on. Once none is, it is done.
 struct Left {
     /// Its work item; none for an end owed nothing.

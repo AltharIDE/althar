@@ -14,17 +14,22 @@ use althar_domain::kinds;
 use althar_git::environment::Environment;
 use althar_git::{Git, Parts as GitParts};
 use althar_kit::background::AfterOpen;
+use althar_kit::clock::SharedClock;
 use althar_kit::machine::size::Size;
 use althar_kit::machine::spawner::Lanes;
 use althar_record::json::Json;
 use althar_record::rusqlite::types::FromSql;
-use althar_record::{Ledger, Writing, set};
+use althar_record::{Cause, Ledger, Writing, set};
+use althar_rt_place::agents::Agents;
 use althar_rt_place::connections::{
     self, Apps, CliTokens, CliTool, CliUnanswered, Connections, Connectors, Offered,
 };
 use althar_rt_place::going::NothingGoes;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_place::secrets::{InMemory, Secrets as _};
+use althar_rt_place::worktrees::bring_back::{self, Folders};
+use althar_rt_place::worktrees::local::{self, Local};
+use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::{Queries, Reading};
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::first;
@@ -47,6 +52,14 @@ const API: &str = "https://api.github.com";
 
 fn id(kind: &str, number: u32) -> String {
     format!("{kind}_{number:032}")
+}
+
+/// The person, asking for something themselves.
+pub fn person() -> Cause {
+    Cause {
+        actor_id: PERSON.to_owned(),
+        command_id: None,
+    }
 }
 
 /// A lead that keeps what it is told, in a runtime that runs agents or none: each waits on its thread, as one no turn has
@@ -181,7 +194,7 @@ pub struct Stage {
     pub home: Home,
     pub host: Arc<FakeService>,
     pub lead: Arc<Recorder>,
-    changes: Changes,
+    pub changes: Changes,
 }
 
 /// A check called `test`, ended as `state` says.
@@ -216,6 +229,12 @@ impl Stage {
             lead,
             changes,
         }
+    }
+
+    /// Althar starts again.
+    pub async fn starts_again(&mut self) {
+        self.changes = begin(&self.home, &self.host, &self.lead).await;
+        self.home.background.settled().await;
     }
 
     /// Asks about the pull request now, and waits until Althar has.
@@ -271,6 +290,22 @@ impl Stage {
     }
 }
 
+/// Git, with none of this computer's own settings.
+pub fn quiet_git(clock: SharedClock) -> Git {
+    let quiet = [
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let own = std::env::vars().filter(|(name, _)| !name.starts_with("GIT_"));
+    let own = own.chain(quiet.map(|(name, value)| (name.to_owned(), value.to_owned())));
+    Git::new(GitParts {
+        spawner: Arc::new(Lanes::new()),
+        clock,
+        opened: AfterOpen::immediate(),
+        environment: Environment::of(own),
+    })
+}
+
 async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Changes {
     let reads = Reads::new(home.ledger.store().clone());
     let instance = Instance {
@@ -280,17 +315,21 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         system_id: SYSTEM.to_owned(),
         coordinator_id: PERSON.to_owned(),
     };
-    let quiet = [
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-        ("GIT_CONFIG_GLOBAL", "/dev/null"),
-    ];
-    let own = std::env::vars().filter(|(name, _)| !name.starts_with("GIT_"));
-    let own = own.chain(quiet.map(|(name, value)| (name.to_owned(), value.to_owned())));
-    let git = Git::new(GitParts {
-        spawner: Arc::new(Lanes::new()),
-        clock: home.clock.shared(),
-        opened: AfterOpen::immediate(),
-        environment: Environment::of(own),
+    let git = quiet_git(home.clock.shared());
+    let folders = Arc::new(Folders::new(bring_back::Parts {
+        git: git.clone(),
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        worktree_root: home.root().join("trees"),
+        room: Room::default(),
+    }));
+    let local = Local::new(local::Parts {
+        git: git.clone(),
+        ledger: home.ledger.clone(),
+        instance: instance.clone(),
+        worktree_root: home.root().join("trees"),
+        room: Room::default(),
+        folders,
     });
     let config = Config {
         worktree_root: home.root().join("trees"),
@@ -351,11 +390,16 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         going: Arc::new(NothingGoes),
         lead: lead.clone(),
         launch_id,
+        agents: Agents::new([]),
+        models: Arc::new(|| Box::pin(async { Vec::new() })),
+        local: Arc::new(local),
         background: home.background.clone(),
         scope: home.scope.child(),
+        after_open: AfterOpen::immediate(),
     });
     changes.reconcile().await;
     changes.begin();
+    changes.sweep();
     home.background.settled().await;
     changes
 }

@@ -8,9 +8,11 @@ use std::sync::Arc;
 
 use althar_agents::registry::Agent;
 use althar_kit::background::panic_said;
+use althar_record::rusqlite::Connection;
 use althar_rt_place::agents::accounts::Account;
 use althar_rt_place::agents::accounts::limits::off_route::OFF_WAITS;
 use althar_rt_store::items::{Content, add_item};
+use althar_rt_store::live::TurnStopper;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, content};
 use futures_util::FutureExt as _;
@@ -23,8 +25,9 @@ use super::errors::{SessionError, panicked_starting};
 use super::handing::Handing;
 use super::loading::{Loaded, Loading};
 use super::ports::{Picking, Route, Routing};
-use super::running::{Running, StopReason, StopRequest};
+use super::running::{Running, StopReason, StopRequest, TurnNow};
 use super::starting::{Asked, Starts};
+use crate::briefs::opening::{Replaced, turn_at};
 use crate::lead_choice::LeadChoice;
 use crate::never_started::Unstarted;
 use crate::state::thread::{Brief, Starting, ThreadContext, Why};
@@ -141,7 +144,10 @@ impl Core {
         // Written first: the old session takes no more turns, so the record already holds everything it did.
         let agent_id = previous.agent.id.as_str();
         let lost = matches!(why, Afresh::Lost(_));
-        let written = self.brief_of(loaded.thread.clone(), Why::Handover { lost });
+        let left = self.left_undone(thread_id, Some(previous), None);
+        let goes_on = call.unless_off(agent_id, left).await?;
+        let why_written = Why::Handover { lost };
+        let written = self.brief_of(loaded.thread.clone(), why_written, goes_on);
         let brief = call.unless_off(agent_id, written).await?;
         let fresh = match self.fresh_for(previous, why, &loaded).await? {
             Ok(fresh) => fresh,
@@ -199,10 +205,9 @@ impl Core {
         };
         let taking = Taking {
             brief: Brief {
-                text: brief,
                 closing: closing.to_owned(),
                 starting: Some(Starting::Handover),
-                ..Brief::default()
+                ..Brief::from(brief)
             },
             blocked,
             handing: Some(handing),
@@ -210,6 +215,36 @@ impl Core {
         self.activate(connected, taking, call).await?;
         *made = None;
         Ok(())
+    }
+
+    /// Whether a session another takes the place of leaves undone what it was asked, with the turn that itself cut short.
+    pub(super) async fn left_undone(
+        &self,
+        thread_id: &str,
+        previous: Option<&Arc<Running>>,
+        cut: Option<String>,
+    ) -> Result<bool, SessionError> {
+        let replaced = previous.map(|previous| {
+            let now = previous.now();
+            Replaced {
+                session_id: previous.session_id.clone(),
+                begins: now.brief.is_some() && !now.waits_to_be_asked(),
+                cut,
+            }
+        });
+        Ok(self.briefs.left_undone(thread_id, replaced).await?)
+    }
+
+    /// The turn a session is at, if any, a compaction too: none where the person asked it to stop, as that leaves nothing to
+    /// go on with.
+    pub(super) async fn turn_cut(&self, running: &Running) -> Result<Option<String>, ReadError> {
+        let by_person = |turn: &TurnNow| turn.stopped_by == Some(TurnStopper::Person);
+        if running.now().turn.as_ref().is_some_and(by_person) {
+            return Ok(None);
+        }
+        let session = running.session_id.clone();
+        let read = move |connection: &Connection| turn_at(connection, &session);
+        self.reads.run(Lane::Interactive, read).await
     }
 
     /// What a fresh session starts on in another's place: what that ran on, or was picked for where it moved; its agent turned

@@ -89,6 +89,7 @@ impl Core {
         thread_id: &str,
         recovering: Option<String>,
         goal_revision: Option<i64>,
+        goes_on: bool,
         since: u64,
     ) -> Result<bool, SessionError> {
         let held = self.on(thread_id).map(|running| HeldLead {
@@ -127,6 +128,7 @@ impl Core {
             },
             recovering: recovering.clone(),
             goal_revision,
+            goes_on,
             since,
             stands_in,
             ..Starts::default()

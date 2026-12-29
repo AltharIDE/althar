@@ -194,6 +194,37 @@ describe('opening a task’s pull request', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('sends nothing in the middle of a rebase, whose head has only some of its commits', () => {
+    const { working, bare, github } = onGitHub()
+    github.failNext('openChange', 'rejected', undefined, 422)
+    return Effect.gen(function* () {
+      const runs = yield* Runs
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* publishing(working)
+      yield* stuckCall(task.taskId)
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: task.taskId })
+      const [folder] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM folders WHERE task_id = ${task.taskId}`
+      const { path, branch } = folder ?? assert.fail('no worktree')
+      const pushed = git(bare, 'rev-parse', branch)
+      for (const line of ['Slider', 'Slider, warmer']) {
+        writeFileSync(join(path, 'slider.txt'), `${line}\n`)
+        git(path, 'add', '-A')
+        git(path, 'commit', '-q', '-m', line)
+      }
+      // Stopped after the first of the two, everything committed.
+      assert.throws(() => git(path, 'rebase', '-q', '--force-rebase', '--exec', 'false', 'HEAD~2'))
+      assert.strictEqual(git(path, 'status', '--porcelain'), '')
+      const refused = yield* Effect.flip(runs.publish(task.taskId))
+      assert.deepInclude(refused, { _tag: 'NoChangeToOpen', why: 'working' })
+      assert.strictEqual(git(bare, 'rev-parse', branch), pushed)
+      assert.lengthOf(github.changes, 0)
+      git(path, 'rebase', '--abort')
+      yield* runs.publish(task.taskId)
+      assert.strictEqual(git(bare, 'log', '-2', '--format=%s', branch), 'Slider, warmer\nSlider')
+      assert.lengthOf(github.changes, 1)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('says whose sign-in the host refused for which repository, and what to do, never git’s own line', () => {
     // A host that takes git's sign-in but not a push, as GitHub answers a token kept to reading: 403 to git's first question.
     const server = createServer((_request, response) => {

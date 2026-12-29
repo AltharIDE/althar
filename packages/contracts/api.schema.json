@@ -9592,7 +9592,27 @@
               "enum": ["NoChangeToOpen"],
               "type": "string"
             },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "files": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "on": {
               "anyOf": [
                 {
                   "type": "string"
@@ -9618,14 +9638,14 @@
             "why": {
               "anyOf": [
                 {
-                  "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"],
+                  "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts", "elsewhere"],
                   "type": "string"
                 },
                 {
                   "allOf": [
                     {
                       "not": {
-                        "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"]
+                        "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts", "elsewhere"]
                       }
                     }
                   ],

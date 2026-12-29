@@ -431,18 +431,19 @@ impl Running {
 
 /// A brief as its session is told it: a lead with what its sandbox lets through from the start, and how a command runs
 /// outside it, and with the skills it was given. An aside is told what its sandbox lets through once it becomes work, with a
-/// lead's whole brief: a quick word needs none.
-fn briefed(brief: Brief, up_front: Option<&Reach>, aside: bool, given: &[String]) -> Brief {
-    let mut text = vec![brief.text.clone()];
-    text.extend(up_front.filter(|_| !aside).map(up_front_said));
-    if !given.is_empty() {
-        text.push(skills_said(
-            &given.iter().map(String::as_str).collect::<Vec<_>>(),
+/// lead's whole brief: a quick word needs none. One its first turn writes is told of them there.
+fn briefed(brief: Brief, up_front: Option<&Reach>, aside: bool, skills: &[String]) -> Brief {
+    let mut given: Vec<String> = Vec::new();
+    given.extend(up_front.filter(|_| !aside).map(up_front_said));
+    if !skills.is_empty() {
+        given.push(skills_said(
+            &skills.iter().map(String::as_str).collect::<Vec<_>>(),
         ));
     }
-    Brief {
-        text: text.join("\n\n"),
-        ..brief
+    let brief = Brief { given, ..brief };
+    match brief.carries_on {
+        Some(_) => brief,
+        None => brief.written(brief.text.clone()),
     }
 }
 
@@ -451,7 +452,9 @@ mod tests {
     use althar_agents::registry::{Adapters, LaunchSpec, OutOnDevice, Registry, Sandbox};
     use althar_agents::system::{Computer, Variables};
 
-    use super::read_from;
+    use super::{briefed, read_from};
+    use crate::state::thread::{Brief, Why};
+    use crate::state::words::skills_said;
 
     #[test]
     fn an_agent_in_a_flatpaks_sandbox_reads_the_persons_own_skills_too() {
@@ -483,5 +486,26 @@ mod tests {
             ..inside
         };
         assert!(!read_from(Some(&out), &flatpak, "/home/someone", "/work").in_sandbox);
+    }
+
+    #[test]
+    fn what_a_session_was_given_is_said_after_a_brief_its_first_turn_writes() {
+        let skills = ["gardening".to_owned()];
+        let said = skills_said(&["gardening"]);
+        let now = Brief {
+            text: "The brief".to_owned(),
+            ..Brief::default()
+        };
+        let whole = format!("The brief\n\n{said}");
+        assert_eq!(briefed(now, None, false, &skills).text, whole);
+        let later = Brief {
+            carries_on: Some(Why::Start),
+            waits_for_words: true,
+            ..Brief::default()
+        };
+        let later = briefed(later, None, false, &skills);
+        assert_eq!(later.text, "");
+        let written = later.written("The brief".to_owned());
+        assert_eq!((written.text, written.carries_on), (whole, None));
     }
 }

@@ -21,6 +21,7 @@ use super::{Core, Parts};
 use crate::input::batches::InputBatches;
 use crate::lead_choice::LeadChoice;
 use crate::never_started::NeverStarted;
+use crate::state::thread::ThreadContext;
 use crate::turns::steering::Steering;
 
 /// How long quitting waits for a session to end and be recorded, before the runtime goes all the same.
@@ -217,13 +218,22 @@ impl Sessions {
         })
     }
 
+    /// The project's code host moved, as Althar saw: its coordinator's copies are made fresh again.
+    pub fn host_moved(&self, project_id: &str) {
+        let here = self.0.running().values().any(|running| {
+            matches!(running.thread, ThreadContext::Coordinator(_))
+                && running.project_id() == project_id
+        });
+        self.0.copies.host_moved(project_id, here);
+    }
+
     /// Starts the agent last on a thread again; false where none ever was.
     pub async fn start_last(&self, thread_id: &str) -> Result<bool, SessionError> {
         let (core, thread) = (self.0.clone(), thread_id.to_owned());
         let (call, since) = self.0.calls.asked(thread_id);
         let starting = async move {
             let _call = call;
-            core.start_last(&thread, None, None, since).await
+            core.start_last(&thread, None, None, false, since).await
         };
         let starting = self
             .0

@@ -61,4 +61,8 @@ impl Lead for Leads {
             (self.sessions.start_last(&thread_id).await).map_err(failed)
         })
     }
+
+    fn host_moved(&self, project_id: &str) {
+        self.sessions.host_moved(project_id);
+    }
 }

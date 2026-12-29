@@ -12,6 +12,7 @@ use althar_rt_store::acts::ActError;
 use althar_rt_store::canvas_comments::{Sending, SentComment, keep_comments};
 use althar_rt_store::items::last_done::{Ended, Failed, last_done};
 use althar_rt_store::items::transcript::{Part, Saying, transcript, transcript_lines};
+use althar_rt_store::items::transcript_end::transcript_end;
 use althar_rt_store::items::{
     At, Content, Links, add_linked, move_to_end, update_item, update_quietly,
 };
@@ -29,16 +30,30 @@ fn number(of: &Json, name: &str) -> Option<usize> {
     }
 }
 
+fn saying(part: &Json) -> Saying<'_> {
+    Saying {
+        agent: part.text_of("agent"),
+        waiting: part.get("waiting") != Some(&Json::Bool(false)),
+    }
+}
+
+/// The thread's end, within each budget.
+fn ends_read(home: &Home, input: &Json) -> Json {
+    let end = |part: &Json| {
+        let budget = number(part, "budget").unwrap();
+        let read = transcript_end(&home.beside, THREAD, budget, saying(part)).unwrap();
+        fields! { "text" => read.text, "omitted" => read.omitted as i64 }
+    };
+    Json::List(list(input.get("ends")).iter().map(end).collect())
+}
+
 fn part_read(home: &Home, part: &Json) -> Json {
     let kinds: Option<Vec<ThreadItemKind>> = part.get("kinds").map(|kinds| {
         let kinds = list(Some(kinds)).iter();
         kinds.map(|kind| text(kind).parse().unwrap()).collect()
     });
     let asked = Part {
-        saying: Saying {
-            agent: part.text_of("agent"),
-            waiting: part.get("waiting") != Some(&Json::Bool(false)),
-        },
+        saying: saying(part),
         before: number(part, "before"),
         kinds: kinds.as_deref(),
         last: number(part, "last"),
@@ -228,6 +243,7 @@ async fn a_thread_is_read_and_written_beside_as_the_typescript_does() {
         let home = Home::of(input);
         let made = match vector.name.as_str() {
             "transcript" => read(&home, input),
+            name if name.starts_with("its end: ") => ends_read(&home, input),
             "items" => written(&home, input).await,
             "missing servers" => missing(&home, input).await,
             name if name.starts_with("last done: ") => went(&home, input),

@@ -37,6 +37,7 @@ import {
   sourceOf,
   refusalOf,
 } from './changeRecords'
+import { onItsBranch } from './itsBranch'
 import { hostName } from '../../connections/codeHosts/checkLogs'
 import type { Conflict, FailedChecks } from '../conflicts/conflicts'
 import type { Connections } from '../../connections/connections'
@@ -75,6 +76,7 @@ import {
   logBetween,
   namedRemotes,
   onHead,
+  PUSH_ALONE,
   remoteOf,
   remoteTip,
   uncommittedFiles,
@@ -313,8 +315,12 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         .map((one) => one.link)
     })
 
-  /** The worktree of the repository a pull request is from, with its default branch and the task's thread; the task's first, where the record doesn't say. */
-  const worktreeOf = (taskId: string, url: string) =>
+  /**
+   * The worktree of the repository a pull request is from, with its default branch and the task's thread; the task's first,
+   * where the record doesn't say. None where its folder was switched to another change's branch: what is in it is that one's.
+   * With `left`, that folder all the same.
+   */
+  const worktreeOf = (taskId: string, url: string, left = false) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const [folder] = yield* sql<{
@@ -333,6 +339,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
                 AND s.id <> w.id AND s.reviewing IS NULL) AS stacked
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write'
+              AND (${left ? 1 : 0} = 1 OR NOT EXISTS (SELECT 1 FROM folders a WHERE a.task_id = w.task_id AND a.state = 'away'
+                AND (a.id = w.id OR a.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${url} LIMIT 1))))
             ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ${url} LIMIT 1) DESC,
               b.created_at, b.rowid
             LIMIT 1`
@@ -586,8 +594,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const pushingTo = (taskId: string, url?: string) =>
     Effect.gen(function* () {
       const { link, snapshot, host, repository } = yield* current(taskId, url)
-      const folder = yield* worktreeOf(taskId, snapshot.url)
+      const folder = yield* worktreeOf(taskId, snapshot.url, true)
       if (folder === undefined) return yield* new NotFound({ kind: 'task’s worktree', id: taskId })
+      yield* onItsBranch(taskId, folder)
       // A pull request from a fork into the repository it was forked from takes its commits on the fork.
       const own = yield* branchRepositoryOf(taskId, host, repository, folder.path, {
         ...snapshot,
@@ -848,18 +857,23 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const { link, snapshot, host, repository } = yield* current(taskId, url)
       if (!snapshot.draft || snapshot.state !== 'open') return
       const read = yield* host.change(repository, snapshot.number)
-      const ready = yield* outward({
-        projectId: link.projectId,
-        subject: { type: 'external_link', id: link.id },
-        target: `${host.product}:${snapshot.repository.join('/')}`,
-        operation: 'mark_ready',
-        key: `mark_ready:${link.id}`,
-        request: { number: snapshot.number },
-        retryable: true,
-        perform: host.markReady(repository, read),
-        encode: (answer) => answer,
-        decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(ChangeRequest)(kept)),
-      })
+      if (read.state !== 'open') return yield* seenNow(link, snapshot, read)
+      // Marked ready on its host meanwhile, it is as the host has it. Put back in draft since it was marked ready here, marking
+      // it again is another mark.
+      const ready = !read.draft
+        ? read
+        : yield* outward({
+            projectId: link.projectId,
+            subject: { type: 'external_link', id: link.id },
+            target: `${host.product}:${snapshot.repository.join('/')}`,
+            operation: 'mark_ready',
+            key: `mark_ready:${link.id}:${read.updatedAt}`,
+            request: { number: snapshot.number },
+            retryable: true,
+            perform: host.markReady(repository, read),
+            encode: (answer) => answer,
+            decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(ChangeRequest)(kept)),
+          })
       yield* saveSnapshot(link, { ...snapshot, draft: ready.draft, state: ready.state }, 'changeHost.markReady')
     })
 
@@ -911,7 +925,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         if (snapshot.queued !== true) yield* dependencies.sayOn(link, queuedNote(nameOf(snapshot), snapshot.target))
       } else if (read.state === 'open') {
         if (read.headSha !== head) return yield* new ChangedSinceSeen({ taskId })
-        if (read.draft) yield* markReady(taskId)
+        if (read.draft) yield* markReady(taskId, snapshot.url)
         const merged = yield* outward({
           projectId: link.projectId,
           subject: { type: 'external_link', id: link.id },
@@ -1551,52 +1565,72 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.branched_at IS NOT NULL
+              AND w.state = 'ready'
               AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL)
             ORDER BY b.created_at, b.rowid`
+      for (const repository of repositories)
+        if (heads.some((seen) => seen.repository === repository.slug))
+          yield* onItsBranch(taskId, { path: repository.worktree, branch: repository.branch })
       const pushed: Array<{ branch: string; remote: string }> = []
+      const pushOne = (repository: (typeof repositories)[number], head: string) =>
+        Effect.gen(function* () {
+          if (!/^[0-9a-f]{7,64}$/.test(head)) return yield* new CantMerge({ taskId, why: 'changed', detail: '' })
+          const remote = yield* branchRemoteIn(repository.root, repository.base, repository.changeTarget)
+          if (remote === null) return
+          // Credited as every push is (connections/codeHosts/credit.ts): what the remote has already stays as it is.
+          const [there = null] = yield* commitsOf(repository.root, [`refs/remotes/${remote}/${repository.branch}`])
+          const { head: sent, settle } = yield* credited(repository.worktree, repository.branch, head, [repository.baseCommit, there])
+          // What the person saw, or what crediting made of it, still on the branch: a commit the lead made since isn't theirs to have seen.
+          if (!(yield* onHead(repository.worktree, head)) && !(yield* onHead(repository.worktree, sent)))
+            return yield* new CantMerge({ taskId, why: 'changed', detail: '' })
+          yield* guardPush({
+            projectId: task.projectId,
+            taskId,
+            remote: `${remote}/${repository.branch}`,
+            cwd: repository.worktree,
+            base: repository.baseCommit,
+            ref: repository.base,
+            head: sent,
+          })
+          yield* gitWithin(
+            60_000,
+            repository.worktree,
+            'push',
+            ...PUSH_ALONE,
+            '--',
+            remote,
+            `${sent}:refs/heads/${repository.branch}`,
+          ).pipe(
+            Effect.catchTag('GitFailed', (failed) =>
+              Effect.flatMap(hostOfRemotes(dependencies.remotesOf(repository)), (host) =>
+                refusal(taskId, `${remote}/${repository.branch}`, failed, host?.name),
+              ),
+            ),
+          )
+          yield* settle
+          // What the remote has now, as a fetch would say: git notes it itself only where the remote's fetch takes every branch.
+          // That is as good as asking it, at where the worktree is now.
+          yield* gitWithin(10_000, repository.root, 'update-ref', `refs/remotes/${remote}/${repository.branch}`, sent).pipe(Effect.ignore)
+          const [now = null] = yield* commitsOf(repository.worktree, ['HEAD'])
+          if (now !== null) remotesAsked.set(`${repository.worktree} ${repository.branch}`, now)
+          pushed.push({ branch: repository.branch, remote })
+          yield* sessions.hostMoved(task.projectId)
+        })
+      const say = Effect.suspend(() =>
+        addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: pushedWords(pushed.map((one) => one.branch)),
+        }),
+      )
       for (const repository of repositories) {
         const head = heads.find((seen) => seen.repository === repository.slug)?.head
-        if (head === undefined) continue
-        if (!/^[0-9a-f]{7,64}$/.test(head)) return yield* new CantMerge({ taskId, why: 'changed', detail: '' })
-        const remote = yield* branchRemoteIn(repository.root, repository.base, repository.changeTarget)
-        if (remote === null) continue
-        // Credited as every push is (connections/codeHosts/credit.ts): what the remote has already stays as it is.
-        const [there = null] = yield* commitsOf(repository.root, [`refs/remotes/${remote}/${repository.branch}`])
-        const { head: sent, settle } = yield* credited(repository.worktree, repository.branch, head, [repository.baseCommit, there])
-        // What the person saw, or what crediting made of it, still on the branch: a commit the lead made since isn't theirs to have seen.
-        if (!(yield* onHead(repository.worktree, head)) && !(yield* onHead(repository.worktree, sent)))
-          return yield* new CantMerge({ taskId, why: 'changed', detail: '' })
-        yield* guardPush({
-          projectId: task.projectId,
-          taskId,
-          remote: `${remote}/${repository.branch}`,
-          cwd: repository.worktree,
-          base: repository.baseCommit,
-          ref: repository.base,
-          head: sent,
-        })
-        yield* gitWithin(60_000, repository.worktree, 'push', '--', remote, `${sent}:refs/heads/${repository.branch}`).pipe(
-          Effect.catchTag('GitFailed', (failed) =>
-            Effect.flatMap(hostOfRemotes(dependencies.remotesOf(repository)), (host) =>
-              refusal(taskId, `${remote}/${repository.branch}`, failed, host?.name),
-            ),
-          ),
-        )
-        yield* settle
-        // What the remote has now, as a fetch would say: git notes it itself only where the remote's fetch takes every branch.
-        // That is as good as asking it, at where the worktree is now.
-        yield* gitWithin(10_000, repository.root, 'update-ref', `refs/remotes/${remote}/${repository.branch}`, sent).pipe(Effect.ignore)
-        const [now = null] = yield* commitsOf(repository.worktree, ['HEAD'])
-        if (now !== null) remotesAsked.set(`${repository.worktree} ${repository.branch}`, now)
-        pushed.push({ branch: repository.branch, remote })
-        yield* sessions.hostMoved(task.projectId)
+        // Refused at one after others went up, those are said all the same: they are on their remote.
+        if (head !== undefined)
+          yield* pushOne(repository, head).pipe(Effect.onError(() => (pushed.length === 0 ? Effect.void : Effect.ignore(say))))
       }
       if (pushed.length === 0) return yield* new NotFound({ kind: 'remote', id: taskId })
-      yield* addItem({ projectId: task.projectId, threadId: task.threadId }, 'notice', {
-        source: 'runtime',
-        severity: 'info',
-        title: pushedWords(pushed.map((one) => one.branch)),
-      })
+      yield* say
       return pushed
     })
 
@@ -1642,7 +1676,15 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
           head: tip,
         })
         // As the person would push it: their remote, their branch there, their sign-in. A prompt for a password fails rather than waits.
-        yield* gitWithin(60_000, repository.root, 'push', '--', remote.slice(0, at), `${tip}:refs/heads/${remote.slice(at + 1)}`).pipe(
+        yield* gitWithin(
+          60_000,
+          repository.root,
+          'push',
+          ...PUSH_ALONE,
+          '--',
+          remote.slice(0, at),
+          `${tip}:refs/heads/${remote.slice(at + 1)}`,
+        ).pipe(
           Effect.catchTag('GitFailed', (failed) =>
             Effect.flatMap(hostOfRemotes(dependencies.remotesOf(repository)), (host) => refusal(taskId, remote, failed, host?.name)),
           ),
@@ -1788,7 +1830,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         act: () =>
           provide(
             // The very object read when asked, never the name again: one moved since doesn't go up in its place.
-            gitWithin(60_000, repository.root, 'push', '--', remote, `${object}:refs/tags/${tag}`).pipe(
+            gitWithin(60_000, repository.root, 'push', ...PUSH_ALONE, '--', remote, `${object}:refs/tags/${tag}`).pipe(
               Effect.andThen(sessions.hostMoved(repository.projectId)),
               Effect.as(`Pushed ${tag}, on ${commit.slice(0, 8)}, to ${remote}.`),
               Effect.catchTag('GitFailed', (failed) =>
@@ -1831,7 +1873,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         const decision = yield* sessions.askPermission(access.threadId, request)
         if (decision.decision !== 'allow')
           return `${tag} wasn't pushed: ${decision.reason ?? "the person didn't allow it"}. Don't push it another way.`
-        yield* gitWithin(60_000, repository.root, 'push', '--', remote, `refs/tags/${tag}:refs/tags/${tag}`)
+        yield* gitWithin(60_000, repository.root, 'push', ...PUSH_ALONE, '--', remote, `refs/tags/${tag}:refs/tags/${tag}`)
         yield* sessions.hostMoved(repository.projectId)
         yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'notice', {
           source: 'runtime',

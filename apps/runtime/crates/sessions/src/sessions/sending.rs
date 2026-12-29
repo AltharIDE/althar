@@ -9,6 +9,7 @@ use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
 use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Fact, Writing, fields, set};
+use althar_rt_place::policy::answers::answer_queued;
 use althar_rt_store::artifacts::{About, Put, Subject, record};
 use althar_rt_store::canvas_comments::{Sending, SentComment, keep_comments};
 use althar_rt_store::follow_ups::{End, PersonSaid};
@@ -102,6 +103,9 @@ pub struct Message {
     pub note: bool,
     /// What the coordinator is told that starts one: told as its agent stops, another starts on it. The person's own words do.
     pub wakes: bool,
+    /// The question whose answer it tells, by its call, where the agent that asked has gone: a replay leaves the answer to it
+    /// while it waits.
+    pub answers: Option<String>,
 }
 
 impl Message {
@@ -122,6 +126,7 @@ impl Message {
             quiet: false,
             note: false,
             wakes: false,
+            answers: None,
         }
     }
 
@@ -247,6 +252,9 @@ impl Message {
             "state" => if self.note && self.quiet { "noted" } else { "queued" }.to_owned(),
             "accepted_at" => writing.timestamp()?,
         ))?;
+        if let Some(attention_id) = &self.answers {
+            answer_queued(writing, attention_id, &input_id)?;
+        }
         let pictures = self.keep_images(writing, project_id, &input_id)?;
         if !self.canvas_comments.is_empty() {
             let sending = Sending {

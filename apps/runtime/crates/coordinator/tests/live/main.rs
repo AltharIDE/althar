@@ -147,7 +147,7 @@ async fn an_answer_told_to_nobody_before_a_crash_is_told_by_the_next_launch_once
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_answer_that_was_told_is_told_no_more() {
     let runtime = Runtime::with_services().await;
-    let (questions, tell) = answered(&runtime).await;
+    let (_questions, tell) = answered(&runtime).await;
     let attention_id = "SELECT id FROM attention_requests";
     let attention_id: String = (runtime.home.beside)
         .query_row(attention_id, [], |row| row.get(0))
@@ -159,7 +159,7 @@ async fn an_answer_that_was_told_is_told_no_more() {
     let runtime = runtime.crash().await;
     resumes(&runtime).await;
     assert_eq!(runtime.rows("SELECT count(*) FROM user_inputs"), "[[3]]");
-    questions.has_told(*tell);
+    drop(tell);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

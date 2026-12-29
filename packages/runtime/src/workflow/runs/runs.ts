@@ -44,7 +44,7 @@ import { admitAttempt, moveAttempt, reopenAttempt } from '../../store/records/no
 import { roundsNow } from '../../policy/plansAndReviews'
 import { Policies, usageLimitOf } from '../../policy/policies'
 import { filesLine } from '../../connections/codeHosts/pullRequestWords'
-import { type Answered, Questions } from '../../policy/permissions/questions'
+import { type Answered, answerEnvelope, Questions, tellAnswer } from '../../policy/permissions/questions'
 import { change, fact, letRefusalThrough, timestamp } from '../../store/records/records'
 import { evidenceFolderOf, reviewCopyOf, snapshotForReview } from '../../workspace/worktrees/reviewCopy'
 import { type LimitedStep, type RunCapacityDependencies, makeRunCapacity } from './capacity'
@@ -166,7 +166,13 @@ export class Runs extends Context.Service<
      */
     resume(input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }): Effect.Effect<void, unknown>
     /** Tells the person's answer to a question whose agent has gone since it asked: to the agent on its thread next, started for it. */
-    answered(input: { readonly envelope: CommandEnvelope; readonly threadId: string; readonly body: string }): Effect.Effect<void, unknown>
+    answered(input: {
+      readonly envelope: CommandEnvelope
+      readonly threadId: string
+      readonly body: string
+      /** The question it answers, by its call. */
+      readonly answers?: string
+    }): Effect.Effect<void, unknown>
     /**
      * The person's answer to a question a task's lead or reviewer asked:
      * told to it once it has a place among the agents at work on this
@@ -843,8 +849,14 @@ export class Runs extends Context.Service<
             // A plain task that hasn't changed the repository has no branch: there is nothing to open one for.
             if (yield* unbranched(taskId)) return yield* new NoChangeToOpen({ taskId, why: 'nothing' })
             const opened = yield* changes.ofTask(taskId)
+            // A move onto its next branch that a stop kept from the record is taken up first: what is counted is on the branch the
+            // record has.
+            yield* changes.takeUp(taskId)
             // By repository: one whose pull request is open takes pushes, one whose last merged or closed with commits after it a new one.
             const after = opened.length > 0 ? yield* changes.unshipped(taskId) : []
+            // With nothing more to open, a folder on another branch is why: its change's commits weren't what was counted.
+            if (opened.length > 0 && after.length === 0 && !opened.some((change) => change.state === 'open'))
+              yield* changes.onItsBranches(taskId)
             if (task.state === 'done' && after.length === 0) return yield* new NoChangeToOpen({ taskId, why: 'settled' })
             const [last] = yield* sql<{ runId: string; projectId: ProjectId; threadId: string; state: string }>`
             SELECT r.id AS run_id, r.project_id, t.id AS thread_id, r.state FROM runs r
@@ -3453,11 +3465,16 @@ export class Runs extends Context.Service<
             Effect.gen(function* () {
               const told = yield* questions.tell(row.id)
               if (told.told) return
-              yield* answered({
-                envelope: yield* envelope('thread.send', { threadId: told.threadId, answered: row.id }),
-                threadId: told.threadId,
-                body: told.body,
-              })
+              yield* tellAnswer(
+                row.id,
+                told,
+                answered({
+                  envelope: yield* answerEnvelope(told.threadId, row.id),
+                  threadId: told.threadId,
+                  body: told.body,
+                  answers: row.id,
+                }),
+              )
             }),
           ),
         }))
@@ -3842,11 +3859,16 @@ export class Runs extends Context.Service<
                   ? Effect.void
                   : provide(
                       Effect.gen(function* () {
-                        yield* answered({
-                          envelope: yield* envelope('thread.send', { threadId: told.threadId, answered: input.attentionId }),
-                          threadId: told.threadId,
-                          body: told.body,
-                        })
+                        yield* tellAnswer(
+                          input.attentionId,
+                          told,
+                          answered({
+                            envelope: yield* answerEnvelope(told.threadId, input.attentionId),
+                            threadId: told.threadId,
+                            body: told.body,
+                            answers: input.attentionId,
+                          }),
+                        )
                       }),
                     )
               const answering = (keep: boolean) => questions.answer({ ...input, keep })

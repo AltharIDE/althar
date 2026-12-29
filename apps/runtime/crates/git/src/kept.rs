@@ -211,7 +211,11 @@ impl Git {
         // next read asks again. What git did answer is kept, a name it said is missing too, until the refs move.
         self.kept_by_stamp(key, cwd, &named, ask)
             .await
-            .unwrap_or_else(|_| vec![None; revisions.len()])
+            .unwrap_or_else(|error| {
+                // Read as commits git doesn't know, until the next read: said, so a failure isn't hidden.
+                tracing::warn!(error = %error, folder = %cwd.display(), "Git did not say which commits names are on");
+                vec![None; revisions.len()]
+            })
     }
 
     /// What `ask` answers, kept under the stamp it stood on; a failure is never kept.

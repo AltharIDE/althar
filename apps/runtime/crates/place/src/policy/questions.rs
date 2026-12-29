@@ -17,7 +17,6 @@ use althar_kit::background::{Background, Scope};
 use althar_kit::errors::ErrorCode;
 use althar_kit::js;
 use althar_record::json::Json;
-use althar_record::rusqlite::Connection;
 use althar_record::rusqlite::types::Value;
 use althar_record::states::attention::open_attention;
 use althar_record::{Envelope, Fact, Ledger, Writing, fields, set};
@@ -31,6 +30,7 @@ use althar_rules::questions::{headline_of, reason_of};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
+use super::answers::earlier_words;
 use super::permissions::kept::{self, By};
 use super::permissions::sessions::state_of;
 use super::permissions::{Release, move_session, release_session};
@@ -76,9 +76,9 @@ pub struct ToTell {
     pub task_id: Option<String>,
     pub project_id: String,
     pub body: String,
-    /// The telling of a coordinator's, owed with the answer: done with once it is told ([`Questions::has_told`]). Let go of
-    /// before, the next launch tells it.
-    owed: Option<Owed>,
+    /// The telling, owed with the answer until it is over ([`Questions::tells`]); none where nobody is told, as of a question
+    /// of Althar's own.
+    pub(super) owed: Option<Owed>,
 }
 
 struct Waiting {
@@ -87,11 +87,11 @@ struct Waiting {
     tell: oneshot::Sender<QuestionAnswer>,
 }
 
-struct Shared {
-    ledger: Ledger,
+pub(super) struct Shared {
+    pub(super) ledger: Ledger,
     instance: Instance,
     live: Live,
-    follow_ups: FollowUps,
+    pub(super) follow_ups: FollowUps,
     background: Background,
     scope: Scope,
     /// The runtime's threads, which a question let go of is withdrawn on.
@@ -104,7 +104,7 @@ struct Shared {
 /// Every session's questions. Cloning it shares it.
 #[derive(Clone)]
 pub struct Questions {
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
 }
 
 /// The question in a line, for the call's title: what it asks first, as a headline. An agent asking several at once says
@@ -137,7 +137,7 @@ pub fn touch_question(writing: &Writing<'_>, attention_id: &str) -> Result<(), A
 }
 
 /// What a question's fields are, as its call keeps them.
-fn fields_of(payload: &Json) -> Result<Vec<QuestionField>, ActError> {
+pub(super) fn fields_of(payload: &Json) -> Result<Vec<QuestionField>, ActError> {
     let kept = payload.get("fields").unwrap_or(&Json::Null).text();
     serde_json::from_str(&kept).map_err(|error| {
         ActError::Read(ReadError::Unreadable {
@@ -161,12 +161,13 @@ fn answers_to(
         let said = given.get(&field.id);
         let offered = |value: &&String| field.options.iter().any(|option| option.value == **value);
         let values = said.map_or(&[][..], |said| &said.values);
-        let picked = values.iter().filter(offered).cloned();
-        let picked: Vec<String> = if field.multiple {
-            picked.collect()
-        } else {
-            picked.take(1).collect()
-        };
+        // Each option picked counts once, however often it was sent.
+        let mut picked: Vec<String> = Vec::new();
+        for value in values.iter().filter(offered) {
+            if (field.multiple || picked.is_empty()) && !picked.contains(value) {
+                picked.push(value.clone());
+            }
+        }
         let written = said
             .filter(|_| takes_words(field))
             .and_then(|said| said.words.as_deref())
@@ -318,21 +319,7 @@ impl Questions {
         let follow_ups = shared.follow_ups.clone();
         let (kept, owed) = (shared.ledger)
             .write(Some(kept::cause_of(&given.envelope)), move |writing| {
-                let kept = answered(writing, &given)?;
-                // The coordinator that asked may have gone: that the one on its thread next is told is owed with the answer, as
-                // nobody can give it again. A task's is told by its runs, and Althar's own question to nobody.
-                let tells = kept.task_id.is_none() && !given.keep;
-                if !tells || kept.payload.text_of("automationId").is_some() {
-                    return Ok::<_, ActError>((kept, None));
-                }
-                let end = End::AttentionClosed(CallClosed {
-                    thread_id: kept.thread_id(),
-                    attention_id: given.attention_id.clone(),
-                    outcome: Outcome::Answered,
-                    set_aside: None,
-                });
-                let owed = follow_ups.owe(writing, &kept.project_id, end)?;
-                Ok((kept, Some(owed)))
+                answered(writing, &follow_ups, &given)
             })
             .await?;
         shared.live.tell(LiveEvent::AttentionClosed(CallClosed {
@@ -348,17 +335,10 @@ impl Questions {
         shared.told(&attention_id, kept, owed)
     }
 
-    /// An answer was told to the agent on its thread: nothing more of it is owed.
-    pub fn has_told(&self, told: ToTell) {
-        if let Some(owed) = told.owed {
-            self.shared.follow_ups.forgo(owed);
-        }
-    }
-
     /// Tells an answer that was kept: to the agent waiting on it, or, gone, as what is told to the one on its thread next.
     /// One told already, or gone, is told as nothing.
     pub async fn tell(&self, attention_id: &str) -> Result<Answered, ActError> {
-        let id = attention_id.to_owned();
+        let (id, follow_ups) = (attention_id.to_owned(), self.shared.follow_ups.clone());
         let kept = (self.shared.ledger)
             .write(None, move |writing| {
                 let Some((state, mut kept)) = question(writing, &id)? else {
@@ -367,15 +347,17 @@ impl Questions {
                 if state != "answered" || kept.payload.get("waitsForPlace").is_none() {
                     return Ok(None);
                 }
+                let owed = kept.owes(writing, &follow_ups, &id)?;
                 kept.payload.remove("waitsForPlace");
+                kept.payload.set_before("telling", owed.id(), &[]);
                 let set = set!("attention_requests"; "payload" => kept.payload.text());
                 writing.change(&id, &set)?;
-                Ok::<_, ActError>(Some(kept))
+                Ok::<_, ActError>(Some((kept, owed)))
             })
             .await?;
         match kept {
             None => Ok(Answered::Told),
-            Some(kept) => self.shared.told(attention_id, kept, None),
+            Some((kept, owed)) => self.shared.told(attention_id, kept, Some(owed)),
         }
     }
 
@@ -481,6 +463,22 @@ impl Kept {
     fn thread_id(&self) -> String {
         (self.payload.text_of("threadId").unwrap_or_default()).to_owned()
     }
+
+    /// Its answer's telling, owed in the transaction that writes it.
+    fn owes(
+        &self,
+        writing: &Writing<'_>,
+        follow_ups: &FollowUps,
+        attention_id: &str,
+    ) -> Result<Owed, ActError> {
+        let end = End::AttentionClosed(CallClosed {
+            thread_id: self.thread_id(),
+            attention_id: attention_id.to_owned(),
+            outcome: Outcome::Answered,
+            set_aside: None,
+        });
+        Ok(follow_ups.owe(writing, &self.project_id, end)?)
+    }
 }
 
 /// Where a question stands, and what it keeps; none where there is no question of that id.
@@ -504,8 +502,14 @@ fn question(writing: &Writing<'_>, attention_id: &str) -> Result<Option<(String,
     }))
 }
 
-/// Keeps the person's answer: its call closed, the decision theirs, and its session back at work.
-fn answered(writing: &Writing<'_>, given: &QuestionAnswered) -> Result<Kept, ActError> {
+/// Keeps the person's answer: its call closed, the decision theirs, and its session back at work. The agent that asked may
+/// have gone: that the one on its thread next is told is owed with it, as nobody can give it again. One kept is owed once it
+/// is told ([`Questions::tell`]), and Althar's own question is told to nobody.
+fn answered(
+    writing: &Writing<'_>,
+    follow_ups: &FollowUps,
+    given: &QuestionAnswered,
+) -> Result<(Kept, Option<Owed>), ActError> {
     let id = &given.attention_id;
     let (state, mut kept) =
         question(writing, id)?.ok_or_else(|| ActError::not_found("attention_request", id))?;
@@ -523,13 +527,21 @@ fn answered(writing: &Writing<'_>, given: &QuestionAnswered) -> Result<Kept, Act
         command_id: Some(&envelope.command_id),
     };
     let project_id = kept.project_id.clone();
-    let payload = &mut kept.payload;
+    let tells = !given.keep && kept.payload.text_of("automationId").is_none();
+    let mut owed = None;
     writing.once(envelope, Some(&project_id), || {
         let at = writing.timestamp()?;
+        if tells {
+            owed = Some(kept.owes(writing, follow_ups, id)?);
+        }
+        let payload = &mut kept.payload;
         payload.set_before("answers", said.clone(), &[]);
         let mut stored = payload.clone();
         if given.keep {
             stored.set_before("waitsForPlace", at.as_str(), &[]);
+        }
+        if let Some(owed) = &owed {
+            stored.set_before("telling", owed.id(), &[]);
         }
         let set = set!("attention_requests";
             "answered_at" => at.clone(),
@@ -571,7 +583,7 @@ fn answered(writing: &Writing<'_>, given: &QuestionAnswered) -> Result<Kept, Act
         let session_id = payload.text_of("sessionId").unwrap_or_default().to_owned();
         release_session(writing, &session_id, Release::Everything)
     })?;
-    Ok(kept)
+    Ok((kept, owed))
 }
 
 impl Shared {
@@ -644,31 +656,7 @@ impl Shared {
 }
 
 /// The person's answers, as a question's call keeps them.
-fn answers_in(payload: &Json) -> BTreeMap<String, FieldAnswer> {
+pub(super) fn answers_in(payload: &Json) -> BTreeMap<String, FieldAnswer> {
     let answers = payload.get("answers").unwrap_or(&Json::Null).text();
     serde_json::from_str(&answers).unwrap_or_default()
 }
-
-/// What an agent that didn't ask is told of a question and its answer.
-pub fn earlier_words(payload: &Json) -> Result<String, ActError> {
-    let mut body = vec![EARLIER.to_owned()];
-    body.extend(answer_words(&fields_of(payload)?, &answers_in(payload)));
-    Ok(body.join("\n"))
-}
-
-/// What an answered question's call keeps, for its telling later (`earlier_words`); none where there is no such one.
-pub fn answered_question(
-    connection: &Connection,
-    attention_id: &str,
-) -> Result<Option<Json>, ReadError> {
-    let payload: Option<String> = first(
-        connection,
-        "SELECT payload FROM attention_requests WHERE id = ?1 AND kind = 'question' AND state = 'answered'",
-        [attention_id],
-        |row| row.get(0),
-    )?;
-    Ok(payload.map(|payload| Json::parse(&payload).unwrap_or(Json::Null)))
-}
-
-/// How an answer is told to an agent that didn't ask.
-const EARLIER: &str = "Earlier in this thread, the agent then on it asked the person a question. The person answered:";

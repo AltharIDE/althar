@@ -159,7 +159,9 @@ impl Core {
                 let session = Some(one.session_id.clone());
                 // A stop from here calls it off, though it hasn't the thread yet; one before took what waited away.
                 let (call, since) = core.calls.asked(&one.thread_id);
-                let started = core.start_last(&one.thread_id, session, None, since).await;
+                let started = core
+                    .start_last(&one.thread_id, session, None, false, since)
+                    .await;
                 drop(call);
                 if let Err(error) = started {
                     tracing::warn!(%error, thread = one.thread_id, "Could not resume queued input after restart");

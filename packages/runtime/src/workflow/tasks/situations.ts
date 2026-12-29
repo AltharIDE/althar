@@ -1,4 +1,4 @@
-import type { ProjectId } from '@althar/domain'
+import type { CommandEnvelope, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, Duration, Effect, Layer, Option } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
@@ -9,7 +9,7 @@ import { envelope } from '../../store/records/envelope'
 import { type CallClosed, FollowUps } from '../../store/records/followUps'
 import { Instance } from '../../store/instance/instance'
 import { Permissions } from '../../policy/permissions/permissions'
-import { answeredOnce, answerTold, earlierWords, type QuestionPayload } from '../../policy/permissions/questions'
+import { answeredOnce, answerEnvelope, earlierWords, type QuestionPayload } from '../../policy/permissions/questions'
 import { fact } from '../../store/records/records'
 import { Runs } from '../runs/runs'
 import { Sessions } from '../../sessions/sessions'
@@ -211,24 +211,44 @@ export class Situations extends Context.Service<
       }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at the work around a thread', cause)))
 
       /**
-       * The answer to a question of a coordinator that had gone, which the launch it was given to had no time to tell: the
-       * coordinator starts again to read it, as the person can't answer again.
+       * Tells a lead what the person answered. Its session may have ended since: a task still open has its lead started again to
+       * read it, in its place among the agents at work (Runs.answered); a stopped or settled task is left as it is, the answer
+       * queued for when it goes on.
        */
-      const answerOwed = ({ threadId, attentionId }: CallClosed) =>
+      const tellLead = (
+        said: { readonly envelope: CommandEnvelope; readonly threadId: string; readonly body: string; readonly answers?: string },
+        afterRestart: boolean,
+      ) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [question] = yield* sql<{ payload: string }>`
-            SELECT payload FROM attention_requests WHERE id = ${attentionId} AND kind = 'question' AND state = 'answered' AND task_id IS NULL`
+          const [on] = yield* sql<{ kind: string; state: string }>`
+            SELECT t.kind, k.state FROM threads t LEFT JOIN tasks k ON k.id = t.task_id WHERE t.id = ${said.threadId}`
+          if (!afterRestart && on?.kind === 'task' && on.state === 'open' && Option.isNone(yield* sessions.running(said.threadId)))
+            return yield* runs.answered(said)
+          yield* sessions.send({ ...said, disposition: 'after_current', quiet: true })
+        })
+
+      /**
+       * The answer to a question whose agent had gone, which the launch it was given to had no time to tell, or couldn't: a
+       * coordinator starts again to read it, as the person can't answer again; a task's lead has it as any call's answer.
+       */
+      const answerOwed = ({ threadId, attentionId }: CallClosed, afterRestart: boolean) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [question] = yield* sql<{ taskId: string | null; payload: string }>`
+            SELECT task_id, payload FROM attention_requests WHERE id = ${attentionId} AND kind = 'question' AND state = 'answered'`
           if (question === undefined) return
-          const body = earlierWords(JSON.parse(question.payload) as QuestionPayload)
-          yield* sessions.send({
-            envelope: yield* answerTold(threadId, attentionId),
+          const payload = JSON.parse(question.payload) as QuestionPayload
+          const said = {
+            envelope: yield* answerEnvelope(threadId, attentionId),
             threadId,
-            body,
-            disposition: 'after_current',
-            quiet: true,
-            wakes: true,
-          })
+            body: earlierWords(payload),
+            answers: attentionId,
+          }
+          // Put in the queue before its telling was over, it waits there, or was read.
+          const queued = payload.toldAs !== undefined
+          if (question.taskId !== null) return queued ? undefined : yield* tellLead(said, afterRestart)
+          if (!queued) yield* sessions.send({ ...said, disposition: 'after_current', quiet: true, wakes: true })
           // One started meanwhile, as what else waited is carried on, reads it too.
           if (Option.isNone(yield* sessions.running(threadId)))
             yield* sessions.startLast(threadId).pipe(Effect.catchTag('SessionRunning', () => Effect.void))
@@ -241,7 +261,7 @@ export class Situations extends Context.Service<
        */
       const answered = (event: CallClosed, afterRestart: boolean) =>
         Effect.gen(function* () {
-          if (event.setAside === undefined) return yield* answerOwed(event)
+          if (event.setAside === undefined) return yield* answerOwed(event, afterRestart)
           const { title, decision } = event.setAside
           const body =
             decision === 'allow'
@@ -249,14 +269,7 @@ export class Situations extends Context.Service<
               : `The person declined what you set aside: ${title}. Don't make it again; do it another way, or say in your report what it needed.`
           const once = answeredOnce(event.attentionId)
           const said = yield* envelope('thread.send', { threadId: event.threadId, body }, once, instance.systemId)
-          // The lead's session may have ended since: a task still open has its lead started again to read it, in its place among
-          // the agents at work (Runs.answered); a stopped or settled task is left as it is, the answer queued for when it goes on.
-          const sql = yield* SqlClient.SqlClient
-          const [on] = yield* sql<{ kind: string; state: string }>`
-            SELECT t.kind, k.state FROM threads t LEFT JOIN tasks k ON k.id = t.task_id WHERE t.id = ${event.threadId}`
-          if (!afterRestart && on?.kind === 'task' && on.state === 'open' && Option.isNone(yield* sessions.running(event.threadId)))
-            return yield* runs.answered({ envelope: said, threadId: event.threadId, body })
-          yield* sessions.send({ envelope: said, threadId: event.threadId, body, disposition: 'after_current', quiet: true })
+          yield* tellLead({ envelope: said, threadId: event.threadId, body }, afterRestart)
         })
 
       const background = yield* Background

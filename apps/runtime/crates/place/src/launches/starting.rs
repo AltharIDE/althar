@@ -1,7 +1,6 @@
 //! Starting a run in a task's worktree, or in Althar's own copy of a repository's default branch.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use althar_domain::kinds;
 use althar_kit::errors::LaunchRefusedWhy;
@@ -169,7 +168,7 @@ impl Launches {
                 && launch.copied.is_none()
                 && launch.runnable_id == chosen.kept.id
         };
-        if let Some(going) = self.gone_on_or_forgotten(its) {
+        if let Some(going) = self.gone_on_or_forgotten(its).await {
             return Ok(going);
         }
 
@@ -231,18 +230,29 @@ impl Launches {
         self.0.parts.reads.run(Lane::Interactive, read).await
     }
 
-    /// A run already going in the same place, which is the one there is: two would want the same port. Where there is none,
-    /// those that ended there by themselves go as the next one starts: it says how it runs now.
-    pub(super) fn gone_on_or_forgotten(
+    /// A run already going in the same place, which is the one there is: two would want the same port. One being stopped isn't,
+    /// but holds its port and its folder until it is over, so the next waits for that. Where there is none, those that ended
+    /// there by themselves go as the next one starts, which says how it runs now: said at once, as the next may not start.
+    pub(super) async fn gone_on_or_forgotten(
         &self,
         its: impl Fn(&Launch) -> bool,
     ) -> Option<ShownLaunch> {
-        let there: Vec<Arc<Launch>> = self.0.runs.those(its);
-        if let Some(going) = there.iter().find(|launch| launch.is_going()) {
-            return Some(going.shown());
+        let runs = &self.0.runs;
+        let going = || {
+            let there = runs.those(|launch| its(launch) && launch.is_going());
+            there
+                .into_iter()
+                .find(|launch| !launch.is_over_as_stopped())
+        };
+        while let Some(launch) = going() {
+            if !launch.now().stopped {
+                return Some(launch.shown());
+            }
+            launch.closed.wait().await;
         }
-        for ended in &there {
-            self.0.runs.forget(ended);
+        for ended in runs.those(|launch| its(launch) && !launch.is_going()) {
+            runs.forget(&ended);
+            runs.tell(&ended.project_id);
         }
         None
     }

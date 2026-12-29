@@ -312,7 +312,9 @@ impl Core {
         let connecting = &connected.connecting;
         let agent_id = connecting.agent.id.as_str();
         let thread_id = connecting.thread().thread_id();
+        let mut cut = None;
         if let Some(from) = from {
+            cut = self.turn_cut(&from.on).await?;
             let superseded = StopRequest::Superseded(connecting.session_id.clone());
             self.stop_running(&from.on, superseded).await;
         }
@@ -323,7 +325,14 @@ impl Core {
         let why = Why::Takeover {
             from: from.map(|from| from.on.agent.name.clone()),
         };
-        let written = self.brief_of(connecting.thread().clone(), why);
+        // The one before gone by now, only Althar's own switch carries on what it left: the person's is a start.
+        let goes_on = if from.is_some() || switch.about.is_some() {
+            let previous = from.map(|from| &from.on);
+            self.left_undone(thread_id, previous, cut).await?
+        } else {
+            false
+        };
+        let written = self.brief_of(connecting.thread().clone(), why, goes_on);
         let brief = call.unless_off(agent_id, written).await?;
         let blocked = if switch.by_person {
             // The person's switch lets go of what was held for them, for the new agent; anyone else's leaves it aside.
@@ -349,10 +358,9 @@ impl Core {
         };
         Ok(Taking {
             brief: Brief {
-                text: brief,
                 closing: "Carry on with the task from where it stands.".to_owned(),
                 by_person: switch.by_person,
-                ..Brief::default()
+                ..Brief::from(brief)
             },
             blocked,
             ..Taking::default()

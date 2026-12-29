@@ -506,3 +506,30 @@ async fn a_turn_whose_end_could_not_be_recorded_ends_as_soon_as_it_can_be() {
     assert_eq!(runtime.rows(owed), "[[3]]");
     assert_eq!(runtime.script.played().prompts.len(), 3);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_they_interrupted_that_its_agent_never_answered_is_stopped_by_them() {
+    let runtime = led(&Arc::default()).await;
+    runtime.script.then("lead", json!([{ "steered": "takes" }]));
+    runtime.say("Fix it").await;
+    at_work(&runtime, 2).await;
+    let running = runtime.sessions().on(THREAD).unwrap();
+    signal(running.process.as_ref().unwrap().pid, "-STOP");
+    let sessions = runtime.sessions();
+    sessions.interrupt(THREAD, YOU, true).await.unwrap();
+    let hurries = async {
+        loop {
+            runtime.home.clock.advance(Duration::from_millis(250)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        stopped = sessions.stop(THREAD) => stopped.unwrap(),
+        () = hurries => unreachable!("time never ends"),
+    }
+    let turns = "SELECT state, error_class FROM turn_deliveries ORDER BY rowid";
+    let turns = runtime.rows(turns);
+    assert_eq!(turns, r#"[["completed",null],["interrupted",null]]"#);
+    let said = "SELECT payload FROM record_events WHERE type = 'turn_delivery.interrupted'";
+    assert_eq!(runtime.rows(said), r#"[["{\"stoppedBy\":\"person\"}"]]"#);
+}

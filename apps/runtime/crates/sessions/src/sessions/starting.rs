@@ -23,6 +23,7 @@ use super::keeping::Starting as Begins;
 use super::loading::{Loaded, Loading, in_live_project, not_abandoned};
 use super::ports::Picking;
 use super::{Core, locked};
+use crate::briefs::opening::Opening;
 use crate::goals::runnable_goal;
 use crate::input::waiting::given;
 use crate::never_started::Unstarted;
@@ -48,6 +49,8 @@ pub(super) struct Starts {
     pub recovering: Option<String>,
     /// The goal it works toward, as its number was: it starts only while that holds.
     pub goal_revision: Option<i64>,
+    /// Asked to go on with a turn that was cut short: a chat's start then goes on at once.
+    pub goes_on: bool,
     /// Who it stands in for, as the session it starts again after did.
     pub stands_in: Option<StandIn>,
     /// The thread's stops as it was asked for (`Calls::asked`): one counted since starts nothing.
@@ -126,7 +129,7 @@ fn slept_on(
 }
 
 /// A brief being written, once it is.
-async fn written(writing: Work<Result<String, ReadError>>) -> Result<String, SessionError> {
+async fn written(writing: Work<Result<Opening, ReadError>>) -> Result<Opening, SessionError> {
     let written = writing.join().await.done();
     let written = written.unwrap_or_else(|| Err(ReadError::Owed("a brief")));
     Ok(written?)
@@ -228,7 +231,7 @@ impl Core {
         // The coordinator's brief reads the project's records and its copies, and nothing of the session: it is written while
         // the agent starts, which takes longer, so the person's first words to it wait for neither twice.
         let early = matches!(loaded.thread, ThreadContext::Coordinator(_));
-        let mut writing = early.then(|| self.write_brief(loaded.thread.clone(), Why::Start));
+        let mut writing = early.then(|| self.write_brief(loaded.thread.clone(), Why::Start, false));
         let session_id = self.begin(starts, &loaded, &agent.id, &account).await?;
         starts.recorded.open();
         let connecting = Connecting {
@@ -245,7 +248,9 @@ impl Core {
         // session never takes the thread.
         let thread = connecting.thread();
         let writing = writing.take();
-        let writing = writing.unwrap_or_else(|| self.write_brief(thread.clone(), Why::Start));
+        let goes_on = starts.goes_on;
+        let writing =
+            writing.unwrap_or_else(|| self.write_brief(thread.clone(), Why::Start, goes_on));
         let brief = match self.brief_to_take(starts, writing, &call).await {
             Ok(brief) => brief,
             Err(error) => {
@@ -256,14 +261,13 @@ impl Core {
         };
         let taking = Taking {
             brief: Brief {
-                text: brief,
                 closing: match thread {
                     ThreadContext::Reviewer(_) => "Review the change.",
                     _ => "Start on the task.",
                 }
                 .to_owned(),
                 only_for_goal: starts.goal_revision.is_some(),
-                ..Brief::default()
+                ..Brief::from(brief)
             },
             blocked,
             ..Taking::default()
@@ -303,23 +307,24 @@ impl Core {
     async fn brief_to_take(
         &self,
         starts: &Starts,
-        writing: Work<Result<String, ReadError>>,
+        writing: Work<Result<Opening, ReadError>>,
         call: &StartCall,
-    ) -> Result<String, SessionError> {
+    ) -> Result<Opening, SessionError> {
         let agent_id = &starts.asked.agent_id;
         let brief = call.unless_off(agent_id, written(writing)).await?;
         self.goal_holds(starts).await?;
         Ok(brief)
     }
 
-    /// Writes a session's brief, by work of its own.
+    /// Writes what a session starts with, by work of its own.
     pub(super) fn write_brief(
         self: &Arc<Self>,
         thread: ThreadContext,
         why: Why,
-    ) -> Work<Result<String, ReadError>> {
+        goes_on: bool,
+    ) -> Work<Result<Opening, ReadError>> {
         let core = self.clone();
-        let writing = async move { core.briefs.brief_for(&thread, &why).await };
+        let writing = async move { core.briefs.opening_brief(&thread, &why, goes_on).await };
         self.background
             .fork("Sessions.writeBrief", &self.scope, writing)
     }
@@ -329,8 +334,9 @@ impl Core {
         self: &Arc<Self>,
         thread: ThreadContext,
         why: Why,
-    ) -> Result<String, SessionError> {
-        written(self.write_brief(thread, why)).await
+        goes_on: bool,
+    ) -> Result<Opening, SessionError> {
+        written(self.write_brief(thread, why, goes_on)).await
     }
 
     /// Fails where the goal it is started for changed since.

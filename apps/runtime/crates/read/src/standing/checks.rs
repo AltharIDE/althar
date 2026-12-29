@@ -89,8 +89,9 @@ pub fn hands_of(facts: &Facts<'_>, task_id: &str) -> Result<Hands, ReadError> {
     for (outcome, ended, pushed, _, has_checks) in &found {
         let outcome = outcome.as_deref().unwrap_or("none");
         let since = later(Some(ended), pushed.as_deref());
-        running |= outcome == "running"
-            || (outcome == "none" && *has_checks && facts.is_within(since.as_deref(), APPEAR));
+        // Asked whatever they did: the card is worked out again once their moment to show is over.
+        let appearing = facts.is_within(since.as_deref(), APPEAR);
+        running |= outcome == "running" || (outcome == "none" && *has_checks && appearing);
     }
     Ok(Hands {
         seeing: !found.is_empty() && !given,
@@ -345,10 +346,10 @@ fn fixing_on(facts: &Facts<'_>, link: &Link) -> Result<FixingOn, ReadError> {
     };
     let given = counted.len() as i64 > FIX_ROUNDS;
     let open = latest.is_some() && !given && taken_since.is_none() && handed_of(latest).is_none();
-    let appearing = matches!(outcome, None | Some("none")) && link.has_checks && {
-        let since = later(link.ended_at.as_deref(), link.pushed_at.as_deref());
-        facts.is_within(since.as_deref(), APPEAR)
-    };
+    let since_pushed = later(link.ended_at.as_deref(), link.pushed_at.as_deref());
+    // Asked whatever they did, as for its hands: the card is worked out again then.
+    let within = facts.is_within(since_pushed.as_deref(), APPEAR);
+    let appearing = matches!(outcome, None | Some("none")) && link.has_checks && within;
     let failing = outcome == Some("failed")
         && checks
             .get("failed")

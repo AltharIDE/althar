@@ -5,11 +5,12 @@
 use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_connectors::products::{info_of, product_info};
 use althar_git::GitFailed;
+use althar_git::redact::redacted;
 use althar_kit::errors::{
     ChangedSinceSeenWhat, ChangesClosedState, CommandRefusedWhy, DocumentRefusedWhy,
     DraftClosedState, ErrorCode as Code, FolderRefusal, GitSystem, Gone, HostRefusal,
     InstructionsRefusedWhy, LaunchRefusedWhy, MergeReviewRefusedWhy, NoteRefusedWhy,
-    PresetRefusedWhy, ProjectRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
+    PresetRefusedWhy, ProjectRefusal, PushRefusal, RepositoryRefusedWhy, ReviewDraftClosedState,
     RuleOnAnotherListList, TaskRefusal, gone, last_line,
 };
 use althar_record::WriteError;
@@ -17,6 +18,7 @@ use althar_rt_place::agents::tools::SkillActError;
 use althar_rt_place::connections::ConnectionError;
 use althar_rt_store::device::this_device;
 use althar_rt_store::{ActError, ReadError};
+use althar_rt_workflow::failed::{Failed, PushRefused};
 use althar_skills::SkillError;
 use althar_wire::generated::{
     ApiError, ErrorCode, ErrorCodeNotFound, ErrorCodeNotFoundWhat, ErrorCodeSnapshotRequired,
@@ -27,7 +29,7 @@ use althar_words::args::{Folder, Launch};
 use althar_words::words;
 use serde_json::Value;
 
-use crate::{agent_words, connection_words, git_words, session_words, tool_words};
+use crate::{agent_words, change_words, connection_words, git_words, session_words, tool_words};
 
 /// What is said of a failure there are no other words for.
 const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
@@ -334,6 +336,7 @@ fn code_words(code: &Code) -> Option<String> {
         _ => {
             return agent_words::code_words(code)
                 .or_else(|| connection_words::code_words(code))
+                .or_else(|| change_words::code_words(code))
                 .or_else(|| session_words::code_words(code))
                 .or_else(|| tool_words::code_words(code));
         }
@@ -421,12 +424,17 @@ pub(crate) fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box
     // The contract's own type of it: one that didn't read there would be said by its message.
     let said = serde_json::to_value(code).ok();
     // A folder refused says why beside its code too, for a client from before codes to offer what puts it right.
-    let why = match code {
-        Code::FolderRefused { why, .. } => Some(why.as_str().to_owned()),
-        _ => None,
+    // So does a merge that can't be, with what it is about.
+    let (why, detail) = match code {
+        Code::FolderRefused { why, .. } => (Some(why.as_str().to_owned()), None),
+        Code::CantMerge { why, detail, .. } => {
+            (Some(why.as_str().to_owned()), Some(detail.clone()))
+        }
+        _ => (None, None),
     };
     Box::new(ApiError {
         why,
+        detail,
         reason: reason.to_owned(),
         message,
         code: said.and_then(|code| serde_json::from_value(code).ok()),
@@ -455,6 +463,38 @@ pub fn act_failed(tag: &'static str) -> impl Fn(ActError) -> Failure {
             ApiError::new(reason, UNSAID).into()
         }
     }
+}
+
+/// What something of a task's change that wasn't done says, as the window gets it: its code host's refusal, git's, or the
+/// runtime's own.
+pub fn change_failed(tag: &'static str) -> impl Fn(Failed) -> Failure {
+    move |error| match error {
+        Failed::Host(failed) => Failure::Fail(connector_failed(&failed)),
+        Failed::Git(failed) => {
+            tracing::warn!(call = tag, error = %failed, "Git didn't do what a call asked");
+            Failure::Fail(git_failed(&failed))
+        }
+        Failed::Push(refused) => Failure::Fail(push_refused(&refused)),
+        Failed::Refused(words) => ApiError::new("ToolRefused", words).into(),
+        Failed::Unstarted(words) => ApiError::new("SessionFailed", &words).into(),
+        Failed::Act(error) => act_failed(tag)(error),
+    }
+}
+
+/// A push refused: why, beside its code too, and all git said, for Details.
+fn push_refused(refused: &PushRefused) -> Box<ApiError> {
+    let code = change_words::push_refused(refused);
+    let whose = match (refused.why, &refused.sign_in) {
+        (PushRefusal::Forbidden | PushRefusal::Denied, Some(sign_in)) => {
+            Some(change_words::sign_in_refused(refused, sign_in))
+        }
+        _ => None,
+    };
+    let mut error = coded_with(code.tag(), &code, whose);
+    error.why = Some(refused.why.as_str().to_owned());
+    let detail = Some(redacted(&refused.detail));
+    error.detail = detail.filter(|detail| !detail.is_empty());
+    error
 }
 
 /// What a skill's act that wasn't done says, as the window gets it: a refusal in the person's words, as a sentence; a store

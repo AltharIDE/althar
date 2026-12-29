@@ -70,11 +70,13 @@ pub struct Folder {
     pub held_at: Option<String>,
 }
 
-/// The worktree of the repository a pull request is from; the task's first, where the record doesn't say.
+/// The worktree of the repository a pull request is from; the task's first, where the record doesn't say. None where its folder
+/// was switched to another change's branch: what is in it is that one's. With `left`, that folder all the same.
 pub fn worktree_of(
     facts: &Facts<'_>,
     task_id: &str,
     url: &str,
+    left: bool,
 ) -> Result<Option<Folder>, ReadError> {
     let found = first(
         facts.connection,
@@ -83,10 +85,12 @@ pub fn worktree_of(
                 AND s.id <> w.id AND s.reviewing IS NULL) AS stacked
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write'
+              AND (?4 OR NOT EXISTS (SELECT 1 FROM folders a WHERE a.task_id = w.task_id AND a.state = 'away'
+                AND (a.id = w.id OR a.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ?3 LIMIT 1))))
             ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ?3 LIMIT 1) DESC,
               b.created_at, b.rowid
             LIMIT 1",
-        (task_id, &facts.instance.device_id, url),
+        (task_id, &facts.instance.device_id, url, left),
         |row| {
             let folder = Folder {
                 id: row.get(0)?,
@@ -110,7 +114,7 @@ pub fn worktree_of(
 
 /// Since when a change is held by the one it is stacked on, whose commits that wait for Ship it carries: a push sends a
 /// branch's whole history.
-fn held_below(
+pub fn held_below(
     facts: &Facts<'_>,
     task_id: &str,
     above: &str,
@@ -247,7 +251,7 @@ pub fn ahead_of_open(facts: &Facts<'_>, task_id: &str) -> Result<u64, ReadError>
         if !link.listening || !link.is_open() {
             continue;
         }
-        let Some(folder) = worktree_of(facts, task_id, link.url())? else {
+        let Some(folder) = worktree_of(facts, task_id, link.url(), false)? else {
             continue;
         };
         if let Some(Ahead::By(by)) = ahead(facts, &link, folder.path)? {
@@ -273,7 +277,7 @@ pub fn pushing(facts: &Facts<'_>, task_id: &str) -> Result<Vec<(String, Pushing)
     let mut shown: Vec<(String, Pushing)> = Vec::new();
     if first_hold(facts, task_id)?.is_some() {
         for link in links.iter().filter(|link| link.is_open()) {
-            let folder = worktree_of(facts, task_id, link.url())?;
+            let folder = worktree_of(facts, task_id, link.url(), false)?;
             let Some(folder) = folder.filter(|folder| folder.held_at.is_some()) else {
                 continue;
             };
@@ -352,7 +356,8 @@ pub fn shipping(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadE
         facts.connection,
         "SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.remote_fingerprints AS remotes,
               coalesce(w.toward, b.default_base_ref) AS default_base, c.head_commit AS sent, c.branch AS change_branch,
-              l.snapshot, l.listening, w.project_id
+              l.snapshot, l.listening, w.project_id,
+              (SELECT r.path FROM repository_locations r WHERE r.binding_id = b.id AND r.device_id = ?2) AS root
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             LEFT JOIN repository_changes c ON c.id = (SELECT id FROM repository_changes WHERE folder_id = w.id
               AND pull_request_url IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1)
@@ -376,6 +381,7 @@ pub fn shipping(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadE
             Ok(Shipping {
                 folder_id: row.get(0)?,
                 path: row.get::<_, String>(1)?.into(),
+                root: row.get::<_, Option<String>>(12)?.map(PathBuf::from),
                 branch: row.get(2)?,
                 base_commit: row.get(3)?,
                 base_ref: row.get(4)?,

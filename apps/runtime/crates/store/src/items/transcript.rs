@@ -1,24 +1,21 @@
 //! The thread as text (`transcript`, packages/runtime/src/store/threads/threads.ts): what a new agent reads when it takes
 //! over (ADR-005).
 
-use std::collections::BTreeMap;
-
-use althar_agents::connection::{FieldAnswer, QuestionField, answer_words};
 use althar_domain::ThreadItemKind;
 use althar_kit::js;
 use althar_record::json::Json;
 use rusqlite::Connection;
-use serde::Deserialize;
 
 use super::Content;
 use super::change_words::kept_lines_words;
+use super::said_items::{SaidItem, said_items, silent};
 use crate::artifacts::diagnostics::diagnostic_in;
 use crate::reads::{ReadError, rows};
 use crate::tools::brought::brought_tool;
 
 /// Where a line longer than the budget is cut, so each part of it fits: `[…]` says it goes on.
 const CUT: &str = " […]";
-const GOES_ON: &str = "[…] ";
+pub(super) const GOES_ON: &str = "[…] ";
 /// How long the two are together, in JavaScript's units.
 const MARKS: usize = 8;
 
@@ -63,62 +60,17 @@ impl Default for Saying<'_> {
     }
 }
 
-/// An item, with what stands beside it that its line says.
-struct Item {
-    kind: ThreadItemKind,
-    content: String,
-    agent_id: Option<String>,
-    /// What its record says: a task, a draft, a review's draft, or where changes to issues stand.
-    record: Option<String>,
-    asked: Option<String>,
-    asked_state: Option<String>,
-}
-
 /// The thread's lines as text, oldest first, each with the kind of item it says: what [`transcript`] keeps a part of.
 pub fn transcript_lines(
     connection: &Connection,
     thread_id: &str,
     saying: Saying<'_>,
 ) -> Result<Vec<TranscriptLine>, ReadError> {
-    let items = rows(
-        connection,
-        "SELECT i.kind, i.content, s.agent_id,
-        CASE i.kind
-          WHEN 'task' THEN (SELECT k.slug || ': ' || k.title FROM tasks k WHERE k.id = i.subject_id)
-          WHEN 'issue_draft' THEN (SELECT d.title || ' (' || d.state || CASE WHEN d.issue_key IS NULL THEN '' ELSE ', ' || d.issue_key || ' ' || d.issue_url END || ')'
-            FROM issue_drafts d WHERE d.id = i.subject_id)
-          WHEN 'review_draft' THEN (SELECT 'of #' || r.number || ', suggesting ' || r.suggested || ' (' || r.state || CASE WHEN r.review_url IS NULL THEN '' ELSE ', ' || r.review_url END || ')'
-            FROM review_drafts r WHERE r.id = i.subject_id)
-          WHEN 'issue_changes' THEN (SELECT c.state FROM issue_changes c WHERE c.id = i.subject_id)
-        END,
-        a.payload, a.state
-      FROM thread_items i
-      LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
-      LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = i.subject_id
-      WHERE i.thread_id = ?1 AND i.undone_at IS NULL
-        AND (?2 OR NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id AND u.state IN ('queued', 'noted')))
-      ORDER BY i.sequence",
-        (thread_id, saying.waiting),
-        |row| {
-            let kind: String = row.get(0)?;
-            let item = Item {
-                // A kind this version doesn't know says nothing.
-                kind: match kind.parse() {
-                    Ok(kind) => kind,
-                    Err(_) => return Ok(None),
-                },
-                content: row.get(1)?,
-                agent_id: row.get(2)?,
-                record: row.get(3)?,
-                asked: row.get(4)?,
-                asked_state: row.get(5)?,
-            };
-            Ok(Some(item))
-        },
-    )?;
-    let line = |item: Item| {
+    let every = format!("{} ORDER BY i.sequence", said_items(saying.waiting, None));
+    let items = rows(connection, &every, [thread_id], SaidItem::of)?;
+    let line = |item: SaidItem| {
         let kind = item.kind;
-        let said = said(&item, saying.agent);
+        let said = said_in(&item, saying.agent);
         said.into_iter()
             .map(move |text| TranscriptLine { kind, text })
     };
@@ -141,8 +93,11 @@ fn list_in<'a>(content: &'a Json, name: &str) -> &'a [Json] {
 /// What an item says, a line each. It is read through its kind's shape: a field of another shape reads as absent, as it
 /// reads nothing here. A card Althar writes whole that doesn't read whole reads as it was kept, so what it says is read as
 /// far as it goes.
-fn said(item: &Item, agent: Option<&str>) -> Vec<String> {
-    let read = Content::read(item.kind, &item.content);
+pub(super) fn said_in(item: &SaidItem, agent: Option<&str>) -> Vec<String> {
+    if silent(item.kind) {
+        return Vec::new();
+    }
+    let read = Content::read(item.kind, item.content.as_deref().unwrap_or("null"));
     let nothing = Json::Fields(Vec::new());
     let content = read.as_ref().map_or(&nothing, Content::json);
     let text = |name: &str| text_in(content, name);
@@ -255,7 +210,7 @@ fn person_said(content: &Json) -> String {
 }
 
 /// What was asked of the person, and what they answered: an agent that takes the thread over knows both.
-fn question_said(item: &Item, content: &Json, agent: &str) -> Vec<String> {
+fn question_said(item: &SaidItem, content: &Json, agent: &str) -> Vec<String> {
     let kept = list_in(content, "fields");
     let asked = kept.iter().filter_map(|field| field.text_of("question"));
     let asked: Vec<&str> = asked.filter(|question| !question.is_empty()).collect();
@@ -265,23 +220,9 @@ fn question_said(item: &Item, content: &Json, agent: &str) -> Vec<String> {
         asked.join(" / ")
     };
     let line = format!("[{agent} asked the person] {asked}");
-    // The call's payload, which keeps the answers: not an item's.
-    #[derive(Deserialize)]
-    struct Payload {
-        answers: Option<BTreeMap<String, FieldAnswer>>,
-    }
-    let payload = item.asked.as_deref().map(serde_json::from_str::<Payload>);
-    let answers = payload
-        .and_then(Result::ok)
-        .and_then(|payload| payload.answers);
-    match (item.asked_state.as_deref(), answers) {
-        (Some("answered"), Some(answers)) => {
-            let read = |field: &Json| serde_json::from_str::<QuestionField>(&field.text()).ok();
-            let fields: Vec<QuestionField> = kept.iter().filter_map(read).collect();
-            let words = answer_words(&fields, &answers).join(" / ");
-            vec![line, format!("[person answered] {words}")]
-        }
-        (Some("withdrawn"), _) => vec![line, "[not answered]".to_owned()],
+    match (&item.answered, item.asked_state.as_deref()) {
+        (Some(answered), _) => vec![line, format!("[person answered] {answered}")],
+        (None, Some("withdrawn")) => vec![line, "[not answered]".to_owned()],
         _ => vec![line],
     }
 }

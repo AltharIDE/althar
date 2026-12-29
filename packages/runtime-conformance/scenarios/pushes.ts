@@ -1,0 +1,215 @@
+import type { Scenario } from '../src/index'
+import type { ByHand } from '../src/process/home'
+import type { Put } from '../src/scenario/tables'
+
+const token = 'made-up-for-a-test'
+const folders = {
+  api: { git: 'committed', files: { 'README.md': '# api\n' }, remotes: { origin: 'https://github.test/kestrel/api.git' } },
+  // What the harness's GitHub keeps of it: where a push there goes.
+  kestrel: { git: 'started' },
+} as const
+const at = '2026-12-01T09:00:00.000Z'
+const worktree = '$worktrees/api/retry-checkout/api'
+
+/** The person's own git reaches it too. */
+const reached = { git: ['remote', 'set-url', '--push', 'origin', '$made.kestrel'], at: '$made.api' }
+/** A commit made in the task's worktree, of a file that says `text`. */
+const commits = (file: string, text: string, ...how: ReadonlyArray<string>): ReadonlyArray<ByHand> => [
+  { write: `${worktree}/${file}`, text: `${text}\n` },
+  { git: ['add', '-A'], at: worktree },
+  { git: ['commit', '-q', ...how, '-m', text], at: worktree },
+]
+
+/** A project with a task at work in a worktree of its own. */
+const atWork: Scenario['steps'] = [
+  { watch: [] },
+  { call: 'ConnectToken', with: { product: 'github', token }, keep: 'connection' },
+  { call: 'GrantWorkspaceFolder', with: { path: '$made.api' }, keep: 'folder' },
+  { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+  { call: 'SetProjectRules', with: { projectId: '$project.id', expectedRevision: 1, resolveConflicts: false } },
+  { call: 'CreateTask', with: { projectId: '$project.id', title: 'Retry checkout', repositories: ['api'] }, keep: 'task' },
+  { watch: ['$task.threadId'] },
+]
+
+/** Agents' models are known, as they are once anyone looked: what names the reviewer of a change opened. */
+const models: Scenario['steps'][number] = { call: 'GetModels' }
+/** The run its lead would have made of the task, over: what it committed is the person's to open. */
+const ran: ReadonlyArray<Put> = [
+  { into: 'workflow_definitions', row: { id: `wdef_${'1'.repeat(32)}`, name: 'by hand', created_at: at } },
+  {
+    into: 'workflow_versions',
+    row: {
+      id: `wver_${'1'.repeat(32)}`,
+      definition_id: `wdef_${'1'.repeat(32)}`,
+      version: 1,
+      content_hash: '1'.repeat(64),
+      definition: {},
+      created_at: at,
+    },
+  },
+  {
+    into: 'runs',
+    row: {
+      id: `run_${'1'.repeat(32)}`,
+      project_id: '$project.id',
+      task_id: '$task.id',
+      workflow_version_id: `wver_${'1'.repeat(32)}`,
+      policy_id: { lastOf: 'policies' },
+      state: 'succeeded',
+      created_at: at,
+      ended_at: at,
+    },
+  },
+]
+const task = { taskId: '$task.id' }
+/** The harness's GitHub has main as the person's folder does. */
+const started: ReadonlyArray<ByHand> = [
+  { git: ['config', 'receive.denyCurrentBranch', 'ignore'], at: '$made.kestrel' },
+  { git: ['push', '-q', '$made.kestrel', 'main'], at: '$made.api' },
+]
+/** The harness's GitHub has the task's branch on main, and Althar has seen it merge. */
+const merged = (number: number): Scenario['steps'] => [
+  { byHand: [{ git: ['push', '-q', '$made.kestrel', 'HEAD:main'], at: worktree }] },
+  { host: [{ act: 'merge', number }] },
+  { call: 'RefreshTask', with: task },
+]
+
+export const pushes: ReadonlyArray<Scenario> = [
+  {
+    name: 'a task’s branch with no pull request pushed up to what the person saw',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [reached, ...commits('a.txt', 'one')] },
+      { commitAt: worktree, keep: 'one' },
+      { byHand: commits('b.txt', 'two') },
+      { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] } },
+      { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'web', head: '$one' }] }, refused: true },
+      { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '0'.repeat(40) }] }, refused: true },
+      { byHand: commits('b.txt', 'two, again', '--amend') },
+      { commitAt: worktree, keep: 'two' },
+      { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
+      { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$two' }] } },
+      { byHand: commits('c.txt', 'three', '--amend') },
+      { commitAt: worktree, keep: 'three' },
+      { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$three' }] }, refused: true },
+    ],
+  },
+  {
+    name: 'a task’s pull request opened once, pushed to, and the next one opened after it merged with only what came after',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: started },
+      { call: 'OpenChange', with: task, refused: true },
+      { byHand: [reached, ...commits('a.txt', 'one'), { write: `${worktree}/notes.txt`, text: 'not committed\n' }] },
+      { call: 'OpenChange', with: task, refused: true },
+      models,
+      { beside: ran },
+      { call: 'OpenChange', with: task },
+      { call: 'OpenChange', with: task, refused: true },
+      { call: 'MarkReady', with: task },
+      { byHand: commits('b.txt', 'two') },
+      { commitAt: worktree, keep: 'two' },
+      { call: 'Push', with: { taskId: '$task.id', head: '$two' } },
+      ...merged(1),
+      { call: 'OpenChange', with: task, refused: true },
+      { byHand: commits('c.txt', 'three') },
+      { byHand: [{ write: `${worktree}/c.txt`, text: 'not committed\n' }] },
+      { call: 'OpenChange', with: task, refused: true },
+      { byHand: [{ git: ['checkout', '-q', '--', 'c.txt'], at: worktree }] },
+      { call: 'OpenChange', with: task },
+      { call: 'OpenChange', with: task, refused: true },
+      { do: 'advance', ms: 30_000 },
+    ],
+  },
+  {
+    name: 'a task’s folder on a branch looked at, which never goes up as the task’s, and its own sent with no tag beside it',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      { commitAt: worktree, keep: 'one' },
+      models,
+      { beside: ran },
+      { byHand: [{ git: ['checkout', '-q', '-b', 'fix-login'], at: worktree }, ...commits('theirs.txt', 'theirs')] },
+      { call: 'OpenChange', with: task, refused: true },
+      { call: 'PushBranch', with: { taskId: '$task.id', heads: [{ repository: 'api', head: '$one' }] }, refused: true },
+      { byHand: [{ git: ['checkout', '-q', '--detach'], at: worktree }] },
+      { call: 'OpenChange', with: task, refused: true },
+      {
+        byHand: [
+          { git: ['checkout', '-q', 'althar/retry-checkout'], at: worktree },
+          { git: ['config', 'push.followTags', 'true'], at: worktree },
+          { git: ['tag', '-a', 'mine', '-m', 'Mine alone'], at: worktree },
+        ],
+      },
+      { call: 'OpenChange', with: task },
+      { byHand: [{ git: ['checkout', '-q', 'fix-login'], at: worktree }] },
+      { commitAt: worktree, keep: 'theirs' },
+      { call: 'Push', with: { taskId: '$task.id', head: '$theirs' }, refused: true },
+      { byHand: [{ git: ['checkout', '-q', 'althar/retry-checkout'], at: worktree }] },
+      { call: 'Merge', with: { taskId: '$task.id', head: '$theirs' }, refused: true },
+      { call: 'Merge', with: { taskId: '$task.id', head: 'head-1' } },
+      { do: 'advance', ms: 30_000 },
+    ],
+  },
+  {
+    name: 'a task’s pull request the host refused, opened at the next press, closed, and opened again from what came after',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      models,
+      { beside: ran },
+      { host: [{ act: 'fail', method: 'openChange', reason: 'rejected' }] },
+      { call: 'OpenChange', with: task, refused: true },
+      { call: 'OpenChange', with: task },
+      { call: 'ClosePullRequest', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/1', deleteBranch: false } },
+      { call: 'OpenChange', with: task, refused: true },
+      { byHand: commits('b.txt', 'two') },
+      { call: 'OpenChange', with: task },
+      { do: 'advance', ms: 30_000 },
+    ],
+  },
+  {
+    name: 'a task’s pull request rewritten since it was pushed, replaced as the person saw it, and one with someone else’s commit',
+    seed: 'fresh',
+    folders,
+    steps: [
+      ...atWork,
+      { byHand: [...started, reached, ...commits('a.txt', 'one')] },
+      models,
+      { beside: ran },
+      { call: 'OpenChange', with: task },
+      { commitAt: worktree, keep: 'one' },
+      { byHand: commits('a.txt', 'one, again', '--amend') },
+      { commitAt: worktree, keep: 'again' },
+      { call: 'Push', with: { taskId: '$task.id', head: '$again' }, refused: true },
+      { call: 'ReplacePullRequest', with: { taskId: '$task.id', head: '$again', replaces: '$again' }, refused: true },
+      { call: 'ReplacePullRequest', with: { taskId: '$task.id', head: '$again', replaces: '$one' } },
+      { call: 'ReplacePullRequest', with: { taskId: '$task.id', head: '$again', replaces: '$one' } },
+      // Someone else's commit on its branch, made in the person's own folder.
+      {
+        byHand: [
+          { git: ['fetch', '-q', '$made.kestrel', 'althar/retry-checkout'], at: '$made.api' },
+          { git: ['checkout', '-q', 'FETCH_HEAD'], at: '$made.api' },
+          { write: '$made.api/theirs.txt', text: 'theirs\n' },
+          { git: ['add', '-A'], at: '$made.api' },
+          { git: ['commit', '-q', '-m', 'theirs'], at: '$made.api' },
+          { git: ['push', '-q', '$made.kestrel', 'HEAD:althar/retry-checkout'], at: '$made.api' },
+          { git: ['checkout', '-q', 'main'], at: '$made.api' },
+        ],
+      },
+      { byHand: commits('b.txt', 'two') },
+      { commitAt: worktree, keep: 'two' },
+      { call: 'Push', with: { taskId: '$task.id', head: '$two' }, refused: true },
+      { call: 'MergeNote', with: task },
+      { do: 'advance', ms: 30_000 },
+    ],
+  },
+]

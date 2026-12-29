@@ -337,6 +337,8 @@ impl Core {
             payload: fields! {
                 "stopReason" if stop_reason,
                 "errorClass" if outcome.error_class,
+                // Whose stop it was, which Try again reads.
+                "stoppedBy" if ending.end.stopped_by.clone(),
             },
             actor_id: &self.instance.system_id,
             command_id: None,

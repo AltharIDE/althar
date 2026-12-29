@@ -455,6 +455,7 @@ pub struct ErrorsGeneralNoChangeToOpen {
     pub(crate) nothing: fn() -> String,
     pub(crate) uncommitted: fn(&str) -> String,
     pub(crate) conflicts: fn(&str) -> String,
+    pub(crate) elsewhere: fn(&str, &str) -> String,
 }
 impl ErrorsGeneralNoChangeToOpen {
     pub fn working(&self) -> String {
@@ -479,6 +480,11 @@ impl ErrorsGeneralNoChangeToOpen {
 
     pub fn conflicts(&self, files: &str) -> String {
         crate::js::Whole::whole((self.conflicts)(files))
+    }
+
+    /// Its folder is on another branch, or on none (empty): what is there isn't the change's own.
+    pub fn elsewhere(&self, branch: &str, on: &str) -> String {
+        crate::js::Whole::whole((self.elsewhere)(branch, on))
     }
 }
 

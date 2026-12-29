@@ -170,7 +170,7 @@ async fn a_commit_is_made_again_with_its_people_and_times_kept() {
     );
     // A snapshot of a tree is Althar's, on no branch.
     let snapshot = althar
-        .commit_tree(&path, &read.tree, &first, "Snapshot")
+        .commit_tree(&path, &read.tree, &[&first], "Snapshot")
         .await
         .expect("made");
     let read = althar.commit_record(&path, &snapshot).await.expect("read");

@@ -107,6 +107,9 @@ enum HostAct {
     Ready {
         number: u64,
     },
+    Draft {
+        number: u64,
+    },
     Enqueue {
         number: u64,
     },
@@ -207,6 +210,7 @@ impl FakeService {
             HostAct::Close { number } => self.close(number),
             HostAct::Reopen { number } => self.reopen(number),
             HostAct::Ready { number } => self.ready_by_hand(number),
+            HostAct::Draft { number } => self.draft_by_hand(number),
             HostAct::Enqueue { number } => self.enqueue_by_hand(number),
             HostAct::Dequeue { number, why } => self.dequeue(number, why),
             HostAct::Queues {} => self.merge_queue(),
