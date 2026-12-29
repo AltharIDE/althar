@@ -741,6 +741,26 @@
       "rust": ["apps/runtime/crates/place/tests/agents/models.rs"],
       "vectors": ["apps/runtime/crates/place/tests/vectors/models.json"]
     },
+    "packages/runtime/tests/agents/installs/installVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/installs.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/installsNpm.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/installsPinned.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
+    "packages/runtime/tests/agents/installs/installsUnpack.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/agents/installs.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/installs.json"]
+    },
     "packages/runtime/tests/store/threads/clearChat.test.ts": {
       "owed": "Clearing the view, showing what came before it and undoing it are held by the harness (packages/runtime-conformance/scenarios/keeps.ts); forgetting the conversation comes with sessions (R3)."
     },

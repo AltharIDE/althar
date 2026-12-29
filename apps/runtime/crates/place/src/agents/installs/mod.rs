@@ -6,6 +6,10 @@
 //! ready. Nothing is put on the person's PATH, and their own install, where they have one, is always the one that runs.
 
 pub mod downloads;
+mod fetching;
+pub mod install;
+mod keeping;
+mod unpacking;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,6 +24,13 @@ use althar_kit::clock::SharedClock;
 use althar_kit::machine::spawner::Spawner;
 
 use downloads::Downloads;
+pub use fetching::{DOWNLOAD_WITHIN, RELEASE_WITHIN};
+
+/// Hears a download's bytes as they come, and its whole where known.
+pub type Progress = Arc<dyn Fn(u64, Option<u64>) + Send + Sync>;
+
+/// The agents an install of is under way.
+type Set = HashSet<String>;
 
 /// Where an agent stands on this device, for Settings: where its command is, and whether Althar can fetch it.
 #[derive(Clone, Debug)]
@@ -77,7 +88,7 @@ struct Shared {
     options: InstallsOptions,
     /// This computer with nothing on it but what Althar has: no PATH and no usual places.
     bare: Computer,
-    installing: Mutex<HashSet<String>>,
+    installing: Arc<Mutex<Set>>,
     versions: Mutex<HashMap<String, String>>,
     checks: KeyedLock,
 }
@@ -107,7 +118,7 @@ impl Installs {
         Self(Arc::new(Shared {
             options,
             bare,
-            installing: Mutex::default(),
+            installing: Arc::default(),
             versions: Mutex::default(),
             checks: KeyedLock::default(),
         }))
