@@ -17,6 +17,7 @@ import * as Runtime from '../../../src/runtime'
 import { shelve } from '../../../src/workspace/tasks/scratch'
 import { Sessions } from '../../../src/sessions/sessions'
 import { ToolServer, type ToolAccess } from '../../../src/agents/tools/toolServer'
+import { setUpOf } from '../../../src/workspace/launches/setups'
 import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from '../../support/support'
 import { knownModels } from '../../support/knownModels'
 
@@ -180,7 +181,7 @@ describe('a chat’s copy', () => {
       // Made a task, it is work: its copy is set up before its next turn.
       yield* shelve(chat?.taskId ?? '', null, (yield* Instance).personId)
       yield* say('Build it. [lead:finish]')
-      yield* until(setupOf, (rows) => rows[0]?.setup != null)
+      yield* until(setupOf, (rows) => setUpOf(rows[0]?.setup ?? null) !== null)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })

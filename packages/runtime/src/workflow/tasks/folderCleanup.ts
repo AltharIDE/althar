@@ -27,6 +27,8 @@ import { keptEvidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
 import { quickIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
+import { isSettingUp, whileItGoes } from '../../workspace/launches/settingUp'
+import { setUpOf } from '../../workspace/launches/setups'
 import { tearDown } from '../../workspace/launches/teardowns'
 import { Terminals } from '../../workspace/launches/terminals'
 import { change, fact, timestamp } from '../../store/records/records'
@@ -141,8 +143,10 @@ interface Folder {
   readonly repository: string
   /** The commit its work started from; null for one from before those were kept. */
   readonly baseCommit: string | null
-  /** Put back from removal, and not set up again yet. */
-  readonly comingBack: number
+  /** Whether it was put back from removal. */
+  readonly back: number
+  /** How it was set up, as it keeps it (`setUpOf`); null where it never was. */
+  readonly setup: string | null
 }
 
 interface Candidate {
@@ -358,6 +362,9 @@ const tornDown = ({ id, path }: Pick<Folder, 'id' | 'path'>, unreadable: boolean
     const more = (yield* uncommittedWhole(path)).filter((file) => !known.has(file)).length
     if (more > 0) yield* new FolderStayed({ path, reason: `${more} files changed in it as it was torn down` })
   })
+
+/** Whether a folder is coming back: put back, and not set up again yet, unless its setup was cut short. */
+const comingBack = ({ id, back, setup }: Folder) => back === 1 && setUpOf(setup) === null && (setup === null || isSettingUp(id))
 
 /** Keeps a checkout's last commit under `ref`, in the repository it shares its refs with. Fails where it can't. */
 const keep = (checkout: string, ref: string) =>
@@ -595,7 +602,7 @@ export class FolderCleanup extends Context.Service<
           WHERE w.device_id = ${instance.deviceId}`
         const folders = yield* sql<Folder>`
           SELECT w.id, w.task_id, w.project_id, w.path, w.access, w.base_commit, l.path AS repository,
-            (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL) AS coming_back
+            (w.access = 'write' AND w.cleaned_at IS NOT NULL) AS back, w.setup
           FROM folders w
           JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
           JOIN repository_bindings b ON b.id = w.binding_id
@@ -691,7 +698,7 @@ export class FolderCleanup extends Context.Service<
           const working = (yield* sessions.onTasks).some(
             (session) => session.taskId === candidate.taskId && (session.turnRunning || session.background),
           )
-          return working || candidate.folders.some((folder) => folder.comingBack === 1)
+          return working || candidate.folders.some(comingBack)
         })
 
       /** Opened from Althar within the day. */
@@ -866,46 +873,51 @@ export class FolderCleanup extends Context.Service<
       const removeFolders = (candidate: Candidate, unreadable: boolean, why: Why, bytes: number | null, actorId: ActorId) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          for (const folder of candidate.folders) {
-            const kept = (checkout: string, ref: string) => {
-              if (!isWorktreeOf(checkout, folder.repository))
-                return unreadable ? Effect.void : Effect.fail(new FolderStayed({ path: checkout }))
-              return unreadable ? Effect.ignore(keep(checkout, ref)) : keep(checkout, ref)
-            }
-            // What a removal that stopped half way left of it goes first.
-            yield* erase(asideOf(folder.path))
-            if (folder.access === 'write') {
-              const copy = reviewCopyOf(folder.path)
-              yield* erase(asideOf(copy))
-              if (there(folder.path)) {
-                yield* tornDown(folder, unreadable)
-                // Its last commit is kept, so its changes still read and it comes back from there; its branch stays.
-                yield* kept(folder.path, `${KEPT}${folder.id}`)
-                if (there(copy)) {
-                  yield* kept(copy, `${KEPT}${folder.id}-review`)
-                  yield* take(copy, isWorktreeOf(copy, folder.repository) ? folder.repository : null)
-                }
-                yield* take(folder.path, isWorktreeOf(folder.path, folder.repository) ? folder.repository : null)
-              }
-              // Where a folder was gone before its git knew.
-              for (const path of [copy, folder.path]) yield* Effect.ignore(forgetGone(folder.repository, path))
-            } else yield* take(folder.path, null)
-            yield* sql.withTransaction(
+          // Each once its setup is stopped, as one still under way would start things after it was torn down.
+          for (const folder of candidate.folders)
+            yield* whileItGoes(
+              folder.id,
               Effect.gen(function* () {
-                const at = yield* timestamp
-                const revision = yield* change('folders', folder.id, { state: 'cleaned', cleanedAt: at })
-                yield* fact({
-                  projectId: folder.projectId,
-                  aggregateType: 'folder',
-                  aggregateId: folder.id,
-                  revision,
-                  type: 'folder.cleaned',
-                  payload: { why, bytes },
-                  actorId,
-                })
+                const kept = (checkout: string, ref: string) => {
+                  if (!isWorktreeOf(checkout, folder.repository))
+                    return unreadable ? Effect.void : Effect.fail(new FolderStayed({ path: checkout }))
+                  return unreadable ? Effect.ignore(keep(checkout, ref)) : keep(checkout, ref)
+                }
+                // What a removal that stopped half way left of it goes first.
+                yield* erase(asideOf(folder.path))
+                if (folder.access === 'write') {
+                  const copy = reviewCopyOf(folder.path)
+                  yield* erase(asideOf(copy))
+                  if (there(folder.path)) {
+                    yield* tornDown(folder, unreadable)
+                    // Its last commit is kept, so its changes still read and it comes back from there; its branch stays.
+                    yield* kept(folder.path, `${KEPT}${folder.id}`)
+                    if (there(copy)) {
+                      yield* kept(copy, `${KEPT}${folder.id}-review`)
+                      yield* take(copy, isWorktreeOf(copy, folder.repository) ? folder.repository : null)
+                    }
+                    yield* take(folder.path, isWorktreeOf(folder.path, folder.repository) ? folder.repository : null)
+                  }
+                  // Where a folder was gone before its git knew.
+                  for (const path of [copy, folder.path]) yield* Effect.ignore(forgetGone(folder.repository, path))
+                } else yield* take(folder.path, null)
+                yield* sql.withTransaction(
+                  Effect.gen(function* () {
+                    const at = yield* timestamp
+                    const revision = yield* change('folders', folder.id, { state: 'cleaned', cleanedAt: at })
+                    yield* fact({
+                      projectId: folder.projectId,
+                      aggregateType: 'folder',
+                      aggregateId: folder.id,
+                      revision,
+                      type: 'folder.cleaned',
+                      payload: { why, bytes },
+                      actorId,
+                    })
+                  }),
+                )
               }),
             )
-          }
           // Its own folder, its worktrees gone, and only one that is its alone: by hand with whatever its agents wrote there,
           // which the person was told goes; by itself only once nothing is left in it but tools' state and placeholders. Either
           // only here, under its folder's lock with its agents, runs and terminals stopped, so nothing writes in it meanwhile.

@@ -11,10 +11,11 @@ import { redact } from '../../store/artifacts/diagnostics'
 import { RuntimeConfig } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
 import { taskWorker } from '../../store/plans/workerExecution'
+import { change, fact } from '../../store/records/records'
 import { addItem } from '../../store/threads/threads'
 import { workerCalled } from '../workers/workerRun'
 import { recordedOf } from './recordedSetup'
-import { lineOf, runLine } from './setups'
+import { lineOf, runLine, type SetUp, setUpOf } from './setups'
 
 /*
  * A task's folder torn down the way it was set up, just before it goes
@@ -78,9 +79,10 @@ export const tearDown = (folderId: string) =>
       within: string | null
       name: string
       recorded: string | null
+      setup: string
       threadId: string | null
     }>`
-      SELECT w.project_id, w.task_id, w.binding_id, w.path AS worktree, b.folder AS within, b.display_name AS name, b.recorded_setup AS recorded,
+      SELECT w.project_id, w.task_id, w.setup, w.binding_id, w.path AS worktree, b.folder AS within, b.display_name AS name, b.recorded_setup AS recorded,
         (SELECT t.id FROM threads t WHERE t.task_id = w.task_id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
       FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.id = ${folderId} AND w.device_id = ${instance.deviceId} AND w.kind IS NULL AND w.made_by IS NULL
@@ -99,6 +101,25 @@ export const tearDown = (folderId: string) =>
     const folder = one.within === null ? one.worktree : join(one.worktree, one.within)
     // Gone already, as one deleted by hand: there is nowhere to run it.
     if (!existsSync(folder)) return false
+    // From here on it is set up no more, whether it goes, stays or Althar quits meanwhile: work in it again sets it up first.
+    const setUp = setUpOf(one.setup)
+    if (setUp !== null) {
+      const undoing: SetUp = { ...setUp, unfinished: true }
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const revision = yield* change('folders', folderId, { setup: JSON.stringify(undoing) })
+          yield* fact({
+            projectId: one.projectId,
+            aggregateType: 'folder',
+            aggregateId: folderId,
+            revision,
+            type: 'folder.tearing_down',
+            payload: {},
+            actorId: instance.systemId,
+          })
+        }),
+      )
+    }
     const shown = teardown.join('\n')
     const ran = yield* runLine({
       projectId: one.projectId,
@@ -123,9 +144,7 @@ export const tearDown = (folderId: string) =>
         details: ran.printed === '' ? shown : `${shown}\n\n${ran.printed}`,
       })
     return true
-  }).pipe(
-    Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not tear down a task’s folder before it went', cause), true)),
-  )
+  }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not tear down a task’s folder before it went', cause), true)))
 
 /**
  * Says in each task's thread a teardown its worker ran as it let the task's folder go (ADR-103) that didn't go through, as one

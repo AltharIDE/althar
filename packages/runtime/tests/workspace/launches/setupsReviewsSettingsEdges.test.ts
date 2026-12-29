@@ -20,7 +20,7 @@ import { timestamp } from '../../../src/store/records/records'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { Setups } from '../../../src/workspace/launches/setups'
+import { setUpOf, Setups } from '../../../src/workspace/launches/setups'
 import { callTool, copiedAs, items, repository, runtime, until } from '../../support/support'
 import { copyInto } from '../../../src/workspace/launches/fromCheckout'
 import {
@@ -614,7 +614,7 @@ describe('a task whose lead works on a worker, or whose worktree is gone', () =>
       const { task, lead } = yield* taskIn(repository())
       yield* until(
         sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${task.taskId}`,
-        (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
+        (rows) => rows.length > 0 && rows.every((one) => setUpOf(one.setup) !== null),
       )
       yield* onWorker(task.taskId)
       const told = yield* (yield* Setups).told(task.taskId)
@@ -678,7 +678,7 @@ describe('a setup the person emptied', () => {
       const { project, task, lead } = yield* taskIn(repository())
       yield* until(
         sql<{ setup: string | null }>`SELECT setup FROM folders WHERE task_id = ${task.taskId}`,
-        (rows) => rows.length > 0 && rows.every((one) => one.setup !== null),
+        (rows) => rows.length > 0 && rows.every((one) => setUpOf(one.setup) !== null),
       )
       const projects = yield* Projects
       const [binding] = yield* projects.repositories(project.projectId)

@@ -99,6 +99,7 @@ import { startOf } from '../../workspace/projects/startsFrom'
 import { TITLE_LENGTH } from '../../store/threads/taskTitle'
 import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
+import { whileItGoes } from '../../workspace/launches/settingUp'
 import { tearDown } from '../../workspace/launches/teardowns'
 import { midwayOf } from '../../workspace/worktrees/checkouts'
 import { removeWorktree } from '../../workspace/worktrees/removal'
@@ -1851,19 +1852,22 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       // Its folder goes and its row says so with nothing bringing the folder back between (`withFolder`).
       yield* withFolder(
         taskId,
-        Effect.gen(function* () {
-          if (from.path !== into.path) {
-            const root = (yield* git(from.path, 'rev-parse', '--git-common-dir').pipe(Effect.orElseSucceed(() => ''))).replace(
-              /\/\.git$/,
-              '',
-            )
-            // What its setup started outside it is undone first, in it, as its repository's teardown says.
-            // What it writes there meanwhile is committed: its branch stays.
-            if (yield* tearDown(from.id)) yield* commitLeftIn(from, 'Work in progress, as its folder was torn down')
-            yield* removeWorktree(root === '' ? into.path : root, from.path)
-          }
-          yield* goneRow(from, 'folder.joined', { into: into.id, commits: own.length }, actorId)
-        }),
+        whileItGoes(
+          from.id,
+          Effect.gen(function* () {
+            if (from.path !== into.path) {
+              const root = (yield* git(from.path, 'rev-parse', '--git-common-dir').pipe(Effect.orElseSucceed(() => ''))).replace(
+                /\/\.git$/,
+                '',
+              )
+              // What its setup started outside it is undone first, in it, as its repository's teardown says.
+              // What it writes there meanwhile is committed: its branch stays.
+              if (yield* tearDown(from.id)) yield* commitLeftIn(from, 'Work in progress, as its folder was torn down')
+              yield* removeWorktree(root === '' ? into.path : root, from.path)
+            }
+            yield* goneRow(from, 'folder.joined', { into: into.id, commits: own.length }, actorId)
+          }),
+        ),
       )
       const named = from.name ?? from.branch
       yield* lineIn(
@@ -1908,34 +1912,37 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       // between (`withFolder`).
       yield* withFolder(
         taskId,
-        Effect.gen(function* () {
-          if (left !== undefined) {
-            yield* git(row.path, 'switch', '--quiet', left.branch)
-            const sql = yield* SqlClient.SqlClient
-            yield* sql.withTransaction(
-              Effect.gen(function* () {
-                const revision = yield* change('folders', left.id, { state: 'ready' })
-                yield* fact({
-                  projectId: left.projectId,
-                  aggregateType: 'folder',
-                  aggregateId: left.id,
-                  revision,
-                  type: 'folder.back',
-                  payload: { from: row.id },
-                  actorId,
-                })
-              }),
-            )
-          } else {
-            const root = (yield* git(row.path, 'rev-parse', '--git-common-dir').pipe(Effect.orElseSucceed(() => ''))).replace(
-              /\/\.git$/,
-              '',
-            )
-            if (yield* tearDown(row.id)) yield* commitLeftIn(row, 'Work in progress, as its folder was torn down')
-            yield* removeWorktree(root, row.path)
-          }
-          yield* goneRow(row, 'folder.dropped', { committed }, actorId)
-        }),
+        whileItGoes(
+          row.id,
+          Effect.gen(function* () {
+            if (left !== undefined) {
+              yield* git(row.path, 'switch', '--quiet', left.branch)
+              const sql = yield* SqlClient.SqlClient
+              yield* sql.withTransaction(
+                Effect.gen(function* () {
+                  const revision = yield* change('folders', left.id, { state: 'ready' })
+                  yield* fact({
+                    projectId: left.projectId,
+                    aggregateType: 'folder',
+                    aggregateId: left.id,
+                    revision,
+                    type: 'folder.back',
+                    payload: { from: row.id },
+                    actorId,
+                  })
+                }),
+              )
+            } else {
+              const root = (yield* git(row.path, 'rev-parse', '--git-common-dir').pipe(Effect.orElseSucceed(() => ''))).replace(
+                /\/\.git$/,
+                '',
+              )
+              if (yield* tearDown(row.id)) yield* commitLeftIn(row, 'Work in progress, as its folder was torn down')
+              yield* removeWorktree(root, row.path)
+            }
+            yield* goneRow(row, 'folder.dropped', { committed }, actorId)
+          }),
+        ),
       )
       for (const pulled of yield* pulledOf(row.id))
         if (pulled.state === 'open') yield* stopListening(taskId, pulled.url).pipe(Effect.ignore)

@@ -9,6 +9,7 @@ import { RuntimeConfig } from '../../store/instance/config'
 import { contained } from '../../store/instance/failures'
 import { Launches } from '../../workspace/launches/launches'
 import { ALTHAR, type Listed, listProcesses, marksOf, ownersOf, RUN, sameProcess, WORKER, workIn } from '../../kit/machine/machine'
+import { stopSetups } from '../../workspace/launches/settingUp'
 import { Sessions } from '../../sessions/sessions'
 import { stopProcesses } from '../../kit/machine/stopping'
 import { addItem } from '../../store/threads/threads'
@@ -227,7 +228,11 @@ export class LeftBehind extends Context.Service<
             ORDER BY created_at, rowid`
           const stuck = (yield* Effect.forEach(threads, (thread) => stopAgent(taskId, thread.id), { concurrency: 'unbounded' })).flat()
           // Its runs from before it settled, not if it opened again while its agents' turns ended.
-          if ((yield* settledNow(taskId)) !== undefined) yield* launches.stopAll(task.projectId, taskId, at)
+          if ((yield* settledNow(taskId)) !== undefined) {
+            // Its folders' setups first, which a run that starts waits for: what they started is torn down as each folder goes.
+            yield* stopSetups({ taskId })
+            yield* launches.stopAll(task.projectId, taskId, at)
+          }
           // Whatever still carries the task, as a server that left its agent's group: not if it opened again meanwhile.
           const work = `task:${taskId}`
           const outlived =

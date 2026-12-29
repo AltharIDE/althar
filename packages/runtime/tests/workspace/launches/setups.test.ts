@@ -14,7 +14,7 @@ import { Projects } from '../../../src/workspace/projects/projects'
 import { installedIn, installIn, runOf, setupIn } from '../../../src/kit/machine/runCommand'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
-import { lastLinesOf, type SetUp, Setups, shellFor, toldOf } from '../../../src/workspace/launches/setups'
+import { lastLinesOf, type SetUp, setUpOf, Setups, shellFor, toldOf } from '../../../src/workspace/launches/setups'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { clonesHere, items, repository, runtime, until } from '../../support/support'
 
@@ -139,7 +139,7 @@ const foldersOf = (taskId: string) =>
       path: string
       setup: string | null
     }>`SELECT path, setup FROM folders WHERE task_id = ${taskId} ORDER BY rowid`
-    return rows.map((row) => ({ path: row.path, setup: row.setup === null ? null : (JSON.parse(row.setup) as SetUp) }))
+    return rows.map((row) => ({ path: row.path, setup: setUpOf(row.setup) }))
   })
 
 /** Waits until each of a task's worktrees has been set up. */
