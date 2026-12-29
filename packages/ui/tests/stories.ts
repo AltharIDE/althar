@@ -32,6 +32,8 @@ const BROWSER_ONLY = new Set<string>([
   'thread/TaskFace/TaskFace.stories.tsx#ScrolledUpWithTwoPillsDark',
   'thread/TaskFace/TaskFace.stories.tsx#ScrolledUpWrapped',
   'thread/TaskFace/TaskFace.stories.tsx#ScrolledUpWrappedDark',
+  'thread/TaskFace/TaskFace.stories.tsx#TypingALongDraft',
+  'thread/TaskFace/TaskFace.stories.tsx#TypingALongDraftInPart',
   'primitives/Fold/Fold.stories.tsx#Opening',
   'thread/Snippet/Snippet.stories.tsx#ShowingAll',
   'thread/WorkedFor/WorkedFor.stories.tsx#Opening',

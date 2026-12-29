@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react'
+import { useId } from 'react'
 
 import { type Words, words } from '@althar/words'
 
@@ -56,19 +56,10 @@ export function Instructions({ value, changed, onChange, onSave, onCancel, limit
   const t = { ...instructionsText, ...text }
   const errorId = useId()
   const lengthId = useId()
-  const field = useRef<HTMLTextAreaElement>(null)
   const page = useInSettingsPage()
   const left = limit - value.length
-  // As tall as what is in it, from a few lines.
-  useLayoutEffect(() => {
-    const at = field.current
-    if (at === null) return
-    at.style.height = 'auto'
-    at.style.height = `${at.scrollHeight + 2}px`
-  }, [value])
   const area = (
     <FieldArea
-      ref={field}
       aria-label={t.field}
       aria-describedby={error === undefined ? lengthId : `${lengthId} ${errorId}`}
       invalid={error !== undefined}

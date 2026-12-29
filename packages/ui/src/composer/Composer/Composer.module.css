@@ -28,6 +28,8 @@
 .composer textarea {
   display: block;
   width: 100%;
+  /* as tall as its words, by the browser: measuring it by hand would shrink it for a moment, and move the thread over it */
+  field-sizing: content;
   min-height: 22px;
   max-height: 200px;
   resize: none;

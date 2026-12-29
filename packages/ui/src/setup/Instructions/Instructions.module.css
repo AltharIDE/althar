@@ -4,8 +4,10 @@
   gap: 8px;
 }
 
+/* As tall as what is in it, from five lines: sized by the browser, as measuring it by hand would move the page it is on. */
 .field {
-  min-height: 0;
+  field-sizing: content;
+  min-height: calc(5lh + 14px);
   max-height: 480px;
   resize: none;
   font-size: 13.5px;
@@ -55,6 +57,7 @@
 .panel .field,
 .panel .field:hover,
 .panel .field:focus {
+  min-height: calc(5lh + 17px);
   padding: 13px 16px 4px;
   border-radius: 12px 12px 0 0;
   background: none;

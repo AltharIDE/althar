@@ -196,13 +196,6 @@ function Editor({
     at.focus()
     at.setSelectionRange(at.value.length, at.value.length)
   }, [])
-  // As tall as what is in it.
-  useLayoutEffect(() => {
-    const at = field.current
-    if (at === null) return
-    at.style.height = 'auto'
-    at.style.height = `${at.scrollHeight + 2}px`
-  }, [draft])
   const save = () => {
     if (kept !== '') onSave(kept)
   }

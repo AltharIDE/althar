@@ -41,6 +41,9 @@ import type { ComposerHistory, ComposerTyping } from './history'
 /* Bars at rest, for a transcriber that does not report levels. */
 const QUIET: readonly number[] = Array.from({ length: 12 }, () => 0)
 
+/* Where the browser sizes the field to its words itself (Composer.module.css). An older one, which may still open the site, is measured for. */
+const SIZES_ITSELF = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')
+
 export interface Dictation {
   /** Time so far while dictating, formatted (0:04); null when not dictating. */
   elapsed: string | null
@@ -498,7 +501,8 @@ export function Composer({
 
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return
+    // Never measured where it needn't be: at `auto` the composer is a row high for a moment, and the thread over it, taller for it, loses its place.
+    if (!el || SIZES_ITSELF) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
     /* the words arriving draw over the field in its grid cell: measure again when they come and go, not only when the text changes */
