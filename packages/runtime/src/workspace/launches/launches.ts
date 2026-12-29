@@ -1165,43 +1165,49 @@ export class Launches extends Context.Service<
                   const run = chosen === undefined ? null : runOfKept(chosen, binding, copy)
                   if (chosen === undefined || run === null)
                     return yield* launchRefused({ why: 'no_way_to_run', repositories: [binding.name], on: fetched.label })
-                  const running = yield* goingOn(
-                    (launch) => launch.branch === fetched.label && launch.bindingId === binding.id && launch.runnableId === chosen.id,
+                  // One at a time as what it was fetched as too: `12`, `#12` and its link are one pull request.
+                  return yield* startLocks.withLock(
+                    `${input.projectId}:${binding.id}:fetched:${fetched.label}`,
+                    Effect.gen(function* () {
+                      const running = yield* goingOn(
+                        (launch) => launch.branch === fetched.label && launch.bindingId === binding.id && launch.runnableId === chosen.id,
+                      )
+                      if (running !== undefined) {
+                        yield* removeCopy(copy)
+                        return shown(running)
+                      }
+                      // One of it that ended by itself goes as this one starts, as on the default branch.
+                      for (const ended of launches.values())
+                        if (
+                          ended.branch === fetched.label &&
+                          ended.bindingId === binding.id &&
+                          ended.runnableId === chosen.id &&
+                          ended.ended !== null
+                        )
+                          forget(ended)
+                      return yield* launchIn({
+                        id,
+                        projectId: input.projectId,
+                        taskId: null,
+                        threadId: input.threadId,
+                        kept: chosen,
+                        binding,
+                        run,
+                        folder: within(binding, copy),
+                        where: fetched.label,
+                        branch: {
+                          label: fetched.label,
+                          commit: fetched.commit,
+                          // Run again, it fetches afresh what was asked for: the branch, or the pull request, whatever its branch is by then.
+                          ref:
+                            fetched.pullRequest === null
+                              ? { kind: 'branch', which: fetched.branch ?? fetched.label }
+                              : { kind: 'pull_request', which: String(fetched.pullRequest.number) },
+                        },
+                        copy,
+                      })
+                    }),
                   )
-                  if (running !== undefined) {
-                    yield* removeCopy(copy)
-                    return shown(running)
-                  }
-                  // One of it that ended by itself goes as this one starts, as on the default branch.
-                  for (const ended of launches.values())
-                    if (
-                      ended.branch === fetched.label &&
-                      ended.bindingId === binding.id &&
-                      ended.runnableId === chosen.id &&
-                      ended.ended !== null
-                    )
-                      forget(ended)
-                  return yield* launchIn({
-                    id,
-                    projectId: input.projectId,
-                    taskId: null,
-                    threadId: input.threadId,
-                    kept: chosen,
-                    binding,
-                    run,
-                    folder: within(binding, copy),
-                    where: fetched.label,
-                    branch: {
-                      label: fetched.label,
-                      commit: fetched.commit,
-                      // Run again, it fetches afresh what was asked for: the branch, or the pull request, whatever its branch is by then.
-                      ref:
-                        fetched.pullRequest === null
-                          ? { kind: 'branch', which: fetched.branch ?? fetched.label }
-                          : { kind: 'pull_request', which: String(fetched.pullRequest.number) },
-                    },
-                    copy,
-                  })
                 }).pipe(Effect.onError(() => removeCopy(copy)))
               }),
             )

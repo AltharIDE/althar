@@ -165,6 +165,22 @@ describe('running a branch or a pull request', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('runs a pull request once, asked for at once by its number and by its number with a hash', () =>
+    Effect.gen(function* () {
+      const launches = yield* Launches
+      const { path } = withRemote()
+      const { projectId } = yield* open(path)
+      const started = yield* Effect.all(
+        ['7', '#7', ' 7'].map((which) => launches.start({ projectId, taskId: null, threadId: null, ref: { kind: 'pull_request', which } })),
+        { concurrency: 'unbounded' },
+      )
+      assert.lengthOf(yield* launches.ofProject(projectId), 1)
+      assert.strictEqual(new Set(started.map((one) => one.id)).size, 1)
+      assert.lengthOf(yield* copiesOf, 1)
+      yield* launches.stop(started[0]?.id ?? '')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.effect('refuses a branch the remote hasn’t got, naming those like it, and leaves no copy', () =>
     Effect.gen(function* () {
       const launches = yield* Launches
