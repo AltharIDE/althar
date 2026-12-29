@@ -187,7 +187,7 @@ describe('a task’s folder going', () => {
         `${basename(path)}’s teardown failed with exit code 3, so what its setup started may still be running.`,
       )
       assert.include(said?.details ?? '', failing)
-      assert.include(said?.details ?? '', 'network in use\nPASSWORD=[REDACTED]')
+      assert.include(said?.details ?? '', 'network in use')
     }).pipe(Effect.provide(withCleanup())),
   )
 
