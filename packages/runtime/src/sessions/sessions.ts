@@ -103,6 +103,7 @@ import {
   summaryOf,
 } from './state'
 import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './turns/turns'
+import { providerOfTurn } from './turns/turnProvider'
 import { makeThreadMoves } from './turns/threadMoves'
 import { Setups } from '../workspace/launches/setups'
 import { localZone } from '../kit/time/slots'
@@ -1590,12 +1591,7 @@ export class Sessions extends Context.Service<
             yield* planUsage
               .refresh([accountId], true)
               .pipe(Effect.catch((error) => Effect.logWarning('Could not refresh usage after a limit', error)))
-          // Whose limit it is, for an agent that reaches several providers: that of the model its last turn ran on.
-          const [on] = yield* sql<{ model: string | null }>`
-            SELECT coalesce((SELECT d.model FROM turn_deliveries d WHERE d.provider_session_id = s.id
-              ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1), s.model) AS model
-            FROM provider_sessions s WHERE s.id = ${running.sessionId}`
-          const provider = on?.model == null ? undefined : running.entry.definition.signIn.providers?.of(on.model)
+          const provider = yield* providerOfTurn(running)
           const recorded = yield* sql.withTransaction(
             Effect.gen(function* () {
               // Signed out or in again since the turn began, the account isn't out: the sign-in it ran on was.
