@@ -66,17 +66,19 @@ pub fn has_unshipped(
 /// How long after a turn of a task's ended the next is taken to be starting.
 const BETWEEN_AGENTS: i64 = 30_000;
 
-/// The worktree a task's pull request is from, the task's first where the record doesn't say: whether what is beneath it
+/// The worktree a task's pull request is from, the task's first where the record doesn't say, and none where it was switched
+/// to another change's branch, but with `left`: whether what is beneath it
 /// waits for Ship is asked of git, as [`built_nothing`] is.
 pub fn worktree_of(
     connection: &Connection,
     reading: &Reading,
     task_id: &str,
     url: &str,
+    left: bool,
 ) -> Result<Option<Folder>, ReadError> {
     let now = reading.clock.now_millis();
     let facts = facts::Facts::new(connection, &reading.instance, now, &reading.asked, true);
-    branches::worktree_of(&facts, task_id, url)
+    branches::worktree_of(&facts, task_id, url, left)
 }
 
 /// Whether what is beneath one of a task's worktrees waits for Ship, whose commits it carries: asked of git, as

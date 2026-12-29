@@ -311,9 +311,11 @@ impl Runtime {
             local,
             background: background.clone(),
             scope: scope.child(),
+            after_open: after_open.clone(),
         });
         changes.reconcile().await;
         changes.begin();
+        changes.sweep();
         let person_home = std::env::home_dir().unwrap_or_default();
         let services = Services {
             queries,

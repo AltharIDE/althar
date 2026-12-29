@@ -262,6 +262,14 @@ export const pullRequests: ReadonlyArray<Scenario> = [
       { call: 'MarkReady', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/1' }, command: 'ready' },
       { call: 'MarkReady', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/1' }, command: 'ready' },
       { call: 'MarkReady', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/1' } },
+      // Put back in draft there since, marking it ready again is another mark; ready there by then, none is.
+      { host: [{ act: 'draft', number: 1 }] },
+      { do: 'advance', ms: 30_000 },
+      { call: 'MarkReady', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/1' } },
+      { host: [{ act: 'draft', number: 1 }] },
+      { do: 'advance', ms: 30_000 },
+      { host: [{ act: 'ready', number: 1 }] },
+      { call: 'MarkReady', with: { taskId: '$task.id', url: 'https://github.test/kestrel/api/pull/1' } },
       { call: 'Push', with: { taskId: '$task.id', head: 'f'.repeat(40) }, refused: true },
       { call: 'MergeNote', with: { taskId: '$task.id' }, refused: true },
       {

@@ -4,6 +4,7 @@
 //! looked for with what a pull request goes into.
 
 mod ahead;
+mod branch_moves;
 mod branches;
 pub mod checks;
 mod closing;
@@ -11,6 +12,7 @@ mod describing;
 pub mod follow_up_words;
 pub(crate) mod heard;
 mod holding;
+mod its_branch;
 pub mod keeping;
 mod kept;
 pub mod lead;
@@ -39,7 +41,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use althar_git::Git;
-use althar_kit::background::{Background, KeyedLock, Queue, Scope, contained};
+use althar_kit::background::{AfterOpen, Background, KeyedLock, Queue, Scope, contained};
 use althar_kit::clock::SharedClock;
 use althar_kit::errors::{CommandRefusedWhy, ErrorCode};
 use althar_record::{Cause, Ledger};
@@ -82,6 +84,8 @@ pub struct Parts {
     pub background: Background,
     /// What a merge begun in a folder is finished in.
     pub scope: Scope,
+    /// What waits for the first screen.
+    pub after_open: AfterOpen,
     /// This launch, for what is done outside Althar.
     pub launch_id: String,
     /// The agents Althar runs, whose credit a commit sent has none of.
@@ -136,6 +140,7 @@ impl Changes {
             lead: parts.lead,
             background: parts.background,
             scope: parts.scope,
+            after_open: parts.after_open,
             outside,
             every,
             locks: KeyedLock::default(),
@@ -177,6 +182,18 @@ impl Changes {
                 }
             }
         });
+    }
+
+    /// At launch, once the first screen is there: a worktree's move onto its next pull request's branch that a stop left
+    /// unrecorded is taken up, then what a turn cut short by the stop committed is held for Ship, as its end would have.
+    pub fn sweep(&self) {
+        let (inner, listening) = (self.0.clone(), &self.0.listening);
+        let gate = listening.after_open.clone();
+        let sweeping = async move {
+            inner.listening.take_all_up().await;
+            inner.listening.hold_after_restart().await;
+        };
+        (listening.background).after_open("Changes.sweep", &listening.scope, gate, sweeping);
     }
 
     /// At launch: what an earlier one was doing outside Althar when it stopped is uncertain.

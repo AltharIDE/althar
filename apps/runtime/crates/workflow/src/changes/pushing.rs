@@ -196,6 +196,7 @@ impl Listening {
         if !is_commit(seen) {
             return Err(changed(Some(ChangedSinceSeenWhat::Branch)));
         }
+        self.bases_found(task_id).await?;
         self.hold_before_push(task_id).await?;
         let of = self.pushing_to(task_id, url).await?;
         if of.folder.held_at.is_some() {

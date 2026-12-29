@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use althar_connectors::dates::date_parse;
 use althar_connectors::errors::Reason;
 use althar_git::Git;
-use althar_kit::background::{Background, KeyedLock, Scope, contained};
+use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope, contained};
 use althar_kit::clock::SharedClock;
 use althar_record::rusqlite::Connection;
 use althar_record::{Cause, Ledger};
@@ -112,6 +112,7 @@ pub(super) struct Listening {
     pub lead: Arc<dyn Lead>,
     pub background: Background,
     pub scope: Scope,
+    pub after_open: AfterOpen,
     pub outside: Outside,
     /// What crediting a branch before it is sent stands on: the agents' names, and what it made of commits before.
     pub agents: Agents,
@@ -173,16 +174,26 @@ impl Listening {
         self.reads.run(Lane::Background, read).await
     }
 
-    /// The task's folder a pull request is from.
+    /// The task's folder a pull request is from; none where it was switched to another change's branch.
     pub(super) async fn worktree_of(
         &self,
         task_id: &str,
         url: &str,
     ) -> Result<Option<Folder>, ReadError> {
+        self.folder_of(task_id, url, false).await
+    }
+
+    /// As `worktree_of`, and with `left` that folder all the same.
+    pub(super) async fn folder_of(
+        &self,
+        task_id: &str,
+        url: &str,
+        left: bool,
+    ) -> Result<Option<Folder>, ReadError> {
         let (task, url) = (task_id.to_owned(), url.to_owned());
         self.queries
             .read_cards(Lane::Background, move |connection, reading| {
-                worktree_of(connection, reading, &task, &url)
+                worktree_of(connection, reading, &task, &url, left)
             })
             .await
     }

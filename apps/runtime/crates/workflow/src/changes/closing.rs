@@ -46,11 +46,20 @@ impl Listening {
         }
         let (host, repository) = (on.host.as_ref(), &on.repository);
         let read = host.change(repository, on.seen.number(), false).await?;
-        let request = fields! { "number" => on.seen.number().0 };
-        let key = format!("mark_ready:{}", on.link.id);
-        let marking = on.action("mark_ready", key, request);
-        let asking = host.mark_ready(repository, &read);
-        let ready: ChangeRequest = self.outside.act(marking, None, |_| true, asking).await?;
+        if read.state != ChangeState::Open {
+            return self.seen_now(&on, &read).await;
+        }
+        // Marked ready on its host meanwhile, it is as the host has it. Put back in draft since it was marked ready here, marking
+        // it again is another mark.
+        let ready: ChangeRequest = if !read.draft {
+            read
+        } else {
+            let request = fields! { "number" => on.seen.number().0 };
+            let key = format!("mark_ready:{}:{}", on.link.id, read.updated_at);
+            let marking = on.action("mark_ready", key, request);
+            let asking = host.mark_ready(repository, &read);
+            self.outside.act(marking, None, |_| true, asking).await?
+        };
         let mut after = on.seen.clone();
         after.set("draft", ready.draft);
         after.set("state", word_of(ready.state));

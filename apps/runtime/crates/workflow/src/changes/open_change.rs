@@ -10,6 +10,7 @@ use althar_record::states::Move;
 use althar_record::states::tasks::move_task;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::code_hosts::said_words::files_line;
+use althar_rt_place::worktrees::bases_found::find_bases_again;
 use althar_rt_place::worktrees::first_write::unbranched;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::{At, add_item};
@@ -170,16 +171,9 @@ impl Listening {
         });
         let is_done = task.state == TaskState::Done.as_str();
         let again = !task.opened.is_empty();
-        // What an earlier try left half moved goes back first, so what is counted is on the branch the record has.
-        if let Some(last) = last.as_ref().filter(|_| !at_work) {
-            let of = Of {
-                project_id: &last.project_id,
-                task_id,
-                run_id: &last.run_id,
-                again,
-            };
-            self.put_all_back(of).await?;
-        }
+        // What an earlier try left half moved is taken up first, so what is counted is on the branch the record has.
+        self.none_moving(task_id, at_work).await?;
+        self.bases_found(task_id).await?;
         // By repository: one whose pull request is open takes pushes, one whose last merged or closed with commits after it a new
         // one.
         let has_more = again && !self.unshipped_of(task_id).await?.is_empty();
@@ -207,6 +201,14 @@ impl Listening {
         };
         let published = self.publish(of).await?;
         self.say_published(&last, task_id, &published).await
+    }
+
+    /// Finds again each base a history rewrite pruned, before anything counts from it.
+    pub(super) async fn bases_found(&self, task_id: &str) -> Result<(), Failed> {
+        let (instance, whose) = (&self.instance, Some(task_id));
+        let whose = (instance.device_id.as_str(), whose);
+        find_bases_again(&self.git, &self.ledger, whose, &instance.system_id, false).await?;
+        Ok(())
     }
 
     /// Its new work going out, a merged task is open again, until that merges too: before it goes, so a try that opens some of

@@ -168,9 +168,10 @@ impl Listening {
         url: Option<&str>,
     ) -> Result<Pushing, Failed> {
         let on = self.current(task_id, url).await?;
-        let Some(folder) = self.worktree_of(task_id, on.seen.url()).await? else {
+        let Some(folder) = self.folder_of(task_id, on.seen.url(), true).await? else {
             return Err(ActError::not_found("task’s worktree", task_id).into());
         };
+        self.on_its_branch(&folder.path, &folder.branch).await?;
         // A pull request from a fork into the repository it was forked from takes its commits on the fork.
         let pull = Pull {
             number: on.seen.number(),

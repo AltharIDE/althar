@@ -6,7 +6,7 @@
 //! push, the opening and the record, the same press finds the branch there and the pull request open from it, which its host
 //! gives back rather than open a second.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use althar_connectors::checks::access::SignedInBy;
 use althar_connectors::errors::{ConnectorFailed, Reason};
@@ -22,8 +22,6 @@ use althar_record::rusqlite::Connection;
 use althar_rt_place::code_hosts::push_failure::push_failure_of;
 use althar_rt_place::code_hosts::recorded_remotes::refresh_remotes;
 use althar_rt_place::connections::{HostOf, PushCause, Resolved, State};
-use althar_rt_place::worktrees::bases_found::find_bases_again;
-use althar_rt_place::worktrees::checkouts::midway_in;
 use althar_rt_read::standing::{IN_TARGET, LEFT_OUT, after_last, is_held_below, shipping};
 use althar_rt_store::cards::off_scratch;
 use althar_rt_store::evidence::{handed_as, handed_pictures};
@@ -66,6 +64,7 @@ pub(super) struct Row {
     target: Option<ChangeTarget>,
     toward: Option<String>,
     held: bool,
+    ready: bool,
 }
 
 /// What a repository has after its last pull request, or in none yet.
@@ -131,7 +130,7 @@ fn repositories_of(
         connection,
         "SELECT k.title, b.display_name AS name, b.slug, t.id AS thread_id, w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.id AS binding_id,
               w.branched_at IS NOT NULL AS branched, b.remote_fingerprints AS remotes, coalesce(w.toward, b.default_base_ref) AS default_base, b.change_target,
-              w.toward, w.held_at IS NOT NULL AS held
+              w.toward, w.held_at IS NOT NULL AS held, w.state = 'ready' AS ready
             FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             JOIN folders w ON w.task_id = k.id AND w.device_id = ?2 AND w.access = 'write'
             JOIN repository_bindings b ON b.id = w.binding_id
@@ -157,6 +156,7 @@ fn repositories_of(
                 target: target.and_then(|target| target.parse().ok()),
                 toward: row.get(14)?,
                 held: row.get(15)?,
+                ready: row.get(16)?,
             })
         },
     )
@@ -256,28 +256,15 @@ impl Listening {
         Ok(found)
     }
 
-    /// Puts back what a move onto a next pull request's branch left half done in the task's worktrees.
-    pub(super) async fn put_all_back(&self, of: Of<'_>) -> Result<(), Failed> {
-        let (task, device) = (of.task_id.to_owned(), self.instance.device_id.clone());
-        let read = self.read(move |connection| repositories_of(connection, &device, &task));
-        for row in read.await? {
-            if row.branched && row.path.exists() {
-                self.put_back(&of, &row).await?;
-            }
-        }
-        Ok(())
-    }
-
     /// Publishes the task's repositories, each on its own: one whose host isn't connected is said once the rest are done, for
     /// the person to connect and try again.
     pub(super) async fn publish(&self, of: Of<'_>) -> Result<Vec<Published>, Failed> {
         let (instance, task_id) = (&self.instance, of.task_id);
         let device_id = instance.device_id.as_str();
-        // A base a history rewrite pruned is found again before anything counts from it.
-        let whose = (device_id, Some(task_id));
-        find_bases_again(&self.git, &self.ledger, whose, &instance.system_id, false).await?;
         // Its repositories' remotes as their clones have them now: one added since the repository was, too.
         refresh_remotes(&self.git, &self.ledger, device_id, task_id).await;
+        // What the person's turns committed since the run ended waits for Ship, though Althar stopped before their end said so.
+        self.hold_before_push(task_id).await?;
         let (task, device) = (task_id.to_owned(), device_id.to_owned());
         let project = of.project_id.to_owned();
         let read = self.read(move |connection| {
@@ -290,9 +277,14 @@ impl Listening {
             let bound = bound.unwrap_or_default();
             Ok((repositories_of(connection, &device, &task)?, bound))
         });
-        let (repositories, bound) = read.await?;
+        let (mut repositories, bound) = read.await?;
         if repositories.is_empty() {
             return Err(ActError::not_found("task", task_id).into());
+        }
+        // One whose folder was switched to another change's branch is where that one is: it has nothing to send of its own.
+        repositories.retain(|row| row.ready);
+        if repositories.is_empty() {
+            return Err(no_change(OpenRefusal::Nothing, Vec::new()));
         }
         // Held for Ship, a worktree goes up only with Ship, after its review: nothing else publishes past the person's commits. A
         // change stacked on one held is held too, where it carries what waits there.
@@ -403,11 +395,10 @@ impl Listening {
             return Ok(Went::Done(Did::Nothing, Vec::new()));
         }
         // In the middle of a step of git's, its head is neither what the lead had nor what it is making.
-        let folder = ["rev-parse", "--absolute-git-dir"];
-        let folder = git.git(&row.path, folder).await?;
-        if midway_in(Path::new(&folder)).is_some() {
+        if self.midway_of(&row.path).await?.is_some() {
             return Err(no_change(OpenRefusal::Working, Vec::new()));
         }
+        self.on_its_branch(&row.path, &row.branch).await?;
         let named = git.named_remotes(&row.path, Which::Fetch).await;
         let named = named.unwrap_or_default();
         // A fork's branch goes to the fork, whatever else its clone's remotes name, unless the project sends it to the repository

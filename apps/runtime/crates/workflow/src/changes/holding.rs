@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use althar_domain::AggregateType;
+use althar_kit::background::contained;
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Writing, fields, set};
 use althar_rt_place::task_kinds::quick_in;
@@ -23,25 +24,27 @@ use crate::conflicts::base_only::only_base;
 use crate::failed::Failed;
 
 /// Each of the task's worktrees' head, by folder, as the first turn the person's words began after its last run ended found it,
-/// or since its last hold was let go, whichever is later; one under way counts as any. None while a run is under way, whose
+/// or since its last hold was let go, whichever is later; one under way counts only with `under_way`. None while a run is under way, whose
 /// steps push as they did, or where no such turn is.
 fn turn_heads_of(
     connection: &Connection,
     task_id: &str,
     thread_id: &str,
+    under_way: bool,
 ) -> Result<Option<HashMap<String, String>>, ReadError> {
     let heads: Option<String> = first(
         connection,
         "SELECT d.heads FROM turn_deliveries d
             WHERE d.thread_id = ?1 AND d.heads IS NOT NULL AND d.state <> 'pending'
+              AND (?3 OR d.state <> 'delivered')
               AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = ?2 AND r.state = 'running' AND json_type(r.parameters, '$.ships') IS NULL)
-              AND (d.state = 'delivered' OR coalesce(d.ended_at, d.delivered_at) >= max(
+              AND ((?3 AND d.state = 'delivered') OR coalesce(d.ended_at, d.delivered_at) >= max(
                 coalesce((SELECT max(r.ended_at) FROM runs r WHERE r.task_id = ?2), ''),
                 coalesce((SELECT max(e.occurred_at) FROM record_events e JOIN folders w ON w.id = e.aggregate_id
                   WHERE e.aggregate_type = 'folder' AND w.task_id = ?2
                     AND e.type IN ('folder.shipped', 'folder.hold_left')), '')))
             ORDER BY d.delivered_at, d.rowid LIMIT 1",
-        [thread_id, task_id],
+        (thread_id, task_id, under_way),
         |row| row.get(0),
     )?;
     let Some(heads) = heads else {
@@ -125,13 +128,50 @@ impl Listening {
         let task = task_id.to_owned();
         let heads = self
             .read(move |connection| match thread_of(connection, &task)? {
-                Some(thread) => turn_heads_of(connection, &task, &thread),
+                Some(thread) => turn_heads_of(connection, &task, &thread, true),
                 None => Ok(None),
             })
             .await?;
         match heads {
             Some(heads) => self.hold_after_turn(task_id, &heads).await,
             None => Ok(()),
+        }
+    }
+
+    /// Holds for Ship what turns the person's words began committed, for each task whose turn ended before this launch but
+    /// wasn't held yet: one cut short by a stop, or whose end Althar didn't hear. Each on its own, so one that can't be read
+    /// leaves the rest.
+    pub(super) async fn hold_after_restart(&self) {
+        let talked = self.read(|connection| {
+            rows(
+                connection,
+                "SELECT DISTINCT t.task_id, t.id AS thread_id FROM threads t JOIN tasks k ON k.id = t.task_id
+                  JOIN turn_deliveries d ON d.thread_id = t.id
+                  WHERE t.kind = 'task' AND k.state IN ('open', 'done') AND d.heads IS NOT NULL
+                    AND k.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+        });
+        let talked = talked.await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Could not read whose turns ended before Althar restarted");
+            Vec::new()
+        });
+        for (task_id, thread_id) in talked {
+            let holding = async {
+                let task = task_id.clone();
+                let read = move |connection: &Connection| {
+                    turn_heads_of(connection, &task, &thread_id, false)
+                };
+                match self.read(read).await? {
+                    Some(heads) => self.hold_after_turn(&task_id, &heads).await,
+                    None => Ok(()),
+                }
+            };
+            let held = contained(self.locks.with_lock(&task_id, holding)).await;
+            if let Some(Err(error)) = held {
+                tracing::warn!(%error, "Could not hold what a turn committed before Althar restarted");
+            }
         }
     }
 

@@ -5,7 +5,7 @@ use althar_connectors::model::Product;
 use althar_connectors::testing::{FakeFailure, FakeServiceOptions};
 use althar_rt_workflow::failed::Failed;
 
-use crate::stage::{LINK, Stage, TASK, person};
+use crate::stage::{Stage, TASK, person};
 
 const SEEN: &str = "SELECT (snapshot ->> '$.state') || ' ' || listening FROM external_links";
 
@@ -80,16 +80,30 @@ async fn a_draft_is_marked_ready_once_and_one_that_is_none_is_left() {
             .mark_ready(person(), TASK.to_owned(), None)
             .await
     };
+    let kept = || stage.one::<i64>("SELECT snapshot ->> '$.draft' FROM external_links");
     ready().await.unwrap();
     assert_eq!(asked(&stage, "markReady"), 0);
-    stage.run(&format!(
-        "UPDATE external_links SET snapshot = json_set(snapshot, '$.draft', json('true')) WHERE id = '{LINK}'"
-    ));
+    // Put back in draft since, marking it again is another mark.
+    for marks in [1, 2] {
+        stage.host.draft_by_hand(1);
+        stage.look().await;
+        assert_eq!(kept(), 1);
+        ready().await.unwrap();
+        ready().await.unwrap();
+        assert_eq!(asked(&stage, "markReady"), marks);
+        assert!(!stage.host.changes()[0].draft);
+        assert_eq!(kept(), 0);
+    }
+    // Ready there already, or closed, by the time it is asked: nothing is asked, and it is kept as it is there.
+    stage.host.draft_by_hand(1);
+    stage.look().await;
+    stage.host.ready_by_hand(1);
     ready().await.unwrap();
+    assert_eq!(kept(), 0);
+    stage.host.draft_by_hand(1);
+    stage.look().await;
+    stage.host.close(1);
     ready().await.unwrap();
-    assert_eq!(asked(&stage, "markReady"), 1);
-    assert_eq!(
-        stage.one::<i64>("SELECT snapshot ->> '$.draft' FROM external_links"),
-        0
-    );
+    assert_eq!(asked(&stage, "markReady"), 2);
+    assert_eq!(stage.one::<String>(SEEN), "closed 0");
 }

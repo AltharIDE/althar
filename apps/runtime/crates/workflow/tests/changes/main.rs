@@ -11,6 +11,7 @@ mod describing;
 mod listening;
 mod merged;
 mod moved;
+mod moving;
 mod opening;
 mod outward;
 mod pushing;

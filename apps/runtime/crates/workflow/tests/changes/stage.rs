@@ -230,6 +230,12 @@ impl Stage {
         }
     }
 
+    /// Althar starts again.
+    pub async fn starts_again(&mut self) {
+        self.changes = begin(&self.home, &self.host, &self.lead).await;
+        self.home.background.settled().await;
+    }
+
     /// Asks about the pull request now, and waits until Althar has.
     pub async fn look(&self) {
         self.changes.refresh(TASK);
@@ -388,9 +394,11 @@ async fn begin(home: &Home, host: &Arc<FakeService>, lead: &Arc<Recorder>) -> Ch
         local: Arc::new(local),
         background: home.background.clone(),
         scope: home.scope.child(),
+        after_open: AfterOpen::immediate(),
     });
     changes.reconcile().await;
     changes.begin();
+    changes.sweep();
     home.background.settled().await;
     changes
 }

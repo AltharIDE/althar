@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use althar_domain::ChangeTarget;
+use althar_git::remotes::PUSH_ALONE;
 use althar_kit::errors::{ErrorCode, MergeRefusal};
 use althar_record::Writing;
 use althar_record::rusqlite::Connection;
@@ -45,6 +46,7 @@ fn branches_of(
             JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ?2
             WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.access = 'write' AND w.branched_at IS NOT NULL
+              AND w.state = 'ready'
               AND NOT EXISTS (SELECT 1 FROM repository_changes c WHERE c.folder_id = w.id AND c.pull_request_url IS NOT NULL)
             ORDER BY b.created_at, b.rowid",
         [task_id, device_id],
@@ -114,33 +116,50 @@ impl Listening {
         });
         let (of, branches) = read.await?;
         let (project_id, thread_id) = of.ok_or_else(|| ActError::not_found("task", task_id))?;
-        let mut pushed = Vec::new();
-        for one in &branches {
+        let asked = branches.iter().filter_map(|one| {
             let head = heads.iter().find(|(slug, _)| *slug == one.slug);
-            let Some((_, head)) = head else {
-                continue;
-            };
-            if !is_commit(head) {
-                return Err(moved_on());
-            }
-            if self.push_one(one, head).await? {
-                pushed.push(one.branch.clone());
-                self.lead.host_moved(&project_id);
+            head.map(|(_, head)| (one, head.as_str()))
+        });
+        let asked: Vec<_> = asked.collect();
+        for (one, _) in &asked {
+            self.on_its_branch(&one.worktree, &one.branch).await?;
+        }
+        let mut pushed = Vec::new();
+        let mut refused = None;
+        for (one, head) in asked {
+            match self.push_one(one, head).await {
+                Ok(true) => {
+                    pushed.push(one.branch.clone());
+                    self.lead.host_moved(&project_id);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    refused = Some(error);
+                    break;
+                }
             }
         }
         if pushed.is_empty() {
-            return Err(ActError::not_found("remote", task_id).into());
+            return Err(refused.unwrap_or_else(|| ActError::not_found("remote", task_id).into()));
         }
+        // Refused at one after others went up, those are said all the same: they are on their remote.
         let saying = move |writing: &Writing<'_>| {
             let at = At::of(&project_id, &thread_id);
             add_item(writing, &at, &line(pushed_words(&pushed)))?;
             Ok::<_, ActError>(())
         };
-        Ok(self.ledger.write(None, saying).await?)
+        let said = self.ledger.write(None, saying).await;
+        match refused {
+            Some(refused) => Err(refused),
+            None => Ok(said?),
+        }
     }
 
     /// Pushes one repository's; false where it has no remote its work goes to.
     async fn push_one(&self, one: &Branch, head: &str) -> Result<bool, Failed> {
+        if !is_commit(head) {
+            return Err(moved_on());
+        }
         let (git, root, worktree) = (&self.git, one.root.as_path(), one.worktree.as_path());
         let Some(remote) = git.branch_remote_in(root, &one.base, one.target).await else {
             return Ok(false);
@@ -157,7 +176,9 @@ impl Listening {
             return Err(moved_on());
         }
         let spec = format!("{}:refs/heads/{}", credited.head, one.branch);
-        let pushing = ["push", "--", &remote, &spec];
+        let alone = PUSH_ALONE.into_iter();
+        let pushing = std::iter::once("push").chain(alone);
+        let pushing = pushing.chain(["--", &remote, &spec]);
         if let Err(failed) = git.git_within(PUSHED_WITHIN, worktree, pushing).await {
             let device = self.instance.device_id.clone();
             let here = self

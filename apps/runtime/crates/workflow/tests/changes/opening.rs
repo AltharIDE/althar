@@ -19,22 +19,22 @@ use crate::support::home::PROJECT;
 use crate::waiting::{commit, git};
 
 const AT: &str = "2026-11-02T08:00:00.000Z";
-const BRANCH: &str = "althar/ship-it";
-const NEXT: &str = "althar/ship-it-2";
+pub const BRANCH: &str = "althar/ship-it";
+pub const NEXT: &str = "althar/ship-it-2";
 const RECORDED: &str = "SELECT branch FROM repository_changes ORDER BY created_at, rowid";
-const ON: &str = "SELECT branch FROM folders ORDER BY id LIMIT 1";
+pub const ON: &str = "SELECT branch FROM folders ORDER BY id LIMIT 1";
 
 /// A task whose branch has a commit and no pull request yet, whose last run is over. The host has one pull request, #1, of
 /// someone else's.
-struct Ready {
-    stage: Stage,
-    root: tempfile::TempDir,
-    work: PathBuf,
-    remote: PathBuf,
+pub struct Ready {
+    pub stage: Stage,
+    pub root: tempfile::TempDir,
+    pub work: PathBuf,
+    pub remote: PathBuf,
 }
 
 impl Ready {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let (remote, work) = (root.path().join("remote.git"), root.path().join("work"));
         std::fs::create_dir(&work).unwrap();
@@ -92,25 +92,25 @@ impl Ready {
     }
 
     /// The host has another repository, with what the first has on main.
-    fn hosts(&self, path: &[&str], kept: &str) {
+    pub fn hosts(&self, path: &[&str], kept: &str) {
         self.stage.host.add_repository(path);
         let clone = ["clone", "-q", "--bare", "remote.git", kept];
         git(self.root.path(), &clone);
     }
 
-    async fn open(&self) -> Result<(), Failed> {
+    pub async fn open(&self) -> Result<(), Failed> {
         let changes = &self.stage.changes;
         changes.open_change(person(), TASK.to_owned()).await
     }
 
-    async fn refused(&self) -> ErrorCode {
+    pub async fn refused(&self) -> ErrorCode {
         match self.open().await.unwrap_err() {
             Failed::Act(ActError::Refused(code)) => *code,
             other => panic!("another refusal: {other:?}"),
         }
     }
 
-    async fn why(&self) -> OpenRefusal {
+    pub async fn why(&self) -> OpenRefusal {
         match self.refused().await {
             ErrorCode::NoChangeToOpen { why, .. } => why,
             other => panic!("another refusal: {other:?}"),
@@ -118,13 +118,13 @@ impl Ready {
     }
 
     /// Those Althar opened.
-    fn opened(&self) -> Vec<ChangeRequest> {
+    pub fn opened(&self) -> Vec<ChangeRequest> {
         let all = self.stage.host.changes().into_iter();
         all.filter(|change| change.number.0 > 1.0).collect()
     }
 
     /// The task's work in a second repository, on a branch with a commit.
-    fn changes_web(&self) {
+    pub fn changes_web(&self) {
         self.hosts(&["meridian", "web"], "web.git");
         git(self.root.path(), &["clone", "-q", "web.git", "web"]);
         let web = self.root.path().join("web");
@@ -148,24 +148,24 @@ impl Ready {
         ));
     }
 
-    fn there(&self, branch: &str) -> String {
+    pub fn there(&self, branch: &str) -> String {
         head(&self.remote, &format!("refs/heads/{branch}"))
     }
 
-    fn commits(&self, file: &str, words: &str) -> String {
+    pub fn commits(&self, file: &str, words: &str) -> String {
         commit(&self.work, file, words);
         head(&self.work, "HEAD")
     }
 
     /// The files a branch of the remote has over its main.
-    fn files_past_main(&self, branch: &str) -> Vec<String> {
+    pub fn files_past_main(&self, branch: &str) -> Vec<String> {
         let range = format!("main...{branch}");
         let named = git(&self.remote, &["diff", "--name-only", &range]);
         named.lines().map(str::to_owned).collect()
     }
 
     /// The host squashes the task's branch into main, and Althar sees it.
-    async fn merges(&self, number: u64) {
+    pub async fn merges(&self, number: u64) {
         let tree = format!("refs/heads/{BRANCH}^{{tree}}");
         let squash = ["commit-tree", &tree, "-p", "main", "-m", "squashed"];
         let squash = git(&self.remote, &squash);
@@ -174,23 +174,23 @@ impl Ready {
         self.stage.look().await;
     }
 
-    async fn closes(&self, number: u64) {
+    pub async fn closes(&self, number: u64) {
         self.stage.host.close(number);
         self.stage.look().await;
     }
 
-    fn left_marked(&self) -> String {
+    pub fn left_marked(&self) -> String {
         git(&self.work, &["for-each-ref", "refs/althar/moving/"])
     }
 
     /// Writes to a table fail, as a stop there leaves it.
-    fn stops_at(&self, what: &str) {
+    pub fn stops_at(&self, what: &str) {
         self.stage.run(&format!(
             "CREATE TRIGGER stop BEFORE {what} BEGIN SELECT RAISE(ABORT, 'stopped here'); END;"
         ));
     }
 
-    fn goes_on(&self) {
+    pub fn goes_on(&self) {
         self.stage.run("DROP TRIGGER stop");
     }
 }
@@ -321,72 +321,6 @@ async fn what_isn_t_committed_or_conflicts_leaves_the_worktree_as_it_was() {
 }
 
 #[tokio::test]
-async fn stopped_between_the_switch_and_its_record_nothing_made_since_is_lost() {
-    let on = Ready::new().await;
-    on.open().await.unwrap();
-    on.merges(2).await;
-    on.commits("c.txt", "three");
-    on.stops_at("UPDATE ON folders");
-    on.open().await.unwrap_err();
-    // Left on a branch the record doesn't have, where its lead went on.
-    assert_eq!(on.stage.one::<String>(ON), BRANCH);
-    assert_eq!(git(&on.work, &["branch", "--show-current"]), NEXT);
-    on.commits("d.txt", "four");
-    on.goes_on();
-    on.open().await.unwrap();
-    assert_eq!(on.stage.one::<String>(ON), NEXT);
-    assert_eq!(on.files_past_main(NEXT), ["c.txt", "d.txt"]);
-    // Nor is the merged branch without it.
-    let files = git(&on.work, &["ls-tree", "--name-only", BRANCH]);
-    assert_eq!(
-        files.lines().collect::<Vec<_>>(),
-        ["a.txt", "b.txt", "c.txt", "d.txt"]
-    );
-    assert_eq!(
-        git(&on.work, &["branch", "--list", "althar/*"])
-            .lines()
-            .count(),
-        2
-    );
-    assert_eq!(on.left_marked(), "");
-    assert_eq!(on.opened().len(), 2);
-}
-
-#[tokio::test]
-async fn stopped_as_it_is_put_back_it_goes_on_from_there_and_a_pick_of_someone_s_is_left() {
-    let on = Ready::new().await;
-    on.open().await.unwrap();
-    on.merges(2).await;
-    on.commits("c.txt", "three");
-    on.stops_at("UPDATE ON folders");
-    on.open().await.unwrap_err();
-    on.commits("d.txt", "four");
-    on.commits("e.txt", "five");
-    on.goes_on();
-    // Back on its branch with one of the two, stopped before the other.
-    git(&on.work, &["switch", "-q", BRANCH]);
-    git(&on.work, &["cherry-pick", &format!("{NEXT}~1")]);
-    // Someone picks onto it meanwhile, and is halfway.
-    let theirs = ["commit-tree", "main^{tree}", "-p", "main", "-m", "theirs"];
-    let theirs = git(&on.work, &theirs);
-    git(&on.work, &["update-ref", "CHERRY_PICK_HEAD", &theirs]);
-    assert_eq!(on.why().await, OpenRefusal::Working);
-    assert_eq!(head(&on.work, "CHERRY_PICK_HEAD"), theirs);
-    git(&on.work, &["cherry-pick", "--quit"]);
-    // On a branch of the person's, nothing opens without what is on the other.
-    git(&on.work, &["switch", "-q", "-c", "mine"]);
-    assert_eq!(on.why().await, OpenRefusal::Working);
-    assert_ne!(on.left_marked(), "");
-    assert_eq!(on.opened().len(), 1);
-    git(&on.work, &["switch", "-q", BRANCH]);
-    git(&on.work, &["branch", "-q", "-D", "mine"]);
-    on.open().await.unwrap();
-    assert_eq!(on.files_past_main(NEXT), ["c.txt", "d.txt", "e.txt"]);
-    assert_eq!(on.left_marked(), "");
-    assert_eq!(on.opened().len(), 2);
-}
-
-#[tokio::test]
 async fn stopped_as_the_next_is_pushed_it_goes_on_with_the_branch_it_made() {
     let on = Ready::new().await;
     on.open().await.unwrap();
@@ -475,6 +409,8 @@ async fn a_branch_with_nothing_of_its_own_opens_none_and_a_default_branch_is_nev
     assert_eq!(git(&on.remote, &["branch", "--list", "althar/*"]), "");
 
     let on = Ready::new().await;
+    git(&on.work, &["switch", "-q", "main"]);
+    git(&on.work, &["merge", "-q", BRANCH]);
     on.stage.run("UPDATE folders SET branch = 'main'");
     let Failed::Push(refused) = on.open().await.unwrap_err() else {
         panic!("another refusal");
