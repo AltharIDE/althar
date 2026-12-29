@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use althar_kit::js::date_parse;
@@ -14,6 +15,8 @@ use althar_record::rusqlite::Connection;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::rows;
 use althar_wire::generated::FolderKind;
+
+use super::removal::aside_of;
 
 /// A folder of a finished task's, still there as the record has it.
 #[derive(Clone, Debug)]
@@ -29,7 +32,8 @@ pub struct Folder {
     pub coming_back: bool,
 }
 
-/// A task's own folder, around its repositories' worktrees, and the names in it of those still there.
+/// A task's own folder, around its repositories' worktrees, and the names in it of those still there, and of what a removal
+/// that stopped half way left of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskFolder {
     pub path: PathBuf,
@@ -195,10 +199,11 @@ fn off_with_its_disk(folder: &Path) -> bool {
     place.is_some_and(|place| !there(place)) && !there(folder)
 }
 
-/// Whether anything is at a path, a link to nothing left out. One that can't be looked at is taken to be there, where the
-/// TypeScript (`existsSync`) takes it to be gone.
+/// Whether anything is at a path, a link whose end isn't there too. One that can't be looked at, as under a folder that can't
+/// be read, is taken to be there.
 pub(super) fn there(path: &Path) -> bool {
-    path.try_exists().unwrap_or(true)
+    let gone = [ErrorKind::NotFound, ErrorKind::NotADirectory];
+    std::fs::symlink_metadata(path).map_or_else(|error| !gone.contains(&error.kind()), |_| true)
 }
 
 fn kind_of(task: &Task) -> FolderKind {
@@ -303,8 +308,9 @@ fn task_folder(places: &[Place], task: &Task, mine: &[Folder], path: &Path) -> O
     let ready = near.iter().filter(|place| place.state == "ready");
     Some(TaskFolder {
         path: path.to_owned(),
-        own: (ready.filter_map(|place| place.path.file_name()))
-            .map(ToOwned::to_owned)
+        own: ready
+            .flat_map(|place| [place.path.clone(), aside_of(&place.path)])
+            .filter_map(|path| path.file_name().map(ToOwned::to_owned))
             .collect(),
     })
 }
