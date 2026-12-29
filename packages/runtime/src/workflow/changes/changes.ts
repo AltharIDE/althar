@@ -851,9 +851,9 @@ export class Changes extends Context.Service<
         leaveWorktree,
         lineIn,
         publish,
-        putBack,
         retarget,
         stillMoving,
+        takeUp,
         askToward,
         checkToward,
         towardSettled,
@@ -1468,11 +1468,11 @@ export class Changes extends Context.Service<
       // What a lead committed as an earlier launch ended goes up now, where its project's rules push it on its own (ADR-072).
       // What a turn the person began committed before Althar stopped is held for Ship first, as its end would have: a turn cut
       // short by the stop ends with no event to hold it by, and nothing it committed may go up before Ship.
-      // Before either, a worktree the stop left on a branch for its next pull request that nothing recorded is back on its own.
-      const putAllBack = Effect.gen(function* () {
-        for (const one of yield* stillMoving) yield* locked(one.taskId)(putBack(one.id)).pipe(contained('Changes.sweep', () => undefined))
+      // Before either, a worktree's move onto its next pull request's branch that the stop left unrecorded is taken up.
+      const takeAllUp = Effect.gen(function* () {
+        for (const one of yield* stillMoving) yield* locked(one.taskId)(takeUp(one.id)).pipe(contained('Changes.sweep', () => undefined))
       }).pipe(contained('Changes.sweep', () => undefined))
-      yield* Effect.forkScoped(afterOpen(provide(Effect.andThen(putAllBack, Effect.andThen(holdAfterRestart, pushNow({}))))))
+      yield* Effect.forkScoped(afterOpen(provide(Effect.andThen(takeAllUp, Effect.andThen(holdAfterRestart, pushNow({}))))))
 
       /*
        * A settled task's pull request that Althar stopped listening to while

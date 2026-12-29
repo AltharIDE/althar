@@ -11,6 +11,7 @@ import { withFolder } from '../../workspace/worktrees/bringBack'
 import { holdingCheckoutsOf, leftIn } from '../../workspace/worktrees/local'
 import { offScratch, touchCard } from '../../store/threads/cards'
 import { withContributorGit } from './changeHost'
+import { makeBranchMoves, pickOnto } from './branchMoves'
 import { onItsBranch } from './itsBranch'
 import {
   type AttachInput,
@@ -100,7 +101,7 @@ import { ToolRefused } from '../../kit/errors/toolErrors'
 import { tearDown } from '../../workspace/launches/teardowns'
 import { midwayOf } from '../../workspace/worktrees/checkouts'
 import { removeWorktree } from '../../workspace/worktrees/removal'
-import { carriedTo, pushTaskTo } from '../../workspace/workers/workerPush'
+import { pushTaskTo } from '../../workspace/workers/workerPush'
 
 export interface ChangePublishingDependencies {
   readonly acceptedHead: (taskId: string, path: string, pinned: string) => Effect.Effect<string, ChangedSinceSeen, never>
@@ -336,10 +337,34 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       }
     })
 
+  /**
+   * Takes up what an earlier try left half moved in a task's worktrees, before anything is read of them. While its lead is at a
+   * turn nothing moves under it, and nothing of a branch half picked goes up.
+   */
+  const noneMoving = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const folders = yield* sql<{ folderId: string; path: string; threadId: string }>`
+            SELECT w.id AS folder_id, w.path, t.id AS thread_id FROM folders w JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
+            WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
+              AND w.branched_at IS NOT NULL`
+      for (const folder of folders) {
+        if (!(yield* there(folder.path)) || !(yield* isMoving(folder))) continue
+        if (Option.exists(yield* sessions.running(folder.threadId), (lead) => lead.turnRunning))
+          return yield* new NoChangeToOpen({ taskId, why: 'working' })
+        const files = yield* takeUp(folder.folderId)
+        if (files !== null)
+          return yield* new NoChangeToOpen(
+            files.length === 0 ? { taskId, why: 'working' } : { taskId, why: 'conflicts', detail: filesWord(files), files: [...files] },
+          )
+      }
+    })
+
   const publish = (input: PublishInput): Effect.Effect<Published, unknown, Store> =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       yield* recoverShipBranches(input)
+      if (input.ships !== true) yield* noneMoving(input.taskId)
       // A base a history rewrite pruned is found again before anything counts from it: Open pull request and Try again too.
       yield* findBasesAgain({ deviceId: instance.deviceId, taskId: input.taskId }, instance.systemId)
       // Its repositories' remotes as their clones have them now: one added since the repository was, too.
@@ -407,11 +432,6 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     })
 
   /**
-   * Cherry-picks commits onto the worktree's branch, one by one: one whose
-   * change is there already is left out. The files they conflict in, with
-   * nothing picked left half done, or null once all are on it.
-   */
-  /**
    * The environment a commit Althar makes is written with: the person, as their own git commits, or Althar for a role
    * git would write as no one or a test (kit/git/commitIdentity.ts), which is said in the task's thread, naming the key, the
    * value and the file it came from.
@@ -429,74 +449,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       return as
     })
 
-  /** Cherry-picks `commits` onto the folder's HEAD, written as `as` (committerIn). */
-  const pickOnto = (path: string, commits: ReadonlyArray<string>, as: Committer) =>
-    Effect.gen(function* () {
-      for (const commit of commits) {
-        if ((yield* gitOutcomeWith(as, path, 'cherry-pick', commit)).code === 0) continue
-        const conflicted = (yield* gitOutcome(path, 'diff', '--name-only', '--diff-filter=U')).stdout
-          .split('\n')
-          .filter((file) => file !== '')
-        if (conflicted.length === 0 && (yield* gitOutcomeWith(as, path, 'cherry-pick', '--skip')).code === 0) continue
-        yield* gitOutcome(path, 'cherry-pick', '--abort')
-        return conflicted
-      }
-      return null
-    })
-
-  /** Where a move onto a next pull request's branch is marked while it is made, by its worktree and that branch: the commit it starts from. */
-  const MOVING = 'refs/althar/moving/'
-
-  /**
-   * Puts a worktree a move left between git's switch and its record back on
-   * the branch the record has: what was committed on the other since comes
-   * with it, and the other goes. Where that conflicts it stays, and so does
-   * one on neither branch, or with a pick under way that isn't the move's.
-   */
-  const putBack = (folderId: string) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const [folder] = yield* sql<{ projectId: ProjectId; threadId: string; path: string; branch: string }>`
-            SELECT w.project_id, t.id AS thread_id, w.path, w.branch FROM folders w JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
-            WHERE w.id = ${folderId}`
-      if (folder === undefined || !(yield* there(folder.path))) return
-      const { path, branch } = folder
-      const marks = yield* git(path, 'for-each-ref', '--format=%(refname) %(objectname)', `${MOVING}${folderId}/`)
-      for (const line of marks.split('\n').filter((line) => line !== '')) {
-        const [mark = '', started = ''] = line.split(' ')
-        const fresh = mark.slice(`${MOVING}${folderId}/`.length)
-        if (fresh !== branch && (yield* branchExists(path, fresh))) {
-          const on = yield* currentBranch(path)
-          if (on !== fresh && on !== branch) return
-          if ((yield* gitOutcome(path, 'rev-parse', '--verify', '-q', 'CHERRY_PICK_HEAD')).code === 0) {
-            if (!(yield* isUnder(path, 'CHERRY_PICK_HEAD', `refs/heads/${on === fresh ? branch : fresh}`))) return
-            yield* git(path, 'cherry-pick', '--abort')
-          }
-          // Those it picked are on the old branch, by their change; the rest were made since.
-          const both = `refs/heads/${branch}...refs/heads/${fresh}`
-          const since = yield* git(path, 'rev-list', '--reverse', '--no-merges', '--right-only', '--cherry-pick', both, `^${started}`)
-          yield* git(path, 'checkout', '-q', branch)
-          const commits = since.split('\n').filter((commit) => commit !== '')
-          if (commits.length > 0 && (yield* pickOnto(path, commits, yield* committerIn(path, folder))) !== null)
-            return yield* Effect.asVoid(git(path, 'checkout', '-q', fresh))
-          yield* git(path, 'branch', '-q', '-D', fresh)
-        }
-        yield* git(path, 'update-ref', '-d', mark)
-      }
-    })
-
-  /** The worktrees a move was under way in as Althar stopped, each with its task: a clone's worktrees share its marks. */
-  const stillMoving = Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    const clones = yield* sql<{ path: string }>`
-          SELECT DISTINCT path FROM repository_locations WHERE device_id = ${instance.deviceId} AND state = 'ready'`
-    const marked = new Set<string>()
-    for (const { path } of clones)
-      for (const mark of (yield* gitOutcome(path, 'for-each-ref', '--format=%(refname)', MOVING)).stdout.split('\n'))
-        if (mark !== '') marked.add(mark.slice(MOVING.length).split('/')[0] ?? '')
-    if (marked.size === 0) return []
-    return yield* sql<{ id: string; taskId: string }>`SELECT id, task_id FROM folders WHERE ${sql.in('id', [...marked])}`
-  })
+  const { isMoving, markMove, recordMoved, stillMoving, takeUp, unmarkMove } = makeBranchMoves({ instance, committerIn })
 
   /**
    * Moves a repository's worktree onto a new branch for its next pull
@@ -572,8 +525,16 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const tail = start === null || accepted === undefined ? [] : yield* commits(source, accepted)
       if (task.acceptedHead !== undefined)
         yield* sql`UPDATE runs SET parameters = json_set(parameters, ${`$.ships.rebranching."${task.folderId}"`}, json(${JSON.stringify({ fromBranch: task.branch, fromHead: source, branch: fresh, recoveryBranch: recovery?.recoveryBranch, onto: start ?? source, copies: [...prefix, ...tail, ...carry], carry })})), revision = revision + 1 WHERE id = ${runId}`
-      // A Ship keeps its own journal of it; any other move is marked in git, and put back where it is cut short.
-      if (task.acceptedHead === undefined) yield* git(task.path, 'update-ref', `${MOVING}${task.folderId}/${fresh}`, start ?? source)
+      const moving = { projectId, taskId, threadId: task.threadId, folderId: task.folderId, path: task.path, branch: task.branch }
+      const move = {
+        started: start ?? source,
+        after: start === null ? source : next.head,
+        base,
+        follows: next.change?.url ?? null,
+        commits: next.commits.length,
+      }
+      // A Ship keeps its own journal of it; any other move is marked in git, and taken up where it is cut short.
+      if (task.acceptedHead === undefined) yield* markMove(moving, fresh, source, move)
       // Who the picked commits are written as, resolved, and said, once for the switch.
       let as: Committer | undefined
       if (start === null) yield* git(task.path, 'checkout', '-q', '-b', fresh)
@@ -589,9 +550,9 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         // One committed as it switched would be left on the old branch alone: it goes back to it, and says the lead is at work.
         const moved = (yield* commitOf(task.path, `refs/heads/${task.branch}`).pipe(Effect.orElseSucceed(() => ''))) !== from
         if (conflicted !== null || moved) {
+          // The new branch goes as the move is taken up below, with nothing on it but what was picked; a bounded Ship retains its
+          // recovery branch, including anything committed there while it switched.
           yield* restore
-          // A bounded Ship retains its recovery branch, including anything committed there while it switched.
-          if (task.acceptedHead === undefined) yield* Effect.ignore(git(task.path, 'branch', '-D', fresh))
           return yield* new NoChangeToOpen(
             conflicted === null
               ? { taskId, why: 'working' }
@@ -611,29 +572,17 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         yield* restore
         return yield* new NoChangeToOpen({ taskId, why: 'working' })
       }
-      // What the workspace took of a worker for the old branch is where the worker's later work goes on from on this one.
-      yield* carriedTo(task.path, task.branch, fresh)
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const revision = yield* change('folders', task.folderId, { branch: fresh, baseCommit: base })
-          // Save the remapped prefix with the branch: a retry or restart uses exactly the same accepted code.
-          if (accepted !== undefined)
-            yield* sql`UPDATE runs SET parameters = json_remove(json_set(parameters, ${`$.ships.heads."${task.folderId}"`}, ${accepted}), ${`$.ships.rebranching."${task.folderId}"`}), revision = revision + 1 WHERE id = ${runId}`
-          yield* fact({
-            projectId,
-            aggregateType: 'folder',
-            aggregateId: task.folderId,
-            revision,
-            type: 'folder.branched',
-            payload: { from: task.branch, to: fresh, base, after: next.change?.url ?? null, commits: next.commits.length },
-            actorId: instance.personId,
-          })
-          yield* indexTask(taskId)
-        }),
-      )
-      yield* gitOutcome(task.path, 'update-ref', '-d', `${MOVING}${task.folderId}/${fresh}`)
+      // Save the remapped prefix with the branch: a retry or restart uses exactly the same accepted code.
+      const remapped =
+        accepted === undefined
+          ? Effect.void
+          : Effect.asVoid(
+              sql`UPDATE runs SET parameters = json_remove(json_set(parameters, ${`$.ships.heads."${task.folderId}"`}, ${accepted}), ${`$.ships.rebranching."${task.folderId}"`}), revision = revision + 1 WHERE id = ${runId}`,
+            )
+      yield* recordMoved(moving, fresh, move, remapped)
+      yield* unmarkMove(moving, fresh)
       return { ...task, branch: fresh, baseCommit: base, ...(accepted === undefined ? {} : { acceptedHead: accepted }) }
-    }).pipe(Effect.onError(() => (task.acceptedHead === undefined ? Effect.ignore(putBack(task.folderId)) : Effect.void)))
+    }).pipe(Effect.onError(() => (task.acceptedHead === undefined ? Effect.ignore(takeUp(task.folderId)) : Effect.void)))
 
   /**
    * What a next pull request says of itself, after the one it follows (ADR-034): the words of its title (the lead's, given with its
@@ -1422,13 +1371,18 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         // Kept, so what it was on is never lost.
         yield* git(row.path, 'update-ref', `refs/althar/before-attach/${row.branch}`, before)
         yield* git(row.path, 'checkout', '-q', '-B', row.branch, tip)
-        const conflicted = yield* pickOnto(row.path, mine, yield* committerIn(row.path, task))
-        if (conflicted !== null) {
+        const back = Effect.gen(function* () {
           yield* git(row.path, 'reset', '-q', '--hard', before)
           if (row.branched === 0) {
             yield* git(row.path, 'checkout', '-q', '--detach', before)
             yield* git(row.path, 'branch', '-q', '-D', row.branch)
           }
+        })
+        const conflicted = yield* pickOnto(row.path, mine, yield* committerIn(row.path, task)).pipe(
+          Effect.onError(() => Effect.ignore(back)),
+        )
+        if (conflicted !== null) {
+          yield* back
           return yield* refuse({ why: 'conflicts', name, files: conflicted })
         }
         // Where its change starts: where what it started from meets the head.
@@ -1908,11 +1862,17 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
       const own = (yield* git(from.path, 'rev-list', '--reverse', '--no-merges', `${start}..${head}`))
         .split('\n')
         .filter((line) => line !== '')
-      const conflicted = yield* pickOnto(into.path, own, yield* committerIn(into.path, into))
-      if (conflicted !== null)
+      const before = yield* commitOf(into.path, 'HEAD')
+      const back = git(into.path, 'reset', '-q', '--keep', before)
+      const conflicted = yield* pickOnto(into.path, own, yield* committerIn(into.path, into)).pipe(
+        Effect.onError(() => Effect.ignore(back)),
+      )
+      if (conflicted !== null) {
+        yield* back
         return yield* new ToolRefused({
           message: `${changeWords(from)}'s commits conflict with ${changeWords(into)} in ${filesWord(conflicted)}: both stay as they were.`,
         })
+      }
       // Its folder goes and its row says so with nothing bringing the folder back between (`withFolder`).
       yield* withFolder(
         taskId,
@@ -2327,10 +2287,13 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
           let fresh = `${row.branch}-2`
           for (let n = 3; yield* branchExists(row.path, fresh); n += 1) fresh = `${row.branch}-${n}`
           yield* git(row.path, 'checkout', '-q', '-b', fresh, baseCommit)
-          const conflicted = yield* pickOnto(row.path, own, yield* committerIn(row.path, row))
+          const back = Effect.andThen(
+            Effect.ignore(git(row.path, 'checkout', '-q', row.branch)),
+            Effect.ignore(git(row.path, 'branch', '-D', fresh)),
+          )
+          const conflicted = yield* pickOnto(row.path, own, yield* committerIn(row.path, row)).pipe(Effect.onError(() => back))
           if (conflicted !== null) {
-            yield* Effect.ignore(git(row.path, 'checkout', '-q', row.branch))
-            yield* Effect.ignore(git(row.path, 'branch', '-D', fresh))
+            yield* back
             // Put back as it was: nothing is left for its lead to resolve, which `conflicts` is for, and `said` says why.
             said.push(
               `${row.name} still works toward ${row.toward ?? row.base ?? 'its default branch'}: its commits conflict with ${base} in ${filesWord(conflicted)}.`,
@@ -2405,7 +2368,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     leaveWorktree,
     lineIn,
     publish,
-    putBack,
+    takeUp,
     retarget,
     stillMoving,
     askToward,
