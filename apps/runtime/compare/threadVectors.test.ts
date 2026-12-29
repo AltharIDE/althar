@@ -8,7 +8,12 @@ import { checksWentOf, heardOf, reviewAsked } from '../../../packages/runtime/sr
 import { graphOf, type RunRows, type StepRow } from '../../../packages/runtime/src/read/queries/graph'
 import { atListPrices, boundingReadings, spentOf, tookOf } from '../../../packages/runtime/src/read/usage/spending'
 import { standingOf } from '../../../packages/runtime/src/workflow/pullRequests/screenshotsComment'
-import { beforeShipReviewStep, changedWords, smallChangeOf, smallChangeSkips } from '../../../packages/runtime/src/workflow/reviews/smallChange'
+import {
+  beforeShipReviewStep,
+  changedWords,
+  smallChangeOf,
+  smallChangeSkips,
+} from '../../../packages/runtime/src/workflow/reviews/smallChange'
 import { approvalShort, routeOf, shipUnderWayOf } from '../../../packages/runtime/src/workflow/runs/shipRoute'
 
 /*
@@ -64,8 +69,16 @@ describe('writes the vectors the Rust read layer is held to', () => {
         )
         vector(`plan ${one} ${other}`, { parameters }, { found: found ?? null, skips })
       }
-    for (const parameters of [null, '', '[]', 'null', '7', '{"steps":']) vector(`plan as ${JSON.stringify(parameters)}`, { parameters }, { found: null })
-    const files = [[], [{ path: 'src/a.ts', add: 1, del: 0 }], [{ path: 'a', add: 1, del: 0 }, { path: 'b', add: 0, del: 3 }]]
+    for (const parameters of [null, '', '[]', 'null', '7', '{"steps":'])
+      vector(`plan as ${JSON.stringify(parameters)}`, { parameters }, { found: null })
+    const files = [
+      [],
+      [{ path: 'src/a.ts', add: 1, del: 0 }],
+      [
+        { path: 'a', add: 1, del: 0 },
+        { path: 'b', add: 0, del: 3 },
+      ],
+    ]
     let index = 0
     for (const own of files)
       for (const additions of [null, 0, 1, 12])
@@ -104,7 +117,10 @@ describe('writes the vectors the Rust read layer is held to', () => {
           { sha: null, author: 'ana', verdict: 'changes_requested' },
           { sha: 7, outcome: 'passed' },
         ][roll(9)]
-        const kind = payload !== undefined && 'author' in payload ? 'review' : nth(['checks', 'checks', 'checks', 'pushed', 'checks_running', 'merged'], roll(6))
+        const kind =
+          payload !== undefined && 'author' in payload
+            ? 'review'
+            : nth(['checks', 'checks', 'checks', 'pushed', 'checks_running', 'merged'], roll(6))
         return { kind, payload: JSON.stringify(payload), at: time(place * 3) }
       })
       const asked = Array.from({ length: roll(3) }, () => time(roll(40) - 2))
@@ -133,7 +149,18 @@ describe('writes the vectors the Rust read layer is held to', () => {
   it('of a task’s rounds', () => {
     const { vector, kept } = vectors(at('graphs'))
     const keys = ['implement', 'review', 'settle', 'publish'] as const
-    const states = ['admitted', 'running', 'verifying', 'succeeded', 'waiting_attention', 'held', 'failed', 'cancelled', 'cancelling', 'superseded']
+    const states = [
+      'admitted',
+      'running',
+      'verifying',
+      'succeeded',
+      'waiting_attention',
+      'held',
+      'failed',
+      'cancelled',
+      'cancelling',
+      'superseded',
+    ]
     for (let index = 0; index < 120; index += 1) {
       const roll = dice(index + 7)
       const one = <A>(from: ReadonlyArray<A>) => nth(from, roll(from.length))
@@ -287,7 +314,10 @@ describe('writes the vectors the Rust read layer is held to', () => {
       [{ kind: 'approvals', state: 'waiting', need: 1 }],
       [{ kind: 'approvals', state: 'unmet' }],
       [{ kind: 'approvals', state: 'met' }],
-      [{ kind: 'conversations', state: 'unmet', need: 3 }, { kind: 'approvals', state: 'waiting' }],
+      [
+        { kind: 'conversations', state: 'unmet', need: 3 },
+        { kind: 'approvals', state: 'waiting' },
+      ],
     ]
     for (const [index, own] of needs.entries()) vector(`short ${index}`, { needs: own }, approvalShort(own))
     const steps = [
@@ -347,7 +377,11 @@ describe('writes the vectors the Rust read layer is held to', () => {
         return { from, to: from + minutes(roll(60)), tokens: roll(3) === 0 ? 0 : roll(90_000), ours: roll(2) === 0 }
       })
       const [from, to] = [start + minutes(roll(200)), start + minutes(200 + roll(400))]
-      vector(`took ${index}`, { readings, turns, from, to }, { took: tookOf(readings, turns), bounding: boundingReadings(readings, from, to).length })
+      vector(
+        `took ${index}`,
+        { readings, turns, from, to },
+        { took: tookOf(readings, turns), bounding: boundingReadings(readings, from, to).length },
+      )
     }
     const usages = [
       null,
@@ -362,13 +396,18 @@ describe('writes the vectors the Rust read layer is held to', () => {
     // `null` reads as no usage in the Rust, where the TypeScript's read of it throws and the thread says no usage at all.
     for (const [one, usage] of usages.entries())
       if (usage !== 'null')
-        for (const [other, price] of prices.entries())
-          vector(`price ${one} ${other}`, { usage, price }, atListPrices(usage, price))
+        for (const [other, price] of prices.entries()) vector(`price ${one} ${other}`, { usage, price }, atListPrices(usage, price))
     const sessions = [
       [],
       [{ said: 0.5, turns: [] }],
-      [{ said: 0.5, turns: [] }, { said: null, turns: [0.1, 0.2] }],
-      [{ said: null, turns: [0.1, null] }, { said: 0.5, turns: [] }],
+      [
+        { said: 0.5, turns: [] },
+        { said: null, turns: [0.1, 0.2] },
+      ],
+      [
+        { said: null, turns: [0.1, null] },
+        { said: 0.5, turns: [] },
+      ],
       [{ said: null, turns: [] }],
     ]
     for (const [index, own] of sessions.entries()) vector(`spent ${index}`, { sessions: own }, spentOf(own))
