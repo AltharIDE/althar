@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
@@ -158,6 +158,85 @@ describe('the files of a chat turn', () => {
       assert.strictEqual((yield* Effect.flip(planRestore(cwd, before, after, 'refs/althar/test/recovery')))._tag, 'UndoRefused')
       assert.strictEqual(read(cwd, 'local.txt'), 'Manual contents after the turn')
       assert.strictEqual(read(cwd, '.gitignore'), 'local.txt\n')
+    }),
+  )
+
+  it.live('leaves a file that was ignored before the turn, though the turn took it out of the ignore rules', () =>
+    Effect.gen(function* () {
+      const cwd = repository()
+      mkdirSync(join(cwd, 'app/cache'), { recursive: true })
+      writeFileSync(join(cwd, '.gitignore'), '.env\n')
+      writeFileSync(join(cwd, 'app/.gitignore'), 'cache/\n')
+      run(cwd, 'add', '.')
+      run(cwd, 'commit', '-qm', 'Ignores')
+      writeFileSync(join(cwd, '.env'), 'the person’s own')
+      writeFileSync(join(cwd, 'app/cache/kept'), 'built before')
+      const before = yield* takeSnapshot(cwd, 'refs/althar/test/before')
+      writeFileSync(join(cwd, '.gitignore'), '')
+      rmSync(join(cwd, 'app/.gitignore'))
+      writeFileSync(join(cwd, 'new.txt'), 'new')
+      const after = yield* takeSnapshot(cwd, 'refs/althar/test/after')
+      const plan = yield* planRestore(cwd, before, after, 'refs/althar/test/recovery')
+      assert.deepStrictEqual([...plan.paths].toSorted(), ['.gitignore', 'app/.gitignore', 'new.txt'])
+      yield* applyRestore(plan)
+      assert.strictEqual(read(cwd, '.env'), 'the person’s own')
+      assert.strictEqual(read(cwd, 'app/cache/kept'), 'built before')
+      assert.strictEqual(read(cwd, '.gitignore'), '.env\n')
+      assert.isFalse(existsSync(join(cwd, 'new.txt')))
+    }),
+  )
+
+  it.live('restores a file that rules another part of the undo put back ignore, and goes back from it', () =>
+    Effect.gen(function* () {
+      const cwd = repository()
+      writeFileSync(join(cwd, '.gitignore'), 'out.txt\n')
+      run(cwd, 'add', '.')
+      run(cwd, 'commit', '-qm', 'Ignores')
+      const first = yield* takeSnapshot(cwd, 'refs/althar/test/first')
+      writeFileSync(join(cwd, '.gitignore'), '')
+      const second = yield* takeSnapshot(cwd, 'refs/althar/test/second')
+      writeFileSync(join(cwd, 'out.txt'), 'made by the second turn')
+      const third = yield* takeSnapshot(cwd, 'refs/althar/test/third')
+      const rules = yield* planRestore(cwd, first, third, 'refs/althar/test/recovery/0', ['.gitignore'])
+      const made = yield* planRestore(cwd, second, third, 'refs/althar/test/recovery/1', ['out.txt'])
+      yield* applyRestore(rules)
+      yield* applyRestore(made)
+      assert.isFalse(existsSync(join(cwd, 'out.txt')))
+      yield* rollBackRestore(made)
+      yield* rollBackRestore(rules)
+      assert.strictEqual(read(cwd, 'out.txt'), 'made by the second turn')
+      assert.strictEqual(read(cwd, '.gitignore'), '')
+    }),
+  )
+
+  it.live.skipIf(process.platform === 'win32')('keeps who may read a file it writes', () =>
+    Effect.gen(function* () {
+      const cwd = repository()
+      writeFileSync(join(cwd, 'private.txt'), 'before', { mode: 0o600 })
+      writeFileSync(join(cwd, 'run.sh'), 'before', { mode: 0o755 })
+      chmodSync(join(cwd, 'run.sh'), 0o750)
+      const before = yield* takeSnapshot(cwd, 'refs/althar/test/before')
+      writeFileSync(join(cwd, 'private.txt'), 'after')
+      writeFileSync(join(cwd, 'run.sh'), 'after')
+      const after = yield* takeSnapshot(cwd, 'refs/althar/test/after')
+      yield* applyRestore(yield* planRestore(cwd, before, after, 'refs/althar/test/recovery'))
+      const mode = (path: string) => statSync(join(cwd, path)).mode & 0o777
+      assert.strictEqual(read(cwd, 'private.txt'), 'before')
+      assert.deepStrictEqual([mode('private.txt'), mode('run.sh')], [0o600, 0o750])
+    }),
+  )
+
+  // Only Linux keeps a name that isn't UTF-8 as it is.
+  it.live.skipIf(process.platform !== 'linux')('refuses a file whose name it can’t read', () =>
+    Effect.gen(function* () {
+      const cwd = repository()
+      const before = yield* takeSnapshot(cwd, 'refs/althar/test/before')
+      const name = Buffer.concat([Buffer.from(join(cwd, 'caf')), Buffer.from([0xe9])])
+      writeFileSync(name, 'Agent')
+      const after = yield* takeSnapshot(cwd, 'refs/althar/test/after')
+      const refused = yield* Effect.flip(planRestore(cwd, before, after, 'refs/althar/test/recovery'))
+      assert.strictEqual(refused._tag, 'UndoRefused')
+      assert.isTrue(existsSync(name))
     }),
   )
 

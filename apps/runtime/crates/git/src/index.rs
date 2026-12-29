@@ -95,8 +95,26 @@ impl Git {
     /// What a worktree holds, as a tree id: tracked and untracked files alike, ignored ones aside, so any edit changes
     /// it. It stages into a copy of the index, leaving the agent's own staging as it was.
     pub async fn tree_of(&self, cwd: &Path) -> Result<String, GitFailed> {
-        self.staged_aside(cwd, &[&["add", "-A"], &["write-tree"]])
-            .await
+        self.tree_with(cwd, &[]).await
+    }
+
+    /// As `tree_of`, with the files at `paths` in it though they are ignored: each a file, or nothing there.
+    pub async fn tree_with(&self, cwd: &Path, paths: &[String]) -> Result<String, GitFailed> {
+        let copy = self.index_copy(cwd, &["add", "-A"]).await?;
+        let on = |args: &[&str]| Run::new(args).with(copy.env());
+        let read = async {
+            self.run(cwd, on(&["add", "-A"])).await?;
+            if !paths.is_empty() {
+                let asked: String = paths.iter().flat_map(|path| [path, "\0"]).collect();
+                let update = ["update-index", "--add", "--remove", "-z", "--stdin"];
+                self.run(cwd, on(&update).reading(asked)).await?;
+            }
+            self.run(cwd, on(&["write-tree"])).await
+        };
+        let read = read.await;
+        // The index's copy goes as best it can, as `staged_aside`'s does.
+        copy.folder.clean("where a worktree's tree was read").await;
+        read
     }
 
     /// What a worktree holds as its work, as a tree id: as `tree_of`, but Althar's own folder as its head commit has it,

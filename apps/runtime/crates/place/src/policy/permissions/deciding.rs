@@ -18,6 +18,7 @@ use althar_rules::always::{TallyKind, tally_kind_of};
 use althar_rules::context::{RuleContext, Verdict};
 use althar_rules::decide::{decide_inside, runs_inside};
 use althar_rules::reader::{ReaderOptions, ReaderVerdict, decide_reader};
+use tokio::sync::OnceCell;
 
 use super::asked::{Asked, allowed, json, refused, settled, word};
 use super::asking::{Ask, Why};
@@ -36,13 +37,17 @@ struct Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        self.shared.state.decided(&self.deciding.request_id);
         if self.decided {
+            self.shared.state.decided(&self.deciding.request_id);
             return;
         }
         self.deciding.stopped.open();
         let (shared, deciding) = (self.shared.clone(), self.deciding.clone());
-        let withdraw = async move { shared.withdraw(&deciding).await };
+        // Known as being decided until it is withdrawn, so whoever ends its session waits for it.
+        let withdraw = async move {
+            shared.withdraw(&deciding).await;
+            shared.state.decided(&deciding.request_id);
+        };
         // Whoever let go of it may be anywhere, so the runtime's threads do it.
         let _on = self.shared.handle.enter();
         let Self { shared, .. } = self;
@@ -77,6 +82,7 @@ impl Permissions {
             session_id: context.session_id.clone(),
             request_id,
             stopped: Latch::default(),
+            withdrawn: OnceCell::new(),
         });
         shared.state.decide(deciding.clone());
         let mut held = Held {
@@ -88,10 +94,17 @@ impl Permissions {
             biased;
             // Whoever stopped it withdraws it.
             () = deciding.stopped.wait() => None,
-            decided = shared.decided(&deciding, context, request) => Some(decided.unwrap_or_else(|error| {
+            decided = shared.decided(&deciding, context, request) => Some(decided),
+        };
+        let decided = match decided {
+            Some(Err(error)) => {
                 tracing::error!(error = %error, "Could not decide a permission request");
-                could_not_decide()
-            })),
+                // Its call never stays open for an agent that was answered.
+                shared.withdraw(&deciding).await;
+                Some(could_not_decide())
+            }
+            Some(Ok(decision)) => Some(decision),
+            None => None,
         };
         held.decided = true;
         decided
@@ -105,6 +118,16 @@ impl Permissions {
             self.shared.withdraw(&deciding).await;
         }
     }
+}
+
+/// What was withdrawn of a request.
+enum Withdrawn {
+    /// Its call, by its id, and the request with it.
+    Call(String),
+    /// The request alone, which had no call open, or nothing.
+    Request,
+    /// Nothing: its call is the person's.
+    Persons,
 }
 
 impl Shared {
@@ -126,23 +149,32 @@ impl Shared {
     }
 
     /// Ends a request without a decision: the turn was cancelled or the session ended. Only the first does anything, and
-    /// one answered meanwhile stays answered.
+    /// whoever asks after waits for it; one answered meanwhile stays answered.
     async fn withdraw(&self, deciding: &Arc<Deciding>) {
+        (deciding.withdrawn)
+            .get_or_init(|| self.withdraw_now(deciding))
+            .await;
+    }
+
+    async fn withdraw_now(&self, deciding: &Arc<Deciding>) {
         let call = match self.state.call_of(&deciding.request_id) {
             CallOf::Persons => return,
-            CallOf::Its(attention_id) => {
-                self.state.over(&attention_id);
-                Some(attention_id)
-            }
+            CallOf::Its(attention_id) => Some(attention_id),
             CallOf::None => None,
         };
+        let waited = call.clone();
         let (of, system_id) = (deciding.clone(), self.parts.instance.system_id.clone());
         let withdrawn = (self.parts.ledger)
             .write::<_, ActError>(None, move |writing| {
                 let mut withdrawn = None;
                 if let Some(attention_id) = call
-                    && kept::is_open(writing, &attention_id)?
+                    && let Some((stands, payload)) = kept::call(writing, &attention_id)?
+                    && stands == "open"
                 {
+                    // Set aside just before: it is the person's by then, whatever becomes of its session.
+                    if payload.get("setAside") == Some(&Json::Bool(true)) {
+                        return Ok(Withdrawn::Persons);
+                    }
                     let set = set!("attention_requests";);
                     let by = "Permissions.withdraw";
                     kept::withdrawn(writing, &of.project_id, &attention_id, by, set, &system_id)?;
@@ -171,12 +203,17 @@ impl Shared {
                 if withdrawn.is_some() {
                     release_session(writing, &of.session_id, Release::Everything)?;
                 }
-                Ok(withdrawn)
+                Ok(withdrawn.map_or(Withdrawn::Request, Withdrawn::Call))
             })
             .await;
+        if let Some(attention_id) = waited
+            && !matches!(withdrawn, Ok(Withdrawn::Persons))
+        {
+            self.state.over(&attention_id);
+        }
         match withdrawn {
-            Ok(None) => {}
-            Ok(Some(attention_id)) => {
+            Ok(Withdrawn::Persons | Withdrawn::Request) => {}
+            Ok(Withdrawn::Call(attention_id)) => {
                 self.parts.live.tell(LiveEvent::AttentionClosed(CallClosed {
                     thread_id: deciding.thread_id.clone(),
                     attention_id,
@@ -305,21 +342,22 @@ impl Shared {
             TallyKind::Reader
         };
         let by = self.parts.instance.system_id.clone();
-        self.decide_as(deciding, asked, decision, by, kind).await
+        let decided = (decision, by, kind);
+        self.decide_as(deciding, asked, None, decided).await
     }
 
-    /// Records a decision nobody was asked for: it, once it is kept.
+    /// Records a decision nobody was asked for: it, once it is kept. A lead's comes with its `rules`, which say where its
+    /// shell is, and so which repository its push goes from.
     async fn decide_as(
         self: &Arc<Self>,
         deciding: &Arc<Deciding>,
         asked: &Arc<Asked>,
-        decision: PermissionDecision,
-        actor_id: String,
-        kind: TallyKind,
+        rules: Option<&RuleContext>,
+        (decision, actor_id, kind): (PermissionDecision, String, TallyKind),
     ) -> Result<PermissionDecision, ActError> {
-        let pass = match &asked.context.rules {
-            Role::Task(rules) => self.pass_for(asked, rules, &decision).await,
-            Role::Reader(_) => None,
+        let pass = match rules {
+            Some(rules) => self.pass_for(asked, rules, &decision).await,
+            None => None,
         };
         let (shared, asked) = (self.clone(), asked.clone());
         self.write(deciding, move |writing| {
@@ -354,7 +392,8 @@ impl Shared {
         if !denied && self.state.take_granted(&Action::of(asked)) {
             let decision = allowed("Allowed by the person while you went on without it.");
             let by = self.parts.instance.person_id.clone();
-            return self.decide_as(deciding, asked, decision, by, kind).await;
+            let decided = (decision, by, kind);
+            return self.decide_as(deciding, asked, Some(&rules), decided).await;
         }
         if matches!(ruled.verdict, Verdict::Judge { .. }) {
             ruled = match self.judged(deciding, asked, &rules, ruled, kind).await? {

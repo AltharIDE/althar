@@ -1,10 +1,12 @@
-import { lstat, rm } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { chmod, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
+import { cleanUp } from '@althar/provider-adapters'
 import { Effect, Schema } from 'effect'
 
 import { UndoRefused } from '../../kit/errors/errors'
-import { commitTree, git, gitExactly, treeOf, untouched } from '../../kit/git/git'
+import { commitTree, git, gitExactly, gitWith, ignoredAmong, treeOf, untouched } from '../../kit/git/git'
 
 /** Kept under a private ref, independent of the task's branch and staging. */
 export const TurnSnapshot = Schema.Struct({ ref: Schema.String, head: Schema.String, branch: Schema.String })
@@ -22,6 +24,8 @@ export interface RestorePlan {
   readonly before: TurnSnapshot
   readonly recovery: TurnSnapshot
   readonly paths: ReadonlyArray<string>
+  /** Whether its first file may have been written: so taken unless an undo that keeps it says not. */
+  readonly begun?: boolean | undefined
 }
 
 const refused = UndoRefused.of
@@ -29,12 +33,15 @@ const names = (text: string) => text.split('\0').filter((path) => path !== '')
 const batches = (paths: ReadonlyArray<string>) =>
   Array.from({ length: Math.ceil(paths.length / 100) }, (_, n) => paths.slice(n * 100, n * 100 + 100))
 
-/** Includes untracked files, but not ignored output. Capture never moves HEAD. */
-export const takeSnapshot = (cwd: string, ref: string) =>
+/**
+ * Includes untracked files, but not ignored output, unless it is at one of `paths`. Capture never moves HEAD. Of a
+ * submodule it holds the commit alone: what a turn left uncommitted inside one stays as it is.
+ */
+export const takeSnapshot = (cwd: string, ref: string, paths: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
     const head = yield* git(cwd, 'rev-parse', 'HEAD')
     const branch = yield* git(cwd, 'rev-parse', '--symbolic-full-name', 'HEAD')
-    const tree = yield* treeOf(cwd)
+    const tree = yield* treeOf(cwd, paths)
     const commit = yield* commitTree(cwd, tree, head, 'Althar chat checkpoint')
     yield* git(cwd, 'update-ref', ref, commit)
     return { ref, head, branch } satisfies TurnSnapshot
@@ -64,8 +71,47 @@ const entries = (cwd: string, ref: string, paths: ReadonlyArray<string>) =>
     return found
   })
 
-/** Never follow a link out of the worktree, including a link in a parent folder. */
-const plainPaths = (cwd: string, paths: ReadonlyArray<string>, expected: ReadonlyMap<string, string>) =>
+const PLAIN: ReadonlySet<string> = new Set(['100644', '100755'])
+
+/**
+ * Of `paths`, those a snapshot's own ignore rules left out of it. One may have been there as it was taken, a `.env` say, and
+ * comes up as new only because a turn took its line out of a `.gitignore`: it is nobody's turn's, so no undo removes it.
+ */
+const leftOut = (cwd: string, at: TurnSnapshot, paths: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    if (paths.length === 0) return new Set<string>()
+    const rules = new Set<string>()
+    for (const path of paths)
+      for (let folder = dirname(path); ; folder = dirname(folder)) {
+        const rule = folder === '.' ? '.gitignore' : `${folder}/.gitignore`
+        if (rules.has(rule)) break
+        rules.add(rule)
+        if (folder === '.' || folder === dirname(folder)) break
+      }
+    const held = yield* entries(cwd, at.ref, [...rules])
+    const gitDir = yield* git(cwd, 'rev-parse', '--absolute-git-dir')
+    // The snapshot's rules alone, in a worktree of their own: the folder's have changed since.
+    return yield* Effect.acquireUseRelease(
+      Effect.tryPromise({ try: () => mkdtemp(join(tmpdir(), 'althar-rules-')), catch: () => refused('unchecked') }),
+      (aside) =>
+        Effect.gen(function* () {
+          const tree = join(aside, 'tree')
+          yield* Effect.tryPromise({ try: () => mkdir(tree), catch: () => refused('unchecked') })
+          const env = { GIT_DIR: gitDir, GIT_WORK_TREE: tree, GIT_INDEX_FILE: join(aside, 'index') }
+          yield* gitWith(env, tree, 'read-tree', at.ref)
+          const plain = [...held].filter(([, mode]) => PLAIN.has(mode)).map(([path]) => path)
+          for (const batch of batches(plain)) yield* gitWith(env, tree, 'checkout-index', '--', ...batch)
+          return new Set(yield* ignoredAmong(tree, paths, env))
+        }),
+      (aside) => cleanUp(aside, "where a turn's ignore rules were read"),
+    )
+  })
+
+/**
+ * Never follow a link out of the worktree, including a link in a parent folder. Each is a plain file, or nothing where
+ * `expected` has nothing; without it, either.
+ */
+const plainPaths = (cwd: string, paths: ReadonlyArray<string>, expected?: ReadonlyMap<string, string>) =>
   Effect.tryPromise({
     try: async () => {
       for (const path of paths) {
@@ -78,15 +124,15 @@ const plainPaths = (cwd: string, paths: ReadonlyArray<string>, expected: Readonl
           })
           if (stat !== null && !stat.isDirectory()) throw refused('folder_changed', [path])
         }
-        const mode = expected.get(path)
+        const mode = expected?.get(path)
         const stat = await lstat(resolve(cwd, path)).catch((error: NodeJS.ErrnoException) => {
           if (error.code === 'ENOENT') return null
           throw error
         })
         if (
-          (mode !== undefined && !['100644', '100755'].includes(mode)) ||
+          (mode !== undefined && !PLAIN.has(mode)) ||
           (stat !== null && !stat.isFile()) ||
-          (mode === undefined && stat !== null)
+          (expected !== undefined && mode === undefined && stat !== null)
         )
           throw refused('file_changed', [path])
       }
@@ -102,7 +148,8 @@ const check = (cwd: string, expected: TurnSnapshot, paths: ReadonlyArray<string>
     )
       return yield* refused('branch_changed')
     yield* plainPaths(cwd, paths, yield* entries(cwd, expected.ref, paths))
-    const current = yield* treeOf(cwd)
+    // Whatever is ignored now: the turn, or another part of this undo, may have written the rules.
+    const current = yield* treeOf(cwd, paths)
     const conflicts = yield* changedPaths(cwd, expected.ref, current, paths)
     if (conflicts.length > 0) return yield* refused('edited', conflicts)
     for (const batch of batches(paths)) {
@@ -120,17 +167,39 @@ export const planRestore = (
   affected?: ReadonlyArray<string>,
 ) =>
   Effect.gen(function* () {
-    const paths = affected ?? (yield* changedPaths(cwd, before.ref, after.ref))
+    const changed = affected ?? (yield* changedPaths(cwd, before.ref, after.ref))
+    // A name that isn't UTF-8 reads as another, which nothing is at: it would count as put back and stay as it is.
+    const unread = changed.filter((path) => path.includes('\uFFFD'))
+    if (unread.length > 0) return yield* refused('unchecked', unread)
+    const original = yield* entries(cwd, before.ref, changed)
+    const kept = yield* leftOut(
+      cwd,
+      before,
+      changed.filter((path) => !original.has(path)),
+    )
+    const paths = changed.filter((path) => !kept.has(path))
     yield* check(cwd, after, paths)
-    const original = yield* entries(cwd, before.ref, paths)
-    if ([...original.values()].some((mode) => mode !== '100644' && mode !== '100755')) return yield* refused('link', paths)
-    const recovery = yield* takeSnapshot(cwd, recoveryRef)
+    if ([...original.values()].some((mode) => !PLAIN.has(mode))) return yield* refused('link', paths)
+    const recovery = yield* takeSnapshot(cwd, recoveryRef, paths)
     return { cwd, before, recovery, paths } satisfies RestorePlan
+  })
+
+/** Who may read and write each file now, by its path: git writes a file anew as anyone's to read. */
+const permissions = (cwd: string, paths: Iterable<string>) =>
+  Effect.promise(async () => {
+    const found = new Map<string, number>()
+    if (process.platform === 'win32') return found
+    for (const path of paths) {
+      const stat = await lstat(resolve(cwd, path)).catch(() => null)
+      if (stat !== null) found.set(path, stat.mode & 0o666)
+    }
+    return found
   })
 
 const putBack = (plan: RestorePlan, snapshot: TurnSnapshot) =>
   Effect.gen(function* () {
     const present = yield* entries(plan.cwd, snapshot.ref, plan.paths)
+    const allowed = yield* permissions(plan.cwd, present.keys())
     // All paths have been checked before the first write. checkout-index uses a private index, including for binary files.
     for (const path of plan.paths.filter((path) => !present.has(path))) {
       yield* Effect.tryPromise({
@@ -147,9 +216,21 @@ const putBack = (plan: RestorePlan, snapshot: TurnSnapshot) =>
         for (const batch of batches([...present.keys()])) yield* git(plan.cwd, 'checkout-index', '--force', '--', ...batch)
       }),
     )
+    for (const [path, mode] of allowed)
+      yield* Effect.tryPromise({
+        // Run by whoever may read it, where git has it run.
+        try: () => chmod(resolve(plan.cwd, path), present.get(path) === '100755' ? mode | ((mode & 0o444) >> 2) : mode),
+        catch: () => refused('unrestored', [path]),
+      })
   })
 
-export const applyRestore = (plan: RestorePlan) => Effect.andThen(check(plan.cwd, plan.recovery, plan.paths), putBack(plan, plan.before))
+/** Puts a folder's files back, checked once more first. `begins` is told before the first is written. */
+export const applyRestore = <E = never, R = never>(plan: RestorePlan, begins: Effect.Effect<void, E, R> = Effect.void) =>
+  Effect.gen(function* () {
+    yield* check(plan.cwd, plan.recovery, plan.paths)
+    yield* begins
+    yield* putBack(plan, plan.before)
+  })
 export const rollBackRestore = (plan: RestorePlan) =>
   Effect.gen(function* () {
     if (
@@ -157,11 +238,11 @@ export const rollBackRestore = (plan: RestorePlan) =>
       (yield* git(plan.cwd, 'rev-parse', '--symbolic-full-name', 'HEAD')) !== plan.recovery.branch
     )
       return yield* refused('interrupted_branch')
-    const current = yield* treeOf(plan.cwd)
+    yield* plainPaths(plan.cwd, plan.paths)
+    const current = yield* treeOf(plan.cwd, plan.paths)
     const fromBefore = new Set(yield* changedPaths(plan.cwd, plan.before.ref, current, plan.paths))
     const fromRecovery = yield* changedPaths(plan.cwd, plan.recovery.ref, current, plan.paths)
     const conflicts = fromRecovery.filter((path) => fromBefore.has(path))
     if (conflicts.length > 0) return yield* refused('interrupted_files', conflicts)
-    yield* plainPaths(plan.cwd, plan.paths, yield* entries(plan.cwd, current, plan.paths))
     yield* putBack(plan, plan.recovery)
   })

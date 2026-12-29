@@ -13,6 +13,7 @@ import { codexLikeMeanings } from '@althar/provider-adapters/testing'
 import { vectors } from '@althar/testing/vectors'
 import { afterAll, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Layer, Queue } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { type Judgment, PermissionJudge } from '../../../src/policy/permissions/judge'
 import { type RequestContext, Permissions } from '../../../src/policy/permissions/permissions'
@@ -84,6 +85,9 @@ type Step =
       readonly command?: number
     }
   | { readonly do: 'set aside'; readonly of: string }
+  /** As a call set aside in the moment its agent goes: written, and not noted yet. */
+  | { readonly do: 'written aside' }
+  | { readonly do: 'forget allowed'; readonly task?: string }
   | { readonly do: 'reached'; readonly of: string; readonly device: string }
   | { readonly do: 'set'; readonly change: RulesChange }
   | { readonly do: 'reconsider' }
@@ -316,6 +320,58 @@ const CASES: Readonly<Record<string, Case>> = {
       ask('thrice', 'npm test'),
       refuse('thrice'),
       told('thrice'),
+    ],
+  },
+  'set aside in the moment its agent goes, so it is left to the person': {
+    rules: ASKED,
+    steps: [
+      ask('one', 'npm test'),
+      { do: 'written aside' },
+      { do: 'let go', name: 'one' },
+      allow('one'),
+      ask('again', 'npm test'),
+      told('again'),
+    ],
+  },
+  'set aside in the moment its session ends': {
+    rules: ASKED,
+    steps: [
+      ask('one', 'npm test'),
+      { do: 'written aside' },
+      { do: 'withdraw all' },
+      refuse('one'),
+      ask('again', 'npm test'),
+      refuse('again'),
+      told('again'),
+    ],
+  },
+  'allowed after it was set aside, then its conversation undone': {
+    rules: ASKED,
+    steps: [
+      ask('one', 'npm test'),
+      { do: 'set aside', of: 'one' },
+      told('one'),
+      allow('one'),
+      ask('two', 'npm run build'),
+      { do: 'set aside', of: 'two' },
+      told('two'),
+      { do: 'forget allowed' },
+      allow('two'),
+      ask('again', 'npm test'),
+      refuse('again'),
+      told('again'),
+    ],
+  },
+  'allowed after it was set aside, then another task’s conversation undone': {
+    rules: ASKED,
+    steps: [
+      ask('one', 'npm test'),
+      { do: 'set aside', of: 'one' },
+      told('one'),
+      allow('one'),
+      { do: 'forget allowed', task: idOf('task', 9) },
+      ask('again', 'npm test'),
+      told('again'),
     ],
   },
   'set aside, then refused': {
@@ -695,6 +751,8 @@ describe.skipIf(process.platform === 'win32')('what an agent asks', () => {
     )
 })
 
+const WRITTEN_ASIDE = "UPDATE attention_requests SET payload = json_set(payload, '$.setAside', json('true'))"
+
 /** Plays a case's steps, and says what each came to, what the clients heard, and what the store then holds. */
 const play = ({ rules, steps }: Case) =>
   Effect.gen(function* () {
@@ -778,6 +836,10 @@ const play = ({ rules, steps }: Case) =>
           })
         case 'set aside':
           return permissions.setAside(call(step.of))
+        case 'written aside':
+          return Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.asVoid(sql.unsafe(WRITTEN_ASIDE)))
+        case 'forget allowed':
+          return permissions.forgetAllowed({ taskId: step.task ?? TASK, threadId: THREAD })
         case 'reached':
           return permissions.reached(call(step.of), step.device, at(5))
         case 'set':
