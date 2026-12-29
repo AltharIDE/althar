@@ -368,7 +368,7 @@ impl Inner {
         let read = self
             .of
             .queries
-            .read_cards(Lane::Background, move |connection, reading| {
+            .read_afresh(Lane::Background, move |connection, reading| {
                 has_unshipped(connection, reading, &task)
             });
         read.await.unwrap_or(false)

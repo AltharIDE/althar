@@ -218,7 +218,7 @@ impl Course {
             // Asked of git before the store: a change whose lead built nothing has nothing to merge.
             let built = self
                 .queries
-                .read_cards(Lane::Interactive, move |connection, reading| {
+                .read_afresh(Lane::Interactive, move |connection, reading| {
                     built_nothing(connection, reading, &id)
                 });
             let nothing_built = built.await.unwrap_or(false);

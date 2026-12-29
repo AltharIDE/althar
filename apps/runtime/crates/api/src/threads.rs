@@ -27,8 +27,7 @@ use crate::{Asked, lane};
 
 /// `GetThread`. A page of what came earlier says no places: a client watches from the latest.
 ///
-/// Asked to read past what is kept (`fresh`), it does no more: nothing git said is kept here, each is asked as it is read.
-/// Where its task's branches stand on their remotes is still what git and Althar's own pushes noted, as no remote is asked.
+/// Asked to read past what is kept (`fresh`), the files its task changed are read from git again. Where its task's branches stand on their remotes is still what git and Althar's own pushes noted, as no remote is asked.
 pub async fn get_thread(
     (services, caller, payload): Asked<GetThreadPayload>,
 ) -> Answered<ThreadSnapshot> {
@@ -45,6 +44,7 @@ pub async fn get_thread(
     let asking = page::Asking {
         before: payload.before,
         limit: payload.limit,
+        fresh: payload.fresh == Some(true),
     };
     let (thread_id, lane) = (payload.thread_id, lane(&caller));
     let opened = thread(&services.queries, lane, &beside, thread_id.clone(), asking).await;
