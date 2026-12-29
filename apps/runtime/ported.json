@@ -790,6 +790,10 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/openings.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"],
       "owed": "What a chat's session starts with, however it came to, and what is left to go on with are held; a chat switched to another agent, by the person or as its account runs out, comes with hand-overs; one let go when idle with idle retirement; a request undone with undo; a goal left to be resumed with goals; and what its sandbox lets through said as its first turn is made, with artifacts' own chats running here (R3)."
     },
+    "packages/runtime/tests/policy/permissions/answersOwed.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/tests/live/main.rs"],
+      "owed": "An answer a task's lead reads, started by its runs (`Runs.readOwed`), comes with them."
+    },
     "packages/runtime/tests/policy/permissions/queuedAnswers.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/queued_answers.rs"]
     },
@@ -1842,7 +1846,11 @@
       "owed": "What waits behind a compaction, a place among those at work, and an owner found again after another failed to take over come with the runs and changing leads (R3, R4)."
     },
     "packages/runtime/tests/sessions/turns/stoppedMeanwhile.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/live/meanwhile.rs", "apps/runtime/crates/coordinator/tests/live/main.rs"],
+      "rust": [
+        "apps/runtime/crates/sessions/tests/live/meanwhile.rs",
+        "apps/runtime/crates/sessions/tests/live/retrying.rs",
+        "apps/runtime/crates/coordinator/tests/live/main.rs"
+      ],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"]
     },
     "packages/runtime/tests/sessions/turns/turnDelivery.test.ts": {

@@ -13,7 +13,7 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 use futures_util::FutureExt as _;
 
-use super::errors::SessionError;
+use super::errors::{STOPPED_STARTING, SessionError, SessionFailed};
 use super::running::Held;
 use super::sending::{input_fact, release_held};
 use super::service::Sessions;
@@ -26,27 +26,36 @@ struct Retry {
     last: Option<LastTurn>,
     /// The state of its last session, or, where none was ever recorded, what its first start failed on.
     session: Result<String, Option<Asked>>,
+    /// The agent of either.
+    agent_id: String,
 }
 
 impl Retry {
     fn read(connection: &Connection, thread_id: &str) -> Result<Self, ReadError> {
-        let session = "SELECT state FROM provider_sessions WHERE thread_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1";
-        let session: Option<String> = first(connection, session, [thread_id], |row| row.get(0))?;
+        let session = "SELECT state, agent_id FROM provider_sessions WHERE thread_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1";
+        let session: Option<(String, String)> = first(connection, session, [thread_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        let last = last_turn(connection, thread_id)?;
+        if let Some((state, agent_id)) = session {
+            return Ok(Self {
+                last,
+                session: Ok(state),
+                agent_id,
+            });
+        }
+        let started = failed_start_of(connection, thread_id)?.map(|on| Asked {
+            thread_id: thread_id.to_owned(),
+            agent_id: on.agent_id,
+            model: on.model,
+            effort: on.effort,
+            account_id: None,
+        });
+        let agent_id = (started.as_ref()).map_or_else(String::new, |on| on.agent_id.clone());
         Ok(Self {
-            last: last_turn(connection, thread_id)?,
-            session: match session {
-                Some(state) => Ok(state),
-                None => {
-                    let started = failed_start_of(connection, thread_id)?;
-                    Err(started.map(|on| Asked {
-                        thread_id: thread_id.to_owned(),
-                        agent_id: on.agent_id,
-                        model: on.model,
-                        effort: on.effort,
-                        account_id: None,
-                    }))
-                }
-            },
+            last,
+            session: Err(started),
+            agent_id,
         })
     }
 
@@ -106,6 +115,23 @@ fn requeue(
 }
 
 impl Core {
+    /// Writes what Try again lets go or puts back in line, unless the thread was stopped since it was pressed (`since`): the
+    /// stop holds for all that waits, so nothing waits on after it that it didn't hold.
+    async fn unless_stopped<T: Send + 'static>(
+        &self,
+        (thread_id, agent_id, since): (&str, &str, u64),
+        write: impl FnOnce(&Writing<'_>) -> Result<T, ActError> + Send + 'static,
+    ) -> Result<T, SessionError> {
+        let (calls, thread) = (self.calls.clone(), thread_id.to_owned());
+        let written = self.ledger.write(None, move |writing| {
+            if calls.stops(&thread) != since {
+                return Ok::<_, ActError>(None);
+            }
+            write(writing).map(Some)
+        });
+        (written.await?).ok_or_else(|| SessionFailed::stopped(agent_id, STOPPED_STARTING).into())
+    }
+
     async fn try_again(
         self: &Arc<Self>,
         thread_id: &str,
@@ -132,11 +158,13 @@ impl Core {
         if !ready {
             return Ok(false);
         }
+        let agent_id = retry.agent_id.clone();
+        let pressed = (thread_id, agent_id.as_str(), since);
         // The person's own Try again lets go what was held for them, before anything starts; anyone else's leaves it aside.
         let (thread, person) = (thread_id.to_owned(), self.instance.person_id.clone());
         let aside: Vec<String> = if by_person {
             let released = move |writing: &Writing<'_>| release_held(writing, &thread, &person);
-            self.ledger.write(None, released).await?;
+            self.unless_stopped(pressed, released).await?;
             Vec::new()
         } else {
             let held = move |connection: &Connection| held_for_person(connection, &thread);
@@ -175,7 +203,7 @@ impl Core {
             return last.boxed().await;
         };
         let (thread, person) = (thread_id.to_owned(), self.instance.person_id.clone());
-        let requeued = self.ledger.write(None, move |writing| {
+        let requeued = self.unless_stopped(pressed, move |writing| {
             requeue(writing, &thread, &failed.id, &person, by_person)
         });
         let Some(Requeued { any, held }) = requeued.await? else {
