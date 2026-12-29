@@ -30,6 +30,7 @@ fn onward(agent_id: &str, model: Option<&str>) -> Onward {
         agent_id: agent_id.to_owned(),
         account_id: None,
         model: model.map(str::to_owned),
+        off: false,
     }
 }
 

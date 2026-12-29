@@ -6,6 +6,7 @@
 
 #[path = "../../../sessions/tests/common/mod.rs"]
 mod common;
+mod out_of_usage;
 #[allow(dead_code, reason = "the sessions' tests use the rest")]
 #[path = "../../../sessions/tests/live/script.rs"]
 mod script;

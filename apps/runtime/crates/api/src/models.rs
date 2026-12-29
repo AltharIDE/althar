@@ -2,23 +2,28 @@
 //! with what the person prefers of them and the room each has; downloading an agent; the agents a person connects
 //! themselves; and how often each missed a report.
 
+use std::sync::Arc;
+
 use althar_kit::errors::ErrorCode;
 use althar_record::{WriteError, Writing};
 use althar_rt_place::agents::installs::catalog::{AgentCatalog, ConnectionRefused};
 use althar_rt_place::agents::models::missed::missed_reports;
 use althar_rt_place::agents::models::preferences;
 use althar_rt_place::agents::models::rooms::model_rooms;
+use althar_rt_sessions::sessions::leading::Pick;
+use althar_rt_sessions::turning_off::{AgentSwitch, turn_agent_off};
 use althar_rt_store::ReadError;
 use althar_rt_workflow::model_moves;
 use althar_wire::generated::{
     AcpCatalog, AcpConnection, AgentModels, ApiError, CheckAcpConnectionPayload,
     GetAgentCatalogPayload, GetModelRoomsPayload, InstallAgentPayload, MissedReports, ModelRoom,
     RemoveAcpConnectionPayload, SaveAcpConnectionPayload, SetAgentOffPayload,
-    SetDefaultEffortPayload, SetModelBlockedPayload, UndoTheModelMovePayload,
+    SetAgentPayload, SetDefaultEffortPayload, SetEffortPayload, SetModelBlockedPayload, SetModelPayload, UndoTheModelMovePayload,
 };
 use althar_wire::rpc::NoPayload;
 use althar_wire::server::{Answered, Failure};
 use althar_wire::wire::Float;
+use futures_util::future::BoxFuture;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -102,22 +107,94 @@ pub async fn set_model_blocked(asked: Commanded<SetModelBlockedPayload>) -> Answ
     .await
 }
 
-/// `SetAgentOff`: the agent turned off as a whole, or on again. The plan's view is told again: that wakes what waits on its
-/// reset to go where its work goes now, and takes a warning to sign in to it from the window's bar. No session runs in this
-/// runtime yet: once one does, turned off, each on it hands its thread on (`turn_agent_off`, crates/sessions).
+/// What turning an agent off reaches here.
+struct Turning(Arc<Commanded<SetAgentOffPayload>>);
+
+impl AgentSwitch for Turning {
+    type Error = Failure;
+
+    fn set_off<'a>(&'a self, agent_id: &'a str, off: bool) -> BoxFuture<'a, Answered<()>> {
+        let asked = Commanded {
+            services: self.0.services.clone(),
+            caller: self.0.caller.clone(),
+            command_id: self.0.command_id.clone(),
+            payload: agent_id.to_owned(),
+        };
+        Box::pin(prefer(
+            asked,
+            |agent_id| agent_id,
+            move |writing, agent_id| preferences::set_agent_off(writing, agent_id, off),
+        ))
+    }
+
+    fn leave<'a>(&'a self, agent_id: &'a str) -> BoxFuture<'a, Answered<()>> {
+        Box::pin(async move {
+            self.0.services.sessions.leave_agent(agent_id).await;
+            Ok(())
+        })
+    }
+
+    fn retell(&self) -> BoxFuture<'_, Answered<()>> {
+        Box::pin(async move {
+            self.0.services.agents.plan_usage.retell().await;
+            Ok(())
+        })
+    }
+}
+
+/// `SetAgentOff`: the agent turned off as a whole, or on again. Off, each session on it hands its thread on from its next
+/// turn; and the plan's view is told again: that wakes what waits on its reset to go where its work goes now, and takes a
+/// warning to sign in to it from the window's bar.
 pub async fn set_agent_off(asked: Commanded<SetAgentOffPayload>) -> Answered<()> {
-    let services = asked.services.clone();
-    let agent_id = asked.payload.agent_id.clone();
-    prefer(
-        asked,
-        |given| &given.agent_id,
-        |writing, given| preferences::set_agent_off(writing, &given.agent_id, given.off),
-    )
-    .await?;
-    services.agents.plan_usage.retell().await;
+    let (agent_id, off) = (asked.payload.agent_id.clone(), asked.payload.off);
+    let over = Turning(Arc::new(asked));
+    turn_agent_off(&over, &agent_id, off).await?;
     // What waits for one turned off goes to it once it is on again.
-    services.sessions.agent_turned(&agent_id);
+    over.0.services.sessions.agent_turned(&agent_id);
     Ok(())
+}
+
+/// Has a lead picked lead a thread from its next turn. A thread whose agents don't run here is refused whole.
+async fn lead_picked<P>(asked: &Commanded<P>, pick: Pick) -> Answered<()> {
+    let sessions = &asked.services.sessions;
+    (sessions.may_run(&pick.thread_id).await).map_err(asked.failed())?;
+    let chosen = sessions.choose_lead(pick).await;
+    chosen.map(drop).map_err(asked.failed())
+}
+
+/// `SetModel`.
+pub async fn set_model(asked: Commanded<SetModelPayload>) -> Answered<()> {
+    let given = &asked.payload;
+    let pick = Pick {
+        thread_id: given.thread_id.clone(),
+        agent_id: given.agent_id.clone(),
+        model: Some(given.model.clone()),
+        effort: None,
+    };
+    lead_picked(&asked, pick).await
+}
+
+/// `SetEffort`.
+pub async fn set_effort(asked: Commanded<SetEffortPayload>) -> Answered<()> {
+    let given = &asked.payload;
+    let pick = Pick {
+        thread_id: given.thread_id.clone(),
+        agent_id: given.agent_id.clone(),
+        model: None,
+        effort: Some(given.effort.clone()),
+    };
+    lead_picked(&asked, pick).await
+}
+
+/// `SetAgent`.
+pub async fn set_agent(asked: Commanded<SetAgentPayload>) -> Answered<()> {
+    let given = &asked.payload;
+    let pick = Pick {
+        thread_id: given.thread_id.clone(),
+        agent_id: Some(given.agent_id.clone()),
+        ..Pick::default()
+    };
+    lead_picked(&asked, pick).await
 }
 
 /// `UndoTheModelMove`.

@@ -27,6 +27,8 @@ use futures_util::FutureExt as _;
 pub(super) use self::choosing::is_persons_word;
 pub(super) use self::ending::Unended;
 use super::Core;
+use super::handing_over::Afresh;
+use super::leading::Changing;
 use super::ports::PlaceAsked;
 use super::running::{Held, Running};
 use super::starting::undo_is_prepared;
@@ -56,20 +58,42 @@ enum Next {
     After(Duration),
 }
 
-/// Reads as readying a turn for as long as it is held, so a lead chosen meanwhile is taken up by the turn after it.
-struct Readying(Arc<Running>);
+/// Reads as readying a turn for as long as it is held, so a lead chosen meanwhile is taken up by the turn after it: set as
+/// this is let go of, where no turn will end to do it.
+struct Readying {
+    core: Arc<Core>,
+    running: Arc<Running>,
+}
 
 impl Readying {
-    fn of(running: &Arc<Running>) -> Self {
+    fn of(core: &Arc<Core>, running: &Arc<Running>) -> Self {
         running.now().lead_held = true;
-        Self(running.clone())
+        Self {
+            core: core.clone(),
+            running: running.clone(),
+        }
     }
 }
 
 impl Drop for Readying {
     fn drop(&mut self) {
-        self.0.now().lead_held = false;
+        let turning = {
+            let mut now = self.running.now();
+            now.lead_held = false;
+            now.turn.is_some()
+        };
+        if !turning {
+            self.core.applies_lead(&self.running);
+        }
     }
+}
+
+/// What becomes of a thread's work before its turn is chosen.
+enum Goes {
+    /// To this session.
+    Here,
+    /// To another, or nowhere yet: whether to look again at once.
+    Not(bool),
 }
 
 impl Core {
@@ -239,16 +263,16 @@ impl Core {
         let taken = |running: &Arc<Running>| {
             let is_on = (self.on(thread_id)).is_some_and(|on| Arc::ptr_eq(&on, running));
             let now = running.now();
-            !is_on || now.stopping || now.handing_over || now.moving
+            !is_on || now.stopping || now.handing_over || now.moves.moving
         };
         if taken(running) || (idle && !self.could_compact(running).await?) {
             return Ok(false);
         }
         // A model or effort chosen from here is kept for the turn after this one: it is the lead as it stands now that goes
         // out.
-        let readying = Readying::of(running);
+        let readying = Readying::of(self, running);
         // A move held for while it got here takes it: nothing is delivered under it.
-        if running.now().moving {
+        if running.now().moves.moving {
             return Ok(false);
         }
         if !idle {
@@ -257,17 +281,13 @@ impl Core {
         // From here to its prompt going out is the turn getting ready, which its timings keep.
         let from = self.now();
         let goal = self.goal_of(running).await?;
+        if let Goes::Not(again) = self.goes_to(running, goal.is_some()).await? {
+            return Ok(again);
+        }
         let Some(chosen) = self.choose(running, idle, goal).await? else {
             running.now().stop_next = None;
             return Ok(false);
         };
-        // Its agent turned off: no turn goes to it. What waits stays queued, for the agent turned on again or another the
-        // person hands it to.
-        if (chosen.goal.is_some() || !chosen.inputs.is_empty())
-            && self.waits_turned_off(running).await?
-        {
-            return Ok(false);
-        }
         let ready = Arc::new(self.ready(running, chosen).await?);
         let Some(claimed) = self.claim(running, &ready).await? else {
             // Taken back, or more was said, while it was made ready: chosen again.
@@ -283,6 +303,67 @@ impl Core {
         }
         drop(readying);
         given
+    }
+
+    /// Who takes what waits, just before a turn is chosen: a lead changed meanwhile takes it up between turns, another agent
+    /// with the thread, its own agent set first; one turned off hands it on; and one whose folder moved, to a fresh session
+    /// there.
+    async fn goes_to(
+        self: &Arc<Self>,
+        running: &Arc<Running>,
+        has_goal: bool,
+    ) -> Result<Goes, ActError> {
+        let waiting = self.queued_on(running.thread_id()).await?;
+        let (has_work, briefing, next) = {
+            let now = running.now();
+            let goes = |id: &String| !now.is_blocked(id);
+            // A session's first turn, its brief, takes up the lead picked while it started, though nothing else waits.
+            let briefing = now.adopted_lead && now.brief.is_some() && !now.waits_for_words;
+            (
+                has_goal || waiting.iter().any(goes),
+                briefing,
+                now.moves.next_lead.clone(),
+            )
+        };
+        if let Some(next) = next.filter(|_| briefing || has_work) {
+            if next.agent_id != running.agent.id {
+                let taken = Changing {
+                    after: Some(next.clone()),
+                    ..Changing::default()
+                };
+                if !self.change_lead(running, None, taken).await? {
+                    return Ok(Goes::Not(true));
+                }
+                running.now().handing_over = true;
+                self.takes_over(running, next);
+                return Ok(Goes::Not(false));
+            }
+            self.set_own_lead(running).await?;
+        }
+        if !has_work {
+            return Ok(Goes::Here);
+        }
+        // Its agent turned off: no turn goes to it. What waits is handed on, as a lead the person changed is; where nothing can
+        // take it, or its handover failed, it stays queued, for the agent turned on again or another the person hands it to.
+        if self.agents.is_off(&running.agent.id).await? {
+            if std::mem::replace(&mut running.now().off_tried, true) {
+                return Ok(Goes::Not(false));
+            }
+            return Ok(Goes::Not(self.leaves(running, true).await));
+        }
+        let moved = {
+            let mut now = running.now();
+            now.off_tried = false;
+            let moved = !now.handing_over && std::mem::take(&mut now.moves.moved);
+            now.handing_over |= moved;
+            moved
+        };
+        // What is said now goes to a fresh session where its folder is, handed the work so far.
+        if moved {
+            self.hand_over(running, Afresh::Moved);
+            return Ok(Goes::Not(false));
+        }
+        Ok(Goes::Here)
     }
 
     async fn is_undo_prepared(&self, thread_id: &str) -> Result<bool, ReadError> {
@@ -360,7 +441,7 @@ impl Core {
 
     /// How long until its account's usage is looked at again, for a session a usage limit holds; none once it goes on.
     async fn waits_for_usage(&self, running: &Running) -> Result<Option<Duration>, ActError> {
-        if running.now().held != Some(Held::UsageLimit) {
+        if running.now().held != Some(Held::UsageLimit) || self.is_changing_agent(running) {
             return Ok(None);
         }
         // Its agent turned off since, it waits for no reset of its: delivery goes on, to the handover to where its work
@@ -385,6 +466,9 @@ impl Core {
     /// `waits_for_place`, which says an agent is waited for. After a restart its queued input starts its agent again, and
     /// the wait is found again here.
     async fn is_out_of_usage(&self, running: &Running) -> Result<Option<Duration>, ActError> {
+        if self.is_changing_agent(running) {
+            return Ok(None);
+        }
         let task = running.thread.task_id().unwrap_or_default().to_owned();
         let runs = self.reads.run(Lane::Interactive, move |connection| {
             let runs = "SELECT 1 FROM runs WHERE task_id = ?1 AND state IN ('running', 'suspended') LIMIT 1";
@@ -398,6 +482,12 @@ impl Core {
         };
         running.now().held = Some(Held::UsageLimit);
         Ok(Some(self.holds_for_usage(running, until).await))
+    }
+
+    /// Whether another agent leads it next: what waits is that one's, and never waits for this one's usage.
+    fn is_changing_agent(&self, running: &Running) -> bool {
+        let now = running.now();
+        (now.moves.next_lead.as_ref()).is_some_and(|next| next.agent_id != running.agent.id)
     }
 
     async fn out_until(&self, running: &Running) -> Result<Option<String>, ActError> {

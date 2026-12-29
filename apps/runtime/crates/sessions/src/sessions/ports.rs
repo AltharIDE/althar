@@ -60,6 +60,8 @@ pub struct Onward {
     /// None on the agent it was asked of: the account asked for stays.
     pub account_id: Option<String>,
     pub model: Option<String>,
+    /// The agent it was asked of can take no work at all, turned off or left with no account.
+    pub off: bool,
 }
 
 /// Where work asked of an agent runs.

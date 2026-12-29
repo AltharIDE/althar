@@ -33,7 +33,7 @@ use crate::lead_choice::LeadChoice;
 use crate::state::context::{ContextKept, LastUse, Occupied};
 use crate::state::limits::LEFT_STOPS_WITHIN;
 use crate::state::thread::{Brief, Starting, ThreadContext};
-use crate::turns::thread_moves::MovedLead;
+use crate::turns::thread_moves::Moves;
 
 /// Why a session is stopped by whoever asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,7 +186,8 @@ pub struct Now {
     pub last: LastUse,
     /// When something it left running ended between turns, if it hasn't spoken since.
     pub wake_at: Option<i64>,
-    pub next_lead: Option<LeadChoice>,
+    /// Who leads it next, and where it stands with its task's moves.
+    pub moves: Moves,
     /// It took its thread with a lead picked as it started, for its first turn to take up.
     pub adopted_lead: bool,
     /// Its agent was turned off, and its thread couldn't be handed on: tried once.
@@ -195,12 +196,6 @@ pub struct Now {
     pub setting_lead: bool,
     /// Another session is taking its place: it takes no turns until that is ready, or failed.
     pub handing_over: bool,
-    /// Its folder moved under it: what is said next goes to a fresh session there.
-    pub moved: bool,
-    /// The model and effort it starts afresh on there, where they were picked for it.
-    pub moved_lead: Option<MovedLead>,
-    /// Its task is moving now: no turn starts until the move is over.
-    pub moving: bool,
     /// An aside opened with + with nothing said in it yet: its brief waits for the person's first words.
     pub waits_for_words: bool,
     /// Briefed as an aside: told a lead's whole brief once it becomes work, with what its sandbox lets through.
@@ -251,6 +246,8 @@ pub struct Running {
     pub(super) wake: Queue<()>,
     /// Held while a turn is delivered, so stopping waits for the turn to be recorded.
     pub(super) delivering: tokio::sync::Mutex<()>,
+    /// Held while its agent is set to a model or effort, so two choices never cross.
+    pub(super) lead_lock: tokio::sync::Mutex<()>,
     /// Held while a turn's end is recorded and said: its session's own end is recorded after.
     pub(super) finishing: Arc<tokio::sync::Mutex<()>>,
     /// Whether a turn's end waits for room on the disk: nobody who stops the session waits for that.
@@ -309,9 +306,9 @@ impl Running {
             context: now.context.used,
             background: now.background.iter().map(LeftRunning::shown).collect(),
             stopping: now.stopping,
-            next_lead: now.next_lead.clone(),
+            next_lead: now.moves.next_lead.clone(),
             handing_over: now.handing_over,
-            moved: now.moved || now.moving,
+            moved: now.moves.moved || now.moves.moving,
             held_for_recovery: now.held == Some(Held::Recovery),
         }
     }
@@ -407,8 +404,8 @@ impl Now {
         Occupied {
             stopping: self.stopping,
             briefed_next: self.brief.is_some(),
-            changing_lead: self.next_lead.is_some() || self.setting_lead,
-            moved: self.moved || self.moving,
+            changing_lead: self.moves.next_lead.is_some() || self.setting_lead,
+            moved: self.moves.moved || self.moves.moving,
             handing_over: self.handing_over,
             held: self.held.is_some(),
             calls_open: !self.calls_open.is_empty(),

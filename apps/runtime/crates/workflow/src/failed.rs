@@ -12,6 +12,9 @@ pub enum Failed {
     Host(#[from] ConnectorFailed),
     #[error(transparent)]
     Git(#[from] GitFailed),
+    /// An agent it needs didn't start, with what its thread says of it.
+    #[error("{0}")]
+    Unstarted(String),
     #[error(transparent)]
     Act(#[from] ActError),
 }

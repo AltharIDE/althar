@@ -103,7 +103,7 @@ fn passes(error: &Failed) -> bool {
             failed.reason,
             Reason::Forbidden | Reason::NotFound | Reason::Rejected
         ),
-        Failed::Git(_) => true,
+        Failed::Git(_) | Failed::Unstarted(_) => true,
         Failed::Act(error) => matches!(error, ActError::Read(_) | ActError::Write(_)),
     }
 }

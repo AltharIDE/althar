@@ -16,6 +16,7 @@ use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
 use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
+use althar_rt_coordinator::out_of_usage::{self, OutOfUsage};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::{Going, NothingGoes};
@@ -44,7 +45,6 @@ use althar_rt_store::presence::Presence;
 use althar_rt_store::{
     ActError, Artifacts, Config, Cpu, Failures, Instance, Lane, Launch, Live, ReadError, Reads,
 };
-use althar_rt_workflow::changes::lead::NobodyLeads;
 use althar_rt_workflow::changes::{self, Changes};
 use althar_rt_workflow::course::{self, Course};
 use althar_rt_workflow::drafts::settle_left;
@@ -60,6 +60,7 @@ use crate::connections;
 use crate::environment::Environment;
 use crate::going::{AllGo, SessionsGo};
 use crate::ground::Ground;
+use crate::leads::Leads;
 use crate::sessions;
 use crate::tools::{self, NoTools};
 
@@ -317,6 +318,14 @@ impl Runtime {
             instance: launch.instance.clone(),
         });
         coordinator.follow(&follow_ups, scope);
+        let out_of_usage = OutOfUsage::new(out_of_usage::Parts {
+            sessions: sessions.clone(),
+            agents: agents.services.clone(),
+            policies: policies.clone(),
+            ledger: ledger.clone(),
+            reads: reads.clone(),
+        });
+        out_of_usage.follow(&follow_ups, scope);
         let fetches = Fetches::new(
             connections.clone(),
             queries.git.clone(),
@@ -393,8 +402,10 @@ impl Runtime {
             policies: policies.clone(),
             follow_ups: follow_ups.clone(),
             going: going.clone(),
-            // No session of this runtime's leads yet: what is said on a pull request waits for one that does.
-            lead: Arc::new(NobodyLeads),
+            lead: Arc::new(Leads {
+                sessions: sessions.clone(),
+                instance: launch.instance.clone(),
+            }),
             launch_id: launch.id.clone(),
             background: background.clone(),
             scope: scope.child(),
@@ -406,6 +417,7 @@ impl Runtime {
         follow_ups.resume().await;
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
+        out_of_usage.begin(background, scope);
         let services = Services {
             queries,
             projects,

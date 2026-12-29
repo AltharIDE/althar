@@ -363,7 +363,10 @@ fn newest_process(writing: &Writing<'_>, session_id: &str) -> Result<Option<Stri
     })
 }
 
-fn state_of(writing: &Writing<'_>, session_id: &str) -> Result<Option<String>, ActError> {
+pub(super) fn state_of(
+    writing: &Writing<'_>,
+    session_id: &str,
+) -> Result<Option<String>, ActError> {
     writing.read(|connection| {
         let now = "SELECT state FROM provider_sessions WHERE id = ?1";
         Ok(first(connection, now, [session_id], |row| row.get(0))?)

@@ -44,10 +44,10 @@ pub trait Lead: Send + Sync {
 
     /// Tells it, giving the message's id. Its message is kept, as `user_inputs` has them, before this answers; told again by
     /// the same command, it is that message, and nothing is sent anew.
-    fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, ActError>>;
+    fn tell(&self, told: Told) -> BoxFuture<'_, Result<String, Failed>>;
 
     /// Starts it again, on the agent it was last on; false where it has no session to start again from.
-    fn start_last(&self, thread_id: String) -> BoxFuture<'_, Result<bool, ActError>>;
+    fn start_last(&self, thread_id: String) -> BoxFuture<'_, Result<bool, Failed>>;
 }
 
 /// A runtime that runs no agents has no lead to tell.
@@ -63,11 +63,11 @@ impl Lead for NobodyLeads {
         false
     }
 
-    fn tell(&self, _: Told) -> BoxFuture<'_, Result<String, ActError>> {
-        Box::pin(async { Err(ActError::owed("telling a task’s lead")) })
+    fn tell(&self, _: Told) -> BoxFuture<'_, Result<String, Failed>> {
+        Box::pin(async { Err(ActError::owed("telling a task’s lead").into()) })
     }
 
-    fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, ActError>> {
+    fn start_last(&self, _: String) -> BoxFuture<'_, Result<bool, Failed>> {
         Box::pin(async { Ok(false) })
     }
 }

@@ -350,7 +350,7 @@ impl Core {
         let is_on = (self.on(running.thread_id())).is_some_and(|on| Arc::ptr_eq(&on, running));
         let now = running.now();
         // Moved while it was readied, its prompt goes where the task is now, never to the connection it moved off.
-        is_on && !(now.stopping || now.handing_over || now.moving || now.moved)
+        is_on && !(now.stopping || now.handing_over || now.moves.moving || now.moves.moved)
     }
 
     async fn dispatch(

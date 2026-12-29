@@ -1,7 +1,7 @@
-//! A lost session's thread handed to a fresh one (`handOver` and `cannotCarryOn`, packages/runtime/src/sessions/sessions.ts):
-//! its agent no longer has the conversation, so a new session of the same agent takes the thread, briefed from Althar's
-//! records with what waits; or, where none can, the thread says so and the lost one stops, rather than fail every message in
-//! silence. And what waits for an agent the person turned off, which the thread says.
+//! A thread handed to a fresh session (`handOver` and `cannotCarryOn`, packages/runtime/src/sessions/sessions.ts). A lost
+//! one's: its agent no longer has the conversation, so a new session of the same agent takes the thread, briefed from
+//! Althar's records with what waits; or, where none can, the thread says so and the lost one stops, rather than fail every
+//! message in silence. And one whose folder moved: an agent's session can't follow it, so a fresh one starts there.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use super::activating::Taking;
 use super::calls::StartCall;
 use super::connecting::Connecting;
 use super::errors::{SessionError, panicked_starting};
+use super::handing::Handing;
 use super::loading::{Loaded, Loading};
 use super::ports::{Picking, Route, Routing};
 use super::running::{Running, StopReason, StopRequest};
@@ -32,6 +33,14 @@ use crate::state::words::{lost_words, started_afresh_words};
 /// What a session runs on, as it is recorded.
 type RunsOn = (Option<String>, Option<String>);
 
+/// Why a fresh session takes a thread.
+pub(super) enum Afresh {
+    /// Its agent no longer has the conversation: what it said of that.
+    Lost(String),
+    /// Its folder moved.
+    Moved,
+}
+
 /// What a fresh session starts on, in a lost one's place.
 struct Fresh {
     agent: Arc<Agent>,
@@ -42,33 +51,24 @@ struct Fresh {
     said: String,
 }
 
-/// What a thread says of an agent turned off that other agents could stand in for.
-fn turned_off(agent: &str) -> String {
-    format!("{agent} is turned off. What you said waits until it is turned on again.")
-}
-
 impl Core {
-    /// Hands a lost session's thread to a fresh one, by work of its own: it takes no more turns from here.
-    pub(super) fn hand_over_lost(self: &Arc<Self>, running: &Arc<Running>, said: String) {
+    /// Hands a session's thread to a fresh one, by work of its own: it takes no more turns from here.
+    pub(super) fn hand_over(self: &Arc<Self>, running: &Arc<Running>, why: Afresh) {
         running.now().handing_over = true;
         // Asked for here: a stop that comes before it has begun calls it off too.
         let (asked, since) = self.calls.asked(running.thread_id());
         let (core, of) = (self.clone(), running.clone());
         let handing = async move {
             let _asked = asked;
-            let handing = core.hands_over(&of, &said, since);
+            let handing = core.hands_over(&of, &why, since);
             core.locks.with_lock(of.thread_id(), handing).await;
         };
         self.background
             .fork("Sessions.handOver", &self.closing, handing);
     }
 
-    fn is_on(&self, running: &Arc<Running>) -> bool {
-        (self.on(running.thread_id())).is_some_and(|on| Arc::ptr_eq(&on, running))
-    }
-
     /// Under the thread's lock.
-    async fn hands_over(self: &Arc<Self>, previous: &Arc<Running>, said: &str, since: u64) {
+    async fn hands_over(self: &Arc<Self>, previous: &Arc<Running>, why: &Afresh, since: u64) {
         let thread_id = previous.thread_id();
         // Stopped or replaced while it waited: nothing is left to hand over.
         let stopping = previous.now().stopping;
@@ -76,15 +76,16 @@ impl Core {
             return;
         }
         let call = self.calls.start(thread_id, since);
-        let mut made = None;
-        let handing = AssertUnwindSafe(self.starts_afresh(previous, said, call, &mut made));
+        let (mut made, mut under_way) = (None, None);
+        let afresh = self.starts_afresh(previous, why, call, &mut made, &mut under_way);
+        let handing = AssertUnwindSafe(afresh.boxed());
         let handed = handing.catch_unwind().await.unwrap_or_else(|panicked| {
             Err(panicked_starting(&previous.agent.id, &panic_said(&*panicked)).into())
         });
         let Err(error) = handed else {
             return;
         };
-        tracing::warn!(thread = thread_id, %error, "Could not hand a lost session to a fresh one");
+        tracing::warn!(thread = thread_id, %error, "Could not hand a session to a fresh one");
         if let Some(unstarted) = made
             && !error.is_quit()
         {
@@ -98,36 +99,51 @@ impl Core {
             // Stopped as it was handed over, its stop having answered: it stops, as the stop asked.
             let stopped = StopRequest::Completed(StopReason::Stopped);
             self.stop_running(previous, stopped).await;
-        } else {
-            self.cannot_carry_on(previous, said).await;
+            return;
+        }
+        match why {
+            Afresh::Lost(said) => self.cannot_carry_on(previous, said).await,
+            // Its start failed and said why. What waits is kept for a later try in the new folder, and what was picked for it
+            // meanwhile.
+            Afresh::Moved => {
+                {
+                    let mut now = previous.now();
+                    now.moves.moved = true;
+                    now.handing_over = false;
+                }
+                match under_way {
+                    Some(handing) => {
+                        (self.handed_back(previous, &handing.to, handing.picked())).await;
+                    }
+                    None => self.applies_lead(previous),
+                }
+            }
         }
     }
 
     async fn starts_afresh(
         self: &Arc<Self>,
         previous: &Arc<Running>,
-        said: &str,
+        why: &Afresh,
         call: StartCall,
         made: &mut Option<Unstarted>,
+        under_way: &mut Option<Arc<Handing>>,
     ) -> Result<(), SessionError> {
         let thread_id = previous.thread_id();
         if let ThreadContext::Reviewer(_) = &previous.thread {
-            self.cannot_carry_on(previous, said).await;
+            if let Afresh::Lost(said) = why {
+                self.cannot_carry_on(previous, said).await;
+            }
             return Ok(());
         }
         // Read as it stands now: a task with any move, branch or pull request, and the copies a coordinator is held to.
         let loaded = self.load_thread(thread_id, Loading::Beside).await?;
         // Written first: the old session takes no more turns, so the record already holds everything it did.
         let agent_id = previous.agent.id.as_str();
-        let brief = self.write_brief(loaded.thread.clone(), Why::Handover { lost: true });
-        let written = async {
-            let written = brief.join().await.done();
-            written
-                .unwrap_or_else(|| Err(ReadError::Owed("a brief")))
-                .map_err(SessionError::from)
-        };
+        let lost = matches!(why, Afresh::Lost(_));
+        let written = self.brief_of(loaded.thread.clone(), Why::Handover { lost });
         let brief = call.unless_off(agent_id, written).await?;
-        let fresh = match self.fresh_for(previous, &loaded).await? {
+        let fresh = match self.fresh_for(previous, why, &loaded).await? {
             Ok(fresh) => fresh,
             Err(refused) => {
                 self.cannot_carry_on(previous, &refused).await;
@@ -152,20 +168,11 @@ impl Core {
             model: fresh.model.clone(),
             effort: fresh.effort.clone(),
         };
-        let picked = previous.now().next_lead.clone();
-        let handing = self.handings.begin(thread_id, to, picked);
+        let handing = self.handings.begin(thread_id, to, Some(previous));
+        *under_way = Some(handing.handing());
         let session_id = self
             .begin(&starts, &loaded, &fresh.agent.id, &fresh.account)
             .await?;
-        *made = Some(Unstarted {
-            project_id: loaded.thread.project_id().to_owned(),
-            thread_id: thread_id.to_owned(),
-            session_id: session_id.clone(),
-            agent_id: fresh.agent.id.clone(),
-            agent_name: fresh.agent.name.clone(),
-            model: fresh.model.clone(),
-            effort: fresh.effort.clone(),
-        });
         let coordinator = matches!(loaded.thread, ThreadContext::Coordinator(_));
         let connecting = Connecting {
             loaded,
@@ -175,6 +182,7 @@ impl Core {
             model: fresh.model,
             effort: fresh.effort,
         };
+        *made = Some(connecting.unstarted());
         let connected = self.connect(&connecting, &call).await?;
         self.stop_running(previous, StopRequest::Superseded(session_id.clone()))
             .await;
@@ -182,12 +190,9 @@ impl Core {
             "source" => "runtime", "severity" => "info", "title" => fresh.said,
         };
         if let Err(error) = self.say_of(previous, &session_id, notice).await {
-            tracing::warn!(%error, "Could not say that a lost session started afresh");
+            tracing::warn!(%error, "Could not say that a session started afresh");
         }
-        let (blocked, next_lead) = {
-            let mut now = previous.now();
-            (now.blocked.take(), now.next_lead.take())
-        };
+        let blocked = previous.now().blocked.take();
         let closing = match coordinator {
             true => "Carry the conversation on from where it stands.",
             false => "Carry on with the task from where it stands.",
@@ -200,7 +205,6 @@ impl Core {
                 ..Brief::default()
             },
             blocked,
-            next_lead,
             handing: Some(handing),
         };
         self.activate(connected, taking, call).await?;
@@ -208,22 +212,31 @@ impl Core {
         Ok(())
     }
 
-    /// What a fresh session starts on in a lost one's place: what that ran on; its agent turned off since, where its work goes
-    /// now, never on that agent again. Why it can't, where nothing can take it.
+    /// What a fresh session starts on in another's place: what that ran on, or was picked for where it moved; its agent turned
+    /// off since, where its work goes now, never on that agent again. Why it can't, where nothing can take it.
     async fn fresh_for(
         &self,
         previous: &Running,
+        why: &Afresh,
         loaded: &Loaded,
     ) -> Result<Result<Fresh, String>, ActError> {
-        let (model, effort) = self.runs_on(&previous.session_id).await?;
+        let (mut model, mut effort) = self.runs_on(&previous.session_id).await?;
         let agent = &previous.agent;
+        let mut said = started_afresh_words(&agent.name);
+        if let Afresh::Moved = why {
+            said = format!("Started {} afresh in its new folder.", agent.name);
+            // Moved to where its model isn't offered, it starts on the one the person picked for there.
+            if let Some(picked) = previous.now().moves.moved_lead.clone() {
+                (model, effort) = (picked.model.or(model), picked.effort.or(effort));
+            }
+        }
         if !self.agents.is_off(&agent.id).await? {
             return Ok(Ok(Fresh {
                 agent: agent.clone(),
                 account: previous.account.clone(),
                 model,
                 effort,
-                said: started_afresh_words(&agent.name),
+                said,
             }));
         }
         let project_id = loaded.thread.project_id();
@@ -259,7 +272,8 @@ impl Core {
         self.agents.route(routing).await
     }
 
-    async fn runs_on(&self, session_id: &str) -> Result<RunsOn, ReadError> {
+    /// What a session runs on, its model and its effort.
+    pub(super) async fn runs_on(&self, session_id: &str) -> Result<RunsOn, ReadError> {
         let session = session_id.to_owned();
         let on = self.reads.run(Lane::Interactive, move |connection| {
             let on = "SELECT model, effort FROM provider_sessions WHERE id = ?1";
@@ -287,7 +301,7 @@ impl Core {
             .await;
     }
 
-    async fn say_of(
+    pub(super) async fn say_of(
         &self,
         running: &Running,
         session_id: &str,
@@ -298,33 +312,5 @@ impl Core {
         self.ledger
             .write(None, move |writing| add_item(writing, &at, &said).map(drop))
             .await
-    }
-
-    /// Whether what waits on a session does because its agent is turned off (`leaveOne`). Its thread says so once.
-    pub(super) async fn waits_turned_off(&self, running: &Running) -> Result<bool, ActError> {
-        if !self.agents.is_off(&running.agent.id).await? {
-            running.now().off_tried = false;
-            return Ok(false);
-        }
-        if std::mem::replace(&mut running.now().off_tried, true) {
-            return Ok(true);
-        }
-        let (model, _) = self.runs_on(&running.session_id).await?;
-        let title = match self.off_route(running, model).await {
-            Ok(Route::Refused(why)) => why,
-            // Handing a live session's thread on is owed.
-            Ok(Route::Onward { .. } | Route::Here) => turned_off(&running.agent.name),
-            Err(error) => {
-                tracing::warn!(%error, "Could not read where the work of an agent turned off goes");
-                turned_off(&running.agent.name)
-            }
-        };
-        let notice = content! { Notice;
-            "source" => "runtime", "severity" => "warning", "title" => title, "handover" => true,
-        };
-        if let Err(error) = self.say_of(running, &running.session_id, notice).await {
-            tracing::warn!(%error, "Could not say that an agent is turned off");
-        }
-        Ok(true)
     }
 }

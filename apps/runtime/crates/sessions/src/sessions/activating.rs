@@ -33,7 +33,6 @@ use super::handing::UnderWay;
 use super::keeping::{Keeper, process_gone};
 use super::running::{Aside, Now, Running, Spent, StopRequest};
 use crate::briefs::{AsideState, aside_state};
-use crate::lead_choice::LeadChoice;
 use crate::state::options::option_value;
 use crate::state::thread::{Brief, Starting, ThreadContext};
 use crate::state::words::{skills_said, up_front_said};
@@ -44,9 +43,8 @@ pub(super) struct Taking {
     pub brief: Brief,
     /// Input an earlier session already dispatched, or that is held for the person.
     pub blocked: Option<HashSet<String>>,
-    /// Who leads it from its first turn, where that was picked while it took over.
-    pub next_lead: Option<LeadChoice>,
-    /// What says it is under way: over in one step with the thread being its.
+    /// What says it is under way: over in one step with the thread being its, and with who was picked to lead it from its first
+    /// turn meanwhile.
     pub handing: Option<UnderWay>,
 }
 
@@ -149,11 +147,16 @@ impl Core {
         let handing = taking.handing.take();
         let (running, events) = self.running_of(connected, taking, before);
         let running = Arc::new(running);
-        {
+        let picked = {
             let mut all = self.running();
+            let picked = handing.and_then(UnderWay::over);
+            let mut now = running.now();
+            now.adopted_lead = picked.is_some();
+            now.moves.next_lead.clone_from(&picked);
+            drop(now);
             all.insert(running.thread_id().to_owned(), running.clone());
-            drop(handing);
-        }
+            picked
+        };
         // Supervised from the moment its thread is its: whatever ends it from here is recorded by that.
         self.supervise(&running);
         self.keep_readings(&running);
@@ -171,6 +174,9 @@ impl Core {
             self.stop_running(&running, StopRequest::Completed(why))
                 .await;
             return Err(SessionFailed::stopped(&agent_id, STOPPED_STARTING).into());
+        }
+        if let Some(picked) = picked {
+            self.adopted(&running, picked).await;
         }
         running.wake.offer(());
         Ok(running)
@@ -247,7 +253,6 @@ impl Core {
         let now = Now {
             brief: Some(brief),
             blocked: taking.blocked,
-            next_lead: taking.next_lead,
             last: crate::state::context::LastUse {
                 opened_at,
                 touched_at: opened_at,
@@ -280,6 +285,7 @@ impl Core {
             let_go: tokio::sync::OnceCell::new(),
             wake: Queue::sliding(1),
             delivering: tokio::sync::Mutex::default(),
+            lead_lock: tokio::sync::Mutex::default(),
             finishing: Arc::default(),
             no_room: tokio::sync::watch::Sender::new(false),
             readings: Queue::unbounded(),

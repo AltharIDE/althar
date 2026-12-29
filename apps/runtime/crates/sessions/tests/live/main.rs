@@ -7,6 +7,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod going_wrong;
+mod hand_overs;
 mod here;
 mod life;
 mod may_run;
