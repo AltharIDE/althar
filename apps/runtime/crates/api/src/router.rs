@@ -251,6 +251,8 @@ served! {
     command ReplacePullRequest => changes::replace_pull_request;
     command Merge => changes::merge;
     command MergeHere => changes::merge_here;
+    command MergeWhenGreen => changes::merge_when_green;
+    command LeaveMergeLine => changes::leave_merge_line;
     command MergeNote => changes::merge_note;
     command PushBranch => changes::push_branch;
     command PushHere => changes::push_here;

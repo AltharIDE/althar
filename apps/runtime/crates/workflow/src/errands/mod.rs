@@ -6,6 +6,8 @@
 pub mod kept;
 pub mod taking;
 
+use std::collections::BTreeSet;
+
 use althar_domain::AggregateType;
 use althar_kit::background::KeyedLock;
 use althar_kit::clock::SharedClock;
@@ -84,6 +86,7 @@ impl Errands {
             if !stands(writing)? {
                 return Ok(None);
             }
+            let on: BTreeSet<String> = steps.iter().map(|step| step.task_id.clone()).collect();
             let steps: Vec<Json> = steps.iter().map(ToKeep::json).collect();
             let asked = Json::List(vec![message_id.as_str().into(), Json::List(steps.clone())]);
             let id = format!("errand_{}", sha256_hex(&stable(&asked)));
@@ -136,6 +139,10 @@ impl Errands {
                 ..kept_note(words, &said)
             };
             say(writing, &row, &kept, true)?;
+            // Once more for its card, as the TypeScript's is told.
+            for task_id in on {
+                touch_task(writing, &task_id)?;
+            }
             Ok(Some(id))
         };
         self.ledger.write(None, keeping).await
@@ -154,6 +161,39 @@ impl Errands {
     /// Holds an open errand until the person's word.
     pub async fn pause(&self, errand_id: &str, reason: &str) -> Result<(), ActError> {
         self.end(errand_id, State::Paused, reason).await
+    }
+
+    /// Its host was read as no longer set to do what was asked of it at `target`, so a merge it had only taken didn't land: asked
+    /// for again, it is asked anew rather than waited for.
+    pub async fn let_go(&self, project_id: &str, target: &str) -> Result<(), ActError> {
+        let (project, target) = (project_id.to_owned(), target.to_owned());
+        let settling = move |writing: &Writing<'_>| {
+            let taken: Vec<(String, String)> = seen_in(writing, |connection| {
+                rows(
+                    connection,
+                    "SELECT id, work_item_id FROM mutation_receipts WHERE project_id = ?1 AND target = ?2 AND operation = ?3
+                        AND state = 'uncertain' AND json_extract(response, '$.pending') = 1",
+                    [project.as_str(), &target, taking::MERGE],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })?;
+            for (receipt, work) in taken {
+                let at = writing.timestamp()?;
+                writing.change(
+                    &receipt,
+                    &set!("mutation_receipts";
+                        "state" => "failed".to_owned(),
+                        "said_at" => None::<String>,
+                        "response" => None::<String>,
+                    ),
+                )?;
+                let work_failed =
+                    set!("work_items"; "state" => "failed".to_owned(), "updated_at" => at);
+                writing.change(&work, &work_failed)?;
+            }
+            Ok::<_, ActError>(())
+        };
+        self.ledger.write(None, settling).await
     }
 
     async fn end(&self, errand_id: &str, state: State, reason: &str) -> Result<(), ActError> {

@@ -48,4 +48,4 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 
 ## What is compared
 
-What two runs of one runtime give differently is made alike in `src/compare/`, each with why: ids are named by where they first come, the run's folder and ports by what they are, and a few columns by their form alone (`dbDiff.ts`). A difference the two runtimes are let have is in [`apps/runtime/accepted.json`](../../apps/runtime/accepted.json) with its reason: where it is, or `receipts`, what one keeps receipts of asking outside Althar and the other doesn't.
+What two runs of one runtime give differently is made alike in `src/compare/`, each with why: ids are named by where they first come, the run's folder and ports by what they are, and a few columns by their form alone (`dbDiff.ts`). A difference the two runtimes are let have is in [`apps/runtime/accepted.json`](../../apps/runtime/accepted.json) with its reason: where it is, or `receipts`, what one keeps receipts of asking outside Althar and the other doesn't, or `observed`, what one observes for itself and the other doesn't.
