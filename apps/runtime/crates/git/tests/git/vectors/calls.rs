@@ -230,7 +230,8 @@ async fn commits(
         "workTreeOf" => json!(git.work_tree_of(cwd).await?),
         "sameWork" => json!(git.same_work(cwd, args.text(1), args.text(2)).await),
         "commitTree" => {
-            let made = git.commit_tree(cwd, args.text(1), args.text(2), args.text(3));
+            let parents = [args.text(2)];
+            let made = git.commit_tree(cwd, args.text(1), &parents, args.text(3));
             json!(made.await?)
         }
         "commitRecord" => record(&git.commit_record(cwd, args.text(1)).await?),

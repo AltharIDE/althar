@@ -59,7 +59,7 @@ pub async fn snapshot_for_review(
     let tree = git.work_tree_of(worktree).await?;
     let head = git.git(worktree, ["rev-parse", "HEAD"]).await?;
     let message = format!("What review round {} reads", round + 1);
-    let commit = git.commit_tree(worktree, &tree, &head, &message).await?;
+    let commit = git.commit_tree(worktree, &tree, &[&head], &message).await?;
     let copy = review_copy_of(worktree);
     if copy.exists() {
         let args = ["checkout", "--detach", "--force", &commit];

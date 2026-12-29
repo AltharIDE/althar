@@ -245,6 +245,14 @@ served! {
     command DiscardIssueDraft => plans::discard_issue_draft;
     command DiscardIssueChanges => plans::discard_issue_changes;
     command RefreshTask => changes::refresh_task;
+    command OpenChange => changes::open_change;
+    command MarkReady => changes::mark_ready;
+    command Push => changes::push;
+    command ReplacePullRequest => changes::replace_pull_request;
+    command Merge => changes::merge;
+    command MergeNote => changes::merge_note;
+    command PushBranch => changes::push_branch;
+    command ClosePullRequest => changes::close_pull_request;
     command StopListening => changes::stop_listening;
     command LineOldestFirst => plans::line_oldest_first;
     command SetToolInProject => settings::set_tool_in_project;

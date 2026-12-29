@@ -238,10 +238,14 @@ impl GitCopies {
         // Plain: git refuses it unless it adds to the branch as the host has it, so another push meanwhile is never
         // overwritten.
         let refs = format!("{head}:refs/heads/{into}");
+        // Nothing beside the branch goes, whatever the person's own config adds to a push (`push.followTags`,
+        // `push.recurseSubmodules`).
         let args = [
             "push",
             "--quiet",
             "--no-verify",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
             &merge.into.target.url,
             &refs,
         ];

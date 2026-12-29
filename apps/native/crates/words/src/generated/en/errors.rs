@@ -162,6 +162,7 @@ pub(crate) const ERRORS: Errors = Errors {
             nothing: crate::generated::en::errors::general::general_no_change_to_open_nothing,
             uncommitted: crate::generated::en::errors::general::general_no_change_to_open_uncommitted,
             conflicts: crate::generated::en::errors::general::general_no_change_to_open_conflicts,
+            elsewhere: crate::generated::en::errors::general::general_no_change_to_open_elsewhere,
         },
     },
     workspace: ErrorsWorkspace {
@@ -1161,6 +1162,11 @@ pub(crate) mod general {
     /// `errors.general.noChangeToOpen.conflicts`
     pub(crate) fn general_no_change_to_open_conflicts(files: &str) -> String {
         format!("It conflicts with the default branch{}. Ask the lead to merge the default branch in, then open the pull request again.", if files == "" { String::from("") } else { format!(", in {}", files) })
+    }
+
+    /// `errors.general.noChangeToOpen.elsewhere`
+    pub(crate) fn general_no_change_to_open_elsewhere(branch: &str, on: &str) -> String {
+        format!("The folder of {} is on {}, so nothing was pushed. Put it back on {}, then try again.", branch, if on == "" { "no branch" } else { on }, branch)
     }
 
     /// `errors.general.noChangeToOpen.nothing`

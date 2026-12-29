@@ -9,7 +9,7 @@ use althar_domain::AggregateType;
 use althar_git::{Git, GitFailed};
 use althar_record::rusqlite::Connection;
 use althar_record::{Fact, Writing, fields, set, sql};
-use althar_rt_place::worktrees::checkouts::midway_in;
+use althar_rt_place::worktrees::checkouts::{listed, midway_in, overwritten_by};
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
@@ -22,6 +22,9 @@ use crate::failed::Failed;
 
 /// That a folder waits still for what merged, kept on the merged pull request until it has it.
 const WAITS: &str = "wait_kept";
+
+/// How many turns a folder that can't take it keeps its wait with nothing said: as long as a commit or a merge by hand takes.
+const SAID_AFTER: i64 = 4;
 
 /// The folders of a task that wait for the change of its pull request at `url`.
 fn waiting(connection: &Connection, task_id: &str, url: &str) -> Result<Vec<Folder>, ReadError> {
@@ -42,6 +45,18 @@ fn waited_for(connection: &Connection) -> Result<Vec<(String, String)>, ReadErro
         [WAITS],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
+}
+
+/// How many turns something was in the way of what waits, up to the one its thread said so.
+fn turns_of(connection: &Connection, link_id: &str, folder_id: &str) -> Result<i64, ReadError> {
+    let turns: Option<i64> = first(
+        connection,
+        "SELECT json_extract(payload, '$.turns') FROM observations
+            WHERE subject_type = 'external_link' AND subject_id = ?1 AND kind = ?2 AND json_extract(payload, '$.id') = ?3",
+        [link_id, WAITS, folder_id],
+        |row| row.get(0),
+    )?;
+    Ok(turns.unwrap_or_default())
 }
 
 /// Whether a turn of the task's lead is under way.
@@ -77,8 +92,13 @@ impl Listening {
                 Brought::Merged => None,
                 Brought::Conflicts => Some("conflicts"),
                 Brought::Not => Some("didn’t work"),
-                Brought::Later => {
-                    self.waits_on(link, &one).await?;
+                Brought::Later(why) => {
+                    let waits = why.map(|why| {
+                        format!(
+                            "{merged_name} merged, but {name} can’t take {into} in yet: {why}. It comes in by itself once that is over."
+                        )
+                    });
+                    self.waits_on(link, &one, waits).await?;
                     continue;
                 }
             };
@@ -114,13 +134,41 @@ impl Listening {
         Ok(())
     }
 
-    /// Keeps that a folder waits still, though what it waited for merged.
-    async fn waits_on(&self, link: &Link, one: &Folder) -> Result<(), Failed> {
+    /// Keeps that a folder waits still, though what it waited for merged. What is in the way of it a few turns running is
+    /// `said` in the thread, once.
+    async fn waits_on(
+        &self,
+        link: &Link,
+        one: &Folder,
+        said: Option<String>,
+    ) -> Result<(), Failed> {
         let (link, system) = (link.clone(), self.instance.system_id.clone());
-        let heard = Heard::new(WAITS, one.id.clone(), fields! {});
-        let keeping = move |writing: &Writing<'_>| hear(writing, &system, &link, &heard, None);
-        self.ledger.write(None, keeping).await?;
-        Ok(())
+        let folder_id = one.id.clone();
+        let keeping = move |writing: &Writing<'_>| {
+            let heard = Heard::new(WAITS, folder_id.clone(), fields! { "turns" => 0 });
+            hear(writing, &system, &link, &heard, None)?;
+            let Some(said) = said else {
+                return Ok(());
+            };
+            let turns = writing.read(|connection| {
+                Ok::<_, ActError>(turns_of(connection, &link.id, &folder_id)?)
+            })?;
+            if turns >= SAID_AFTER {
+                return Ok(());
+            }
+            writing.run(
+                sql!(
+                    "UPDATE observations SET payload = json_set(payload, '$.turns', ?1)
+                        WHERE subject_type = 'external_link' AND subject_id = ?2 AND kind = ?3 AND json_extract(payload, '$.id') = ?4"
+                ),
+                (turns + 1, &link.id, WAITS, &folder_id),
+            )?;
+            if turns + 1 == SAID_AFTER {
+                show(writing, &link, &line(said))?;
+            }
+            Ok::<_, ActError>(())
+        };
+        Ok(self.ledger.write(None, keeping).await?)
     }
 
     /// Tries again what an earlier turn left waiting.
@@ -156,7 +204,8 @@ impl Listening {
             .read(move |connection| lead_works(connection, &task))
             .await?
         {
-            return Ok(Brought::Later);
+            // Its lead's turn is on its card already.
+            return Ok(Brought::Later(None));
         }
         let path = PathBuf::from(&one.path);
         let on = format!("refs/heads/{}", one.branch);
@@ -178,7 +227,7 @@ impl Listening {
         let merging = self
             .background
             .finish("Changes.bringIn", &self.scope, merging);
-        Ok(merging.join().await.done().unwrap_or(Brought::Later))
+        Ok(merging.join().await.done().unwrap_or(Brought::Later(None)))
     }
 }
 
@@ -198,21 +247,43 @@ fn waits_no_more(writing: &Writing<'_>, folder_id: &str) -> Result<(), ActError>
 async fn cannot_take(git: &Git, path: &Path, on: &str) -> Option<Brought> {
     let git_dir = match git.git(path, ["rev-parse", "--absolute-git-dir"]).await {
         Ok(git_dir) => PathBuf::from(git_dir),
-        Err(failed) if stopped(&failed) => return Some(Brought::Later),
+        Err(failed) if stopped(&failed) => return Some(unanswered()),
         Err(_) => return Some(Brought::Not),
     };
     // Another git at work in it, or one that ended as it was: a merge would say it began and could neither go on nor back.
-    if midway_in(&git_dir).is_some() || git_dir.join("index.lock").exists() {
-        return Some(Brought::Later);
+    if let Some(midway) = midway_in(&git_dir) {
+        let step = match midway.as_str() {
+            "am" => "patches are being applied",
+            "merge" => "a merge is under way",
+            "rebase" => "a rebase is under way",
+            "revert" => "a revert is under way",
+            _ => "a cherry-pick is under way",
+        };
+        return Some(Brought::Later(Some(format!("{step} in its folder"))));
+    }
+    if git_dir.join("index.lock").exists() {
+        let held = "another git is at work in its folder, or one stopped there and left index.lock";
+        return Some(Brought::Later(Some(held.to_owned())));
     }
     let head = git.outcome(path, ["symbolic-ref", "--quiet", "HEAD"]).await;
     match head.code {
         0 if head.stdout == on => {}
         0 | 1 => return Some(Brought::Not),
-        _ => return Some(Brought::Later),
+        _ => return Some(unanswered()),
     }
-    let changed = git.changed_files(path).await;
-    (!changed.is_ok_and(|changed| changed.is_empty())).then_some(Brought::Later)
+    match git.changed_files(path).await {
+        Ok(changed) if changed.is_empty() => None,
+        Ok(changed) => {
+            let files = listed(&changed);
+            let has = if changed.len() == 1 {
+                "isn’t"
+            } else {
+                "aren’t"
+            };
+            Some(Brought::Later(Some(format!("{files} {has} committed"))))
+        }
+        Err(_) => Some(unanswered()),
+    }
 }
 
 /// Merges a commit into what a clean folder is on: worked out first without touching it, so a conflict never does.
@@ -220,7 +291,7 @@ async fn merge(git: &Git, path: &Path, tip: &str) -> Brought {
     let tried = ["merge-tree", "--write-tree", "--no-messages", "HEAD", tip];
     if let Err(failed) = git.git(path, tried).await {
         match failed.code {
-            _ if stopped(&failed) => return Brought::Later,
+            _ if stopped(&failed) => return unanswered(),
             Some(1) => return Brought::Conflicts,
             // A git that knows no such merge says how it is used, and the merge itself tells.
             Some(129) => {}
@@ -244,17 +315,23 @@ async fn merge(git: &Git, path: &Path, tip: &str) -> Brought {
     let begun = git.outcome(path, under_way).await;
     if !begun.is_ok() || begun.stdout != tip {
         // It never began: a file of the person's in the way, the index held by another git, or its time over.
-        return Brought::Later;
+        let files = overwritten_by(&failed);
+        if files.is_empty() {
+            return unanswered();
+        }
+        let is = if files.len() == 1 { "is" } else { "are" };
+        let files = listed(&files);
+        return Brought::Later(Some(format!("{files} {is} in the way, not in git")));
     }
     let unmerged = ["diff", "--name-only", "--diff-filter=U"];
     let conflicts = !git.outcome(path, unmerged).await.stdout.is_empty();
     if !git.outcome(path, ["merge", "--abort"]).await.is_ok() {
         // The index was taken from under it: that a merge is under way goes all the same, or it would be its lead's to end.
         git.outcome(path, ["merge", "--quit"]).await;
-        return Brought::Later;
+        return unanswered();
     }
     if stopped(&failed) {
-        Brought::Later
+        unanswered()
     } else if conflicts {
         Brought::Conflicts
     } else {
@@ -275,6 +352,11 @@ enum Brought {
     Merged,
     Conflicts,
     Not,
-    /// Its folder couldn't take it now: it is tried again.
-    Later,
+    /// Its folder couldn't take it now: it is tried again. With what is in the way, where the thread is to say it.
+    Later(Option<String>),
+}
+
+/// One git didn't answer for: it is tried again.
+fn unanswered() -> Brought {
+    Brought::Later(Some("git couldn’t do it in its folder".to_owned()))
 }

@@ -48,6 +48,10 @@ pub trait Lead: Send + Sync {
 
     /// Starts it again, on the agent it was last on; false where it has no session to start again from.
     fn start_last(&self, thread_id: String) -> BoxFuture<'_, Result<bool, ActError>>;
+
+    /// A project's code host has more of its work than its agents were last told: those that wait for that look again
+    /// (`hostMoved`).
+    fn host_moved(&self, _project_id: &str) {}
 }
 
 /// A runtime that runs no agents has no lead to tell.
@@ -129,7 +133,10 @@ pub fn withdraw_checks(
 }
 
 /// A task's thread, with the task's state.
-fn led(connection: &Connection, task_id: &str) -> Result<Option<(String, String)>, ReadError> {
+pub(super) fn led(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Option<(String, String)>, ReadError> {
     first(
         connection,
         "SELECT t.id, k.state FROM threads t JOIN tasks k ON k.id = t.task_id WHERE t.task_id = ?1 AND t.kind = 'task'",

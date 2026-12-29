@@ -22,6 +22,7 @@ import {
   gitSaidOf,
   sourceOf,
 } from './changeRecords'
+import { isOnItsBranch } from './itsBranch'
 import type { Connections } from '../../connections/connections'
 import { ChangedSinceSeen, GitFailed, NotFound, PushRefused, ShipRefused } from '../../kit/errors/errors'
 import { evidencePaths } from '../../store/artifacts/evidence'
@@ -34,6 +35,7 @@ import {
   countBetween,
   git,
   IN_TARGET,
+  LEFT_OUT,
   gitOutcome,
   inBranchOrItsRemote,
   isUnder,
@@ -142,6 +144,7 @@ export interface ChangeShippingDependencies {
   readonly scope: Scope.Scope
   readonly sentTo: (projectId: string, url: string) => Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>
   readonly sessions: Sessions['Service']
+  readonly takeUpIn: (taskId: string) => Effect.Effect<void, unknown, Store>
   readonly worktreeOf: (
     taskId: string,
     url: string,
@@ -193,9 +196,6 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     sessions,
     worktreeOf,
   } = dependencies
-
-  /** Where Althar keeps, by worktree, the commit the person left out what came before (ADR-034): only what comes after counts. */
-  const LEFT_OUT = 'refs/althar/left-out/'
 
   /** The default branch's refs a worktree is read against (`notOnDefault`): as Althar fetched it, as the worktree started, and its own. */
   const defaultsOf = (repository: { readonly baseRef: string | null; readonly defaultBase: string | null }) => {
@@ -930,6 +930,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (seen.state !== 'open') return
       const folder = yield* worktreeOf(taskId, seen.url)
       if (folder === undefined || !existsSync(folder.path)) return
+      // Its lead left it on another branch: what is there isn't this pull request's, and `followBranches` says whose it is.
+      if (!(yield* isOnItsBranch(folder))) return
       // On a worker, what its lead did is read from there first, into the workspace's copy, publishing nothing: what goes up is
       // decided below on its real head, as for a task here. Where it can't be read, nothing goes, and its card says why.
       if ((yield* fromWorker(taskId)) !== null) return
@@ -1517,6 +1519,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const followBranches = (taskId: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      // Althar's own branch for its next pull request, which a stop kept from the record, is no change of its lead's.
+      yield* dependencies.takeUpIn(taskId)
       const rows = yield* sql<{
         id: string
         projectId: ProjectId

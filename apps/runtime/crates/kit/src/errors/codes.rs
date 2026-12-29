@@ -80,7 +80,8 @@ pub enum ErrorCode {
     },
     /// A pull request with nothing to open: why, and the files it concerns, by their paths (`paths`), which this
     /// release's words list; and as a workspace of the release before listed them in words (`files`: a.ts, b.ts and 3 more),
-    /// which a client of that release says, kept for it.
+    /// which a client of that release says, kept for it. For one whose folder is on another branch than its own
+    /// (`elsewhere`), its branch, and the one the folder is on, left out where it is on none.
     NoChangeToOpen {
         why: OpenRefusal,
         #[serde(default, deserialize_with = "present")]
@@ -89,6 +90,12 @@ pub enum ErrorCode {
         #[serde(default, deserialize_with = "present")]
         #[serde(skip_serializing_if = "Option::is_none")]
         paths: Option<Vec<String>>,
+        #[serde(default, deserialize_with = "present")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        #[serde(default, deserialize_with = "present")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
     },
     /// What the person saw moved on before their press: the task's branch, its folder, or, left out, its pull request.
     ChangedSinceSeen {
@@ -1002,6 +1009,7 @@ pub enum OpenRefusal {
     Nothing,
     Uncommitted,
     Conflicts,
+    Elsewhere,
     /// One a newer workspace says that this release doesn't know: read as `unknown`, and never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -1017,6 +1025,7 @@ impl OpenRefusal {
             Self::Nothing => "nothing",
             Self::Uncommitted => "uncommitted",
             Self::Conflicts => "conflicts",
+            Self::Elsewhere => "elsewhere",
             Self::Unknown => "unknown",
         }
     }

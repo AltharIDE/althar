@@ -313,6 +313,17 @@ describe('a pull request, by the person and the lead', () => {
       assert.strictEqual(marked(), 1)
       yield* changes.markReady(taskId)
       assert.strictEqual(marked(), 1)
+      // Put back in draft on the host since, marking it ready again is another mark.
+      github.draftByHand(1)
+      yield* changes.refresh(taskId)
+      yield* until(
+        Effect.map(changes.ofTask(taskId), (all) => all.map((one) => one.draft)),
+        ([draft]) => draft === true,
+      )
+      yield* changes.markReady(taskId)
+      assert.strictEqual(marked(), 2)
+      assert.isFalse(github.changes[0]?.draft)
+      assert.isFalse((yield* changes.ofTask(taskId))[0]?.draft)
 
       github.reviewAs(1, 'dana', 'changes_requested', 'Name it better.')
       github.commentAs(1, 'lee', 'Looks fine to me.')

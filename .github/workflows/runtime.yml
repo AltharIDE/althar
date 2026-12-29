@@ -181,12 +181,15 @@ jobs:
   verify:
     name: Runtime in Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Built from nothing on each system, on macOS' few cores the slowest.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
     env:
+      # A failure's lines, not all a debugger reads: that is much of what a build writes and links.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CRATES: -p althar-domain -p althar-kit -p althar-web -p althar-git -p althar-record -p althar-wire -p althar-protocol -p althar-rules -p althar-agents -p althar-tools -p althar-connectors -p althar-skills -p althar-rt-store -p althar-rt-place -p althar-rt-sessions -p althar-rt-workflow -p althar-rt-coordinator -p althar-rt-read -p althar-rt-api -p althar-runtime
     defaults:
       run:

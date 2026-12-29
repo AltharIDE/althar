@@ -394,6 +394,7 @@ dependencies = [
  "althar-rt-place",
  "althar-rt-read",
  "althar-rt-store",
+ "althar-rules",
  "althar-web",
  "althar-wire",
  "base64 0.22.1",
@@ -406,6 +407,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]

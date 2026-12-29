@@ -54,6 +54,8 @@ export type Step =
   | (TestAsk & { readonly keep?: string; readonly during?: true })
   /** What the person does on the disk themselves, in order; then a settle. */
   | { readonly byHand: ReadonlyArray<ByHand> }
+  /** The commit a repository's folder is on, for the steps after to name. */
+  | { readonly commitAt: string; readonly keep: string }
   /** What other people do on the harness's code host, in order: there when the runtime next asks it anything. */
   | { readonly host: ReadonlyArray<HostAct> }
   /** Rows put into the store beside the runtime (`putBeside`): what an agent would have left there, their strings references too. */

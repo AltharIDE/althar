@@ -16,7 +16,7 @@ use super::keeping::{Owner, Trees};
 use super::on_git::IN_TARGET;
 
 /// Where Althar keeps, by worktree, the commit the person left out what came before: only what comes after counts.
-const LEFT_OUT: &str = "refs/althar/left-out/";
+pub const LEFT_OUT: &str = "refs/althar/left-out/";
 
 /// A pull request as Althar last saw it, as far as what is unshipped after it is told by.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -125,6 +125,20 @@ async fn on_its_branch(git: &Git, worktree: &Shipping, here: bool) -> Option<Opt
         said = unshipped_in(&asking, worktree, true).await;
     }
     (!asking.is_unsure()).then_some(said)
+}
+
+/// What a worktree has after its last pull request, read afresh; none where that takes its branch's pushes still, or there is
+/// nothing. What git couldn't read fails it.
+pub async fn after_last(git: &Git, worktree: &Shipping) -> Result<Option<AfterLast>, ReadError> {
+    let cwd = worktree.path.as_path();
+    let hosted = worktree.seen.is_some() || on_a_known_host(git, worktree).await;
+    let asking = Asking::of(git, cwd, HEAD);
+    let after = after_last_in(&asking, worktree, hosted).await;
+    if asking.is_unsure() {
+        let of = format!("what is unshipped in {}", cwd.display());
+        return Err(ReadError::unreadable(of, "git couldn’t say"));
+    }
+    Ok(after)
 }
 
 /// One worktree's, kept with all it follows from: the store's row, whether Althar knows a code host for it, and the commits
@@ -381,7 +395,23 @@ async fn taken_in(git: &Asking<'_>, went: &[String], defaults: &[String]) -> boo
     false
 }
 
-async fn unshipped_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Option<Unshipped> {
+/// A worktree's commits after its last pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterLast {
+    /// Where they are counted from: that pull request's head, as the branch has it, or, `moved` or with none, where its
+    /// branch started; or, where the person left out what came after that, where they did.
+    pub head: String,
+    /// That head, or where its branch started, before what the person left out: `head`, where they left out nothing.
+    pub shipped: String,
+    /// The worktree is on a branch made for its next pull request already, which didn't open: it goes on that one.
+    pub moved: bool,
+    /// The commits after it, oldest first: neither merges nor those the default branch has already.
+    pub commits: Vec<String>,
+    /// Whether that is all of them, but merges.
+    whole: bool,
+}
+
+async fn after_last_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Option<AfterLast> {
     let moved = worktree.change_branch.as_deref() != Some(worktree.branch.as_str());
     let mut before = Vec::new();
     let head = match &worktree.seen {
@@ -418,7 +448,8 @@ async fn unshipped_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Op
             found
         }
     };
-    let mut head = head?;
+    let shipped = head?;
+    let mut head = shipped.clone();
     // What the person left out after it stays out: the count starts where they did, while the branch still has it.
     let left = git
         .commit_named(&format!("{LEFT_OUT}{}", worktree.folder_id))
@@ -450,13 +481,25 @@ async fn unshipped_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Op
     {
         return None;
     }
-    let mut args = if whole {
-        vec!["diff", "--numstat", &head, git.at]
+    Some(AfterLast {
+        moved: moved && worktree.seen.is_some(),
+        commits: commits.into_iter().map(str::to_owned).collect(),
+        head,
+        shipped,
+        whole,
+    })
+}
+
+async fn unshipped_in(git: &Asking<'_>, worktree: &Shipping, hosted: bool) -> Option<Unshipped> {
+    let after = after_last_in(git, worktree, hosted).await?;
+    let AfterLast { head, commits, .. } = &after;
+    let mut args = if after.whole {
+        vec!["diff", "--numstat", head, git.at]
     } else {
         vec!["show", "--numstat", "--format="]
     };
-    if !whole {
-        args.extend(&commits);
+    if !after.whole {
+        args.extend(commits.iter().map(String::as_str));
     }
     // A binary file counts no lines.
     let counted = git.read(args).await;

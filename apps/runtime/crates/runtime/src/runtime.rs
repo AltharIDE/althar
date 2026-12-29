@@ -53,6 +53,7 @@ use althar_rt_workflow::runs::checkouts::{self, Checkouts};
 use althar_rt_workflow::runs::follow_person;
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
+use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
 use crate::agents::{self, Standing};
@@ -235,6 +236,7 @@ impl Runtime {
         };
         let agents = agents::begin(environment, standing, background, scope).await;
         let agents = agents.map_err(StartError::Agents)?;
+        let credited = agents.services.base.agents.clone();
         let given = &environment.connections;
         let connections = given.begin(over, agents.outside, background, scope).await;
         let guards: Arc<Guards> = Arc::default();
@@ -371,7 +373,7 @@ impl Runtime {
         let checkouts = Checkouts::new(checkouts::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
-            local,
+            local: local.clone(),
             setups: setups.clone(),
             going: going.clone(),
             course,
@@ -391,6 +393,11 @@ impl Runtime {
             scope: scope.child(),
         });
         cleanup.begin();
+        let models = agents.services.models.clone();
+        let catalog = move || -> BoxFuture<'static, _> {
+            let models = models.clone();
+            Box::pin(async move { models.catalog().await.unwrap_or_default() })
+        };
         let changes = Changes::new(changes::Parts {
             ledger: ledger.clone(),
             instance: launch.instance.clone(),
@@ -404,11 +411,16 @@ impl Runtime {
             // No session of this runtime's leads yet: what is said on a pull request waits for one that does.
             lead: Arc::new(NobodyLeads),
             launch_id: launch.id.clone(),
+            agents: credited,
+            models: Arc::new(catalog),
+            local,
             background: background.clone(),
             scope: scope.child(),
+            after_open: after_open.clone(),
         });
         changes.reconcile().await;
         changes.begin();
+        changes.sweep();
         // What an earlier launch owed after an end and didn't finish comes first, now every reaction there is listens; then
         // what waited in the threads as it ended goes to their agents.
         follow_ups.resume().await;

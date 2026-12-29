@@ -1,9 +1,76 @@
 //! Why something a task's course does stopped: its code host's refusal, git's, or the runtime's own.
 
 use althar_connectors::errors::ConnectorFailed;
+use althar_connectors::model::Product;
 use althar_git::GitFailed;
+use althar_kit::errors::{ErrorCode, PushRefusal};
 use althar_record::WriteError;
+use althar_rt_place::code_hosts::push_failure::{push_detail_of, push_failure_of};
 use althar_rt_store::{ActError, ReadError};
+
+/// A push its remote didn't take, or Althar didn't send.
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{remote} didn’t take a push: {}", why.as_str())]
+pub struct PushRefused {
+    pub why: PushRefusal,
+    /// Where it went, as the person knows it: PR #12, origin/althar/retry.
+    pub remote: String,
+    /// What the remote said, for one it refused.
+    pub said: Option<String>,
+    /// The code host by its name, where Althar knows it.
+    pub host: Option<String>,
+    /// All git said and how it ended, for Details, with no secret in it.
+    pub detail: String,
+    /// Whose sign-in it went with, where that was a connection's the remote refused.
+    pub sign_in: Option<SignInRefused>,
+}
+
+/// A connection's sign-in a push went with and its host refused: never what signs it in.
+#[derive(Clone, Debug)]
+pub struct SignInRefused {
+    /// Whose it is, by its name there.
+    pub account: String,
+    /// Signed in by Althar's app, or by a token pasted or taken from gh or glab.
+    pub app: bool,
+    pub product: Product,
+    /// The repository it was refused for, as its host names it.
+    pub repository: String,
+    pub cause: Option<RefusedBy>,
+}
+
+/// Why, where the host established it when asked again: the account's role there, or the sign-in while the account may push.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusedBy {
+    Role,
+    Token,
+}
+
+impl PushRefused {
+    /// One Althar didn't send.
+    pub fn unsent(why: PushRefusal, remote: impl Into<String>) -> Self {
+        Self {
+            why,
+            remote: remote.into(),
+            said: None,
+            host: None,
+            detail: String::new(),
+            sign_in: None,
+        }
+    }
+
+    /// One git failed at, by what it wrote. One that says nothing Althar knows keeps all git said, for Details.
+    pub fn of(remote: impl Into<String>, failed: &GitFailed, host: Option<String>) -> Self {
+        let (why, said) = push_failure_of(failed).unwrap_or((PushRefusal::Failed, None));
+        Self {
+            why,
+            remote: remote.into(),
+            said,
+            host,
+            detail: push_detail_of(failed),
+            sign_in: None,
+        }
+    }
+}
 
 /// Why it stopped.
 #[derive(Debug, thiserror::Error)]
@@ -13,7 +80,24 @@ pub enum Failed {
     #[error(transparent)]
     Git(#[from] GitFailed),
     #[error(transparent)]
+    Push(Box<PushRefused>),
+    /// Refused as the tools agents have refuse it, in words.
+    #[error("{0}")]
+    Refused(&'static str),
+    #[error(transparent)]
     Act(#[from] ActError),
+}
+
+impl From<PushRefused> for Failed {
+    fn from(refused: PushRefused) -> Self {
+        Self::Push(Box::new(refused))
+    }
+}
+
+impl From<ErrorCode> for Failed {
+    fn from(code: ErrorCode) -> Self {
+        Self::Act(code.into())
+    }
 }
 
 impl From<ReadError> for Failed {

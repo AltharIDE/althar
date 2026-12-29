@@ -49,7 +49,7 @@ pub fn json_of(value: &impl Serialize) -> Json {
     Json::parse(&text).unwrap_or(Json::Null)
 }
 
-const fn word_of(state: ChangeState) -> &'static str {
+pub const fn word_of(state: ChangeState) -> &'static str {
     match state {
         ChangeState::Open => "open",
         ChangeState::Merged => "merged",
@@ -170,6 +170,12 @@ impl Snapshot {
     pub fn name(&self) -> String {
         let word = |word| self.word(word).unwrap_or_default();
         said_words::name_of(word("short"), word("prefix"), self.number())
+    }
+
+    /// What its host calls it, and its number as the host writes it: `pull request`, `#12`.
+    pub fn called(&self) -> (&str, String) {
+        let word = |word| self.word(word).unwrap_or_default();
+        (word("noun"), format!("{}{}", word("prefix"), self.number()))
     }
 
     pub fn title(&self) -> &str {
