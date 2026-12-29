@@ -180,6 +180,20 @@ const replays = () => {
   return { tracer, count: () => count }
 }
 
+/** Waits until a turn of the thread stands so. */
+const turnIs = ({ sql }: Connected, threadId: string, state: string) =>
+  until(
+    sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`),
+    (rows) => rows.some((row) => row.state === state),
+  )
+
+/** Waits until the agent was given this many turns. */
+const given = (agent: Script, count: number) =>
+  until(
+    Effect.sync(() => agent.given.length),
+    (turns) => turns === count,
+  )
+
 /** A new chat's brief: light, with no history to speak of. */
 const isNew = (prompt: string | undefined, { of }: Chat) => {
   assert.match(prompt ?? '', new RegExp(`^You are ${of}`))
@@ -423,6 +437,149 @@ describe('a fresh session on a chat', () => {
         assert.strictEqual(reads.count(), 1)
       }),
     ).pipe(Effect.provideService(Tracer.Tracer, reads.tracer))
+  })
+
+  it.live.each(CHATS)('waits for the person’s words on $chat where an agent that is done is switched for another', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Mint prefers shade.' }], [{ say: 'Unasked.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        // The person picks another, and then Althar moves the chat on for a usage limit: neither asks for anything.
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 1, 'the person’s pick asks for nothing')
+        yield* runtime.store(Effect.flatMap(Sessions, (sessions) => sessions.switchAgent({ threadId, agentId: 'codex', about: 'limit' })))
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 1, 'nor does Althar’s')
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Which herb goes on the sill?', 'Basil likes the sun.', 'And the mint?'])
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('goes on at once with the turn on $chat that a switch to another agent cut short', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ steered: 'takes' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'delivered')
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* given(agent, 3)
+        assert.lengthOf((agent.given[2]?.prompt ?? '').split('And the mint?'), 2)
+        assert.isTrue(agent.given[2]?.prompt.endsWith('Carry on with the task from where it stands.'))
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('goes on at once with the turn on $chat that failed, where its agent is switched for another', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'signed-out' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'failed')
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* given(agent, 3)
+        assert.lengthOf((agent.given[2]?.prompt ?? '').split('And the mint?'), 2)
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('waits for the person’s words on $chat where they stopped the turn before switching its agent', (kind) => {
+    const agent = script({
+      [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ steered: 'takes' }], [{ say: 'Thyme, then.' }], [{ say: 'Unasked.' }]],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'delivered')
+        yield* runtime.client.Interrupt({ commandId: commandId(), threadId })
+        yield* turnIs(runtime, threadId, 'interrupted')
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2, 'what they stopped stays stopped')
+        yield* runtime.say(threadId, 'Never mind, thyme?')
+        yield* given(agent, 3)
+        carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the mint?', 'Never mind, thyme?'])
+      }),
+    )
+  })
+
+  it.live('waits for the person’s words where a chat’s agent crashed and another is picked', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ fail: 'gone' }], [{ say: 'Yes.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* until(runtime.sessions(threadId), (rows) => rows.every((row) => row.state !== 'active' && row.state !== 'starting'))
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2, 'the pick asks for nothing: Try again does')
+        yield* runtime.say(threadId, 'Both, then?')
+        yield* given(agent, 3)
+        carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the mint?', 'Both, then?'])
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('asks once for what $chat was asked, where its new agent is out of usage and another takes over', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'usage-limit' }], [{ say: 'Mint prefers shade.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'failed')
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* given(agent, 3)
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 3)
+        assert.lengthOf((agent.given[2]?.prompt ?? '').split('And the mint?'), 2)
+      }),
+    )
+  })
+
+  it.live.each(CHATS)('waits on $chat where what its failed turn was asked is taken back before its agent is switched', (kind) => {
+    const agent = script({ [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ fail: 'service' }], [{ say: 'Thyme, then.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const { threadId } = yield* talked(runtime, kind)
+        yield* runtime.say(threadId, 'And the mint?')
+        yield* turnIs(runtime, threadId, 'failed')
+        yield* until(
+          runtime.sql(
+            (sql) => sql<{ state: string }>`SELECT state FROM user_inputs WHERE thread_id = ${threadId} AND body = 'And the mint?'`,
+          ),
+          ([input]) => input?.state === 'queued',
+        )
+        const [item] = yield* runtime.sql(
+          (sql) => sql<{ id: string }>`
+            SELECT i.id FROM thread_items i JOIN user_inputs u ON u.id = i.user_input_id
+            WHERE i.thread_id = ${threadId} AND u.body = 'And the mint?'`,
+        )
+        yield* runtime.client.TakeBack({ commandId: commandId(), itemId: item?.id ?? assert.fail('Not said') })
+        yield* runtime.client.SwitchAgent({ commandId: commandId(), threadId, agentId: 'claude-code' })
+        yield* runtime.settled
+        assert.lengthOf(agent.given, 2, 'nothing asked is left')
+        yield* runtime.say(threadId, 'And the thyme?')
+        yield* given(agent, 3)
+        carriesOn(agent.given[2]?.prompt, kind, ['Basil likes the sun.', 'And the thyme?'])
+        assert.notInclude(agent.given[2]?.prompt, 'And the mint?')
+      }),
+    )
   })
 
   it.live.each(CHATS)('names the skills it was given to the agent that carries on $chat', (kind) => {

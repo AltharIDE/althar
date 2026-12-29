@@ -1834,7 +1834,8 @@ export class Sessions extends Context.Service<
               yield* stillWanted
               // The coordinator's brief reads the project's records and its copies, and nothing of the session: it is written while
               // the agent starts, which takes longer, so the person's first words to it wait for neither twice.
-              const briefing = thread.role === 'coordinator' ? yield* Effect.forkChild(startBrief(thread)) : undefined
+              const briefing =
+                thread.role === 'coordinator' ? yield* Effect.forkChild(openingBrief(thread, { kind: 'start' }, false)) : undefined
               const sessionId = yield* createSession(thread, entry.definition.id, account, input.model, input.standsIn).pipe(
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
@@ -1844,7 +1845,7 @@ export class Sessions extends Context.Service<
                 Effect.onError(() => (briefing === undefined ? Effect.void : Fiber.interrupt(briefing))),
               )
               // Every session starts from a brief (ADR-005), even the first on a task.
-              const writing = briefing === undefined ? startBrief(thread) : Fiber.join(briefing)
+              const writing = briefing === undefined ? openingBrief(thread, { kind: 'start' }, input.goesOn === true) : Fiber.join(briefing)
               // Stopped as its brief is written: it isn't waited for, and the session never takes the thread.
               const brief = yield* writing.pipe(
                 unlessCalledOff(call, input.agentId),
@@ -1856,7 +1857,6 @@ export class Sessions extends Context.Service<
                 connected,
                 {
                   ...brief,
-                  ...(brief.carriesOn === true && input.goesOn !== true ? { waitsForWords: true } : {}),
                   closing: thread.role === 'reviewer' ? 'Review the change.' : 'Start on the task.',
                   ...(input.goalRevision === undefined ? {} : { onlyForGoal: true }),
                 },
@@ -2396,13 +2396,11 @@ export class Sessions extends Context.Service<
             title: `Effort changed to ${(named?.name ?? input.effort).toLowerCase()}.`,
           })
         })
-      const { afterCompaction, asideState, briefFor, carriesChatOn, handoverBrief, reviewingOf, startBrief, taskBrief } = makeSessionBriefs(
-        {
-          instance,
-          policies,
-          threads,
-        },
-      )
+      const { afterCompaction, asideState, handoverBrief, leftUndone, openingBrief, reviewingOf, taskBrief } = makeSessionBriefs({
+        instance,
+        policies,
+        threads,
+      })
 
       /**
        * Hands the thread to another agent. The new agent is started first; only
@@ -2527,14 +2525,9 @@ export class Sessions extends Context.Service<
               const connected = yield* connectSession(thread, sessionId, entry, account, input.model, input.effort, call).pipe(
                 Effect.catchTag('WorkerTaken', takenWords),
               )
-              const { brief, waits } = yield* Effect.gen(function* () {
+              const brief = yield* Effect.gen(function* () {
+                const cut = previous?.turnRunning === true && previous.stoppedBy !== 'person'
                 if (previous !== undefined) yield* stopRunning(previous, { state: 'superseded', by: sessionId })
-                // Read once it takes no more turns: a chat's that still waited for what is asked next leaves the new one to wait. With
-                // none left to take over from, as where it went meanwhile, the pick is a start, which waits as one does.
-                const waits =
-                  previous === undefined
-                    ? input.about === undefined && (yield* carriesChatOn(thread))
-                    : previous.brief?.waitsForWords === true
                 const options = yield* connected.agent.options
                 const to = optionValue(options, entry.definition.options.model)
                 // The same agent again says what changed: its model, or nothing but a fresh session.
@@ -2564,11 +2557,9 @@ export class Sessions extends Context.Service<
                     ...(input.message.dictated === true ? { dictated: true } : {}),
                     ...(input.message.comments === undefined ? {} : { comments: input.message.comments }),
                   })
-                // It did nothing to take over from: the new one carries the chat on as it would have.
-                const brief = yield* (
-                  waits ? startBrief(thread) : Effect.map(briefFor(thread, { kind: 'takeover', from }), (text) => ({ text }))
-                ).pipe(unlessCalledOff(call, input.agentId))
-                return { brief, waits }
+                // The one before gone by now, only Althar's own switch (`about`) carries on what it left: the person's is a start.
+                const goesOn = previous === undefined ? input.about !== undefined : yield* leftUndone(previous, cut)
+                return yield* openingBrief(thread, { kind: 'takeover', from }, goesOn).pipe(unlessCalledOff(call, input.agentId))
               }).pipe(beforeTakingOver(connected))
               // The person's switch lets go of what was held for them, for the new agent; anyone else's leaves it aside.
               if (input.byPerson === true) yield* releaseHeld(input.threadId, input.message?.envelope.actorId ?? instance.personId)
@@ -2577,7 +2568,6 @@ export class Sessions extends Context.Service<
                 connected,
                 {
                   ...brief,
-                  ...(waits ? { waitsForWords: true } : {}),
                   closing: 'Carry on with the task from where it stands.',
                   ...(input.byPerson === true ? { byPerson: true } : {}),
                 },
@@ -2638,7 +2628,11 @@ export class Sessions extends Context.Service<
             const effort = picked?.effort ?? session?.effort ?? undefined
             // Written first: the old session takes no more turns, so the record already holds everything it did.
             const brief = yield* (
-              thread.role === 'coordinator' ? handoverBrief(thread) : briefFor(thread, { kind: 'handover', lost: reason !== 'moved' })
+              thread.role === 'coordinator'
+                ? Effect.map(handoverBrief(thread), (text) => ({ text }))
+                : Effect.flatMap(leftUndone(previous, false), (goesOn) =>
+                    openingBrief(thread, { kind: 'handover', lost: reason !== 'moved' }, goesOn),
+                  )
             ).pipe(unlessCalledOff(call, previous.entry.definition.id))
             // Its agent turned off since, the fresh session starts where its work goes now, never on that agent again.
             const away = yield* freshRoute(
@@ -2686,7 +2680,7 @@ export class Sessions extends Context.Service<
             yield* activate(
               connected,
               {
-                text: brief,
+                ...brief,
                 closing:
                   thread.role === 'coordinator'
                     ? 'Carry the conversation on from where it stands.'

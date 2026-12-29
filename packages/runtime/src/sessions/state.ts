@@ -649,9 +649,10 @@ export interface Brief {
   readonly waitsForWords?: true
   /**
    * A chat's with a conversation already: `text` is empty until its first turn is made, which writes it from the thread as it
-   * stands then, since that may be long after it started, and what was said may wait in the queue by then (Try again).
+   * stands then, since that may be long after it started, and what was said may wait in the queue by then (Try again). Why
+   * it was started, for its words.
    */
-  readonly carriesOn?: true
+  readonly carriesOn?: Why
   /** What its session was given, said last in `text`: what its sandbox lets through, and its skills (`activate`). */
   readonly given?: ReadonlyArray<string>
   /** The person started or switched to the agent: its first turn is theirs, and goes on at once (ADR-037). */

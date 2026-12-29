@@ -10,6 +10,7 @@ import { evidenceForReview } from '../../store/artifacts/evidence'
 import { taskWorker } from '../../store/plans/workerExecution'
 import { scratchOf } from '../../workspace/worktrees/firstWrite'
 import { PUSHED, git, looking } from '../../kit/git/git'
+import { COMPACT } from './compact'
 import { HANDED_OVER, type Recent, TOOK_OVER, coordinatorRecord, notesSection } from './handover'
 import type { InstanceInfo } from '../../store/instance/instance'
 import { quickIn, startedAtOnceIn } from '../../workspace/tasks/kinds'
@@ -156,13 +157,42 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
     })
 
   /**
-   * The brief of a session starting on the thread: a chat's carried on is left for its first turn to write (`Brief.carriesOn`),
-   * so a long thread is read once, and not at all while the session waits.
+   * What a session starts with, however it came to: started, switched to, or fresh after a loss or a move. A chat's carried on
+   * is left for its first turn to write (`Brief.carriesOn`), so a long thread is read once, and not at all while it waits. And
+   * it waits for what is asked next, whichever way it started, unless work it was asked for is left undone (`goesOn`: Try
+   * again, or `leftUndone`): what its thread says was asked, and mostly done, before. Decided here alone, for every start.
    */
-  const startBrief = (thread: ThreadContext): Effect.Effect<Pick<Brief, 'text' | 'carriesOn'>, SqlError.SqlError, Store> =>
-    Effect.flatMap(carriesChatOn(thread), (carriesOn) =>
-      carriesOn ? Effect.succeed({ text: '', carriesOn }) : Effect.map(briefFor(thread, { kind: 'start' }), (text) => ({ text })),
-    )
+  const openingBrief = (
+    thread: ThreadContext,
+    why: Why,
+    goesOn: boolean,
+  ): Effect.Effect<Pick<Brief, 'text' | 'carriesOn' | 'waitsForWords'>, SqlError.SqlError, Store> =>
+    Effect.gen(function* () {
+      if (!(yield* carriesChatOn(thread))) return { text: yield* briefFor(thread, why) }
+      if (goesOn) return { text: '', carriesOn: why }
+      // With nothing to take over, one switched to carries the chat on as one started does.
+      return { text: '', carriesOn: why.kind === 'takeover' ? { kind: 'start' } : why, waitsForWords: true }
+    })
+
+  /**
+   * Whether a session being replaced leaves undone what it was asked: it was about to begin it, its last turn failed, or the
+   * replacing itself cut that turn short (`cut`). One done, stopped by the person before, or given no turn yet leaves nothing;
+   * nor does what went back to the queue, which asks for itself, or was taken back from there.
+   */
+  const leftUndone = (previous: Running, cut: boolean) =>
+    Effect.gen(function* () {
+      if (previous.brief !== undefined && previous.brief.waitsForWords !== true && previous.waitsForWords !== true) return true
+      const sql = yield* SqlClient.SqlClient
+      const [last] = yield* sql<{ state: string; sessionId: string; back: number }>`
+        SELECT d.state, d.provider_session_id AS session_id,
+          EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.delivery_id = d.id)
+            AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN user_inputs u ON u.id = di.user_input_id
+              WHERE di.delivery_id = d.id AND u.state NOT IN ${sql.in(UNREAD)}) AS back
+        FROM turn_deliveries d
+        WHERE d.thread_id = ${previous.thread.threadId} AND d.undone_at IS NULL AND d.prompt IS NOT ${COMPACT}
+        ORDER BY d.requested_at DESC, d.rowid DESC LIMIT 1`
+      return last?.sessionId === previous.sessionId && last.back === 0 && (last.state === 'failed' || (cut && last.state !== 'completed'))
+    })
 
   /** Why a chat's session was started afresh, in the words its brief carries it on with. */
   const afreshAs = (why: ChatWhy, otherwise: string) =>
@@ -855,5 +885,5 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       return `Current Althar records after compaction. Earlier conversation is available through read_thread.\n\n${brief}`
     })
 
-  return { afterCompaction, asideState, briefFor, carriesChatOn, handoverBrief, reviewingOf, startBrief, taskBrief }
+  return { afterCompaction, asideState, briefFor, handoverBrief, leftUndone, openingBrief, reviewingOf, taskBrief }
 }

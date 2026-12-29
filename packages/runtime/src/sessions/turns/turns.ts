@@ -415,10 +415,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
    * can't be written fails the turn before it is recorded, and stays for the next. Any other is written already.
    */
   const asItStands = (thread: ThreadContext, { carriesOn, ...brief }: Brief): Effect.Effect<Brief, SqlError.SqlError, Store> =>
-    carriesOn !== true || thread.role !== 'task'
+    carriesOn === undefined || thread.role !== 'task'
       ? Effect.succeed(brief)
       : dependencies
-          .taskBrief(thread, { kind: 'start' })
+          .taskBrief(thread, carriesOn)
           .pipe(Effect.map((text) => ({ ...brief, text: [text, ...(brief.given ?? [])].join('\n\n') })))
 
   /** Whether its brief starts no turn by itself: an aside's opened with + and a chat's started again wait for a message or a goal. */

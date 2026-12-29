@@ -1566,7 +1566,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         stopRequest: yield* Deferred.make<StopRequest>(),
         stopRecorded: yield* Deferred.make<void>(),
         ended: yield* Deferred.make<void>(),
-        brief: { ...brief, given, text: brief.carriesOn === true ? '' : [brief.text, ...given].join('\n\n') },
+        brief: { ...brief, given, text: brief.carriesOn !== undefined ? '' : [brief.text, ...given].join('\n\n') },
         revokeTools,
         requestContext,
         turnRunning: false,
