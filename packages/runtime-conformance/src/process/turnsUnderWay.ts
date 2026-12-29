@@ -6,7 +6,8 @@ const INPUT_QUIET = 100
 
 /**
  * How many threads have a turn under way, read from the runtime's own store as it runs: one with an agent, or words
- * queued for one that the clock, standing at `now`, no longer holds back. One that waits on the person isn't.
+ * queued for one that the clock, standing at `now`, no longer holds back, the earlier going with the last said. One that
+ * waits on the person isn't.
  */
 export const turnsUnderWay = (profile: string, now: number): number => {
   const db = new DatabaseSync(join(profile, 'althar.sqlite'), { readOnly: true })
@@ -15,7 +16,8 @@ export const turnsUnderWay = (profile: string, now: number): number => {
       .prepare(
         `SELECT count(*) AS threads FROM (
            SELECT thread_id FROM turn_deliveries WHERE ended_at IS NULL
-           UNION SELECT thread_id FROM user_inputs WHERE state = 'queued' AND held_for_person = 0 AND accepted_at <= ?
+           UNION SELECT thread_id FROM user_inputs WHERE state = 'queued' AND held_for_person = 0
+             GROUP BY thread_id HAVING max(accepted_at) <= ?
          ) under WHERE NOT EXISTS (
            SELECT 1 FROM attention_requests a
            LEFT JOIN permission_requests p ON p.id = a.permission_request_id
