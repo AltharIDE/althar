@@ -35,6 +35,9 @@ pub(super) struct Leaving {
     /// The repository's default branch, and the one it goes into.
     pub base: String,
     pub target: String,
+    /// Whether a lead can be told of it now, and whether one is still to be told of it by an earlier look.
+    pub hears: bool,
+    pub owed: bool,
 }
 
 /// What a look saw.
@@ -145,6 +148,9 @@ impl Keeping<'_, '_> {
             }
             payload.set_before("jobs", json_of(&detail.jobs), &[]);
         }
+        if !left.hears {
+            payload.set_before("untold", true, &[]);
+        }
         // Its lead is put to work only where Althar knows the reason is the pull request's own: a job its build failed that the
         // default branch doesn't, or a conflict with what is ahead of it. Else the person hears that nothing names it, and its
         // lead reads it with its next turn, so it doesn't guess and push.
@@ -153,7 +159,7 @@ impl Keeping<'_, '_> {
         let heard = Heard::new("queue_left", id, payload);
         let shown = Some(self.taken(left, own));
         let known = hear_anew(self.writing, self.system_id, self.link, &heard, shown)?;
-        if known == News::Old {
+        if known == News::Old && !left.owed {
             return Ok(());
         }
         lead.happened = true;
