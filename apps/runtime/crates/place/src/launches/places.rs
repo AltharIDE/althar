@@ -84,6 +84,7 @@ pub(super) struct Facts {
     pub task: Option<bool>,
     pub runnable: Option<String>,
     pub on: Option<String>,
+    pub port: Option<i64>,
 }
 
 fn code(why: LaunchRefusedWhy, facts: Facts) -> ErrorCode {
@@ -95,7 +96,7 @@ fn code(why: LaunchRefusedWhy, facts: Facts) -> ErrorCode {
         runnable: facts.runnable,
         worker: None,
         on: facts.on,
-        port: None,
+        port: facts.port,
     }
 }
 

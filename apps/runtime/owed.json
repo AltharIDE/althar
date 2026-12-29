@@ -23,7 +23,6 @@
     "ChangeTeam",
     "ClearBackground",
     "CloneRepository",
-    "CloseLaunchPreviewSocket",
     "ClosePullRequest",
     "CloseTerminal",
     "ConfirmApprover",
@@ -86,7 +85,6 @@
     "OpenChange",
     "OpenCode",
     "OpenInEditor",
-    "OpenLaunchPreviewSocket",
     "OpenTerminal",
     "PauseAutomation",
     "PlacePlan",
@@ -102,8 +100,6 @@
     "PutCloudEndingAside",
     "ReadBackgroundOutput",
     "ReadDocument",
-    "ReadLaunchPreview",
-    "ReadLaunchPreviewSocket",
     "ReadPicture",
     "ReadTable",
     "ReadWorkerFile",
@@ -164,7 +160,6 @@
     "UpdateWorker",
     "WatchAttention",
     "WorkToward",
-    "WriteLaunchPreviewSocket",
     "WriteTerminal"
   ]
 }

@@ -1965,6 +1965,14 @@
     "packages/runtime/tests/workspace/launches/fromCheckout.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/setups/main.rs", "apps/runtime/crates/place/tests/setups/copies.rs"],
       "owed": "A clone where the disk can make one is held only on such a disk."
+    },
+    "packages/runtime/tests/workspace/workers/workerPreviewHttp.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/previews.rs"],
+      "owed": "Held whole; the way to a worker's own loopback comes with workers."
+    },
+    "packages/runtime/tests/api/workerWorkspace/workerPreviewSockets.test.ts": {
+      "rust": ["apps/runtime/crates/api/tests/previews.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/runs.ts"]
     }
   }
 }

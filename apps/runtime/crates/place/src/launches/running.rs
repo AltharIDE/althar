@@ -17,6 +17,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 
 use super::launch::{Copied, Ended, Launch, Now, ShownLaunch, locked};
 use super::places::{Binding, Kept, refused};
+use super::preview::{preview_address, preview_port};
 use super::printed::{Printed, read_output, serving_at};
 use super::recording::Over;
 use super::run_process::{COMPOSE, RUN, WORK, compose_of, line_of, run_spec, work_of};
@@ -219,6 +220,7 @@ impl Launches {
             mark,
             started_at,
             stderr: owned.stderr_tail(),
+            preview: None,
             printed,
             now: Mutex::new(Now::default()),
             stop: Latch::default(),
@@ -366,6 +368,18 @@ impl Launches {
     async fn watch_serving(&self, launch: &Arc<Launch>, looping: Loop) {
         for _ in 0..SERVING_TRIES {
             if let Some(url) = serving_at(&launch.printed()) {
+                // On a worker, what its window opens is its preview, on that port there.
+                let url = match &launch.preview {
+                    None => url,
+                    Some(preview) => {
+                        let Some(port) = preview_port(&url) else {
+                            return;
+                        };
+                        let port = *preview.port.get_or_init(|| port);
+                        tracing::debug!(port, "A run on a worker says where it answers");
+                        preview_address(&launch.project_id, &launch.id)
+                    }
+                };
                 let answers = async {
                     // Not one stopping, or that never came to run: it answers nowhere.
                     launch.posted.wait().await;

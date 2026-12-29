@@ -15,7 +15,7 @@ use althar_protocol::frames::{Incoming, Outgoing};
 use althar_protocol::pipe::Role;
 use althar_protocol::{Behind, Connection, Ended, Workspace, serve_frames};
 use althar_record::{Ledger, Making, OpenError, Options, Store};
-use althar_rt_api::{Api, ApiCommands, GrantedFolders, Services};
+use althar_rt_api::{Api, ApiCommands, GrantedFolders, PreviewSockets, Services};
 use althar_rt_coordinator::saying::{self, Coordinator};
 use althar_rt_place::connections::fetches::Fetches;
 use althar_rt_place::going::{Going, NothingGoes};
@@ -426,6 +426,7 @@ impl Runtime {
             folders,
             going,
             launches,
+            previews: PreviewSockets::new(background.clone(), scope.child()),
             fetches,
             after_open,
             ledger: ledger.clone(),

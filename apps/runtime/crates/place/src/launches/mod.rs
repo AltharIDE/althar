@@ -11,6 +11,7 @@ mod going;
 mod kept_runs;
 mod launch;
 mod places;
+pub mod preview;
 pub mod printed;
 mod recording;
 mod refs;
