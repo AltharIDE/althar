@@ -684,7 +684,7 @@ fn share_free(disk: Disk) -> f64 {
 fn say_gone(writing: &Writing<'_>, task_id: &str, words: &str) -> Result<(), ActError> {
     let thread = writing.read(|connection| task_thread_of(connection, task_id))?;
     if let Some(thread) = thread {
-        let at = At::thread(&thread.project_id, &thread.id);
+        let at = At::of(&thread.project_id, &thread.id);
         let notice = content!(Notice; "source" => "runtime", "severity" => "info", "title" => words,
             "description" => None::<String>, "role" => "folder");
         add_item(writing, &at, &notice)?;

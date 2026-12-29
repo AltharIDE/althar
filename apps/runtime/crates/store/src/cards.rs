@@ -66,11 +66,8 @@ pub fn post_card(writing: &Writing<'_>, project_id: &str, task_id: &str) -> Resu
         return touch_card(writing, task_id);
     }
     if let Some(thread_id) = coordinator_of(writing, project_id)? {
-        add_item(
-            writing,
-            &At::thread(project_id, &thread_id),
-            &content!(Task; "taskId" => task_id),
-        )?;
+        let place = At::of(project_id, &thread_id);
+        add_item(writing, &place, &content!(Task; "taskId" => task_id))?;
     }
     Ok(())
 }
@@ -111,7 +108,7 @@ pub fn left_asides(writing: &Writing<'_>, project_id: &str, task_id: &str) -> Re
         .map_err(ActError::from)
     })?;
     if let (Some(thread_id), Some(title)) = (coordinator_of(writing, project_id)?, title) {
-        let place = At::thread(project_id, &thread_id);
+        let place = At::of(project_id, &thread_id);
         add_note(
             writing,
             &place,
@@ -201,7 +198,7 @@ pub fn off_scratch(
         } else {
             "On the board now: it has a pull request."
         };
-        let place = At::thread(&chat.project_id, thread_id);
+        let place = At::of(&chat.project_id, thread_id);
         add_note(writing, &place, title, Some("aside"))?;
     }
     // Its card is worked out again, as when the person moves it (`shelve`): off Scratch, it waits on its board like any task.

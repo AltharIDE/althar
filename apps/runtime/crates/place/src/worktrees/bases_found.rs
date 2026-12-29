@@ -7,7 +7,8 @@ use althar_domain::{AggregateType, ChangeTarget};
 use althar_git::Git;
 use althar_kit::js;
 use althar_record::{Fact, Ledger, Writing, fields, set};
-use althar_rt_store::items::{At, add_note};
+use althar_rt_store::content;
+use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Lane, ReadError, Reads};
 use rusqlite::Connection;
@@ -148,6 +149,8 @@ fn keep(writing: &Writing<'_>, one: &Based, found: &Found, actor_id: &str) -> Re
             "{which}This task starts from {base} now, where its branch meets {toward}, in place of {was}; its branch is as it was."
         )
     };
-    let place = At::thread(&one.project_id, thread_id);
-    add_note(writing, &place, &title, None)
+    let place = At::of(&one.project_id, thread_id);
+    let content = content!(Notice; "source" => "runtime", "severity" => "info", "title" => title);
+    add_item(writing, &place, &content)?;
+    Ok(())
 }

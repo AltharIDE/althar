@@ -1,18 +1,119 @@
 //! What is happening now, for whatever listens in this runtime (packages/runtime/src/store/instance/live.ts): it is not the
-//! record, which is in the store, and one that missed something reads the store. So far a call for the person: what else is
-//! said is added with the module that says it.
+//! record, which is in the store, and one that missed something reads the store. So far what a session and its turns say, and
+//! a call for the person: what else is said is added with the module that says it.
 
+use std::sync::Arc;
+
+use althar_agents::connection::SessionEvent;
 use althar_kit::background::{Listeners, Listening};
 
-use crate::follow_ups::CallClosed;
+use crate::follow_ups::{AsideMade, CallClosed, PersonSaid, SessionEnd, TurnEnd, TurnStart};
+
+/// Who stopped a turn that was interrupted, as whoever stopped it names itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnStopper {
+    /// The person.
+    Person,
+    /// Its task was stopped.
+    TaskStop,
+    /// It showed no life.
+    Stall,
+    /// Its agent repeated itself.
+    Loop,
+    /// The computer went offline.
+    Connection,
+}
+
+impl TurnStopper {
+    /// Its name, as a turn's end says it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::TaskStop => "task_stop",
+            Self::Stall => "stall",
+            Self::Loop => "loop",
+            Self::Connection => "connection",
+        }
+    }
+}
+
+/// Whether what streams is said or thought.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamKind {
+    /// `agent_message`.
+    Message,
+    /// `agent_thought`.
+    Thought,
+}
 
 /// Something that just happened.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum LiveEvent {
+    /// An agent said something, or did.
+    Agent {
+        /// The thread its session is on.
+        thread_id: String,
+        /// What it was.
+        event: Arc<SessionEvent>,
+    },
+    /// A message or thought as far as it has streamed, whole each time, keyed by the thread item it will be.
+    Streaming(Streaming),
+    /// A command's output as far as it has come, as its last lines, keyed by its tool call's item.
+    Output {
+        /// Its thread.
+        thread_id: String,
+        /// Its tool call's item.
+        item_id: String,
+        /// The last lines.
+        text: Arc<str>,
+        /// How much came before them.
+        dropped: usize,
+    },
+    /// A session took a thread.
+    SessionStarted {
+        /// The thread.
+        thread_id: String,
+        /// The session.
+        session_id: String,
+        /// Its agent.
+        agent_id: String,
+        /// The model it was started on, where one was named.
+        model: Option<String>,
+    },
+    /// A session ended.
+    SessionEnded(SessionEnd),
+    /// The person's own message to a thread was accepted, whichever way it is delivered: their word at the moment they send
+    /// it, not when a turn picks it up.
+    PersonSaid(PersonSaid),
+    /// An aside was made a task while its lead waited only for that.
+    AsideMade(AsideMade),
+    /// A turn began: `by_person` where it carries something shown in the thread, not only what Althar wrote, and
+    /// `persons_word` where it carries words the person sent from a window or a paired device. A socket's message is shown,
+    /// and is none of their word.
+    TurnStarted(TurnStart),
+    /// A turn ended.
+    TurnEnded(TurnEnd),
     /// A call waits on the person.
     AttentionNeeded(CallOpened),
     /// It closed: answered, or withdrawn.
     AttentionClosed(CallClosed),
+}
+
+/// A message or thought as far as it has streamed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Streaming {
+    /// Its thread.
+    pub thread_id: String,
+    /// The item it will be.
+    pub item_id: String,
+    /// Where the thread places it.
+    pub sequence: i64,
+    /// Whether it is said or thought.
+    pub kind: StreamKind,
+    /// The agent whose it is.
+    pub agent_id: String,
+    /// All of it so far.
+    pub text: Arc<str>,
 }
 
 /// A call for the person, opened.

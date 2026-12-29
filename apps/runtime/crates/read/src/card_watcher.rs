@@ -115,7 +115,8 @@ struct Watcher {
     clock: SharedClock,
     /// How far the feed is read for what it moved.
     after: i64,
-    /// What was last said of each card, and of each project's own calls, by its id: nothing before this launch said it.
+    /// What was last said of each card, or a read showed of it, and of each project's own calls, by its id: nothing before
+    /// this launch said or showed it.
     said: HashMap<String, String>,
     failing: HashMap<String, Failing>,
     /// The cards that moved before this runtime opened and aren't worked out since.
@@ -324,6 +325,7 @@ impl Watcher {
                 }
             };
             let last = self.said.get(&id);
+            let as_shown = matches!(why, Why::Shown(_));
             let is_said = match (&why, &shown) {
                 (Why::Moved { .. }, Some(shown)) => last != Some(&shown.whole),
                 (Why::Moved { .. }, None) => true,
@@ -344,11 +346,11 @@ impl Watcher {
                     cause: caused(&found.changes, of),
                 });
                 whole.push((id.clone(), shown.as_ref().map(|shown| shown.whole.clone())));
-            } else if let Some(shown) = &shown
-                && (matches!(why, Why::Shown(_)) || self.behind.contains(&id))
-                && shown.before.as_ref() == Some(&shown.view)
+            } else if let (Some(shown), None) = (&shown, last)
+                && as_shown
+                && shown.to == found.to
             {
-                // Looked at again, and still as a window opened on it: as if said.
+                // A read showed it just so, and nothing was recorded meanwhile: a change that leaves it so is no news.
                 whole.push((id.clone(), Some(shown.whole.clone())));
             }
             if let Some(shown) = &shown

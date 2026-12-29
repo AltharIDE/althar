@@ -95,11 +95,8 @@ impl Said {
             "source" => "runtime", "severity" => "info", "title" => self.title.as_str(),
             "description" => self.description.as_deref(), "role" => "folder"
         );
-        add_item(
-            writing,
-            &At::thread(&spot.project_id, &spot.thread_id),
-            &content,
-        )?;
+        let place = At::of(&spot.project_id, &spot.thread_id);
+        add_item(writing, &place, &content)?;
         Ok(())
     }
 }

@@ -377,5 +377,6 @@ it('writes what its writer changed, and the rest as it was kept', () => {
     without: storedOf('tool_call', without),
     added: storedOf('tool_call', { ...content, althar: [...(asKept(content, 'althar') as ReadonlyArray<never>), { tool: 'u' }] }),
   })
-  kept()
+  // The paths of the cases are Unix's: on Windows node reads them another way.
+  if (process.platform !== 'win32') kept()
 })

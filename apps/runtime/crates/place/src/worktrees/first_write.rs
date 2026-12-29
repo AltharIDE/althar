@@ -303,7 +303,7 @@ fn keep(
     }
     // Althar's own housekeeping, kept with the lead's work.
     if let (false, Some((one, _))) = (made, switched.branched.first()) {
-        let place = At::thread(&one.project_id, &one.thread_id);
+        let place = At::of(&one.project_id, &one.thread_id);
         add_note(writing, &place, &switched.title(already), Some("aside"))?;
     }
     index_task(writing, task_id)

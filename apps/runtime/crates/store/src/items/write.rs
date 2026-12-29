@@ -26,7 +26,7 @@ pub struct At {
 
 impl At {
     /// In a thread, of no agent's.
-    pub fn thread(project_id: &str, thread_id: &str) -> Self {
+    pub fn of(project_id: &str, thread_id: &str) -> Self {
         Self {
             project_id: project_id.to_owned(),
             thread_id: thread_id.to_owned(),

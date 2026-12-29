@@ -721,6 +721,8 @@ const play = ({ rules, steps }: Case) =>
     /** Asks, and carries on once it is answered or the person is asked. */
     const start = <A>(name: string, deciding: Effect.Effect<A>) =>
       Effect.gen(function* () {
+        // What was said before it is no word of it: a call that reached a device is said to need the person again.
+        heard.push(...(yield* Queue.clear(listening)))
         const fiber = yield* Effect.forkChild(deciding, { startImmediately: true })
         asked.set(name, fiber)
         const needed = Effect.gen(function* () {

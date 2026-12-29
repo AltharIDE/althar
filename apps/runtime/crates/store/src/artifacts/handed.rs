@@ -370,7 +370,7 @@ fn path_of(uri: &str, folders: &[String]) -> Option<String> {
 }
 
 /// The file as it really is where it is inside one of the folders, links followed both sides, so none leads out of them.
-fn inside(path: &str, folders: &[String]) -> Option<PathBuf> {
+pub fn inside(path: &str, folders: &[String]) -> Option<PathBuf> {
     let real = Path::new(path).canonicalize().ok()?;
     real_roots(folders)
         .iter()
@@ -447,12 +447,12 @@ fn name_of(path: &str) -> String {
 }
 
 /// A base64 string's length, as bytes, without decoding it.
-fn decoded_length(base64: &str) -> usize {
+pub fn decoded_length(base64: &str) -> usize {
     base64.trim_end_matches('=').len() * 3 / 4
 }
 
 /// Base64's bytes, of either alphabet; what isn't base64 is passed over, as Node does.
-fn decoded(base64: &str) -> Vec<u8> {
+pub fn decoded(base64: &str) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(base64.len() * 3 / 4);
     let (mut held, mut bits) = (0_u32, 0_u32);
     for byte in base64.bytes().take_while(|byte| *byte != b'=') {

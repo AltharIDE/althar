@@ -278,6 +278,7 @@ dependencies = [
  "althar-kit",
  "althar-record",
  "althar-rt-place",
+ "althar-rt-sessions",
  "althar-rt-store",
  "althar-rules",
  "althar-tools",
@@ -292,6 +293,31 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "althar-rt-sessions"
+version = "0.0.0"
+dependencies = [
+ "althar-agents",
+ "althar-domain",
+ "althar-git",
+ "althar-kit",
+ "althar-record",
+ "althar-rt-place",
+ "althar-rt-store",
+ "althar-rules",
+ "althar-wire",
+ "base64 0.22.1",
+ "futures-util",
+ "getrandom 0.4.3",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -19,6 +19,7 @@ althar-kit = { path = "../kit" }
 althar-rules = { path = "../rules" }
 althar-record = { path = "../record" }
 althar-rt-place = { path = "../place" }
+althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
 althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }

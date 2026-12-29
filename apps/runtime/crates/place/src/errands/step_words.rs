@@ -1,17 +1,13 @@
 //! An errand's step and what it waits for, in words the person reads (packages/runtime/src/connections/errands/
-//! errandNotes.ts, as far as a card says them).
+//! errandNotes.ts): the agent's own where it left some, else Althar's.
 
 use althar_kit::js::{patterns, trim};
+use serde::Deserialize;
 use serde_json::Value;
 
-use crate::json::text_or_none;
+use super::labels::{label_of, subject};
 
 patterns! {
-    ADDRESS = new(r"^https?:\/\/\S+");
-    PULL = new(r"\/(?:pull|issues|pull-requests)\/(\d+)");
-    REQUEST = new(r"\/merge_requests\/(\d+)");
-    RELEASE = new(r"\/releases\/tag\/([^/?#\s]+)");
-    KEY = new(r"\/(?:issue|browse)\/([A-Z][A-Z0-9]*-\d+)");
     STARTS_A_SENTENCE = new(r"^[A-Z][a-z]");
     STARTS_A_NAME = new(r"^[A-Z][a-z]+[A-Z]");
     STOP = new(r"[.\s]+$");
@@ -31,100 +27,76 @@ patterns! {
     THE_PERSON = any_case(r"\bthe person\b");
 }
 
-/// A step an errand keeps: its tool and what it acts on.
-#[derive(Clone, Copy)]
-pub struct Step<'a> {
-    pub tool: &'a str,
-    pub target: &'a str,
-    /// The step in a few plain words, as the agent that kept it put it.
-    pub says: Option<&'a str>,
-    /// The tool's arguments, where they name what it acts on.
-    pub request: &'a Value,
+/// What a step waits for: its kind, and the agent's own words for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Wait {
+    pub kind: String,
+    #[serde(default)]
+    pub says: Option<String>,
 }
 
-/// Percent-escapes read, as `decodeURIComponent` does; a text that doesn't read, as it is.
-fn decoded(text: &str) -> String {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let [byte, after @ ..] = rest {
-        rest = after;
-        if *byte != b'%' {
-            bytes.push(*byte);
-            continue;
-        }
-        let read = (after.get(..2))
-            .and_then(|digits| std::str::from_utf8(digits).ok())
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
-        let Some(read) = read else {
-            return text.to_owned();
-        };
-        bytes.push(read);
-        rest = after.get(2..).unwrap_or_default();
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
+/// A step as the person reads it: what it does, and what it waits for, in Althar's words where the agent left none.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct SaidStep {
+    pub tool: String,
+    pub target: String,
+    /// The step in a few plain words, as the agent that kept it put it: "Merge the 0.9.0 pull request".
+    #[serde(default)]
+    pub says: Option<String>,
+    /// The tool's arguments, where they name what it acts on (a tag).
+    #[serde(default)]
+    pub request: Value,
+    #[serde(default)]
+    pub waits: Vec<Wait>,
 }
 
-/// A change, issue or release as people say it: #698, !12, DEV-145. None where the address doesn't say.
-fn label_of(target: &str) -> Option<String> {
-    let [url] = ADDRESS.exec::<1>(target)?;
-    let url = url?;
-    let of =
-        |found: Option<[Option<&str>; 2]>| found.and_then(|[_, group]| group.map(str::to_owned));
-    (of(PULL.exec(url)).map(|number| format!("#{number}")))
-        .or_else(|| of(REQUEST.exec(url)).map(|number| format!("!{number}")))
-        .or_else(|| of(RELEASE.exec(url)).map(|tag| decoded(&tag)))
-        .or_else(|| of(KEY.exec(url)))
-}
-
-fn capital(text: &str) -> String {
+/// A text with its first character changed as `to` says.
+fn with_first(text: &str, to: impl Fn(char) -> String) -> String {
     let mut chars = text.chars();
-    let first = chars.next().map(|first| first.to_uppercase().to_string());
-    first.unwrap_or_default() + chars.as_str()
+    chars.next().map(to).unwrap_or_default() + chars.as_str()
+}
+
+pub(super) fn capital(text: &str) -> String {
+    with_first(text, |first| first.to_uppercase().to_string())
+}
+
+pub(super) fn small(text: &str) -> String {
+    with_first(text, |first| first.to_lowercase().to_string())
 }
 
 /// Lower-cased to go mid-sentence, unless it starts with a name or an acronym (PR, GitHub).
-fn lower(text: &str) -> String {
-    if !STARTS_A_SENTENCE.test(text) || STARTS_A_NAME.test(text) {
-        return text.to_owned();
+pub(super) fn lower(text: &str) -> String {
+    if STARTS_A_SENTENCE.test(text) && !STARTS_A_NAME.test(text) {
+        small(text)
+    } else {
+        text.to_owned()
     }
-    let mut chars = text.chars();
-    let first = chars.next().map(|first| first.to_lowercase().to_string());
-    first.unwrap_or_default() + chars.as_str()
 }
 
-fn unstop(text: &str) -> String {
+pub(super) fn unstop(text: &str) -> String {
     STOP.without_first(trim(text))
 }
 
 /// A tag as a release names it, v0.9.0 or 0.9.0, from the tool's arguments or the end of its target.
-fn tag_of(step: &Step<'_>) -> Option<String> {
-    let asked = text_or_none(step.request, "tag")
-        .map(trim)
-        .unwrap_or_default();
-    if !asked.is_empty() {
+fn tag_of(step: &SaidStep) -> Option<String> {
+    let asked = step.request.get("tag").and_then(Value::as_str).map(trim);
+    if let Some(asked) = asked.filter(|asked| !asked.is_empty()) {
         return Some(asked.to_owned());
     }
-    let [_, tag] = TAG.exec::<2>(trim(step.target))?;
+    let [_, tag] = TAG.exec::<2>(trim(&step.target))?;
     tag.map(str::to_owned)
 }
 
-/// The target as a line names it: the part before " thread …" or " comment …".
-fn subject(target: &str) -> &str {
-    let ends = [" thread ", " comment "]
-        .into_iter()
-        .filter_map(|word| target.find(word));
-    ends.min().map_or(target, |at| &target[..at])
-}
-
 /// A step's words: the agent's own; else what a known tool does to the thing its target names as people do (#958, v0.9.0,
-/// DEV-12); else the tool alone.
-pub fn step_words(step: &Step<'_>) -> String {
-    let said = unstop(step.says.unwrap_or_default());
+/// DEV-12); else the tool alone. A target with no such name (a branch, owner/repo, task:<slug>) is never said: it means
+/// nothing to the person.
+pub fn step_words(step: &SaidStep) -> String {
+    let said = unstop(step.says.as_deref().unwrap_or_default());
     if !said.is_empty() {
         return capital(&said);
     }
-    let label = label_of(subject(step.target));
-    match step.tool {
+    let label = label_of(subject(&step.target)).map(|link| link.label);
+    match step.tool.as_str() {
         "merge_pull_request" => match label {
             None => "Merge the pull request".to_owned(),
             Some(label) => format!("Merge {label}"),
@@ -150,15 +122,12 @@ pub fn step_words(step: &Step<'_>) -> String {
 }
 
 /// A wait's clause, to follow "once": the agent's words, else the kind Althar knows; none where it is neither.
-fn known_clause(wait: &Value) -> Option<String> {
-    let said = unstop(text_or_none(wait, "says").unwrap_or_default());
+fn known_clause(wait: &Wait) -> Option<String> {
+    let said = unstop(wait.says.as_deref().unwrap_or_default());
     if !said.is_empty() {
         return Some(lower(&ONCE.without_first(&said)));
     }
-    let kind = text_or_none(wait, "kind")
-        .unwrap_or_default()
-        .to_lowercase();
-    let kind = BETWEEN.replace_all(&kind, "_");
+    let kind = BETWEEN.replace_all(&wait.kind.to_lowercase(), "_");
     let clause = match kind.as_str() {
         "task_pull_request" => "its pull request is ready",
         "review_settled" => "its review is settled",
@@ -177,30 +146,74 @@ fn known_clause(wait: &Value) -> Option<String> {
     Some(clause.to_owned())
 }
 
-fn list(names: &[String]) -> String {
+/// Whether a wait has words for the person: its agent's, or Althar's for its kind.
+pub fn known_wait(wait: &Wait) -> bool {
+    known_clause(wait).is_some()
+}
+
+/// Names as a list, the third on counted where they are more than three.
+pub(super) fn list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
-        [first, second, _, _, ..] => {
-            format!("{first}, {second} and {} more", names.len() - 2)
-        }
+        [first, second, _, _, ..] => format!("{first}, {second} and {} more", names.len() - 2),
         [before @ .., last] => format!("{} and {last}", before.join(", ")),
     }
 }
 
-/// What a step waits for, as "once it’s open and its checks pass", of the waits Althar has words for; empty where it
-/// waits on nothing such.
-pub fn waits_words(waits: &[Value]) -> String {
-    let mut clauses: Vec<String> = Vec::new();
-    for clause in waits.iter().filter_map(known_clause) {
-        if !clause.is_empty() && !clauses.contains(&clause) {
-            clauses.push(clause);
+fn once_each(clauses: impl Iterator<Item = String>) -> Vec<String> {
+    let mut each: Vec<String> = Vec::new();
+    for clause in clauses {
+        if !each.contains(&clause) {
+            each.push(clause);
         }
     }
+    each
+}
+
+/// What a step waits for, as "once it’s open and its checks pass", a kind Althar has no words for made plain; empty where
+/// it waits on nothing.
+pub fn waits_words(step: &SaidStep) -> String {
+    let clause = |wait: &Wait| {
+        known_clause(wait).unwrap_or_else(|| trim(&wait.kind.replace('_', " ")).to_owned())
+    };
+    let clauses = once_each(
+        step.waits
+            .iter()
+            .map(clause)
+            .filter(|clause| !clause.is_empty()),
+    );
     if clauses.is_empty() {
-        return String::new();
+        String::new()
+    } else {
+        format!("once {}", list(&clauses))
     }
-    format!("once {}", list(&clauses))
+}
+
+/// What an unwatched wait means to the person: why Althar cannot go on, and how to get it going.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plain {
+    pub why: String,
+    pub can: Option<String>,
+}
+
+/// What the waits Althar can't watch, of `watched` kinds it can, mean to the person; none where it watches them all.
+pub fn unwatched(steps: &[SaidStep], watched: &[&str]) -> Option<Plain> {
+    let waits: Vec<&Wait> = (steps.iter().flat_map(|step| &step.waits))
+        .filter(|wait| !watched.contains(&wait.kind.as_str()))
+        .collect();
+    if waits.is_empty() {
+        return None;
+    }
+    let clauses = once_each(waits.into_iter().filter_map(known_clause));
+    Some(Plain {
+        why: if clauses.is_empty() {
+            "Althar can’t tell what it waits for".to_owned()
+        } else {
+            format!("Althar can’t tell when {}", list(&clauses))
+        },
+        can: Some("Ask for it again to keep it another way.".to_owned()),
+    })
 }
 
 /// Sentences that speak to the agent, not the person: a tool's name, an order, or where the errand waits for the
@@ -227,13 +240,13 @@ fn sentences(text: &str) -> Vec<&str> {
     found
 }
 
-/// A reason as written to the person, to follow a dash: what it says of them, to them; what it says to the agent (tools,
-/// orders) left out.
-pub fn plain_reason(reason: &str) -> String {
+/// A reason as written to the person: what it says of them, to them; what it says to the agent (tools, orders) left out.
+pub(super) fn for_the_person(reason: &str) -> String {
     let flat = SPACES.replace_all(trim(reason), " ");
     let said: Vec<String> = (sentences(&flat).into_iter().map(trim))
         .map(|sentence| {
-            // That there was an objection is the person's to know.
+            // "A new objection needs the person’s word again" is for the agent, but that there was an objection is the
+            // person's to know.
             if OBJECTION.test(sentence) && for_the_agent(sentence) {
                 "There was a new objection."
             } else {
@@ -243,5 +256,10 @@ pub fn plain_reason(reason: &str) -> String {
         .filter(|sentence| !sentence.is_empty() && !for_the_agent(sentence))
         .map(|sentence| THE_PERSON.replace_all(&THE_PERSONS.replace_all(sentence, "your"), "you"))
         .collect();
-    lower(&unstop(&said.join(" ")))
+    said.join(" ")
+}
+
+/// That reason to follow a dash: lower-cased where it starts a sentence, without its stop.
+pub fn plain_reason(reason: Option<&str>) -> String {
+    lower(&unstop(&for_the_person(reason.unwrap_or_default())))
 }

@@ -371,7 +371,7 @@ fn bring_back(
             let said = content!(Notice;
                 "source" => "runtime", "severity" => "info", "title" => BROUGHT_BACK, "description" => None::<String>
             );
-            add_item(writing, &At::thread(&removed.id, &removed.thread_id), &said)?;
+            add_item(writing, &At::of(&removed.id, &removed.thread_id), &said)?;
         }
         Ok(removed.opened(path))
     })

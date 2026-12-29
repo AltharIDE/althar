@@ -117,6 +117,47 @@ impl Json {
         out
     }
 
+    /// `JSON.stringify(value, null, 2)` of it: a field or an item to a line, two spaces in at each depth.
+    pub fn pretty(&self) -> String {
+        let mut out = String::new();
+        self.write_pretty(&mut out, "\n");
+        out
+    }
+
+    /// `line` is what starts one at the depth it is written at: a line break and its spaces.
+    fn write_pretty(&self, out: &mut String, line: &str) {
+        let inner = format!("{line}  ");
+        match self {
+            Json::List(items) if !items.is_empty() => {
+                out.push('[');
+                for (at, item) in items.iter().enumerate() {
+                    if at > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&inner);
+                    item.write_pretty(out, &inner);
+                }
+                out.push_str(line);
+                out.push(']');
+            }
+            Json::Fields(fields) if !fields.is_empty() => {
+                out.push('{');
+                for (at, (name, value)) in in_order(fields, false).into_iter().enumerate() {
+                    if at > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&inner);
+                    write_text(out, name);
+                    out.push_str(": ");
+                    value.write_pretty(out, &inner);
+                }
+                out.push_str(line);
+                out.push('}');
+            }
+            other => other.write(out, false),
+        }
+    }
+
     fn write(&self, out: &mut String, sorted: bool) {
         match self {
             Json::Null => out.push_str("null"),

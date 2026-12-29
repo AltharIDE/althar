@@ -518,23 +518,24 @@ fn say(writing: &Writing<'_>, task_id: &str, done: &[Repaired]) -> Result<(), Ac
     let Some(thread) = thread else {
         return Ok(());
     };
-    let place = At::thread(&thread.project_id, &thread.id);
-    let add = |content| add_item(writing, &place, &content).map(|_| ());
+    let place = At::of(&thread.project_id, &thread.id);
     let repaired = || done.iter().filter(|one| one.repaired);
     if repaired().next().is_some() {
         let title = repaired_words(
             repaired().any(|one| !one.copy),
             repaired().any(|one| one.copy),
         );
-        add(content!(Notice;
+        let content = content!(Notice;
             "source" => "runtime", "severity" => "info", "title" => title, "description" => None::<String>, "role" => "folder"
-        ))?;
+        );
+        add_item(writing, &place, &content)?;
     }
     for words in done.iter().filter_map(|one| one.words.as_ref()) {
-        add(content!(Notice;
+        let content = content!(Notice;
             "source" => "runtime", "severity" => "warning", "title" => words.title.as_str(),
             "description" => words.description.as_str()
-        ))?;
+        );
+        add_item(writing, &place, &content)?;
     }
     Ok(())
 }

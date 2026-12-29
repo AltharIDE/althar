@@ -342,7 +342,7 @@ fn say(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> {
     let content = content!(Notice;
         "source" => "runtime", "severity" => "info", "title" => BACK_WORDS, "description" => None::<String>, "role" => "folder"
     );
-    let place = At::thread(&thread.project_id, &thread.id);
+    let place = At::of(&thread.project_id, &thread.id);
     add_item(writing, &place, &content)?;
     Ok(())
 }
