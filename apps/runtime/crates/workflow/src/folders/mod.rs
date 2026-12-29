@@ -7,8 +7,7 @@
 //!
 //! What a folder takes on the disk, and what holds it, is measured in the background as Settings asks, and kept a while.
 //!
-//! A repository's teardown isn't run here yet: a folder that has one to run stays, and says so by hand. So does one whose
-//! task's plan has it on a worker, whose work may still be there.
+//! One whose task's plan has it on a worker, whose work may still be there, isn't removed here yet, and says so by hand.
 
 mod finished;
 mod held;
@@ -30,8 +29,8 @@ use althar_record::rusqlite::Connection;
 use althar_record::{Ledger, Writing, sql};
 use althar_rt_place::going::Going;
 use althar_rt_place::settings;
+use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::{Folders, task_thread_of};
-use althar_rt_place::worktrees::local::tears_down;
 use althar_rt_place::worktrees::on_disk;
 use althar_rt_place::worktrees::removal::{Stayed, aside_of, erase, finish_asides};
 use althar_rt_read::Queries;
@@ -97,6 +96,8 @@ pub struct Parts {
     pub worktree_root: PathBuf,
     pub folders: Arc<Folders>,
     pub going: Arc<dyn Going>,
+    /// What tears a folder down before it goes.
+    pub setups: Setups,
     pub disks: Disks,
     pub background: Background,
     pub scope: Scope,
@@ -384,33 +385,6 @@ impl Inner {
             .map(|commits| commits > 0)
     }
 
-    /// Whether a folder has more to it than can be done here yet: a teardown to run, or work on a worker.
-    async fn beyond(&self, candidate: &Candidate) -> Result<Option<&'static str>, ActError> {
-        if candidate.on_worker {
-            return Ok(Some("removing the folder of a task on a worker"));
-        }
-        let device = self.of.instance.device_id.clone();
-        let here = candidate.folders.iter().filter(|one| one.writes);
-        let here: Vec<(String, PathBuf)> =
-            here.map(|one| (one.id.clone(), one.path.clone())).collect();
-        let ids: Vec<String> = on_disk(move || {
-            let here = here.into_iter().filter(|(_, path)| there(path));
-            here.map(|(id, _)| id).collect()
-        })
-        .await
-        .unwrap_or_default();
-        let read = move |connection: &Connection, _: &_| {
-            for id in &ids {
-                if tears_down(connection, &device, id)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        };
-        let tears = self.of.queries.read(Lane::Background, read).await?;
-        Ok(tears.then_some("a folder’s teardown"))
-    }
-
     /// Measures, in the background, the folders whose facts are missing or old; one round at a time.
     fn measure_later(self: &Arc<Self>, all: &[Candidate]) {
         let since = self.now() - KEPT_FOR;
@@ -528,7 +502,8 @@ impl Inner {
             {
                 return Ok(Went::Not);
             }
-            if let Some(beyond) = self.beyond(&now).await? {
+            if now.on_worker {
+                let beyond = "removing the folder of a task on a worker";
                 return match chosen.why {
                     Why::Hand => Ok(Went::Refused(ActError::owed(beyond))),
                     // Counted as one that couldn't go, where the person is told; the sweep leaves it until it can.
@@ -568,7 +543,8 @@ impl Inner {
         let here = on_disk(move || paths.iter().any(is_here)).await;
         let by_hand = chosen.why == Why::Hand;
         for folder in &now.folders {
-            removal::remove(&self.of.git, folder, by_hand && unreadable).await?;
+            let (git, setups) = (&self.of.git, &self.of.setups);
+            removal::remove(git, setups, folder, by_hand && unreadable).await?;
             let (folder, actor, why) = (folder.clone(), actor_id.to_owned(), chosen.why);
             let write =
                 move |writing: &Writing<'_>| removal::cleaned(writing, &folder, why, bytes, &actor);

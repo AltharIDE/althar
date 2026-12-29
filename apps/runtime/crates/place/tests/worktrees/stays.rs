@@ -149,22 +149,32 @@ async fn an_ignored_file_is_never_written_over_as_a_running_task_moves() {
     assert_eq!(git(&tree, &["branch", "--show-current"]), "althar/pay");
 }
 
-/// A teardown isn't run here yet: nothing is done, rather than some.
+/// What its setup started outside it is undone first, in it; then it goes as it would have, or stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn one_with_a_teardown_to_run_is_refused_whole() {
-    let setup = r#"UPDATE folders SET setup = '{"state":"done"}'"#;
+async fn one_is_torn_down_before_it_goes_or_stays() {
+    let setup = r#"UPDATE folders SET setup = '{"command":"make","code":0}'"#;
     let recorded = r#"UPDATE repository_bindings SET recorded_setup =
-        '{"copy":[],"commands":[],"teardown":["docker compose down"],"at":"2026-12-01T09:00:00.000Z","taskId":null}'"#;
-    for (function, args) in [
-        ("place", json!([TASK, "checkout", [], {}])),
-        ("moveToLocal", json!([TASK, null, null])),
+        '{"copy":[],"commands":[],"teardown":["test -e .git && echo \"$COMPOSE_PROJECT_NAME\" >> ../went.txt"],"at":"2026-12-01T09:00:00.000Z","taskId":null}'"#;
+    // The launch that runs it.
+    let launch = "INSERT INTO runtime_instances (id, device_id, pid, app_version, started_at) SELECT 'rt_' || printf('%032d', 1), id, 1, 'test', created_at FROM devices";
+    for (function, args, kind) in [
+        ("place", json!([TASK, "checkout", [], {}]), "ready"),
+        ("moveToLocal", json!([TASK, null, null]), "moved"),
     ] {
-        let (_stage, on, repo, tree) = unused(&[setup, recorded]).await;
-        write(&tree.join("notes.md"), "notes\n");
-        let args = args.as_array().unwrap();
-        let refused = on.call(function, args).await.unwrap_err();
-        assert_eq!(refused, json!({ "owed": "a folder’s teardown" }));
-        assert_eq!(git(&repo, &["branch", "--show-current"]), "main");
-        assert_eq!(git(&tree, &["status", "--porcelain"]), "?? notes.md");
+        for late in [false, true] {
+            // What it writes there itself is looked at as anything is.
+            let more = if late { "; echo > late.md" } else { "" };
+            let recorded = recorded.replace("went.txt", &format!("went.txt{more}"));
+            let (_stage, on, repo, tree) = unused(&[launch, setup, &recorded]).await;
+            let went = on.call(function, args.as_array().unwrap()).await;
+            assert_eq!(went, Ok(json!({ "kind": kind })));
+            assert_eq!(
+                git(&repo, &["branch", "--show-current"]).split('-').next(),
+                Some("althar/pay")
+            );
+            let went = fs::read_to_string(tree.with_file_name("went.txt")).unwrap();
+            assert_eq!(went, "meridian-pay\n");
+            assert_eq!(tree.exists(), late);
+        }
     }
 }

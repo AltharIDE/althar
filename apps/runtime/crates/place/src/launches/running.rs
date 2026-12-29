@@ -9,17 +9,15 @@ use althar_agents::processes::{Owned, SpawnOptions, clean_up, remove_fully};
 use althar_kit::background::{Latch, Loop, Scope};
 use althar_kit::errors::LaunchRefusedWhy;
 use althar_kit::files::FolderMark;
-use althar_kit::js::Decoder;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_rules::reach::RunCommand;
 use althar_rules::system::Platform;
-use tokio::io::AsyncReadExt as _;
 use tokio::process::{ChildStdin, ChildStdout};
 
 use super::launch::{Copied, Ended, Launch, Now, ShownLaunch, locked};
 use super::places::{Binding, Kept, refused};
-use super::printed::{Printed, serving_at};
+use super::printed::{Printed, read_output, serving_at};
 use super::recording::Over;
 use super::run_process::{COMPOSE, RUN, WORK, compose_of, line_of, run_spec, work_of};
 use super::{Launches, on_disk};
@@ -395,16 +393,4 @@ impl Launches {
             }
         }
     }
-}
-
-/// Reads what a run prints as it comes, so it never waits on a full pipe; the end of it alone is kept.
-async fn read_output(mut from: ChildStdout, printed: Arc<Mutex<Printed>>) {
-    let mut buffer = vec![0; 16 * 1024];
-    let mut decoder = Decoder::default();
-    while let Ok(count @ 1..) = from.read(&mut buffer).await {
-        let text = decoder.read(&buffer[..count]);
-        locked(&printed).add(&text);
-    }
-    let rest = decoder.end();
-    locked(&printed).add(&rest);
 }

@@ -144,7 +144,6 @@ impl Local {
                 unused.push(spot);
             }
         }
-        self.no_teardown(&unused.iter().collect::<Vec<_>>()).await?;
         for spot in &unused {
             self.to_checkout(spot).await?;
         }
@@ -390,7 +389,7 @@ impl Local {
     /// on it. The folder is the checkout from now on, waiting to be taken. One that holds anything stays as it is, with its
     /// branch, and the task's thread says where.
     async fn to_checkout(&self, spot: &Spot) -> Result<(), ActError> {
-        let stays = self.let_go(spot).await;
+        let stays = self.tear_down(spot).await;
         if stays.is_none()
             && let Some(base) = spot.base_commit.as_ref().filter(|_| spot.branched)
             && self.git.branch_exists(&spot.repository, &spot.branch).await

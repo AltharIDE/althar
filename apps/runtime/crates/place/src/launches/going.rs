@@ -50,6 +50,7 @@ impl Going for LaunchesGo {
     }
 
     fn folders_gone(&self, task_id: String) -> BoxFuture<'static, ()> {
-        NothingGoes.folders_gone(task_id)
+        let launches = self.0.clone();
+        Box::pin(async move { launches.folders_gone(Some(task_id)).await })
     }
 }

@@ -20,6 +20,18 @@ const MANAGERS: [(&str, &str, &str); 5] = [
     ("package-lock.json", "npm", "npm ci"),
 ];
 
+/// The lockfile whose install starts over whatever is installed, as `npm ci` does.
+const STARTS_OVER: &str = "package-lock.json";
+
+/// Where the install a repository's lockfile names keeps its packages, each from the repository's root, with `/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    /// The lockfile: `bun.lock`, or `web/pnpm-lock.yaml` in a folder of a larger repository.
+    pub lockfile: String,
+    /// The `node_modules` beside it, then each of its workspaces'.
+    pub folders: Vec<String>,
+}
+
 /// Scripts only an install, a publish or a version bump runs: never something to run by hand.
 const LIFECYCLE: [&str; 11] = [
     "preinstall",
@@ -100,6 +112,48 @@ impl Repository<'_> {
         (own || !patterns_of(&manifest).is_empty() || pnpm()).then(|| {
             self.managed()
                 .map_or("npm install --no-package-lock", |(_, install)| install)
+        })
+    }
+
+    /// Where the install its lockfile names keeps its packages, for a task's worktree to start from the person's checkout's:
+    /// the `node_modules` beside the lockfile, and beside each workspace its package.json names. pnpm's workspaces, which a
+    /// file of its own names, hold only links into the root's, which its install makes again at once. Only those inside the
+    /// repository: a workspace named outside it, as `../other` can be, is left out. None where there is no lockfile, or its
+    /// install starts over whatever is installed.
+    pub fn installed(&self) -> Option<Installed> {
+        let (lockfile, ..) = MANAGERS.iter().find(|(lockfile, ..)| self.has(lockfile))?;
+        if *lockfile == STARTS_OVER {
+            return None;
+        }
+        let own = self.paths.join(&[self.folder, lockfile]);
+        let home = Repository {
+            folder: if self.disk.exists(&own) {
+                self.folder
+            } else {
+                self.root
+            },
+            ..*self
+        };
+        let manifest = home.manifest_in(home.folder);
+        let named = manifest.as_ref().map_or(&[][..], patterns_of);
+        let workspaces = named
+            .iter()
+            .filter_map(Json::text)
+            .flat_map(|pattern| home.workspace_folders(pattern));
+        let from_root = |path: &str| {
+            let path = self.paths.relative(self.root, path);
+            let inside = !self.paths.is_absolute(&path);
+            let path = path.replace(self.paths.separator(), "/");
+            (inside && !path.split('/').any(|part| part == "..")).then_some(path)
+        };
+        let lockfile = from_root(&self.paths.join(&[home.folder, lockfile]))?;
+        let folders = js::once(std::iter::once(home.folder.to_owned()).chain(workspaces));
+        let folders = folders
+            .iter()
+            .filter_map(|folder| from_root(&self.paths.join(&[folder, "node_modules"])));
+        Some(Installed {
+            lockfile,
+            folders: folders.collect(),
         })
     }
 

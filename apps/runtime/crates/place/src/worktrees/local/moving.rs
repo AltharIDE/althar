@@ -206,7 +206,6 @@ impl Local {
         if moving.is_empty() {
             return Ok(Moved::Moved);
         }
-        self.no_teardown(&moving.iter().collect::<Vec<_>>()).await?;
         for spot in &moving {
             self.commit_left(spot).await?;
         }
@@ -221,9 +220,9 @@ impl Local {
         if let Some(waits) = self.switch_all(&taking).await? {
             return Ok(waits);
         }
-        // Then each worktree goes, its branch in the checkout now.
+        // Then each worktree goes, its branch in the checkout now, what its setup started outside it undone first.
         for (spot, was) in taking {
-            let stays = self.let_go(&spot).await;
+            let stays = self.tear_down(&spot).await;
             let said = Said::new(
                 format!("{}: checked out {}", spot.name, spot.branch),
                 format!(

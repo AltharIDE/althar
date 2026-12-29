@@ -165,12 +165,11 @@ impl FoldersReady for Ready {
     }
 
     fn set_up<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, ()> {
-        Box::pin(self.setups.set_up(task_id))
+        Box::pin(self.setups.ready(task_id))
     }
 
-    /// Nothing: a setup that runs something is what runs programs for a task, a later wave's.
-    fn told<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async { None })
+    fn told<'a>(&'a self, task_id: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(self.setups.told(task_id))
     }
 }
 

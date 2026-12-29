@@ -122,7 +122,7 @@ pub(super) fn names_of(places: &[Place]) -> Vec<String> {
     places.iter().map(|one| one.binding.name.clone()).collect()
 }
 
-fn bindings(
+pub(super) fn bindings(
     connection: &Connection,
     device_id: &str,
     project_id: &str,
