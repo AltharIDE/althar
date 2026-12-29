@@ -6,6 +6,8 @@
 pub mod kept;
 pub mod taking;
 
+use std::collections::BTreeSet;
+
 use althar_domain::AggregateType;
 use althar_kit::background::KeyedLock;
 use althar_kit::clock::SharedClock;
@@ -84,6 +86,7 @@ impl Errands {
             if !stands(writing)? {
                 return Ok(None);
             }
+            let on: BTreeSet<String> = steps.iter().map(|step| step.task_id.clone()).collect();
             let steps: Vec<Json> = steps.iter().map(ToKeep::json).collect();
             let asked = Json::List(vec![message_id.as_str().into(), Json::List(steps.clone())]);
             let id = format!("errand_{}", sha256_hex(&stable(&asked)));
@@ -136,6 +139,10 @@ impl Errands {
                 ..kept_note(words, &said)
             };
             say(writing, &row, &kept, true)?;
+            // Once more for its card, as the TypeScript's is told.
+            for task_id in on {
+                touch_task(writing, &task_id)?;
+            }
             Ok(Some(id))
         };
         self.ledger.write(None, keeping).await
@@ -174,7 +181,11 @@ impl Errands {
                 let at = writing.timestamp()?;
                 writing.change(
                     &receipt,
-                    &set!("mutation_receipts"; "state" => "failed".to_owned()),
+                    &set!("mutation_receipts";
+                        "state" => "failed".to_owned(),
+                        "said_at" => None::<String>,
+                        "response" => None::<String>,
+                    ),
                 )?;
                 let work_failed =
                     set!("work_items"; "state" => "failed".to_owned(), "updated_at" => at);

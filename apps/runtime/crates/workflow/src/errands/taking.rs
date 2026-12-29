@@ -430,14 +430,21 @@ impl Errands {
         let said = &step.said;
         let note = step_note(&said.tool, &said.target, &said.request, &answer);
         let saying = move |writing: &Writing<'_>| {
-            let receipt: Option<String> = seen_in(writing, |connection| {
-                let last = "SELECT id FROM mutation_receipts WHERE project_id = ?1 AND idempotency_key = ?2
+            let receipt: Option<(String, String)> = seen_in(writing, |connection| {
+                let last = "SELECT id, work_item_id FROM mutation_receipts WHERE project_id = ?1 AND idempotency_key = ?2
                     ORDER BY created_at DESC, rowid DESC LIMIT 1";
-                first(connection, last, [&row.project_id, &key], |row| row.get(0))
+                let of = [&row.project_id, &key];
+                first(connection, last, of, |row| Ok((row.get(0)?, row.get(1)?)))
             })?;
-            if let Some(receipt) = receipt {
+            if let Some((receipt, work_item)) = receipt {
                 let at = writing.timestamp()?;
-                writing.change(&receipt, &set!("mutation_receipts"; "said_at" => at))?;
+                writing.change(
+                    &receipt,
+                    &set!("mutation_receipts"; "said_at" => at.clone()),
+                )?;
+                let uncertain =
+                    set!("work_items"; "state" => "uncertain".to_owned(), "updated_at" => at);
+                writing.change(&work_item, &uncertain)?;
             }
             say(writing, &row, &note, true)
         };

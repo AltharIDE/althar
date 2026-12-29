@@ -1,5 +1,5 @@
 {
-  "about": "Each difference let be between the TypeScript runtime and the Rust one as the scenarios compare them (packages/runtime-conformance): where it is (`at`, as the report says it, `*` for anything), what each has there where only that is let be (`one`, `other`), in which scenario where only in one, and why. Or `receipts`: what one keeps receipts of asking outside Althar and the other doesn't, compared without them.",
+  "about": "Each difference let be between the TypeScript runtime and the Rust one as the scenarios compare them (packages/runtime-conformance): where it is (`at`, as the report says it, `*` for anything), what each has there where only that is let be (`one`, `other`), in which scenario where only in one, and why. Or `receipts`: what one keeps receipts of asking outside Althar and the other doesn't, compared without them. Or `observed`: what one observes for itself and the other doesn't, likewise.",
   "accepted": [
     {
       "at": "answers › * GetRepositories.answer.*.workToward",
@@ -45,6 +45,19 @@
     {
       "receipts": "rerun_check",
       "reason": "A check run again is asked of its host through the outward record, so a stop as it is asked asks it no second time: the TypeScript asks it with no receipt."
+    },
+    {
+      "observed": "merge_line.gone",
+      "reason": "Don't merge says what it is about to call off, and that it did, so one a stop cut short is finished as the next launch starts: the TypeScript forgets it."
+    },
+    {
+      "observed": "merge_line.let_go",
+      "reason": "Don't merge says what it is about to call off, and that it did, so one a stop cut short is finished as the next launch starts: the TypeScript forgets it."
+    },
+    {
+      "at": "database › work_items › * › updated_at",
+      "scenario": "a merge waiting put in its branch’s queue once green, and taken out of it again as the person says",
+      "reason": "What a merge its host was asked for came to once Don't merge took it out again: the Rust settles it then, and the TypeScript as it is next asked for."
     }
   ]
 }

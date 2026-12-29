@@ -687,6 +687,18 @@ impl Line {
     /// A pull request the line merged, or saw merged, noted once; its task hears it now rather than at its next turn of
     /// listening, and settles as done, as the person's Accept on its card settles it.
     pub(super) async fn landed(&self, project_id: &str, entry: &Entry) -> Result<(), Failed> {
+        self.note_landed(project_id, entry).await?;
+        self.settle_task(entry);
+        Ok(())
+    }
+
+    pub(super) fn settle_task(&self, entry: &Entry) {
+        if let Some(task_id) = &entry.task_id {
+            self.changes.refresh(task_id);
+        }
+    }
+
+    pub(super) async fn note_landed(&self, project_id: &str, entry: &Entry) -> Result<(), Failed> {
         let number = entry.request.number;
         let said = fields! { "number" => json(number) };
         self.note(
@@ -697,9 +709,6 @@ impl Line {
             said,
         )
         .await?;
-        if let Some(task_id) = &entry.task_id {
-            self.changes.refresh(task_id);
-        }
         Ok(())
     }
 

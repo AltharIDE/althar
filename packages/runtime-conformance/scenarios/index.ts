@@ -7,6 +7,7 @@ import { keeps } from './keeps'
 import { made } from './made'
 import { marks } from './marks'
 import { openings } from './openings'
+import { mergeLine } from './mergeLine'
 import { models } from './models'
 import { presets } from './presets'
 import { projects } from './projects'
@@ -34,6 +35,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...pullRequests,
   ...pushes,
   ...stacks,
+  ...mergeLine,
   ...marks,
   ...keeps,
   ...presets,

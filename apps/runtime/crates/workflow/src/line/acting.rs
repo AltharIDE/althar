@@ -1,6 +1,8 @@
 //! A step of a press's taken (`step`, `actionOf`, `act`, `refusal`, packages/runtime/src/coordinator/mergeLine.ts): put in its
 //! host's queue or train, auto-merge turned on, or merged, on the read just made of it.
 
+use std::collections::HashMap;
+
 use althar_connectors::errors::{ConnectorFailed, Reason};
 use althar_connectors::model::{ChangeRequest, ChangeState, MergeHow};
 use althar_kit::clock::iso_of_millis;
@@ -11,6 +13,7 @@ use althar_rt_store::ActError;
 use futures_util::future::BoxFuture;
 
 use super::Line;
+use super::card::Stands;
 use super::entries::Entry;
 use super::look::{Look, Next, or_null};
 use super::notes::note;
@@ -200,10 +203,28 @@ impl Line {
         };
         let taken = sending.send(Box::new(merging), calling).await;
         // Merged with this call: its step is done with it, so no sweep sees it waiting, and its card says it landed now.
-        if *landed && let Err(error) = self.landed(project_id, entry).await {
+        if *landed && let Err(error) = self.merged_now(project_id, entry, seen).await {
             tracing::warn!(%error, "Could not note that a merge landed");
         }
         taken
+    }
+
+    async fn merged_now(&self, project_id: &str, entry: &Entry, seen: &Look) -> Result<(), Failed> {
+        self.note_landed(project_id, entry).await?;
+        let mut line = self.entries(project_id).await?;
+        line.retain(|one| one.line() == entry.line());
+        let merged = Stands {
+            state: "merged",
+            reason: None,
+            title: Some(seen.change.title.clone()),
+        };
+        let now = HashMap::from([(entry.errand_id.clone(), merged)]);
+        let default_branch = Some(seen.repository.default_branch.clone());
+        let key = entry.line();
+        self.show_card((project_id, &key), line, now, default_branch)
+            .await;
+        self.settle_task(entry);
+        Ok(())
     }
 
     /// A host's failure to merge one, as its record and its line have it. One that surely didn't merge it gives the slot up; and
