@@ -7,6 +7,7 @@ use althar_kit::background::Latch;
 use althar_rt_sessions::input::batches::INPUT_QUIET;
 use althar_rt_sessions::sessions::leading::{Leads, Pick};
 use althar_rt_sessions::sessions::ports::{Onward, Route};
+use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::switching::{HandedOn, Switch};
 use althar_rt_sessions::turns::thread_moves::HeldForMove;
 use futures_util::poll;
@@ -430,4 +431,45 @@ async fn a_lead_is_never_given_back_over_what_the_person_picked_of_the_one_stand
         runtime.rows(RUNS_ON),
         r#"[["codex","superseded","small","medium"],["claude-code","active","large","medium"]]"#
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_that_is_not_the_persons_leaves_what_was_held_for_their_own_word() {
+    let runtime = led(&Arc::default()).await;
+    runtime.script.then("lead", json!([{ "fail": "service" }]));
+    runtime.say("Fix it").await;
+    assert_eq!(runtime.turns(2).await, ["completed", "failed:transient"]);
+    let switch = Switch {
+        by_person: false,
+        ..to("claude-code")
+    };
+    runtime.sessions().switch_agent(switch).await.unwrap();
+    runtime.home.clock.advance(INPUT_QUIET).await;
+    runtime.settled().await;
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","queued",1]]"#);
+    assert_eq!(runtime.script.played().prompts.len(), 2);
+    // Their own word sends it, once, with what it takes over.
+    runtime.say("Keep it small").await;
+    runtime.turns(3).await;
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["Keep it small","delivered",0]]"#
+    );
+    assert_eq!(runtime.asked_with(2, "Keep it small"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_dictated_with_a_switch_is_heard_as_dictated() {
+    let runtime = led(&Arc::default()).await;
+    let switch = Switch {
+        message: Some(Message {
+            dictated: true,
+            ..message(THREAD, "Carry on with the alter retry.")
+        }),
+        ..to("claude-code")
+    };
+    runtime.sessions().switch_agent(switch).await.unwrap();
+    runtime.home.clock.advance(INPUT_QUIET).await;
+    runtime.turns(2).await;
+    assert_eq!(runtime.asked_with(1, "(Dictated"), 1);
 }
