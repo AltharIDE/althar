@@ -258,7 +258,7 @@ describe('a task’s course, where there is nothing to do', () => {
         multiple: options.length > 0,
         required: true,
       })
-      const asks = (n: number, fields: ReadonlyArray<ReturnType<typeof field>>, answers: Record<string, FieldAnswer>) =>
+      const asks = (n: number, fields: ReadonlyArray<ReturnType<typeof field>>, answers: Record<string, FieldAnswer>, worded = true) =>
         Effect.gen(function* () {
           const attentionId = `attn_${String(n).padStart(32, '0')}`
           yield* addItem(at, 'question', { attentionId, message: 'A question.', fields } as never)
@@ -271,7 +271,7 @@ describe('a task’s course, where there is nothing to do', () => {
             createdAt: '2026-01-01T00:00:00.000Z',
             answeredAt: '2026-01-01T00:00:00.000Z',
           })}`
-          return `[person answered] ${answerWords(fields as never, answers).join(' / ')}`
+          return worded ? `[person answered] ${answerWords(fields as never, answers).join(' / ')}` : ''
         })
       const mixed = yield* asks(
         0,
@@ -290,16 +290,40 @@ describe('a task’s course, where there is nothing to do', () => {
       assert.isAbove(uneven.length, 35_000)
       assert.isTrue((yield* transcriptEnd(created.threadId, 60_000)).text.endsWith(uneven))
 
-      yield* asks(2, [field('a', 'Which herbs?', ['Basil', 'Mint'])], {
-        a: { values: [...Array.from({ length: 50_000 }, () => 'basil'), 'mint'] },
+      const herbs = Array.from({ length: 35 }, (_, n) => ({ value: `${n}`, label: `Herb ${n} ${'by the sill '.repeat(16)}`.trim() }))
+      yield* asks(2, [{ ...field('a', 'Which herbs?', ['Basil', 'Mint']), options: [...herbs, { value: 'mint', label: 'Mint' }] }], {
+        a: { values: [...herbs.map(({ value }) => value), 'basil', 'mint'] },
       })
       const { items } = yield* endPage(created.threadId, Number.MAX_SAFE_INTEGER, 5_000, 5_000)
       assert.lengthOf(items, 1)
-      assert.isAtMost((items[0]?.content?.length ?? 0) + (items[0]?.answered?.length ?? 0), 5_500)
+      assert.strictEqual(items[0]?.answered?.length, 5_000)
+      assert.isAtMost(items[0]?.content?.length ?? 0, 5_000 * 2)
       const { text } = yield* transcriptEnd(created.threadId, 5_000)
       assert.strictEqual(text.length, 5_000)
       assert.isTrue(text.startsWith('[person answered] […] '))
-      assert.isTrue(text.endsWith('Basil, Mint'))
+      assert.isTrue(text.endsWith(' by the sill, Mint'))
+
+      // Saved with a pick over and over, each told in full would be longer than SQLite makes a text: it is said once.
+      const label = `Basil ${'by the sill '.repeat(650)}`.trim()
+      yield* asks(
+        3,
+        [
+          {
+            ...field('a', 'Which herbs?', ['Basil', 'Mint']),
+            options: [
+              { value: 'b', label },
+              { value: 'm', label: 'Mint' },
+            ],
+          },
+        ],
+        {
+          a: { values: [...Array.from({ length: 200_000 }, () => 'b'), 'm', 'b'] },
+        },
+        false,
+      )
+      const said = `[person answered] Which herbs? ${label}, Mint`
+      assert.isTrue((yield* transcriptEnd(created.threadId, 60_000)).text.endsWith(said))
+      assert.isTrue((yield* transcript(created.threadId, 60_000)).text.endsWith(said))
     }).pipe(Effect.provide(runtime())),
   )
 

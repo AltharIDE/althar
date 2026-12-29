@@ -149,14 +149,18 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
 
   /**
    * Whether a chat's own request, the one it was opened with, is still to be done, which its brief asks for with nothing said:
-   * no turn has had it yet, or the last one failed. One opened with none asks for nothing, whatever became of what was said.
+   * no turn has had it yet, or every one that did failed, whatever it said before it did. One that ended any other way, done or
+   * stopped by the person, leaves nothing of it, nor does what they undid. One opened with none asks for nothing, whatever
+   * became of what was said.
    */
   const asksItself = (thread: TaskThread) =>
     Effect.gen(function* () {
       if ((thread.request ?? '').trim() === '') return false
       const sql = yield* SqlClient.SqlClient
-      const [turned] = yield* sql`SELECT 1 FROM turn_deliveries WHERE thread_id = ${thread.threadId} LIMIT 1`
-      return turned === undefined || (yield* leftUndone(thread.threadId, undefined))
+      const [turns] = yield* sql<{ had: number; failed: number; ended: number }>`
+        SELECT count(*) AS had, coalesce(sum(own AND state = 'failed'), 0) AS failed, coalesce(sum(own AND state != 'failed'), 0) AS ended
+        FROM (SELECT state, undone_at IS NULL AND prompt IS NOT ${COMPACT} AS own FROM turn_deliveries WHERE thread_id = ${thread.threadId})`
+      return turns === undefined || turns.had === 0 || (turns.failed > 0 && turns.ended === 0)
     })
 
   /**
@@ -164,7 +168,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
    * or is carried on is left for its first turn to write (`Brief.carriesOn`), so a long thread is read once, and not at all
    * while it waits. And it waits for what is asked next, whichever way it started, with a conversation to replay or none,
    * unless work it was asked for is left undone (`goesOn`: Try again, or `leftUndone`) or it is yet to do what it was opened
-   * for (`asksItself`): what its thread says was asked, and mostly done, before. Decided here alone, for every start.
+   * for (`asksItself`): anything else its thread says was asked, and mostly done, before. Decided here alone, for every start.
    */
   const openingBrief = (
     thread: ThreadContext,
@@ -175,10 +179,10 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
       const chat = thread.role === 'task' && thread.helper === undefined && thread.review === null ? thread : undefined
       if (chat === undefined || (yield* lightChat(chat.taskId)) === null) return { text: yield* briefFor(thread, why) }
       const replays = (yield* carriedOn(chat, { kind: 'start' })).kind === 'resume'
+      const owed = goesOn || (yield* asksItself(chat))
       // One brought in from another tool is its own first session's to read, and starts as it always has.
-      if (!replays && (goesOn || (yield* asideState(chat.taskId)).brought || (yield* asksItself(chat))))
-        return { text: yield* briefFor(thread, why) }
-      if (goesOn) return { text: '', carriesOn: why }
+      if (!replays && (owed || (yield* asideState(chat.taskId)).brought)) return { text: yield* briefFor(thread, why) }
+      if (owed) return { text: '', carriesOn: why }
       // With nothing to take over, one switched to carries the chat on as one started does.
       return { text: '', carriesOn: why.kind === 'takeover' || !replays ? { kind: 'start' } : why, waitsForWords: true }
     })

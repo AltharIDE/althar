@@ -409,7 +409,8 @@ export class Questions extends Context.Service<
           const answers: Record<string, FieldAnswer> = {}
           for (const field of payload.fields) {
             const said = input.answers[field.id]
-            const values = (said?.values ?? []).filter((value) => field.options.some((option) => option.value === value))
+            // Each option picked counts once, however often it was sent.
+            const values = [...new Set(said?.values)].filter((value) => field.options.some((option) => option.value === value))
             const written = takesWords(field) ? (said?.words?.trim() ?? '') : ''
             // A number asked for is a number: other words would reach the agent as nothing.
             const words = field.type === 'number' && !Number.isFinite(Number(written)) ? '' : written

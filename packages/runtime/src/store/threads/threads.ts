@@ -1321,14 +1321,15 @@ interface SaidItem {
 
 /**
  * What the person answered a question (`i`, its call `a`), as `answerWords` says it, a part for each field: worked out where
- * it is read, so an answer of any length is cut there.
+ * it is read, so an answer of any length is cut there. An option picked over and over is said once, where it was picked first:
+ * what is put together is never longer than the question and its answer as they are kept.
  */
 const answersIn = (sql: SqlClient.SqlClient) => sql`(
   SELECT group_concat((f.value ->> '$.question') || ' ' || coalesce((
       SELECT nullif(concat_ws(', ',
         (SELECT group_concat((SELECT o.value ->> '$.label' FROM json_each(f.value, '$.options') o
-            WHERE o.type = 'object' AND o.value ->> '$.value' = v.value ORDER BY o.key LIMIT 1), ', ' ORDER BY v.key)
-          FROM json_each(n.value, '$.values') v),
+            WHERE o.type = 'object' AND o.value ->> '$.value' = v.value ORDER BY o.key LIMIT 1), ', ' ORDER BY v.first)
+          FROM (SELECT value, min(key) AS first FROM json_each(n.value, '$.values') GROUP BY value) v),
         nullif(trim(n.value ->> '$.words'), '')), '')
       FROM json_each(a.payload, '$.answers') n WHERE n.type = 'object' AND n.key = f.value ->> '$.id' LIMIT 1), '(no answer)'), ' / ' ORDER BY f.key)
   FROM json_each(i.content, '$.fields') f WHERE f.type = 'object')`
