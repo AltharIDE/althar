@@ -6,7 +6,7 @@ import type { QuestionField } from '@althar/provider-adapters'
 import type { ProjectId } from '@althar/domain'
 import { answerWords, type FieldAnswer } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Tracer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Questions } from '../../../src/policy/permissions/questions'
@@ -14,7 +14,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { Instance } from '../../../src/store/instance/instance'
-import { addItem, ANSWERED_EARLIER, endPage, transcript, transcriptEnd } from '../../../src/store/threads/threads'
+import { addItem, endPage, transcript, transcriptEnd } from '../../../src/store/threads/threads'
 import { runtime, task, turns, until } from '../../support/support'
 
 /*
@@ -347,11 +347,12 @@ describe('a task’s course, where there is nothing to do', () => {
         sequence: 1_000,
         commandId: `cmd_${'1'.repeat(32)}`,
         disposition: 'after_current',
-        body: [ANSWERED_EARLIER, ...answerWords(fields, answers)].join('\n'),
+        body: 'Told.',
         authorActorId: instance.systemId,
         state: 'queued',
         acceptedAt: '2026-01-01T00:00:00.000Z',
       })}`
+      yield* marked({ toldAs: inputId })
       const states = [
         { state: 'queued', says: false },
         { state: 'delivered', says: true },
@@ -364,11 +365,33 @@ describe('a task’s course, where there is nothing to do', () => {
         yield* sql`UPDATE user_inputs SET state = ${state} WHERE id = ${inputId}`
         assert.strictEqual(yield* said, says, state)
       }
-      // Another answer waits: this one is the thread's to say.
-      yield* sql`UPDATE user_inputs SET state = 'queued', body = body || ' Always.' WHERE id = ${inputId}`
-      assert.isTrue(yield* said, 'another answer')
     }).pipe(Effect.provide(runtime())),
   )
+
+  it.live('finds what waits to tell an answer by its key, not among the thread’s messages', () => {
+    const read = new Set<string>()
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options)
+        const attribute = span.attribute.bind(span)
+        span.attribute = (key, value) => {
+          if (key === 'db.query.text' && typeof value === 'string' && value.includes('AS asked_state')) read.add(value)
+          attribute(key, value)
+        }
+        return span
+      },
+    })
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* task()
+      yield* transcriptEnd(created.threadId, 60_000, { waiting: false }).pipe(Effect.provideService(Tracer.Tracer, tracer))
+      const [text] = read
+      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${text ?? assert.fail('Nothing read')}`)
+      const messages = plan.map((step) => step.detail).filter((detail) => /^(?:SCAN|SEARCH) u\b/.test(detail))
+      assert.lengthOf(messages, 2, 'whose item it is, and what tells an answer')
+      for (const detail of messages) assert.match(detail, /^SEARCH u USING .*\(id=\?\)$/)
+    }).pipe(Effect.provide(runtime()))
+  })
 
   it.live('says the images and files the person sent, as the whole read does', () =>
     Effect.gen(function* () {

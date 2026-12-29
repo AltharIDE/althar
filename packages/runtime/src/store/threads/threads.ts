@@ -1319,34 +1319,25 @@ interface SaidItem {
   readonly askedState: string | null
 }
 
-/** How the message that tells an answer begins, where the agent that asked has gone (`Questions`): its words follow, a line each. */
-export const ANSWERED_EARLIER = 'Earlier in this thread, the agent then on it asked the person a question. The person answered:'
-
 /**
  * What the person answered a question (`i`, its call `a`), as `answerWords` says it, a part for each field: worked out where
  * it is read, so an answer of any length is cut there.
  */
-const answersIn = (sql: SqlClient.SqlClient, between: string) => sql`(
+const answersIn = (sql: SqlClient.SqlClient) => sql`(
   SELECT group_concat((f.value ->> '$.question') || ' ' || coalesce((
       SELECT nullif(concat_ws(', ',
         (SELECT group_concat((SELECT o.value ->> '$.label' FROM json_each(f.value, '$.options') o
             WHERE o.type = 'object' AND o.value ->> '$.value' = v.value ORDER BY o.key LIMIT 1), ', ' ORDER BY v.key)
           FROM json_each(n.value, '$.values') v),
         nullif(trim(n.value ->> '$.words'), '')), '')
-      FROM json_each(a.payload, '$.answers') n WHERE n.type = 'object' AND n.key = f.value ->> '$.id' LIMIT 1), '(no answer)'), ${between} ORDER BY f.key)
+      FROM json_each(a.payload, '$.answers') n WHERE n.type = 'object' AND n.key = f.value ->> '$.id' LIMIT 1), '(no answer)'), ' / ' ORDER BY f.key)
   FROM json_each(i.content, '$.fields') f WHERE f.type = 'object')`
 
-/**
- * Whether what waits tells a question's answer: kept for a place, on its way to the queue in this launch, or in the queue,
- * where a message is known by its words to tell it, whichever release put it there.
- */
+/** Whether what waits tells a question's answer: kept for a place, on its way to the queue in this launch, or in the queue. */
 const toldByWhatWaits = (sql: SqlClient.SqlClient) => sql`(
   a.payload ->> '$.waitsForPlace' IS NOT NULL
   OR a.payload ->> '$.telling' = (SELECT id FROM runtime_instances ORDER BY started_at DESC, rowid DESC LIMIT 1)
-  OR EXISTS (SELECT 1 FROM user_inputs u
-    WHERE u.thread_id = i.thread_id AND u.state IN ('queued', 'noted') AND u.sender_kind = 'internal'
-      AND CASE WHEN substr(u.body, 1, ${ANSWERED_EARLIER.length}) = ${ANSWERED_EARLIER}
-        THEN u.body = ${`${ANSWERED_EARLIER}\n`} || ${answersIn(sql, '\n')} ELSE 0 END))`
+  OR EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = a.payload ->> '$.toldAs' AND u.state IN ('queued', 'noted')))`
 
 /**
  * The thread's items as `saidIn` reads them, without what was undone or no agent will read; `read` is what is read of each
@@ -1356,7 +1347,7 @@ const saidItems = (
   sql: SqlClient.SqlClient,
   threadId: string,
   options: Saying,
-  read = { content: sql`i.content`, answered: answersIn(sql, ' / ') },
+  read = { content: sql`i.content`, answered: answersIn(sql) },
 ) => sql<SaidItem>`
   SELECT i.sequence, i.kind, ${read.content} AS content, s.agent_id,
     (SELECT k.slug || ': ' || k.title FROM tasks k WHERE i.kind = 'task' AND k.id = i.subject_id) AS task,
@@ -1576,7 +1567,7 @@ export const endPage = (threadId: string, before: number, room: number, budget: 
       WHEN 'notice' THEN json_object('title', ${end('$.title')}, 'description', ${end('$.description')}, 'role', i.content -> '$.role')
       WHEN 'step_result' THEN json_object('step', i.content -> '$.step', 'verdict', i.content -> '$.verdict', 'summary', ${end('$.summary')})
       ELSE CASE WHEN ${tooLong} THEN NULL ELSE i.content END END`
-    const answered = sql`CASE WHEN ${tooLong} THEN NULL ELSE substr(${answersIn(sql, ' / ')}, ${-budget}) END`
+    const answered = sql`CASE WHEN ${tooLong} THEN NULL ELSE substr(${answersIn(sql)}, ${-budget}) END`
     const items = yield* sql<EndItem & { readonly found: number }>`
       WITH page AS (${saidItems(sql, threadId, options, { content, answered })} AND i.kind NOT IN ${sql.in(SILENT)} AND i.sequence < ${before} ORDER BY i.sequence DESC LIMIT ${END_PAGE}),
         measured AS (SELECT *, coalesce(length(content), 0) + coalesce(length(answered), 0) AS size FROM page),

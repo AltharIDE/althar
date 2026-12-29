@@ -20,7 +20,7 @@ import { Live } from '../../store/instance/live'
 import { moveSession, releaseSession } from './permissions'
 import { change, fact, timestamp } from '../../store/records/records'
 import { type DecisionSender, decidedFrom } from '../../store/records/envelope'
-import { addItem, ANSWERED_EARLIER, updateItem } from '../../store/threads/threads'
+import { addItem, updateItem } from '../../store/threads/threads'
 import { contentOf } from '../../store/threads/itemContent'
 
 /*
@@ -63,6 +63,8 @@ export interface QuestionPayload {
    * (workflow/busy/busy.ts). Gone once told.
    */
   readonly waitsForPlace?: string
+  /** The message its answer was put in the thread's queue as, where its agent had gone: while that waits, the queue says it. */
+  readonly toldAs?: string
   /**
    * Answered, and not yet with the agent that asked or in the queue: the launch that is telling it, as one that ended tells
    * nothing any more. A replay leaves the answer to it (store/threads/threads.ts).
@@ -182,6 +184,16 @@ export const touchQuestion = (attentionId: string) =>
     if (row !== undefined) yield* updateItem(row.projectId, row.itemId, 'question', contentOf('question', row.content) ?? {})
   })
 
+/** Keeps which message of the thread's queue tells an answer (`toldAs`), in the transaction that puts it there. */
+export const answerQueued = (attentionId: string, inputId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE id = ${attentionId} AND kind = 'question'`
+    if (row === undefined) return
+    const { telling: _, ...payload } = JSON.parse(row.payload) as QuestionPayload
+    yield* change('attention_requests', attentionId, { payload: JSON.stringify({ ...payload, toldAs: inputId } satisfies QuestionPayload) })
+  })
+
 /**
  * An answer is no longer on its way (`telling`): the agent that asked has it, or its telling ended, whether or not it reached
  * the queue. Whoever tells one ends with this, so an answer that couldn't be queued is the thread's to say again.
@@ -209,7 +221,7 @@ export class Questions extends Context.Service<
     ask(context: AskContext, question: Question): Effect.Effect<QuestionAnswer>
     /**
      * The person's answer, field by field; its decision keeps the client it came over (`sender`) and the envelope's device.
-     * Not told, as by `tell`, it is the caller's to queue, in its `body` as it is, and to end with `answerTold`.
+     * Not told, as by `tell`, it is the caller's to queue (`Sessions.send`, `answers`), and to end with `answerTold`.
      */
     answer(input: {
       readonly envelope: CommandEnvelope
@@ -461,7 +473,10 @@ export class Questions extends Context.Service<
             threadId: payload.threadId,
             taskId: row.taskId,
             projectId: row.projectId,
-            body: [ANSWERED_EARLIER, ...answerWords(payload.fields, answers)].join('\n'),
+            body: [
+              'Earlier in this thread, the agent then on it asked the person a question. The person answered:',
+              ...answerWords(payload.fields, answers),
+            ].join('\n'),
           } as const
         })
 

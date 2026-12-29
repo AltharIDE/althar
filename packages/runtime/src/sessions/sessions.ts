@@ -63,7 +63,7 @@ import { Permissions } from '../policy/permissions/permissions'
 import { PlanUsage } from '../agents/accounts/planUsage'
 import { Policies } from '../policy/policies'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
-import { Questions } from '../policy/permissions/questions'
+import { answerQueued, Questions } from '../policy/permissions/questions'
 import { outputText } from './reading'
 import { retriesNothingOfTheirs, retryOf } from './retries'
 import { makeNeverStarted, type Unstarted } from './neverStarted'
@@ -228,6 +228,8 @@ export class Sessions extends Context.Service<
        * work, but is noted, and read with the agent's next turn, whatever starts that.
        */
       readonly note?: boolean
+      /** The question whose answer it tells, by its call, where the agent that asked has gone: a replay leaves the answer to it while it waits. */
+      readonly answers?: string
     }): Effect.Effect<AcceptedInput, NotFound | Failure>
     /**
      * Notes what waits in a thread's queue for Althar's own turn there, so it starts none: its agent reads it with its next
@@ -2164,6 +2166,7 @@ export class Sessions extends Context.Service<
         readonly origin?: 'news' | 'system'
         readonly quiet?: boolean
         readonly note?: boolean
+        readonly answers?: string
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -2214,6 +2217,7 @@ export class Sessions extends Context.Service<
                   state: input.note === true && input.quiet === true ? 'noted' : 'queued',
                   acceptedAt: yield* timestamp,
                 })}`
+                if (input.answers !== undefined) yield* answerQueued(input.answers, inputId)
                 // Its images, in order, each an artifact the input refers to; their bytes are in the store already.
                 const kept = yield* Effect.forEach(images, (image, index) =>
                   Effect.gen(function* () {

@@ -9,6 +9,7 @@ import type { ProjectId } from '@althar/domain'
 import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { until } from '@althar/testing/effect'
 import { install } from '../../../../skills/tests/support'
+import { migrations } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Duration, Effect, Fiber, Layer, Tracer } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -198,7 +199,7 @@ const ANSWER = { place: { values: [], words: 'By the south window' } }
 /** Has the chat's agent ask the person where the thyme goes, and gives the question's call. */
 const asked = (runtime: Connected, on: { readonly projectId: ProjectId; readonly taskId: string; readonly threadId: string }) =>
   Effect.gen(function* () {
-    const [session] = yield* runtime.sessions(on.threadId)
+    const session = (yield* runtime.sessions(on.threadId)).at(-1)
     const field = {
       id: 'place',
       header: 'Place',
@@ -1000,6 +1001,7 @@ describe('a fresh session on a chat', () => {
                 envelope: yield* Runtime.envelope('thread.send', {}),
                 threadId,
                 body: told.body,
+                answers: attentionId,
               })
               .pipe(Effect.ensuring(answerTold(attentionId)))
           }),
@@ -1012,6 +1014,28 @@ describe('a fresh session on a chat', () => {
         yield* runtime.answered(threadId, 4)
         played(agent)
         carriesOn(agent.given[3]?.prompt, kind, ['[person answered] Where does the thyme go? By the south window', 'And the sage?'])
+      }),
+    )
+  })
+
+  it.live('gives an earlier answer in the thread while a later one in the same words waits in the queue', () => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'The sill it is.' }], [{ say: 'There too.' }]] })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const on = yield* talked(runtime, kind)
+        for (const turn of [2, 3]) {
+          const attentionId = yield* asked(runtime, on)
+          yield* runtime.client.StopSession({ commandId: commandId(), threadId: on.threadId })
+          yield* runtime.client.AnswerQuestion({ commandId: commandId(), attentionId, answers: ANSWER })
+          yield* runtime.answered(on.threadId, turn)
+        }
+        played(agent)
+        const prompt = agent.given[2]?.prompt ?? ''
+        assert.lengthOf(prompt.split('asked the person] Where does the thyme go?'), 3, 'asked twice')
+        assert.lengthOf(prompt.split('[person answered] Where does the thyme go? By the south window'), 2, 'the first, told already')
+        assert.lengthOf(prompt.split('By the south window'), 3, 'and the second, from the queue')
       }),
     )
   })
@@ -1058,7 +1082,7 @@ describe('a fresh session on a chat', () => {
           yield* runtime.client.StopSession({ commandId: commandId(), threadId: on.threadId })
           const told = yield* answeredOnly(runtime, attentionId)
           if (queued) {
-            // The release before didn't keep that an answer is on its way.
+            // The release before kept neither that an answer is on its way nor which message tells it.
             yield* runtime.sql(
               (sql) => sql`UPDATE attention_requests SET payload = json_remove(payload, '$.telling') WHERE id = ${attentionId}`,
             )
@@ -1073,6 +1097,10 @@ describe('a fresh session on a chat', () => {
                 })
               }),
             )
+            // Upgraded since.
+            const upgrade = migrations.find((migration) => migration.key === '0131_queued_answers')
+            for (const statement of upgrade?.statements ?? assert.fail('No such migration'))
+              yield* runtime.sql((sql) => sql.unsafe(statement))
           }
           return on.threadId
         }),
