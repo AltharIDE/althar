@@ -66,11 +66,41 @@ pub(super) fn json_in(folder: &Path, name: &str) -> Option<Value> {
     parse(&String::from_utf8_lossy(&text)).ok()
 }
 
-/// One of its files as it is read; what it is without one, where there is none or it is damaged.
+/// One of its files as it is read; what it is without one, where there is none or it is damaged. A part that can't be read
+/// is left out alone, never the rest with it: what Althar wrote in the person's files is known only from here.
 pub(super) fn read<T: DeserializeOwned + Default>(folder: &Path, name: &str) -> T {
-    json_in(folder, name)
-        .and_then(|kept| serde_json::from_value(kept).ok())
-        .unwrap_or_default()
+    let Some(kept) = json_in(folder, name) else {
+        return T::default();
+    };
+    if let Ok(read) = T::deserialize(&kept) {
+        return read;
+    }
+    let Value::Object(fields) = kept else {
+        return T::default();
+    };
+    let fields = fields.into_iter().filter_map(|(name, value)| {
+        let reads = |value: Value| {
+            let field = serde_json::Map::from_iter([(name.clone(), value)]);
+            T::deserialize(Value::Object(field)).is_ok()
+        };
+        let value = match value {
+            value if reads(value.clone()) => value,
+            Value::Array(all) => {
+                let alone = |one: &Value| reads(Value::Array(vec![one.clone()]));
+                Value::Array(all.into_iter().filter(alone).collect())
+            }
+            Value::Object(all) => {
+                let alone = |(name, one): &(String, Value)| {
+                    let one = serde_json::Map::from_iter([(name.clone(), one.clone())]);
+                    reads(Value::Object(one))
+                };
+                Value::Object(all.into_iter().filter(alone).collect())
+            }
+            _ => return None,
+        };
+        Some((name, value))
+    });
+    T::deserialize(Value::Object(fields.collect())).unwrap_or_default()
 }
 
 /// A value without its fields that are null: a field that isn't there is left out, as the TypeScript's records have it.
@@ -112,4 +142,38 @@ pub(super) fn write_value(folder: &Path, name: &str, kept: &Value) -> io::Result
 /// Where the copies of the agents' files are kept, in its folder.
 pub(super) fn backups(folder: &Path) -> PathBuf {
     folder.join("backups")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Default, PartialEq, Deserialize)]
+    #[serde(default)]
+    struct Kept {
+        on: bool,
+        added: Vec<SyncedAgent>,
+        seen: Each<Vec<String>>,
+        errors: Vec<String>,
+    }
+
+    #[test]
+    fn a_part_that_cant_be_read_is_left_out_alone() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let kept = r#"{"on":true,"added":["claude","another"],"seen":{"claude":3,"codex":["a"]},"errors":7}"#;
+        std::fs::write(folder.path().join("kept.json"), kept).expect("written");
+        let read: Kept = read(folder.path(), "kept.json");
+        let mut seen: Each<Vec<String>> = Each::default();
+        seen.codex.push("a".to_owned());
+        let errors = Vec::new();
+        assert_eq!(
+            read,
+            Kept {
+                on: true,
+                added: vec![SyncedAgent::Claude],
+                seen,
+                errors
+            }
+        );
+    }
 }

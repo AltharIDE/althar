@@ -195,3 +195,114 @@ fn opened(path: &Path) -> io::Result<std::fs::File> {
     }
     options.open(path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(command: &str) -> McpServer {
+        McpServer::Stdio {
+            name: "tools".to_owned(),
+            command: command.to_owned(),
+            args: vec!["-y".to_owned()],
+            env: [("KEY", "made-up-for-a-test")]
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_program_a_worker_looks_for() {
+        let of = |command: &str| program_of(command);
+        assert_eq!(of("npx").as_deref(), Some("npx"));
+        assert_eq!(of("/usr/bin/tool").as_deref(), Some("/usr/bin/tool"));
+        assert_eq!(of(r"C:\Program Files\npx.cmd").as_deref(), Some("npx"));
+        assert_eq!(of("D:/tools/server.exe").as_deref(), Some("server"));
+        for within in ["./scripts/mcp.sh", "scripts/mcp.sh", ""] {
+            assert_eq!(of(within), None);
+        }
+    }
+
+    #[test]
+    fn a_server_at_the_program_the_worker_found() {
+        let at = |path: Option<&str>, name: &str| ServerProgram {
+            name: name.to_owned(),
+            path: path.map(str::to_owned),
+        };
+        let found = [at(Some("/programs/npx"), "npx"), at(None, "docker")];
+        let found = Programs::Found(&found);
+        let given = |command, programs| worker_server(server(command), &[], programs);
+        assert!(given("npx", found) == Ok(server("/programs/npx")));
+        let missing = |program: &str| Err(LeftOut::Missing(program.to_owned()));
+        assert!(given("docker", found) == missing("docker"));
+        assert!(given("uvx", found) == Err(LeftOut::Checking("uvx".to_owned())));
+        // One it can't be asked for is missing there, never still getting ready.
+        assert!(given("my tool", found) == missing("my tool"));
+        assert!(given("npx", Programs::Older) == Err(LeftOut::Update));
+        assert!(given("npx", Programs::NotLooked) == Ok(server("npx")));
+        // The task's folder there has it as here.
+        assert!(given("./mcp.sh", Programs::Found(&[])) == Ok(server("./mcp.sh")));
+    }
+
+    #[test]
+    fn a_server_its_operator_registered_has_none_of_the_homes() {
+        let registered = [("tools".to_owned(), "/opt/server".to_owned())];
+        for programs in [Programs::Older, Programs::NotLooked, Programs::Found(&[])] {
+            let given = worker_server(server("/home/private"), &registered, programs);
+            let theirs = McpServer::Stdio {
+                name: "tools".to_owned(),
+                command: "/opt/server".to_owned(),
+                args: Vec::new(),
+                env: Default::default(),
+            };
+            assert!(given == Ok(theirs));
+        }
+    }
+
+    #[test]
+    fn the_skills_laid_out_and_no_more() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let at = folder.path();
+        let skill = at.join(".agents/skills/lint");
+        std::fs::create_dir_all(skill.join("scripts")).expect("made");
+        std::fs::write(skill.join("SKILL.md"), "Use the helper").expect("written");
+        std::fs::write(skill.join("scripts/run"), "exit 0").expect("written");
+        let files = worker_skill_files(at).expect("read");
+        let files: Vec<_> = files
+            .iter()
+            .map(|file| (file.path.as_str(), file.data.as_slice(), file.executable))
+            .collect();
+        assert_eq!(files.len(), 2);
+        assert!(files.contains(&(".agents/skills/lint/scripts/run", b"exit 0", true)));
+        assert!(files.contains(&(".agents/skills/lint/SKILL.md", b"Use the helper", false)));
+
+        let refused = |why: &str| {
+            let error = worker_skill_files(at).expect_err("refused").to_string();
+            assert!(error.contains(why), "{error}");
+        };
+        let git = at.join(".git");
+        std::fs::create_dir(&git).expect("made");
+        refused("invalid path");
+        std::fs::remove_dir(&git).expect("removed");
+        let large = at.join("large");
+        let file = std::fs::File::create(&large).expect("made");
+        file.set_len(MOST_BYTES as u64 + 1).expect("grown");
+        refused("too large");
+        std::fs::remove_file(&large).expect("removed");
+        for one in 0..MOST_FILES {
+            std::fs::write(at.join(format!("file-{one}")), "").expect("written");
+        }
+        refused("too large");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_link_is_followed_out_of_the_skills() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let outside = folder.path().join("outside");
+        std::os::unix::fs::symlink("/tmp", outside).expect("linked");
+        let error = worker_skill_files(folder.path()).expect_err("refused");
+        assert!(error.to_string().contains("contain links"), "{error}");
+    }
+}

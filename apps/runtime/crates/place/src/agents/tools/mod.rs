@@ -12,7 +12,7 @@ mod found;
 mod given;
 pub mod health;
 pub mod lines;
-mod probe;
+pub mod probe;
 pub mod records;
 pub mod repositories;
 pub mod servers;

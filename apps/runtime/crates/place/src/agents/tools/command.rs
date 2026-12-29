@@ -216,3 +216,51 @@ impl Commands {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at_home(env: &[(&str, &str)]) -> Computer {
+        Computer {
+            system: althar_agents::system::System::Linux,
+            home: "/h".to_owned(),
+            env: env.iter().copied().collect(),
+            ..Computer::here()
+        }
+    }
+
+    #[test]
+    fn a_command_runs_where_its_settings_were_read_never_where_althar_inherited() {
+        let inherited: Variables = [
+            ("CODEX_HOME", "/elsewhere/codex"),
+            ("XDG_CONFIG_HOME", "/elsewhere"),
+            ("CLAUDE_CONFIG_DIR", "/elsewhere/claude"),
+            ("HOME", "/other"),
+            ("LANG", "C"),
+        ]
+        .into_iter()
+        .collect();
+        let env = command_env(&at_home(&[("PATH", "/bin")]), &inherited);
+        assert_eq!(env.get("HOME"), Some("/h"));
+        assert_eq!(env.get("CODEX_HOME"), Some("/h/.codex"));
+        assert_eq!(env.get("XDG_CONFIG_HOME"), None);
+        assert_eq!(env.get("CLAUDE_CONFIG_DIR"), None);
+        assert_eq!(env.get("LANG"), Some("C"));
+        assert_eq!(env.get("USERPROFILE"), None);
+        let path: Vec<&str> = env.get("PATH").unwrap_or_default().split(':').collect();
+        assert_eq!(path.first(), Some(&"/bin"));
+        assert!(path.contains(&"/h/.local/bin"));
+    }
+
+    #[test]
+    fn a_place_the_person_configured_is_kept() {
+        let theirs = at_home(&[("CODEX_HOME", "/kept/codex")]);
+        let inherited: Variables = [("USERPROFILE", "/other")].into_iter().collect();
+        let env = command_env(&theirs, &inherited);
+        assert_eq!(env.get("CODEX_HOME"), Some("/kept/codex"));
+        assert_eq!(env.get("USERPROFILE"), Some("/h"));
+        // No empty folder on the PATH where there was none: it would be the one a command starts in.
+        assert!(!env.get("PATH").unwrap_or_default().starts_with(':'));
+    }
+}

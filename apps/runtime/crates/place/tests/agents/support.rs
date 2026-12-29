@@ -53,7 +53,9 @@ impl Ground {
             std::fs::create_dir(at.join(path)).unwrap();
         }
         for (path, holds) in said["files"].as_object().into_iter().flatten() {
-            place(&at, path, holds.as_str());
+            let holds = holds.as_str();
+            let holds = holds.map(|holds| holds.replace("$FOLDER", at.to_str().unwrap()));
+            place(&at, path, holds.as_deref());
         }
         let at = at.to_str().unwrap().to_owned();
         let kept = tempfile::tempdir().unwrap();
