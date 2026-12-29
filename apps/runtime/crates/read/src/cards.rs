@@ -8,7 +8,7 @@
 //! only what `board_cards_as_of` says, which any runtime writes now and then: behind, it costs cards worked out again.
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
@@ -239,6 +239,7 @@ impl<'a> Cards<'a> {
             |row| row.get(0),
         )?;
         let mut found: Vec<(String, BoardRow)> = Vec::new();
+        let mut open: HashSet<String> = HashSet::new();
         for project in projects {
             let shown = rows(
                 self.connection,
@@ -255,16 +256,16 @@ impl<'a> Cards<'a> {
                         view: row.get(7)?,
                     };
                     // A settled task no longer the person's returns for an agent on it too, and none is here.
-                    Ok((candidate != 0).then_some(task))
+                    Ok((task, candidate != 0))
                 },
             )?;
-            found.extend(
-                shown
-                    .into_iter()
-                    .flatten()
-                    .map(|row| (project.clone(), row)),
-            );
+            open.extend(shown.iter().map(|(row, _)| row.id.clone()));
+            let candidates = shown.into_iter().filter(|(_, candidate)| *candidate);
+            found.extend(candidates.map(|(row, _)| (project.clone(), row)));
         }
+        // What is kept of a task's worktrees goes once it is settled: the home reads every open one.
+        let keeping = &self.reading.keeping;
+        keeping.forget(|owner| !open.contains(&owner.task_id));
         found.sort_by(|(_, a), (_, b)| {
             let key = |row: &'_ BoardRow| (row.created_at.clone(), row.id.clone());
             key(a).cmp(&key(b))

@@ -393,10 +393,8 @@ describe('writes the vectors the Rust read layer is held to', () => {
       JSON.stringify({ totalTokens: 7 }),
     ]
     const prices = [null, { input: 3, output: 15 }, { input: 1.25, output: 10, cacheRead: 0.125 }]
-    // `null` reads as no usage in the Rust, where the TypeScript's read of it throws and the thread says no usage at all.
     for (const [one, usage] of usages.entries())
-      if (usage !== 'null')
-        for (const [other, price] of prices.entries()) vector(`price ${one} ${other}`, { usage, price }, atListPrices(usage, price))
+      for (const [other, price] of prices.entries()) vector(`price ${one} ${other}`, { usage, price }, atListPrices(usage, price))
     const sessions = [
       [],
       [{ said: 0.5, turns: [] }],

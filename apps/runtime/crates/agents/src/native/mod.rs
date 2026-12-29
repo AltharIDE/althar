@@ -6,7 +6,6 @@
 mod agent;
 mod compact;
 mod copilot;
-mod decoder;
 mod instructions;
 mod options;
 mod session;

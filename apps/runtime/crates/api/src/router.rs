@@ -21,7 +21,7 @@ use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
     Services, accounts, changes, connections, devices, folders, home, keeps, launches, marks,
-    models, plans, presets, projects, repositories, rules as project_rules, search, settings,
+    models, plans, presets, projects, repositories, rules as project_rules, runs, search, settings,
     skills, task_folders, tasks, threads, tools, workspace,
 };
 
@@ -150,6 +150,9 @@ served! {
     answer GetTaskFolders => task_folders::get_task_folders;
     answer PlaceInTask => launches::place_in_task;
     answer PlaceOfCode => launches::place_of_code;
+    answer ListLaunches => runs::list_launches;
+    answer ReadLaunchOutput => runs::read_launch_output;
+    answer GetRunnableRefs => runs::get_runnable_refs;
     answer GetTaskFindings => search::get_task_findings;
     answer GetLineComments => search::get_line_comments;
     answer ListClientDevices => projects::list_client_devices;
@@ -201,6 +204,12 @@ served! {
     command KeepRunnable gives("id") => keeps::keep_runnable;
     command DropRunnable => keeps::drop_runnable;
     command OrderRunnables => keeps::order_runnables;
+    command RunProject gives(
+        "id", "command", "name", "label", "url", "startedAt", "ended", "taskId", "runnableId", "where", "workerId", "shown",
+        "branch"
+    ) => runs::run_project;
+    command StopLaunch => runs::stop_launch;
+    command ClearLaunch => runs::clear_launch;
     command SeeCanvas => keeps::see_canvas;
     command SetArtifactsHome => keeps::set_artifacts_home;
     command ClearView => keeps::clear_view;

@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::BETWEEN_AGENTS;
 use super::asked::Question;
 use super::facts::{Facts, unless_off};
+use super::keeping::Owner;
 use super::on_git::{Ahead, AskedAhead};
 use super::unshipped::{Building, Seen, Shipping, Unshipped};
 use crate::json::{parse, text_or_none, text_or_null};
@@ -351,7 +352,7 @@ pub fn shipping(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadE
         facts.connection,
         "SELECT w.id AS folder_id, w.path, w.branch, w.base_commit, w.base_ref, b.remote_fingerprints AS remotes,
               coalesce(w.toward, b.default_base_ref) AS default_base, c.head_commit AS sent, c.branch AS change_branch,
-              l.snapshot, l.listening
+              l.snapshot, l.listening, w.project_id
             FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
             LEFT JOIN repository_changes c ON c.id = (SELECT id FROM repository_changes WHERE folder_id = w.id
               AND pull_request_url IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1)
@@ -386,6 +387,10 @@ pub fn shipping(facts: &Facts<'_>, task_id: &str) -> Result<Vec<Shipping>, ReadE
                     .filter_map(|remote| remote.as_str().map(str::to_owned))
                     .collect(),
                 hosts: Vec::new(),
+                owner: Owner {
+                    task_id: task_id.to_owned(),
+                    project_id: row.get(11)?,
+                },
             })
         },
     )?;

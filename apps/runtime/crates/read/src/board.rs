@@ -1,6 +1,8 @@
 //! A project's board (packages/runtime/src/read/queries/board.ts): its tasks, each as its card, and the calls that wait
 //! on the person; and its settled tasks, a page at a time.
 
+use std::collections::HashSet;
+
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 use althar_wire::generated::{BoardSnapshot, BoardTask, HeardBoardCall};
@@ -10,6 +12,7 @@ use crate::Reading;
 use crate::calls::{board_call, call_rows};
 use crate::cards::{BoardRow, Cards, SETTLED_SHOWN};
 use crate::feed;
+use crate::standing::keeping::Owner;
 
 fn cards(
     connection: &Connection,
@@ -44,6 +47,11 @@ pub fn board(
         (project_id, SETTLED_SHOWN),
         BoardRow::read,
     )?;
+    // Only what the board still shows is kept.
+    let on_it: HashSet<&str> = shown.iter().map(|row| row.id.as_str()).collect();
+    let gone =
+        |owner: &Owner| owner.project_id == project_id && !on_it.contains(owner.task_id.as_str());
+    reading.keeping.forget(gone);
     let settled: Option<i64> = first(
         connection,
         "SELECT COUNT(*) AS total FROM tasks WHERE project_id = ?1 AND state IN ('done', 'abandoned')",

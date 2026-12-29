@@ -26,6 +26,8 @@ pub mod backups;
 pub mod dump;
 mod error;
 mod files;
+#[cfg(feature = "heard")]
+pub mod heard;
 pub mod json;
 pub mod ledger;
 mod maintenance;

@@ -10,6 +10,7 @@ use super::branches::{Pushing, made_from, pushing};
 use super::errand_words::{merge_goes, not_merged_words};
 use super::errands::{Of, kept_steps};
 use super::facts::Facts;
+use super::keeping::Owner;
 use super::on_git::AskedAgainst;
 use super::pictures::on_changes;
 use crate::change::{PRODUCTS, change_of};
@@ -196,19 +197,19 @@ fn against(
     change: &mut Change,
     url: &str,
 ) -> Result<(), ReadError> {
-    let here: Option<(String, Option<String>, Option<String>)> = first(
+    let here: Option<(String, Option<String>, Option<String>, String)> = first(
         facts.connection,
         "SELECT w.path, (SELECT c.head_commit FROM repository_changes c WHERE c.pull_request_url = ?3
-                      ORDER BY c.updated_at DESC LIMIT 1) AS head_commit, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base
+                      ORDER BY c.updated_at DESC LIMIT 1) AS head_commit, coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, w.project_id
                   FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
                   WHERE w.task_id = ?1 AND w.device_id = ?2 AND w.state = 'ready'
                   ORDER BY w.id = (SELECT c.folder_id FROM repository_changes c WHERE c.pull_request_url = ?3 LIMIT 1) DESC,
                     b.created_at, b.rowid
                   LIMIT 1",
         (task_id, &facts.instance.device_id, url),
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
-    let Some((path, sent, base)) = here else {
+    let Some((path, sent, base, project_id)) = here else {
         return Ok(());
     };
     let head = change
@@ -222,6 +223,10 @@ fn against(
         sent,
         base,
         made_from,
+        owner: Owner {
+            task_id: task_id.to_owned(),
+            project_id,
+        },
     };
     if let Some(found) = facts.asked.against(asked) {
         change.insert("localHead".to_owned(), found.local_head.into());

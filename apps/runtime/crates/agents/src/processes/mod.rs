@@ -11,6 +11,6 @@ pub(crate) use environment::sha256;
 pub use environment::{child_environment, environment_digest};
 pub use owned::{
     Capture, CapturedFrame, Direction, Exited, Owned, ProcessExit, Processes, SpawnOptions,
-    StderrTail, Told,
+    StderrReading, StderrTail, Told,
 };
 pub use removal::{RemoveFailed, clean_up, remove_fully};

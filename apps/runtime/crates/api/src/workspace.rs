@@ -5,15 +5,16 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use althar_rt_place::launches::wire_of;
 use althar_rt_read::feed::{self, LogHead, ThreadChange, wire_log, wire_position};
 use althar_rt_read::sent::objects_for;
 use althar_rt_store::Lane;
 use althar_wire::API_VERSION;
 use althar_wire::generated::{
-    ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged, HeardEventPlanUsage,
-    HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent,
-    HeardLiveLaneEventPlanUsage, ObjectsWanted, PlanUsage, Status, StatusPayload, WatchFromPayload,
-    WatchLivePayload, WatchPayload,
+    ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged, HeardEventLaunches,
+    HeardEventPlanUsage, HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why,
+    HeardLiveLaneEvent, HeardLiveLaneEventPlanUsage, Launch, ObjectsWanted, PlanUsage, Status,
+    StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
 };
 use althar_wire::server::{Answered, Failure};
 use futures_util::{Stream, StreamExt, stream};
@@ -38,47 +39,78 @@ pub async fn status((services, _, payload): Asked<StatusPayload>) -> Answered<St
     })
 }
 
-/// The plans' usage each time it is told, from now on.
-fn plan_usage(services: &Services) -> impl Stream<Item = PlanUsage> + Send + 'static + use<> {
-    let told = services.agents.plan_usage.told();
-    stream::unfold(told, |told| async move {
-        let usage = told.take().await.ok()?;
-        Some(((*usage).clone(), told))
-    })
+/// Something happening now, beside the record: what is sent of it is whole, and tells all of the thing it is of.
+enum Now {
+    PlanUsage(PlanUsage),
+    Launches(String, Vec<Launch>),
 }
 
-/// `WatchLive`: what is happening now, beside the record. No agent runs in this runtime, and no other client is looking,
-/// so it is what the plans have left.
+/// The plans' usage each time it is told, and what the projects run each time it changes, from now on: each thing as it is
+/// as a client takes it, so one that is behind is sent the newest of it alone. No agent runs in this runtime, and no other
+/// client is looking, so it is all that happens.
+fn happening(services: &Services) -> impl Stream<Item = Vec<Now>> + Send + 'static + use<> {
+    let told = services.agents.plan_usage.told();
+    let usage = stream::unfold(told, |told| async move {
+        let usage = told.take().await.ok()?;
+        Some((vec![Now::PlanUsage((*usage).clone())], told))
+    });
+    let runs = stream::unfold(services.launches.watch(), |mut runs| async move {
+        let changed = runs.next().await?.into_iter();
+        let changed = changed.map(|(project, runs)| {
+            let runs = runs.iter().map(wire_of).collect();
+            Now::Launches(project, runs)
+        });
+        Some((changed.collect(), runs))
+    });
+    stream::select(usage, runs)
+}
+
+/// `WatchLive`: what is happening now, beside the record.
 pub fn watch_live(
     (services, _, _): Asked<WatchLivePayload>,
 ) -> impl Stream<Item = Answered<Vec<HeardLiveLaneEvent>>> + Send + 'static {
-    plan_usage(&services).map(|usage| {
-        Ok(vec![HeardLiveLaneEvent::PlanUsage(
-            HeardLiveLaneEventPlanUsage {
-                tag: Default::default(),
-                usage,
-                extra: Default::default(),
-            },
-        )])
-    })
+    let heard = |now| match now {
+        Now::PlanUsage(usage) => HeardLiveLaneEvent::PlanUsage(HeardLiveLaneEventPlanUsage {
+            tag: Default::default(),
+            usage,
+            extra: Default::default(),
+        }),
+        Now::Launches(project_id, launches) => {
+            HeardLiveLaneEvent::Launches(launches_event(project_id, launches))
+        }
+    };
+    happening(&services).map(move |all| Ok(all.into_iter().map(heard).collect()))
+}
+
+fn launches_event(project_id: String, launches: Vec<Launch>) -> HeardEventLaunches {
+    HeardEventLaunches {
+        tag: Default::default(),
+        launches,
+        project_id,
+        extra: Default::default(),
+    }
 }
 
 /// A watch's changes, with what is happening now beside them unless its client asks for a stream of that alone
 /// (`withLive`).
 fn with_live(
-    live: Option<impl Stream<Item = PlanUsage> + Send + 'static>,
+    live: Option<impl Stream<Item = Vec<Now>> + Send + 'static>,
     changed: impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static,
 ) -> impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static {
     let Some(live) = live else {
         return changed.boxed();
     };
-    let live = live.map(|usage| {
-        Ok(vec![HeardEvent::PlanUsage(HeardEventPlanUsage {
+    let heard = |now| match now {
+        Now::PlanUsage(usage) => HeardEvent::PlanUsage(HeardEventPlanUsage {
             tag: Default::default(),
             usage,
             extra: Default::default(),
-        })])
-    });
+        }),
+        Now::Launches(project_id, launches) => {
+            HeardEvent::Launches(launches_event(project_id, launches))
+        }
+    };
+    let live = live.map(move |all| Ok(all.into_iter().map(heard).collect()));
     stream::select(changed, live).boxed()
 }
 
@@ -103,7 +135,7 @@ pub fn watch(
             })
         }
     };
-    let live = (payload.live != Some(false)).then(|| plan_usage(&services));
+    let live = (payload.live != Some(false)).then(|| happening(&services));
     with_live(
         live,
         changes(
@@ -146,7 +178,7 @@ pub fn watch_from(
                 .map_err(read_failed("WatchFrom"))
         }
     };
-    let live = (payload.live != Some(false)).then(|| plan_usage(&services));
+    let live = (payload.live != Some(false)).then(|| happening(&services));
     with_live(
         live,
         changes(

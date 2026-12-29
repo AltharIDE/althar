@@ -59,6 +59,8 @@ pub struct Begun {
     pub open_terminal: Option<OpenTerminal>,
     /// The way out of the runtime they have, which the person's connections share: one keychain, one pool of connections.
     pub outside: connections::Outside,
+    /// Where it starts the processes it owns, runs' too: one identity of this runtime's for all they start.
+    pub processes: Processes,
 }
 
 impl AgentsGiven {
@@ -211,7 +213,7 @@ pub async fn begin(
         registry,
         installs,
         copilot,
-        processes,
+        processes: processes.clone(),
         web,
         tools,
         usage: theirs.usage,
@@ -229,6 +231,7 @@ pub async fn begin(
         services,
         open_terminal: (real && cfg!(target_os = "macos")).then(|| in_terminal(spawner)),
         outside,
+        processes,
     })
 }
 

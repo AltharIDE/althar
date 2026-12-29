@@ -40,6 +40,8 @@ export type Call = CallOf<RpcGroup.Rpcs<typeof Api>> & {
   readonly command?: string
   /** The name its answer is kept under, for the steps after (`Ref`). */
   readonly keep?: string
+  /** Asked again until its answer says this, which is what is compared: a program that runs takes the computer's own time, whatever the clock says. */
+  readonly until?: string
   /** It is to be refused: a scenario that goes otherwise than it says is broken, whatever the runtimes agree on. */
   readonly refused?: true
 }

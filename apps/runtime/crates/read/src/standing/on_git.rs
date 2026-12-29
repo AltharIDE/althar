@@ -16,6 +16,7 @@ use althar_rt_store::evidence::{Handed, handed_as};
 use althar_wire::generated::{ChangedFile, ChangedFileStatus};
 use serde_json::{Value, json};
 
+use super::keeping::{Owner, Trees};
 use super::pull_page::new_pull_request_link;
 use crate::worktrees::{Worktree, fork_of, removed};
 
@@ -55,6 +56,14 @@ pub struct Tree {
     pub folder_id: String,
     pub state: String,
     pub change_target: Option<ChangeTarget>,
+    pub owner: Owner,
+}
+
+impl Tree {
+    /// What it is kept by.
+    fn held(&self) -> (&Path, &Owner) {
+        (&self.path, &self.owner)
+    }
 }
 
 /// What git is asked of a task's worktrees.
@@ -65,6 +74,10 @@ pub struct AskedOfTrees {
     /// What it changed is wanted; and what merges here.
     pub changed: bool,
     pub here: bool,
+    /// The lead's tool calls: another start or end of one, and the files are read again.
+    pub calls: String,
+    /// The files are read again whatever is kept.
+    pub fresh: bool,
 }
 
 /// What git said of them.
@@ -79,14 +92,23 @@ pub struct OnTrees {
     pub here: Vec<Value>,
     /// Those merged here, with whether the branch each went into is on its remote yet.
     pub merged: Vec<Value>,
+    /// Git isn't asked yet, or won't be.
+    pub unasked: bool,
+}
+
+impl OnTrees {
+    /// Whether git said they hold nothing: what waits on that isn't asked before it is said.
+    pub fn is_nothing(&self) -> bool {
+        !self.unasked && self.commits == 0 && self.files.is_empty()
+    }
 }
 
 /// What a task changed in its worktrees, committed or not, and in how many commits, from where its change starts; and
 /// those with no pull request whose branch isn't in their default branch yet. A plain task's worktree with no branch yet
 /// has nothing of its own.
-pub async fn on_trees(git: &Git, asked: &AskedOfTrees) -> OnTrees {
+pub async fn on_trees(git: &Git, kept: &Trees, asked: &AskedOfTrees) -> OnTrees {
     let each = (asked.trees.iter().filter(|tree| tree.branched))
-        .map(|tree| on_tree(git, tree, asked))
+        .map(|tree| on_tree(git, kept, tree, asked))
         .collect::<Vec<_>>();
     let mut all = OnTrees::default();
     let mut shown = Vec::new();
@@ -94,7 +116,7 @@ pub async fn on_trees(git: &Git, asked: &AskedOfTrees) -> OnTrees {
     for (tree, (files, commits, stands)) in (asked.trees.iter().filter(|tree| tree.branched))
         .zip(futures_util::future::join_all(each).await)
     {
-        for mut file in files {
+        for file in files.iter() {
             // A screenshot the lead handed as evidence, left uncommitted, isn't part of what it changed.
             if file.uncommitted
                 && file.status == ChangedFileStatus::Added
@@ -102,6 +124,7 @@ pub async fn on_trees(git: &Git, asked: &AskedOfTrees) -> OnTrees {
             {
                 continue;
             }
+            let mut file = file.clone();
             all.add += file.add.get() as i64;
             all.del += file.del.get() as i64;
             if several {
@@ -129,17 +152,25 @@ enum Stands {
     Merged(Value),
 }
 
-async fn on_tree(git: &Git, tree: &Tree, asked: &AskedOfTrees) -> (Vec<ChangedFile>, u64, Stands) {
-    let nothing = (Vec::new(), 0);
-    if !there(&tree.path).await {
+async fn on_tree(
+    git: &Git,
+    kept: &Trees,
+    tree: &Tree,
+    asked: &AskedOfTrees,
+) -> (Arc<Vec<ChangedFile>>, u64, Stands) {
+    let nothing: (Arc<Vec<ChangedFile>>, u64) = Default::default();
+    if !git.notes().there(&tree.path).await {
         // Its folder removed once it finished, what it changed is read in its repository, from the commit kept as it went.
         let gone = tree.state == "cleaned";
         let (files, commits) = if gone && asked.changed {
-            of_removed(git, tree).await.unwrap_or_else(|error| {
-                // Read as nothing changed, which the window shows until a later read: said, so a failure isn't hidden.
-                tracing::warn!(error = %error, "Could not read what a task whose folder was removed changed");
-                nothing.clone()
-            })
+            match of_removed(git, tree).await {
+                Ok((files, commits)) => (Arc::new(files), commits),
+                Err(error) => {
+                    // Read as nothing changed, which the window shows until a later read: said, so a failure isn't hidden.
+                    tracing::warn!(error = %error, "Could not read what a task whose folder was removed changed");
+                    nothing
+                }
+            }
         } else {
             nothing
         };
@@ -157,7 +188,11 @@ async fn on_tree(git: &Git, tree: &Tree, asked: &AskedOfTrees) -> (Vec<ChangedFi
     let base_ref = tree.base_ref.as_deref().unwrap_or_default();
     let base_commit = tree.base_commit.as_deref().unwrap_or_default();
     let revisions = ["HEAD", base_ref, &branch, &in_target, base_commit];
-    let mut found = git.commits_of(&tree.path, &revisions).await.into_iter();
+    let (found, index) = tokio::join!(
+        git.commits_of(&tree.path, &revisions),
+        git.index_stamp(&tree.path)
+    );
+    let mut found = found.into_iter();
     let mut next = || found.next().flatten();
     let (head, base, tip, in_target, began) = (next(), next(), next(), next(), next());
     let merges = asked.here && !tree.opened;
@@ -176,7 +211,12 @@ async fn on_tree(git: &Git, tree: &Tree, asked: &AskedOfTrees) -> (Vec<ChangedFi
             } else {
                 base.as_deref()
             };
-            let said = changed_in(git, &tree.path, head, base, started).await;
+            let look = Look {
+                head,
+                base,
+                started,
+            };
+            let said = changed_in(git, kept, tree, look, &index, asked).await;
             said.unwrap_or(nothing)
         }
         _ => nothing,
@@ -185,9 +225,12 @@ async fn on_tree(git: &Git, tree: &Tree, asked: &AskedOfTrees) -> (Vec<ChangedFi
         return (files, commits, Stands::Nowhere);
     }
     let landed = match (&head, &tip, &tree.root) {
-        (Some(head), Some(tip), Some(root)) => landed_in(git, root, head, tip, theirs)
-            .await
-            .unwrap_or(None),
+        (Some(head), Some(tip), Some(root)) => {
+            let key = format!("{head} {tip} {}", theirs.unwrap_or_default());
+            let work = async |git: &Git| landed_in(git, root, head, tip, theirs).await;
+            let found = kept.landed.of(git, tree.held(), key, false, work).await;
+            found.unwrap_or(None)
+        }
         _ => None,
     };
     let stands = match (landed, &tree.root) {
@@ -244,16 +287,44 @@ fn merges_here(tree: &Tree, head: Option<&str>, remote: Option<Value>) -> Value 
     })
 }
 
+/// The commits a worktree's change is told by: its head, the branch it goes into, and where it started.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    head: &'a str,
+    base: Option<&'a str>,
+    started: &'a str,
+}
+
+/// What a task changed in one worktree, committed or not, and in how many commits, from where its change starts.
 async fn changed_in(
     git: &Git,
-    cwd: &Path,
-    head: &str,
-    base: Option<&str>,
-    started: &str,
-) -> Result<(Vec<ChangedFile>, u64), ReadError> {
-    let fork = fork_of(git, cwd, head, base, started).await?;
-    let commits = git.commits_ahead(cwd, &fork, head).await?;
-    Ok((changed_files(git, cwd, &fork).await?, commits))
+    kept: &Trees,
+    tree: &Tree,
+    look: Look<'_>,
+    index: &str,
+    asked: &AskedOfTrees,
+) -> Result<(Arc<Vec<ChangedFile>>, u64), ReadError> {
+    let cwd = tree.path.as_path();
+    let Look {
+        head,
+        base,
+        started,
+    } = look;
+    let key = format!("{started} {} {head}", base.unwrap_or_default());
+    let forked = async |git: &Git| {
+        let fork = fork_of(git, cwd, head, base, started).await?;
+        let commits = git.commits_ahead(cwd, &fork, head).await?;
+        Ok::<_, ReadError>((fork, commits))
+    };
+    let forked = kept.forks.of(git, tree.held(), key, false, forked).await;
+    let (fork, commits) = forked?;
+    let key = format!("{fork} {head} {index} {}", asked.calls);
+    let changed = async |git: &Git| {
+        let files = changed_files(git, cwd, &fork).await?;
+        Ok::<_, ReadError>(Arc::new(files))
+    };
+    let files = kept.files.of(git, tree.held(), key, asked.fresh, changed);
+    Ok((files.await?, commits))
 }
 
 async fn of_removed(git: &Git, tree: &Tree) -> Result<(Vec<ChangedFile>, u64), ReadError> {
@@ -279,7 +350,8 @@ async fn of_removed(git: &Git, tree: &Tree) -> Result<(Vec<ChangedFile>, u64), R
 
 /// Where a head landed: in its default branch here, or only in it as its remote has it, as when it merged on its host and
 /// this computer hasn't pulled.
-enum Landed {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landed {
     Here,
     There,
 }
@@ -379,6 +451,7 @@ pub struct AskedAgainst {
     /// What crediting made each of those commits from: a push sends the branch's commits made again, and the branch stays
     /// on them as the lead made them where it couldn't be moved onto what went.
     pub made_from: Vec<(String, String)>,
+    pub owner: Owner,
 }
 
 fn diverged(kind: &str, local: u64, on_pull_request: Option<u64>) -> Value {
@@ -387,8 +460,8 @@ fn diverged(kind: &str, local: u64, on_pull_request: Option<u64>) -> Value {
 
 /// How many commits on a worktree's head its pull request doesn't have, what is still the person's to push; or, where the
 /// branch no longer adds to it, how they parted. None where its folder isn't there.
-pub async fn against(git: &Git, asked: &AskedAgainst) -> Option<Against> {
-    if !there(&asked.path).await {
+pub async fn against(git: &Git, kept: &Trees, asked: &AskedAgainst) -> Option<Against> {
+    if !git.notes().there(&asked.path).await {
         return None;
     }
     let cwd = asked.path.as_path();
@@ -414,7 +487,13 @@ pub async fn against(git: &Git, asked: &AskedAgainst) -> Option<Against> {
     let Some(from) = on_host.or_else(|| ours.clone()) else {
         return Some(none);
     };
-    let said = counted_against(git, asked, &local, &from, &ours, tip.as_deref()).await;
+    // What follows from the commits is kept by them.
+    let key = [Some(&from), ours.as_ref(), tip.as_ref(), Some(&local)];
+    let key = key.map(|one| one.map_or("", String::as_str)).join(" ");
+    let work =
+        async |git: &Git| counted_against(git, asked, &local, &from, &ours, tip.as_deref()).await;
+    let of = (cwd, &asked.owner);
+    let said = kept.against.of(git, of, key, false, work).await;
     Some(said.unwrap_or(none))
 }
 
@@ -490,7 +569,7 @@ pub struct AskedAhead {
 
 pub async fn ahead(git: &Git, asked: &AskedAhead) -> Result<Ahead, GitFailed> {
     let cwd = asked.path.as_path();
-    if !there(cwd).await {
+    if !git.notes().there(cwd).await {
         return Ok(Ahead::Gone);
     }
     let mut revisions = vec!["HEAD"];
@@ -513,12 +592,4 @@ pub async fn ahead(git: &Git, asked: &AskedAhead) -> Result<Ahead, GitFailed> {
         }
     }
     Ok(Ahead::Rewritten)
-}
-
-/// Whether a path is there.
-pub async fn there(path: &Path) -> bool {
-    let path = path.to_owned();
-    tokio::task::spawn_blocking(move || path.exists())
-        .await
-        .unwrap_or(false)
 }

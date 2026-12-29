@@ -48,6 +48,12 @@ impl Cause {
     pub async fn over<F: Future>(self, work: F) -> F::Output {
         ANSWERED.scope(self, work).await
     }
+
+    /// What is answered now, where something is: for work started on its own that is still part of the answer, as it is
+    /// waited for.
+    pub fn answered() -> Option<Self> {
+        ANSWERED.try_with(Clone::clone).ok()
+    }
 }
 
 type Told = Arc<dyn Fn() + Send + Sync>;
@@ -93,7 +99,7 @@ impl Ledger {
         R: Send + 'static,
         E: From<WriteError> + Send + 'static,
     {
-        let cause = cause.or_else(|| ANSWERED.try_with(Clone::clone).ok());
+        let cause = cause.or_else(Cause::answered);
         let (making, grown) = (self.making.clone(), self.grown.clone());
         self.store
             .write_then(

@@ -26,7 +26,7 @@ use super::stands::Stands;
 use super::stops::{Stopped, stopped};
 use super::task::{Task, task};
 use super::team::leads;
-use super::trees::on_git;
+use super::trees::{Wants, on_git};
 use super::unshipped::Unshipped;
 use crate::json::{parse, text, text_or_none};
 use crate::merge_needs::{Change, by_itself, check_failures, is_mergeable};
@@ -217,12 +217,22 @@ pub fn card(
     task_id: &str,
     shallow: bool,
 ) -> Result<Option<Map<String, Value>>, ReadError> {
+    card_with(facts, places, task_id, &links(facts, task_id)?, shallow)
+}
+
+/// The same, with its links, where whoever asks read them already.
+pub fn card_with(
+    facts: &Facts<'_>,
+    places: &Places,
+    task_id: &str,
+    links: &Links,
+    shallow: bool,
+) -> Result<Option<Map<String, Value>>, ReadError> {
     let connection = facts.connection;
     let Some(task) = task(connection, &facts.instance.device_id, task_id)? else {
         return Ok(None);
     };
     let settled = task.is("done") || task.is("abandoned");
-    let links = links(facts, task_id)?;
     let shown = links.shown().map(|at| &links.changes[at]);
     let pulls: i64 = first(
         connection,
@@ -365,7 +375,14 @@ pub fn card(
     // What it makes: its plan and its pull requests say so, whatever it wrote; for a review, git does too.
     let reads = !reviewing.is_null() && links.changes.is_empty();
     let made = reads && facts.details && {
-        let said = on_git(facts, task_id, true, false)?;
+        let said = on_git(
+            facts,
+            task_id,
+            Wants {
+                changed: true,
+                ..Wants::default()
+            },
+        )?;
         said.commits > 0 || !said.files.is_empty()
     };
     let ends_in_change = ["draft", "ready", "none"].contains(&task.said("end"));
@@ -450,7 +467,7 @@ pub fn card(
     put_some(&mut card, "held", held);
     put_some(&mut card, "replied", stands.replied.as_deref());
     put_some(&mut card, "afterMerge", after_merge);
-    let (count, marks) = marks(connection, task_id, &links)?;
+    let (count, marks) = marks(connection, task_id, links)?;
     if count > 1 {
         put(&mut card, "changeCount", count);
         put(&mut card, "changeMarks", marks);

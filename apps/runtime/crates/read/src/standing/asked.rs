@@ -2,15 +2,17 @@
 //! waits for neither. What it needs of them that isn't known yet is noted, answered once the reader is given back, and
 //! the card worked out again with the answers, which it then finds here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_git::Git;
 use althar_git::forks::parent_remote;
 use althar_git::remotes::Which;
+use althar_git::stands_on::Seen;
 use futures_util::StreamExt;
 
+use super::keeping::{Keeping, LastAsked, Trees};
 use super::on_git::{
     Against, Ahead, AskedAgainst, AskedAhead, AskedOfTrees, OnTrees, against, ahead, on_trees,
 };
@@ -62,6 +64,22 @@ pub enum Question {
     },
 }
 
+impl Question {
+    /// Whether what is kept is passed by, as the person looks.
+    pub fn is_fresh(&self) -> bool {
+        matches!(self, Self::Trees(asked) if asked.fresh)
+    }
+
+    /// The question its answer is kept for: asked afresh, it is kept for those who ask it after.
+    pub fn kept_as(&self) -> Self {
+        let mut kept = self.clone();
+        if let Self::Trees(asked) = &mut kept {
+            asked.fresh = false;
+        }
+        kept
+    }
+}
+
 /// A repository here, and where work in it goes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Repository {
@@ -95,12 +113,17 @@ pub enum Answer {
 struct Held {
     answers: HashMap<Question, Answer>,
     wanted: Vec<Question>,
+    /// Those a read asked, answered already or not.
+    used: HashSet<Question>,
 }
 
 /// What was answered so far of what a read's cards ask, and what they asked that wasn't.
 #[derive(Default)]
 pub struct Asked {
     held: Mutex<Held>,
+    /// What is kept between reads, and what this one looked at of it so far.
+    keeping: Arc<Keeping>,
+    seen: Seen,
     /// Nothing asked is to be answered: a card is worked out from the record alone.
     quiet: bool,
 }
@@ -110,6 +133,14 @@ impl Asked {
     pub fn nothing() -> Self {
         Self {
             quiet: true,
+            ..Self::default()
+        }
+    }
+
+    /// What is kept between reads answers where it still holds.
+    pub fn kept(keeping: Arc<Keeping>) -> Self {
+        Self {
+            keeping,
             ..Self::default()
         }
     }
@@ -125,6 +156,9 @@ impl Asked {
         }
         let mut held = self.held();
         let answer = held.answers.get(&question).cloned();
+        if !held.used.contains(&question) {
+            held.used.insert(question.clone());
+        }
         if answer.is_none() && !held.wanted.contains(&question) {
             held.wanted.push(question);
         }
@@ -134,7 +168,10 @@ impl Asked {
     pub fn trees(&self, asked: AskedOfTrees) -> OnTrees {
         match self.of(Question::Trees(asked)) {
             Some(Answer::Trees(said)) => said,
-            _ => OnTrees::default(),
+            _ => OnTrees {
+                unasked: true,
+                ..OnTrees::default()
+            },
         }
     }
 
@@ -226,10 +263,44 @@ impl Asked {
         std::mem::take(&mut self.held().wanted)
     }
 
+    /// Answers what a screen asked as it was last read, before it asks: what is still kept of it, and what is never kept,
+    /// but of a task's worktrees, whose question is another once its lead's calls moved.
+    pub async fn recall(&self, git: &Git, last: Vec<LastAsked>) {
+        let found = last.into_iter().map(async |(question, was_kept)| {
+            let answer = if was_kept || matches!(*question, Question::Trees(_)) {
+                self.keeping.held(git, &question, &self.seen).await?
+            } else {
+                self.answer_one(git, &question).await
+            };
+            Some(((*question).clone(), answer))
+        });
+        let found = futures_util::future::join_all(found).await;
+        self.held().answers.extend(found.into_iter().flatten());
+    }
+
+    /// All it was asked, each with whether its answer is kept.
+    pub fn asked(&self) -> Vec<LastAsked> {
+        let held = self.held();
+        let asked = held.answers.keys().filter(|one| held.used.contains(*one));
+        let asked = asked.map(|question| Arc::new(question.kept_as()));
+        asked
+            .map(|question| {
+                let kept = self.keeping.has(&question);
+                (question, kept)
+            })
+            .collect()
+    }
+
+    async fn answer_one(&self, git: &Git, question: &Question) -> Answer {
+        let keeping = &self.keeping;
+        let work = async |git: &Git| answer(git, &keeping.trees, question).await;
+        keeping.answer(git, question, &self.seen, work).await
+    }
+
     /// Answers them.
     pub async fn answer(&self, git: &Git, wanted: Vec<Question>) {
         let answers = futures_util::stream::iter(wanted.into_iter().map(async |question| {
-            let answer = answer(git, &question).await;
+            let answer = self.answer_one(git, &question).await;
             (question, answer)
         }));
         let answers: Vec<_> = answers.buffer_unordered(AT_ONCE).collect().await;
@@ -237,16 +308,19 @@ impl Asked {
     }
 }
 
-async fn answer(git: &Git, question: &Question) -> Answer {
+async fn answer(git: &Git, kept: &Trees, question: &Question) -> Answer {
     match question {
-        Question::Trees(asked) => Answer::Trees(on_trees(git, asked).await),
-        Question::Against(asked) => Answer::Against(against(git, asked).await),
+        Question::Trees(asked) => Answer::Trees(on_trees(git, kept, asked).await),
+        Question::Against(asked) => Answer::Against(against(git, kept, asked).await),
         Question::Ahead(asked) => Answer::Ahead(ahead(git, asked).await.ok()),
-        Question::Unshipped(worktrees) => Answer::Unshipped(unshipped(git, worktrees).await),
+        Question::Unshipped(worktrees) => Answer::Unshipped(unshipped(git, kept, worktrees).await),
         Question::NothingBuilt(worktrees, pictures) => {
             Answer::NothingBuilt(nothing_built(git, worktrees, pictures).await)
         }
-        Question::Head(path) => Answer::Head(git.commit_of(path, "HEAD").await.ok()),
+        Question::Head(path) => {
+            let head = git.commits_of(path, &["HEAD"]).await.pop();
+            Answer::Head(head.flatten())
+        }
         Question::Hosts(remotes, here) => {
             let mut hosts = Vec::new();
             for remotes in remotes {
@@ -259,7 +333,8 @@ async fn answer(git: &Git, question: &Question) -> Answer {
             Answer::Changed(files.into_iter().map(|file| file.path).collect())
         }
         Question::IsIn { path, root, branch } => {
-            let head = git.commit_of(path, "HEAD").await.unwrap_or_default();
+            let head = git.commits_of(path, &["HEAD"]).await.pop();
+            let head = head.flatten().unwrap_or_default();
             let is_in = !head.is_empty() && git.in_branch_or_its_remote(root, &head, branch).await;
             Answer::Is(is_in)
         }
@@ -269,6 +344,8 @@ async fn answer(git: &Git, question: &Question) -> Answer {
             within,
         } => {
             let (root, instead, within) = (root.clone(), instead.clone(), within.clone());
+            // The disk isn't looked at again so: read each time.
+            git.notes().unsure("the disk");
             let read = move || runs(&root, &instead, within.as_deref());
             Answer::Runs(tokio::task::spawn_blocking(read).await.ok().flatten())
         }
@@ -276,7 +353,10 @@ async fn answer(git: &Git, question: &Question) -> Answer {
             let (base, branches) = toward(git, repository).await;
             Answer::Toward(base, branches)
         }
-        Question::Checkout(path) => Answer::Checkout(checkout(path.clone()).await),
+        Question::Checkout(path) => {
+            git.notes().unsure("the disk");
+            Answer::Checkout(checkout(path.clone()).await)
+        }
         Question::Carries { path, branch, sent } => {
             Answer::Is(carries(git, path, branch, sent.as_deref()).await)
         }
