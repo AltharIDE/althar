@@ -2,11 +2,16 @@
 //! crash between their words and an agent's start. What they said after a Stop goes, and what they said before it waits.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use althar_kit::background::Latch;
 use althar_rt_sessions::input::batches::INPUT_QUIET;
-use althar_rt_sessions::sessions::sending::Message;
+use althar_rt_sessions::sessions::ports::MayRun;
+use althar_rt_sessions::sessions::sending::{Message, Sender};
+use althar_rt_store::ActError;
 use althar_rt_store::live::TurnStopper;
+use futures_util::future::{BoxFuture, FutureExt as _};
 use futures_util::poll;
 use serde_json::json;
 
@@ -29,7 +34,10 @@ fn signal(pid: u32, signal: &str) {
 /// The lead's agent stopped by the person in a turn, its process standing still so the turn can't end yet; `meanwhile` is
 /// what is done then, and the runtime is given back once the stop is over.
 async fn stopping_as(meanwhile: impl AsyncFnOnce(&Runtime)) -> Runtime {
-    let runtime = led(&Arc::default()).await;
+    stopping(led(&Arc::default()).await, meanwhile).await
+}
+
+async fn stopping(runtime: Runtime, meanwhile: impl AsyncFnOnce(&Runtime)) -> Runtime {
     runtime.script.then("lead", json!([{ "steered": "takes" }]));
     runtime.say("Fix it").await;
     at_work(&runtime, 2).await;
@@ -94,10 +102,128 @@ async fn a_stop_after_what_is_said_as_an_agent_stops_starts_none() {
     assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
 }
 
+/// Where agents may run: anywhere, but while it holds or refuses.
+#[derive(Default)]
+struct Place {
+    holds: AtomicBool,
+    refuses: AtomicBool,
+    asked: Latch,
+    go: Latch,
+}
+
+impl MayRun for Place {
+    fn may_run<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), ActError>> {
+        async {
+            if self.holds.load(Ordering::SeqCst) {
+                self.asked.open();
+                self.go.wait().await;
+            }
+            match self.refuses.load(Ordering::SeqCst) {
+                true => Err(ActError::owed("a part")),
+                false => Ok(()),
+            }
+        }
+        .boxed()
+    }
+}
+
+/// A lead with its first turn over, whose agent runs where `place` says.
+async fn led_in(place: &Arc<Place>) -> Runtime {
+    let runtime = Runtime::where_it_may(place.clone()).await;
+    runtime.script.then("lead", json!([{ "say": "Ready." }]));
+    runtime.lead().await;
+    runtime.turns(1).await;
+    runtime
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_as_another_starts_on_what_was_said_holds_for_the_next_launch() {
+    let place = Arc::<Place>::default();
+    let runtime = stopping(led_in(&place).await, async |runtime| {
+        let said = message(THREAD, "Go on");
+        runtime.sessions().send(said).await.unwrap();
+        place.holds.store(true, Ordering::SeqCst);
+    })
+    .await;
+    // It has no session yet.
+    runtime.as_time_goes(place.asked.wait()).await;
+    runtime.sessions().stop(THREAD).await.unwrap();
+    place.holds.store(false, Ordering::SeqCst);
+    place.go.open();
+    runtime.settled().await;
+    let runtime = runtime.crash().await;
+    runtime.sessions().recover_queued();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["Go on","queued",0]]"#
+    );
+    // It goes with the next one the person starts, and quitting then leaves nothing stopped.
+    runtime.script.then("lead", json!([{ "say": "Here." }]));
+    runtime.lead().await;
+    runtime.turns(3).await;
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["Go on","delivered",0]]"#
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn where_none_can_start_on_what_was_said_the_thread_says_so() {
+    let place = Arc::<Place>::default();
+    let runtime = stopping(led_in(&place).await, async |runtime| {
+        let said = message(THREAD, "Go on");
+        runtime.sessions().send(said).await.unwrap();
+        place.refuses.store(true, Ordering::SeqCst);
+    })
+    .await;
+    runtime.settled().await;
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
+    assert_eq!(
+        runtime.rows(NOTICES),
+        r#"[["The waiting message could not resume.","error"]]"#
+    );
+}
+
+/// The person's answer, as Althar passes it on to their coordinator.
+fn answer(body: &str) -> Message {
+    Message {
+        quiet: true,
+        wakes: true,
+        ..message(THREAD, body)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_told_as_an_agent_stops_starts_another_on_it() {
+    let runtime = stopping_as(async |runtime| {
+        runtime.script.then("lead", json!([{ "say": "Here." }]));
+        let told = answer("They said yes.");
+        runtime.sessions().send(told).await.unwrap();
+    })
+    .await;
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "interrupted", "completed"]);
+    // And where Althar crashed before one had started.
+    runtime.sessions().stop(THREAD).await.unwrap();
+    runtime.sends(answer("They said no.")).await;
+    runtime.settled().await;
+    let runtime = runtime.crash().await;
+    runtime.script.then("lead", json!([{ "say": "I see." }]));
+    runtime.sessions().recover_queued();
+    runtime.turns(4).await;
+    assert_eq!(
+        runtime.rows(INPUTS),
+        r#"[["Fix it","delivered",0],["They said yes.","delivered",0],["They said no.","delivered",0]]"#
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_note_as_an_agent_stops_starts_none() {
     let runtime = stopping_as(async |runtime| {
         let note = Message {
+            quiet: true,
             note: true,
             ..message(THREAD, "By the way")
         };
@@ -304,6 +430,48 @@ async fn a_refused_turn_the_person_stops_is_not_tried_again() {
     assert_eq!(runtime.turns(3).await.len(), 3);
     assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","queued",1]]"#);
     drop(other);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_its_agent_refused_goes_at_the_next_launch_where_this_one_ends_first() {
+    let runtime = led(&Arc::default()).await;
+    runtime.script.then("lead", json!([{ "steered": "takes" }]));
+    let running = runtime.sessions().on(THREAD).unwrap();
+    let other = running.session.prompt("Something else", &[]).unwrap();
+    until("the other prompt is there", || {
+        runtime.script.played().prompts.len() == 2
+    })
+    .await;
+    runtime.say("Fix it").await;
+    let turns = runtime.turns(2).await;
+    assert_eq!(turns, ["completed", "failed:turn_in_progress"]);
+    drop((other, running));
+    let runtime = runtime.crash().await;
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    runtime.sessions().recover_queued();
+    assert_eq!(runtime.turns(3).await[2], "completed");
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","delivered",0]]"#);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_holds_a_sockets_words_too_whatever_launch_comes_after() {
+    let runtime = led(&Arc::default()).await;
+    let sessions = runtime.sessions();
+    let socket = Message {
+        sender: Sender::Socket,
+        ..message(THREAD, "Fix it")
+    };
+    sessions.send(socket).await.unwrap();
+    sessions.wake(THREAD);
+    runtime.settled().await;
+    sessions.interrupt(THREAD, YOU, true).await.unwrap();
+    runtime.home.clock.advance(INPUT_QUIET).await;
+    assert_eq!(runtime.turns(2).await, ["completed", "interrupted"]);
+    let runtime = runtime.restart().await;
+    runtime.sessions().recover_queued();
+    runtime.settled().await;
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","queued",1]]"#);
+    assert_eq!(runtime.rows(SESSIONS), r#"[["codex","completed"]]"#);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -110,6 +110,7 @@ import { Sessions } from '../sessions/sessions'
 import { type Disposition, passedOn } from '../sessions/state'
 import type { InputFile } from '../sessions/input/sentFiles'
 import type { InputImage } from '../sessions/input/sentImages'
+import { startsIn, stoppedIn } from '../sessions/input/waiting'
 import type { SignIns } from '../agents/accounts/signIns'
 import { alsoPlanned, siblingsOf } from '../sessions/siblings'
 import { TITLE_LENGTH } from '../store/threads/taskTitle'
@@ -542,18 +543,20 @@ export class Coordinator extends Context.Service<
             projectId: string
           }>`SELECT project_id FROM threads WHERE id = ${input.threadId} AND kind = 'coordinator'`
           if (row === undefined) return yield* new NotFound({ kind: 'thread', id: input.threadId })
+          // Said as its agent stops, it starts one all the same (`sessions.send`), but for Althar's own news.
+          const said = { ...input, ...(input.origin === 'news' && input.envelope.actorId !== instance.personId ? {} : { wakes: true }) }
           const running = yield* sessions.running(input.threadId)
           if (Option.isNone(running)) {
             const pick = yield* suggested(row.projectId)
             // What Althar tells it quietly (an answer to its question) waits for it, whether or not it can start now.
-            if (input.quiet === true) yield* sessions.send(input)
+            if (input.quiet === true) yield* sessions.send(said)
             if (pick === null || !pick.available)
               return yield* new CoordinatorUnavailable({ agentId: pick?.agentId ?? '', agentName: pick?.agentName ?? 'The agent' })
             // Queued first, so the coordinator's first turn is its brief with what the person said.
-            if (input.quiet !== true) yield* sessions.send(input)
+            if (input.quiet !== true) yield* sessions.send(said)
             return yield* starts(input.threadId, pick)
           }
-          yield* sessions.send(input)
+          yield* sessions.send(said)
         })
 
       const starts = (
@@ -580,9 +583,8 @@ export class Coordinator extends Context.Service<
           SELECT t.id AS thread_id, t.project_id FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
           WHERE t.kind = 'coordinator' AND t.waits_for_place IS NULL
             AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
-            AND EXISTS (SELECT 1 FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-              WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
-                AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device'))
+            AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
+              AND ${sql.unsafe(startsIn('i'))} AND NOT ${sql.unsafe(stoppedIn('i'))})
           ORDER BY t.rowid`
       })
 

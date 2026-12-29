@@ -227,6 +227,7 @@ export class Situations extends Context.Service<
             body,
             disposition: 'after_current',
             quiet: true,
+            wakes: true,
           })
           // One started meanwhile, as what else waited is carried on, reads it too.
           if (Option.isNone(yield* sessions.running(threadId)))

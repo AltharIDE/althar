@@ -1268,7 +1268,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             heldTheirs =
               calledOff !== undefined || (!compacting && errorClass === 'transient')
                 ? given()
-                    .filter((input) => personsWord(input) && (calledOff === undefined || said.has(input.id)))
+                    // Called off, whoever's words they are, a turn's wait for the person's.
+                    .filter((input) => (calledOff === undefined ? personsWord(input) : input.state !== 'noted' && said.has(input.id)))
                     .map((input) => input.id)
                 : []
             const back =

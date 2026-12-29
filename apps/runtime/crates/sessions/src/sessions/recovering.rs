@@ -12,6 +12,7 @@ use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Lane, ReadError, content};
 
 use super::{Core, locked};
+use crate::input::waiting::{SAID, STARTS, given, stopped};
 
 /// Input that waits on a thread whose last session ended with a launch, or rested.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,11 +24,15 @@ pub(super) struct Recoverable {
 }
 
 /// Only input never dispatched is replayable; an uncertain delivery belongs to the person or its workflow. The first intent
-/// to stop is recorded before anything of it is done, so a Stop holds even where a crash cut it short; what the person said
-/// after the last of them, or after the session's end, is for an agent all the same.
+/// to stop is recorded before anything of it is done, so a Stop holds even where a crash cut it short, and what waited as the
+/// thread was stopped says so itself (`stopped`); what the person said after it, or after the session's end, is for an agent
+/// all the same.
 fn recoverable(connection: &Connection) -> Result<Vec<Recoverable>, ReadError> {
-    rows(
-        connection,
+    let given = given();
+    let stopped = stopped(
+        "(SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id)",
+    );
+    let found = format!(
         "SELECT t.id AS thread_id, s.id AS session_id, i.id AS input_id, t.project_id
         FROM threads t JOIN projects p ON p.id = t.project_id
         JOIN provider_sessions s ON s.id = (SELECT prior.id FROM provider_sessions prior WHERE prior.thread_id = t.id
@@ -39,30 +44,25 @@ fn recoverable(connection: &Connection) -> Result<Vec<Recoverable>, ReadError> {
           AND NOT EXISTS (SELECT 1 FROM helpers h WHERE h.thread_id = t.id)
           AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.id = t.task_id AND k.state = 'abandoned')
           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state IN ('running', 'suspended'))
-          AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-            WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)
+          AND NOT {given} AND NOT {stopped}
           AND ((
             NOT EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id AND f.type = 'provider_session.stop_requested'
             AND (json_extract(f.payload, '$.state') <> 'completed' OR coalesce(json_extract(f.payload, '$.reason'), '') NOT IN ('shutdown', 'idle')))
-            AND ((s.state = 'completed' AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
-              AND f.type = 'provider_session.completed' AND json_extract(f.payload, '$.reason') IN ('shutdown', 'idle')))
-            OR (s.state IN ('lost', 'failed') AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
-              AND f.type IN ('provider_session.lost', 'provider_session.failed') AND json_extract(f.payload, '$.reason') = 'runtime_restarted'))))
-            OR (i.author_actor_id IN (SELECT a.id FROM actors a WHERE a.kind = 'person') AND i.sender_kind IN ('window', 'paired_device')
-              AND (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'user_input' AND f.aggregate_id = i.id)
-                > (SELECT coalesce(max(CASE WHEN f.type = 'provider_session.stop_requested' THEN f.sequence END), min(f.sequence))
-                  FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
-                  AND f.type IN ('provider_session.stop_requested', 'provider_session.completed', 'provider_session.lost', 'provider_session.failed'))))",
-        [],
-        |row| {
-            Ok(Recoverable {
-                thread_id: row.get(0)?,
-                session_id: row.get(1)?,
-                input_id: row.get(2)?,
-                project_id: row.get(3)?,
-            })
-        },
-    )
+            AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+              AND s.state IN ('completed', 'lost', 'failed') AND f.type = 'provider_session.' || s.state
+              AND json_extract(f.payload, '$.reason') IN ('shutdown', 'idle', 'runtime_restarted')))
+            OR ({STARTS} AND {SAID}
+                > (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+                  AND f.type IN ('provider_session.stop_requested', 'provider_session.completed', 'provider_session.lost', 'provider_session.failed'))))"
+    );
+    rows(connection, &found, [], |row| {
+        Ok(Recoverable {
+            thread_id: row.get(0)?,
+            session_id: row.get(1)?,
+            input_id: row.get(2)?,
+            project_id: row.get(3)?,
+        })
+    })
 }
 
 /// What waited as this launch began, read before a caller can add new work.
@@ -165,7 +165,7 @@ impl Core {
                     tracing::warn!(%error, thread = one.thread_id, "Could not resume queued input after restart");
                     // An agent another way started on the thread has what waited there.
                     if !error.is_stopped() && core.on(&one.thread_id).is_none() {
-                        core.say_waits(one).await;
+                        core.say_waits(one.project_id, one.thread_id).await;
                     }
                 }
             }
@@ -174,10 +174,11 @@ impl Core {
             .fork("Sessions.recoverQueued", &self.closing, recovering);
     }
 
-    async fn say_waits(&self, one: Recoverable) {
+    /// Says in its thread that what waits there started no agent.
+    pub(super) async fn say_waits(&self, project_id: String, thread_id: String) {
         let at = At {
-            project_id: one.project_id,
-            thread_id: one.thread_id,
+            project_id,
+            thread_id,
             session_id: None,
             delivery_id: None,
         };

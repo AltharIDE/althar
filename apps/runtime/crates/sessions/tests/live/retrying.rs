@@ -1,6 +1,7 @@
 //! Try again: what a failed turn said goes again, once, and what the person said in it only at their own word; and a thread
 //! whose agent went, or never started, gets one.
 
+use althar_rt_store::live::TurnStopper;
 use serde_json::json;
 
 use crate::common::support::home::THREAD;
@@ -41,6 +42,18 @@ async fn a_failed_turn_goes_again_once_at_the_persons_word() {
     let told = runtime.script.played().prompts.clone();
     let told = told.iter().filter(|prompt| prompt.contains("Fix it"));
     assert_eq!(told.count(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_with_nothing_to_stop_calls_off_no_try_again() {
+    let runtime = failed().await;
+    let sessions = runtime.sessions();
+    let person = Some(TurnStopper::Person);
+    sessions.interrupt(THREAD, person, true).await.unwrap();
+    runtime.script.then("lead", json!([{ "say": "Fixed." }]));
+    assert!(sessions.try_again(THREAD, true).await.unwrap());
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "failed:auth_required", "completed"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

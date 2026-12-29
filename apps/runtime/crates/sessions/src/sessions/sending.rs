@@ -100,6 +100,8 @@ pub struct Message {
     pub quiet: bool,
     /// Quiet words that wait for the agent's next turn, and start none.
     pub note: bool,
+    /// What the coordinator is told that starts one: told as its agent stops, another starts on it. The person's own words do.
+    pub wakes: bool,
 }
 
 impl Message {
@@ -119,6 +121,7 @@ impl Message {
             news: false,
             quiet: false,
             note: false,
+            wakes: false,
         }
     }
 
@@ -275,6 +278,7 @@ impl Message {
                 "sequence" => sequence,
                 "images" if (!digests.is_empty()).then_some(digests),
                 "files" if (!self.files.is_empty()).then_some(whole(self.files.len())),
+                "wakes" if (self.wakes && !self.is_the_persons()).then_some(true),
             },
             actor_id: &self.envelope.actor_id,
             command_id: Some(&self.envelope.command_id),
@@ -431,8 +435,7 @@ impl Core {
             return Err(ActError::not_found("thread", thread_id));
         };
         let theirs = message.is_the_persons();
-        // A note waits for the agent's next turn, and Althar's news is no reason to start one that was stopped.
-        let starts = !message.note && !message.news;
+        let starts = theirs || message.wakes;
         let (system_id, follow_ups) = (self.instance.system_id.clone(), self.follow_ups.clone());
         let kept = self.ledger.write(None, move |writing| {
             let mut newly = false;

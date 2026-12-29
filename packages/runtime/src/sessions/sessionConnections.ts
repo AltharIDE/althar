@@ -1703,25 +1703,6 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     )
   }
 
-  /** Records that a session was asked to stop, so a launch after a crash doesn't carry on what was said by then. */
-  const keepStop = (running: Running, request: StopRequest) =>
-    run(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient
-        yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const [session] = yield* sql<{ state: string }>`SELECT state FROM provider_sessions WHERE id = ${running.sessionId}`
-            if (session === undefined) return
-            const revision = yield* change('provider_sessions', running.sessionId, { state: session.state })
-            yield* sessionFact(running.thread, running.sessionId, revision, 'provider_session.stop_requested', request)
-          }),
-        )
-      }).pipe(
-        Effect.catchCause((cause) => Effect.logError('Could not persist session stop intent', cause)),
-        Effect.uninterruptible,
-      ),
-    )
-
   /**
    * Ends the turn running, then the session. An agent that doesn't end its
    * turn when asked is stopped with its process, so stopping never waits
@@ -1732,7 +1713,23 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       running.stopping = true
       if (running.stopIntent === undefined) {
         running.stopIntent = request
-        yield* keepStop(running, request).pipe(Effect.ensuring(Deferred.succeed(running.stopRecorded, undefined)), Effect.uninterruptible)
+        yield* run(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                const [session] = yield* sql<{ state: string }>`SELECT state FROM provider_sessions WHERE id = ${running.sessionId}`
+                if (session === undefined) return
+                const revision = yield* change('provider_sessions', running.sessionId, { state: session.state })
+                yield* sessionFact(running.thread, running.sessionId, revision, 'provider_session.stop_requested', request)
+              }),
+            )
+          }).pipe(
+            Effect.catchCause((cause) => Effect.logError('Could not persist session stop intent', cause)),
+            Effect.ensuring(Deferred.succeed(running.stopRecorded, undefined)),
+            Effect.uninterruptible,
+          ),
+        )
       }
       yield* Deferred.await(running.stopRecorded)
       const intent = running.stopIntent
@@ -1771,5 +1768,5 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       )
     })
 
-  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, keepStop, startCall, stopRunning, underWay, unlessCalledOff }
+  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning, underWay, unlessCalledOff }
 }

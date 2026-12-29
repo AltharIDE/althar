@@ -10,6 +10,7 @@ use althar_record::{Envelope, fields};
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::models::coordinator::{Coordinator as Picked, suggested_coordinator};
 use althar_rt_place::policy::questions::{answered_question, earlier_words};
+use althar_rt_sessions::input::waiting::{STARTS, stopped};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::{Asked, Sessions};
@@ -43,13 +44,15 @@ fn kind_of(connection: &Connection, thread_id: &str) -> Result<Option<String>, R
 fn waiting_unstarted(connection: &Connection) -> Result<Vec<(String, String)>, ReadError> {
     rows(
         connection,
-        "SELECT t.id, t.project_id FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
-        WHERE t.kind = 'coordinator' AND t.waits_for_place IS NULL
-          AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
-          AND EXISTS (SELECT 1 FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-            WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
-              AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device'))
-        ORDER BY t.rowid",
+        &format!(
+            "SELECT t.id, t.project_id FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
+            WHERE t.kind = 'coordinator' AND t.waits_for_place IS NULL
+              AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+              AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
+                AND {STARTS} AND NOT {})
+            ORDER BY t.rowid",
+            stopped("0")
+        ),
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
@@ -75,7 +78,9 @@ impl Coordinator {
             project.ok_or_else(|| ReadError::not_found("thread", &id))
         });
         let project_id = read.await?;
-        let mut message = Some(message);
+        // Said as its agent stops, it starts one all the same, but for Althar's own news.
+        let wakes = !message.news || message.envelope.actor_id == self.0.instance.person_id;
+        let mut message = Some(Message { wakes, ..message });
         if sessions.on(&thread_id).is_some()
             && let Some(message) = message.take()
         {

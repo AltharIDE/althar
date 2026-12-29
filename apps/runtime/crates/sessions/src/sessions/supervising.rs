@@ -160,11 +160,16 @@ impl Core {
             return;
         };
         let (thread_id, since) = (running.thread_id().to_owned(), said.stops);
+        let (project_id, session_id) =
+            (running.project_id().to_owned(), running.session_id.clone());
         if self.calls.stopped_since(&thread_id, since) {
             return;
         }
         let core = self.clone();
+        // A stop from here calls it off, though it hasn't the thread yet.
+        let (call, _) = self.calls.asked(&thread_id);
         let starting = async move {
+            let _call = call;
             // Read as it was all the same, or taken back, nothing waits for an agent.
             let waits = match core.waits_on(&thread_id).await {
                 Ok(waits) => waits,
@@ -179,6 +184,10 @@ impl Core {
             match core.start_last(&thread_id, None, None, since).await {
                 Err(error) if !error.is_stopped() && core.on(&thread_id).is_none() => {
                     tracing::warn!(%error, thread = thread_id, "Could not start an agent on what was said as the last one stopped");
+                    // A session that was made says why it couldn't start.
+                    if core.is_last(&thread_id, session_id).await {
+                        core.say_waits(project_id, thread_id).await;
+                    }
                 }
                 _ => {}
             }
@@ -317,6 +326,16 @@ impl Core {
             first(connection, waits, [thread], |row| row.get::<_, i64>(0))
         });
         Ok(read.await?.is_some())
+    }
+
+    /// Whether no session was made on a thread since `session_id`.
+    async fn is_last(&self, thread_id: &str, session_id: String) -> bool {
+        let thread = thread_id.to_owned();
+        let read = self.reads.run(Lane::Interactive, move |connection| {
+            let last = "SELECT id FROM provider_sessions WHERE thread_id = ?1 ORDER BY started_at DESC, rowid DESC LIMIT 1";
+            first(connection, last, [thread], |row| row.get::<_, String>(0))
+        });
+        read.await.is_ok_and(|last| last == Some(session_id))
     }
 
     /// Says on Live that it ended.

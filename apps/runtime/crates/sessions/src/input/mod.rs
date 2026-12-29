@@ -6,3 +6,4 @@ pub mod batches;
 pub mod files;
 pub mod images;
 pub mod line_comments;
+pub mod waiting;

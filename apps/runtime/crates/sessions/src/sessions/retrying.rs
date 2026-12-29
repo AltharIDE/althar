@@ -175,6 +175,10 @@ impl Core {
         let set_aside = |ids: Vec<String>| {
             Some(ids.into_iter().collect::<HashSet<_>>()).filter(|ids| !ids.is_empty())
         };
+        // A stop with nothing to stop, before it, calls off no turn of it.
+        if let Some(running) = &running {
+            running.now().stop_next = None;
+        }
         if let Some(running) = running.filter(|on| on.now().held == Some(Held::Recovery)) {
             let mut now = running.now();
             now.blocked = set_aside(aside);

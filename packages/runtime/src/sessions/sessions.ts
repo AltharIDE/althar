@@ -35,6 +35,7 @@ import { FollowUps, type Owed, type PersonSaid } from '../store/records/followUp
 import { git } from '../kit/git/git'
 import { Connections, signedRemote } from '../connections/connections'
 import { makeInputBatches } from './input/inputBatches'
+import { givenIn, keepStopped, saidIn, startsIn, stoppedIn } from './input/waiting'
 import { makeSteering } from './turns/steering'
 import { Instance } from '../store/instance/instance'
 import { makeKeyedLock } from '../kit/background/keyedLock'
@@ -227,6 +228,8 @@ export class Sessions extends Context.Service<
        * work, but is noted, and read with the agent's next turn, whatever starts that.
        */
       readonly note?: boolean
+      /** What the coordinator is told that starts one: told as its agent stops, another starts on it. The person's own words do. */
+      readonly wakes?: boolean
     }): Effect.Effect<AcceptedInput, NotFound | Failure>
     /**
      * Notes what waits in a thread's queue for Althar's own turn there, so it starts none: its agent reads it with its next
@@ -606,8 +609,9 @@ export class Sessions extends Context.Service<
       // What the person said as an agent stopped starts one again, once it has.
       let startOnWhatWasSaid: (threadId: string, since: number) => Effect.Effect<void> = () => Effect.void
       // Snapshot the old queue before callers can add new work. Only input never dispatched is replayable; an uncertain
-      // delivery belongs to the person or its workflow. First stop intent makes Stop durable even if cancellation crashed; what
-      // the person said after it, or after the session's end, is for an agent all the same.
+      // delivery belongs to the person or its workflow. First stop intent makes Stop durable even if cancellation crashed, and
+      // what waited as the thread was stopped says so itself (`stoppedIn`); what the person said after it, or after the
+      // session's end, is for an agent all the same.
       const recoverable = sessionsSql<{ threadId: string; sessionId: string; inputId: string; projectId: ProjectId }>`
         SELECT t.id AS thread_id, s.id AS session_id, i.id AS input_id, t.project_id
         FROM threads t JOIN projects p ON p.id = t.project_id
@@ -620,19 +624,22 @@ export class Sessions extends Context.Service<
           AND NOT EXISTS (SELECT 1 FROM helpers h WHERE h.thread_id = t.id)
           AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.id = t.task_id AND k.state = 'abandoned')
           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.task_id AND r.state IN ('running', 'suspended'))
-          AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-            WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)
+          AND NOT ${sessionsSql.unsafe(givenIn('i'))}
+          AND NOT ${sessionsSql.unsafe(
+            stoppedIn(
+              'i',
+              `(SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id)`,
+            ),
+          )}
           AND ((
             NOT EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id AND f.type = 'provider_session.stop_requested'
             AND (json_extract(f.payload, '$.state') <> 'completed' OR coalesce(json_extract(f.payload, '$.reason'), '') NOT IN ('shutdown', 'idle')))
-            AND ((s.state = 'completed' AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
-              AND f.type = 'provider_session.completed' AND json_extract(f.payload, '$.reason') IN ('shutdown', 'idle')))
-            OR (s.state IN ('lost', 'failed') AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
-              AND f.type IN ('provider_session.lost', 'provider_session.failed') AND json_extract(f.payload, '$.reason') = 'runtime_restarted'))))
-            OR (i.author_actor_id IN (SELECT a.id FROM actors a WHERE a.kind = 'person') AND i.sender_kind IN ('window', 'paired_device')
-              AND (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'user_input' AND f.aggregate_id = i.id)
-                > (SELECT coalesce(max(CASE WHEN f.type = 'provider_session.stop_requested' THEN f.sequence END), min(f.sequence))
-                  FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+            AND EXISTS (SELECT 1 FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
+              AND s.state IN ('completed', 'lost', 'failed') AND f.type = 'provider_session.' || s.state
+              AND json_extract(f.payload, '$.reason') IN ('shutdown', 'idle', 'runtime_restarted')))
+            OR (${sessionsSql.unsafe(startsIn('i'))}
+              AND ${sessionsSql.unsafe(saidIn('i'))}
+                > (SELECT min(f.sequence) FROM record_events f WHERE f.aggregate_type = 'provider_session' AND f.aggregate_id = s.id
                   AND f.type IN ('provider_session.stop_requested', 'provider_session.completed', 'provider_session.lost', 'provider_session.failed'))))`
       const recovery = yield* recoverable.pipe(Effect.orDie)
       const recoveryInputs = new Set(recovery.map((one) => one.inputId))
@@ -1627,71 +1634,61 @@ export class Sessions extends Context.Service<
           )
         })
 
-      const {
-        activate,
-        beforeTakingOver,
-        busyNow,
-        callOffWaits,
-        connectSession,
-        keepStop,
-        startCall,
-        stopRunning,
-        underWay,
-        unlessCalledOff,
-      } = makeSessionConnections({
-        accounts,
-        get asideState(): SessionConnectionsDependencies['asideState'] {
-          return asideState
-        },
-        betweenAgents,
-        deliveries,
-        failures,
-        followUps,
-        heardBackground,
-        heardPlan,
-        heardWork,
-        instance,
-        limits,
-        live,
-        permissions,
-        policies,
-        questions,
-        refreshAgent: (agentId) => Option.match(models, { onNone: () => Effect.void, onSome: (known) => known.refresh(agentId) }),
-        install: (definition) =>
-          Option.match(installs, {
-            onNone: () => Effect.succeed(false),
-            onSome: (service) => service.install(definition).pipe(Effect.as(true)),
-          }),
-        modelGone: (accountId, model) =>
-          Option.match(models, { onNone: () => Effect.void, onSome: (known) => known.gone(accountId, model) }),
-        listedLately: (agentId, model) =>
-          Option.match(models, {
-            onNone: () => Effect.succeed(false),
-            onSome: (known) =>
-              known.catalog.pipe(
-                Effect.map(
-                  (catalog) => catalog.find((one) => one.agentId === agentId)?.models.some((one) => isModel(model, one.id)) ?? false,
+      const { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning, underWay, unlessCalledOff } =
+        makeSessionConnections({
+          accounts,
+          get asideState(): SessionConnectionsDependencies['asideState'] {
+            return asideState
+          },
+          betweenAgents,
+          deliveries,
+          failures,
+          followUps,
+          heardBackground,
+          heardPlan,
+          heardWork,
+          instance,
+          limits,
+          live,
+          permissions,
+          policies,
+          questions,
+          refreshAgent: (agentId) => Option.match(models, { onNone: () => Effect.void, onSome: (known) => known.refresh(agentId) }),
+          install: (definition) =>
+            Option.match(installs, {
+              onNone: () => Effect.succeed(false),
+              onSome: (service) => service.install(definition).pipe(Effect.as(true)),
+            }),
+          modelGone: (accountId, model) =>
+            Option.match(models, { onNone: () => Effect.void, onSome: (known) => known.gone(accountId, model) }),
+          listedLately: (agentId, model) =>
+            Option.match(models, {
+              onNone: () => Effect.succeed(false),
+              onSome: (known) =>
+                known.catalog.pipe(
+                  Effect.map(
+                    (catalog) => catalog.find((one) => one.agentId === agentId)?.models.some((one) => isModel(model, one.id)) ?? false,
+                  ),
+                  Effect.orElseSucceed(() => false),
                 ),
-                Effect.orElseSucceed(() => false),
-              ),
-          }),
-        quietFor,
-        signInFault: planUsage.signInFault,
-        run,
-        runtimeConfig,
-        sessionFact,
-        sessionsScope,
-        sessionsSql,
-        setups,
-        startOnWhatWasSaid: (threadId, since) => startOnWhatWasSaid(threadId, since),
-        skillsConfig,
-        stopGrace,
-        stopTrees,
-        threads,
-        toolServer,
-        treeOfLeft,
-        wakeFor,
-      })
+            }),
+          quietFor,
+          signInFault: planUsage.signInFault,
+          run,
+          runtimeConfig,
+          sessionFact,
+          sessionsScope,
+          sessionsSql,
+          setups,
+          startOnWhatWasSaid: (threadId, since) => startOnWhatWasSaid(threadId, since),
+          skillsConfig,
+          stopGrace,
+          stopTrees,
+          threads,
+          toolServer,
+          treeOfLeft,
+          wakeFor,
+        })
 
       /** Start, switch and stop on one thread happen one at a time. */
       const locks = makeKeyedLock()
@@ -1843,8 +1840,7 @@ export class Sessions extends Context.Service<
                   ? []
                   : (yield* sessionsSql<{ id: string }>`
               SELECT i.id FROM user_inputs i WHERE i.thread_id = ${input.threadId} AND i.state IN ('queued', 'noted')
-                AND EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-                  WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)`).map((one) => one.id)
+                AND ${sessionsSql.unsafe(givenIn('i'))}`).map((one) => one.id)
               // What was held for the person waits aside, whoever starts it: only their own word lets it go.
               const held = yield* heldForPerson(input.threadId)
               const blocked = input.recovering === undefined && held.length === 0 ? undefined : new Set([...given, ...held])
@@ -2180,6 +2176,7 @@ export class Sessions extends Context.Service<
         readonly origin?: 'news' | 'system'
         readonly quiet?: boolean
         readonly note?: boolean
+        readonly wakes?: boolean
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -2311,6 +2308,7 @@ export class Sessions extends Context.Service<
                     sequence,
                     ...(images.length === 0 ? {} : { images: images.map((image) => image.sha256) }),
                     ...(files.length === 0 ? {} : { files: files.length }),
+                    ...(personSays || input.wakes !== true ? {} : { wakes: true }),
                   },
                   actorId: input.envelope.actorId,
                   commandId: input.envelope.commandId,
@@ -2339,7 +2337,7 @@ export class Sessions extends Context.Service<
             if (running.deliveryHeld === 'transient' || running.deliveryHeld === 'recovery') running.deliveryHeld = null
           }
           // Said as its agent stopped, it starts one again: as that ends (`supervise`), or here where that is over already.
-          if (personSays) {
+          if (personSays || input.wakes === true) {
             const since = stopsOf(input.threadId)
             if (running !== undefined) running.saidAt = since
             else if (before !== undefined) yield* startOnWhatWasSaid(input.threadId, since)
@@ -3188,18 +3186,38 @@ export class Sessions extends Context.Service<
           }
         })
 
+      /** Says in its thread that what waits there started no agent. */
+      const sayWaits = (one: { readonly projectId: ProjectId; readonly threadId: string }) =>
+        run(
+          addItem({ projectId: one.projectId, threadId: one.threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'error',
+            title: 'The waiting message could not resume.',
+            description: 'Start the agent again to carry on. Your message is still queued.',
+          }),
+        ).pipe(Effect.ignore)
+
       const startingAgain = yield* Background
       startOnWhatWasSaid = (threadId, since) =>
         Effect.asVoid(
           startingAgain.fork(
             'Sessions.startAgain',
             Effect.gen(function* () {
-              if (stopsOf(threadId) !== since || !(yield* recoverable).some((one) => one.threadId === threadId)) return
-              yield* run(startLast(threadId))
-            }).pipe(
-              Effect.catchTag('SessionRunning', () => Effect.void),
-              Effect.catchCause((cause) => Effect.logWarning('Could not start an agent on what was said as the last one stopped', cause)),
-            ),
+              const waits = (yield* recoverable).find((one) => one.threadId === threadId)
+              if (stopsOf(threadId) !== since || waits === undefined) return
+              yield* run(startLast(threadId)).pipe(
+                Effect.catchTag('SessionRunning', () => Effect.void),
+                Effect.catchCause((cause) =>
+                  Effect.gen(function* () {
+                    yield* Effect.logWarning('Could not start an agent on what was said as the last one stopped', cause)
+                    // Stopped or started meanwhile, there is nothing to say; and a session that was made says why it couldn't start.
+                    if (stopsOf(threadId) !== since || threads.has(threadId)) return
+                    if ((yield* recoverable).some((one) => one.threadId === threadId && one.sessionId === waits.sessionId))
+                      yield* sayWaits(waits)
+                  }),
+                ),
+              )
+            }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read what waits on a thread', cause))),
             sessionsScope,
           ),
         )
@@ -3429,17 +3447,7 @@ export class Sessions extends Context.Service<
               (one) =>
                 run(startLast(one.threadId, one.sessionId)).pipe(
                   Effect.catchCause((cause) =>
-                    Effect.andThen(
-                      Effect.logWarning('Could not resume queued input after restart', cause),
-                      run(
-                        addItem({ projectId: one.projectId, threadId: one.threadId }, 'notice', {
-                          source: 'runtime',
-                          severity: 'error',
-                          title: 'The waiting message could not resume.',
-                          description: 'Start the agent again to carry on. Your message is still queued.',
-                        }),
-                      ).pipe(Effect.ignore),
-                    ),
+                    Effect.andThen(Effect.logWarning('Could not resume queued input after restart', cause), sayWaits(one)),
                   ),
                 ),
               { discard: true },
@@ -3520,6 +3528,8 @@ export class Sessions extends Context.Service<
             return true
           }
           const previous = threads.get(threadId)
+          // A stop with nothing to stop, before it, calls off no turn of it.
+          if (previous !== undefined) previous.stopNext = undefined
           if (previous?.deliveryHeld === 'recovery') {
             previous.blockedInputs = aside
             previous.deliveryHeld = null
@@ -3917,10 +3927,9 @@ export class Sessions extends Context.Service<
             for (const one of waits) yield* Deferred.succeed(one, undefined)
             // A stop also cancels startup recovery that has not yet acquired this thread's lock.
             for (const one of recovery) if (one.threadId === threadId) recoveryInputs.delete(one.inputId)
-            // Stopped again after what was said as it stops: kept too, so no launch carries that on.
-            const leaving = threads.get(threadId)
-            if (leaving?.stopping === true && leaving.saidAt !== undefined)
-              yield* keepStop(leaving, { state: 'completed', reason: 'stopped' })
+            // Kept on what waits, however far this gets, so no launch carries it on: with no session there to have been stopped, as
+            // one starts, and stopped again after more was said, its session's own stop says too little.
+            yield* run(keepStopped(threadId))
             // A start holding the lock now, called off above, stops what it started itself: the stop doesn't wait for it.
             if (underWay(threadId)) return
             return yield* exclusive(

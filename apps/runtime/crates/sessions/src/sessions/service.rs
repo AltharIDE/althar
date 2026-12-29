@@ -250,21 +250,14 @@ impl Sessions {
         // A stop also cancels a launch's recovery that hasn't taken the thread's lock yet.
         core.recovery.forget(thread_id);
         // What is said from here is said after the stop, though the session has yet to hear of it.
-        let mut again = None;
         if let Some(running) = core.on(thread_id) {
             running.now().leaving = true;
-            // Stopped again after what was said as it stops: kept too, so no launch carries that on.
-            let said = running.now().said;
-            again = said.filter(|said| said.stopping).map(|_| running.clone());
-        }
-        if stopped.holds {
-            return Ok(());
         }
         let (stopping, thread) = (core.clone(), thread_id.to_owned());
         let stop = async move {
-            if let Some(running) = again {
-                let request = StopRequest::Completed(StopReason::Stopped);
-                stopping.keep_stop(&running, request).await;
+            stopping.keep_stopped(&thread).await;
+            if stopped.holds {
+                return true;
             }
             let stop = async {
                 let Some(running) = stopping.on(&thread) else {

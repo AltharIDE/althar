@@ -24,6 +24,7 @@ use super::loading::{Loaded, Loading, in_live_project, not_abandoned};
 use super::ports::Picking;
 use super::{Core, locked};
 use crate::goals::runnable_goal;
+use crate::input::waiting::given;
 use crate::never_started::Unstarted;
 use crate::stand_in::StandIn;
 use crate::state::thread::{Brief, ThreadContext, Why};
@@ -98,10 +99,11 @@ pub(super) fn held_for_person(
 
 /// Input a turn was dispatched with already: whether its agent has it can't be known, so it is never sent again by itself.
 fn dispatched(connection: &Connection, thread_id: &str) -> Result<Vec<String>, ReadError> {
-    let given = "SELECT i.id FROM user_inputs i WHERE i.thread_id = ?1 AND i.state IN ('queued', 'noted')
-        AND EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-          WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)";
-    rows(connection, given, [thread_id], |row| row.get(0))
+    let dispatched = format!(
+        "SELECT i.id FROM user_inputs i WHERE i.thread_id = ?1 AND i.state IN ('queued', 'noted') AND {}",
+        given()
+    );
+    rows(connection, &dispatched, [thread_id], |row| row.get(0))
 }
 
 /// The account a coordinator ran on before it rested, which it wakes on where it can.
