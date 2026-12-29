@@ -69,6 +69,13 @@ impl Setups {
         };
         self.0.background.fork("Setups.begin", &self.0.scope, work);
     }
+
+    /// Sets a task's worktrees up as [`Self::begin`] does, and is over once they are: what a lead's first turn waits for.
+    pub async fn set_up(&self, task_id: &str) {
+        if let Err(error) = self.0.ready(task_id.to_owned()).await {
+            tracing::warn!(error = %error, "Could not set up a task's worktrees");
+        }
+    }
 }
 
 impl Inner {

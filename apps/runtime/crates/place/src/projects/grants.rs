@@ -94,15 +94,16 @@ impl Grants {
         Ok(grant)
     }
 
+    /// What the grant is of, where it may be used as `uses` says.
+    fn known(&self, grant: &str, uses: &[GrantKind]) -> Option<Granted> {
+        let grants = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = grants.get(grant).cloned();
+        known.filter(|one| uses.contains(&one.kind))
+    }
+
     /// The grant's folder, where it may be used as `uses` says and is still what was granted.
     async fn granted(&self, grant: &str, uses: &[GrantKind]) -> Result<Granted, ReadError> {
-        let known = {
-            let grants = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            grants.get(grant).cloned()
-        };
-        let one = known
-            .filter(|one| uses.contains(&one.kind))
-            .ok_or_else(|| missing(grant))?;
+        let one = self.known(grant, uses).ok_or_else(|| missing(grant))?;
         let stands = on_disk(move || one.stands().then_some(one)).await?;
         stands.ok_or_else(|| missing(grant))
     }
@@ -111,6 +112,12 @@ impl Grants {
     pub async fn path(&self, grant: &str) -> Result<String, ReadError> {
         let uses = [GrantKind::Chosen, GrantKind::Repository];
         Ok(self.granted(grant, &uses).await?.path)
+    }
+
+    /// As [`Self::path`], for what is on a thread that waits on the disk already; none where it isn't there to read.
+    pub fn path_blocking(&self, grant: &str) -> Option<String> {
+        let one = self.known(grant, &[GrantKind::Chosen, GrantKind::Repository])?;
+        one.stands().then_some(one.path)
     }
 
     /// The folder at `path` in a grant's, as the disk has it, or the grant's own without one: anywhere in a folder the

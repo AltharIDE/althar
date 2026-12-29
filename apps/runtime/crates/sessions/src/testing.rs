@@ -1,13 +1,12 @@
-//! The agents of a test: the scripted fake one (packages/provider-adapters/src/testing/fakeAgentMain.ts) as Claude Code and as
-//! Codex, a process as any other, with everything the registry says of the two but how they are started and asked
-//! (apps/desktop/src/runtime/fakeAgents.ts, which the conformance harness holds the TypeScript runtime with).
+//! The agents of a test, as its sessions ask of them: the scripted fake one ([`scripted`]) as Claude Code and as Codex, each
+//! with what the test says of its accounts, its usage and its models.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use althar_agents::connection::{ConfigOption, Transport};
-use althar_agents::registry::{Adapters, Agent, Entry, LaunchSpec, NoLaunch, Registry, Sandbox};
+use althar_agents::registry::{Adapters, Agent, LaunchSpec, NoLaunch, Registry, Sandbox};
 use althar_agents::system::{Computer, Variables};
 use althar_agents::usage::UsageWindow;
 use althar_kit::background::Latch;
@@ -20,8 +19,8 @@ use althar_rt_place::agents::reaching::{Start, launch_in, without_sign_ins};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, ReadError};
 use futures_util::future::{BoxFuture, FutureExt};
-use serde_json::{Value, json};
 
+pub use self::scripted::{Program, scripted};
 use crate::lead_choice::LeadChoice;
 use crate::sessions::errors::SessionFailed;
 use crate::sessions::ports::{
@@ -29,14 +28,7 @@ use crate::sessions::ports::{
 };
 use crate::stand_in::StandIn;
 
-/// What starts the fake agent.
-pub struct Program {
-    pub command: String,
-    pub args: Vec<String>,
-    pub env: Variables,
-    /// The variables it is given of this process's own.
-    pub inherit: Vec<String>,
-}
+mod scripted;
 
 /// What a test says of the agents where they are asked: where work goes, what is spent. Otherwise all is as asked, and has
 /// room.
@@ -80,78 +72,6 @@ pub struct FakeAgents {
     says: Mutex<Says>,
 }
 
-/// The registry's entry of an agent, but for how it is started, asked and signed in.
-fn entry_of(real: &Entry, program: &Program, homes: &Path) -> Result<Entry, serde_json::Error> {
-    let mut entry = serde_json::to_value(real)?;
-    let login = entry["signIn"]["login"].take();
-    let Value::Object(fields) = &mut entry else {
-        return serde_json::from_value(entry);
-    };
-    // Its commands run in no sandbox, and it drives no program of its own.
-    for left_out in ["service", "holds", "program", "cli", "ready", "version"] {
-        fields.remove(left_out);
-    }
-    let usual = homes.join(&real.id);
-    let said = [
-        (
-            "launch",
-            json!({
-                "command": program.command,
-                "args": program.args,
-                "env": program.env,
-                "inheritEnv": program.inherit,
-            }),
-        ),
-        (
-            "modes",
-            json!({ "ask": "ask", "readOnly": "read-only", "reader": "read-only" }),
-        ),
-        (
-            "options",
-            json!({ "mode": "mode", "model": "model", "effort": "effort" }),
-        ),
-        // Signed in to a plan, as a scripted agent has nothing to ask.
-        (
-            "signIn",
-            json!({
-                "status": { "command": "true", "args": [] },
-                "read": { "always": true },
-                "paidBy": { "always": "plan" },
-                "login": login,
-            }),
-        ),
-        (
-            "home",
-            json!({
-                "variable": "ALTHAR_FAKE_HOME",
-                "usual": { "else": usual.to_string_lossy() },
-                "shared": { "only": [] },
-            }),
-        ),
-        (
-            "permissions",
-            json!({
-                "rejectAndContinue": ["decline"],
-                "rejectAndStop": ["cancel"],
-                "carryOn": "decline",
-                "allowScopes": {
-                    "allow_once": "once",
-                    "allow_permissions_turn": "turn",
-                    "allow_permissions_turn_strict_auto_review": "turn",
-                },
-            }),
-        ),
-        (
-            "permissionJudge",
-            json!({ "sessionMeta": { "fake": { "tools": [] } } }),
-        ),
-    ];
-    for (field, value) in said {
-        fields.insert(field.to_owned(), value);
-    }
-    serde_json::from_value(entry)
-}
-
 impl FakeAgents {
     /// Claude Code and Codex, each `program`, with their homes under `homes`.
     pub fn new(
@@ -162,15 +82,11 @@ impl FakeAgents {
     ) -> Result<Self, serde_json::Error> {
         let adapters = Adapters::new("node", &homes);
         let registry = Registry::with_sandbox(Computer::here(), adapters, Sandbox::found(false))?;
-        let mut agents = HashMap::new();
-        for id in ["claude-code", "codex"] {
-            if let Some(real) = registry.get(id) {
-                let agent = registry.agent(entry_of(real, program, &homes)?);
-                agents.insert(id.to_owned(), Arc::new(agent));
-            }
-        }
+        let agents = scripted(&registry, program, &homes)?.into_iter();
         Ok(Self {
-            agents,
+            agents: agents
+                .map(|agent| (agent.id.clone(), Arc::new(agent)))
+                .collect(),
             ledger,
             device_id,
             homes,

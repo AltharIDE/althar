@@ -41,7 +41,7 @@ use althar_rt_sessions::turns::undo::TurnUndo;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::live::LiveEvent;
 use althar_rt_store::reserve::Reserve;
-use althar_rt_store::{ActError, Launch, Live, Reads};
+use althar_rt_store::{ActError, Failures, Launch, Live, Reads};
 use althar_rules::system::Machine;
 use althar_tools::access::{Access, Turn};
 use althar_tools::catalog::Catalog;
@@ -274,6 +274,7 @@ async fn launched(home: &Home, script: &Script, given: &Given) -> Launched {
         environment: environment.clone(),
         programs: None,
         live: live.clone(),
+        failures: Failures::default(),
         follow_ups,
         permissions,
         questions,

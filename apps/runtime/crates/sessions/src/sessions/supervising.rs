@@ -9,6 +9,7 @@ use althar_agents::processes::ProcessExit;
 use althar_kit::machine::groups::StopReport;
 use althar_record::Writing;
 use althar_rt_store::cards::touch_card;
+use althar_rt_store::failures::Failure;
 use althar_rt_store::follow_ups::{End, Owed, SessionEnd};
 use althar_rt_store::items::{At, add_item};
 use althar_rt_store::live::LiveEvent;
@@ -123,6 +124,15 @@ impl Core {
             self.say_lost(running, went.exit.as_ref()).await;
         }
         self.log_end(running, &went, lost && cut_short);
+        if lost && cut_short {
+            // By its agent and how its process ended: never what it wrote.
+            self.failures.report(Failure {
+                place: "agent",
+                agent: Some(running.agent.id.clone()),
+                name: "AgentLost",
+                message: lost_words(&running.agent.id, went.exit.as_ref()),
+            });
+        }
         self.follow_end(running, &went.request, recorded);
         if !told {
             self.tell_ended(running, &went.request);
@@ -291,4 +301,17 @@ fn end_of(running: &Running, request: &StopRequest) -> End {
         session_id: running.session_id.clone(),
         state: request.state().to_owned(),
     })
+}
+
+/// An agent that went on its own, as a report says it (`agentLost`): each agent and way of ending is its own report.
+fn lost_words(agent_id: &str, exit: Option<&ProcessExit>) -> String {
+    let how = match exit {
+        Some(exit) => {
+            let code = exit.code.map_or("none".to_owned(), |code| code.to_string());
+            let signal = exit.signal.as_deref().unwrap_or("none");
+            format!("exit code {code}, signal {signal}")
+        }
+        None => "no exit seen".to_owned(),
+    };
+    format!("The {agent_id} agent stopped on its own: {how}.")
 }

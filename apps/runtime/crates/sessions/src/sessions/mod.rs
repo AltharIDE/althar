@@ -6,6 +6,7 @@
 //! never leaves an agent half started or half stopped.
 
 mod activating;
+pub mod beside;
 mod calls;
 mod connecting;
 mod delivering;
@@ -26,6 +27,7 @@ pub mod ports;
 mod readings;
 mod recovering;
 mod resuming;
+mod retrying;
 mod routing;
 pub mod running;
 pub mod sending;
@@ -54,7 +56,7 @@ use althar_rt_place::policy::questions::Questions;
 use althar_rt_place::policy::revisions::Policies;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reserve::Reserve;
-use althar_rt_store::{Artifacts, Instance, Launch, Live, Reads};
+use althar_rt_store::{Artifacts, Failures, Instance, Launch, Live, Reads};
 use althar_rules::system::Machine;
 use althar_tools::server::ToolServer;
 
@@ -83,6 +85,8 @@ pub struct Parts {
     /// Where Althar keeps the programs it downloads for its agents: one of the person's own is anywhere else.
     pub programs: Option<PathBuf>,
     pub live: Live,
+    /// Where an agent that went on its own is reported.
+    pub failures: Failures,
     pub follow_ups: FollowUps,
     pub permissions: Permissions,
     pub questions: Questions,

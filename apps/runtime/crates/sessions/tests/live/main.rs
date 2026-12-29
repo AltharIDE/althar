@@ -10,6 +10,7 @@ mod going_wrong;
 mod here;
 mod life;
 mod may_run;
+mod retrying;
 mod script;
 mod services;
 mod support;

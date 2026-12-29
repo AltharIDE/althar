@@ -4,8 +4,9 @@
 
 use althar_record::json::Json;
 use althar_record::{Writing, fields};
-use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, ReadError};
+use rusqlite::Connection;
 
 use crate::settings;
 
@@ -63,6 +64,18 @@ fn put(named: &mut Named, name: &str, value: Json) {
     }
 }
 
+/// What is kept of the choices.
+fn kept(connection: &Connection) -> Result<Option<String>, ReadError> {
+    let sql = "SELECT value FROM settings WHERE key = ?1";
+    first(connection, sql, [settings::AGENT_TOOLS.0], |row| row.get(0))
+}
+
+/// Whether the person chose who gets one of them.
+pub fn are_chosen(connection: &Connection) -> Result<bool, ReadError> {
+    let chosen = read(kept(connection)?.as_deref());
+    Ok(chosen.iter().any(|named| !named.is_empty()))
+}
+
 /// Changes the choice kept of a server or a skill, by its name, and says the setting changed.
 fn rechoose(
     writing: &Writing<'_>,
@@ -70,15 +83,7 @@ fn rechoose(
     name: &str,
     change: impl Fn(Option<&Json>) -> Json,
 ) -> Result<(), ActError> {
-    let kept: Option<String> = writing.read(|connection| {
-        first(
-            connection,
-            "SELECT value FROM settings WHERE key = ?1",
-            [settings::AGENT_TOOLS.0],
-            |row| row.get(0),
-        )
-        .map_err(ActError::from)
-    })?;
+    let kept = writing.read(|connection| kept(connection).map_err(ActError::from))?;
     let mut roles = read(kept.as_deref());
     for (of, named) in KINDS.iter().zip(&mut roles) {
         if *of == kind {

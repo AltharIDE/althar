@@ -14,7 +14,10 @@ workspace = true
 
 [dependencies]
 althar-domain = { path = "../domain" }
+althar-kit = { path = "../kit" }
 althar-record = { path = "../record" }
+althar-rt-place = { path = "../place" }
+althar-rt-sessions = { path = "../sessions" }
 althar-rt-store = { path = "../store" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
 regex.workspace = true

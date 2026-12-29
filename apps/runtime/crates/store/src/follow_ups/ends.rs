@@ -298,6 +298,10 @@ impl End {
     /// or place among the agents follows from its turns and its sessions.
     pub fn followed_by(&self, of_thread: Option<&str>) -> &'static [&'static str] {
         if of_thread != Some("coordinator") {
+            // A task's lead told what was answered may have ended since: its runs start it again to read it.
+            if matches!(self, Self::AttentionClosed(_)) {
+                return &["Situations.answered", "Runs.answered"];
+            }
             return self.kind().followed_by();
         }
         match self {

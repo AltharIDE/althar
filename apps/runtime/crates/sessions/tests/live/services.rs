@@ -1,6 +1,8 @@
 //! The agents' own services over the scripted agents (`AgentServices`), as a runtime has them: nothing of theirs asks the
 //! network, and no plan says what it has left.
 
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
 use std::sync::Arc;
 
 use althar_agents::processes::Processes;
@@ -47,6 +49,17 @@ impl UsageSources for Silent {
     }
 }
 
+/// Althar's own copy of each agent's command, there and never run: it is the scripted one that starts.
+fn installed(installs: &Installs, agents: &[Agent]) {
+    for kept in agents.iter().filter_map(|agent| installs.kept_at(agent)) {
+        let kept = Path::new(&kept);
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(kept, "").unwrap();
+        let runs = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(kept, runs).unwrap();
+    }
+}
+
 /// The services of a launch over `agents`.
 pub async fn over(
     home: &Home,
@@ -64,7 +77,7 @@ pub async fn over(
     let web = Web::new(computer.env.proxies());
     let registry = Registry::new((*computer).clone(), Adapters::new("node", root));
     let installs = Installs::new(InstallsOptions {
-        root: None,
+        root: Some(within("agents")),
         computer: computer.clone(),
         dirs: Some(Vec::new()),
         on_device: None,
@@ -72,6 +85,7 @@ pub async fn over(
         spawner: spawner.clone(),
         clock: background.clock().clone(),
     });
+    installed(&installs, &agents);
     let secrets = Arc::<InMemory>::default();
     let clients = Clients::default();
     let copilot = CopilotParts::over(&web, secrets, clients, "0.0.0-test", background, scope);
