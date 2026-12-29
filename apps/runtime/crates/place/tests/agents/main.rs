@@ -4,6 +4,7 @@
 
 mod accounts;
 mod catalog;
+mod connecting;
 mod connections;
 mod copilot;
 mod installs;

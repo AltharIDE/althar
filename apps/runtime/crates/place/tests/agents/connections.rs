@@ -10,8 +10,8 @@ use althar_connectors::code_hosts::branch_copy::{CopyMerge, CopyMerged, MergeInC
 use althar_connectors::errors::ConnectorFailed;
 use althar_connectors::http::{Fetch, Headers, NoReply, Request, Response};
 use althar_connectors::model::{Product, Service, Workspace};
-use althar_git::environment::Environment;
 use althar_git::Git;
+use althar_git::environment::Environment;
 use althar_rt_place::connections::{
     Apps, By, CliTokens, CliTool, CliUnanswered, ConnectionError, ConnectionInfo, Connections,
     Connectors, HostOf, Parts, Pasted, Place, PushCause, SignInAt, SignInStart, SignInState, State,
@@ -27,14 +27,16 @@ use crate::support::{Ground, PERSON, numbers, said, same, vectors};
 
 /// The network, the tools and the keychain of a case, as it says them.
 #[derive(Default)]
-struct World {
-    routes: Mutex<Value>,
-    clis: Mutex<Value>,
+pub struct World {
+    pub routes: Mutex<Value>,
+    pub clis: Mutex<Value>,
     /// How many times each list was read from.
-    read: Mutex<HashMap<String, usize>>,
-    sent: Mutex<Vec<String>>,
-    keychain: Mutex<BTreeMap<String, String>>,
-    away: Mutex<Option<String>>,
+    pub read: Mutex<HashMap<String, usize>>,
+    pub sent: Mutex<Vec<String>>,
+    pub keychain: Mutex<BTreeMap<String, String>>,
+    /// Told as a secret is put in the keychain.
+    pub kept: tokio::sync::Notify,
+    pub away: Mutex<Option<String>>,
 }
 
 impl World {
@@ -49,7 +51,10 @@ impl World {
     }
 
     fn answers(&self, request: &Request) -> Response {
-        let signed = request.authorization.as_ref().map(|by| by.told().to_owned());
+        let signed = request
+            .authorization
+            .as_ref()
+            .map(|by| by.told().to_owned());
         let on = format!("{} {}", request.method, request.url);
         let body = request.body.as_deref().unwrap_or_default();
         let body = match String::from_utf8_lossy(body) {
@@ -60,7 +65,9 @@ impl World {
         let as_ = as_.unwrap_or_default();
         self.sent.lock().unwrap().push(format!("{on}{as_}{body}"));
         let token = signed.unwrap_or_default();
-        let token = token.split_once(' ').map_or(token.as_str(), |(_, token)| token);
+        let token = token
+            .split_once(' ')
+            .map_or(token.as_str(), |(_, token)| token);
         let routes = self.routes.lock().unwrap();
         let mut each = routes.as_array().unwrap().iter().enumerate();
         let route = each.find(|(_, one)| {
@@ -136,6 +143,7 @@ impl Secrets for Kept {
     fn set<'a>(&'a self, name: &'a str, value: Secret) -> BoxFuture<'a, Keychain<()>> {
         let set = self.0.here(|all| {
             all.insert(name.to_owned(), value.told().to_owned());
+            self.0.kept.notify_one();
         });
         Box::pin(async move { set })
     }
@@ -162,10 +170,10 @@ impl MergeInCopy for NoCopies {
 }
 
 /// A case under way.
-struct Case {
-    ground: Ground,
-    world: Arc<World>,
-    connections: Connections,
+pub struct Case {
+    pub ground: Ground,
+    pub world: Arc<World>,
+    pub connections: Connections,
     flows: Mutex<Vec<String>>,
 }
 
@@ -181,7 +189,7 @@ fn service(step: &Value) -> Service {
     Service::from_text(step["service"].as_str().unwrap()).unwrap()
 }
 
-fn by() -> By {
+pub fn by() -> By {
     By {
         actor_id: PERSON.to_owned(),
         cause: None,
@@ -192,7 +200,7 @@ fn workspace(workspace: Option<&Workspace>) -> Value {
     serde_json::to_value(workspace).unwrap()
 }
 
-fn info(of: &ConnectionInfo) -> Value {
+pub fn info(of: &ConnectionInfo) -> Value {
     json!({
         "id": of.id,
         "product": of.product,
@@ -248,7 +256,7 @@ fn failure(error: &ConnectionError) -> Value {
 }
 
 /// Waits for what the runtime does by itself, a moment at a time, and gives up rather than hang.
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub async fn until(what: &str, mut done: impl FnMut() -> bool) {
     for _ in 0..2000 {
         if done() {
             return;
@@ -259,7 +267,7 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 impl Case {
-    async fn of(given: &Value) -> Self {
+    pub async fn of(given: &Value) -> Self {
         let ground = Ground::of(given).await;
         let world = Arc::new(World::default());
         *world.routes.lock().unwrap() = given.get("routes").cloned().unwrap_or(json!([]));
@@ -318,7 +326,10 @@ impl Case {
 
     async fn connection(&self, at: &Value) -> String {
         let at = usize::try_from(at.as_u64().unwrap()).unwrap();
-        let all = self.ground.rows("SELECT id FROM connections ORDER BY rowid").await;
+        let all = self
+            .ground
+            .rows("SELECT id FROM connections ORDER BY rowid")
+            .await;
         let nowhere = format!("conn_{}99", "0".repeat(30));
         all[at][0].as_str().map_or(nowhere, str::to_owned)
     }
@@ -515,9 +526,10 @@ impl Case {
                 let pages = guide.token_pages.iter().map(|page| {
                     json!({ "product": page.product, "webUrl": page.web_url, "url": page.url })
                 });
-                let email = guide.email.as_ref().map(|email| {
-                    json!({ "address": email.address, "project": email.project })
-                });
+                let email = guide
+                    .email
+                    .as_ref()
+                    .map(|email| json!({ "address": email.address, "project": email.project }));
                 json!({
                     "service": guide.service,
                     "places": guide.places.iter().map(place).collect::<Value>(),
@@ -611,14 +623,18 @@ impl Case {
             }
             "together" => {
                 let steps = step["steps"].as_array().unwrap();
-                join_all(steps.iter().map(|step| self.told(step, 0))).await.into()
+                join_all(steps.iter().map(|step| self.told(step, 0)))
+                    .await
+                    .into()
             }
             other => panic!("no step {other}"),
         })
     }
 
     async fn told(&self, step: &Value, sent: usize) -> Value {
-        self.take(step, sent).await.unwrap_or_else(|error| failure(&error))
+        self.take(step, sent)
+            .await
+            .unwrap_or_else(|error| failure(&error))
     }
 }
 
@@ -637,7 +653,9 @@ async fn run(given: &Value, theirs: &Value) -> Value {
     case.ground.base.background.settled().await;
     let ground = &case.ground;
     let keychain = case.world.keychain.lock().unwrap().clone();
-    let keychain = keychain.into_iter().map(|(name, holds)| json!([name, holds]));
+    let keychain = keychain
+        .into_iter()
+        .map(|(name, holds)| json!([name, holds]));
     let output = json!({
         "steps": steps,
         "connections": ground.rows("SELECT * FROM connections ORDER BY rowid").await,

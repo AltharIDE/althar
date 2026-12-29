@@ -1,0 +1,338 @@
+//! What a connection holds to beyond the steps the vectors do: a browser sign-in that comes back to this computer, gh and
+//! glab as they answer here, two sign-ins to one account at once, a removal that waits for what reads through it, and a
+//! token that is nowhere but in the keychain and on its way to its service (packages/runtime/tests/connections/
+//! connecting.test.ts, connectionLost.test.ts).
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use althar_connectors::model::Product;
+use althar_rt_place::connections::{
+    CliTokens as _, CliTool, ClisHere, ConnectionError, Pasted, SignInAt, SignInStart, SignInState,
+    TakenFrom,
+};
+use althar_web::Secret;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
+
+use crate::connections::{Case, by, until};
+use crate::support::{Ground, PERSON};
+
+/// What stands for a token here.
+const TOKEN: &str = "made-up-for-a-test";
+const SYSTEM: &str = "INSERT INTO actors (id, kind, display_name, created_at) VALUES ('act_00000000000000000000000000000002', 'system', 'Althar', '2026-11-01T09:00:00.000Z')";
+
+fn pasted(token: &str) -> Pasted {
+    Pasted {
+        product: Product::GitHub,
+        web_url: None,
+        user: None,
+        key: None,
+        token: Secret::new(token),
+        connection_id: None,
+    }
+}
+
+/// GitHub, taking any token as the same person's.
+fn anyone() -> Value {
+    json!([{ "on": "GET https://api.github.com/user", "says": [{ "json": { "id": 5, "login": "you" } }] }])
+}
+
+async fn case(given: Value) -> Case {
+    let mut given = given;
+    given["seed"] = json!([SYSTEM]);
+    Case::of(&given).await
+}
+
+/// What a browser that asks for `target` is answered.
+async fn asks(port: u16, target: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let ask = format!("GET {target} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\n\r\n");
+    // In two parts, as a network may bring it.
+    let (first, rest) = ask.split_at(9);
+    stream.write_all(first.as_bytes()).await.unwrap();
+    tokio::task::yield_now().await;
+    stream.write_all(rest.as_bytes()).await.unwrap();
+    let mut said = String::new();
+    stream.read_to_string(&mut said).await.unwrap();
+    said
+}
+
+#[tokio::test]
+async fn a_browser_sign_in_takes_only_the_code_that_comes_with_its_state() {
+    let linear = json!({ "json": { "data": {
+        "viewer": { "id": "u1", "name": "mate", "displayName": "mate" },
+        "organization": { "urlKey": "fnt", "name": "Fnt" },
+    } } });
+    let handed = json!({ "json": { "access_token": TOKEN, "expires_in": 3600 } });
+    let case = case(json!({
+        "clientIds": { "linear": "the-app" },
+        "routes": [
+            { "on": "POST https://api.linear.app/oauth/token", "says": [handed] },
+            { "on": "POST https://api.linear.app/graphql", "says": [linear] },
+        ],
+    }));
+    let case = case.await;
+    let all = &case.connections;
+    let at = SignInAt {
+        product: Product::Linear,
+        web_url: None,
+        connection_id: None,
+    };
+    let begun = all.start_sign_in(at, PERSON.to_owned()).await.unwrap();
+    let SignInStart::Browser { url } = &begun.start else {
+        panic!("a page to approve");
+    };
+    let url = url::Url::parse(url).unwrap();
+    let given = |name: &str| {
+        let mut pairs = url.query_pairs();
+        pairs.find(|(key, _)| key == name).unwrap().1.into_owned()
+    };
+    let back = url::Url::parse(&given("redirect_uri")).unwrap();
+    assert_eq!(
+        (back.host_str(), back.path()),
+        (Some("127.0.0.1"), "/callback")
+    );
+    let (port, state) = (back.port().unwrap(), given("state"));
+
+    // One that connects and says nothing keeps no one else waiting.
+    let _silent = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let elsewhere = asks(port, "/favicon.ico").await;
+    assert!(elsewhere.starts_with("HTTP/1.1 404 "), "{elsewhere}");
+    for wrong in [
+        "/callback?code=one",
+        "/callback?code=one&state=another",
+        "/callback",
+    ] {
+        let refused = asks(port, wrong).await;
+        assert!(refused.starts_with("HTTP/1.1 400 "), "{refused}");
+        assert!(refused.ends_with("margin:3rem\">That sign-in didn’t come from Althar.</body>"));
+        assert_eq!(all.sign_in(&begun.flow_id).unwrap(), SignInState::Waiting);
+    }
+    let taken = asks(port, &format!("/callback?code=the%20code&state={state}")).await;
+    assert!(taken.starts_with("HTTP/1.1 200 "), "{taken}");
+    assert!(taken.contains("content-type: text/html; charset=utf-8\r\n"));
+    assert!(taken.contains("Signed in to Linear. You can close this tab and go back to Althar."));
+    let over = || all.sign_in(&begun.flow_id).unwrap() != SignInState::Waiting;
+    until("its end", over).await;
+    let made = all.list().await.unwrap().remove(0);
+    let done = SignInState::Done {
+        connection_id: made.id.clone(),
+    };
+    assert_eq!(all.sign_in(&begun.flow_id).unwrap(), done);
+    let sent = case.world.sent.lock().unwrap().clone();
+    let exchange = sent
+        .iter()
+        .find(|one| one.contains("/oauth/token"))
+        .unwrap();
+    assert!(exchange.contains("code=the+code"), "{exchange}");
+    // It listens no more.
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+}
+
+#[tokio::test]
+async fn gh_and_glab_are_asked_as_each_hands_its_token_out() {
+    let ground = Ground::of(&json!({ "files": {
+        // Says what it was asked, and what it was told of its surroundings.
+        "bin/gh": "#!/bin/sh\necho \"$*\" >> \"$HOME/asked\"\ncase \"$4\" in\n  github.com) echo made-up-for-a-test-of-gh;;\n  odd.test) echo two words here and more;;\n  short.test) echo short;;\n  stuck.test) kill -9 $$;;\n  *) exit 1;;\nesac\n",
+        "bin/glab": "#!/bin/sh\necho \"$* $GH_PROMPT_DISABLED$NO_COLOR\" >> \"$HOME/asked\"\necho \"  made-up-for-a-test-of-glab\"\n",
+    } }))
+    .await;
+    let base = &ground.base;
+    let clis = |env| ClisHere::new(base.spawner.clone(), env, ground.clock.shared());
+    let here = clis(base.computer.env.clone());
+    let token = async |tool, host| {
+        let said = here.token(tool, host).await;
+        said.map(|token| token.map(|token| token.told().to_owned()))
+    };
+    let of_gh = Some("made-up-for-a-test-of-gh".to_owned());
+    assert_eq!(token(CliTool::Gh, "github.com").await, Ok(of_gh));
+    assert_eq!(token(CliTool::Gh, "nowhere.test").await, Ok(None));
+    assert_eq!(token(CliTool::Gh, "odd.test").await, Ok(None));
+    assert_eq!(token(CliTool::Gh, "short.test").await, Ok(None));
+    let of_glab = Some("made-up-for-a-test-of-glab".to_owned());
+    assert_eq!(token(CliTool::Glab, "gitlab.com").await, Ok(of_glab));
+    let stuck = token(CliTool::Gh, "stuck.test").await.unwrap_err();
+    assert_eq!(stuck.to_string(), "gh didn’t answer (SIGKILL)");
+    let asked = std::fs::read_to_string(format!("{}/home/asked", ground.at())).unwrap();
+    assert!(asked.starts_with("auth token --hostname github.com\n"));
+    assert!(asked.contains("config get token --host gitlab.com 11\n"));
+    // Not installed, it has no sign-in to give.
+    let mut nowhere = base.computer.env.clone();
+    nowhere.set("PATH", format!("{}/home", ground.at()));
+    let not_there = clis(nowhere).token(CliTool::Gh, "github.com").await;
+    let installed = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
+    if !installed.iter().any(|gh| std::path::Path::new(gh).exists()) {
+        assert_eq!(not_there.map(|token| token.is_some()), Ok(false));
+    }
+}
+
+#[tokio::test]
+async fn gh_that_says_it_has_no_sign_in_is_asked_once_more_a_moment_later() {
+    let refuses = json!({ "status": 401, "json": { "message": "Bad credentials" } });
+    let you = json!({ "json": { "id": 5, "login": "you" } });
+    let user = "GET https://api.github.com/user";
+    let case = case(json!({
+        "clis": { "gh github.com": ["gho_from_gh"] },
+        "routes": [
+            { "on": user, "token": "gho_from_gh", "says": [you, refuses] },
+            { "on": user, "says": [you] },
+        ],
+    }));
+    let case = case.await;
+    let from = TakenFrom {
+        product: Product::GitHub,
+        web_url: "https://github.com".to_owned(),
+        connection_id: None,
+    };
+    let made = case.connections.connect_cli(from, by()).await.unwrap();
+    *case.world.clis.lock().unwrap() =
+        json!({ "gh github.com": ["gho_from_gh", null, "gho_newer"] });
+    let (_, adapters) = case.connections.adapters(&made.id).await.unwrap();
+    let host = adapters.host.unwrap();
+    let asking = host.account();
+    let clock = async {
+        let asked = || case.world.read.lock().unwrap()["gh github.com"];
+        until("the first answer", || asked() == 2).await;
+        until("the wait", || case.ground.clock.sleeping() > 0).await;
+        case.ground.clock.advance(Duration::from_millis(999)).await;
+        assert_eq!(asked(), 2);
+        case.ground.clock.advance(Duration::from_millis(1)).await;
+    };
+    let (account, ()) = tokio::join!(asking, clock);
+    assert_eq!(account.unwrap().login, "you");
+}
+
+#[tokio::test]
+async fn two_sign_ins_to_one_account_at_once_make_one_connection() {
+    let case = case(json!({ "routes": anyone() })).await;
+    let all = &case.connections;
+    let (one, other) = tokio::join!(
+        all.connect_token(pasted("made-up-one"), by()),
+        all.connect_token(pasted("made-up-other"), by()),
+    );
+    assert_eq!(one.unwrap().id, other.unwrap().id);
+    let keychain = case.world.keychain.lock().unwrap().clone();
+    assert_eq!(keychain.len(), 1);
+    let facts = case.ground.rows("SELECT type FROM record_events").await;
+    assert_eq!(facts, json!([["connection.added"], ["connection.renewed"]]));
+}
+
+#[tokio::test]
+async fn one_let_go_of_as_it_is_kept_is_kept_whole() {
+    let case = case(json!({ "routes": anyone() })).await;
+    // Let go of once its token is in the keychain, before its connection is written.
+    tokio::select! {
+        biased;
+        () = case.world.kept.notified() => {}
+        _ = case.connections.connect_token(pasted(TOKEN), by()) => panic!("it was over"),
+    }
+    case.ground.base.background.settled().await;
+    let made = case.connections.list().await.unwrap();
+    assert_eq!(made.len(), 1);
+    assert!(
+        case.world
+            .keychain
+            .lock()
+            .unwrap()
+            .contains_key(&made[0].id)
+    );
+}
+
+#[tokio::test]
+async fn a_removal_waits_for_what_reads_through_it_and_nothing_reads_after() {
+    let case = case(json!({ "routes": anyone() })).await;
+    let all = case.connections.clone();
+    let made = all.connect_token(pasted(TOKEN), by()).await.unwrap();
+    let (reading, done) = (tokio::sync::Notify::new(), tokio::sync::Notify::new());
+    let read = all.while_there(&made.id, async {
+        reading.notify_one();
+        done.notified().await;
+        all.list().await.unwrap().len()
+    });
+    let removal = async {
+        reading.notified().await;
+        let mut removing = Box::pin(all.remove(&made.id, by()));
+        assert!(futures_util::poll!(&mut removing).is_pending());
+        // Once a removal has begun, nothing more is read.
+        assert_eq!(all.while_there(&made.id, async { 1 }).await.unwrap(), None);
+        assert_eq!(all.list().await.unwrap().len(), 1);
+        done.notify_one();
+        removing.await.unwrap();
+    };
+    let (read, ()) = tokio::join!(read, removal);
+    assert_eq!(read.unwrap(), Some(1));
+    assert!(all.list().await.unwrap().is_empty());
+    assert_eq!(all.while_there(&made.id, async { 1 }).await.unwrap(), None);
+}
+
+/// What is logged, as it would be written.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<String>>);
+
+impl<S: tracing::Subscriber> Layer<S> for Log {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        struct Said<'a>(&'a mut String);
+        impl tracing::field::Visit for Said<'_> {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{field}={value:?} "));
+            }
+        }
+        event.record(&mut Said(&mut self.0.lock().unwrap()));
+    }
+}
+
+#[tokio::test]
+async fn a_token_is_in_no_error_log_or_record() {
+    let log = Log::default();
+    let _logs = tracing::subscriber::set_default(tracing_subscriber::registry().with(log.clone()));
+    let refuses = json!({ "status": 401, "json": { "message": "Bad credentials" } });
+    let you = json!({ "json": { "id": 5, "login": "you" } });
+    let case = case(json!({ "routes": [
+        { "on": "GET https://api.github.com/user", "says": [refuses, you, refuses] },
+    ] }))
+    .await;
+    let all = &case.connections;
+    let asked = Pasted {
+        user: Some("me".to_owned()),
+        key: Some(Secret::new(TOKEN)),
+        ..pasted(TOKEN)
+    };
+    let mut said = vec![format!("{asked:?}")];
+    let mut failed = |error: ConnectionError| said.push(format!("{error:?} {error}"));
+    failed(all.connect_token(asked.clone(), by()).await.unwrap_err());
+    let made = all.connect_token(asked.clone(), by()).await.unwrap();
+    let (_, adapters) = all.adapters(&made.id).await.unwrap();
+    failed(adapters.host.unwrap().account().await.unwrap_err().into());
+    *case.world.away.lock().unwrap() = Some("It is locked.".to_owned());
+    failed(all.connect_token(asked, by()).await.unwrap_err());
+    failed(all.check(&made.id, None, None).await.unwrap_err());
+    case.ground.base.background.settled().await;
+    // It is where it is meant to be: in the keychain, and on its way to GitHub.
+    assert!(case.world.keychain.lock().unwrap()[&made.id].contains(TOKEN));
+    assert!(
+        case.world
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|one| one.contains(TOKEN))
+    );
+    let log = log.0.lock().unwrap().clone();
+    assert!(log.contains("needs signing in again"), "{log}");
+    said.push(log);
+    for said in &said {
+        assert!(!said.contains(TOKEN), "{said}");
+    }
+    let store = case.ground.store();
+    let beside = std::fs::read_dir(store.parent().unwrap()).unwrap();
+    for file in beside
+        .map(|file| file.unwrap().path())
+        .filter(|path| path.is_file())
+    {
+        let holds = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        assert!(!holds.contains(TOKEN), "{}", file.display());
+    }
+}
