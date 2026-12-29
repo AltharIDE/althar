@@ -760,7 +760,9 @@
       "owed": "A pull request's words come with changes (R4)."
     },
     "packages/runtime/tests/store/words/pushFailure.test.ts": {
-      "owed": "A push's words come with changes (R4)."
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"],
+      "owed": "Why a push failed is held; what the thread says of it comes with pushing (R4)."
     },
     "packages/runtime/tests/store/words/errorWords.test.ts": {
       "owed": "An error's words are @althar/words', which each client says by its code; what the runtime says itself comes with sessions (R3)."
@@ -1801,6 +1803,14 @@
       "rust": ["apps/runtime/crates/read/src/thread/vectors.rs"],
       "vectors": ["apps/runtime/crates/read/tests/vectors/shipRoutes.json"],
       "owed": "The route a thread offers and the stop a Ship is at are held; shipping comes with it (R4)."
+    },
+    "packages/runtime/tests/connections/codeHosts/credit.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"]
+    },
+    "packages/runtime/tests/connections/codeHosts/creditVectors.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/code_hosts/credit.rs"],
+      "vectors": ["apps/runtime/crates/place/tests/vectors/credit.json"]
     }
   }
 }

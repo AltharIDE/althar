@@ -16,6 +16,23 @@ const withRows = (ran: Ran, table: string, change: (rows: Ran['tables'][string][
   return { ...ran, tables: { ...ran.tables, [table]: { ...kept, rows: change(kept.rows) } } }
 }
 
+/** The run with a receipt of asking `operation` outside Althar, made before the rest of the record. */
+const withReceipt = (ran: Ran, operation: string): Ran => {
+  const made = (table: string, row: Ran['tables'][string]['rows'][number]) => (one: Ran) => withRows(one, table, (rows) => [row, ...rows])
+  const later = withRows(ran, 'record_events', (rows) => rows.map((row) => ({ ...row, sequence: Number(row.sequence) + 1 })))
+  const [change] = ran.tables.change_log!.rows
+  const [event] = ran.tables.record_events!.rows
+  return [
+    made('mutation_receipts', { id: 'rcpt_x', work_item_id: 'work_x', operation }),
+    made('work_items', { id: 'work_x' }),
+    made('change_log', { ...change!, cursor: 0, aggregate_id: 'rcpt_x' }),
+    made('record_events', { ...event!, sequence: 1, aggregate_id: 'rcpt_x' }),
+  ].reduce<Ran>((one, make) => make(one), {
+    ...later,
+    settles: ran.settles.map((settle) => ({ ...settle, sequence: settle.sequence + 1 })),
+  })
+}
+
 describe('two runs compared', () => {
   it.live('says where one answer, one row or one prompt differs, and nothing where none does', () =>
     Effect.gen(function* () {
@@ -56,6 +73,14 @@ describe('two runs compared', () => {
       const at = 'database › tasks › * › title'
       assert.deepStrictEqual(compare(scenario.name, one, written, [{ at, scenario: scenario.name, reason: 'Said here.' }]), [])
       assert.strictEqual(compare(scenario.name, one, written, [{ at, scenario: 'another', reason: 'Said there.' }]).length, 1)
+
+      // Receipts of what one asked outside Althar and the other doesn't keep, with their work items and what the record says of
+      // them, are let be by what was asked; one of anything else is a difference still.
+      const asked = withReceipt(other, 'rerun_check')
+      assert.isAbove(placesOf(one, asked).length, 0)
+      const letBe = [{ receipts: 'rerun_check', reason: 'Said here.' }]
+      assert.deepStrictEqual(compare(scenario.name, one, asked, letBe), [])
+      assert.isAbove(compare(scenario.name, one, withReceipt(other, 'open_change'), letBe).length, 0)
     }),
   )
 

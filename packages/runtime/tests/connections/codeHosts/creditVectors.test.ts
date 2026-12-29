@@ -115,7 +115,13 @@ const STDERR = [
   'Enumerating objects: 5, done.\nerror: unexpected disconnect',
   '> Authorization: Basic made-up-for-a-test\nremote: Token refused.\n ! [remote rejected] a -> a (hook declined)',
 ]
-const ENDED = [{ code: 128 }, { code: 1, reason: ' git said more than Althar reads. ' }, { signal: 'SIGKILL' }, { timedOut: true, timeout: 60_000 }, {}]
+const ENDED = [
+  { code: 128 },
+  { code: 1, reason: ' git said more than Althar reads. ' },
+  { signal: 'SIGKILL' },
+  { timedOut: true, timeout: 60_000 },
+  {},
+]
 
 describe('a push that failed', () => {
   it('says why, and all that was said', () => {
