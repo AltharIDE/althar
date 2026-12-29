@@ -422,6 +422,58 @@ describe('a repository’s own servers', () => {
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
   })
 
+  it.live('are said once where the file no longer has one that was turned on, by its role’s sessions alone', () => {
+    const { home, folder } = homeOf()
+    const own = repository()
+    const says = (servers: Record<string, string>) =>
+      writeFileSync(
+        join(own, '.mcp.json'),
+        JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(servers).map(([name, command]) => [name, { command }])) }),
+      )
+    return Effect.gen(function* () {
+      const projectId = yield* openProject(own)
+      const { threadId } = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', { title: 'Read the docs' }),
+        projectId,
+        title: 'Read the docs',
+      })
+      says({ docs: 'docs-mcp', notes: 'notes-mcp' })
+      yield* chosen('docs', ['lead'], projectId)
+      const said = Effect.gen(function* () {
+        yield* sayChangedServers({ projectId: projectId as ProjectId, threadId }, yield* changedFor('lead', projectId), 'Claude Code')
+        return (yield* items(threadId)).filter((item) => item.kind === 'notice').map((item) => String(item.content.description))
+      })
+      assert.deepStrictEqual(yield* said, [])
+      // Renamed: the one turned on is gone, and the new name was never turned on. One never turned on goes unsaid.
+      says({ handbook: 'docs-mcp' })
+      assert.deepStrictEqual(
+        (yield* changedFor('lead', projectId)).map(({ name, runs }) => ({ name, runs })),
+        [{ name: 'docs', runs: null }],
+      )
+      assert.deepStrictEqual(yield* changedFor('reviewer', projectId), [])
+      // A review of a pull request from outside gets none of the repository's own, so none is missed.
+      assert.deepStrictEqual((yield* sessionServers('lead', projectId, true, false)).changed, [])
+      const [gone, ...more] = yield* said
+      assert.include(gone, 'no longer finds it in the repository’s .mcp.json')
+      assert.deepStrictEqual(more, [])
+      assert.lengthOf(yield* said, 1)
+      // Back set up another way, that is said; turned on so and gone again, that is too.
+      says({ docs: 'docs-other' })
+      assert.include((yield* said)[1], 'It now runs: docs-other.')
+      yield* chosen('docs', ['lead'], projectId)
+      says({})
+      assert.lengthOf(yield* said, 3)
+      assert.lengthOf(yield* said, 3)
+      // Back as it was turned on, it is given again.
+      says({ docs: 'docs-other' })
+      assert.deepStrictEqual(yield* changedFor('lead', projectId), [])
+      // Turned off, its going is nothing to say.
+      yield* chosen('docs', [], projectId)
+      says({})
+      assert.deepStrictEqual(yield* changedFor('lead', projectId), [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
+  })
+
   it.live('are said in the thread, once, where one changed since it was turned on', () => {
     const { home, folder } = homeOf()
     const own = repository()

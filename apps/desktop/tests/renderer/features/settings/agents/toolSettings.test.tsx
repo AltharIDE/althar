@@ -179,6 +179,43 @@ describe('Settings › MCP servers', () => {
     expect(client.setToolRoles).toHaveBeenCalledWith(expect.objectContaining({ name: 'docs', repository: 'p_kestrel', setUp: 'first' }))
   })
 
+  it('shows a repository’s own server as its file was read, with no role of the set-up its row still has, and turns on only the role pressed', async () => {
+    const own = (setUp: string, about: string, roles: ToolRow['roles']) => row('docs', { repository: 'p_kestrel', roles, about, setUp })
+    const getAgentTools = vi.fn(async () => tools({ servers: [own('first', 'docs-mcp', ['lead'])] }))
+    const { client } = fakeClient({
+      getAgentTools,
+      getServerDetail: vi.fn(async ({ name }: { name: string }) => ({
+        name,
+        runs: 'docs-other',
+        setUp: 'second',
+        files: [
+          {
+            agent: 'repository' as const,
+            where: '.mcp.json',
+            state: 'yours' as const,
+            lines: ['"command": "docs-other"'],
+            runs: 'docs-other',
+            why: null,
+            signIn: 'unknown' as const,
+          },
+        ],
+        tools: null,
+        toolsWhy: null,
+      })),
+    })
+    withServices(<Settings at="mcp-servers" />, client)
+    await userEvent.click(await main().findByRole('button', { name: /^docs/ }))
+    expect(await main().findByText('docs-other')).toBeTruthy()
+    expect(main().queryByText('docs-mcp')).toBeNull()
+    expect(main().getByRole('switch', { name: /lead/i }).getAttribute('aria-checked')).toBe('false')
+    // The two were of different set-ups, so they are read again.
+    await waitFor(() => expect(getAgentTools.mock.calls.length).toBeGreaterThan(1))
+    await userEvent.click(main().getByRole('switch', { name: /review/i }))
+    expect(client.setToolRoles).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'docs', repository: 'p_kestrel', roles: ['reviewer'], setUp: 'second' }),
+    )
+  })
+
   it('offers a server’s sign-in on this computer, and none on another computer’s workspace, where it would open a browser there', async () => {
     const signedOut = (connection: ReturnType<typeof remoteConnection> | undefined) =>
       fakeClient({

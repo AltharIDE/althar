@@ -28,13 +28,13 @@ export interface AgentToolsModel {
   readonly error: string | null
   /** A call to a command under way that the person waits on: adding or removing a server. */
   readonly busy: boolean
-  /** `seen`: a repository's own server's set-up, where more of it than its row is on show; else its row's. */
+  /** `seen`: a repository's own server as its open sheet read it, its set-up and what it runs; else as its row has it. */
   readonly setRoles: (
     kind: 'server' | 'skill',
     name: string,
     roles: ReadonlyArray<ToolRole>,
     repository?: string | null,
-    seen?: string,
+    seen?: { readonly setUp: string; readonly runs: string },
   ) => void
   readonly setInProject: (kind: 'server' | 'skill', name: string, projectId: string, on: boolean) => void
   readonly setSync: (kind: 'server' | 'skill', on: boolean, takeBack: boolean) => void
@@ -141,9 +141,14 @@ export const useAgentTools = (options: { readonly check?: boolean; readonly setu
       // A repository's own server is turned on as what the person sees sets it up: another by now is refused, and read again.
       const setUp =
         kind === 'server' && repository !== null
-          ? (seen ?? query.data?.servers.find((row) => row.name === name && row.repository === repository)?.setUp)
+          ? (seen?.setUp ?? query.data?.servers.find((row) => row.name === name && row.repository === repository)?.setUp)
           : undefined
-      shown(kind, name, repository, (row) => ({ ...row, roles: [...roles] }))
+      // Its row takes the set-up the roles were chosen for with them, so it never shows them beside another.
+      shown(kind, name, repository, (row) => ({
+        ...row,
+        roles: [...roles],
+        ...(seen === undefined ? {} : { setUp: seen.setUp, about: seen.runs }),
+      }))
       after(client.setToolRoles({ kind, name, roles, projectId: null, repository, ...(setUp === undefined ? {} : { setUp }) }))
     },
     setInProject: (kind, name, projectId, on) => {

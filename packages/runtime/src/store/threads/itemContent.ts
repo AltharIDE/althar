@@ -175,8 +175,11 @@ const Notice = Schema.Struct({
   about: Text,
   compaction: kept(Kept({ status: Text, summary: Text, error: Text })),
   task: kept(Kept({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
-  /** The repository's own server a session started without, and the mark of its set-up then, so each is said once (`agents/tools/agentTools.ts`). */
-  server: kept(Kept({ name: Schema.String, setUp: Schema.String })),
+  /**
+   * The repository's own server a session started without, so each is said once (`agents/tools/agentTools.ts`): the mark of
+   * its set-up then, or, where its file no longer had it (`gone`), of the one it was turned on as.
+   */
+  server: kept(Kept({ name: Schema.String, setUp: Schema.String, gone: Flag })),
   /** An errand's line: what of it is left to merge (`connections/errands/errandNotes.ts`), and whether it only says it moved on. */
   errand: kept(
     Kept({

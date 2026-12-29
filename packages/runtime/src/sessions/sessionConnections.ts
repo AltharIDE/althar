@@ -1220,7 +1220,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         selectedWorker === null ? '' : placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
         unavailableMcp,
       )
-      // A repository's own server the person turned on, set up another way since: not given, and said, once for each set-up.
+      // A repository's own server the person turned on, set up another way since or gone from its file: not given, and said, once.
       yield* sayChangedServers({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, changedServers, definition.name)
       const skillsUnable = selectedWorker !== null && !workerCanLoadSkills && (skills?.given.length ?? 0) > 0
       if (setUp.failed !== undefined || skillsUnable) {

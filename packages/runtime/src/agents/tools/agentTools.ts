@@ -225,16 +225,20 @@ const repositoryRoles = (roles: Roles, spec: ServerSpec, project: string, projec
 export const repositoryServerOn = (spec: ServerSpec, projectId: string) =>
   Effect.map(readRoles, (roles) => repositoryRoles(roles, spec, projectId, projectId).length > 0)
 
-/** A repository's own server a role was given, set up another way than the person turned on: its name, its set-up's mark and what it runs now. */
+/**
+ * A repository's own server the person turned on for a role, which its file no longer sets up as it did then: its name,
+ * its set-up's mark and what it runs now; or, where the file no longer has it (`runs` null), the mark it was turned on as.
+ */
 export interface ChangedServer {
   readonly name: string
   readonly setUp: string
-  readonly runs: string
+  readonly runs: string | null
 }
 
 /**
- * Says the repository's own servers a session started without for being set up another way since the person turned them on
- * as its servers were chosen (`sessionServers`): a quiet line for each server's set-up, once in a thread.
+ * Says the repository's own servers a session started without, as its servers were chosen (`sessionServers`): set up another
+ * way since the person turned them on, or no longer in the file. A quiet line for each server's set-up, and for each
+ * found gone, once in a thread.
  */
 export const sayChangedServers = (
   place: ItemPlace,
@@ -249,14 +253,17 @@ export const sayChangedServers = (
       SELECT content FROM thread_items WHERE thread_id = ${place.threadId} AND kind = 'notice'`
     const said = notices.map(({ content }) => contentOf('notice', content)?.server)
     for (const { name, setUp, runs } of changed) {
-      if (said.some((one) => one?.name === name && one.setUp === setUp)) continue
-      const description = `Its .mcp.json isn’t known to be as it was when you turned it on. It now runs: ${runs}. Turn it on again in Settings to give it as it is now.`
+      const gone = runs === null
+      if (said.some((one) => one?.name === name && one.setUp === setUp && (one.gone === true) === gone)) continue
+      const description = gone
+        ? 'You turned it on, and Althar no longer finds it in the repository’s .mcp.json. If it has another name there now, turn it on by that name in Settings.'
+        : `Its .mcp.json isn’t known to be as it was when you turned it on. It now runs: ${runs}. Turn it on again in Settings to give it as it is now.`
       yield* addItem(place, 'notice', {
         source: 'runtime',
         severity: 'info',
         title: `${agent} started without the repository’s ${name} server.`,
         description,
-        server: { name, setUp },
+        server: { name, setUp, ...(gone ? { gone } : {}) },
       })
     }
   })
@@ -1045,8 +1052,8 @@ export const expandedSpec = (spec: ServerSpec): ServerSpec => {
  * Then the project's repositories' own, those the person turned on for the
  * role as they are set up now (`repositoryRoles`), read from the project's own checkouts; `ownRepository` false gives
  * none of them, for a review of a pull request from outside the project.
- * `changed`, those left out for being set up another way since they were
- * turned on for the role, from the same read of the file.
+ * `changed`, those turned on for the role and left out, for being set up
+ * another way since or no longer in the file, from the same read of it.
  */
 export const sessionServers = (role: ToolRole, projectId: string, http: boolean, ownRepository = true) =>
   Effect.gen(function* () {
@@ -1075,7 +1082,7 @@ export const sessionServers = (role: ToolRole, projectId: string, http: boolean,
         seen.add(spec.name)
         if (spec.off !== true) give(spec, rolesOf(roles, 'server', spec.name, projectId))
       }
-    if (ownRepository)
+    if (ownRepository) {
       for (const spec of yield* repositoryServersOf(projectId)) {
         // One of the person's own of the same name is theirs: a session gets one server by a name.
         if (seen.has(spec.name)) continue
@@ -1085,6 +1092,14 @@ export const sessionServers = (role: ToolRole, projectId: string, http: boolean,
         if (its.length === 0 && rolesOf(roles, 'server', toolKey(spec.name, projectId), projectId, []).includes(role))
           changed.push({ name: spec.name, setUp: setUpOf(spec), runs: runsOf(mask(spec)) })
       }
+      // Those turned on that this read of the file no longer has.
+      const prefix = toolKey('', projectId)
+      for (const [key, kept] of Object.entries(roles.server)) {
+        const name = key.slice(prefix.length)
+        if (!key.startsWith(prefix) || seen.has(name)) continue
+        if (rolesOf(roles, 'server', key, projectId, []).includes(role)) changed.push({ name, setUp: kept.runs ?? '', runs: null })
+      }
+    }
     config.workers?.wantServerPrograms?.(programs)
     return { given, changed }
   }).pipe(Effect.catch(() => Effect.succeed({ given: [] as ReadonlyArray<McpServer>, changed: [] as ReadonlyArray<ChangedServer> })))
