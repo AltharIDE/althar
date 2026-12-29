@@ -3,6 +3,7 @@
 //! to each other ([`host`]), the layers below made into one service ([`runtime`]) on a clock and randomness ([`ground`]),
 //! and its log ([`log`]).
 
+pub mod agents;
 pub mod environment;
 pub mod ground;
 pub mod host;

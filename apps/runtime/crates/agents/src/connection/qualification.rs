@@ -91,7 +91,7 @@ pub async fn qualify(
     let folder = Folder(made.keep());
     // Of its own, so what a check cut short let go of is closed before its folder goes.
     let connector = Connector::new(processes);
-    let serving = Arc::new(Scope::new());
+    let serving = Scope::new();
     let checking = checked(
         processes, &connector, &serving, agent, transport, &folder.0, on_process,
     );
@@ -143,7 +143,7 @@ fn decides(asked: &Asked, request: &PermissionRequest) -> PermissionDecision {
 async fn checked(
     processes: &Processes,
     connector: &Connector,
-    serving: &Arc<Scope>,
+    serving: &Scope,
     agent: &Agent,
     transport: impl FnOnce(&Path) -> Transport,
     folder: &Path,

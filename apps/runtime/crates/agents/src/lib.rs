@@ -4,7 +4,7 @@
 #![warn(missing_docs)]
 
 pub mod connection;
-mod dates;
+pub mod dates;
 pub mod failures;
 pub mod json;
 pub mod native;

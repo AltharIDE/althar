@@ -138,9 +138,11 @@ export const usableModels = (projectId?: string) =>
       ...model,
       routes: bestFirst(model.routes),
     }))
+    // Those of no known maker after every maker's.
     return usable.toSorted(
       (a, b) =>
-        (a.maker ?? '~').localeCompare(b.maker ?? '~') ||
+        Number(a.maker === null) - Number(b.maker === null) ||
+        (a.maker ?? '').localeCompare(b.maker ?? '') ||
         (b.fact?.intelligence ?? -1) - (a.fact?.intelligence ?? -1) ||
         a.name.localeCompare(b.name),
     )

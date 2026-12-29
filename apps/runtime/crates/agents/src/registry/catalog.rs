@@ -29,7 +29,7 @@ patterns! {
 
 /// A connection chosen by the person. A command is a program and its arguments, never shell text; its environment may
 /// hold a key, so it is said by its names alone.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpConnection {
     /// Its id, `acp-…`.
@@ -41,8 +41,8 @@ pub struct AcpConnection {
     /// Its arguments.
     pub args: Vec<String>,
     /// What its environment is given.
-    #[serde(default)]
-    pub env: Variables,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<Variables>,
     /// The mode it asks in.
     pub mode: Option<String>,
     /// The mode it only reads in.
@@ -98,6 +98,30 @@ pub struct Catalog {
     pub blocked: BTreeMap<String, String>,
     /// The profiles.
     pub profiles: Vec<Profile>,
+}
+
+impl AcpConnection {
+    /// It, where each part is as the contract has it (`AcpConnection`, packages/contracts/src/agents/agentCatalog.ts). What
+    /// its environment names by no variable's name is left out, as the contract reads it.
+    pub fn read(mut self) -> Option<Self> {
+        let id = self.id.strip_prefix("acp-")?;
+        let lower = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        let holds = (1..=100).contains(&id.len())
+            && id.bytes().all(lower)
+            && (1..=160).contains(&length(&self.name))
+            && (1..=1000).contains(&length(&self.command))
+            && self.args.len() <= 100
+            && self.args.iter().all(|arg| length(arg) <= 4096);
+        if !holds {
+            return None;
+        }
+        self.env = self.env.map(|env| {
+            let named = env.iter().filter(|(name, _)| VARIABLE.test(name));
+            named.collect()
+        });
+        let long = |env: &Variables| env.iter().any(|(_, value)| length(value) > 4096);
+        (!self.env.as_ref().is_some_and(long)).then_some(self)
+    }
 }
 
 impl Catalog {
@@ -349,7 +373,7 @@ impl Entry {
             launch: Some(super::Said::of(
                 &connection.command,
                 &connection.args,
-                &connection.env,
+                &connection.env.clone().unwrap_or_default(),
             )),
             modes: Modes {
                 ask: connection.mode.clone(),

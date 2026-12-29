@@ -2,7 +2,7 @@ import type { Ran } from '../scenario/run'
 import type { Table } from '../scenario/tables'
 import { type Difference, differencesIn } from './differences'
 import { inOneOrder } from './feedTables'
-import { alike, type Naming } from './normalize'
+import { rowAlike, type Naming } from './normalize'
 
 /*
  * Two profiles' stores, table by table, row by row and column by column. A run's rows are put in order by what they
@@ -52,12 +52,12 @@ const rowsNamed = (name: string, table: Table, { named, ordered }: Naming): Read
   })
   const inOrder = table.rows
     .map(shaped)
-    .map((row, made) => ({ row, made, by: JSON.stringify(alike(row, ordered)) }))
+    .map((row, made) => ({ row, made, by: JSON.stringify(rowAlike(row, ordered)) }))
     .toSorted((a, b) => (a.by < b.by ? -1 : a.by > b.by ? 1 : a.made - b.made))
   const columns = KEYS[name] ?? table.key
   const rows = new Map<string, Row>()
   for (const { row } of inOrder) {
-    const one = alike(row, named) as Row
+    const one = rowAlike(row, named) as Row
     const key = columns.length === 0 ? '' : columns.map((column) => String(one[column])).join(', ')
     // A table with no key of its own has its rows by the order they are in.
     rows.set(key === '' || rows.has(key) ? `${key}(${rows.size + 1})` : key, one)
@@ -68,7 +68,7 @@ const rowsNamed = (name: string, table: Table, { named, ordered }: Naming): Read
 /** A run's tables, their rows named after everything it answered (`naming`). */
 export const tablesNamed = (ran: Ran, names: Naming): Named =>
   Object.fromEntries(
-    Object.entries(inOneOrder(ran, (row) => JSON.stringify(alike({ ...row, id: null }, names.ordered)))).map(([name, table]) => [
+    Object.entries(inOneOrder(ran, (row) => JSON.stringify(rowAlike({ ...row, id: null }, names.ordered)))).map(([name, table]) => [
       name,
       rowsNamed(name, table, names),
     ]),

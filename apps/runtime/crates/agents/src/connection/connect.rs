@@ -365,7 +365,7 @@ impl Connector {
             held: Some(Held {
                 client: client.clone(),
                 owned,
-                stop: stop.map(Mutex::new),
+                stop: Mutex::new(stop),
                 stopping,
                 closes: false,
             }),
@@ -496,8 +496,8 @@ impl Reached {
 struct Held {
     client: Arc<Client>,
     owned: Option<Owned>,
-    /// Behind a lock nobody waits for, so what holds a connection may go from thread to thread.
-    stop: Option<Mutex<BoxFuture<'static, ()>>>,
+    /// In a lock only so a connection can be shared: it is awaited once, as it closes.
+    stop: Mutex<Option<BoxFuture<'static, ()>>>,
     stopping: watch::Sender<Option<StopReport>>,
     /// The agent is told when a session closes.
     closes: bool,
@@ -512,10 +512,9 @@ impl Held {
             Some(owned) => Some(owned.stop(GRACE).await),
             None => None,
         };
-        if let Some(stop) = self.stop {
-            stop.into_inner()
-                .unwrap_or_else(PoisonError::into_inner)
-                .await;
+        let stop = self.stop.into_inner();
+        if let Some(stop) = stop.unwrap_or_else(PoisonError::into_inner) {
+            stop.await;
         }
         self.stopping.send_replace(report);
         self.client.work.close().await;

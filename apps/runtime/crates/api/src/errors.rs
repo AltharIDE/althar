@@ -19,7 +19,7 @@ use althar_words::args::Launch;
 use althar_words::words;
 use serde_json::Value;
 
-use crate::git_words;
+use crate::{agent_words, git_words};
 
 /// What is said of a failure there are no other words for.
 const UNSAID: &str = "Althar's runtime couldn't do that. Its log has the details.";
@@ -242,7 +242,7 @@ fn code_words(code: &Code) -> Option<String> {
             why: InstructionsRefusedWhy::Long,
             most: Some(most),
         } => return Some(general.instructions_too_long(*most as f64)),
-        _ => return None,
+        _ => return agent_words::code_words(code),
     };
     Some(said.to_owned())
 }
@@ -258,7 +258,7 @@ pub fn coded_as(reason: &str, code: &Code) -> Box<ApiError> {
 }
 
 /// The error of a code, with what this workspace says of it where a client has no words of its own (`said`).
-fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box<ApiError> {
+pub(crate) fn coded_with(reason: &str, code: &Code, said: Option<String>) -> Box<ApiError> {
     let message = code_words(code).or(said).unwrap_or_else(|| {
         tracing::error!(code = code.tag(), "A code has no words here yet");
         words().errors.general.unsaid.to_owned()

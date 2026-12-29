@@ -10,16 +10,16 @@ use althar_rt_read::sent::objects_for;
 use althar_rt_store::Lane;
 use althar_wire::API_VERSION;
 use althar_wire::generated::{
-    ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged,
+    ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged, HeardEventPlanUsage,
     HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent,
-    ObjectsWanted, Status, StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
+    HeardLiveLaneEventPlanUsage, ObjectsWanted, PlanUsage, Status, StatusPayload, WatchFromPayload,
+    WatchLivePayload, WatchPayload,
 };
 use althar_wire::server::{Answered, Failure};
 use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::watch;
 
 use crate::errors::{read_failed, snapshot_required};
-use crate::router::silent;
 use crate::{Asked, Services};
 
 /// How often the change feed is read when nothing says it grew: a fallback, not the way changes arrive.
@@ -27,24 +27,59 @@ const FEED_FALLBACK: Duration = Duration::from_secs(1);
 /// How many changes are read at once.
 const BATCH: i64 = 500;
 
-/// `Status`. Which agents are here, their versions and sign-ins, is the agents' registry to say, which comes with its
-/// layer: until then there are none.
-pub async fn status((services, _, _): Asked<StatusPayload>) -> Answered<Status> {
+/// `Status`: which agents are here, their versions and sign-ins, looked at once the window has its first screen.
+pub async fn status((services, _, payload): Asked<StatusPayload>) -> Answered<Status> {
     services.after_open.opened().await;
     Ok(Status {
         api_version: (API_VERSION as f64).into(),
         app_version: services.queries.reading.config.app_version.clone(),
-        agents: Vec::new(),
+        agents: services.agents.status(payload.recheck == Some(true)).await,
         extra: Default::default(),
     })
 }
 
+/// The plans' usage each time it is told, from now on.
+fn plan_usage(services: &Services) -> impl Stream<Item = PlanUsage> + Send + 'static + use<> {
+    let told = services.agents.plan_usage.told();
+    stream::unfold(told, |told| async move {
+        let usage = told.take().await.ok()?;
+        Some(((*usage).clone(), told))
+    })
+}
+
 /// `WatchLive`: what is happening now, beside the record. No agent runs in this runtime, and no other client is looking,
-/// so nothing is.
+/// so it is what the plans have left.
 pub fn watch_live(
-    _: Asked<WatchLivePayload>,
+    (services, _, _): Asked<WatchLivePayload>,
 ) -> impl Stream<Item = Answered<Vec<HeardLiveLaneEvent>>> + Send + 'static {
-    silent()
+    plan_usage(&services).map(|usage| {
+        Ok(vec![HeardLiveLaneEvent::PlanUsage(
+            HeardLiveLaneEventPlanUsage {
+                tag: Default::default(),
+                usage,
+                extra: Default::default(),
+            },
+        )])
+    })
+}
+
+/// A watch's changes, with what is happening now beside them unless its client asks for a stream of that alone
+/// (`withLive`).
+fn with_live(
+    live: Option<impl Stream<Item = PlanUsage> + Send + 'static>,
+    changed: impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static,
+) -> impl Stream<Item = Answered<Vec<HeardEvent>>> + Send + 'static {
+    let Some(live) = live else {
+        return changed.boxed();
+    };
+    let live = live.map(|usage| {
+        Ok(vec![HeardEvent::PlanUsage(HeardEventPlanUsage {
+            tag: Default::default(),
+            usage,
+            extra: Default::default(),
+        })])
+    });
+    stream::select(changed, live).boxed()
 }
 
 /// `Watch`: every change from now on.
@@ -68,13 +103,17 @@ pub fn watch(
             })
         }
     };
-    changes(
-        services,
-        "Watch",
-        (actor_id, payload.objects),
-        grown,
-        begin,
-        true,
+    let live = (payload.live != Some(false)).then(|| plan_usage(&services));
+    with_live(
+        live,
+        changes(
+            services,
+            "Watch",
+            (actor_id, payload.objects),
+            grown,
+            begin,
+            true,
+        ),
     )
 }
 
@@ -107,13 +146,17 @@ pub fn watch_from(
                 .map_err(read_failed("WatchFrom"))
         }
     };
-    changes(
-        services,
-        "WatchFrom",
-        (actor_id, objects),
-        grown,
-        begin,
-        false,
+    let live = (payload.live != Some(false)).then(|| plan_usage(&services));
+    with_live(
+        live,
+        changes(
+            services,
+            "WatchFrom",
+            (actor_id, objects),
+            grown,
+            begin,
+            false,
+        ),
     )
 }
 

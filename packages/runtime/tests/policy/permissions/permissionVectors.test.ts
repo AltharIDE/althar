@@ -759,6 +759,7 @@ const play = ({ rules, steps }: Case) =>
     const permissions = yield* Permissions
     const questions = yield* Questions
     const policies = yield* Policies
+    const sql = yield* SqlClient.SqlClient
     const listening = yield* (yield* Live).listen
     const by = PERSON as ActorId
     if (rules !== undefined) yield* policies.set(PROJECT, rules, by)
@@ -837,7 +838,7 @@ const play = ({ rules, steps }: Case) =>
         case 'set aside':
           return permissions.setAside(call(step.of))
         case 'written aside':
-          return Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.asVoid(sql.unsafe(WRITTEN_ASIDE)))
+          return Effect.asVoid(sql.unsafe(WRITTEN_ASIDE))
         case 'forget allowed':
           return permissions.forgetAllowed({ taskId: step.task ?? TASK, threadId: THREAD })
         case 'reached':
