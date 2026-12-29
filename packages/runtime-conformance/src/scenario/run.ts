@@ -15,7 +15,7 @@ import { scriptServer } from '../process/scriptServer'
 import { seeded } from '../process/seeds'
 import { diskOf } from './disk'
 import type { Scenario, Step } from './scenario'
-import { bindingsIn, idsIn, indexed, type Places, placesIn, readTables, type Tables } from './tables'
+import { bindingsIn, idsIn, indexed, lastIn, type Places, placesIn, readTables, type Tables } from './tables'
 
 /** What a step gave, as the wire carried it. */
 export type Given = { readonly answer: unknown } | { readonly refused: unknown }
@@ -220,6 +220,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       const steps: Array<Ran['steps'][number]> = []
       const settles: Array<Places> = []
       for (const [index, step] of scenario.steps.entries()) {
+        kept.last = lastIn(home.profile)
         const given = yield* take(step, index)
         if ('keep' in step && step.keep !== undefined && 'answer' in given) kept[step.keep] = given.answer
         yield* 'during' in step && step.during === true ? runtime.under : runtime.settled

@@ -21,6 +21,26 @@
       "scenario": "what stopped in the middle, settled as the next launch starts",
       "one": "(nothing)",
       "reason": "A card its launch brought up, which the change leaves as it was: the TypeScript reads every open card as it starts, and the Rust says one it told nobody of yet."
+    },
+    {
+      "at": "feed › * and relaunch.cards.*",
+      "other": "(nothing)",
+      "reason": "What a launch reads again of every open task as it starts, none of it changed: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."
+    },
+    {
+      "at": "feed › * and relaunch.objects.card task_*",
+      "other": "(nothing)",
+      "reason": "What a launch reads again of every open task as it starts, none of it changed: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."
+    },
+    {
+      "at": "feed › * and relaunch.objects.item item_*",
+      "other": "(nothing)",
+      "reason": "What a launch reads again of every open task as it starts, none of it changed: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."
+    },
+    {
+      "at": "feed › * and relaunch.objects.project proj_*",
+      "other": "(nothing)",
+      "reason": "What a launch reads again of every open task as it starts, none of it changed: the TypeScript says each once more to who listens, and the Rust says one when it changes. A client that comes back reads it all anew either way."
     }
   ]
 }

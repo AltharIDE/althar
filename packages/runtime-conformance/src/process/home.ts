@@ -131,11 +131,22 @@ export const homeOn = (from: string | undefined, clock: string): Home => {
     cpSync(from, profile, { recursive: true })
     const seeds = dirname(realpathSync(from))
     const had = BESIDE.filter((name) => existsSync(join(seeds, name)))
-    for (const name of had) {
-      cpSync(join(seeds, name), inside(name), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true })
-      linkedAgain(inside(name), seeds, root)
-    }
-    if (had.length > 0) recordedAgain(profile, seeds, root)
+    // Its repositories go beside the run's own, which a scenario may name as the seed did.
+    const theirs: ReadonlyArray<readonly [string, string]> = [
+      [join(seeds, 'repositories'), inside('seeded')],
+      [seeds, root],
+    ]
+    for (const name of had)
+      cpSync(join(seeds, name), inside(name === 'repositories' ? 'seeded' : name), {
+        recursive: true,
+        preserveTimestamps: true,
+        verbatimSymlinks: true,
+      })
+    if (had.length > 0)
+      for (const [before, now] of theirs) {
+        for (const name of had) linkedAgain(inside(name === 'repositories' ? 'seeded' : name), before, now)
+        recordedAgain(profile, before, now)
+      }
   }
   writeFileSync(
     join(inside('home'), '.gitconfig'),

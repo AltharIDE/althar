@@ -15,6 +15,7 @@ import { rules } from './rules'
 import { settings } from './settings'
 import { tasks } from './tasks'
 import { tools } from './tools'
+import { turns } from './turns'
 import { waiting } from './waiting'
 
 /** Every scenario the runtimes are held to each other by, by what it is of. */
@@ -35,5 +36,6 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...tools,
   ...commands,
   ...waiting,
+  ...turns,
   ...tasks,
 ]

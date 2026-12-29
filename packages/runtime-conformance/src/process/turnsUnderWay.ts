@@ -16,7 +16,11 @@ export const turnsUnderWay = (profile: string, now: number): number => {
         `SELECT count(*) AS threads FROM (
            SELECT thread_id FROM turn_deliveries WHERE ended_at IS NULL
            UNION SELECT thread_id FROM user_inputs WHERE state = 'queued' AND held_for_person = 0 AND accepted_at <= ?
-         ) under WHERE NOT EXISTS (SELECT 1 FROM attention_requests a WHERE a.thread_id = under.thread_id AND a.answered_at IS NULL)`,
+         ) under WHERE NOT EXISTS (
+           SELECT 1 FROM attention_requests a
+           LEFT JOIN permission_requests p ON p.id = a.permission_request_id
+           LEFT JOIN provider_sessions s ON s.id = p.provider_session_id
+           WHERE coalesce(a.thread_id, s.thread_id) = under.thread_id AND a.answered_at IS NULL)`,
       )
       .get(new Date(now - INPUT_QUIET).toISOString())
     return Number(row?.threads ?? 0)
