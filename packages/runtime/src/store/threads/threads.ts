@@ -1547,12 +1547,13 @@ type EndItem = Omit<SaidItem, 'content'> & { readonly content: string | null }
 export const endPage = (threadId: string, before: number, room: number, budget: number, options: Saying = {}) =>
   Effect.gen(function* () {
     const sql = (yield* Database.ReadLane).client
+    // JSON made in a subquery goes through json() into what holds it: SQLite may pass it on as plain text, by its version.
     const end = (path: string) => sql`substr(i.content ->> ${path}, ${-budget})`
     const tooLong = sql`length(i.content) > ${budget * 2}`
     const content = sql`CASE i.kind
       WHEN 'user_message' THEN json_object('text', ${end('$.text')},
-        'pictures', (SELECT json_group_array(0) FROM json_each(i.content, '$.pictures')),
-        'files', (SELECT json_group_array(json_object('path', f.value ->> '$.path')) FROM json_each(i.content, '$.files') f WHERE f.type = 'object'))
+        'pictures', json((SELECT json_group_array(0) FROM json_each(i.content, '$.pictures'))),
+        'files', json((SELECT json_group_array(json_object('path', f.value ->> '$.path')) FROM json_each(i.content, '$.files') f WHERE f.type = 'object')))
       WHEN 'agent_message' THEN json_object('text', ${end('$.text')}, 'brought', i.content -> '$.brought')
       WHEN 'tool_call' THEN json_object('title', ${end('$.title')}, 'status', i.content -> '$.status',
         'diagnostic', json_object('text', ${end('$.diagnostic.text')}))
@@ -1563,9 +1564,9 @@ export const endPage = (threadId: string, before: number, room: number, budget: 
     const words = sql`(n.value ->> '$.words')`
     const share = sql`(${budget} / (SELECT count(*) FROM json_each(a.payload, '$.answers')))`
     const asked = sql`CASE WHEN ${tooLong} OR json_type(a.payload, '$.answers') IS NOT 'object' THEN '{}' ELSE json_object('answers',
-      (SELECT json_group_object(n.key, json_object('values', n.value -> '$.values', 'words',
+      json((SELECT json_group_object(n.key, json_object('values', n.value -> '$.values', 'words',
         CASE WHEN length(${words}) > ${share} THEN ${GOES_ON} || substr(${words}, -${share}) ELSE ${words} END))
-      FROM json_each(a.payload, '$.answers') n)) END`
+      FROM json_each(a.payload, '$.answers') n))) END`
     const items = yield* sql<EndItem & { readonly found: number }>`
       WITH page AS (${saidItems(sql, threadId, options, { content, asked })} AND i.kind NOT IN ${sql.in(SILENT)} AND i.sequence < ${before} ORDER BY i.sequence DESC LIMIT ${END_PAGE}),
         measured AS (SELECT *, coalesce(length(content), 0) + coalesce(length(asked), 0) AS size FROM page),

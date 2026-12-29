@@ -12,6 +12,7 @@ import { Questions } from '../../../src/policy/permissions/questions'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
+import { Instance } from '../../../src/store/instance/instance'
 import { addItem, endPage, transcript, transcriptEnd } from '../../../src/store/threads/threads'
 import { runtime, task, turns, until } from '../../support/support'
 
@@ -239,6 +240,33 @@ describe('a task’s course, where there is nothing to do', () => {
       assert.isBelow(yield* total, 5_000 * 3)
       const after = yield* transcriptEnd(created.threadId, 5_000)
       assert.isTrue(after.text.endsWith('\n[note] Too long to repeat here: question.\n[agent] Read these.'), after.text.slice(-200))
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('says the images and files the person sent, as the whole read does', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const { project, task: created } = yield* task()
+      const at = { projectId: project.projectId as ProjectId, threadId: created.threadId }
+      const userInputId = `input_${'1'.repeat(32)}`
+      yield* sql`INSERT INTO user_inputs ${sql.insert({
+        id: userInputId,
+        projectId: at.projectId,
+        threadId: at.threadId,
+        sequence: 1_000,
+        commandId: `cmd_${'1'.repeat(32)}`,
+        disposition: 'after_current',
+        body: 'Look at these.',
+        authorActorId: instance.personId,
+        state: 'delivered',
+        acceptedAt: '2026-01-01T00:00:00.000Z',
+      })}`
+      const sent = { text: 'Look at these.', pictures: [{ name: 'sill' }, { name: 'pot' }], files: [{ path: '/plants/basil.md' }] }
+      yield* addItem(at, 'user_message', sent, { userInputId })
+      const { text } = yield* transcriptEnd(created.threadId, 5_000)
+      assert.isTrue(text.endsWith('[person] Look at these. [sent 2 images] [sent a file: /plants/basil.md]'), text)
+      assert.strictEqual(text, (yield* transcript(created.threadId, 5_000)).text)
     }).pipe(Effect.provide(runtime())),
   )
 
