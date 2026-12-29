@@ -19,7 +19,7 @@ import { Instance } from '../../../src/store/instance/instance'
 import { Limits } from '../../../src/agents/accounts/limits'
 import { Live } from '../../../src/store/instance/live'
 import { Models } from '../../../src/agents/models/models'
-import { PlanUsage } from '../../../src/agents/accounts/planUsage'
+import { PlanUsage, type Said } from '../../../src/agents/accounts/planUsage'
 import { setAgentOff } from '../../../src/agents/models/preferences'
 import { Queries } from '../../../src/read/queries/queries'
 import { SignIns } from '../../../src/agents/accounts/signIns'
@@ -1537,20 +1537,28 @@ describe('an account a turn found out of usage', () => {
       const now = Effect.map(then(usage.now(true)), (view) => accountOf(view, 'opencode'))
       const chatGpt = [{ provider: 'ChatGPT', resetsAt: at(72), checksAt: at(72) }]
       const account = yield* ranOut('opencode', at(72), 'openai')
+      // Work is placed by the same: until when it is out for each provider's model, and where the model isn't known.
+      const limits = yield* Limits
+      const outFor = Effect.forEach(['openai/gpt-6.2-sol', 'opencode-go/glm-5.3', 'opencode/zen', null], (model) =>
+        Effect.map(then(limits.outAccount(account.id, { model })), (out) => Option.getOrNull(out)?.until ?? null),
+      )
       // OpenCode Go read with room since, and a turn on it done: ChatGPT's is still out, and Go isn't.
       yield* then(completed(account.id, 'opencode-go/glm-5.3'))
       const one = yield* now
       assert.deepStrictEqual([one.plan, one.limit, one.otherLimits, one.windows.length], ['OpenCode Go', undefined, chatGpt, 1])
+      assert.deepStrictEqual(yield* outFor, [at(72), null, null, at(72)])
       // Go out too, later: each said, neither for the other.
       left = 100
       yield* pass(Duration.hours(1))
       yield* then(ranOut('opencode', at(48), 'opencode-go'))
       const both = yield* now
       assert.deepStrictEqual([both.limit, both.otherLimits], [{ resetsAt: at(48), checksAt: at(48) }, chatGpt])
+      assert.deepStrictEqual(yield* outFor, [at(72), at(48), null, at(72)])
       // Seen to work, ChatGPT is back, and Go as it was.
       yield* then(completed(account.id, 'openai/gpt-6.2-sol'))
       const last = yield* now
       assert.deepStrictEqual([last.limit?.resetsAt, last.otherLimits], [at(48), undefined])
+      assert.deepStrictEqual(yield* outFor, [null, at(48), null, at(48)])
     }).pipe(
       Effect.provide(
         Layer.fresh(
@@ -1759,6 +1767,32 @@ describe('the agents run over ACP', () => {
         [heard.noReading, heard.source, heard.windows.map((window) => window.usedPercent)],
         [null, 'acp_extension', [35]],
       )
+      // All it has, each time it is asked: a week it no longer names is gone.
+      const now = Effect.map(usage.now(true), (view) => accountOf(view, 'mistral-vibe'))
+      const vibe = (said: Said) => Effect.andThen(usage.heard(account!.id, 'mistral-vibe', said), now)
+      const month: UsageWindow = { kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z' }
+      const both = yield* vibe({ kind: 'windows', windows: [{ kind: 'weekly', usedPercent: 100, resetsAt: month.resetsAt! }, month] })
+      assert.deepStrictEqual(
+        both.windows.map((window) => window.kind),
+        ['weekly', 'monthly'],
+      )
+      assert.isTrue(Option.isSome(yield* (yield* Limits).spent({ agentId: 'mistral-vibe', accountId: account!.id, model: null })))
+      const one = yield* vibe({ kind: 'windows', windows: [month] })
+      assert.deepStrictEqual([one.fault, one.windows.map((window) => window.kind)], [null, ['monthly']])
+      assert.isTrue(Option.isNone(yield* (yield* Limits).spent({ agentId: 'mistral-vibe', accountId: account!.id, model: null })))
+      // It couldn't say, or named no budget: the last figures stay, as old, also once read on the timer.
+      for (const [said, words] of [
+        [{ kind: 'failed', message: '_account/read didn’t answer in time.' }, 'No reply. Tries again soon.'],
+        [{ kind: 'none' }, 'Couldn’t read usage.'],
+      ] as const) {
+        const old = yield* vibe(said)
+        assert.deepStrictEqual(
+          [old.fault, old.windows.map((window) => window.usedPercent)],
+          [{ kind: 'unreachable', message: words }, [40]],
+        )
+        assert.isNotNull(old.observedAt)
+      }
+      assert.isNull((yield* vibe({ kind: 'windows', windows: [month] })).fault)
     }).pipe(Effect.provide(only('mistral-vibe', [], async () => assert.fail('Vibe has no endpoint to read')))),
   )
 
@@ -1826,25 +1860,36 @@ describe('Copilot’s premium requests, asked of the server its SDK drives', () 
     }).pipe(Effect.provide(copilotOnly(async () => monthAt(100)))),
   )
 
-  it.effect('says calmly why it has no reading, as before it was asked, whatever else its server says: never a fault', () =>
+  it.effect('says calmly why it has no reading only where it answered with no quota', () =>
     Effect.gen(function* () {
-      const answers: ReadonlyArray<UsageRead> = [
-        // Signed out, in its own words, which for Codex would ask to sign in again.
-        { kind: 'failed', message: 'Not signed in – run “copilot login”.' },
-        { kind: 'failed', message: 'GitHub Copilot CLI didn’t answer in time.' },
-        { kind: 'failed', message: 'spawn copilot ENOENT' },
-        { kind: 'failed', message: 'Copilot answered with something Althar does not know (a quota without a use).' },
-        // An answer with no premium quota, or none limited.
-        { kind: 'none' },
-      ]
-      let answer = answers[0]!
+      const none = accountOf(yield* (yield* PlanUsage).now(true), 'copilot')
+      assert.deepInclude(none, { paidBy: 'plan', source: null, fault: null, windows: [] })
+      assert.include(none.noReading ?? '', 'premium requests')
+    }).pipe(Effect.provide(copilotOnly(async () => ({ kind: 'none' })))),
+  )
+
+  it.effect('keeps the month it read, as old, where its server can’t answer or says what Althar doesn’t know', () =>
+    Effect.gen(function* () {
+      let answer: UsageRead = month
       yield* Effect.gen(function* () {
         const usage = yield* PlanUsage
-        for (const each of answers) {
-          answer = each
+        const sql = yield* SqlClient.SqlClient
+        const kept = sql`SELECT 1 FROM plan_usage_readings`
+        for (const [message, words] of [
+          ['GitHub Copilot CLI didn’t answer in time.', 'No reply. Tries again soon.'],
+          ['GitHub Copilot CLI stopped before it answered.', 'No reply. Tries again soon.'],
+          ['Copilot answered with something Althar does not know (a quota without a use).', 'Couldn’t read usage.'],
+        ] as const) {
+          answer = month
+          assert.isNull(accountOf(yield* usage.now(true), 'copilot').fault)
+          answer = { kind: 'failed', message }
           const view = accountOf(yield* usage.now(true), 'copilot')
-          assert.deepInclude(view, { paidBy: 'plan', source: null, fault: null, windows: [] }, JSON.stringify(each))
-          assert.include(view.noReading ?? '', 'premium requests')
+          assert.deepInclude(view, { fault: { kind: 'unreachable', message: words }, noReading: null, observedAt: NOW }, message)
+          assert.deepStrictEqual(
+            view.windows.map((window) => window.usedPercent),
+            [40],
+          )
+          assert.lengthOf(yield* kept, 1)
         }
       }).pipe(Effect.provide(copilotOnly(async () => answer)))
     }),
@@ -1876,20 +1921,24 @@ describe('Copilot’s premium requests, asked of the server its SDK drives', () 
     }).pipe(Effect.provide(copilotOnly(async () => answer)), Effect.provide(log.layer))
   })
 
-  it.effect('forgets the month it read once its server can’t say', () =>
+  it.effect('forgets the month it read once it says it is signed out, or answers with no quota', () =>
     Effect.gen(function* () {
       let answer: UsageRead = month
       yield* Effect.gen(function* () {
         const usage = yield* PlanUsage
         const sql = yield* SqlClient.SqlClient
-        const [account] = yield* (yield* Accounts).of('copilot')
+        const windows = sql<{ windows: string }>`SELECT windows FROM plan_usage_readings`
         assert.strictEqual(accountOf(yield* usage.now(true), 'copilot').windows.length, 1)
-        assert.lengthOf(yield* sql`SELECT 1 FROM plan_usage_readings WHERE account_id = ${account!.id}`, 1)
-        answer = { kind: 'failed', message: 'GitHub Copilot CLI stopped before it answered.' }
-        const view = accountOf(yield* usage.now(true), 'copilot')
-        assert.deepInclude(view, { fault: null, windows: [] })
-        assert.include(view.noReading ?? '', 'premium requests')
-        assert.deepStrictEqual(yield* sql`SELECT 1 FROM plan_usage_readings WHERE account_id = ${account!.id}`, [])
+        answer = { kind: 'none' }
+        assert.deepInclude(accountOf(yield* usage.now(true), 'copilot'), { fault: null, windows: [] })
+        assert.deepStrictEqual(yield* windows, [])
+        answer = month
+        yield* usage.now(true)
+        answer = { kind: 'failed', message: 'Not signed in – run “copilot login”.' }
+        const out = accountOf(yield* usage.now(true), 'copilot')
+        assert.deepInclude(out, { windows: [], noReading: null, lapsed: true })
+        assert.strictEqual(out.fault?.kind, 'sign_in_again')
+        assert.deepStrictEqual(yield* windows, [{ windows: '[]' }])
       }).pipe(Effect.provide(copilotOnly(async () => answer)))
     }),
   )

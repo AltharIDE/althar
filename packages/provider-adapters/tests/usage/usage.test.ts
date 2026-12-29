@@ -422,7 +422,14 @@ describe('Mistral Vibe’s account as an account’s usage', () => {
     expect(vibeAccountWindows({ budget: { ...budget, windows: [{ name: 'week', usage_percentage: 0, resets_at: null }] } })[0]).toEqual({
       kind: 'weekly',
       usedPercent: 0,
+      soft: true,
     })
+  })
+
+  it('never holds work by one with no reset, which only a turn would read again', () => {
+    expect(vibeAccountWindows({ budget: { ...budget, usage_percentage: 100, reset_at: null, windows: [] } })).toEqual([
+      { kind: 'monthly', usedPercent: 100, soft: true },
+    ])
   })
 
   it('goes on past them where the account pays as it goes', () => {

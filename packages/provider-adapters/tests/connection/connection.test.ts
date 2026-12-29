@@ -1069,15 +1069,24 @@ describe('AgentConnection', () => {
         })
         assert.deepStrictEqual(asked, [sessionId])
         assert.deepStrictEqual(heard, [
-          { _tag: 'PlanWindows', windows: [{ kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z' }] },
+          {
+            _tag: 'SessionUsage',
+            read: { kind: 'windows', windows: [{ kind: 'monthly', usedPercent: 40, resetsAt: '2026-11-01T00:00:00.000Z' }] },
+          },
         ])
       }),
     )
 
-    it.live('says nothing, and fails no turn, where it refuses or has none', () =>
+    it.live('says it named none, or couldn’t say, and fails no turn', () =>
       Effect.gen(function* () {
-        assert.deepStrictEqual((yield* after()).heard, [])
-        assert.deepStrictEqual((yield* after(() => ({ status: 'unavailable', budget: null }))).heard, [])
+        const none: SessionEvent[] = [{ _tag: 'SessionUsage', read: { kind: 'none' } }]
+        // One with no such request, then one with no budget to say.
+        assert.deepStrictEqual((yield* after()).heard, none)
+        assert.deepStrictEqual((yield* after(() => ({ status: 'unavailable', budget: null }))).heard, none)
+        const [failed] = (yield* after(() => {
+          throw new Error('Mistral answered 503')
+        })).heard
+        assert.strictEqual(failed?._tag === 'SessionUsage' ? failed.read.kind : undefined, 'failed')
       }),
     )
   })

@@ -96,6 +96,16 @@ export type UsageRead =
   | { readonly kind: 'failed'; readonly message: string }
 
 /**
+ * What an agent answered, asked what the account of a session it has open has used (the registry's `sessionUsage`): every
+ * window it has now, so one it no longer names is gone; `none` where it named no budget, which may be the model's or the
+ * key's doing as well as the plan's; or that it couldn't say, in its own words, for the log.
+ */
+export type SessionUsageRead =
+  | { readonly kind: 'windows'; readonly windows: ReadonlyArray<UsageWindow> }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'failed'; readonly message: string }
+
+/**
  * What a reading that failed says in Plan usage: one short line, in fixed words. Never the provider's answer, an address, a
  * status or an error's own words: those go to the log only.
  */
@@ -459,6 +469,8 @@ export const copilotUserUsage = (result: unknown, now: Date): UsageRead => {
  * The windows in what Vibe answers of the account a session runs on (`AccountView`): the month's Vibe Code allowance, and
  * the week inside it where Mistral has one. With pay-as-you-go on, use past them is billed, not stopped (`soft`). None
  * where it has no budget to say: a plan without the allowance, a key that may not read it, or a model that isn't Mistral's.
+ * One given with no reset never steers work (`soft`): only a turn reads it again, so all used it would hold every turn for
+ * good. Where it does stop work, the turn's own error says so.
  */
 export const vibeAccountWindows = (result: unknown): ReadonlyArray<UsageWindow> => {
   const budget = record(record(result)?.budget)
@@ -471,7 +483,7 @@ export const vibeAccountWindows = (result: unknown): ReadonlyArray<UsageWindow> 
         kind,
         usedPercent: Math.min(100, Math.max(0, used)),
         ...(Number.isNaN(at) ? {} : { resetsAt: new Date(at).toISOString() }),
-        ...(budget.payg_enabled === true ? { soft: true } : {}),
+        ...(budget.payg_enabled === true || Number.isNaN(at) ? { soft: true } : {}),
       },
     ]
   }

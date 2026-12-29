@@ -20,6 +20,8 @@ import {
   readOpenCodeCredentials,
   readOpenCodeGoUsage,
   resolveOpenCodeCredential,
+  type SessionEvent,
+  type SessionUsageRead,
   type UsageAccount,
   usageFailureOf,
   usagePairs,
@@ -61,17 +63,18 @@ import { type Stage, type Warned, warnedKey, warnedOf, warning } from './signInE
  *   endpoint where that can't answer.
  * - Copilot CLI: the server its SDK drives, asked in the account's home for
  *   its premium requests, on a timer only while the account works. Built from
- *   the SDK's types and not yet seen against a real account, so where it can't
- *   answer, as for anything else it says, the account says calmly why it has
- *   no reading, as before it was asked; and Copilot works on past its month,
- *   so the month is shown and never steers work (`soft`).
+ *   the SDK's types and not yet seen against a real account. An answer with no
+ *   quota says calmly why it has no reading; where it can't answer, what was
+ *   last read stays, as old. Copilot works on past its month, so the month is
+ *   shown and never steers work (`soft`).
  * - Kimi Code and Grok Build: their providers' usage endpoints, with the
  *   account's own sign-in.
  * - Qwen Code: a Qwen subscription's credits, from its endpoint, the same way; a key says nothing until it runs out.
  * - GitHub Copilot, which Althar connects to itself: GitHub's own answer about the account, asked by that connection
  *   with the sign-in Althar keeps (`Copilot.usage`).
  * - Mistral Vibe: what it answers of its account in a session Althar has open, asked as each turn ends and heard as Claude
- *   Code's is. Never a session opened to ask, which would start the person's own MCP servers.
+ *   Code's is, but for being all of its windows each time, or that it couldn't say: what was heard before stays, as old.
+ *   Never a session opened to ask, which would start the person's own MCP servers.
  * - OpenCode: its own listing of the account's sign-ins tells plan from key
  *   per provider. OpenCode Go, a plan with limits, is read from OpenCode's
  *   own server in the account's home, through its OpenCode Console sign-in;
@@ -140,6 +143,21 @@ interface Held {
   /** For an agent whose providers each have a sign-in (OpenCode): how each listed is paid, unknown where Althar can't tell. */
   readonly providers?: Readonly<Record<string, 'plan' | 'key' | 'unknown'>>
 }
+
+/** What a session said of its account: windows that moved, each in place of its own, or all it answered when it was asked. */
+export type Said = ReadonlyArray<UsageWindow> | SessionUsageRead
+
+/** What a session's event says of its account's usage, if anything. */
+export const saidOf = (event: SessionEvent): Said | undefined =>
+  event._tag === 'SessionUsage'
+    ? event.read
+    : event._tag === 'PlanWindows'
+      ? event.windows
+      : event._tag === 'ContextUsage'
+        ? event.planWindows
+        : undefined
+
+const isWindows = (said: Said): said is ReadonlyArray<UsageWindow> => Array.isArray(said)
 
 const keyOf = (window: UsageWindow) => (window.label === undefined ? window.kind : `${window.kind}:${window.label}`)
 
@@ -223,7 +241,7 @@ export class PlanUsage extends Context.Service<
      * The windows an agent reported on a session of the account, from one event. `signIn` is the sign-in its session started on
      * (`signInNow`): once another has taken its place, they are someone else's, and dropped. The one now, where not given.
      */
-    readonly heard: (accountId: string, agentId: string, windows: ReadonlyArray<UsageWindow>, signIn?: number) => Effect.Effect<void, never>
+    readonly heard: (accountId: string, agentId: string, said: Said, signIn?: number) => Effect.Effect<void, never>
     /** Which of the account's sign-ins it is on, by how many times that has changed this run. */
     readonly signInNow: (accountId: string) => Effect.Effect<number>
     /**
@@ -464,6 +482,14 @@ export class PlanUsage extends Context.Service<
             Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not read an account limit', cause), true)),
           )
 
+        /* What failed, in its own words, to the log only: the person is shown a short line (`usageSaid`). Once per change, as reads repeat. */
+        const logFailed = (agentId: string, accountId: string, raw: string | undefined) =>
+          Effect.gen(function* () {
+            if (raw === undefined || raw === '' || failures.get(accountId) === raw) return
+            failures.set(accountId, raw)
+            yield* Effect.logWarning('A usage reading failed').pipe(Effect.annotateLogs({ agent: agentId, account: accountId, error: raw }))
+          })
+
         /* Reads one account from its agent's source and keeps what it said; `onDemand` where steering wants it read again, whatever a session said lately. */
         const readAccount = (account: Account, onDemand = false, afterLimit = false, refreshListing = false) =>
           Effect.gen(function* () {
@@ -518,15 +544,7 @@ export class PlanUsage extends Context.Service<
             // Its status says plan, but the sign-in its usage is read with isn't where its agent keeps it: what was heard stays,
             // and an agent whose sessions say their windows says them after its next turn.
             const unfound = fault('no_data_yet', way === 'sessions' ? usageSaid.afterTurn : usageSaid.noSignIn)
-            /* What failed, in its own words, to the log only: the person is shown a short line (`usageSaid`). Once per change, as reads repeat. */
-            const logFailure = (raw: string | undefined) =>
-              Effect.gen(function* () {
-                if (raw === undefined || raw === '' || failures.get(account.id) === raw) return
-                failures.set(account.id, raw)
-                yield* Effect.logWarning('A usage reading failed').pipe(
-                  Effect.annotateLogs({ agent: definition.id, account: account.id, error: raw }),
-                )
-              })
+            const logFailure = (raw: string | undefined) => logFailed(definition.id, account.id, raw)
             /* What a source read, kept; on a plan, where that is known by the reading alone (an agent whose status can't say). */
             const read = (
               usage: {
@@ -633,11 +651,10 @@ export class PlanUsage extends Context.Service<
               // Its own channel read the plan's windows: it is on that plan, whether or not its status can say (Copilot's can't).
               if (asked.kind === 'usage') return yield* read(asked.usage, 'plan')
               if (asked.kind === 'failed') yield* logFailure(asked.message)
-              // Where its plan says why it has no reading beside its channel (Copilot's, whose answer is built from its SDK's
-              // types and not yet seen against a real account), anything else it says is that, calmly, as before it was
-              // asked: never a fault, whatever failed. Why it failed goes to the log.
+              // Answered with no quota, where its plan says why it may have none (Copilot's): that, calmly. One that couldn't
+              // answer says nothing of the plan, so what was last read stays, as old.
               const why = pair === undefined ? null : noReadingOf(pair)
-              if (why !== null) return yield* keep(account.id, { ...key, paidBy: 'plan', noReading: why })
+              if (asked.kind === 'none' && why !== null) return yield* keep(account.id, { ...key, paidBy: 'plan', noReading: why })
               if (asked.kind === 'none')
                 return yield* keep(account.id, fault('no_data_yet', `${definition.name} reported no plan window for this account.`))
               const failure = usageFailureOf(asked.message)
@@ -675,9 +692,12 @@ export class PlanUsage extends Context.Service<
                 !(yield* limited(account.id))
               )
                 return
-              // With no endpoint, what its sessions said is all there is; until one has, why there is nothing.
+              // With no endpoint, what its sessions said is all there is, that one couldn't say included; until one has, why
+              // there is nothing.
               if (pair === undefined || endpoint === undefined)
-                return windows.length > 0 || pair === undefined ? undefined : yield* keep(account.id, unreadable)
+                return windows.length > 0 || before?.fault?.kind === 'unreachable' || pair === undefined
+                  ? undefined
+                  : yield* keep(account.id, unreadable)
               return yield* fromEndpoint(endpoint.id, pair.provider, unfound)
             }
             if (lists) {
@@ -1055,29 +1075,52 @@ export class PlanUsage extends Context.Service<
                   yield* hydrate
                   const signIn = from ?? (yield* signInNow(accountId))
                   if ((yield* signInNow(accountId)) !== signIn) return
+                  const before = held.get(accountId)
+                  const at = yield* timestamp
+                  const keep = (next: Held) =>
+                    writes.withPermits(1)(
+                      Effect.gen(function* () {
+                        if ((yield* signInNow(accountId)) === signIn) yield* keepUsage(accountId, next)
+                      }),
+                    )
+                  if (!isWindows(said) && said.kind !== 'windows') {
+                    // It had no budget to say, and none was heard before: nothing to call old.
+                    if (said.kind === 'none' && (before?.windows.length ?? 0) === 0) return
+                    if (said.kind === 'failed') yield* logFailed(agentId, accountId, said.message)
+                    const failure = said.kind === 'failed' ? usageFailureOf(said.message) : { signedOut: false, said: usageSaid.unknown }
+                    yield* keep(
+                      failure.signedOut
+                        ? signedOut(agentId, before)
+                        : {
+                            agentId,
+                            source: before?.source ?? null,
+                            plan: before?.plan ?? null,
+                            windows: before?.windows ?? [],
+                            observedAt: before?.observedAt ?? null,
+                            fault: { kind: 'unreachable', message: failure.said },
+                            ...(before?.lapsed === true ? { lapsed: true as const } : {}),
+                          },
+                    )
+                    return yield* tellSoon
+                  }
+                  const windows = isWindows(said) ? said : said.windows
                   const saying = (sayings.get(accountId) ?? 0) + 1
                   sayings.set(accountId, saying)
                   const byWindow = saidIn.get(accountId) ?? new Map<string, number>()
-                  for (const window of said) byWindow.set(keyOf(window), saying)
+                  for (const window of windows) byWindow.set(keyOf(window), saying)
                   saidIn.set(accountId, byWindow)
-                  const before = held.get(accountId)
-                  const at = yield* timestamp
-                  // Each window said replaces its own, and the others stay as last said, each with when it was.
-                  const named = new Set(said.map(keyOf))
-                  const windows = [...(before?.windows ?? []).filter((each) => !named.has(keyOf(each))), ...dated(said, at)]
-                  yield* writes.withPermits(1)(
-                    Effect.gen(function* () {
-                      if ((yield* signInNow(accountId)) !== signIn) return
-                      yield* keepUsage(accountId, {
-                        agentId,
-                        source: 'acp_extension',
-                        plan: before?.plan ?? null,
-                        windows,
-                        observedAt: at,
-                        fault: null,
-                      })
-                    }),
-                  )
+                  // Each window said replaces its own, and the others stay as last said, each with when it was; asked for all
+                  // of them, one it no longer names is gone.
+                  const named = new Set(windows.map(keyOf))
+                  const others = isWindows(said) ? (before?.windows ?? []).filter((each) => !named.has(keyOf(each))) : []
+                  yield* keep({
+                    agentId,
+                    source: 'acp_extension',
+                    plan: before?.plan ?? null,
+                    windows: [...others, ...dated(windows, at)],
+                    observedAt: at,
+                    fault: null,
+                  })
                   yield* tellSoon
                 }),
               )

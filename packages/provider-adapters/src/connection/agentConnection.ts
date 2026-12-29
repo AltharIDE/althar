@@ -26,6 +26,7 @@ import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, ty
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
 import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
+import type { SessionUsageRead } from '../usage/usage'
 import { type AgentDefinition, type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
 /*
@@ -1117,16 +1118,29 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         let unsynced: string | undefined
 
         const sessionUsage = options.sessionUsage
-        /** Asks what the session's account has used, which spends nothing, and says its windows as heard. */
+        /**
+         * Asks what the session's account has used, which spends nothing, and says what it answered, or that it couldn't: what
+         * was heard before is old then. An agent that has gone answered nothing of the account; one with no such request has none.
+         */
         const askUsage = (usage: NonNullable<AgentDefinition['sessionUsage']>) =>
           call(usage.method, (signal) =>
             connection.agent.request<unknown>(usage.method, { sessionId }, { cancellationSignal: signal }),
           ).pipe(
             Effect.timeout(Duration.seconds(15)),
-            Effect.flatMap((answer) => {
+            Effect.map((answer): SessionUsageRead => {
               const windows = usage.windows(answer)
-              return windows.length === 0 ? Effect.void : deliver({ _tag: 'PlanWindows', windows })
+              return windows.length === 0 ? { kind: 'none' } : { kind: 'windows', windows }
             }),
+            Effect.catch((error): Effect.Effect<SessionUsageRead | undefined> =>
+              Effect.succeed(
+                error._tag === 'AgentExited'
+                  ? undefined
+                  : error._tag === 'AgentRequestFailed' && error.failure === 'invalid_request'
+                    ? { kind: 'none' }
+                    : { kind: 'failed', message: error._tag === 'TimeoutError' ? `${usage.method} didn’t answer in time.` : error.message },
+              ),
+            ),
+            Effect.flatMap((read) => (read === undefined ? Effect.void : deliver({ _tag: 'SessionUsage', read }))),
             Effect.ignoreCause,
           )
 
@@ -1207,7 +1221,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
                 yield* Queue.end(turn.queue)
               }),
             )
-            // Beside the turn, never holding its end: one that can't say leaves what was last heard.
+            // Beside the turn, never holding its end.
             if (sessionUsage !== undefined) yield* Effect.forkScoped(askUsage(sessionUsage))
           })
 

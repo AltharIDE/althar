@@ -8,7 +8,7 @@ import type { Classified } from '../failures/failures'
 import { type AgentCommand, commandsAmong, type SeenSkill, skillLoadedBy, skillsAmong } from '../servers/skills'
 import type { SyncedAgent } from '../servers/agentServers'
 import { serverOfCall, serverStatusOf, type ServerStatus } from '../servers/serverStatus'
-import { claudeRateLimitWindows, record, type UsageWindow } from '../usage/usage'
+import { claudeRateLimitWindows, record, type SessionUsageRead, type UsageWindow } from '../usage/usage'
 import { altharToolOf, anyMcpCallOf, type McpCall, mcpCallOf } from '../servers/mcpCalls'
 import { parentOf, subAgentOf, type SubAgentCall, type WebCall, webCallOf } from './activity'
 
@@ -192,6 +192,8 @@ export type SessionEvent =
     }
   /** Plan windows with no context figure to go with them (`usage_update` below): the context is as it was. */
   | { readonly _tag: 'PlanWindows'; readonly windows: ReadonlyArray<UsageWindow> }
+  /** What the agent answered of the session's account, asked as a turn ended (`sessionUsage`): all of it, not one window that moved. */
+  | { readonly _tag: 'SessionUsage'; readonly read: SessionUsageRead }
   | { readonly _tag: 'OptionsChanged'; readonly options: ReadonlyArray<ConfigOption> }
   /** The mode changed. `byAgent` when Althar didn't ask for it, such as a plan session leaving plan mode. */
   | { readonly _tag: 'ModeChanged'; readonly modeId: string; readonly byAgent: boolean }

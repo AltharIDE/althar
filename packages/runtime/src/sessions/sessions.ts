@@ -60,7 +60,7 @@ import { Live, type TurnStopper } from '../store/instance/live'
 import { noteServerStatus } from '../agents/tools/mcpHealth'
 import { BETWEEN_AGENTS_MS } from '../workspace/tasks/needsYou'
 import { Permissions } from '../policy/permissions/permissions'
-import { PlanUsage } from '../agents/accounts/planUsage'
+import { PlanUsage, saidOf } from '../agents/accounts/planUsage'
 import { Policies } from '../policy/policies'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
 import { Questions } from '../policy/permissions/questions'
@@ -561,13 +561,13 @@ export class Sessions extends Context.Service<
         }).pipe(Effect.orElseSucceed(() => undefined))
 
       const heardPlan = (running: Running, event: SessionEvent) => {
-        const windows = event._tag === 'PlanWindows' ? event.windows : event._tag === 'ContextUsage' ? event.planWindows : undefined
+        const said = saidOf(event)
         return Effect.andThen(
           Effect.andThen(heardServer(event), heardCost(running, event)),
-          windows === undefined
+          said === undefined
             ? Effect.void
             : Effect.asVoid(
-                Effect.forkIn(planUsage.heard(running.account.id, running.entry.definition.id, windows, running.signIn), sessionsScope),
+                Effect.forkIn(planUsage.heard(running.account.id, running.entry.definition.id, said, running.signIn), sessionsScope),
               ),
         )
       }
