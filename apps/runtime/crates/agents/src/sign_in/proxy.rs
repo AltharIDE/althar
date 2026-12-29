@@ -69,9 +69,8 @@ async fn by_settings(spawner: &dyn Spawner) -> bool {
     const SAYS_WITHIN: Duration = Duration::from_secs(5);
     let command = Command::new("/usr/sbin/scutil").args(["--proxy"]);
     let started = spawner.start(command.with_env_of_this_process());
-    let stopper = started.stopper();
-    let Ok(ended) = tokio::time::timeout(SAYS_WITHIN, started.ended()).await else {
-        stopper.stop();
+    let time = || tokio::time::sleep(SAYS_WITHIN);
+    let Some(ended) = started.ended_within(time).await else {
         return true;
     };
     ended.code != Some(0) || BY_SETTINGS.test(&ended.stdout)

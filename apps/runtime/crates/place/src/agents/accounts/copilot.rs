@@ -278,13 +278,13 @@ impl CopilotAccounts {
             return Ok(kept.credential());
         }
         // Work of its own: GitHub ends the old sign-in as it gives the new one, so whoever asked may let go (a turn is
-        // stopped) and the new one is kept all the same.
+        // stopped, Althar quits) and the new one is kept all the same.
         let (own, id) = (self.clone(), account_id.to_owned());
         let renewing = async move { own.0.locks.with_lock(&id, own.renewed(&id)).await };
         let CopilotParts {
             background, scope, ..
         } = &self.0.parts;
-        let work = background.fork("CopilotAccounts.renew", scope, renewing);
+        let work = background.finish("CopilotAccounts.renew", scope, renewing);
         let renewed = work.join().await.done();
         renewed.unwrap_or_else(|| Err(failed(NOT_RENEWED)))
     }
@@ -294,6 +294,10 @@ impl CopilotAccounts {
         let (mut kept, good) = self.signed_in(account_id).await?;
         if good {
             return Ok(kept.credential());
+        }
+        // Its turn came as Althar stops: the sign-in there is stays good for the next start.
+        if self.0.parts.scope.is_closed() {
+            return Err(failed(NOT_RENEWED));
         }
         let renewing = kept.token.refresh_token.take();
         let renewing = renewing.filter(|one| !one.is_empty());

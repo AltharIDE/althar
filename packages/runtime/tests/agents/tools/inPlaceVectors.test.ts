@@ -12,8 +12,8 @@ import { editInPlace } from '../../../src/agents/tools/mcpSync'
 /*
  * An agent's file edited in place (OpenCode's `opencode.json`), for the Rust to leave the same bytes with the same modes
  * (apps/runtime/crates/agents/tests/agents/vectors/in_place.rs): a server added, set over, and taken out, in files laid out
- * every way a person might, their comments, unknown fields and line ends among them. What the Rust refuses to write and
- * this doesn't, a file that isn't JSON, is said in the Rust's own tests.
+ * every way a person might, their comments, unknown fields and line ends among them; and a file that isn't JSON, or isn't
+ * text, left as it is.
  */
 
 const FILE = new URL('../../../../../apps/runtime/crates/agents/tests/vectors/inPlace.json', import.meta.url)
@@ -78,6 +78,13 @@ const PLACES: Readonly<Record<string, Tree>> = {
   },
   'a folder in its place': { 'config/opencode/opencode.json': { folder: true } },
   'a file for its folder': { 'config/opencode': 'a file' },
+  'a file with nothing in it': { 'config/opencode/opencode.json': '' },
+  'one cut short': { 'config/opencode/opencode.json': '{"mcp":{"a":1}' },
+  'two values': { 'config/opencode/opencode.json': '{} {}' },
+  'a comment between two digits': { 'config/opencode/opencode.json': '{"a":1/**/2}' },
+  'a comma alone': { 'config/opencode/opencode.json': '{,}' },
+  'a merge half done': { 'config/opencode/opencode.json': '{\n<<<<<<< ours\n"mcp":{}\n}' },
+  'bytes that are no text': { 'config/opencode/opencode.json': { bytes: '//8=' } },
 }
 
 describe('an agent’s file edited in place, for the Rust', () => {
@@ -95,7 +102,8 @@ describe('an agent’s file edited in place, for the Rust', () => {
             editInPlace(join(root, 'config/opencode/opencode.json'), keeps, name, value)
           } catch (error) {
             const { code, message } = error as NodeJS.ErrnoException
-            return { refused: code === undefined ? message : 'the system', left: read(root) }
+            const system = code !== undefined || message.endsWith('isn’t a file.')
+            return { refused: system ? 'the system' : message.replaceAll(root, '<root>'), left: read(root) }
           }
           return { left: read(root) }
         } finally {

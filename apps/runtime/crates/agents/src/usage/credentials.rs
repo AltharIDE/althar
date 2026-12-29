@@ -128,11 +128,8 @@ pub(super) fn security(spawner: Arc<dyn Spawner>) -> KeychainRead {
                 .args(["find-generic-password", "-s", &service, "-w"])
                 .with_env_of_this_process();
             let started = spawner.start(command);
-            let stopper = started.stopper();
-            let Ok(ended) = tokio::time::timeout(PRINTS_WITHIN, started.ended()).await else {
-                stopper.stop();
-                return None;
-            };
+            let time = || tokio::time::sleep(PRINTS_WITHIN);
+            let ended = started.ended_within(time).await?;
             let printed = ended.error.is_none() && ended.code == Some(0) && !ended.over;
             let said = !althar_kit::js::trim(&ended.stdout).is_empty();
             (printed && said).then(|| Secret::new(ended.stdout))

@@ -20,9 +20,9 @@ use crate::commanded::Commanded;
 use crate::commands::{Gives, Request, cause};
 use crate::errors::not_yet_served;
 use crate::{
-    Services, accounts, devices, folders, home, keeps, launches, marks, models, plans, presets,
-    projects, repositories, rules as project_rules, search, settings, task_folders, tasks, threads,
-    workspace,
+    Services, accounts, connections, devices, folders, home, keeps, launches, marks, models, plans,
+    presets, projects, repositories, rules as project_rules, search, settings, task_folders, tasks,
+    threads, workspace,
 };
 
 /// The API, as far as it is served.
@@ -258,6 +258,21 @@ served! {
     command SaveAcpConnection gives() => models::save_acp_connection;
     command CheckAcpConnection gives() => models::check_acp_connection;
     command RemoveAcpConnection gives() => models::remove_acp_connection;
+    answer ListConnections => connections::list_connections;
+    command StartSignIn gives() => connections::start_sign_in;
+    answer GetSignIn => connections::get_sign_in;
+    command CancelSignIn => connections::cancel_sign_in;
+    command ConnectToken gives("id", "product", "login", "key", "name", "webUrl", "account", "auth", "state", "workspace") => connections::connect_token;
+    answer GetConnectGuide => connections::get_connect_guide;
+    answer FindServer => connections::find_server;
+    command ConnectCli gives("id", "product", "login", "key", "name", "webUrl", "account", "auth", "state", "workspace") => connections::connect_cli;
+    answer CheckConnection => connections::check_connection;
+    command Disconnect => connections::disconnect;
+    answer ListHostRepositories => connections::list_host_repositories;
+    answer ReadHostReach => connections::read_host_reach;
+    answer ListRepositoryOwners => connections::list_repository_owners;
+    answer ListContainers => connections::list_containers;
+    answer ListIssues => connections::list_issues;
     stream Watch => workspace::watch;
     stream WatchFrom => workspace::watch_from;
     stream WatchLive => workspace::watch_live;

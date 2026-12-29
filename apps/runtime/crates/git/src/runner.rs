@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use althar_kit::background::{AfterOpen, after_open, startup};
 use althar_kit::clock::SharedClock;
-use althar_kit::machine::spawner::{Command, Ended, Spawner, Stopper, reaches_remote};
+use althar_kit::machine::spawner::{Command, Ended, Spawner, reaches_remote};
 
 use crate::environment::{Environment, Variables};
 use crate::failure::{Ending, GitFailed, GitFailure, System, no_git};
@@ -238,20 +238,6 @@ impl Answer {
             stdout: ended.stdout,
             stderr: ended.stderr,
             failure,
-        }
-    }
-}
-
-/// Stops a git command still under way as whoever waits on it leaves.
-struct StopsUnlessEnded {
-    stopper: Stopper,
-    ended: bool,
-}
-
-impl Drop for StopsUnlessEnded {
-    fn drop(&mut self) {
-        if !self.ended {
-            self.stopper.stop();
         }
     }
 }
@@ -498,17 +484,10 @@ impl Git {
             network: reaches_remote(&run.args),
             base64: run.base64,
         });
-        let mut stops = StopsUnlessEnded {
-            stopper: started.stopper(),
-            ended: false,
-        };
         let time_up = self.shared.clock.sleep(run.timeout);
         tokio::select! {
             biased;
-            ended = started.ended() => {
-                stops.ended = true;
-                Answer::of(ended)
-            }
+            ended = started.ended() => Answer::of(ended),
             () = time_up => Answer {
                 stdout: String::new(),
                 stderr: String::new(),

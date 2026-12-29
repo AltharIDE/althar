@@ -6,6 +6,8 @@ mod accounts;
 mod agent_words;
 mod commanded;
 pub mod commands;
+mod connection_words;
+mod connections;
 mod devices;
 pub mod errors;
 mod folders;
@@ -36,6 +38,7 @@ use althar_kit::background::AfterOpen;
 use althar_protocol::Caller;
 use althar_record::Ledger;
 use althar_rt_place::agents::services::AgentServices;
+use althar_rt_place::connections::Connections;
 use althar_rt_place::going::Going;
 use althar_rt_place::policy::permissions::Permissions;
 use althar_rt_place::policy::revisions::Policies;
@@ -105,6 +108,8 @@ pub struct Services {
     pub setups: Setups,
     /// Finished tasks' folders, removed to free the disk.
     pub cleanup: Cleanup,
+    /// The person's connections to code hosts and trackers.
+    pub connections: Connections,
     /// The folders granted this launch.
     pub folders: GrantedFolders,
     /// What the person's work runs on this computer, told as what it runs for goes.
