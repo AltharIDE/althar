@@ -7,6 +7,7 @@ import { holds, scenarios } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { vi } from 'vitest'
 
 import { Busy } from '../../../src/workflow/busy/busy'
 import type { BusyOptions } from '../../../src/store/instance/config'
@@ -20,7 +21,22 @@ import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
-import { atReset, items, later, onTestClock, repository, runtime, until, withWork } from '../../support/support'
+import { atReset, items, later, onTestClock, repository, roundsOf, runtime, settle, until, withWork } from '../../support/support'
+
+/** What a launch waits out before its recovery marks the steps a restart stopped: nothing, but where a test holds it. */
+const recovery = vi.hoisted(() => ({ heldBy: undefined as Effect.Effect<void> | undefined }))
+vi.mock('../../../src/workflow/runs/recovery', async (original) => {
+  const actual = await original<typeof import('../../../src/workflow/runs/recovery')>()
+  const { Effect } = await import('effect')
+  return {
+    ...actual,
+    makeRunRecovery: (...args: Parameters<typeof actual.makeRunRecovery>) =>
+      Effect.andThen(
+        Effect.suspend(() => recovery.heldBy ?? Effect.void),
+        actual.makeRunRecovery(...args),
+      ),
+  }
+})
 
 /*
  * Work waiting for a place among the agents at work (workflow/busy/busy.ts), where
@@ -204,10 +220,28 @@ describe('a turn Althar’s word waited for when it stopped', () => {
         return { first, second, turns: (yield* turnsOn(first.threadId)).length }
       }).pipe(Effect.provide(oneAtOnce({}, file, leads)))
 
+      // The launch's recovery is held until Busy's loop has settled: a look that came before the second's step waits again
+      // would know only the first's turn, and give it the one place.
+      const starts: Array<string> = []
+      let held = 0
+      recovery.heldBy = Effect.gen(function* () {
+        yield* settle()
+        // What a look starts is forked in its round, so it has begun by the turn after the round is over.
+        yield* Effect.yieldNow
+        held += 1
+        assert.deepStrictEqual(starts, [], 'Busy started what waited before the launch’s recovery')
+        assert.strictEqual(yield* roundsOf('Busy.look'), 0, 'Busy looked at what waits before the launch’s recovery')
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(() => void (recovery.heldBy = undefined)))
+
       yield* Effect.gen(function* () {
         const tasks = yield* Tasks
         const { first, second, turns } = before
+        assert.strictEqual(held, 1)
         yield* until(attempts(second.taskId), (rows) => rows.at(-1)?.state === 'running')
+        // The step that had the place has it again, and the first's turn still waits for one.
+        assert.deepStrictEqual(starts, [second.taskId])
+        assert.isNotNull(yield* waitsOn(first.threadId))
         yield* tasks.stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: second.taskId })
         yield* until(turnsOn(first.threadId), (rows) => rows.length === turns + 1 && rows.at(-1)?.state === 'delivered')
         assert.isNull(yield* waitsOn(first.threadId))
@@ -215,7 +249,7 @@ describe('a turn Althar’s word waited for when it stopped', () => {
         const answered = yield* until(turnsOn(first.threadId), (rows) => rows.length === turns + 1 && rows.at(-1)?.state === 'completed')
         assert.include(answered.at(-1)?.prompt, 'Look again.')
         assert.isNull(yield* waitsOn(first.threadId))
-      }).pipe(Effect.provide(oneAtOnce({}, file, leads)))
+      }).pipe(Effect.provide(oneAtOnce({ starting: (taskId) => Effect.sync(() => void starts.push(taskId)) }, file, leads)))
     }),
   )
 })

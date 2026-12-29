@@ -1415,10 +1415,11 @@ export class Busy extends Context.Service<
       const background = yield* Background
       yield* background.run('Busy.look', (loop) =>
         Effect.gen(function* () {
-          // It looks first, then waits: what wakes it meanwhile is its work already. Its first look waits for the launch to
-          // be up, when every source of what waits is read and what a restart stopped waits again (`launched`).
-          yield* loop.claim(wakes)
+          // Its first look waits for the launch to be up, when every source of what waits is read and what a restart stopped
+          // waits again (`launched`): until then, what wakes it is no work of its own yet, so it is settled.
           yield* loop.take(up)
+          // It looks first, then waits: what wakes it meanwhile is its work already.
+          yield* loop.claim(wakes)
           for (;;) {
             const still = yield* loop.round(
               look.pipe(
