@@ -1654,7 +1654,7 @@
       "owed": "Items of every kind, whole or not, are held as a thread's pages show them (apps/runtime/compare/threads.test.ts, over apps/runtime/compare/odd.ts), not case by case."
     },
     "packages/runtime/tests/read/queries/threadPlans.test.ts": {
-      "owed": "Which indexes each read of a thread finds its rows by isn't held: the Rust's statements are the TypeScript's but where they are joined."
+      "owed": "A task's thread is held, by apps/runtime/compare/threadPlans.test.ts, over the statements the runtime says it ran: the coordinator's isn't read here yet (R4)."
     },
     "packages/runtime/tests/read/usage/spending.test.ts": {
       "rust": ["apps/runtime/crates/read/src/thread/spending/vectors.rs"],

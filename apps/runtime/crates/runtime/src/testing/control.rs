@@ -30,12 +30,27 @@ const SETTLES_WITHIN: Duration = Duration::from_secs(60);
 #[serde(tag = "do", rename_all = "lowercase")]
 enum Ask {
     Settle,
-    Tick { r#loop: String },
-    Advance { ms: i64 },
-    Trim { log: String },
-    Jump { log: String },
-    Project { path: String },
-    Ids { seed: String },
+    Tick {
+        r#loop: String,
+    },
+    Advance {
+        ms: i64,
+    },
+    Trim {
+        log: String,
+    },
+    Jump {
+        log: String,
+    },
+    Project {
+        path: String,
+    },
+    Ids {
+        seed: String,
+    },
+    /// The statements the screens' reader ran since last asked, a JSON list: only this runtime is asked it, by
+    /// apps/runtime/compare/threadPlans.test.ts.
+    Statements,
 }
 
 /// Why something asked couldn't be done, in words for whoever reads the harness's failure.
@@ -125,6 +140,9 @@ async fn done(
                 .ledger()
                 .write(None, move |writing| jump(writing, &log, &kept));
             jumped.await?;
+        }
+        Ask::Statements => {
+            return Ok(Some(serde_json::to_string(&althar_record::heard::heard())?));
         }
         Ask::Project { path } => return Ok(Some(opened(runtime, path).await?)),
     }

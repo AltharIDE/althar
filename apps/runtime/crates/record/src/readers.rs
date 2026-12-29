@@ -89,6 +89,8 @@ pub(crate) struct Readers {
 
 /// A lane's thread's connection, opened at its first read and again after one that panicked.
 struct Reader {
+    #[cfg(feature = "heard")]
+    lane: Lane,
     readers: Readers,
     connection: Option<Connection>,
     opened: u64,
@@ -98,7 +100,12 @@ impl Reader {
     fn connection(&mut self) -> rusqlite::Result<(&Connection, u64)> {
         if self.connection.is_none() {
             let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-            let connection = Connection::open_with_flags(&self.readers.filename, flags)?;
+            #[cfg_attr(not(feature = "heard"), expect(unused_mut))]
+            let mut connection = Connection::open_with_flags(&self.readers.filename, flags)?;
+            #[cfg(feature = "heard")]
+            if self.lane == Lane::Interactive {
+                crate::heard::hear(&mut connection)?;
+            }
             connection.busy_timeout(self.readers.busy_timeout)?;
             connection.execute_batch("PRAGMA query_only = ON")?;
             connection.set_prepared_statement_cache_capacity(self.readers.keep);
@@ -129,6 +136,8 @@ impl ReadLane {
             .name(format!("althar-record-{}", lane.name()))
             .spawn(move || {
                 let mut reader = Reader {
+                    #[cfg(feature = "heard")]
+                    lane,
                     readers,
                     connection: None,
                     opened: 0,
