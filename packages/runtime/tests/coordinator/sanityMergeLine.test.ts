@@ -340,41 +340,43 @@ describe('sanity pass: the merge line and queue', () => {
     })
   })
 
-  it.live('keeps an uncertain accepted merge in its slot after a restart and the flight timeout', () => {
+  it.live('one accepted that never lands holds its slot while it may, is asked for once more, and then lets the next go', () => {
     const { service, pull } = host()
     const { working } = hosted(['meridian', 'api'])
     const database = join(mkdtempSync(join(tmpdir(), 'althar-flight-')), 'althar.db')
     const keychain = new Map<string, string>()
     service.landLater()
-    const first = pull('Merge accepted, answer not settled').number
+    const first = pull('Merge accepted, never landed').number
     const second = pull('Must wait').number
+    const merged = () => service.merged.map((one) => one.number)
+    /** As though it was asked for longer ago than it may land in. */
+    const longAgo = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE observations SET observed_at = '2000-01-01T00:00:00.000Z' WHERE subject_type = 'merge_line' AND kind = 'merging'`
+      yield* sql`UPDATE mutation_receipts SET created_at = '2000-01-01T00:00:00.000Z' WHERE operation = 'merge_pull_request'`
+    })
     return Effect.gen(function* () {
       const access = yield* Effect.gen(function* () {
         const access = yield* opened(working)
         const message = yield* turn(access, 'person')
         yield* merge(access, { pull_request: `#${first}`, head: `head-${first}`, message })
-        const sql = yield* SqlClient.SqlClient
-        yield* sql`UPDATE observations SET observed_at = '2000-01-01T00:00:00.000Z' WHERE subject_type = 'merge_line' AND kind = 'merging'`
+        assert.match(yield* merge(access, { pull_request: `#${second}`, head: `head-${second}`, message }), /2nd in line/)
         return access
       }).pipe(Effect.provide(layer(service, database, keychain)))
       yield* Effect.gen(function* () {
+        const errands = yield* errandsOf(access)
+        const [one, two] = [errands.get(first)?.id ?? '', errands.get(second)?.id ?? '']
         yield* sweep(access)
-        const firstErrand = (yield* errandsOf(access)).get(first)?.id ?? ''
-        assert.match(yield* takeStep(access, firstErrand), /has not confirmed|slot stays held/)
-        const message = yield* turn(access, 'person', 'Merge #2 now')
-        assert.match(yield* merge(access, { pull_request: `#${second}`, head: `head-${second}`, message, now: true }), /merge in flight/)
-        assert.deepStrictEqual(
-          service.merged.map((one) => one.number),
-          [first],
-        )
-        service.mergeByHand(first)
-        yield* takeStep(access, firstErrand)
-        yield* sweep(access)
-        yield* takeStep(access, (yield* errandsOf(access)).get(second)?.id ?? '')
-        assert.deepStrictEqual(
-          service.merged.map((one) => one.number),
-          [first, second],
-        )
+        assert.match(yield* takeStep(access, one), /is merging: it is done once a read shows it landed/)
+        yield* longAgo
+        assert.match(yield* takeStep(access, one), /took the merge of PR #1/)
+        assert.deepStrictEqual(merged(), [first, first])
+        assert.match(yield* takeStep(access, two), /2nd in line/)
+        // Asked twice, and still open: it ends, and the next goes ahead.
+        yield* longAgo
+        assert.match(yield* takeStep(access, one), /was asked twice to merge PR #1 and it didn’t land/)
+        yield* takeStep(access, two)
+        assert.deepStrictEqual(merged(), [first, first, second])
       }).pipe(Effect.provide(layer(service, database, keychain)))
     })
   })
