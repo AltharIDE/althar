@@ -24,6 +24,7 @@ mod reaching;
 mod rows;
 mod saving;
 mod sign_ins;
+mod unfurling;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
