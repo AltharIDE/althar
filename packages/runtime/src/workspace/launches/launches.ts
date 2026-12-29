@@ -442,8 +442,17 @@ export class Launches extends Context.Service<
       const projects = yield* Effect.try(() => (existsSync(config.worktreeRoot) ? readdirSync(config.worktreeRoot) : [])).pipe(
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       )
-      for (const project of projects)
-        yield* cleanUp(join(config.worktreeRoot, project, BRANCH_COPIES), 'copies of branches earlier runs ran from')
+      for (const project of projects) {
+        const folder = join(config.worktreeRoot, project)
+        const inside = yield* Effect.orElseSucceed(
+          Effect.try(() => readdirSync(folder)),
+          (): ReadonlyArray<string> => [],
+        )
+        // And any set aside to go, as a runtime that removes them behind its window leaves them where it is stopped first.
+        for (const name of inside)
+          if (name === BRANCH_COPIES || name.startsWith(`${BRANCH_COPIES}-`))
+            yield* cleanUp(join(folder, name), 'copies of branches earlier runs ran from')
+      }
 
       const shown = (launch: Launch): ShownLaunch => ({
         id: launch.id,

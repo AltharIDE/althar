@@ -181,6 +181,18 @@ describe('running a branch or a pull request', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('removes the copies an earlier launch left, those it had set aside to go too, and nothing else there', () =>
+    Effect.gen(function* () {
+      const project = join(mkdtempSync(join(tmpdir(), 'althar-worktrees-')), 'meridian')
+      for (const name of ['.runs', '.runs-rt_1', '.run', '.runsheet', 'add-a-retry']) {
+        mkdirSync(join(project, name, 'copy'), { recursive: true })
+        writeFileSync(join(project, name, 'copy', 'serve.js'), 'serve\n')
+      }
+      yield* Effect.scoped(Layer.build(runtime(':memory:', {}, { worktreeRoot: join(project, '..') })))
+      assert.sameMembers(readdirSync(project), ['.run', '.runsheet', 'add-a-retry'])
+    }),
+  )
+
   it.effect('refuses a branch the remote hasn’t got, naming those like it, and leaves no copy', () =>
     Effect.gen(function* () {
       const launches = yield* Launches
