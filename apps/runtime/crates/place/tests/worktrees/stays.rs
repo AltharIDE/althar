@@ -82,6 +82,37 @@ async fn one_with_commits_on_no_branch_stays_too() {
     assert!(said(&on).await[0].contains("It has commits on no branch."));
 }
 
+/// A worktree keeps its submodules' repositories for itself, so they would go with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_whose_submodule_holds_what_is_nowhere_else_stays_as_a_running_task_moves() {
+    let cloning = ["-c", "protocol.file.allow=always", "submodule"];
+    for (committed, why) in [
+        (false, "library has uncommitted changes there."),
+        (true, "A submodule in it has commits pushed nowhere."),
+    ] {
+        let (stage, on, repo, tree) = unused(&[]).await;
+        let library = stage.root.join("library");
+        git(&repo, &["clone", "-q", ".", library.to_str().unwrap()]);
+        let add = ["add", "-q", library.to_str().unwrap(), "library"];
+        git(&tree, &[&cloning[..], &add].concat());
+        git(&tree, &["commit", "-q", "-m", "Use the library"]);
+        let inside = tree.join("library");
+        if committed {
+            git(&inside, &["commit", "-q", "--allow-empty", "-m", "Here"]);
+            git(&tree, &["commit", "-q", "-a", "-m", "Move it on"]);
+        } else {
+            write(&inside.join("README.md"), "changed\n");
+        }
+        let went = on
+            .call("moveToLocal", &[json!(TASK), Value::Null, Value::Null])
+            .await;
+        assert_eq!(went, Ok(json!({ "kind": "moved" })));
+        assert_eq!(git(&repo, &["branch", "--show-current"]), "althar/pay");
+        assert!(inside.join(".git").exists());
+        assert!(said(&on).await[1].contains(why));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_locked_one_stays() {
     let (_stage, on, repo, tree) = unused(&[]).await;

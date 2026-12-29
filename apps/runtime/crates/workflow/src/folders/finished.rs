@@ -26,6 +26,8 @@ pub struct Folder {
     /// Whether its agents wrote in it, as a worktree of the repository; else a copy they only read.
     pub writes: bool,
     pub repository: PathBuf,
+    /// The commit its work started from; none for one from before those were kept.
+    pub base_commit: Option<String>,
     /// Put back from removal, and not set up again yet.
     pub coming_back: bool,
 }
@@ -154,7 +156,7 @@ pub fn recorded(connection: &Connection, device_id: &str) -> Result<Recorded, Re
     )?;
     let folders = rows(
         connection,
-        "SELECT w.id, w.task_id, w.project_id, w.path, w.access = 'write', l.path,
+        "SELECT w.id, w.task_id, w.project_id, w.path, w.access = 'write', l.path, w.base_commit,
             (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL)
           FROM folders w
           JOIN tasks k ON k.id = w.task_id JOIN projects p ON p.id = k.project_id
@@ -174,7 +176,8 @@ pub fn recorded(connection: &Connection, device_id: &str) -> Result<Recorded, Re
                 path: row.get::<_, String>(3)?.into(),
                 writes: row.get(4)?,
                 repository: row.get::<_, String>(5)?.into(),
-                coming_back: row.get(6)?,
+                base_commit: row.get(6)?,
+                coming_back: row.get(7)?,
             })
         },
     )?;

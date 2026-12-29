@@ -104,14 +104,14 @@ async fn tear_down(
     let Some(teardown) = setups.teardown_of(&folder.id).await else {
         return Ok(());
     };
-    let before = git.uncommitted_files(&folder.path).await;
+    let before = git.uncommitted_whole(&folder.path).await;
     if setups.run_teardown(&teardown).await == Torn::Cut {
         return left("Althar stopped as it was torn down".to_owned());
     }
     if unreadable {
         return Ok(());
     }
-    let (before, now) = (before?, git.uncommitted_files(&folder.path).await?);
+    let (before, now) = (before?, git.uncommitted_whole(&folder.path).await?);
     let new = now.iter().filter(|file| !before.contains(file)).count();
     if new > 0 {
         return left(format!("{new} files changed in it as it was torn down"));

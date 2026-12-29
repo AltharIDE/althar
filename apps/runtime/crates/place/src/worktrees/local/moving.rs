@@ -152,6 +152,18 @@ impl Local {
         }
         let added = self.git.git(&spot.path, ["add", "-A"]).await;
         added.map_err(git_failed)?;
+        // What a submodule hasn't committed isn't the project's to commit: it stays where it is, and the worktree with it.
+        let staged = [
+            "diff",
+            "--cached",
+            "--name-only",
+            "--ignore-submodules=dirty",
+            "HEAD",
+        ];
+        let staged = self.git.git(&spot.path, staged).await;
+        if staged.map_err(git_failed)?.is_empty() {
+            return Ok(());
+        }
         let message = "Work in progress, as the task moved to Local";
         self.commit_as(spot, &spot.path, message).await
     }

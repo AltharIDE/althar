@@ -540,7 +540,7 @@ async fn another_checkout_in_a_worktrees_place_goes_only_by_hand() {
 }
 
 #[tokio::test]
-async fn a_submodules_commits_never_pushed_hold_a_folder() {
+async fn what_a_submodule_holds_that_is_nowhere_else_holds_a_folder() {
     let yard = Yard::new();
     let library = yard.home.root().join("library");
     repository(&library);
@@ -549,15 +549,25 @@ async fn a_submodules_commits_never_pushed_hold_a_folder() {
         &yard.repo,
         &["submodule", "add", "-q", named(&library), "lib"],
     );
-    git(&yard.repo, &["commit", "-q", "-m", "A library"]);
+    // Git is told to say nothing of what is in it.
+    let ignored = ["config", "-f", ".gitmodules", "submodule.lib.ignore", "all"];
+    git(&yard.repo, &ignored);
+    git(&yard.repo, &["commit", "-q", "-a", "-m", "A library"]);
     let at = yard.task(1, "pay");
     git(&at, &["submodule", "update", "-q", "--init"]);
     assert_eq!(yard.holds(1).await, None);
+    write(&at.join("lib/draft.md"), "draft\n");
+    yard.home.clock.advance(Duration::from_secs(3600)).await;
+    assert_eq!(yard.cleans().await, 0);
+    assert!(!yard.cleaned(1));
+    assert_eq!(yard.holds(1).await, held(FolderHold::Uncommitted, Some(1)));
+    fs::remove_file(at.join("lib/draft.md")).unwrap();
     git(
         &at.join("lib"),
         &["commit", "-q", "--allow-empty", "-m", "Not pushed"],
     );
-    git(&at, &["commit", "-q", "-a", "-m", "The library’s"]);
+    git(&at, &["add", "--force", "lib"]);
+    git(&at, &["commit", "-q", "-m", "The library’s"]);
     // What was measured is measured again once it is old.
     yard.home.clock.advance(Duration::from_secs(3600)).await;
     stays_until_told(&yard, 1, &at, held(FolderHold::Unpushed, Some(1))).await;

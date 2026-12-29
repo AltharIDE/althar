@@ -40,10 +40,7 @@ fn project() -> (Folder, PathBuf) {
     cloning(&top, &["submodule", "add", "-q", text(&mid), "mid"]);
     git(&top, &["commit", "-q", "-m", "Mid"]);
     let task = root.join("task");
-    git(
-        &top,
-        &["worktree", "add", "-q", "-b", "task", text(&task)],
-    );
+    git(&top, &["worktree", "add", "-q", "-b", "task", text(&task)]);
     (root, task)
 }
 
@@ -59,7 +56,10 @@ async fn files_in_submodules_are_the_checkouts_however_they_are_ignored() {
     assert_eq!(whole().await, ["mid/notes/one.md"]);
     std::fs::remove_dir_all(task.join("mid/notes")).expect("removed");
 
-    cloning(&task, &["submodule", "update", "-q", "--init", "--recursive"]);
+    cloning(
+        &task,
+        &["submodule", "update", "-q", "--init", "--recursive"],
+    );
     assert_eq!(whole().await, [""; 0]);
     write(&task.join("mid/deep/inner/new.md"), "new\n");
     write(&task.join("mid/deep/inner/kept.md"), "changed\n");
@@ -95,7 +95,10 @@ async fn commits_no_remote_has_are_counted_in_each_submodule() {
         lost.expect("its commits")
     };
     assert_eq!(lost().await, 0);
-    cloning(&task, &["submodule", "update", "-q", "--init", "--recursive"]);
+    cloning(
+        &task,
+        &["submodule", "update", "-q", "--init", "--recursive"],
+    );
     // Used at a commit no branch of the remote's has, which its repository recorded before the task.
     assert_eq!(lost().await, 0);
     let (mid, inner) = (task.join("mid"), task.join("mid/deep/inner"));
