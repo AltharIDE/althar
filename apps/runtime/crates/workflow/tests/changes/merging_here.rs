@@ -240,6 +240,164 @@ async fn nothing_moves_over_the_persons_own_work_or_what_git_is_in_the_middle_of
 }
 
 #[tokio::test]
+async fn a_file_the_persons_git_ignores_is_never_written_over() {
+    let mut here = Here::new().await;
+    let (work, was) = (here.on.work.clone(), here.main());
+    fs::write(work.join(".git/info/exclude"), ".env\nlogs\n").unwrap();
+    fs::write(work.join(".env"), "SECRET=mine\n").unwrap();
+    fs::write(work.join("logs"), "mine\n").unwrap();
+    fs::create_dir(here.tree.join("logs")).unwrap();
+    fs::write(here.tree.join("logs/one.txt"), "theirs\n").unwrap();
+    fs::write(here.tree.join(".env"), "SECRET=theirs\n").unwrap();
+    git(&here.tree, &["add", "-f", ".env", "logs"]);
+    git(&here.tree, &["commit", "-q", "-m", "env"]);
+    let (why, _, files, _) = cant(here.merge().await);
+    assert_eq!(why, MergeRefusal::Untracked);
+    assert_eq!(files, [".env", "logs"]);
+    assert_eq!(here.main(), was);
+    let there = |name: &str| fs::read_to_string(work.join(name)).unwrap();
+    assert_eq!([there(".env"), there("logs")], ["SECRET=mine\n", "mine\n"]);
+
+    // Nor as a merge goes back over one the person has where it took a file away.
+    fs::remove_file(work.join(".env")).unwrap();
+    fs::remove_file(work.join("logs")).unwrap();
+    git(&here.tree, &["rm", "-q", "a.txt"]);
+    git(&here.tree, &["commit", "-q", "-m", "gone"]);
+    let to = head(&here.tree, "HEAD");
+    git(&work, &["merge", "-q", "--ff-only", &to]);
+    fs::write(work.join(".git/info/exclude"), "a.txt\n").unwrap();
+    fs::write(work.join("a.txt"), "mine\n").unwrap();
+    here.marked(&[&work], &[(1, &was, &to, &to), (2, &was, &to, &to)]);
+    here.on.stage.starts_again().await;
+    assert_eq!(fs::read_to_string(work.join("a.txt")).unwrap(), "mine\n");
+    assert_eq!(here.main(), to);
+}
+
+#[tokio::test]
+async fn a_checkout_a_stop_left_half_moved_goes_back_and_merges_again() {
+    let mut here = Here::new().await;
+    let work = here.on.work.clone();
+    fs::create_dir(here.tree.join("deep")).unwrap();
+    fs::write(here.tree.join("a.txt"), "two\n").unwrap();
+    fs::write(here.tree.join("deep/d.txt"), "deep\n").unwrap();
+    git(&here.tree, &["add", "."]);
+    git(&here.tree, &["commit", "-q", "-m", "more"]);
+    let (was, to) = (here.main(), head(&here.tree, "HEAD"));
+    let before = fs::read_to_string(work.join("a.txt")).unwrap();
+    let marked = [(1, was.as_str(), to.as_str(), to.as_str())];
+    fs::write(work.join("mine.txt"), "mine\n").unwrap();
+
+    // Some of the files are written, and the index is as it was.
+    fs::write(work.join("a.txt"), "two\n").unwrap();
+    fs::create_dir(work.join("deep")).unwrap();
+    fs::write(work.join("deep/d.txt"), "deep\n").unwrap();
+    here.marked(&[&work], &marked);
+    here.on.stage.starts_again().await;
+    assert_eq!(git(&work, &["status", "--porcelain"]), "?? mine.txt");
+    assert_eq!(fs::read_to_string(work.join("a.txt")).unwrap(), before);
+    assert!(!work.join("deep").exists());
+    assert_eq!(
+        (here.main(), here.marks(&work)),
+        (was.clone(), String::new())
+    );
+
+    // All of it is, the index too, and only the branch isn't: and one file was written in since, so all is left, and said.
+    git(&work, &["read-tree", "-m", "-u", &was, &to]);
+    fs::write(work.join("b.txt"), "mine\n").unwrap();
+    here.marked(&[&work], &marked);
+    let (why, _, files, _) = cant(here.merge().await);
+    assert_eq!((why, files), (MergeRefusal::Busy, vec!["b.txt".to_owned()]));
+    assert_eq!(fs::read_to_string(work.join("a.txt")).unwrap(), "two\n");
+    assert_eq!(fs::read_to_string(work.join("b.txt")).unwrap(), "mine\n");
+    assert_ne!(here.marks(&work), "");
+    git(&work, &["checkout", "-q", "b.txt"]);
+    here.merge().await.unwrap();
+    assert_eq!(git(&work, &["status", "--porcelain"]), "?? mine.txt");
+    assert_eq!(here.main(), head(&here.tree, "HEAD"));
+    assert_eq!(here.stage().one::<String>(STATE), "done");
+}
+
+#[tokio::test]
+async fn one_going_back_that_stopped_partway_goes_all_the_way() {
+    let (mut here, web, tree) = Here::of_two().await;
+    let work = here.on.work.clone();
+    let (was, to) = (here.main(), head(&here.tree, "HEAD"));
+    let (web_was, web_to) = (head(&web, "main"), head(&tree, "HEAD"));
+    git(&work, &["merge", "-q", "--ff-only", &to]);
+    fs::remove_file(work.join("b.txt")).unwrap();
+    let merges = [
+        (1, was.as_str(), to.as_str(), to.as_str()),
+        (2, web_was.as_str(), web_to.as_str(), web_to.as_str()),
+    ];
+    here.marked(&[&work, &web], &merges);
+    here.on.stage.starts_again().await;
+    assert_eq!(here.main(), was);
+    assert_eq!(git(&work, &["status", "--porcelain"]), "");
+}
+
+/// A program for the person's git, which says `script` does what it does.
+#[cfg(unix)]
+fn program(at: &Path, script: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(at, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+    at.to_str().unwrap().to_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_fast_forward_stopped_partway_leaves_the_checkout_as_it_was() {
+    let here = Here::new().await;
+    let (work, was) = (&here.on.work, here.main());
+    commit(&here.tree, "z.txt", "last");
+    // Git goes down as it writes the last file, the ones before it written.
+    fs::write(work.join(".git/info/attributes"), "z.txt filter=dies\n").unwrap();
+    git(work, &["config", "filter.dies.smudge", "kill -9 $PPID"]);
+    here.merge().await.unwrap_err();
+    let status = git(work, &["status", "--porcelain"]);
+    // Killed outright, git leaves its lock, which nothing here takes away: the person's git may be what holds it.
+    let locked = work.join(".git/index.lock");
+    assert_eq!((status.as_str(), locked.exists()), ("?? b.txt", true));
+    assert_ne!(here.marks(work), "");
+    fs::remove_file(locked).unwrap();
+    git(work, &["config", "filter.dies.smudge", "kill $PPID"]);
+    here.merge().await.unwrap_err();
+    assert_eq!(git(work, &["status", "--porcelain"]), "");
+    assert_eq!((here.main(), here.marks(work)), (was, String::new()));
+    git(work, &["config", "filter.dies.smudge", "cat"]);
+    here.merge().await.unwrap();
+    assert!(work.join("z.txt").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_merge_commit_is_signed_as_the_persons_are_and_their_changes_are_never_stashed() {
+    let here = Here::new().await;
+    let work = &here.on.work;
+    commit(work, "m.txt", "moved on");
+    let was = here.main();
+    git(work, &["config", "commit.gpgSign", "true"]);
+    let signer = here.on.root.path().join("signer");
+    let refuses = program(&signer, "echo 'no such key' >&2; exit 1");
+    git(work, &["config", "gpg.program", &refuses]);
+    let Failed::Git(refused) = here.merge().await.unwrap_err() else {
+        panic!("another refusal");
+    };
+    assert!(refused.stderr.contains("no such key"), "{refused}");
+    assert_eq!(here.main(), was);
+    let signs = "cat >/dev/null; echo '[GNUPG:] SIG_CREATED ' >&2; echo made-up-for-a-test";
+    program(&signer, signs);
+
+    git(work, &["config", "merge.autoStash", "true"]);
+    fs::write(work.join("a.txt"), "the person's\n").unwrap();
+    git(work, &["add", "a.txt"]);
+    here.merge().await.unwrap();
+    let made = git(work, &["cat-file", "commit", "main"]);
+    assert!(made.contains("gpgsig made-up-for-a-test"), "{made}");
+    assert_eq!(git(work, &["status", "--porcelain"]), "M  a.txt");
+}
+
+#[tokio::test]
 async fn what_conflicts_or_has_nothing_to_merge_or_nowhere_to_go_is_said() {
     let here = Here::new().await;
     let work = &here.on.work;

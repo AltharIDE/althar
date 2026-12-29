@@ -303,9 +303,9 @@ pub struct TakenCheckout {
     pub returns_to: String,
 }
 
-/// Git refuses a switch over a file it ignores, as over any other it doesn't track, where it would otherwise write over it
+/// Git refuses a switch, or a merge, over a file it ignores, as over any other it doesn't track, where it would otherwise write over it
 /// without a word: an `.env` of the person's is as much theirs, and nothing else has it.
-pub(super) const KEEPING_IGNORED: &str = "--no-overwrite-ignore";
+pub const KEEPING_IGNORED: &str = "--no-overwrite-ignore";
 
 /// Takes a clean checkout for a task: makes its branch at `start` and checks it out, with no upstream of its own, as a
 /// worktree's is. Read again first, so changes made since it was read stop it. Where `start` has a file the checkout has
