@@ -24,7 +24,7 @@ import {
 } from './background'
 import { type CapturedFrame, type OwnedProcess, type ProcessExit, spawnOwned, type StopReport } from '../processes/process'
 import { type SteerRequest, type SteerResponse, steeredIn, steeringMethod } from './steering'
-import { altharToolOf, type McpCall, mcpCallInInput, mcpCallOf } from '../servers/mcpCalls'
+import { type McpCall, mcpCallOf, namedCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -87,9 +87,9 @@ export interface PermissionRequest {
   /** The person's MCP server and tool it calls, where it is a call to one (`servers/mcpCalls.ts`). */
   readonly mcp?: McpCall
   /**
-   * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one: from the name the agent
-   * gives the tool, never from a title a command could have. Claude Code's bridge titles such a call `althar: draft_review`
-   * and names it only in `_meta` (claude-agent-acp 0.113.0), so a title alone doesn't say.
+   * The tool of Althar's own server it calls, by its name there (`draft_review`), where it is one by everything the
+   * agent's bridge itself says of the call (`ownToolAsked`), which a role that only reads may call. Never from its title
+   * or its input.
    */
   readonly althar?: string
 }
@@ -364,6 +364,8 @@ export interface ConnectOptions {
   readonly checkpoint?: Effect.Effect<void, AgentRequestFailed>
   /** Decides a permission request, from the project's rules (docs/architecture/03). It is interrupted if the agent withdraws the request. */
   readonly onPermission: (request: PermissionRequest) => Effect.Effect<PermissionDecision>
+  /** Whether Althar offered this session a tool of its own by this name: a request for any other is none of Althar's. Without it, none is. */
+  readonly offersTool?: (tool: string) => boolean
   /** What the agent's permission options mean: the registry's `permissions`. */
   readonly permissions?: PermissionMeanings
   /** The words that open a failure it says as a message rather than an error: the registry's `failsInText`. */
@@ -389,15 +391,29 @@ const SILENT_AFTER_REFUSAL =
 
 const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
 
-const permissionRequest = (params: acp.RequestPermissionRequest): PermissionRequest => {
-  const { title, _meta: meta, rawInput: input } = params.toolCall
-  const mcp = mcpCallOf(title ?? '', meta, input)
-  // A command's title is its text, which could read as a tool's name: only a call that isn't one is named by its title. Codex's
-  // bridge asks for an MCP call as `execute` too, and says it in the input it shapes (`mcpCallInInput`).
-  const althar =
-    params.toolCall.kind === 'execute' && !hasToolName(meta) && mcpCallInInput(input) === undefined
-      ? undefined
-      : altharToolOf(title ?? '', meta, input)
+/** Whether two namings of a call say the same server and tool. */
+const sameCall = (one: McpCall, other: McpCall): boolean => one.server === other.server && one.tool === other.tool
+
+/**
+ * A permission request as Althar reads it. Whose tool it asks for is what the agent's bridge itself says, where `names`
+ * says it speaks: on the request, or on the tool call the request follows (`known`), as Claude Code's and Codex's bridges
+ * name a call when it begins and ask about it by its id. Where the two disagree it is none of Althar's. Never its title or
+ * its input alone: by those it is only read as a call to someone else's server (`mcp`), which the rules hold to what its
+ * tool does.
+ */
+const permissionRequest = (
+  params: acp.RequestPermissionRequest,
+  names: ToolNames | undefined,
+  offered: (tool: string) => boolean,
+  known?: McpCall,
+): PermissionRequest => {
+  const { title, kind, _meta: meta, rawInput: input } = params.toolCall
+  const said = { title: title ?? '', kind, meta, input }
+  const asked = namedCall(said, names)
+  const call = asked === undefined ? known : known === undefined || sameCall(asked, known) ? asked : undefined
+  const althar = ownToolAsked(call, meta, names, offered)
+  // A call that isn't Althar's own by everything its bridge says is someone else's: read by its tool and arguments.
+  const mcp = althar === undefined ? (call ?? asked ?? mcpCallOf(said, undefined)) : undefined
   return {
     sessionId: params.sessionId,
     toolCallId: params.toolCall.toolCallId,
@@ -412,12 +428,6 @@ const permissionRequest = (params: acp.RequestPermissionRequest): PermissionRequ
     ...(mcp === undefined ? {} : { mcp }),
     ...(althar === undefined ? {} : { althar }),
   }
-}
-
-/** Whether a tool call's `_meta` names its tool, as Claude Code's bridge does for an MCP tool (`claudeCode.toolName`). */
-const hasToolName = (meta: unknown): boolean => {
-  const claude = typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>)['claudeCode'] : undefined
-  return typeof claude === 'object' && claude !== null && typeof (claude as Record<string, unknown>)['toolName'] === 'string'
 }
 
 const mcpServer = (server: McpServer): acp.McpServer =>
@@ -482,6 +492,8 @@ const CANCELLED: acp.RequestPermissionResponse = { outcome: { outcome: 'cancelle
 export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection, AgentStartFailed | Failure, Scope.Scope> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<never>()
+    // Where this agent's bridge says whose tool a call is: nothing else names one (`servers/mcpCalls.ts`).
+    const names: ToolNames | undefined = options.permissions?.names
     const sessions = new Map<string, SessionState>()
     /** What arrived for a session before `session/new` returned, kept while one is starting. */
     const early = new Map<string, Array<Inbound>>()
@@ -524,8 +536,12 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
      * it or when Althar cancels the turn (ACP: a client that cancels a turn
      * answers its pending requests itself).
      */
-    const answerPermission = (params: acp.RequestPermissionRequest, fromAgent: AbortSignal): Promise<acp.RequestPermissionResponse> => {
-      const request = permissionRequest(params)
+    const answerPermission = (
+      params: acp.RequestPermissionRequest,
+      fromAgent: AbortSignal,
+      known?: McpCall,
+    ): Promise<acp.RequestPermissionResponse> => {
+      const request = permissionRequest(params, names, options.offersTool ?? (() => false), known)
       const dropped = new AbortController()
       const drop = () => dropped.abort()
       const pending = waitingIn(params.sessionId)
@@ -667,7 +683,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
      * A call is kept until it ends, or its session does: what it said, the
      * whole file of a write among it, is asked about only while it runs.
      */
-    const calls = new Map<string, { title?: string; kind?: string; rawInput?: unknown }>()
+    const calls = new Map<string, { title?: string; kind?: string; rawInput?: unknown; called?: McpCall }>()
     /**
      * What the agent has said in its turn, by session: its words since its
      * last tool call, and the last it said before that. A question it asks
@@ -692,11 +708,14 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         return
       }
       const known = calls.get(key) ?? {}
+      // Whose tool it is, as the bridge names it when the call begins: a request that says only the call's id asks about that.
+      const called = namedCall({ title: update.title ?? '', kind: update.kind, meta: update._meta, input: update.rawInput }, names)
       calls.set(key, {
         ...known,
         ...(update.title === undefined || update.title === null || update.title === '' ? {} : { title: update.title }),
         ...(update.kind === undefined || update.kind === null ? {} : { kind: update.kind }),
         ...(update.rawInput === undefined || update.rawInput === null ? {} : { rawInput: update.rawInput }),
+        ...(called === undefined ? {} : { called }),
       })
     }
     const described = (params: acp.RequestPermissionRequest): acp.RequestPermissionRequest => {
@@ -725,7 +744,11 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
       .onRequest(acp.methods.client.session.requestPermission, (request) =>
         options.permissions?.questions !== undefined && request.params.toolCall.toolCallId.startsWith(options.permissions.questions)
           ? askChoice(request.params, request.signal)
-          : answerPermission(described(request.params), request.signal),
+          : answerPermission(
+              described(request.params),
+              request.signal,
+              calls.get(`${request.params.sessionId}\u0000${request.params.toolCall.toolCallId}`)?.called,
+            ),
       )
       .onRequest(acp.methods.client.elicitation.create, (request) => askQuestion(request.params, request.signal))
 
@@ -1015,7 +1038,7 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         /** What an update means here: the mode it changes, and a failure the agent reported in structured form. */
         const interpret = (update: acp.SessionUpdate) =>
           Effect.gen(function* () {
-            const event = normalize(update)
+            const event = normalize(update, names)
             const events: Array<SessionEvent> = [event]
             const failsInText = options.failsInText
             if (event._tag === 'AgentMessage' && failsInText !== undefined && event.text.startsWith(failsInText)) {

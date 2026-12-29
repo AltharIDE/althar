@@ -9,8 +9,11 @@ import { decide } from '../../../src/policy/rules/rules'
 const context: RuleContext = { worktree: '/work/althar/runs', defaultBranch: 'main', taskBranch: 'althar/runs' }
 const everything: RuleContext = { ...context, project: { ...MVP_RULES, mode: 'allow' } }
 
+// A call as Claude Code's bridge names one: the tool's own name in its `_meta`, which is all that names it.
+const named = (toolName: string, title = toolName) => mcpCallOf({ title, kind: 'other', meta: { claudeCode: { toolName } } }, 'meta')
+
 const call = (title: string, rawInput: unknown, meta?: unknown): PermissionRequest => {
-  const mcp = mcpCallOf(title, meta)
+  const mcp = meta === undefined ? named(title) : mcpCallOf({ title, kind: 'other', meta }, 'meta')
   return {
     sessionId: 's',
     toolCallId: 't',
@@ -24,18 +27,14 @@ const call = (title: string, rawInput: unknown, meta?: unknown): PermissionReque
 }
 
 describe('MCP calls', () => {
-  it('names the server and tool, as each agent spells them, and never Althar’s own', () => {
-    assert.deepStrictEqual(mcpCallOf('mcp__github__merge_pull_request'), { server: 'github', tool: 'merge_pull_request' })
-    assert.deepStrictEqual(mcpCallOf('mcp.linear.update_issue'), { server: 'linear', tool: 'update_issue' })
-    assert.deepStrictEqual(
-      mcpCallOf('Merge pull request', { claudeCode: { toolName: 'mcp__gh__merge_pull_request', mcpServer: { name: 'gh' } } }),
-      {
-        server: 'gh',
-        tool: 'merge_pull_request',
-      },
-    )
-    assert.isUndefined(mcpCallOf('mcp__althar__push_task'))
-    assert.isUndefined(mcpCallOf('git push origin HEAD'))
+  it('names the server and tool as the agent’s bridge says them, and never Althar’s own', () => {
+    assert.deepStrictEqual(named('mcp__github__merge_pull_request'), { server: 'github', tool: 'merge_pull_request' })
+    assert.deepStrictEqual(named('mcp__gh__merge_pull_request', 'Merge pull request'), { server: 'gh', tool: 'merge_pull_request' })
+    assert.isUndefined(named('mcp__althar__push_task'))
+    assert.isUndefined(named('Bash', 'git push origin HEAD'))
+    // Where the bridge names none, a call to one of the person's servers is still read by its title, so the rules hold it.
+    for (const title of ['mcp__github__merge_pull_request', 'mcp.github.merge_pull_request'])
+      assert.deepStrictEqual(mcpCallOf({ title, kind: 'other' }, undefined), { server: 'github', tool: 'merge_pull_request' }, title)
   })
 
   it('reads a read as a read, and an act by what it does', () => {
@@ -88,11 +87,23 @@ describe('MCP calls', () => {
     assert.strictEqual(decide(call('mcp__github__add_issue_comment', { issue_number: 1, body: 'hi' }), never).verdict, 'deny')
   })
 
-  it('reads a call Codex’s bridge asks for by the arguments inside it, as kind execute with nothing in its _meta', () => {
-    // codex-acp 2.13.0 titles it `<server>: <tool>` and gives the call itself as its input: `{ server, tool, arguments }`.
+  it('asks before a merge through the person’s server on an agent whose bridge names no tool, read by its title', () => {
+    const titled = (title: string): PermissionRequest => {
+      const mcp = mcpCallOf({ title, kind: 'other', input: { pull_number: 635 } }, undefined)
+      return { ...call(title, { pull_number: 635 }, {}), ...(mcp === undefined ? {} : { mcp }) }
+    }
+    for (const title of ['mcp__github__merge_pull_request', 'mcp.github.merge_pull_request']) {
+      assert.strictEqual(decide(titled(title), everything).verdict, 'ask', title)
+      assert.strictEqual(irreversibleOf(titled(title), everything)?.verb, 'Merge #635', title)
+    }
+    assert.strictEqual(decide(titled('mcp__github__get_pull_request'), everything).verdict, 'allow')
+  })
+
+  it('reads a call Codex’s bridge asks for by the arguments inside it, as kind execute, marked an MCP tool’s', () => {
+    // codex-acp 2.18.0 titles it `<server>: <tool>`, marks it, and gives the call itself as its input: `{ server, tool, arguments }`.
     const codex = (server: string, tool: string, args: Record<string, unknown>): PermissionRequest => {
       const rawInput = { server, tool, arguments: args }
-      const mcp = mcpCallOf(`${server}: ${tool}`, undefined, rawInput)
+      const mcp = mcpCallOf({ title: `${server}: ${tool}`, kind: 'execute', meta: { is_mcp_tool_call: true }, input: rawInput }, 'input')
       return { ...call(`${server}: ${tool}`, rawInput), kind: 'execute', ...(mcp === undefined ? {} : { mcp }) }
     }
     const merge = codex('gitlab', 'api', { method: 'PUT', path: '/projects/1/merge_requests/2/merge' })

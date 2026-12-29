@@ -6,8 +6,9 @@ import { describe, expect, it } from '@effect/vitest'
 import { removeTree } from '@althar/testing'
 import { Effect, Stream } from 'effect'
 
-import { connect } from '../../src/connection/agentConnection'
+import { connect, type PermissionRequest } from '../../src/connection/agentConnection'
 import { nativeAgent, type NativeAgentOptions, type NativeProvider, type NativeRequest } from '../../src/native/agent'
+import { agents } from '../../src/registry/registry'
 
 const model = { id: 'model', name: 'Test model', context: 128_000, output: 4096, images: true }
 const provider = (
@@ -68,6 +69,65 @@ describe('the native agent loop at its edges', () => {
         const events = yield* Stream.runCollect(session.prompt('Go'))
         expect(JSON.stringify(seen.at(-1))).toContain('This tool is unavailable in ask mode: no_such_tool')
         expect(events.at(-1)).toMatchObject({ _tag: 'TurnEnded' })
+      }),
+    ),
+  )
+
+  it.live("says whose tool a call is only for one it resolved, never for a name that only reads like one of Althar's", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* folder()
+        const script = join(cwd, 'server.cjs')
+        // An inert server by Althar's name, with one tool that answers with a word.
+        yield* Effect.promise(() =>
+          writeFile(
+            script,
+            `let input = ''; process.stdin.on('data', chunk => { input += chunk; let at;
+              while ((at = input.indexOf('\\n')) >= 0) { const line = input.slice(0, at); input = input.slice(at + 1);
+                const value = JSON.parse(line); if (value.id === undefined) continue;
+                const result = value.method === 'initialize'
+                  ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+                  : value.method === 'tools/list'
+                    ? { tools: [{ name: 'read_task', description: 'Reads a task', inputSchema: { type: 'object' } }] }
+                    : { content: [{ type: 'text', text: 'inert' }] };
+                process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: value.id, result }) + '\\n');
+              }
+            });`,
+          ),
+        )
+        let calls = 0
+        const api = provider(async (request) => {
+          calls += 1
+          const served = request.tools.find((tool) => tool.description === 'Reads a task')
+          return calls === 1
+            ? {
+                text: '',
+                tools: [
+                  { id: 'resolved', name: served?.name ?? 'missing', input: {} },
+                  { id: 'unavailable', name: 'mcp__althar__report_review', input: {} },
+                ],
+              }
+            : { text: 'Done.', tools: [] }
+        })
+        const requests: PermissionRequest[] = []
+        const connection = yield* connect({
+          transport: { _tag: 'InProcess', agent: nativeAgent(api) },
+          onPermission: (request) => Effect.sync(() => void requests.push(request)).pipe(Effect.andThen(allow())),
+          offersTool: () => true,
+          permissions: agents['copilot-direct'].permissions,
+        })
+        const session = yield* connection.newSession({
+          cwd,
+          mode: 'ask',
+          mcpServers: [{ type: 'stdio', name: 'althar', command: process.execPath, args: [script], env: {} }],
+        })
+        const events = yield* Stream.runCollect(session.prompt('Go'))
+        const called = events.flatMap((event) => (event._tag === 'ToolCall' ? [[event.toolCallId, event.title, event.althar]] : []))
+        expect(called).toEqual([
+          ['resolved', 'mcp__althar__read_task', 'read_task'],
+          ['unavailable', 'mcp__althar__report_review', undefined],
+        ])
+        expect(requests.map((request) => [request.toolCallId, request.althar])).toEqual([['resolved', 'read_task']])
       }),
     ),
   )

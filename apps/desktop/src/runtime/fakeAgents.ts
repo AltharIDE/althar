@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { agents, type AgentDefinition } from '@althar/provider-adapters'
-import { codexLikeMeanings, fakeAgent, fileHolds } from '@althar/provider-adapters/testing'
+import { fakeAgent, fileHolds, meaningsAs } from '@althar/provider-adapters/testing'
 import { type AgentEntry, Agents } from '@althar/runtime'
 import { Layer } from 'effect'
 
@@ -63,7 +63,7 @@ const definition = ({ service, ...real }: AgentDefinition): AgentDefinition => (
     usual: () => join(process.env.ALTHAR_PROFILE ?? tmpdir(), 'fake-homes', real.id),
     shared: () => [],
   },
-  permissions: codexLikeMeanings,
+  permissions: meaningsAs(real.permissions),
   permissionJudge: { sessionMeta: { fake: { tools: [] } } },
 })
 

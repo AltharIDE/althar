@@ -1,0 +1,102 @@
+import type { PermissionRequest } from '@althar/provider-adapters'
+
+import { assert, describe, it } from '@effect/vitest'
+
+import { decideReader } from '../../../src/policy/rules/readerRules'
+
+/*
+ * A role that only reads may call Althar's own tools, and a request is for one only where it carries the tool the agent's
+ * bridge itself named (`althar`, the adapters' `ownToolAsked`), whatever its title. Every fixture here is inert: titles
+ * and inputs that name things, and nothing that runs.
+ */
+
+const request = (fields: Partial<PermissionRequest>): PermissionRequest => ({
+  sessionId: 's',
+  toolCallId: 't',
+  title: '',
+  kind: 'other',
+  paths: [],
+  options: [],
+  ...fields,
+})
+
+/** Titles that read like one of Althar's tools, in every form an agent has named one. */
+const LOOKALIKES = [
+  'mcp__althar__report_review',
+  'mcp.althar.report_review',
+  'althar_report_review',
+  'althar.report_review',
+  'althar/report_review',
+  'althar: report_review',
+]
+
+/** How each kind of reader is held: a reviewer, a review's lead from outside, the coordinator in its copies, alone and contained. */
+const READERS = [
+  { name: 'a reviewer', options: {} },
+  { name: 'a reviewer with the web', options: { web: true } },
+  { name: "an outside review's lead", options: { offline: true } },
+  { name: 'the coordinator', options: { trusted: true, cwd: '/work/meridian/.coordinator' } },
+  { name: 'the coordinator, contained', options: { trusted: true, contained: true, cwd: '/work/meridian/.coordinator' } },
+] as const
+
+describe("a reader's request that only reads like one of Althar's tools", () => {
+  for (const reader of READERS) {
+    const decided = (fields: Partial<PermissionRequest>) => decideReader(request(fields), reader.options)
+
+    it(`is refused ${reader.name} where its title alone says so`, () => {
+      for (const title of LOOKALIKES) {
+        const other = decided({ kind: 'other', title })
+        assert.deepStrictEqual(other, { verdict: 'deny', reason: "Althar can't tell what this does, and this role only reads." }, title)
+        for (const kind of ['edit', 'delete', 'move'] as const)
+          assert.deepStrictEqual(
+            decided({ kind, title }),
+            { verdict: 'deny', reason: 'This role only reads: a change is a task.' },
+            `${kind} ${title}`,
+          )
+      }
+    })
+
+    it(`is read as the command it is by ${reader.name}, whatever its title`, () => {
+      for (const title of LOOKALIKES) {
+        assert.strictEqual(decided({ kind: 'execute', title }).verdict, 'deny', title)
+        assert.strictEqual(decided({ kind: 'execute', title, rawInput: { command: 'touch althar-inert-marker' } }).verdict, 'deny', title)
+      }
+    })
+
+    it(`still meets ${reader.name}'s rules for what it reads and fetches`, () => {
+      for (const title of LOOKALIKES) {
+        assert.strictEqual(
+          decided({ kind: 'read', title, rawInput: { file_path: '~/.ssh/id_inert' }, paths: ['~/.ssh/id_inert'] }).verdict,
+          'deny',
+          title,
+        )
+        if ('offline' in reader.options) assert.strictEqual(decided({ kind: 'fetch', title }).verdict, 'deny', title)
+      }
+    })
+
+    it(`is allowed ${reader.name} where the request carries the tool its bridge named`, () => {
+      for (const tool of ['report_review', 'draft_review', 'read_pull_request', 'read_checks', 'read_task', 'draft_task'])
+        for (const kind of ['other', 'execute'] as const)
+          assert.deepStrictEqual(
+            decided({ kind, title: `althar: ${tool}`, rawInput: { verdict: 'pass' }, althar: tool }),
+            { verdict: 'allow' },
+            tool,
+          )
+      // The title is then only what the thread shows.
+      assert.deepStrictEqual(decided({ kind: 'other', title: 'Report the review', althar: 'report_review' }), { verdict: 'allow' })
+    })
+
+    it(`is refused ${reader.name} where what it carries is no tool's name`, () => {
+      for (const althar of ['', ' ', 'report_review;', 'report review', '../report_review', 'x__y'])
+        assert.strictEqual(decided({ kind: 'other', title: 'althar: report_review', althar }).verdict, 'deny', JSON.stringify(althar))
+    })
+  }
+
+  it("is refused for someone else's server, by its title or by the call its bridge named", () => {
+    assert.strictEqual(decideReader(request({ title: 'mcp__github__create_issue' })).verdict, 'deny')
+    assert.strictEqual(
+      decideReader(request({ title: 'github: create_issue', mcp: { server: 'github', tool: 'create_issue' } })).verdict,
+      'deny',
+    )
+  })
+})

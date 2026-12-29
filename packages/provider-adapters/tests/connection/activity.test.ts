@@ -194,17 +194,35 @@ describe('normalize', () => {
   })
 
   it('says no web call of a call to an MCP server, Althar’s page tools too, though it reads an address', () => {
-    for (const title of ['mcp__althar__page_open', 'mcp.althar.page_open', 'mcp__docs__fetch']) {
-      const call = normalize({
+    // As each bridge names a call's tool: Claude Code's in its `_meta`, Codex's by the call it marks and shapes.
+    for (const toolName of ['mcp__althar__page_open', 'mcp__docs__fetch']) {
+      const call = normalize(
+        {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'toolu_3',
+          title: 'Open a page',
+          kind: 'fetch',
+          status: 'pending',
+          rawInput: { url: 'https://example.com/a' },
+          _meta: claude(toolName),
+        },
+        'meta',
+      )
+      assert.isUndefined(call._tag === 'ToolCall' ? call.web : 'not a call', toolName)
+    }
+    const shaped = normalize(
+      {
         sessionUpdate: 'tool_call',
-        toolCallId: 'toolu_3',
-        title,
+        toolCallId: 'item_3',
+        title: 'docs: fetch',
         kind: 'fetch',
         status: 'pending',
-        rawInput: { url: 'https://example.com/a' },
-      })
-      assert.isUndefined(call._tag === 'ToolCall' ? call.web : 'not a call', title)
-    }
+        rawInput: { server: 'docs', tool: 'fetch', arguments: { url: 'https://example.com/a' }, url: 'https://example.com/a' },
+        _meta: { is_mcp_tool_call: true },
+      },
+      'input',
+    )
+    assert.isUndefined(shaped._tag === 'ToolCall' ? shaped.web : 'not a call')
   })
 
   it('says a compaction as it stands, with the summary it kept and why it failed', () => {

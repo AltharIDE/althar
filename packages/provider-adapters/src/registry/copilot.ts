@@ -19,7 +19,8 @@ export const copilotDefinition: AgentDefinition<'copilot-direct'> = {
     usual: (_env, home) => join(home, '.local', 'share', 'althar', 'copilot'),
     shared: () => [],
   },
-  permissions: { rejectAndContinue: ['reject'], rejectAndStop: [], allowScopes: { allow: 'once' }, reasonInBand: true },
+  // Althar's own agent says the server and tool of the tool it resolved, in `_meta.althar.mcp` (`native/agent.ts`).
+  permissions: { rejectAndContinue: ['reject'], rejectAndStop: [], allowScopes: { allow: 'once' }, reasonInBand: true, names: 'own' },
   service: { name: 'GitHub Copilot', url: 'https://api.githubcopilot.com' },
   ownHelpers: { off: true, how: 'Althar owns the agent loop.', kept: 'Helpers are started and supervised through Althar’s tools.' },
   skills: { layout: 'plain', capabilities: ['filesystem'], via: { kind: 'env', env: (folder) => ({ ALTHAR_NATIVE_SKILLS: folder }) } },

@@ -1,10 +1,15 @@
 /*
- * Which of the person's MCP servers a tool call goes to, and which of its
- * tools (ADR-097, "MCP calls and the irreversible list"). Claude Code's
- * bridge says the server in a call's `_meta` (`claudeCode.mcpServer`) and
- * names the tool `mcp__<server>__<tool>`; Codex names it `<server>.<tool>`
- * in some versions and `mcp.<server>.<tool>` in others. Althar's own server
- * is no one else's call, so it is never one of these.
+ * Which MCP server a tool call goes to, and which of its tools (ADR-097, "MCP
+ * calls and the irreversible list"), read two ways for two uses:
+ *
+ * - Whose it is (`namedCall`), only from what the agent's bridge itself says
+ *   of the call, where its entry in the registry says it does
+ *   (`permissions.names`). Only this makes a call one of Althar's own tools,
+ *   which a role that only reads may call.
+ * - What it does (`mcpCallOf`), from that, or else from how the call reads, its
+ *   title and input among it: what the rules hold a call to one of the
+ *   person's servers by, and what a thread shows. It never makes a call
+ *   Althar's own.
  */
 
 /** A call to an MCP server: the server by the name its config gives it, and the tool. */
@@ -13,37 +18,61 @@ export interface McpCall {
   readonly tool: string
 }
 
-const ALTHAR = /^althar$/i
+/** The name Althar gives its own server in every session: exactly, as one a letter's case apart is someone else's. */
+const ALTHAR = 'althar'
 
 const NAME = /^[A-Za-z0-9_-]+$/
 const TOOL = /^[A-Za-z0-9_.-]+$/
 
-/** The name forms agents give an MCP tool: Claude Code's `mcp__server__tool`, then Codex's `mcp.server.tool`; read without a pattern that backtracks. */
+/**
+ * A name of one of Althar's own tools: lower-case words joined by one underscore each (`report_review`). A server whose
+ * name only starts as Althar's (`althar__notes`) reads as Althar's in a tool's whole name, with a tool no name of
+ * Althar's could be (`notes__add`).
+ */
+const OWN_TOOL = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
+
+/**
+ * Where an agent's bridge says whose tool a call is, as its entry in the registry says (`permissions.names`):
+ * - `meta`, Claude Code's bridge: the tool's name as its harness has it, `mcp__<server>__<tool>`, in a call's
+ *   `_meta.claudeCode.toolName`; and on a request, the server that serves it and where its definition came from
+ *   (`_meta.claudeCode.mcpServer`), which says whether it is Althar's (`ownToolAsked`).
+ * - `input`, Codex's bridge: it marks a call to an MCP tool (`_meta.is_mcp_tool_call`) and shapes that call's input
+ *   itself, `{ server, tool, arguments }`.
+ * - `own`, Althar's own agent: the server and tool of the tool it resolved, in `_meta.althar.mcp` (`native/agent.ts`),
+ *   and nothing for a name that is none of its tools.
+ * - `envelope`, Antigravity's: the server and tool in `_meta.mcp`, on a call titled by the same two,
+ *   `<server>_<tool>`. The two must agree, or no call is named (`agy_acp_server` 1.3.0).
+ *
+ * OpenCode's says neither: an ask is titled with a permission's key.
+ */
+export type ToolNames = 'meta' | 'input' | 'own' | 'envelope'
+
+/** What a bridge says of a tool call, as it arrives. */
+export interface SaidOfCall {
+  readonly title: string
+  readonly kind?: string | null | undefined
+  readonly meta?: unknown
+  readonly input?: unknown
+}
+
+/** A tool's whole name as Claude Code's harness has it: `mcp__server__tool`, read without a pattern that backtracks. */
 const fromName = (name: string): McpCall | undefined => {
-  const trimmed = name.trim()
-  if (trimmed.startsWith('mcp__')) {
-    const rest = trimmed.slice('mcp__'.length)
-    const at = rest.indexOf('__')
-    if (at <= 0) return undefined
-    const server = rest.slice(0, at)
-    const tool = rest.slice(at + 2)
-    return NAME.test(server) && TOOL.test(tool) ? { server, tool } : undefined
-  }
-  if (trimmed.startsWith('mcp.')) {
-    const [, server = '', ...tool] = trimmed.split('.')
-    const joined = tool.join('.')
-    return NAME.test(server) && joined !== '' && TOOL.test(joined) ? { server, tool: joined } : undefined
-  }
-  return undefined
+  if (!name.startsWith('mcp__')) return undefined
+  const rest = name.slice('mcp__'.length)
+  const at = rest.indexOf('__')
+  if (at <= 0) return undefined
+  const server = rest.slice(0, at)
+  const tool = rest.slice(at + 2)
+  return NAME.test(server) && TOOL.test(tool) ? { server, tool } : undefined
 }
 
 const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 
 /**
- * The MCP call a tool call's input says it is, as Codex's bridge says one: it asks for a call to an MCP tool as kind
- * `execute`, titled `althar: report_review`, with nothing in `_meta`, and its input is the call itself, `{ server, tool,
- * arguments }` (codex-acp 2.13.0). The bridge shapes that input, never the agent's command, which it gives as `command`.
+ * The MCP call an input is, where it is the call itself: `{ server, tool, arguments }`, as Codex's bridge shapes one
+ * (codex-acp 2.18.0), never a command's, which it gives as `command`. It is the
+ * shape alone: whose call it is, `namedCall` reads only where the bridge marks the call.
  */
 export const mcpCallInInput = (input: unknown): McpCall | undefined => {
   const fields = record(input)
@@ -56,43 +85,105 @@ export const mcpCallInInput = (input: unknown): McpCall | undefined => {
 /** What an MCP call is called with: its input, or, where the input is the call itself, as Codex's bridge gives it, its `arguments`. */
 export const mcpArgumentsOf = (input: unknown): unknown => (mcpCallInInput(input) === undefined ? input : record(input)?.['arguments'])
 
-/**
- * The tool of Althar's own server a tool call is, by its name there
- * (draft_task, propose_plan), from its input, its title and what its `_meta`
- * says; undefined for any other call. Althar follows some of its own tools as
- * they are written (`drafts.ts` in the runtime).
- */
-export const altharToolOf = (title: string, meta?: unknown, input?: unknown): string | undefined => {
-  const called = mcpCallInInput(input)
-  if (called !== undefined) return ALTHAR.test(called.server) ? called.tool : undefined
-  const claude = record(record(meta)?.['claudeCode'])
-  const toolName = typeof claude?.['toolName'] === 'string' ? claude['toolName'] : undefined
-  const named = fromName(toolName ?? title) ?? (toolName === undefined ? undefined : fromName(title))
-  if (named !== undefined) return ALTHAR.test(named.server) ? named.tool : undefined
-  // Codex names some calls by server and tool alone: althar.draft_task, or althar/draft_task; Claude Code's bridge titles one
-  // `althar: draft_task` (claude-agent-acp 0.113.0).
-  return BARE.exec((toolName ?? title).trim())?.[1]
-}
-const BARE = /^althar(?:[./]|: ?)([A-Za-z0-9_-]+)$/i
-
-/**
- * The MCP call a tool call is, from its title and what its `_meta` says;
- * undefined for anything else, and for Althar's own server.
- */
-export const mcpCallOf = (title: string, meta?: unknown, input?: unknown): McpCall | undefined => {
-  const call = anyMcpCallOf(title, meta, input)
-  return call === undefined || ALTHAR.test(call.server) ? undefined : call
+/** A server and tool said as such, `{ server, tool }`. */
+const pairIn = (value: unknown): McpCall | undefined => {
+  const { server, tool } = record(value) ?? {}
+  return typeof server === 'string' && typeof tool === 'string' && server !== '' && TOOL.test(tool) ? { server, tool } : undefined
 }
 
-/** The MCP call a tool call is, to any server, Althar's own too (its page tools): a call that is never anything else. */
-export const anyMcpCallOf = (title: string, meta?: unknown, input?: unknown): McpCall | undefined => {
-  const called = mcpCallInInput(input)
+/**
+ * The MCP call a tool call is, to any server, Althar's own too, by what the agent's bridge says of it where `names`
+ * says it speaks; undefined for anything else, and for every call of an agent whose bridge names its tools nowhere
+ * Althar knows.
+ */
+export const namedCall = (said: SaidOfCall, names: ToolNames | undefined): McpCall | undefined => {
+  const meta = record(said.meta)
+  switch (names) {
+    case 'meta': {
+      const toolName = record(meta?.['claudeCode'])?.['toolName']
+      return typeof toolName === 'string' ? fromName(toolName) : undefined
+    }
+    case 'input':
+      return meta?.['is_mcp_tool_call'] === true ? mcpCallInInput(said.input) : undefined
+    case 'own':
+      return pairIn(record(meta?.['althar'])?.['mcp'])
+    case 'envelope': {
+      const call = meta?.['is_mcp_tool_call'] === true && said.kind === 'other' ? pairIn(meta['mcp']) : undefined
+      return call !== undefined && said.title === `${call.server}_${call.tool}` ? call : undefined
+    }
+    default:
+      return undefined
+  }
+}
+
+/** The name forms agents title an MCP call with: `mcp__server__tool`, then Codex's older `mcp.server.tool`. */
+const fromTitle = (title: string): McpCall | undefined => {
+  const trimmed = title.trim()
+  if (!trimmed.startsWith('mcp.')) return fromName(trimmed)
+  const [, server = '', ...tool] = trimmed.split('.')
+  const joined = tool.join('.')
+  return NAME.test(server) && joined !== '' && TOOL.test(joined) ? { server, tool: joined } : undefined
+}
+
+/** The MCP call a tool call reads as, by its input, its `_meta` and its title: what it does, never whose it is. */
+const readsAs = (said: SaidOfCall): McpCall | undefined => {
+  const called = mcpCallInInput(said.input)
   if (called !== undefined) return called
-  const claude = record(record(meta)?.['claudeCode'])
+  const claude = record(record(said.meta)?.['claudeCode'])
   const toolName = typeof claude?.['toolName'] === 'string' ? claude['toolName'] : undefined
   const server = record(claude?.['mcpServer'])?.['name']
-  const named = fromName(toolName ?? title) ?? (toolName === undefined ? undefined : fromName(title))
-  return typeof server === 'string' && server !== ''
-    ? { server, tool: named?.tool ?? toolName?.replace(/^mcp__.*?__/, '') ?? title }
-    : named
+  const named = (toolName === undefined ? undefined : fromName(toolName)) ?? fromTitle(said.title)
+  return typeof server === 'string' && server !== '' ? { server, tool: named?.tool ?? toolName ?? said.title } : named
+}
+
+/** The MCP call a tool call is or reads as, to any server, Althar's own too: a call that is never anything else, as a web call. */
+export const anyMcpCallOf = (said: SaidOfCall, names: ToolNames | undefined): McpCall | undefined => namedCall(said, names) ?? readsAs(said)
+
+/** The tool of Althar's own server a call is, by its name there (draft_task, propose_plan); undefined for any other call. */
+const ownToolOf = (call: McpCall | undefined): string | undefined =>
+  call !== undefined && call.server === ALTHAR && OWN_TOOL.test(call.tool) ? call.tool : undefined
+
+/**
+ * The tool of Althar's own server a tool call is, by its name there, as the agent's bridge names it; undefined for any
+ * other call. Althar follows some of its own tools as they are written (`drafts.ts` in the runtime). What lets a
+ * request through is `ownToolAsked`, which asks more of it.
+ */
+export const altharToolOf = (said: SaidOfCall, names: ToolNames | undefined): string | undefined => ownToolOf(namedCall(said, names))
+
+/**
+ * The call to one of the person's MCP servers a tool call is or reads as; undefined for anything else, and for Althar's
+ * own server, however its name is cased where the call only reads as one.
+ */
+export const mcpCallOf = (said: SaidOfCall, names: ToolNames | undefined): McpCall | undefined => {
+  const named = namedCall(said, names)
+  if (named !== undefined) return named.server === ALTHAR ? undefined : named
+  const read = readsAs(said)
+  return read === undefined || read.server.toLowerCase() === ALTHAR ? undefined : read
+}
+
+/** Where Claude Code says a server came from that its host, Althar's adapter, gave it. */
+const FROM_ALTHAR: ReadonlyArray<string> = ['sdk', 'dynamic']
+
+/**
+ * The tool of Althar's own server a permission request asks for, by its name there, which a role that only
+ * reads may call: only where everything the bridge can say agrees. `call` is the call the request is about, as
+ * the bridge named it (`namedCall`, on the request or on the tool call it follows); `meta`, the `_meta` of the
+ * request's own tool call; `offered`, whether Althar offered the session a tool of that name, without which it is none.
+ *
+ * Claude Code's request says the server that serves the tool, by its name as written and by where its definition came
+ * from (`mcpServer`, Agent SDK 0.3.274): Althar's is the one of its name that the session was started with. A request
+ * that doesn't say is none of Althar's.
+ */
+export const ownToolAsked = (
+  call: McpCall | undefined,
+  meta: unknown,
+  names: ToolNames | undefined,
+  offered: (tool: string) => boolean,
+): string | undefined => {
+  const tool = ownToolOf(call)
+  if (tool === undefined || names === undefined || !offered(tool)) return undefined
+  if (names !== 'meta') return tool
+  const server = record(record(record(meta)?.['claudeCode'])?.['mcpServer'])
+  const source = server?.['source']
+  return server?.['name'] === ALTHAR && typeof source === 'string' && FROM_ALTHAR.includes(source) ? tool : undefined
 }

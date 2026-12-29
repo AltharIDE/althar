@@ -13,7 +13,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { InProcessAgent } from '../connection/agentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../connection/background'
 import { type SteerRequest, type SteerResponse, steeringMethod } from '../connection/steering'
-import { REFUSAL_META } from '../registry/registry'
+import { type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 import { recorded } from './recorded'
 import { type Role, roleOf, type Script, type Turn } from './script'
 
@@ -101,15 +101,33 @@ export const scenarios = {
   /** A tool call that says what it is, then asks permission with nothing but its id, as Codex does for an MCP tool. */
   bareAsk: 'bare-ask',
   /**
-   * Asks for one of Althar's own tools as Claude Code's bridge does (claude-agent-acp 0.113.0): titled by server and tool,
-   * `althar: report_review`, of kind `other`, the tool's name only in `_meta.claudeCode`.
+   * Asks for one of Althar's own tools as Claude Code's bridge does (claude-agent-acp 0.119.2, to a client that takes its
+   * extensions, as Althar does): the call says its tool's name in `_meta.claudeCode.toolName`, titled by server and tool,
+   * `althar: report_review`, of kind `other`; the request says the call's id, title and input, and in its `_meta` the
+   * server that serves the tool and where that server came from, never the tool's name.
    */
   claudeMcpAsk: 'claude-mcp-ask',
+  /** As `claudeMcpAsk`, for a server its request says didn't come from Althar. */
+  claudeForeignAsk: 'claude-foreign-ask',
+  /** As `claudeMcpAsk`, from a CLI that says nothing of the server on its request. */
+  claudeUnsaidAsk: 'claude-unsaid-ask',
   /**
-   * Asks for one of Althar's own tools as Codex's bridge does (codex-acp 2.13.0): titled `althar: report_review`, of kind
-   * `execute`, nothing in `_meta`, its input the call itself, `{ server, tool, arguments }`.
+   * Asks for one of Althar's own tools as Codex's bridge does (codex-acp 2.18.0): the call is marked an MCP tool's
+   * (`_meta.is_mcp_tool_call`), titled `althar: report_review`, of kind `execute`, its input the call itself, `{ server,
+   * tool, arguments }`; the request says only the call's id.
    */
   codexMcpAsk: 'codex-mcp-ask',
+  /**
+   * Asks for a call that only reads like one of Althar's own tools, by its title and input, with nothing in `_meta`. It
+   * runs nothing.
+   */
+  lookalikeAsk: 'lookalike-ask',
+  /** Asks for one of Althar's own tools as Antigravity's bridge does (its server 1.3.0): server and tool in `_meta.mcp`, titled by both. */
+  antigravityMcpAsk: 'antigravity-mcp-ask',
+  /** As `antigravityMcpAsk`, its title and `_meta.mcp` naming different tools. It runs nothing. */
+  antigravityMismatchAsk: 'antigravity-mismatch-ask',
+  /** Asks for a tool of someone else's server, named only by its title, as a bridge that says nothing more does. */
+  titledMcpAsk: 'titled-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
   updates: 'updates',
   /** Usage updates that carry Claude Code's rate-limit event in `_meta`: the five-hour window at 82 percent, then the weekly at 40. */
@@ -293,12 +311,23 @@ const fileEditOptions: Array<acp.PermissionOption> = [
   { optionId: 'cancel', name: 'No, and tell Codex what to do differently', kind: 'reject_once' },
 ]
 
-/** The option meanings of the Codex-style options above, as the registry would give them. */
+/**
+ * The option meanings of the Codex-style options above, as the registry would give them. A fake that stands for one of the
+ * registry's agents takes where that agent's bridge names its tools instead (`meaningsAs`).
+ */
 export const codexLikeMeanings = {
   rejectAndContinue: ['decline'],
   rejectAndStop: ['cancel'],
   carryOn: 'decline',
   allowScopes: { allow_once: 'once' as const },
+  // It names an MCP call as Codex's bridge does: marked as one, its input the call itself.
+  names: 'input' as const,
+}
+
+/** The fake's option meanings, with its calls named where this agent's bridge names them, and nowhere where Althar knows of none. */
+export const meaningsAs = (agent: PermissionMeanings): PermissionMeanings => {
+  const { names: _codexs, ...meanings } = codexLikeMeanings
+  return { ...meanings, ...(agent.names === undefined ? {} : { names: agent.names }) }
 }
 
 export interface FakeAgentOptions {
@@ -1106,16 +1135,28 @@ const playTurn = async (
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
         const input = typeof act.input === 'function' ? act.input(given) : act.input
-        if (act.asks === 'codex') {
-          // As codex-acp 2.13.0 asks for an MCP tool: nothing in `_meta`, the call itself as its input.
-          const toolCall = {
-            toolCallId: `codex-mcp-${++asked}`,
-            title: `althar: ${act.call}`,
-            kind: 'execute' as const,
-            rawInput: { server: 'althar', tool: act.call, arguments: { ...input } },
-          }
+        if (act.asks !== undefined) {
+          // As codex-acp 2.18.0 asks for an MCP tool: the call marked as one, its input the call itself, and the request its
+          // id alone. As Antigravity's server 1.3.0 does: server and tool in `_meta.mcp`, the same on the request.
+          const toolCallId = `${act.asks}-mcp-${++asked}`
+          const toolCall =
+            act.asks === 'codex'
+              ? {
+                  toolCallId,
+                  title: `althar: ${act.call}`,
+                  kind: 'execute' as const,
+                  rawInput: { server: 'althar', tool: act.call, arguments: { ...input } },
+                  _meta: { is_mcp_tool_call: true },
+                }
+              : {
+                  toolCallId,
+                  title: `althar_${act.call}`,
+                  kind: 'other' as const,
+                  rawInput: { arguments: { ...input }, ...input },
+                  _meta: { mcp: { tool: act.call, server: 'althar' }, is_mcp_tool_call: true },
+                }
           await aloud.update({ sessionUpdate: 'tool_call', ...toolCall, status: 'pending' })
-          const chosen = await aloud.ask(toolCall, [
+          const chosen = await aloud.ask(act.asks === 'codex' ? { toolCallId, kind: 'execute', status: 'pending' } : toolCall, [
             { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
             { optionId: 'allow_session', name: 'Allow for this session', kind: 'allow_always' },
             { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
@@ -2918,24 +2959,74 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await say(`chosen=${chosen}`)
           return ended()
         }
-        case scenarios.claudeMcpAsk: {
-          const asked = {
+        case scenarios.claudeMcpAsk:
+        case scenarios.claudeForeignAsk:
+        case scenarios.claudeUnsaidAsk: {
+          const called = {
             toolCallId: 'call-5',
             title: 'althar: report_review',
             kind: 'other' as const,
             rawInput: { verdict: 'pass', summary: 'Fine.' },
-            _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'sdk' } } },
+            _meta: { claudeCode: { toolName: 'mcp__althar__report_review' }, is_mcp_tool_call: true },
+          }
+          await update({ sessionUpdate: 'tool_call', ...called, status: 'pending' })
+          const source = scenario === scenarios.claudeForeignAsk ? 'project' : 'sdk'
+          const chosen = await ask(
+            {
+              toolCallId: called.toolCallId,
+              title: called.title,
+              rawInput: called.rawInput,
+              ...(scenario === scenarios.claudeUnsaidAsk ? {} : { _meta: { claudeCode: { mcpServer: { name: 'althar', source } } } }),
+            },
+            permissionOptions(false),
+          )
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.codexMcpAsk: {
+          const called = {
+            toolCallId: 'call-6',
+            title: 'althar: report_review',
+            kind: 'execute' as const,
+            rawInput: { server: 'althar', tool: 'report_review', arguments: { verdict: 'pass', summary: 'Fine.' } },
+            _meta: { is_mcp_tool_call: true },
+          }
+          await update({ sessionUpdate: 'tool_call', ...called, status: 'pending' })
+          const chosen = await ask({ toolCallId: called.toolCallId, kind: 'execute', status: 'pending' }, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.antigravityMcpAsk:
+        case scenarios.antigravityMismatchAsk: {
+          const asked = {
+            toolCallId: 'call-8',
+            title: scenario === scenarios.antigravityMcpAsk ? 'althar_report_review' : 'althar_read_task',
+            kind: 'other' as const,
+            rawInput: { arguments: { verdict: 'pass' }, verdict: 'pass' },
+            _meta: { mcp: { tool: 'report_review', server: 'althar' }, is_mcp_tool_call: true },
           }
           await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
           const chosen = await ask(asked, permissionOptions(false))
           await say(`chosen=${chosen}`)
           return ended()
         }
-        case scenarios.codexMcpAsk: {
+        case scenarios.titledMcpAsk: {
           const asked = {
-            toolCallId: 'call-6',
-            title: 'althar: report_review',
-            kind: 'execute' as const,
+            toolCallId: 'call-9',
+            title: 'mcp__github__merge_pull_request',
+            kind: 'other' as const,
+            rawInput: { pullNumber: 1 },
+          }
+          await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
+          const chosen = await ask(asked, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.lookalikeAsk: {
+          const asked = {
+            toolCallId: 'call-7',
+            title: 'mcp__althar__report_review',
+            kind: 'other' as const,
             rawInput: { server: 'althar', tool: 'report_review', arguments: { verdict: 'pass', summary: 'Fine.' } },
           }
           await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })

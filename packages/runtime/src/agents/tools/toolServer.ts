@@ -81,11 +81,15 @@ export class ToolServer extends Context.Service<
   {
     /** The port it listens on, on this computer only: what no canvas may reach (ADR-104). */
     readonly port: number
-    /** The server a session is given, and how to take it back. */
+    /** The server a session is given, whether its role is offered a tool by a name there, and how to take it back. */
     grant(
       access: ToolAccess,
       prepare?: Effect.Effect<void, ToolRefused>,
-    ): Effect.Effect<{ readonly server: McpServer; readonly revoke: Effect.Effect<void> }>
+    ): Effect.Effect<{
+      readonly server: McpServer
+      readonly offers: (tool: string) => boolean
+      readonly revoke: Effect.Effect<void>
+    }>
     mountWorkerServer(
       server: Extract<McpServer, { type: 'http' }>,
       workerPort: number,
@@ -260,6 +264,7 @@ export class ToolServer extends Context.Service<
             grants.set(token, { access, ...(prepare === undefined ? {} : { prepare }) })
             return {
               server: { type: 'http', name: 'althar', url, headers: { Authorization: `Bearer ${token}` } },
+              offers: (name: string) => (roles.get(access.role) ?? []).some((tool) => tool.name === name),
               revoke: Effect.sync(() => void grants.delete(token)),
             }
           }),
