@@ -105,6 +105,11 @@ impl ToolRoles {
         Ok(Self(read))
     }
 
+    /// Refused where they can't be read, before anything that goes with a change to them is made.
+    pub fn readable(&self) -> Result<(), ReadError> {
+        self.0.as_ref().map(drop).ok_or_else(unread)
+    }
+
     fn choice(&self, kind: &str, name: &str) -> Option<&Json> {
         let mut kinds = KINDS.iter().zip(self.0.as_ref()?);
         let (_, named) = kinds.find(|(of, _)| **of == kind)?;
@@ -164,6 +169,16 @@ fn change(
     Ok(settings::say(writing, "agentTools")?)
 }
 
+/// Nothing is changed of what doesn't read: the choices kept in it would be lost.
+fn unread() -> ReadError {
+    let words =
+        "Althar can’t read which roles get your servers and skills, so it changes none of it.";
+    ReadError::Refused {
+        by: "Error",
+        words: words.to_owned(),
+    }
+}
+
 /// Changes the choices of one kind.
 fn keep(
     writing: &Writing<'_>,
@@ -171,7 +186,6 @@ fn keep(
     change: impl FnOnce(&mut Named),
 ) -> Result<(), ActError> {
     let kept = writing.read(|connection| kept(connection).map_err(ActError::from))?;
-    let unread = || ReadError::unreadable("which roles get what", "the setting doesn't read");
     let mut roles = read(kept.as_deref()).ok_or_else(unread)?;
     if let Some((_, named)) = KINDS.iter().zip(&mut roles).find(|(of, _)| **of == kind) {
         change(named);
@@ -232,8 +246,12 @@ pub fn every_role(writing: &Writing<'_>, skill: &str) -> Result<(), ActError> {
 }
 
 /// Takes what was kept of a skill's roles out, for one taken out of Althar's store, so no other takes them up by its name.
-/// That it was taken out says enough: the setting isn't said.
+/// That it was taken out says enough: the setting isn't said. Where the choices don't read there is none to take out.
 pub fn forget_skill(writing: &Writing<'_>, skill: &str) -> Result<(), ActError> {
+    let reads = |connection: &Connection| ToolRoles::read(connection).map_err(ActError::from);
+    if writing.read(reads)?.0.is_none() {
+        return Ok(());
+    }
     keep(writing, "skill", |named| {
         named.retain(|(name, _)| name != skill)
     })
