@@ -92,6 +92,33 @@ export const made: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a goal asked for where none is set, and one refused',
+    seed: 'opened',
+    folders: pair,
+    steps: [
+      ...opened,
+      { call: 'CreateTask', with: { projectId: BOOKS, title: 'Round the amounts', repositories: ['ledger'] }, keep: 'task' },
+      { call: 'ListProjects', keep: 'home' },
+      { watch: ['$task.threadId'] },
+      { call: 'Send', with: { threadId: '$task.threadId', body: ' /Goal ', disposition: 'after_current' } },
+      ...['pause', 'resume', 'clear'].map((action) => ({
+        call: 'SetThreadGoal' as const,
+        with: { threadId: '$task.threadId', control: { action } },
+      })),
+      { call: 'Send', with: { threadId: '$task.threadId', body: '/goal edit Ship it', disposition: 'after_current' } },
+      { call: 'SetThreadGoal', with: { threadId: '$task.threadId', control: { action: 'set', objective: ' ' } }, refused: true },
+      { call: 'SetThreadGoal', with: { threadId: 'thr_missing', control: { action: 'pause' } }, refused: true },
+      {
+        call: 'SetThreadGoal',
+        with: { threadId: '$home.projects.1.coordinatorThreadId', control: { action: 'set', objective: 'Ship it' } },
+        refused: true,
+      },
+      { call: 'AbandonTask', with: { taskId: '$task.id' } },
+      { call: 'SetThreadGoal', with: { threadId: '$task.threadId', control: { action: 'set', objective: 'Ship it' } }, refused: true },
+      { call: 'GetThread', with: { threadId: '$task.threadId' } },
+    ],
+  },
+  {
     name: 'tasks settled, opened again and put aside',
     seed: 'opened',
     folders: pair,

@@ -59,6 +59,20 @@ impl Running {
     }
 }
 
+impl Running {
+    /// The goal's own turn by its id, for a stop of it, where it is the one running.
+    pub(super) fn goal_turn_to_stop(&self, turn_id: &str) -> Option<Stopping> {
+        let mut now = self.now();
+        let turn = now.turn.as_mut();
+        let turn = turn.filter(|turn| turn.goal_round && turn.id == turn_id)?;
+        turn.stop_asked = true;
+        Some(Stopping {
+            turn_id: turn.id.clone(),
+            prompt_sent: turn.prompt_sent.clone(),
+        })
+    }
+}
+
 impl Core {
     /// Stops the turn running on a thread, if one is. In the background, whoever asks doesn't wait for its agent.
     pub(super) async fn interrupt(

@@ -118,7 +118,6 @@
     "SetPhoneAccess",
     "SetRelayReach",
     "SetTaskIssuePart",
-    "SetThreadGoal",
     "SetWorkerAgentsAtOnce",
     "SetWorkerProjects",
     "ShapeTask",

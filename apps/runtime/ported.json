@@ -1078,9 +1078,9 @@
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"]
     },
     "packages/runtime/tests/sessions/goals.test.ts": {
-      "rust": ["apps/runtime/crates/sessions/tests/goals.rs"],
+      "rust": ["apps/runtime/crates/sessions/tests/goals.rs", "apps/runtime/crates/sessions/tests/live/goals.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/goals.json"],
-      "owed": "Its moves, rounds and words are held; the rounds a session runs, its lead started or lost, and the command that sets one come with sessions and turns (R3)."
+      "owed": "What a session, a restart and the command make of one are held; report_goal as a lead calls it comes with a task's leads (R3)."
     },
     "packages/runtime/tests/sessions/stateVectors.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/state.rs"],

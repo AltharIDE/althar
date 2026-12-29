@@ -456,6 +456,7 @@ impl Runtime {
         follow_ups.resume().await;
         sessions.recover_queued();
         coordinator.carry_on(background, scope);
+        sessions.recover_goals();
         out_of_usage.begin(background, scope);
         let services = Services {
             queries,

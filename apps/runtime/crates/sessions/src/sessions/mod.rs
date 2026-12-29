@@ -29,6 +29,7 @@ mod moving;
 mod natives;
 mod outfitting;
 pub mod ports;
+pub mod pursuing;
 mod readings;
 mod recovering;
 mod resting;

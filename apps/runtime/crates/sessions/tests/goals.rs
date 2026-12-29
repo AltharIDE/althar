@@ -5,6 +5,7 @@ mod common;
 
 use althar_record::json::Json;
 use althar_record::{Writing, fields};
+use althar_rt_sessions::goals::command::{GoalCommand, goal_command};
 use althar_rt_sessions::goals::rounds::{
     AskingTurn, Reporter, block_goal_after_disconnect, end_goal_round, goal_asked_in,
     goal_report_of, pause_goal, pause_task_goal, report_goal, start_goal_round,
@@ -176,6 +177,21 @@ fn a_goal_is_said_as_the_typescript_says_it() {
         let goal = read_as(one.get("goal").unwrap());
         let mine = goal_brief(&goal, is("automatic"), turn, is("persons"));
         assert_eq!(Some(mine.as_str()), one.text_of("brief"));
+    }
+}
+
+#[test]
+fn a_message_asks_of_a_goal_what_the_typescript_reads_in_it() {
+    let Vector { output, .. } = vector("what a message asks of one");
+    for one in list(Some(&output)) {
+        let body = one.text_of("body").unwrap();
+        let theirs = one.get("command").unwrap();
+        let theirs = match theirs.text_of("action") {
+            None => None,
+            Some("show") => Some(GoalCommand::Show),
+            Some(_) => Some(GoalCommand::Control(read_as(theirs))),
+        };
+        assert_eq!(goal_command(body), theirs, "{body:?}");
     }
 }
 

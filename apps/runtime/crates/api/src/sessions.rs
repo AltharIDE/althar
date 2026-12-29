@@ -143,13 +143,16 @@ pub async fn undo_turn(asked: Commanded<UndoTurnPayload>) -> Answered<UndoTurnRe
             UndoError::Git(failed) => ReadError::from(failed).into(),
         })
     })?;
-    let given = undone.messages.into_iter().map(|one| UndoTurnResultMessage {
-        text: one.text,
-        links: one.links,
-        pictures: one.pictures,
-        files: one.files,
-        ..Default::default()
-    });
+    let given = undone
+        .messages
+        .into_iter()
+        .map(|one| UndoTurnResultMessage {
+            text: one.text,
+            links: one.links,
+            pictures: one.pictures,
+            files: one.files,
+            ..Default::default()
+        });
     Ok(UndoTurnResult {
         messages: given.collect(),
         prompt: undone.prompt,
