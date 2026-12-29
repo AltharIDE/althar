@@ -44,7 +44,7 @@ import { admitAttempt, moveAttempt, reopenAttempt } from '../../store/records/no
 import { roundsNow } from '../../policy/plansAndReviews'
 import { Policies, usageLimitOf } from '../../policy/policies'
 import { filesLine } from '../../connections/codeHosts/pullRequestWords'
-import { type Answered, Questions } from '../../policy/permissions/questions'
+import { type Answered, answerTold, Questions } from '../../policy/permissions/questions'
 import { change, fact, letRefusalThrough, timestamp } from '../../store/records/records'
 import { evidenceFolderOf, reviewCopyOf, snapshotForReview } from '../../workspace/worktrees/reviewCopy'
 import { type LimitedStep, type RunCapacityDependencies, makeRunCapacity } from './capacity'
@@ -3464,7 +3464,7 @@ export class Runs extends Context.Service<
                 threadId: told.threadId,
                 body: told.body,
                 answers: row.id,
-              })
+              }).pipe(Effect.ensuring(answerTold(row.id)))
             }),
           ),
         }))
@@ -3854,7 +3854,7 @@ export class Runs extends Context.Service<
                           threadId: told.threadId,
                           body: told.body,
                           answers: input.attentionId,
-                        })
+                        }).pipe(Effect.ensuring(answerTold(input.attentionId)))
                       }),
                     )
               const answering = (keep: boolean) => questions.answer({ ...input, keep })

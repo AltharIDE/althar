@@ -18,9 +18,11 @@ import { connection, services } from '../../../src/api/api'
 import { Secrets } from '../../../src/connections/secrets'
 import { Background } from '../../../src/kit/background/background'
 import { Questions } from '../../../src/policy/permissions/questions'
+import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { PROMPT_BUDGET } from '../../../src/sessions/state'
 import { addItem } from '../../../src/store/threads/threads'
+import { Runs } from '../../../src/workflow/runs/runs'
 import { Folders } from '../../../src/workspace/projects/folders'
 import { fakeAgents, fakeConnectors, repository, ROOMY, settle } from '../../support/support'
 
@@ -172,7 +174,7 @@ const replays = (failing = 0) => {
       const span = new Tracer.NativeSpan(options)
       const attribute = span.attribute.bind(span)
       span.attribute = (key, value) => {
-        if (key === 'db.query.text' && String(value).includes('AS asked, a.state AS asked_state')) {
+        if (key === 'db.query.text' && String(value).includes('AS answered, a.state AS asked_state')) {
           count += 1
           if (count <= failing) throw new Error('The disk did not answer')
         }
@@ -189,6 +191,49 @@ const turnIs = ({ sql }: Connected, threadId: string, state: string) =>
   until(
     sql((sql) => sql<{ state: string }>`SELECT state FROM turn_deliveries WHERE thread_id = ${threadId}`),
     (rows) => rows.some((row) => row.state === state),
+  )
+
+const ANSWER = { place: { values: [], words: 'By the south window' } }
+
+/** Has the chat's agent ask the person where the thyme goes, and gives the question's call. */
+const asked = (runtime: Connected, on: { readonly projectId: ProjectId; readonly taskId: string; readonly threadId: string }) =>
+  Effect.gen(function* () {
+    const [session] = yield* runtime.sessions(on.threadId)
+    const field = {
+      id: 'place',
+      header: 'Place',
+      question: 'Where does the thyme go?',
+      type: 'text',
+      options: [],
+      multiple: false,
+      required: true,
+    }
+    yield* Effect.forkChild(
+      runtime.store(
+        Effect.flatMap(Questions, (questions) =>
+          questions.ask({ ...on, sessionId: session?.id ?? '' }, { message: 'One question.', fields: [field] } as never),
+        ),
+      ),
+    )
+    const [call] = yield* until(
+      runtime.sql((sql) => sql<{ id: string }>`SELECT id FROM attention_requests WHERE thread_id = ${on.threadId} AND state = 'open'`),
+      (rows) => rows.length === 1,
+    )
+    return call?.id ?? assert.fail('Not asked')
+  })
+
+/** Answers it where its agent has gone, and gives what is to be told, not in the queue yet. */
+const answeredOnly = (runtime: Connected, attentionId: string) =>
+  runtime.store(
+    Effect.gen(function* () {
+      const questions = yield* Questions
+      const told = yield* questions.answer({
+        envelope: yield* Runtime.envelope('attention.answer_question', {}),
+        attentionId,
+        answers: ANSWER,
+      })
+      return told.told ? assert.fail('The agent that asked has gone') : told
+    }),
   )
 
 /** Takes back what a failed turn put in the queue again. */
@@ -907,35 +952,12 @@ describe('a fresh session on a chat', () => {
       Effect.gen(function* () {
         const runtime = yield* connected(database(), agent)
         const { projectId, taskId, threadId } = yield* talked(runtime, kind)
-        const [session] = yield* runtime.sessions(threadId)
-        const field = {
-          id: 'place',
-          header: 'Place',
-          question: 'Where does the thyme go?',
-          type: 'text',
-          options: [],
-          multiple: false,
-          required: true,
-        } as const
-        yield* Effect.forkChild(
-          runtime.store(
-            Effect.flatMap(Questions, (questions) =>
-              questions.ask({ projectId, threadId, taskId, sessionId: session?.id ?? '' }, {
-                message: 'One question.',
-                fields: [field],
-              } as never),
-            ),
-          ),
-        )
-        const [call] = yield* until(
-          runtime.sql((sql) => sql<{ id: string }>`SELECT id FROM attention_requests WHERE thread_id = ${threadId} AND state = 'open'`),
-          (rows) => rows.length === 1,
-        )
+        const attentionId = yield* asked(runtime, { projectId, taskId, threadId })
         yield* runtime.client.StopSession({ commandId: commandId(), threadId })
         yield* runtime.client.AnswerQuestion({
           commandId: commandId(),
-          attentionId: call?.id ?? '',
-          answers: { place: { values: [], words: 'By the south window' } },
+          attentionId,
+          answers: ANSWER,
         })
         yield* runtime.answered(threadId, 2)
         const first = agent.given[1]?.prompt
@@ -951,6 +973,97 @@ describe('a fresh session on a chat', () => {
         carriesOn(agent.given[2]?.prompt, kind, ['[person answered] Where does the thyme go? By the south window', 'And the mint?'])
       }),
     )
+  })
+
+  it.live.each(CHATS)('gives an answer once on $chat, where another message’s turn begins before the answer is in the queue', (kind) => {
+    const agent = script({
+      [kind.role]: [[{ say: 'Basil likes the sun.' }], [{ say: 'Yes.' }], [{ say: 'The sill it is.' }], [{ say: 'Sage too.' }]],
+    })
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* connected(database(), agent)
+        const on = yield* talked(runtime, kind)
+        const { threadId } = on
+        const attentionId = yield* asked(runtime, on)
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        const told = yield* answeredOnly(runtime, attentionId)
+        yield* runtime.sayAfresh(threadId, 'And the mint?')
+        yield* runtime.answered(threadId, 2)
+        carriesOn(agent.given[1]?.prompt, kind, ['Where does the thyme go?', 'And the mint?'])
+        assert.notInclude(agent.given[1]?.prompt, 'By the south window')
+
+        yield* runtime.store(
+          Effect.gen(function* () {
+            const runs = yield* Runs
+            yield* runs.answered({
+              envelope: yield* Runtime.envelope('thread.send', {}),
+              threadId,
+              body: told.body,
+              answers: attentionId,
+            })
+          }),
+        )
+        yield* runtime.answered(threadId, 3)
+        assert.lengthOf((agent.given[2]?.prompt ?? '').split('By the south window'), 2)
+
+        yield* runtime.client.StopSession({ commandId: commandId(), threadId })
+        yield* runtime.sayAfresh(threadId, 'And the sage?')
+        yield* runtime.answered(threadId, 4)
+        played(agent)
+        carriesOn(agent.given[3]?.prompt, kind, ['[person answered] Where does the thyme go? By the south window', 'And the sage?'])
+      }),
+    )
+  })
+
+  it.live.each([
+    { what: 'in the queue as an earlier release left it', queued: true },
+    { what: 'not in the queue yet as Althar stopped', queued: false },
+  ])('gives an answer once after a restart, $what', ({ queued }) => {
+    const [kind] = CHATS
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'Yes.' }]] })
+    const file = database()
+    return Effect.gen(function* () {
+      const threadId = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(file, agent)
+          const on = yield* talked(runtime, kind)
+          const attentionId = yield* asked(runtime, on)
+          yield* runtime.client.StopSession({ commandId: commandId(), threadId: on.threadId })
+          const told = yield* answeredOnly(runtime, attentionId)
+          if (queued) {
+            // The release before kept neither that an answer is on its way nor which message tells it.
+            yield* runtime.sql(
+              (sql) => sql`UPDATE attention_requests SET payload = json_remove(payload, '$.telling', '$.toldAs') WHERE id = ${attentionId}`,
+            )
+            yield* runtime.store(
+              Effect.gen(function* () {
+                const sessions = yield* Sessions
+                yield* sessions.send({
+                  envelope: yield* Runtime.envelope('thread.send', {}),
+                  threadId: on.threadId,
+                  body: told.body,
+                  quiet: true,
+                })
+              }),
+            )
+          }
+          return on.threadId
+        }),
+      )
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* connected(file, agent)
+          yield* runtime.sayAfresh(threadId, 'And the mint?')
+          yield* runtime.answered(threadId, 2)
+          yield* runtime.settled
+          played(agent)
+          const prompt = agent.given[1]?.prompt ?? ''
+          assert.lengthOf(agent.given, 2)
+          assert.lengthOf(prompt.split('By the south window'), 2)
+          assert.strictEqual(prompt.includes('[person answered]'), !queued)
+        }),
+      )
+    })
   })
 
   it.live('keeps one retry of a chat’s history at a time, however many messages come while it can’t be read', () => {

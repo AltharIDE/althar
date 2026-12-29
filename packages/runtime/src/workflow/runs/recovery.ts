@@ -44,7 +44,7 @@ import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from '../../agents/accounts/limits'
 import { moveAttempt, moveAttemptFrom, reopenAttempt } from '../../store/records/nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from '../../store/plans/parameters'
-import type { Questions } from '../../policy/permissions/questions'
+import { answerTold, type Questions } from '../../policy/permissions/questions'
 import { change, fact, refusedOr, timestamp } from '../../store/records/records'
 import type { LimitedStep } from './capacity'
 import {
@@ -1053,13 +1053,15 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         for (const kept of yield* keptAnswers(input.taskId)) {
           const told = yield* questions.tell(kept.id)
           if (!told.told)
-            yield* sessions.send({
-              envelope: yield* envelope('thread.send', { threadId: told.threadId, answered: kept.id }),
-              threadId: told.threadId,
-              body: told.body,
-              quiet: true,
-              answers: kept.id,
-            })
+            yield* sessions
+              .send({
+                envelope: yield* envelope('thread.send', { threadId: told.threadId, answered: kept.id }),
+                threadId: told.threadId,
+                body: told.body,
+                quiet: true,
+                answers: kept.id,
+              })
+              .pipe(Effect.ensuring(answerTold(kept.id)))
         }
         const lead = input.lead ?? (yield* lastLead(current))
         // The run's latest attempt: the one stopping cut short, unless it stopped between two steps; with the agent it ran on,

@@ -4,16 +4,7 @@ import { relative } from 'node:path'
 import { toolPhrase } from '@althar/contracts'
 import { Ids, newId, type ProjectId, type ThreadItemKind } from '@althar/domain'
 import { canonicalJson, Database, Ledger } from '@althar/persistence-sqlite'
-import {
-  answerWords,
-  type FieldAnswer,
-  type Handed,
-  type QuestionField,
-  pagesIn,
-  type SeenSkill,
-  serverOfCall,
-  type SessionEvent,
-} from '@althar/provider-adapters'
+import { type Handed, type QuestionField, pagesIn, type SeenSkill, serverOfCall, type SessionEvent } from '@althar/provider-adapters'
 import { Cause, Clock, Duration, Effect, Exit, Fiber, Scope, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -1323,20 +1314,50 @@ interface SaidItem {
   readonly draft: string | null
   readonly review: string | null
   readonly changes: string | null
-  readonly asked: string | null
+  /** What the person answered a question, in words, field by field: none where they haven't, or where what waits tells it. */
+  readonly answered: string | null
   readonly askedState: string | null
 }
 
+/** How the message that tells an answer begins, where the agent that asked has gone (`Questions`): its words follow, a line each. */
+export const ANSWERED_EARLIER = 'Earlier in this thread, the agent then on it asked the person a question. The person answered:'
+
+/**
+ * What the person answered a question (`i`, its call `a`), as `answerWords` says it, a part for each field: worked out where
+ * it is read, so an answer of any length is cut there.
+ */
+const answersIn = (sql: SqlClient.SqlClient, between: string) => sql`(
+  SELECT group_concat((f.value ->> '$.question') || ' ' || coalesce((
+      SELECT nullif(concat_ws(', ',
+        (SELECT group_concat((SELECT o.value ->> '$.label' FROM json_each(f.value, '$.options') o
+            WHERE o.type = 'object' AND o.value ->> '$.value' = v.value ORDER BY o.key LIMIT 1), ', ' ORDER BY v.key)
+          FROM json_each(n.value, '$.values') v),
+        nullif(trim(n.value ->> '$.words'), '')), '')
+      FROM json_each(a.payload, '$.answers') n WHERE n.type = 'object' AND n.key = f.value ->> '$.id' LIMIT 1), '(no answer)'), ${between} ORDER BY f.key)
+  FROM json_each(i.content, '$.fields') f WHERE f.type = 'object')`
+
+/**
+ * Whether what waits tells a question's answer: kept for a place, on its way to the queue in this launch, or in the queue. One
+ * queued by a release that didn't keep which message tells it is known by its words.
+ */
+const toldByWhatWaits = (sql: SqlClient.SqlClient) => sql`(
+  a.payload ->> '$.waitsForPlace' IS NOT NULL
+  OR a.payload ->> '$.telling' = (SELECT id FROM runtime_instances ORDER BY started_at DESC, rowid DESC LIMIT 1)
+  OR EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = a.payload ->> '$.toldAs' AND u.state IN ('queued', 'noted'))
+  OR (a.payload ->> '$.toldAs' IS NULL AND EXISTS (SELECT 1 FROM user_inputs u
+    WHERE u.thread_id = i.thread_id AND u.state IN ('queued', 'noted') AND u.sender_kind = 'internal'
+      AND CASE WHEN substr(u.body, 1, ${ANSWERED_EARLIER.length}) = ${ANSWERED_EARLIER}
+        THEN u.body = ${`${ANSWERED_EARLIER}\n`} || ${answersIn(sql, '\n')} ELSE 0 END)))`
+
 /**
  * The thread's items as `saidIn` reads them, without what was undone or no agent will read; `read` is what is read of each
- * one's content, and of the call a question stands for. An answer still to be told, in the queue or kept for a place, is left
- * out where what waits is: its turn tells it.
+ * one's content, and of the answer to a question. An answer still to be told is left out where what waits is: its turn tells it.
  */
 const saidItems = (
   sql: SqlClient.SqlClient,
   threadId: string,
   options: Saying,
-  read = { content: sql`i.content`, asked: sql`a.payload` },
+  read = { content: sql`i.content`, answered: answersIn(sql, ' / ') },
 ) => sql<SaidItem>`
   SELECT i.sequence, i.kind, ${read.content} AS content, s.agent_id,
     (SELECT k.slug || ': ' || k.title FROM tasks k WHERE i.kind = 'task' AND k.id = i.subject_id) AS task,
@@ -1345,9 +1366,9 @@ const saidItems = (
     (SELECT 'of #' || r.number || ', suggesting ' || r.suggested || ' (' || r.state || CASE WHEN r.review_url IS NULL THEN '' ELSE ', ' || r.review_url END || ')'
       FROM review_drafts r WHERE i.kind = 'review_draft' AND r.id = i.subject_id) AS review,
     (SELECT c.state FROM issue_changes c WHERE i.kind = 'issue_changes' AND c.id = i.subject_id) AS changes,
-    CASE WHEN a.id IS NULL OR (${options.waiting === false ? 1 : 0} AND (a.payload ->> '$.waitsForPlace' IS NOT NULL
-      OR EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = a.payload ->> '$.toldAs' AND u.state IN ('queued', 'noted'))))
-      THEN NULL ELSE ${read.asked} END AS asked, a.state AS asked_state
+    CASE WHEN a.state IS NOT 'answered' OR json_type(a.payload, '$.answers') IS NOT 'object' THEN NULL
+      ${options.waiting === false ? sql`WHEN ${toldByWhatWaits(sql)} THEN NULL` : sql``}
+      ELSE ${read.answered} END AS answered, a.state AS asked_state
   FROM thread_items i
   LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
   LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = i.subject_id
@@ -1443,11 +1464,7 @@ const saidIn = (item: SaidItem, options: Saying): ReadonlyArray<string> => {
       const fields = (content?.fields ?? []) as ReadonlyArray<QuestionField>
       const asked = fields.map((field) => field.question).filter((question) => question !== '')
       const line = `[${agentOf(content === undefined ? undefined : asKept(content, 'brought'))} asked the person] ${asked.length > 0 ? asked.join(' / ') : (content?.message ?? '')}`
-      // The call's payload, which keeps the answers: not an item's.
-      const answers =
-        item.asked === null ? undefined : (JSON.parse(item.asked) as { answers?: Readonly<Record<string, FieldAnswer>> }).answers
-      if (item.askedState === 'answered' && answers !== undefined)
-        return [line, `[person answered] ${answerWords(fields, answers).join(' / ')}`]
+      if (item.answered !== null) return [line, `[person answered] ${item.answered}`]
       return item.askedState === 'withdrawn' ? [line, '[not answered]'] : [line]
     }
     case 'push_request': {
@@ -1560,16 +1577,10 @@ export const endPage = (threadId: string, before: number, room: number, budget: 
       WHEN 'notice' THEN json_object('title', ${end('$.title')}, 'description', ${end('$.description')}, 'role', i.content -> '$.role')
       WHEN 'step_result' THEN json_object('step', i.content -> '$.step', 'verdict', i.content -> '$.verdict', 'summary', ${end('$.summary')})
       ELSE CASE WHEN ${tooLong} THEN NULL ELSE i.content END END`
-    // The options picked are the question's own, as long as it is; the words are the person's, who may paste anything.
-    const words = sql`(n.value ->> '$.words')`
-    const share = sql`(${budget} / (SELECT count(*) FROM json_each(a.payload, '$.answers')))`
-    const asked = sql`CASE WHEN ${tooLong} OR json_type(a.payload, '$.answers') IS NOT 'object' THEN '{}' ELSE json_object('answers',
-      json((SELECT json_group_object(n.key, json_object('values', n.value -> '$.values', 'words',
-        CASE WHEN length(${words}) > ${share} THEN ${GOES_ON} || substr(${words}, -${share}) ELSE ${words} END))
-      FROM json_each(a.payload, '$.answers') n))) END`
+    const answered = sql`CASE WHEN ${tooLong} THEN NULL ELSE substr(${answersIn(sql, ' / ')}, ${-budget}) END`
     const items = yield* sql<EndItem & { readonly found: number }>`
-      WITH page AS (${saidItems(sql, threadId, options, { content, asked })} AND i.kind NOT IN ${sql.in(SILENT)} AND i.sequence < ${before} ORDER BY i.sequence DESC LIMIT ${END_PAGE}),
-        measured AS (SELECT *, coalesce(length(content), 0) + coalesce(length(asked), 0) AS size FROM page),
+      WITH page AS (${saidItems(sql, threadId, options, { content, answered })} AND i.kind NOT IN ${sql.in(SILENT)} AND i.sequence < ${before} ORDER BY i.sequence DESC LIMIT ${END_PAGE}),
+        measured AS (SELECT *, coalesce(length(content), 0) + coalesce(length(answered), 0) AS size FROM page),
         sized AS (SELECT *, count(*) OVER () AS found, sum(size) OVER (ORDER BY sequence DESC) - size AS newer FROM measured)
       SELECT * FROM sized WHERE newer < ${room} OR newer = 0 ORDER BY sequence DESC`
     const found = items[0]?.found ?? 0

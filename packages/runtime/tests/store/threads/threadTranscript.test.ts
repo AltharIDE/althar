@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import type { QuestionField } from '@althar/provider-adapters'
 import type { ProjectId } from '@althar/domain'
+import { answerWords, type FieldAnswer } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Fiber } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -223,8 +224,8 @@ describe('a task’s course, where there is nothing to do', () => {
             answeredAt: '2026-01-01T00:00:00.000Z',
           })}`
         })
-      const size = (item: { readonly content: string | null; readonly asked: string | null }) =>
-        (item.content?.length ?? 0) + (item.asked?.length ?? 0)
+      const size = (item: { readonly content: string | null; readonly answered: string | null }) =>
+        (item.content?.length ?? 0) + (item.answered?.length ?? 0)
       const total = Effect.map(endPage(created.threadId, Number.MAX_SAFE_INTEGER, 5_000, 5_000), ({ items }) =>
         items.reduce((length, item) => length + size(item), 0),
       )
@@ -240,6 +241,65 @@ describe('a task’s course, where there is nothing to do', () => {
       assert.isBelow(yield* total, 5_000 * 3)
       const after = yield* transcriptEnd(created.threadId, 5_000)
       assert.isTrue(after.text.endsWith('\n[note] Too long to repeat here: question.\n[agent] Read these.'), after.text.slice(-200))
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('says what the person answered in full where it fits, whatever each answer’s length, and cuts a long pick of options', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { project, task: created } = yield* task()
+      const at = { projectId: project.projectId as ProjectId, threadId: created.threadId }
+      const field = (id: string, question: string, options: ReadonlyArray<string> = []) => ({
+        id,
+        header: 'Herb',
+        question,
+        type: options.length === 0 ? ('text' as const) : ('choice' as const),
+        options: options.map((label) => ({ value: label.toLowerCase(), label })),
+        multiple: options.length > 0,
+        required: true,
+      })
+      const asks = (n: number, fields: ReadonlyArray<ReturnType<typeof field>>, answers: Record<string, FieldAnswer>) =>
+        Effect.gen(function* () {
+          const attentionId = `attn_${String(n).padStart(32, '0')}`
+          yield* addItem(at, 'question', { attentionId, message: 'A question.', fields } as never)
+          yield* sql`INSERT INTO attention_requests ${sql.insert({
+            id: attentionId,
+            projectId: at.projectId,
+            kind: 'question',
+            payload: JSON.stringify({ fields, answers }),
+            state: 'answered',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            answeredAt: '2026-01-01T00:00:00.000Z',
+          })}`
+          return `[person answered] ${answerWords(fields as never, answers).join(' / ')}`
+        })
+      const mixed = yield* asks(
+        0,
+        [field('it’s "a"', 'Which herbs?', ['Basil', 'Mint', 'Sage']), field('b', 'Where?', ['Sill']), field('c', 'Why?')],
+        { 'it’s "a"': { values: ['mint', 'gone', 'basil'], words: 'and thyme' }, b: { values: ['sill'] } },
+      )
+      assert.strictEqual(mixed, '[person answered] Which herbs? Mint, Basil, and thyme / Where? Sill / Why? (no answer)')
+      assert.isTrue((yield* transcriptEnd(created.threadId, 60_000)).text.endsWith(mixed))
+      assert.isTrue((yield* transcript(created.threadId, 60_000)).text.endsWith(mixed))
+
+      // One long and one short: both whole, as together they fit.
+      const uneven = yield* asks(1, [field('a', 'What happened?'), field('b', 'Which herb?')], {
+        a: { values: [], words: `It rained. ${'The basil drank. '.repeat(2_059)}`.trim() },
+        b: { values: [], words: 'Thyme' },
+      })
+      assert.isAbove(uneven.length, 35_000)
+      assert.isTrue((yield* transcriptEnd(created.threadId, 60_000)).text.endsWith(uneven))
+
+      yield* asks(2, [field('a', 'Which herbs?', ['Basil', 'Mint'])], {
+        a: { values: [...Array.from({ length: 50_000 }, () => 'basil'), 'mint'] },
+      })
+      const { items } = yield* endPage(created.threadId, Number.MAX_SAFE_INTEGER, 5_000, 5_000)
+      assert.lengthOf(items, 1)
+      assert.isAtMost((items[0]?.content?.length ?? 0) + (items[0]?.answered?.length ?? 0), 5_500)
+      const { text } = yield* transcriptEnd(created.threadId, 5_000)
+      assert.strictEqual(text.length, 5_000)
+      assert.isTrue(text.startsWith('[person answered] […] '))
+      assert.isTrue(text.endsWith('Basil, Mint'))
     }).pipe(Effect.provide(runtime())),
   )
 
