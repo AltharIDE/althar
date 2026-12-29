@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 
 import type { ProjectWorker } from '@althar/contracts'
@@ -179,7 +179,8 @@ describe('a task’s review on its worker', () => {
       const [there] = asked.copies
       const meta = sessionMetas.findLast((one) => one.role === 'reader')
       assert.deepStrictEqual(meta?.options?.withoutRepositorySettings, {
-        folders: [there!, join(there!, 'apps'), join(there!, 'apps', 'web')],
+        // A worker's paths are Linux's, whatever computer the workspace is on.
+        folders: [there!, posix.join(there!, 'apps'), posix.join(there!, 'apps', 'web')],
       })
     }).pipe(Effect.provide(withWorkers(workers)))
   })
