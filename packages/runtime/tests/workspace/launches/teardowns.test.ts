@@ -187,7 +187,7 @@ describe('a task’s folder going', () => {
         `${basename(path)}’s teardown failed with exit code 3, so what its setup started may still be running.`,
       )
       assert.include(said?.details ?? '', failing)
-      assert.include(said?.details ?? '', 'network in use')
+      assert.include(said?.details ?? '', 'network in use\nPASSWORD=[REDACTED]')
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -271,7 +271,7 @@ describe('a teardown a worker ran as it let a task’s folder go', () => {
       const ran = (code: number, timedOut = false) => ({
         projectId: folder.projectId,
         folderId: folder.id,
-        repositories: [{ folderId: folder.id, code, timedOut, printed: 'network in use' }],
+        repositories: [{ folderId: folder.id, code, timedOut, printed: 'network in use\nPASSWORD=made-up' }],
       })
       // One that went through says nothing, as here.
       yield* workerTornDown(workerId, [ran(0)])
@@ -283,7 +283,7 @@ describe('a teardown a worker ran as it let a task’s folder go', () => {
         new RegExp(`^${basename(path)}’s teardown on .+ failed with exit code 1, so what its setup started there may still be running\\.$`),
       )
       assert.include(said?.details ?? '', teardown)
-      assert.include(said?.details ?? '', 'network in use')
+      assert.include(said?.details ?? '', 'network in use\nPASSWORD=[REDACTED]')
     }).pipe(Effect.provide(withCleanup())),
   )
 })

@@ -230,6 +230,11 @@ describe('the end of what a setup printed', () => {
     assert.isTrue(long.startsWith('…a'))
     assert.isTrue(long.endsWith('END'))
   })
+
+  it('leaves out what looks like a credential, coloured or cut through', () => {
+    assert.strictEqual(lastLinesOf('DB_\u001b[31mPASSWORD=made-up\u001b[0m\nready'), 'DB_PASSWORD=[REDACTED]\nready')
+    assert.isTrue(lastLinesOf(`PASSWORD=made-up${'a'.repeat(5000)}\nready`).endsWith('PASSWORD=[REDACTED]\nready'))
+  })
 })
 
 describe('what a lead is told of its setup', () => {

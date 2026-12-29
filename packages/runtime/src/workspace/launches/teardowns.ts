@@ -7,6 +7,7 @@ import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { composeEnvOf } from '../../kit/machine/machine'
+import { redact } from '../../store/artifacts/diagnostics'
 import { RuntimeConfig } from '../../store/instance/config'
 import { Instance } from '../../store/instance/instance'
 import { taskWorker } from '../../store/plans/workerExecution'
@@ -151,6 +152,7 @@ export const workerTornDown = (workerId: string, torn: ReadonlyArray<WorkerTorn>
       if (one === undefined) continue
       // What a worker runs: what a lead recorded on one, where one did; else the repository's own.
       const shown = (recordedOf(one.worker)?.teardown ?? recordedOf(one.recorded)?.teardown ?? []).join('\n')
+      const printed = redact(ran.printed)
       const words = tornWords(
         one.name,
         { code: ran.code, timedOut: ran.timedOut, started: true },
@@ -163,7 +165,7 @@ export const workerTornDown = (workerId: string, torn: ReadonlyArray<WorkerTorn>
           severity: 'warning',
           title: words,
           description: null,
-          details: ran.printed === '' ? shown : shown === '' ? ran.printed : `${shown}\n\n${ran.printed}`,
+          details: printed === '' ? shown : shown === '' ? printed : `${shown}\n\n${printed}`,
         })
     }
   }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say how a worker’s teardown went', cause)))

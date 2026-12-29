@@ -192,9 +192,10 @@ export const shellFor = (line: string, platform: NodeJS.Platform, shell: string 
   return { command: own ?? (platform === 'darwin' ? '/bin/zsh' : '/bin/sh'), args: ['-i', '-l', '-c', `exec 2>&1\n(\n${line}\n)`] }
 }
 
-/** The last lines of what a command printed, without its colours or the lines a progress bar rewrote. */
+/** The last lines of what a command printed, without its colours or the lines a progress bar rewrote, nor what looks like a credential. */
 export const lastLinesOf = (printed: string) => {
-  const lines = uncoloured(printed)
+  // Taken out before it is cut, so none is left half there at a cut.
+  const lines = redact(uncoloured(printed))
     .split(/\r?\n/)
     .map((line) => line.split('\r').at(-1) ?? '')
     .map((line) => line.trimEnd())
