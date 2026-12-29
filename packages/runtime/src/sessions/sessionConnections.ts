@@ -340,8 +340,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           interrupted = open.length > 0 || (last?.state === 'failed' && last.errorClass === 'agent_exited')
           for (const turn of open) {
             const stoppedBeforeDispatch = turn.state === 'pending' && outcome !== undefined
-            const turnState = stoppedBeforeDispatch ? 'interrupted' : 'failed'
-            const errorClass = stoppedBeforeDispatch ? null : 'agent_exited'
+            // Interrupted by the person, its agent never answering: stopped with its session, it is their stop all the same.
+            const stoppedBy = outcome !== undefined && running.stoppedBy === 'person' ? running.stoppedBy : undefined
+            const cutByStop = stoppedBeforeDispatch || stoppedBy !== undefined
+            const turnState = cutByStop ? 'interrupted' : 'failed'
+            const errorClass = cutByStop ? null : 'agent_exited'
             yield* Effect.logWarning('Turn ended').pipe(
               Effect.annotateLogs({
                 turn: turn.id,
@@ -359,6 +362,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               aggregateId: turn.id,
               revision,
               type: `turn_delivery.${turnState}`,
+              payload: { stoppedBy },
               actorId: instance.systemId,
             })
           }
@@ -1546,6 +1550,13 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         }),
       )
       const openedAt = yield* Clock.currentTimeMillis
+      // A lead is told what its sandbox lets through from the start, and how a command runs outside it, and of the
+      // skills it was given.
+      // An aside is told what its sandbox lets through once it becomes work, with a lead's whole brief: a quick word needs none.
+      const given = [
+        ...(upFront === undefined || asideNow.aside ? [] : [upFrontSaid(upFront)]),
+        ...(skills === undefined || skills.given.length === 0 ? [] : [skillsSaid(skills.given)]),
+      ]
       const running: Running = {
         sessionId,
         entry,
@@ -1559,17 +1570,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         stopRequest: yield* Deferred.make<StopRequest>(),
         stopRecorded: yield* Deferred.make<void>(),
         ended: yield* Deferred.make<void>(),
-        // A lead is told what its sandbox lets through from the start, and how a command runs outside it, and of the
-        // skills it was given.
-        // An aside is told what its sandbox lets through once it becomes work, with a lead's whole brief: a quick word needs none.
-        brief: {
-          ...brief,
-          text: [
-            brief.text,
-            ...(upFront === undefined || asideNow.aside ? [] : [upFrontSaid(upFront)]),
-            ...(skills === undefined || skills.given.length === 0 ? [] : [skillsSaid(skills.given)]),
-          ].join('\n\n'),
-        },
+        brief: { ...brief, given, text: brief.carriesOn !== undefined ? '' : [brief.text, ...given].join('\n\n') },
         revokeTools,
         requestContext,
         turnRunning: false,
