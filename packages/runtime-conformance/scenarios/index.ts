@@ -14,6 +14,7 @@ import { pullRequests } from './pullRequests'
 import { reads } from './reads'
 import { rules } from './rules'
 import { runs } from './runs'
+import { setups } from './setups'
 import { settings } from './settings'
 import { tasks } from './tasks'
 import { tools } from './tools'
@@ -41,5 +42,6 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...waiting,
   ...turns,
   ...runs,
+  ...setups,
   ...tasks,
 ]
