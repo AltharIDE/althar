@@ -108,7 +108,11 @@ pub(super) async fn remove_copy(copy: PathBuf) {
 impl Launches {
     /// What starts in a folder of a task's own worktree is told the Compose stack the task's folder names, as its setup,
     /// its agents and its teardown are; nothing in the person's checkout, Local, or another tool's folder.
-    async fn stack_in(&self, task_id: &str, folder: &Path) -> Result<Option<String>, ReadError> {
+    pub(super) async fn stack_in(
+        &self,
+        task_id: &str,
+        folder: &Path,
+    ) -> Result<Option<String>, ReadError> {
         let (task_id, device_id) = (task_id.to_owned(), self.0.parts.instance.device_id.clone());
         let read = move |connection: &rusqlite::Connection| {
             rows(
@@ -124,7 +128,7 @@ impl Launches {
         Ok(found.and_then(|path| compose_of(&Path::new(&path).parent()?.to_string_lossy())))
     }
 
-    async fn is_there(&self, project_id: &str) -> Result<bool, ReadError> {
+    pub(super) async fn has_project(&self, project_id: &str) -> Result<bool, ReadError> {
         let project_id = project_id.to_owned();
         let read = move |connection: &rusqlite::Connection| {
             let there = "SELECT 1 FROM projects WHERE id = ?1 AND archived_at IS NULL";
@@ -243,7 +247,7 @@ impl Launches {
         self.0.runs.add(launch.clone());
         // Removing a project also stops its runs. If that happened while this one was starting and wasn't on the list yet,
         // it is stopped here.
-        let there = self.is_there(&launch.project_id).await;
+        let there = self.has_project(&launch.project_id).await;
         if !matches!(there, Ok(true)) {
             drop(starting);
             launch.closed.wait().await;
