@@ -223,7 +223,7 @@ impl Sessions {
         let (call, since) = self.0.calls.asked(thread_id);
         let starting = async move {
             let _call = call;
-            core.start_last(&thread, None, None, since).await
+            core.start_last(&thread, None, None, false, since).await
         };
         let starting = self
             .0
@@ -253,11 +253,12 @@ impl Sessions {
         if let Some(running) = core.on(thread_id) {
             running.now().leaving = true;
         }
-        if stopped.holds {
-            return Ok(());
-        }
         let (stopping, thread) = (core.clone(), thread_id.to_owned());
         let stop = async move {
+            stopping.keep_stopped(&thread).await;
+            if stopped.holds {
+                return true;
+            }
             let stop = async {
                 let Some(running) = stopping.on(&thread) else {
                     return false;

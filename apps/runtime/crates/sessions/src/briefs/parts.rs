@@ -4,11 +4,12 @@
 use althar_record::rusqlite::Connection;
 use althar_rt_place::roles::with_role;
 use althar_rt_store::ReadError;
-use althar_rt_store::items::transcript::{Part, Saying, transcript};
+use althar_rt_store::items::transcript::Saying;
+use althar_rt_store::items::transcript_end::transcript_end;
 use althar_rt_store::notes::notes_of;
 
 use super::record::overview::notes_section;
-use crate::state::thread::{Asked, TaskRepository, Why};
+use crate::state::thread::{Asked, TaskRepository};
 
 /// How much of its thread a brief carries, in characters.
 pub(super) const PROMPT_BUDGET: usize = 60_000;
@@ -46,14 +47,11 @@ pub(super) fn thread_so_far(
     connection: &Connection,
     thread_id: &str,
 ) -> Result<Vec<String>, ReadError> {
-    let part = Part {
-        saying: Saying {
-            agent: None,
-            waiting: false,
-        },
-        ..Part::default()
+    let saying = Saying {
+        agent: None,
+        waiting: false,
     };
-    let record = transcript(connection, thread_id, PROMPT_BUDGET, part)?;
+    let record = transcript_end(connection, thread_id, PROMPT_BUDGET, saying)?;
     if record.text.is_empty() {
         return Ok(Vec::new());
     }
@@ -84,15 +82,6 @@ pub(super) fn named(opens: &str, asked: &Asked) -> String {
         format!("{opens}: {title}")
     } else {
         format!("{opens}: {title}\n\n{}", asked.description)
-    }
-}
-
-/// Why a quick chat's session was started afresh.
-pub(super) fn afresh(why: &Why) -> &'static str {
-    match why {
-        Why::Handover { lost: true } => "because the session before was lost",
-        Why::Handover { lost: false } => "because its folder moved",
-        _ => "to carry on the conversation",
     }
 }
 

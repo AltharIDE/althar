@@ -3,6 +3,7 @@
 //! brought work for it wakes.
 
 mod breaking;
+mod briefing;
 mod choosing;
 mod claiming;
 mod ending;
@@ -268,7 +269,10 @@ impl Core {
         {
             return Ok(false);
         }
-        let ready = Arc::new(self.ready(running, chosen).await?);
+        let Some(brief) = self.brief_as_it_stands(running, chosen.compacting).await else {
+            return Ok(false);
+        };
+        let ready = Arc::new(self.ready(running, chosen, brief).await?);
         let Some(claimed) = self.claim(running, &ready).await? else {
             // Taken back, or more was said, while it was made ready: chosen again.
             if ready.copies.is_some() {
@@ -431,9 +435,14 @@ impl Core {
         }
     }
 
-    /// Whether a lead or a reviewer has a turn to be given: its brief, what was said, or a goal to go on with.
+    /// Whether a lead or a reviewer has a turn to be given: its brief, what was said, or a goal to go on with. A brief that
+    /// waits for the person's words is none.
     async fn has_turn(&self, running: &Running) -> Result<bool, ReadError> {
-        if running.now().brief.is_some() || !self.queued_on(running.thread_id()).await?.is_empty() {
+        let briefs = {
+            let now = running.now();
+            now.brief.is_some() && !now.waits_to_be_asked()
+        };
+        if briefs || !self.queued_on(running.thread_id()).await?.is_empty() {
             return Ok(true);
         }
         let ThreadContext::Task(task) = &running.thread else {

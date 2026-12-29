@@ -331,9 +331,31 @@ pub struct Brief {
     pub closing: String,
     /// A session opened just to pursue a goal needs ordinary input if the goal was stopped.
     pub only_for_goal: bool,
+    /// A chat's with a conversation already: it waits for what is asked next, a message or a goal, and starts nothing on its
+    /// own.
+    pub waits_for_words: bool,
+    /// A chat's with a conversation already: `text` is empty until its first turn is made, which writes it from the thread as
+    /// it stands then, since that may be long after it started, and what was said may wait in the queue by then (Try again).
+    /// Why it was started, for its words.
+    pub carries_on: Option<Why>,
+    /// What its session was given, said last in `text`: what its sandbox lets through, and its skills.
+    pub given: Vec<String>,
     /// The person started or switched to the agent: its first turn is theirs, and goes on at once (ADR-037).
     pub by_person: bool,
     /// A fresh session taking over from one whose context was full, rather than one started for the work: its first turn's
     /// line says which.
     pub starting: Option<Starting>,
+}
+
+impl Brief {
+    /// This one, in `text`, with what its session was given after it.
+    pub fn written(&self, text: String) -> Self {
+        let mut parts = vec![text];
+        parts.extend(self.given.iter().cloned());
+        Self {
+            text: parts.join("\n\n"),
+            carries_on: None,
+            ..self.clone()
+        }
+    }
 }

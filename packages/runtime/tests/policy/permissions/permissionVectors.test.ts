@@ -17,7 +17,7 @@ import { SqlClient } from 'effect/sql'
 
 import { type Judgment, PermissionJudge } from '../../../src/policy/permissions/judge'
 import { type RequestContext, Permissions } from '../../../src/policy/permissions/permissions'
-import { Questions } from '../../../src/policy/permissions/questions'
+import { type Answered, Questions } from '../../../src/policy/permissions/questions'
 import { Policies, type RulesChange } from '../../../src/policy/policies'
 import { Instance } from '../../../src/store/instance/instance'
 import { Live, type LiveEvent } from '../../../src/store/instance/live'
@@ -40,6 +40,7 @@ import {
   TASK,
   THREAD,
 } from '../../support/storeVectors'
+import { settle } from '../../support/support'
 
 /*
  * What an agent asks leave for, and what it asks the person, step by step: each decided, judged, left to the person,
@@ -753,12 +754,22 @@ describe.skipIf(process.platform === 'win32')('what an agent asks', () => {
 
 const WRITTEN_ASIDE = "UPDATE attention_requests SET payload = json_set(payload, '$.setAside', json('true'))"
 
+/** What an answer came to, but for the telling it owes, which its work item says: nobody tells it here, so it stays owed. */
+const toTell = (followUps: FollowUps['Service']) => (answered: Answered) =>
+  Effect.gen(function* () {
+    if (answered.told) return answered
+    const { owed, ...told } = answered
+    if (owed !== undefined) yield* followUps.drop(owed)
+    return told
+  })
+
 /** Plays a case's steps, and says what each came to, what the clients heard, and what the store then holds. */
 const play = ({ rules, steps }: Case) =>
   Effect.gen(function* () {
     const permissions = yield* Permissions
     const questions = yield* Questions
     const policies = yield* Policies
+    const told = toTell(yield* FollowUps)
     const sql = yield* SqlClient.SqlClient
     const listening = yield* (yield* Live).listen
     const by = PERSON as ActorId
@@ -856,15 +867,17 @@ const play = ({ rules, steps }: Case) =>
         case 'withdraw all':
           return permissions.withdrawAll(SESSION)
         case 'say':
-          return questions.answer({
-            envelope: command('question.answer', { attentionId: call(step.of), answers: step.answers }),
-            ...(step.sender === undefined ? {} : { sender: { kind: step.sender } as DecisionSender }),
-            attentionId: call(step.of),
-            answers: step.answers,
-            ...(step.keep === undefined ? {} : { keep: step.keep }),
-          })
+          return questions
+            .answer({
+              envelope: command('question.answer', { attentionId: call(step.of), answers: step.answers }),
+              ...(step.sender === undefined ? {} : { sender: { kind: step.sender } as DecisionSender }),
+              attentionId: call(step.of),
+              answers: step.answers,
+              ...(step.keep === undefined ? {} : { keep: step.keep }),
+            })
+            .pipe(Effect.flatMap(told))
         case 'tell':
-          return questions.tell(call(step.of))
+          return Effect.flatMap(questions.tell(call(step.of)), told)
         case 'release':
           return questions.release(SESSION)
       }
@@ -872,6 +885,8 @@ const play = ({ rules, steps }: Case) =>
     const after: Array<unknown> = []
     for (const step of steps)
       after.push(yield* Effect.match(doing(step), { onSuccess: (done) => (done === undefined ? 'done' : done), onFailure: refused }))
+    // What is owed no more is marked done by work of its own.
+    yield* settle()
     heard.push(...(yield* Queue.clear(listening)))
     return { after, heard, ...rulesRead(yield* readRows(READS)) }
   }).pipe(Effect.scoped)

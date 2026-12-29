@@ -781,6 +781,18 @@
       "rust": ["apps/runtime/crates/sessions/tests/news.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/news.json"]
     },
+    "packages/runtime/tests/sessions/briefs/openingVectors.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/openings.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/openings.json"]
+    },
+    "packages/runtime/tests/sessions/briefs/carriedOn.test.ts": {
+      "rust": ["apps/runtime/crates/sessions/tests/openings.rs", "apps/runtime/crates/sessions/tests/live/chats.rs", "apps/runtime/crates/sessions/tests/live/meanwhile.rs", "apps/runtime/crates/sessions/tests/briefs.rs"],
+      "vectors": ["apps/runtime/crates/sessions/tests/vectors/openings.json", "apps/runtime/crates/sessions/tests/vectors/briefs.json"],
+      "owed": "What a chat's session starts with, however it came to, and what is left to go on with are held; a chat switched to another agent, by the person or as its account runs out, comes with hand-overs; one let go when idle with idle retirement; a request undone with undo; a goal left to be resumed with goals; and what its sandbox lets through said as its first turn is made, with artifacts' own chats running here (R3)."
+    },
+    "packages/runtime/tests/policy/permissions/queuedAnswers.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/queued_answers.rs"]
+    },
     "packages/runtime/tests/sessions/briefs/briefCalls.test.ts": {
       "rust": ["apps/runtime/crates/sessions/tests/briefs.rs"],
       "vectors": ["apps/runtime/crates/sessions/tests/vectors/briefs.json"]

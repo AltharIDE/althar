@@ -68,6 +68,10 @@ impl Core {
         background: bool,
     ) -> Result<(), ActError> {
         let running = self.on(thread_id).ok_or(ErrorCode::NoSession)?;
+        // Who stops a turn running, before anything is waited for: a stop asked meanwhile isn't the first.
+        if let Some(turn) = running.now().turn.as_mut() {
+            turn.stopped_by = turn.stopped_by.or(by);
+        }
         let after = Some(self.said_until(thread_id).await);
         let Some(stopping) = running.turn_to_stop(by, after) else {
             return Ok(());

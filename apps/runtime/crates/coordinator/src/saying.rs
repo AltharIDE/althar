@@ -9,7 +9,10 @@ use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, fields};
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::models::coordinator::{Coordinator as Picked, suggested_coordinator};
-use althar_rt_place::policy::questions::{answered_question, earlier_words};
+use althar_rt_place::policy::answers::{
+    answer_envelope, answered_question, earlier_words, is_queued,
+};
+use althar_rt_sessions::input::waiting::{STARTS, stopped};
 use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::sessions::{Asked, Sessions};
@@ -43,13 +46,15 @@ fn kind_of(connection: &Connection, thread_id: &str) -> Result<Option<String>, R
 fn waiting_unstarted(connection: &Connection) -> Result<Vec<(String, String)>, ReadError> {
     rows(
         connection,
-        "SELECT t.id, t.project_id FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
-        WHERE t.kind = 'coordinator' AND t.waits_for_place IS NULL
-          AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
-          AND EXISTS (SELECT 1 FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-            WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
-              AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device'))
-        ORDER BY t.rowid",
+        &format!(
+            "SELECT t.id, t.project_id FROM threads t JOIN projects p ON p.id = t.project_id AND p.archived_at IS NULL
+            WHERE t.kind = 'coordinator' AND t.waits_for_place IS NULL
+              AND NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+              AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state = 'queued' AND i.held_for_person = 0
+                AND {STARTS} AND NOT {})
+            ORDER BY t.rowid",
+            stopped("0")
+        ),
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
@@ -75,7 +80,9 @@ impl Coordinator {
             project.ok_or_else(|| ReadError::not_found("thread", &id))
         });
         let project_id = read.await?;
-        let mut message = Some(message);
+        // Said as its agent stops, it starts one all the same, but for Althar's own news.
+        let wakes = !message.news || message.envelope.actor_id == self.0.instance.person_id;
+        let mut message = Some(Message { wakes, ..message });
         if sessions.on(&thread_id).is_some()
             && let Some(message) = message.take()
         {
@@ -170,15 +177,15 @@ impl Coordinator {
         thread_id: &str,
         body: &str,
     ) -> Result<(), SessionError> {
-        let payload = fields! { "threadId" => thread_id, "answered" => attention_id };
-        let once = format!("answered\0{attention_id}");
-        // The person's word, whichever launch passes it on.
-        let envelope = Envelope {
-            actor_id: self.0.instance.person_id.clone(),
-            ..self.envelope(&once, "thread.send", payload)
-        };
+        let Instance {
+            person_id,
+            device_id,
+            ..
+        } = &self.0.instance;
+        let envelope = answer_envelope(person_id, device_id, thread_id, attention_id);
         let message = Message {
             quiet: true,
+            answers: Some(attention_id.to_owned()),
             ..Message::of(envelope, thread_id, body)
         };
         self.say(message).await
@@ -254,6 +261,21 @@ impl Coordinator {
         self.say(news).await
     }
 
+    /// Starts the coordinator last on a thread, where none is on it, to read what waits there.
+    async fn reads_it(&self, thread_id: &str) -> Result<(), SessionError> {
+        if self.0.sessions.on(thread_id).is_some() {
+            return Ok(());
+        }
+        match self.0.sessions.start_last(thread_id).await {
+            Err(SessionError::Act(ActError::Refused(code)))
+                if *code == ErrorCode::SessionRunning =>
+            {
+                Ok(())
+            }
+            started => started.map(drop),
+        }
+    }
+
     /// The coordinator is told what the person answered of a call it went on without: once, by the call. A task's lead may
     /// have ended since, and is started again to read it by its runs, which aren't here: the end of its call stays owed.
     async fn answered(&self, call: &CallClosed) -> Result<(), SessionError> {
@@ -273,6 +295,10 @@ impl Coordinator {
             let Some(question) = question.await? else {
                 return Ok(());
             };
+            // Put in the queue before its telling was over, it waits there, or was read: only its agent may be missing.
+            if is_queued(&question) {
+                return self.reads_it(&call.thread_id).await;
+            }
             let body = earlier_words(&question)?;
             let telling = self.tell_answer(&call.attention_id, &call.thread_id, &body);
             // None can start now: it is kept in its thread all the same, for the one that does.

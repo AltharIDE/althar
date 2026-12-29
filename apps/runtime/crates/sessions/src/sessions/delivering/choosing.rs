@@ -241,9 +241,10 @@ impl Core {
                 return Ok(None);
             }
             let briefs = (now.brief.as_ref()).is_some_and(|brief| !brief.only_for_goal);
-            // An aside opened with + waits for the person's first message or goal. The coordinator only answers messages.
+            // An aside opened with + waits for the person's first message or goal, and a chat started again for the next: what
+            // its brief replays was asked before. The coordinator only answers messages.
             let waits = matches!(running.thread, ThreadContext::Coordinator(_))
-                || (now.waits_for_words && !goal_round);
+                || (now.waits_to_be_asked() && !goal_round);
             if waits || !(goal_round || briefs) {
                 return Ok(None);
             }

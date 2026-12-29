@@ -6,9 +6,11 @@ pub mod change_words;
 mod content;
 pub mod last_done;
 pub mod recorder;
+pub mod said_items;
 mod shape;
 mod shapes;
 pub mod transcript;
+pub mod transcript_end;
 #[rustfmt::skip]
 mod whole;
 mod write;

@@ -9,8 +9,21 @@ use althar_rt_store::ActError;
 use super::Core;
 use super::keeping::stop_requested;
 use super::running::{Running, StopRequest};
+use crate::input::waiting::keep_stopped;
 
 impl Core {
+    /// Keeps a stop on what waits in the thread, however far it gets, so no launch carries it on: with no session there to have
+    /// been stopped, as one starts, and stopped again after more was said, its session's own stop says too little.
+    pub(super) async fn keep_stopped(&self, thread_id: &str) {
+        let (thread, system) = (thread_id.to_owned(), self.instance.system_id.clone());
+        let kept = self
+            .ledger
+            .write(None, move |writing| keep_stopped(writing, &thread, &system));
+        if let Err(error) = kept.await {
+            tracing::error!(%error, "Could not keep that a thread was stopped");
+        }
+    }
+
     /// Stops it, and waits until it has ended. The first intent counts, and is recorded before anything of it is stopped.
     pub(super) async fn stop_running(
         self: &Arc<Self>,

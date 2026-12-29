@@ -23,7 +23,9 @@ use super::keeping::Starting as Begins;
 use super::loading::{Loaded, Loading, in_live_project, not_abandoned};
 use super::ports::Picking;
 use super::{Core, locked};
+use crate::briefs::opening::Opening;
 use crate::goals::runnable_goal;
+use crate::input::waiting::given;
 use crate::never_started::Unstarted;
 use crate::stand_in::StandIn;
 use crate::state::thread::{Brief, ThreadContext, Why};
@@ -47,6 +49,8 @@ pub(super) struct Starts {
     pub recovering: Option<String>,
     /// The goal it works toward, as its number was: it starts only while that holds.
     pub goal_revision: Option<i64>,
+    /// Asked to go on with a turn that was cut short: a chat's start then goes on at once.
+    pub goes_on: bool,
     /// Who it stands in for, as the session it starts again after did.
     pub stands_in: Option<StandIn>,
     /// The thread's stops as it was asked for (`Calls::asked`): one counted since starts nothing.
@@ -98,10 +102,11 @@ pub(super) fn held_for_person(
 
 /// Input a turn was dispatched with already: whether its agent has it can't be known, so it is never sent again by itself.
 fn dispatched(connection: &Connection, thread_id: &str) -> Result<Vec<String>, ReadError> {
-    let given = "SELECT i.id FROM user_inputs i WHERE i.thread_id = ?1 AND i.state IN ('queued', 'noted')
-        AND EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-          WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)";
-    rows(connection, given, [thread_id], |row| row.get(0))
+    let dispatched = format!(
+        "SELECT i.id FROM user_inputs i WHERE i.thread_id = ?1 AND i.state IN ('queued', 'noted') AND {}",
+        given()
+    );
+    rows(connection, &dispatched, [thread_id], |row| row.get(0))
 }
 
 /// The account a coordinator ran on before it rested, which it wakes on where it can.
@@ -219,7 +224,7 @@ impl Core {
         // The coordinator's brief reads the project's records and its copies, and nothing of the session: it is written while
         // the agent starts, which takes longer, so the person's first words to it wait for neither twice.
         let early = matches!(loaded.thread, ThreadContext::Coordinator(_));
-        let mut writing = early.then(|| self.write_brief(loaded.thread.clone(), Why::Start));
+        let mut writing = early.then(|| self.write_brief(loaded.thread.clone(), Why::Start, false));
         let session_id = self.begin(starts, &loaded, &agent.id, &account).await?;
         starts.recorded.open();
         *made = Some(Unstarted {
@@ -244,7 +249,9 @@ impl Core {
         // session never takes the thread.
         let thread = connecting.thread();
         let writing = writing.take();
-        let writing = writing.unwrap_or_else(|| self.write_brief(thread.clone(), Why::Start));
+        let goes_on = starts.goes_on;
+        let writing =
+            writing.unwrap_or_else(|| self.write_brief(thread.clone(), Why::Start, goes_on));
         let brief = match self.brief_to_take(starts, writing, &call).await {
             Ok(brief) => brief,
             Err(error) => {
@@ -255,14 +262,13 @@ impl Core {
         };
         let taking = Taking {
             brief: Brief {
-                text: brief,
                 closing: match thread {
                     ThreadContext::Reviewer(_) => "Review the change.",
                     _ => "Start on the task.",
                 }
                 .to_owned(),
                 only_for_goal: starts.goal_revision.is_some(),
-                ..Brief::default()
+                ..Brief::from(brief)
             },
             blocked,
             ..Taking::default()
@@ -302,9 +308,9 @@ impl Core {
     async fn brief_to_take(
         &self,
         starts: &Starts,
-        writing: Work<Result<String, ReadError>>,
+        writing: Work<Result<Opening, ReadError>>,
         call: &StartCall,
-    ) -> Result<String, SessionError> {
+    ) -> Result<Opening, SessionError> {
         let agent_id = &starts.asked.agent_id;
         let written = async {
             let written = writing.join().await.done();
@@ -317,14 +323,15 @@ impl Core {
         Ok(brief)
     }
 
-    /// Writes a session's brief, by work of its own.
+    /// Writes what a session starts with, by work of its own.
     pub(super) fn write_brief(
         self: &Arc<Self>,
         thread: ThreadContext,
         why: Why,
-    ) -> Work<Result<String, ReadError>> {
+        goes_on: bool,
+    ) -> Work<Result<Opening, ReadError>> {
         let core = self.clone();
-        let writing = async move { core.briefs.brief_for(&thread, &why).await };
+        let writing = async move { core.briefs.opening_brief(&thread, &why, goes_on).await };
         self.background
             .fork("Sessions.writeBrief", &self.scope, writing)
     }
