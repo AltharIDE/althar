@@ -1131,6 +1131,9 @@ export const sessionServers = (role: ToolRole, projectId: string, http: boolean,
     if (config.agentConfigs === undefined) return { given: [], changed: [] }
     // A session starting is when its agent reads its settings: the person's agents are brought in step meanwhile, not waited on.
     yield* Effect.forkDetach(refresh(ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)))
+    const ofRepository: Array<{ readonly spec: ServerSpec; readonly mark: string }> = []
+    if (ownRepository) for (const spec of yield* repositoryServersOf(projectId)) ofRepository.push({ spec, mark: yield* markOf(spec) })
+    // Read once the files are: what the person turned off while one was slow to read isn't given.
     const roles = yield* readRoles
     const home = { homeDir: config.agentConfigs.homeDir, env: config.agentConfigs.env ?? process.env }
     const seen = new Set<string>()
@@ -1153,11 +1156,10 @@ export const sessionServers = (role: ToolRole, projectId: string, http: boolean,
         if (spec.off !== true) give(spec, rolesOf(roles, 'server', spec.name, projectId))
       }
     if (ownRepository) {
-      for (const spec of yield* repositoryServersOf(projectId)) {
+      for (const { spec, mark } of ofRepository) {
         // One of the person's own of the same name is theirs: a session gets one server by a name.
         if (seen.has(spec.name)) continue
         seen.add(spec.name)
-        const mark = yield* markOf(spec)
         const its = repositoryRoles(roles, { name: spec.name, mark }, projectId, projectId)
         give(spec, its)
         if (its.length === 0 && rolesOf(roles, 'server', toolKey(spec.name, projectId), projectId, []).includes(role))

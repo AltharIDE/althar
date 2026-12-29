@@ -381,7 +381,7 @@ describe('a repository’s own servers', () => {
       const docs = asked.mcpServers.find((one) => one.name === 'docs')
       assert.notStrictEqual(asked.cwd, own)
       script(asked.cwd, 'the task’s copy’s')
-      if (process.platform !== 'win32' && docs !== undefined && 'command' in docs)
+      if (docs !== undefined && 'command' in docs)
         assert.strictEqual(execFileSync(docs.command, docs.args, { cwd: asked.cwd, encoding: 'utf8' }).trim(), 'the checkout’s')
       assert.isDefined(docs)
       yield* sessions.stop(threadId)
@@ -436,6 +436,21 @@ describe('a repository’s own servers', () => {
         rmSync(file)
         writeFileSync(file, text)
         assert.deepStrictEqual((yield* row)?.roles, [])
+
+        // Nor is it given to a session that was starting as it was turned off, nor missed there.
+        yield* chosen('docs', ['lead'], projectId)
+        rmSync(file)
+        execFileSync('mkfifo', [file])
+        const starting = yield* Effect.forkChild(sessionServers('lead', projectId, true), { startImmediately: true })
+        yield* Effect.sleep('100 millis')
+        yield* choose([])
+        yield* Effect.promise(() => writeFile(file, text))
+        const { given, changed } = yield* Fiber.join(starting)
+        assert.notInclude(
+          given.map((one) => one.name),
+          'docs',
+        )
+        assert.deepStrictEqual(changed, [])
       }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder, env: {} } })))
     },
   )
