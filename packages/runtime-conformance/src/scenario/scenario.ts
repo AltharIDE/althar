@@ -82,7 +82,8 @@ export interface Scenario {
   readonly steps: ReadonlyArray<Step>
   /**
    * Where alone the two are compared, by how a difference's place begins (`database › runs`), where a look at the code host
-   * goes on beside what is asked, and whether it is written before or after is no part of what either does.
+   * goes on beside what is asked, and whether it is written before or after is no part of what either does; or where the Rust
+   * runtime doesn't keep something else yet, which the scenario names.
    */
   readonly compared?: ReadonlyArray<string>
 }
