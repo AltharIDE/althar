@@ -6,14 +6,14 @@ import { createInterface } from 'node:readline'
 import { backup, DatabaseSync } from 'node:sqlite'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Effect, Layer } from 'effect'
 
 import { ToolServer, type ToolAccess } from '../../../packages/runtime/src/agents/tools/toolServer'
 import { Queries } from '../../../packages/runtime/src/read/queries/queries'
 import { Folders } from '../../../packages/runtime/src/workspace/projects/folders'
 import { exchange } from '../../../packages/runtime/tests/support/toolTestServer'
 import { runtime, settle } from '../../../packages/runtime/tests/support/support'
-import { artifactsOf } from './compare'
+import { artifactsOf, HELD } from './compare'
 import { folder } from './folders'
 import { keepAll } from './kept'
 import { type Busy, busy } from './seeds'
@@ -559,8 +559,7 @@ describe('what agents read of the record through their tools', () => {
                 artifactsRoot: artifactsOf(store.database),
                 computer: () => Effect.succeed({ text: 'Done.' }),
                 ownComputer: { name: 'Studio' },
-                // No automation runs while both are asked: the Rust doesn't run them yet, and in a slow run this one's clock would come round.
-                automations: { tick: Duration.hours(12), listen: Duration.hours(12) },
+                ...HELD,
               },
             ),
           ),

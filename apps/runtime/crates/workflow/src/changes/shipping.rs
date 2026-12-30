@@ -19,6 +19,7 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
 use super::ahead::Standing;
+use super::guarded::nothing_went_up;
 use super::heard::{line, show, thread_of};
 use super::holding::Holdable;
 use super::pushed::sent_to;
@@ -84,10 +85,10 @@ impl<'a> Sending<'a> {
 }
 
 /// An open pull request Althar follows, and the folder its commits come from.
-struct Open {
+pub(super) struct Open {
     link: Link,
-    seen: Snapshot,
-    folder: althar_rt_read::standing::Folder,
+    pub(super) seen: Snapshot,
+    pub(super) folder: althar_rt_read::standing::Folder,
     /// The commit Althar last pushed there.
     sent: Option<String>,
 }
@@ -195,7 +196,7 @@ struct Hold {
 
 impl Listening {
     /// The task's open pull requests Althar follows, the bottom of a stack first, each with its folder here.
-    async fn open_here(&self, task_id: &str) -> Result<Vec<Open>, Failed> {
+    pub(super) async fn open_here(&self, task_id: &str) -> Result<Vec<Open>, Failed> {
         let task = task_id.to_owned();
         let links = self.read(move |connection| {
             let links = bottom_up(connection, &task)?.into_iter();
@@ -224,7 +225,7 @@ impl Listening {
         Ok(open)
     }
 
-    async fn standing_of(&self, open: &Open) -> Result<(String, Standing), Failed> {
+    pub(super) async fn standing_of(&self, open: &Open) -> Result<(String, Standing), Failed> {
         let known = [open.sent.as_deref(), open.seen.head_sha()];
         let ahead = self.ahead_of(&open.folder.path, None, &known).await?;
         Ok((ahead.head, ahead.standing))
@@ -607,8 +608,12 @@ impl Listening {
     /// Sends what only brings the base branch in, as it is: where something else came to wait meanwhile, nothing goes.
     pub(super) async fn send_base_only(&self, task_id: &str) -> Result<(), Failed> {
         let folders = self.holdables(task_id).await?;
+        let theirs = self.theirs_of(task_id, None).await?;
         let (open, mut heads) = (self.open_here(task_id).await?, Vec::new());
         for open in &open {
+            if theirs.iter().any(|one| one.folder == open.folder.id) {
+                continue;
+            }
             let (head, standing) = self.standing_of(open).await?;
             let brings = match &standing {
                 // One with nothing waiting is let be, beside one with a merge of its base.
@@ -629,15 +634,23 @@ impl Listening {
         };
         let went = self.ship_to_open(task_id, sending).await?;
         self.release_holds(task_id, sending).await?;
-        for one in went {
-            let Some(open) = open.iter().find(|open| open.seen.url() == one.url) else {
-                continue;
-            };
+        if went.is_empty() && !theirs.is_empty() {
+            let why: Vec<String> = theirs.into_iter().map(|one| one.said).collect();
+            return Err(nothing_went_up(&why));
+        }
+        let left = theirs.into_iter().map(|one| (one.url, one.said));
+        let went = went.into_iter().map(|one| {
             let said = format!(
                 "Pushed {} to {}. They only bring its base branch in, so they start no review.",
                 commits_word(one.count),
                 one.to
             );
+            (one.url, said)
+        });
+        for (url, said) in left.chain(went) {
+            let Some(open) = open.iter().find(|open| open.seen.url() == url) else {
+                continue;
+            };
             let link = open.link.clone();
             let saying = move |writing: &Writing<'_>| show(writing, &link, &line(said));
             self.ledger.write(None, saying).await?;
@@ -646,12 +659,13 @@ impl Listening {
     }
 
     /// The task's changes that wait for Ship, each its folder and its name, the bottom of each stack first; of one, `asked` by
-    /// its name or its branch, it and what waits beneath it.
+    /// its name or its branch, it and what waits beneath it. Beside them, the folders of those that wait for the person's own
+    /// Push, from a branch only they push to, which no Ship sends.
     pub(super) async fn waiting_changes(
         &self,
         task_id: &str,
         asked: Option<&str>,
-    ) -> Result<Vec<(String, Option<String>)>, Failed> {
+    ) -> Result<(Vec<(String, Option<String>)>, Vec<String>), Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let folders = self.read(move |connection| {
             rows(
@@ -707,9 +721,13 @@ impl Listening {
             asked && (one.held || waits.contains(&one.id))
         });
         wanted.sort_by_key(|one| beneath(&folders, one).len());
-        let wanted = wanted.into_iter();
-        Ok(wanted
-            .map(|one| (one.id.clone(), one.name.clone()))
-            .collect())
+        let guarded = self.guarded_of(task_id).await?;
+        let (theirs, ours): (Vec<&Row>, Vec<&Row>) =
+            (wanted.into_iter()).partition(|one| guarded.contains(&one.id));
+        let ours = ours.into_iter();
+        Ok((
+            ours.map(|one| (one.id.clone(), one.name.clone())).collect(),
+            theirs.into_iter().map(|one| one.id.clone()).collect(),
+        ))
     }
 }

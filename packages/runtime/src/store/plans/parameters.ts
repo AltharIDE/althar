@@ -130,6 +130,11 @@ export const PlanParameters = Schema.Struct({
        */
       nextHeads: Schema.optional(Schema.Record(Schema.String, Schema.String)),
       /**
+       * The folders of changes it leaves to the person, their pull requests from a branch only they push to: nothing of them
+       * goes up, is marked ready or merges, and what it did says so.
+       */
+      left: Schema.optional(Schema.Array(Schema.String)),
+      /**
        * The commit each open pull request of the task's was at as the person pressed Ship, by address: at its merge stop, one
        * merges at that or at what Althar sent it since, never at what someone else pushed there.
        */

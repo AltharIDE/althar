@@ -39,7 +39,8 @@ import {
   sourceOf,
   refusalOf,
   guardedNow,
-  onlyTheirs,
+  nothingWentUp,
+  theirsToPush,
 } from './changeRecords'
 import { destinationOf, strays } from './destinations'
 import { onItsBranch } from './itsBranch'
@@ -652,21 +653,27 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     })
 
   /**
-   * Refuses a push Althar would make to a branch only the person pushes to
-   * (`isGuarded`), and leaves it to them: kept as one, and nothing held on
-   * its folder for a Ship, which never sends it.
+   * Whether a pull request's branch is one only the person pushes to
+   * (`isGuarded`), left to them from then on: kept as one, and nothing held
+   * on its folder for a Ship, which never sends it.
    */
-  const notOntoTheirs = (taskId: string, { link, snapshot, folder, destination }: PushingTo) =>
+  const leftToThem = (taskId: string, { link, snapshot, folder, destination }: PushingTo) =>
     Effect.gen(function* () {
       const onto = sourceOf(snapshot, folder.branch)
-      if (!(yield* guardedNow(snapshot, onto, destination.own, destination.host))) return
+      if (!(yield* guardedNow(snapshot, onto, destination.own, destination.host))) return false
       if (snapshot.guarded !== true) yield* saveSnapshot(link, { ...snapshot, guarded: true }, 'changeHost.notOntoTheirs')
       if (folder.heldAt !== null) yield* dependencies.releaseHolds(taskId, 'left', [folder.id])
-      return yield* onlyTheirs(snapshot, onto)
+      return true
     })
 
-  /** `notOntoTheirs` of one of the task's pull requests, asked before anything of a Ship goes up. */
-  const notTheirs = (taskId: string, url: string) => Effect.flatMap(pushingTo(taskId, url), (to) => notOntoTheirs(taskId, to))
+  /** Refuses a push Althar would make to a branch only the person pushes to. */
+  const notOntoTheirs = (taskId: string, to: PushingTo) =>
+    Effect.gen(function* () {
+      if (yield* leftToThem(taskId, to)) return yield* nothingWentUp([theirsToPush(to.snapshot, sourceOf(to.snapshot, to.folder.branch))])
+    })
+
+  /** `leftToThem` of one of the task's pull requests, asked before anything of a Ship goes up. */
+  const isTheirs = (taskId: string, url: string) => Effect.flatMap(pushingTo(taskId, url), (to) => leftToThem(taskId, to))
 
   /** Pushed: the record and the pull request's head say so, for the card to count from; the host's next look has the last word. */
   const pushedTo = (
@@ -2376,7 +2383,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
     mergeNote,
     nextOpening,
     notOntoTheirs,
-    notTheirs,
+    isTheirs,
     outOfQueue,
     push,
     pushBranch,

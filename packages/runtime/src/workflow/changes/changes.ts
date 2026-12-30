@@ -218,6 +218,13 @@ export class Changes extends Context.Service<
       taskId: string,
       change?: string,
     ): Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string | null }>, unknown>
+    /** Those of them that wait for the person's own Push, from a branch only they push to, by folder: `waitingChanges` has none. */
+    waitingTheirs(taskId: string, change?: string): Effect.Effect<ReadonlyArray<string>, unknown>
+    /** What waits on a branch only the person pushes to, as its host says now, with what they read of it: a Ship leaves it. */
+    theirsOf(
+      taskId: string,
+      among?: ReadonlyArray<string>,
+    ): Effect.Effect<ReadonlyArray<{ readonly folderId: string; readonly url: string; readonly said: string }>, unknown>
     /** What Ship would send to the task's open pull requests now, by pull request, sending nothing. */
     aheadOfOpen(
       taskId: string,
@@ -1019,7 +1026,7 @@ export class Changes extends Context.Service<
         mergeNote,
         nextOpening,
         notOntoTheirs,
-        notTheirs,
+        isTheirs,
         push,
         pushBranch,
         pushHere,
@@ -1199,6 +1206,9 @@ export class Changes extends Context.Service<
         shipToOpen,
         unshippedOf,
         unshippedWhole,
+        waitingTheirs,
+        attachedOf,
+        theirsOf,
         waitingChanges,
         waitsForShip,
       } = makeChangeShipping({
@@ -1223,7 +1233,7 @@ export class Changes extends Context.Service<
         leftBehind,
         linksOf,
         locked,
-        notTheirs,
+        isTheirs,
         provide,
         publishing,
         push,
@@ -2004,6 +2014,14 @@ export class Changes extends Context.Service<
         acceptedHead: (taskId, path, pinned) => provide(acceptedHead(taskId, path, pinned)),
         overtaken: (taskId, heads) => provide(overtaken(taskId, heads)),
         waitingChanges: (taskId, change) => provide(waitingChanges(taskId, change)),
+        waitingTheirs: (taskId, change) => provide(waitingTheirs(taskId, change)),
+        // With none of them it waits for no one.
+        theirsOf: (taskId, among) =>
+          provide(
+            Effect.flatMap(attachedOf(taskId), (ones) =>
+              ones.length === 0 ? Effect.succeed([]) : locked(taskId)(theirsOf(taskId, among)),
+            ),
+          ),
         aheadOfOpen: (taskId) => provide(shipToOpen(taskId, false)),
         onlyBaseWaits: (taskId) => provide(onlyBaseWaitsOf(taskId)),
         keptOpen: (taskId) => provide(keptOpenOf(taskId)),

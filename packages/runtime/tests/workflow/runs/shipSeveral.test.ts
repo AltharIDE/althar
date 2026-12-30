@@ -7,7 +7,7 @@ import type { MergeRules } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ShipRoute } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
+import { Cause, Deferred, Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
@@ -170,6 +170,19 @@ const stuck = (threadId: string) =>
     return seen.attention.flatMap((one) => (one.stuck?.step === 'publish' ? [one.stuck.detail] : []))
   })
 
+/** The person's answer to the step that needs them, tried again. */
+const tryAgain = (threadId: string) =>
+  Effect.gen(function* () {
+    const seen = yield* (yield* Queries).thread(threadId)
+    const call = seen.attention.find((one) => one.stuck?.step === 'publish')
+    yield* (yield* Runs).answerStuck({
+      envelope: yield* Runtime.envelope('attention.answer_stuck', { attentionId: call?.id ?? '' }),
+      attentionId: call?.id ?? '',
+      answer: { kind: 'retry', agentId: 'claude' },
+      sender: { kind: 'window' },
+    })
+  })
+
 /** What the lead left goes up now where it can, as at a launch. */
 const goes = (taskId: string) => Effect.flatMap(Changes, (changes) => changes.publishLeft(taskId))
 
@@ -315,18 +328,6 @@ describe('a Ship of what a rewritten branch has', () => {
     }).pipe(Effect.provide(withHost(github)))
   })
 
-  /** The person's answer to the step that needs them, tried again. */
-  const again = (threadId: string) =>
-    Effect.gen(function* () {
-      const seen = yield* (yield* Queries).thread(threadId)
-      const call = seen.attention.find((one) => one.stuck?.step === 'publish')
-      yield* (yield* Runs).answerStuck({
-        envelope: yield* Runtime.envelope('attention.answer_stuck', { attentionId: call?.id ?? '' }),
-        attentionId: call?.id ?? '',
-        answer: { kind: 'retry', agentId: 'claude' },
-        sender: { kind: 'window' },
-      })
-    })
   /** A Ship refused for an amended commit, its lead having mended the branch since: brought the published commits in, or done it again on them. */
   const mended = (working: string, bare: string, how: 'merges' | 'redoes') =>
     Effect.gen(function* () {
@@ -349,7 +350,7 @@ describe('a Ship of what a rewritten branch has', () => {
       const { working, bare, github } = onGitHub()
       return Effect.gen(function* () {
         const task = yield* mended(working, bare, how)
-        yield* again(task.threadId)
+        yield* tryAgain(task.threadId)
         yield* shipped(task.taskId, 1)
         assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), task.now)
         assert.strictEqual(git(bare, 'merge-base', task.published, BRANCH), task.published)
@@ -386,7 +387,7 @@ describe('a Ship of what a rewritten branch has', () => {
       yield* until(stuck(task.threadId), (all) => all.length > 0)
       git(task.path, 'reset', '-q', '--hard', published)
       const now = commitIn(task.path, 'retry.txt', 'Add a retry, done again')
-      yield* again(task.threadId)
+      yield* tryAgain(task.threadId)
       const all = yield* until(ships(task.taskId), (runs) => runs.length === 2 && runs[1]?.state === 'succeeded')
       assert.strictEqual(all[0]?.state, 'cancelled')
       const [read] = yield* sql<{ n: number }>`
@@ -503,7 +504,15 @@ describe('a Ship of several changes', () => {
       // Althar runs it again first, once, which the Ship waits out: it fails again.
       yield* until(titles(task.threadId), (all) => all.includes('Running a failed check on PR #1 again.'))
       github.setChecks(1, [{ name: 'test', state: 'running' }])
-      yield* (yield* Changes).refresh(task.taskId)
+      const sql = yield* SqlClient.SqlClient
+      yield* until(
+        Effect.andThen(
+          (yield* Changes).refresh(task.taskId),
+          sql<{ state: string }>`SELECT json_extract(snapshot, '$.checks.list[0].state') AS state FROM external_links
+            WHERE url = ${github.changes[0]?.url ?? ''}`,
+        ),
+        ([seen]) => seen?.state === 'running',
+      )
       github.setChecks(1, [{ name: 'test', state: 'failed' }])
       yield* shipped(task.taskId, 2)
       assert.lengthOf(github.merged, 0)
@@ -588,6 +597,105 @@ describe('a Ship of several changes', () => {
         assert.isNull(kept?.heads)
       }).pipe(Effect.provide(withHost(github, filename)))
     })
+  })
+})
+
+/** The task's first pull request is one it was attached to, from a branch its host protects. */
+const guards = (github: FakeService) => {
+  github.protect(BRANCH)
+  return Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) =>
+      sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.attached', json('true')) WHERE url = ${github.changes[0]?.url ?? ''}`,
+  )
+}
+
+const THEIRS = `PR #1 is from ${BRANCH}, a default or protected branch, so its commits are yours to push.`
+
+/** How often the task's thread says the first is the person's to push. */
+const saidTheirs = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const all = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'`
+    return all.filter((one) => one.content.includes(THEIRS)).length
+  })
+
+describe('a Ship of several, one from a branch only the person pushes to', () => {
+  it.live('leaves that one to the person, said once, and sends the other, which merges', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      const lanes = yield* another(task, 'Lane heights')
+      const more = yield* another(task, 'Lane names')
+      yield* guards(github)
+      const published = git(bare, 'rev-parse', BRANCH)
+      commitIn(task.path, 'retry.txt', 'Retry twice')
+      commitIn(lanes.path, 'lanes.txt', 'Taller lanes')
+      commitIn(more.path, 'names.txt', 'Named lanes')
+      yield* held(task.taskId)
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* shipped(task.taskId, 3)
+      assert.deepStrictEqual(
+        github.merged.map((one) => one.number),
+        [2, 3],
+      )
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), published)
+      assert.isNull((yield* foldersOf(task.taskId))[0]?.held)
+      assert.strictEqual(yield* saidTheirs(task.threadId), 1)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('sends the other tried again too, and known by then, refuses only where nothing else waits', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      const lanes = yield* another(task, 'Lane heights')
+      commitIn(lanes.path, 'lanes.txt', 'Taller lanes')
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* shipped(task.taskId, 1)
+      yield* guards(github)
+      const published = git(bare, 'rev-parse', BRANCH)
+      commitIn(task.path, 'retry.txt', 'Retry twice')
+      commitIn(lanes.path, 'lanes.txt', 'Taller still')
+      yield* held(task.taskId)
+      // Its host doesn't answer as the first is looked at: the person tries again.
+      github.failNext('isProtected', 'unreachable')
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* until(stuck(task.threadId), (all) => all.length > 0)
+      yield* tryAgain(task.threadId)
+      yield* shipped(task.taskId, 3)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', 'althar/lane-heights'), 'Taller still')
+      assert.strictEqual(yield* saidTheirs(task.threadId), 1)
+      // Known now, it is left as the person presses.
+      commitIn(lanes.path, 'lanes.txt', 'Tallest')
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* shipped(task.taskId, 4)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', 'althar/lane-heights'), 'Tallest')
+      assert.strictEqual(yield* saidTheirs(task.threadId), 2)
+      const refused = yield* Effect.exit(ship(task.taskId, { review: false, far: 'push' }))
+      assert.include(refused._tag === 'Failure' ? Cause.pretty(refused.cause) : '', THEIRS)
+      assert.lengthOf(yield* ships(task.taskId), 4)
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), published)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('sends the one stacked on it, and merges neither', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      const above = yield* another(task, 'Lane heights', BRANCH)
+      commitIn(above.path, 'lanes.txt', 'Taller lanes')
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* shipped(task.taskId, 1)
+      yield* guards(github)
+      commitIn(task.path, 'retry.txt', 'Retry twice')
+      commitIn(above.path, 'lanes.txt', 'Taller still')
+      yield* ship(task.taskId, { review: false, far: 'merge' })
+      yield* shipped(task.taskId, 3)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', 'althar/lane-heights'), 'Taller still')
+      assert.lengthOf(github.merged, 0)
+      assert.include(yield* titles(task.threadId), 'Not merged: PR #2 is stacked on PR #1, whose commits are yours to push.')
+    }).pipe(Effect.provide(withHost(github)))
   })
 })
 

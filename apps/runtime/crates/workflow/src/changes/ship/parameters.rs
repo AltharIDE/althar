@@ -44,6 +44,7 @@ const SHIPS: &[&str] = &[
     "only",
     "next",
     "nextHeads",
+    "left",
     "seen",
     "reviewOnly",
     "stays",
@@ -146,6 +147,9 @@ pub(super) struct Ship {
     pub next: Vec<String>,
     /// The commit each of those was at as the person pressed Ship, by folder; none once they are given up.
     pub next_heads: Option<Heads>,
+    /// The folders of changes it leaves to the person, their pull requests from a branch only they push to: nothing of them goes
+    /// up, is marked ready or merges, and what it did says so.
+    pub left: Vec<String>,
     /// The commit each open pull request of the task's was at as the person pressed Ship, by address: at its merge stop, one
     /// merges at that or at what Althar sent it since, never at what someone else pushed there.
     pub seen: Option<Heads>,
@@ -179,6 +183,7 @@ impl Ship {
             snapshots: by_folder(ships.get("snapshots")),
             next: texts(ships.get("next")).unwrap_or_default(),
             next_heads: by_folder(ships.get("nextHeads")),
+            left: texts(ships.get("left")).unwrap_or_default(),
             seen: by_folder(ships.get("seen")),
             route,
             merges: is(ships, "merges"),
@@ -197,6 +202,18 @@ impl Ship {
     pub fn far(&self) -> Option<&str> {
         let route = self.route.as_ref().map(|route| route.far.as_str());
         route.or(self.merges.then_some("merge"))
+    }
+
+    /// Out of what it sends, what it leaves to the person.
+    pub fn leaves_out(&mut self) {
+        let left = self.left.clone();
+        self.without(&left);
+    }
+
+    pub fn without(&mut self, folders: &[String]) {
+        if let Some(heads) = &mut self.heads {
+            heads.retain(|(folder, _)| !folders.contains(folder));
+        }
     }
 
     pub fn sending(&self) -> Sending<'_> {

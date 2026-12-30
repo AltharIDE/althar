@@ -255,7 +255,7 @@ impl Listening {
     }
 
     /// The task's worktrees whose open pull request only the person pushes to: no Ship sends what is there.
-    async fn guarded_of(&self, task_id: &str) -> Result<Vec<String>, Failed> {
+    pub(super) async fn guarded_of(&self, task_id: &str) -> Result<Vec<String>, Failed> {
         let task = task_id.to_owned();
         let links = self.read(move |connection| links_of(connection, &task));
         let mut folders = Vec::new();

@@ -13,6 +13,7 @@ import { namedRemotes } from '../../kit/git/git'
 import { Instance } from '../../store/instance/instance'
 import { checksOf, nameOf, sameDescription, signed, titleWords, withDescribed } from '../../connections/codeHosts/pullRequestWords'
 import { ToolRefused } from '../../kit/errors/toolErrors'
+import { isOnlyTheirs } from '../changes/changeRecords'
 import type { ToolAccess } from '../../agents/tools/toolServer'
 
 /*
@@ -433,6 +434,13 @@ export const updateBranch = (projectId: string, asked: typeof PullAsked.Type) =>
     const { host, repository, change, name } = yield* readOne(projectId, String(asked.pull_request))
     if (change.state !== 'open') return yield* refused(`${name} is ${change.state}, so its branch isn't brought up to date.`)
     if (change.headSha === null) return yield* refused(`${name} has no commits to bring up to date.`)
+    const theirs = yield* isOnlyTheirs(projectId, host, repository, change).pipe(
+      Effect.catchTag('ConnectorFailed', (failed) => Effect.fail(hostSays(failed))),
+    )
+    if (theirs)
+      return yield* refused(
+        `${name} is from ${change.source}, a default or protected branch, so its branch isn't brought up to date: only the person pushes there.`,
+      )
     const target = change.target
     // The target's head it merges in, so the merge it makes is told from someone else's: unread, only its first parent is.
     const base = yield* host.branchHead(repository, target).pipe(Effect.orElseSucceed(() => null))

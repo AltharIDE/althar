@@ -703,10 +703,24 @@ async fn the_next_in_line_waits_for_the_first_to_land_then_starts_from_the_branc
 }
 
 #[tokio::test]
-async fn one_from_its_repository_s_default_branch_is_never_brought_up_to_date_there() {
+async fn one_from_a_branch_others_build_on_is_never_brought_up_to_date_there() {
+    for by in ["default", "protected", "kept"] {
+        never_brought_up(by).await;
+    }
+}
+
+/// One from its repository's default branch, one its host protects, or one its task keeps as the person's to push.
+async fn never_brought_up(by: &str) {
     let on = Lined::new().await;
     let (host, listing) = (&on.stage.host, FakeListing::default());
-    host.add_repository_as(&["meridian", "api"], "althar/round-up", listing);
+    match by {
+        "default" => drop(host.add_repository_as(&["meridian", "api"], "althar/round-up", listing)),
+        "protected" => host.protect("althar/round-up"),
+        _ => {
+            let kept = "UPDATE external_links SET snapshot = json_set(snapshot, '$.guarded', json('true'))";
+            on.stage.run(kept);
+        }
+    }
     host.write_to("main", None);
     on.press("one").await;
     on.checks_are(CheckState::Passed);
@@ -720,7 +734,7 @@ async fn one_from_its_repository_s_default_branch_is_never_brought_up_to_date_th
     );
     assert_eq!(on.shown().await, expected);
     let noted = "SELECT payload ->> '$.reason' FROM observations WHERE payload ->> '$.reason' LIKE 'it is from%'";
-    let why = "it is from althar/round-up, its repository’s default branch, which only the person pushes to";
+    let why = "it is from althar/round-up, a default or protected branch, which only the person pushes to";
     assert_eq!(on.stage.one::<String>(noted), why);
 }
 

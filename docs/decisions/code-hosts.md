@@ -353,10 +353,13 @@ on the repository a fork sends its pull requests to.
   Publishing opens nothing new for an attached pull request.
 - **One from a branch others build on**, its own repository's default (develop,
   into main) or one its host protects, is attached all the same, but only
-  the person's own Push goes there. A plan's end, a Ship, a lead's commits
-  and the merge line's update each say so and leave it to them, and nothing
-  on it is held for a Ship. A fork's own default branch is what its author
-  offered, so work goes there, unless the host protects it.
+  the person's own Push goes there. A plan's end, a Ship, a lead's commits,
+  the merge line's update and an agent's (`update_branch`) each say so and
+  leave it to them, and nothing on it is held for a Ship. A Ship of several
+  changes says it once, sends the others, and is refused only where nothing
+  else is left; one stacked on it goes up and doesn't merge. A fork's own
+  default branch is what its author offered, so work goes there, unless the
+  host protects it.
 - A task follows one pull request per repository: attaching another stops
   listening to the one before.
 - **Where its work went upstream:** when a task's pull request on its fork
