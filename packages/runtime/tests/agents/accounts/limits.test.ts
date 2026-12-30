@@ -277,6 +277,26 @@ describe('an agent out of usage', () => {
     }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } } })), onTestClock)
   })
 
+  it.effect('runs a step again at its reset where the agent that was to take it over couldn’t start', () => {
+    const back = later()
+    const gone = { beforeNewSession: () => Promise.reject(new Error('Its program exited with code 137')) }
+    return Effect.gen(function* () {
+      const { projectId, task, start } = yield* planned([lead('claude-code')])
+      yield* start
+      const sql = yield* SqlClient.SqlClient
+      // Held for the hand-over, which didn't go through.
+      yield* until(
+        sql<{ agentId: string }>`SELECT agent_id FROM provider_sessions WHERE thread_id = ${task.threadId} AND state = 'failed'`,
+        (failed) => failed.some((one) => one.agentId !== 'claude-code'),
+      )
+      yield* until(cardOf(projectId), (cards) => cards[0]?.waits != null)
+      yield* atReset(back)
+      const [ready] = yield* until(cardOf(projectId), (cards) => cards[0]?.phase === 'ready')
+      assert.strictEqual(ready?.lead, 'claude-code')
+      assert.include(yield* said(task.threadId), 'implement: Did the task.')
+    }).pipe(Effect.provide(withAgents({ 'claude-code': { outOfUsage: { until: back } }, codex: gone, opencode: gone })), onTestClock)
+  })
+
   it.live('runs a held step again soon after the computer wakes, where its reset came while it slept', () => {
     const back = Date.now() + HOUR
     const computer = sleepyComputer()

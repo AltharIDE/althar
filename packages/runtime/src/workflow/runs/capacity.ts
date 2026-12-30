@@ -463,6 +463,8 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
           if (notice !== undefined) yield* sayOut(on.run.threadId, on.run.projectId, notice.said)
         }),
       )
+      // Its reset is watched from now, whoever takes it over meanwhile: where they can't start, that is what brings it back.
+      yield* Queue.offer(holdsChanged, undefined)
     })
 
   /**
@@ -627,7 +629,6 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         plannedModel,
       )
       yield* touchCard(on.run.taskId)
-      yield* Queue.offer(holdsChanged, undefined)
     })
 
   /** A new step held or asked before it starts, its agent nearly out (`lowAtStart`): out until the reset of its tightest window. */
