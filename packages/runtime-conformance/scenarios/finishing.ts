@@ -323,6 +323,49 @@ export const finishing: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a task’s push refused, its lead at work again: not tried again until it rests, then only what its step was to send goes',
+    seed: 'fresh',
+    // All but the feed: which step hears the lead's turn begin is a matter of how long git takes.
+    compared: ['answers ›', 'database ›', 'disk ›'],
+    folders: hosted,
+    turns: {
+      lead: [ships, [{ commit: 'two.txt', message: 'Round the tax too' }, { say: 'Looking.' }, { steered: 'takes' }, { say: 'It holds.' }]],
+    },
+    steps: [
+      ...onHost(false),
+      // Opened just after a half minute, and over before the next: Rust asks about all it listens to each half minute, where the
+      // TypeScript counts it again from each task that asked.
+      ...goesOn(22),
+      ...looked,
+      tells('And the tax?'),
+      ...goesOn(1),
+      { call: 'GetThread', with: { threadId: '$task.threadId' }, until: 'Looking.', during: true },
+      { byHand: [takesAny], during: true },
+      { ...answers({ kind: 'retry', agentId: 'claude-code' }), refused: true } as Step,
+      { call: 'Interrupt', with: { threadId: '$task.threadId' } },
+      ...goesOn(2),
+      answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a task’s push refused, and its commit written again by hand: tried again, the branch goes as it is now, nothing held',
+    seed: 'fresh',
+    folders: hosted,
+    turns: { lead: [ships] },
+    steps: [
+      ...onHost(false),
+      // Opened just after a half minute, as above.
+      ...goesOn(25),
+      ...looked,
+      { byHand: [{ git: ['commit', '-q', '--amend', '-m', 'Round each amount'], at: '$worktrees/api/round-the-amounts/api' }, takesAny] },
+      answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
     name: 'a task’s push refused, gone on without: not while its lead is at work, then its task is ready on its branch',
     seed: 'fresh',
     // All but the feed: which step hears the lead's turn begin is a matter of how long git takes.
