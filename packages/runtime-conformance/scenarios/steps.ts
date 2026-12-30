@@ -52,6 +52,13 @@ const boardOf: Step = { call: 'GetBoard', with: { projectId: '$books.id' }, duri
 /** A turn that waits for words in it, so its agent is at work until the scenario ends or says something. */
 const reading = [{ say: 'Reading the ledger.' }, { steered: 'takes' }, { say: 'It holds.' }] as const
 
+/** What the person says to the task. */
+const tells = (body: string): Step => ({
+  call: 'Send',
+  with: { threadId: '$task.threadId', body, disposition: 'after_current' },
+  during: true,
+})
+
 const thread = (kept: string): Step => ({ call: 'GetThread', with: { threadId: `$${kept}.threadId` }, during: true })
 const board: Step = { call: 'GetBoard', with: { projectId: BOOKS }, during: true }
 const home: Step = { call: 'GetHome', during: true }
@@ -86,6 +93,24 @@ export const steps: ReadonlyArray<Scenario> = [
     turns: { lead: [reading] },
     leftAtWork: true,
     steps: [listed, under('Round the amounts'), { watch: ['$task.threadId'], during: true }, works, ...looked, ...searched],
+  },
+  {
+    name: 'words said to a task before its lead starts: it has them once, with its brief',
+    seed: 'opened',
+    turns: { lead: [reading] },
+    leftAtWork: true,
+    steps: [
+      listed,
+      { online: false },
+      started('Round the amounts'),
+      tells('Keep the cents.'),
+      tells('And the tax.'),
+      thread('task'),
+      { online: true, during: true },
+      works,
+      tells('Not the fees.'),
+      ...looked,
+    ],
   },
   {
     name: 'two tasks where one agent works at once: the second’s lead starts as there is a place for it',

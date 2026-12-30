@@ -4,6 +4,7 @@
 pub mod admission;
 mod capacity;
 pub mod checkouts;
+mod follow;
 mod leading;
 mod person;
 mod placing;
@@ -20,7 +21,6 @@ pub mod untouched;
 mod waiting;
 mod watching;
 
-pub use person::follow_person;
 pub(crate) use retiring::retire_run;
 pub use service::{Parts, Runs};
 pub use stranded::mend_stranded_ships;

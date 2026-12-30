@@ -59,7 +59,7 @@ use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
-use althar_rt_workflow::runs::{self, Runs, follow_person, mend_stranded_ships};
+use althar_rt_workflow::runs::{self, Runs, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
 use futures_util::future::BoxFuture;
@@ -242,7 +242,6 @@ impl Runtime {
             scope.child(),
             launch.id.clone(),
         );
-        follow_person(&follow_ups, &ledger, scope, &launch.instance.person_id);
         let live = Live::new();
         let presence = Presence::begin(live.clone(), background, scope);
         let policies = Policies::new(ledger.clone(), reads.clone(), launch.instance.clone());
@@ -522,6 +521,7 @@ impl Runtime {
             steps: runs.steps(),
         };
         runs.watched_by(Stalls::watch(watched, StallOptions::default()));
+        runs.follow(&follow_ups, scope);
         runs.begin();
         // No review of a pull request is led here yet.
         let plans = Plans::new(plans::Parts {
