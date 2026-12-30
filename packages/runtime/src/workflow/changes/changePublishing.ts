@@ -1852,6 +1852,19 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         })
     })
 
+  /**
+   * Refuses where a change's folder isn't on its branch: what is committed there isn't on the branch that stays, and would go
+   * with the folder.
+   */
+  const onItsOwn = (row: Pick<ChangeRow, 'path' | 'name' | 'branch'>) =>
+    Effect.gen(function* () {
+      const on = yield* currentBranch(row.path)
+      if (on !== row.branch)
+        return yield* new ToolRefused({
+          message: `${changeWords(row)}'s folder is on ${on ?? 'no branch'}, not on its branch, ${row.branch}: put it back there first.`,
+        })
+    })
+
   const commitLeftIn = (row: Pick<ChangeRow, 'path' | 'projectId' | 'threadId'>, message: string) =>
     Effect.gen(function* () {
       if ((yield* uncommittedFiles(row.path)).length === 0) return false
@@ -1939,6 +1952,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
             message: `${changeWords(one)} has a pull request already: changes go together only before either ships.`,
           })
       for (const one of [from, into]) {
+        yield* onItsOwn(one)
         const left = yield* leftIn(one.id, one.path)
         if (left.length > 0)
           return yield* new ToolRefused({ message: `Commit what's changed in ${changeWords(one)} first (${filesWord(left)}).` })
@@ -2017,6 +2031,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         return yield* new ToolRefused({
           message: `${changeWords(row)} is the task's only change: its lead needs a folder. Remove the task's worktree instead, which keeps its branch.`,
         })
+      yield* onItsOwn(row)
       if (left === undefined) yield* submodulesDone(row)
       const committed = yield* commitLeftIn(row, 'Work in progress, as its change was dropped')
       // Its folder goes, or back to the change that left it, and its row says so with nothing bringing the folder back

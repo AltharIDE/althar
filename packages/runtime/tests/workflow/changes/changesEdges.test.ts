@@ -316,6 +316,23 @@ describe('keeping a task’s changes together', () => {
 })
 
 describe('dropping one of a task’s changes', () => {
+  it.live('keeps the folder of one on no branch, whose commits there are on none, dropped or kept together with another', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      yield* callTool(task.lead, 'start_change', { name: 'Lane colours' })
+      yield* callTool(task.lead, 'start_change', { name: 'Docs' })
+      const docs = yield* changeOf(task.taskId, 'Docs')
+      git(docs.path, 'switch', '-q', '--detach')
+      commit(docs.path, 'docs.md', 'how lanes look', 'Docs')
+      const refused = "“Docs”'s folder is on no branch, not on its branch, althar/docs: put it back there first."
+      assert.strictEqual(yield* callTool(task.lead, 'join_changes', { change: 'Docs', into: 'Lane colours' }), refused)
+      assert.strictEqual(yield* callTool(task.lead, 'remove_part', { part: 'folder', name: 'Docs', why: 'Not needed.' }), refused)
+      assert.isTrue(existsSync(join(docs.path, 'docs.md')))
+      assert.strictEqual((yield* changeOf(task.taskId, 'Docs')).state, 'ready')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('leaves folders and rows alone when git refuses cleanup for an unrelated reason', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {
