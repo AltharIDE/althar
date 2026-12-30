@@ -9,4 +9,5 @@ pub mod drafting;
 pub mod moving;
 pub mod picks;
 pub mod saying;
+pub mod settings;
 pub mod tools;

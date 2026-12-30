@@ -11,6 +11,7 @@ import { commands } from './commands'
 import { connections } from './connections'
 import { coordinatorsLeads } from './coordinatorsLeads'
 import { coordinatorsMoves } from './coordinatorsMoves'
+import { coordinatorsSettings } from './coordinatorsSettings'
 import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { keeps } from './keeps'
@@ -80,4 +81,5 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...coordinatorsTools,
   ...coordinatorsLeads,
   ...coordinatorsMoves,
+  ...coordinatorsSettings,
 ]

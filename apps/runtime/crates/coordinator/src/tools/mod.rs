@@ -13,6 +13,7 @@ mod models;
 mod notes;
 pub mod planner;
 mod proposing;
+mod settings;
 mod starting;
 mod tuning;
 mod whereabouts;
@@ -95,6 +96,19 @@ pub fn handlers<A>(parts: &Parts, planning: &Planning) -> Handlers<A> {
             models::list_models(usable.clone(), call)
         })
         .and(steering(planning))
+        .and(settings(planning))
+}
+
+/// What the Settings screens show, read and changed.
+fn settings<A>(planning: &Planning) -> Handlers<A> {
+    let [reads, changes] = std::array::from_fn(|_| planning.clone());
+    Handlers::default()
+        .with("read_settings", move |call| {
+            settings::read_settings(reads.clone(), call)
+        })
+        .with("change_settings", move |call| {
+            settings::change_settings(changes.clone(), call)
+        })
 }
 
 /// What is done to a task as a whole, and the window's other buttons on it.

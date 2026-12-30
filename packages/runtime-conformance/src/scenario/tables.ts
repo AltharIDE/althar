@@ -141,7 +141,7 @@ export const bindingsIn = (profile: string): Readonly<Record<string, string>> =>
 
 /**
  * What a step answers, takes back or speaks to, by its id: the message the person said last, the first thing still asked of
- * them, and the last plan, task and task's thread made. A window has them from the thread it shows, which a runtime may not serve whole yet.
+ * them, an agent's change to a setting made or asked for last, and the last plan, task and task's thread made. A window has them from the thread it shows, which a runtime may not serve whole yet.
  */
 export const lastIn = (profile: string): Readonly<Record<string, string>> =>
   opened(profile, (db) => {
@@ -149,6 +149,7 @@ export const lastIn = (profile: string): Readonly<Record<string, string>> =>
     const last = {
       said: one("SELECT id FROM thread_items WHERE kind = 'user_message' ORDER BY rowid DESC LIMIT 1"),
       asked: one("SELECT id FROM attention_requests WHERE state = 'open' ORDER BY rowid LIMIT 1"),
+      setting: one("SELECT id FROM thread_items WHERE kind = 'setting' ORDER BY rowid DESC LIMIT 1"),
       plan: one('SELECT id FROM task_plans ORDER BY rowid DESC LIMIT 1'),
       task: one('SELECT id FROM tasks ORDER BY rowid DESC LIMIT 1'),
       thread: one("SELECT id FROM threads WHERE kind = 'task' ORDER BY rowid DESC LIMIT 1"),

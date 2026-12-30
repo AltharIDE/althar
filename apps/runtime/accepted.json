@@ -81,6 +81,37 @@
       "reason": "A branch a Ship is moving is marked in git, with what it was: the TypeScript keeps it in the run and empties it after."
     },
     {
+      "at": "feed › * advance.logs.home_*",
+      "scenario": "a coordinator that reads settings, and changes those that let agents do no more",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › change_log › , *",
+      "scenario": "a coordinator that reads settings, and changes those that let agents do no more",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "feed › * advance.logs.home_*",
+      "scenario": "a coordinator’s changes undone, by itself and by the person, and left where they changed since",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › change_log › , *",
+      "scenario": "a coordinator’s changes undone, by itself and by the person, and left where they changed since",
+      "reason": "Each of Althar's settings an agent changes is said on the feed by which it is too, as one the person changes is: the TypeScript says only that a setting changed."
+    },
+    {
+      "at": "database › * › * › aggregate_revision",
+      "scenario": "a coordinator’s changes that let agents do more, each made only as the person answers its card yes, and only what it said",
+      "one": "2",
+      "reason": "A change's third state, as its Undo after a yes, is its third revision: the TypeScript counts each after the first as the second."
+    },
+    {
+      "at": "agents › answered.coordinator.*.answer",
+      "scenario": "a coordinator’s changes that let agents do more, each made only as the person answers its card yes, and only what it said",
+      "reason": "What lets agents do more waits for the person's yes on a card, whatever they said in the turn: the TypeScript's words are that no message of theirs asked for it."
+    },
+    {
       "owed": "turn_ended",
       "reason": "What a task's changes, its helpers and the reviews after its merges do once a turn of its ends isn't all in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
     },

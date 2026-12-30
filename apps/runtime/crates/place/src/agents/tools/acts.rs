@@ -78,6 +78,27 @@ fn record(
     Ok(recorded?)
 }
 
+/// Records that a skill was turned on or off through Althar's settings, by an agent or as the person answered it: the store
+/// has it so already, or has it so once this is kept.
+pub fn turned_skill(
+    writing: &Writing<'_>,
+    actor_id: &str,
+    (id, tree_hash): (&str, &str),
+    on: bool,
+) -> Result<(), ActError> {
+    let kind = match on {
+        true => "skill.turned_on",
+        false => "skill.turned_off",
+    };
+    let text = |name: &str, value: &str| (name.to_owned(), Json::Text(value.to_owned()));
+    let by = Cause {
+        actor_id: actor_id.to_owned(),
+        command_id: None,
+    };
+    let said = vec![text("id", id), text("treeHash", tree_hash)];
+    record(writing, &by, (id, kind), said)
+}
+
 impl AgentTools {
     /// Does work of the store's, off the threads that answer.
     pub async fn in_store<T: Send + 'static>(

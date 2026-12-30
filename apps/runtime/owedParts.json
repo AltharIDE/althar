@@ -90,6 +90,15 @@
     },
     {
       "of": [
+        "AnswerSettingChange",
+        "UndoSettingChange"
+      ],
+      "part": "pausing every automation",
+      "waits": "The automations",
+      "what": "An agent's change to whether automations are paused, which nothing here starts yet."
+    },
+    {
+      "of": [
         "AnswerQuestion"
       ],
       "part": "running an automation",
@@ -305,14 +314,6 @@
       "part": "asking a code host who can push there",
       "waits": "Asking a code host who can push there",
       "what": "Branches sent upstream."
-    },
-    {
-      "of": [
-        "GetSettingChanges"
-      ],
-      "part": "the settings an agent changed",
-      "waits": "The settings tools",
-      "what": "Where an agent changed a setting."
     },
     {
       "of": [

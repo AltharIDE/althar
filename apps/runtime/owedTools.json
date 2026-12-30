@@ -174,14 +174,6 @@
       ]
     },
     {
-      "area": "Settings",
-      "needs": "Every setting an agent may read, in words, and its write (coordinator/tools/settingsTools.ts).",
-      "tools": [
-        "read_settings",
-        "change_settings"
-      ]
-    },
-    {
       "area": "Canvases",
       "needs": "The copies of canvases in agents’ folders, the store’s writes of versions and comments, and a page to look at one in.",
       "tools": [

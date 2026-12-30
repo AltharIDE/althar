@@ -234,6 +234,8 @@ served! {
     command ShowEarlier => keeps::show_earlier;
     command UndoClearView => keeps::undo_clear_view;
     command AnswerTaskAsk => keeps::answer_task_ask;
+    command AnswerSettingChange => settings::answer_setting_change;
+    command UndoSettingChange => settings::undo_setting_change;
     command ForgetConversation => keeps::forget_conversation;
     command EditPreset => presets::edit_preset;
     command SavePreset gives("name") => presets::save_preset;
