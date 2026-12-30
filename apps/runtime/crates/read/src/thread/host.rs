@@ -151,7 +151,7 @@ pub fn end_of(
     (project_id, task_id): (&str, &str),
 ) -> Result<Option<String>, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = Facts::new(connection, reading, now, &reading.asked, true);
     end_for(&facts, project_id, task_id)
 }
 
@@ -162,7 +162,7 @@ pub fn host_of(
     project_id: &str,
 ) -> Result<Option<String>, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = Facts::new(connection, reading, now, &reading.asked, true);
     let host = host_for(&facts, project_id)?;
     Ok(text_or_none(&host, "name").map(str::to_owned))
 }
@@ -174,7 +174,7 @@ pub fn route_of(
     (project_id, task_id): (&str, &str),
 ) -> Result<Option<Route>, ReadError> {
     let now = reading.clock.now_millis();
-    let facts = Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let facts = Facts::new(connection, reading, now, &reading.asked, true);
     Ok(Route::read(
         &ship_route(&facts, project_id, task_id)?["route"],
     ))
