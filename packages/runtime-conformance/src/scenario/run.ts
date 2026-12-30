@@ -124,6 +124,9 @@ const wire = () => {
   }
 }
 
+/** What the board and search keep of the record, a moment after it. */
+const CATCH_UP: ReadonlySet<string> = new Set(['board_card_views', 'finder_dirty', 'finder_rows'])
+
 /** Runs a scenario against a runtime of `program`'s, started for it on a copy of its seed, and stops it. */
 export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, unknown> =>
   Effect.scoped(
@@ -318,20 +321,19 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: waited ? [] : yield* feed.heard })
       }
       yield* Effect.promise(() => indexed(home.profile))
+      // The board and search catch up on the computer's own time, so how far they get as Althar stops an agent at work goes by
+      // how fast it does: what they keep is read before.
+      const before = scenario.leftAtWork === true ? readTables(home.profile) : {}
+      const caughtUp = Object.fromEntries(Object.entries(before).filter(([name]) => CATCH_UP.has(name)))
       yield* runtime.stop
       if (scenario.leftAtWork !== true) yield* Effect.sync(() => played(turns))
-      const read = readTables(home.profile)
-      // What an agent cut off as Althar stops said last is marked for search again, and whether that is read before the stop is
-      // over goes by the computer's time.
-      const marked = scenario.leftAtWork === true ? read.finder_dirty : undefined
-      const tables = marked === undefined ? read : { ...read, finder_dirty: { ...marked, rows: [] } }
       return {
         program: program.name,
         root: home.root,
         known,
         steps,
         agents: { ...received, given: turns.given, answered: turns.answered },
-        tables,
+        tables: { ...readTables(home.profile), ...caughtUp },
         disk: diskOf(home),
         settles,
       }
