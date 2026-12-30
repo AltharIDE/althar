@@ -1632,11 +1632,14 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         })
       })
 
-    /** A message that waited for an agent's reset goes to it then: to its session, or, after a restart, to one started for it. */
+    /**
+     * A message that waited for an agent's reset goes to it then: to its session, or, after a restart, to one started for it as
+     * the last was, on the model and effort the person picked.
+     */
     const deliverWaiting = (waiting: { readonly threadId: string; readonly agentId: string }) =>
       Effect.gen(function* () {
         const live = yield* sessions.running(waiting.threadId)
-        if (Option.isNone(live)) return void (yield* sessions.start({ threadId: waiting.threadId, agentId: waiting.agentId }))
+        if (Option.isNone(live)) return void (yield* sessions.startLast(waiting.threadId))
         // Another agent the person picked since has the message already.
         if (live.value.agentId === waiting.agentId) yield* sessions.wake(waiting.threadId)
       })
