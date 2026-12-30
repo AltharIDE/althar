@@ -17,6 +17,8 @@ pub struct Stands {
     pub on_it: bool,
     pub queued: bool,
     pub asked: bool,
+    /// Its round over, Althar opens its next pull request by itself (ADR-034).
+    pub opening: bool,
     pub drafting: bool,
     /// The coordinator's turn that made it is still open.
     pub made_in_open_turn: bool,
@@ -71,7 +73,7 @@ impl Stands {
         if task.waiting > 0 {
             return "waiting";
         }
-        if self.busy || self.queued || self.resolving().is_some() || self.asked {
+        if self.busy || self.queued || self.resolving().is_some() || self.opening || self.asked {
             return "running";
         }
         // Drafted, its plan not yet proposed: nowhere on the board yet.

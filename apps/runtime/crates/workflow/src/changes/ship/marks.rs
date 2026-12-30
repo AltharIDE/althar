@@ -323,4 +323,59 @@ impl Listening {
             }
         }
     }
+
+    /// Whether any of a task's worktrees is at another commit than it was once the task's last run of work was over (ADR-034).
+    /// What it hadn't committed counts as there already.
+    pub(in crate::changes) async fn made_since_rest(
+        &self,
+        task_id: &str,
+    ) -> Result<bool, ReadError> {
+        for worktree in self.worktrees(task_id).await? {
+            let head = self.git.commit_of(&worktree.path, "HEAD").await;
+            if head.unwrap_or_default() != self.rested(&worktree).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Where a worktree stood once its task's last run of work was over: the nearest its head of where it was as that run ended
+    /// ([`Self::rest`]), what its pull request was last sent, and what its last review read. Where none of them is on its
+    /// branch, as for a run that ended before Althar kept that, where its branch started: everything counts as new, so nothing
+    /// goes unreviewed.
+    async fn rested(&self, worktree: &Worktree) -> Result<String, ReadError> {
+        let id = worktree.id.clone();
+        let known = self.read(move |connection| {
+            let known = "SELECT (SELECT head_commit FROM repository_changes WHERE folder_id = ?1 AND head_commit IS NOT NULL
+                  ORDER BY updated_at DESC, rowid DESC LIMIT 1) AS sent,
+                (SELECT commit_sha FROM folder_snapshots WHERE folder_id = ?1
+                  ORDER BY taken_at DESC, rowid DESC LIMIT 1) AS reviewed";
+            first(connection, known, [&id], |row| {
+                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+        });
+        let (sent, reviewed) = known.await?.unwrap_or_default();
+        let kept = Some(format!("{RESTED}{}", worktree.id));
+        let candidates = [kept, sent, reviewed.map(|reviewed| format!("{reviewed}^"))];
+        let mut nearest: Option<(String, u64)> = None;
+        for candidate in candidates.into_iter().flatten() {
+            let commit = self.git.commit_of(&worktree.path, &candidate).await;
+            let Ok(commit) = commit.map(|commit| commit.to_string()) else {
+                continue;
+            };
+            if !self.git.on_head(&worktree.path, &commit).await {
+                continue;
+            }
+            let after = self
+                .git
+                .commits_ahead(&worktree.path, &commit, "HEAD")
+                .await;
+            let after = after.unwrap_or(u64::MAX);
+            if nearest.as_ref().is_none_or(|(_, least)| after < *least) {
+                nearest = Some((commit, after));
+            }
+        }
+        let started = || worktree.base.clone().unwrap_or_default();
+        Ok(nearest.map_or_else(started, |(commit, _)| commit))
+    }
 }

@@ -8,7 +8,7 @@
 mod done;
 pub(crate) mod letting_go;
 mod reopening;
-mod shelves;
+pub(crate) mod shelves;
 mod written_to;
 
 use std::collections::{HashMap, HashSet};

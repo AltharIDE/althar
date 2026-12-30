@@ -17,12 +17,12 @@ use althar_rt_store::{ActError, ReadError};
 use super::capacity::OnStep;
 use super::ends::reads::{asking, past_turn};
 use super::record::Run;
-use super::service::Runs;
+use super::service::{Inner, Runs};
 use super::stuck_info::StepKind;
 
 /// Where a task stood before a round of work: what it goes back to where the round makes nothing new.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Back {
+pub(super) struct Back {
     was_done: bool,
     settled_at: Option<String>,
     /// How the run before it ended.
@@ -30,7 +30,7 @@ struct Back {
 }
 
 /// A round's Implement attempt's input: where the task was, and where its worktrees were. None for any other attempt's.
-fn round_of(input: &str) -> Option<(Back, Json)> {
+pub(super) fn round_of(input: &str) -> Option<(Back, Json)> {
     let input = Json::parse(input).ok()?;
     let (round, start) = (input.get("round")?, input.get("start")?);
     let both = matches!((round, start), (Json::Fields(_), Json::Fields(_)));
@@ -64,7 +64,7 @@ fn is_under_way(state: Option<&str>) -> bool {
 /// A task goes back where it was, as its round made nothing new: its run ends as the one before it did, so its card says what it
 /// said before, and a merged task is done again, at the time it first settled: whether it is. A task that isn't a change waits
 /// in Needs you instead: only the person settles one.
-fn back_where_it_was(
+pub(super) fn back_where_it_was(
     writing: &Writing<'_>,
     (run, actor): (&Run, &str),
     back: Back,
@@ -146,20 +146,11 @@ impl Runs {
             let settled = back_where_it_was(writing, (&of, &system), back)?;
             Ok(Closed::Ended { settled })
         });
-        let settled = match closed.await? {
-            Closed::Ended { settled } => settled,
-            Closed::Past => return Ok(true),
+        match closed.await? {
+            Closed::Ended { settled } => inner.back(run, settled).await?,
+            Closed::Past => {}
             Closed::Kept => return Ok(false),
-        };
-        // Settled again, its lead stops once its turn ends, with what it left running.
-        if settled {
-            let (project, task) = (run.project.clone(), run.task.clone());
-            inner.changes.settled(project, task).await;
         }
-        inner.changes.rests(&run.task).await;
-        // A pull request that merged while it ran settles the task now.
-        inner.changes.settles_if_merged(&run.task).await;
-        inner.touched(run).await?;
         Ok(true)
     }
 
@@ -208,5 +199,20 @@ impl Runs {
         inner.changes.rests(&run.task).await;
         inner.touched(run).await?;
         Ok(true)
+    }
+}
+
+impl Inner {
+    /// What follows a round that made nothing new, its task back where it was, `settled` again or not.
+    pub(super) async fn back(&self, run: &Run, settled: bool) -> Result<(), ActError> {
+        // Settled again, its lead stops once its turn ends, with what it left running.
+        if settled {
+            let (project, task) = (run.project.clone(), run.task.clone());
+            self.changes.settled(project, task).await;
+        }
+        self.changes.rests(&run.task).await;
+        // A pull request that merged while it ran settles the task now.
+        self.changes.settles_if_merged(&run.task).await;
+        self.touched(run).await
     }
 }

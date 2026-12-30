@@ -155,6 +155,18 @@ pub fn end_of(
     end_for(&facts, project_id, task_id)
 }
 
+/// A project's code host by its name, from a moment of the store alone; none where it is on none Althar knows.
+pub fn host_of(
+    connection: &Connection,
+    reading: &Reading,
+    project_id: &str,
+) -> Result<Option<String>, ReadError> {
+    let now = reading.clock.now_millis();
+    let facts = Facts::new(connection, &reading.instance, now, &reading.asked, true);
+    let host = host_for(&facts, project_id)?;
+    Ok(text_or_none(&host, "name").map(str::to_owned))
+}
+
 /// The route a press without one takes, as the task's card offers it.
 pub fn route_of(
     connection: &Connection,

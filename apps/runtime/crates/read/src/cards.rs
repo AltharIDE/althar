@@ -244,6 +244,10 @@ impl<'a> Cards<'a> {
         )?;
         let mut found: Vec<(String, BoardRow)> = Vec::new();
         let mut open: HashSet<String> = HashSet::new();
+        let minding = &self.reading.minding;
+        let sessions = minding.now().sessions();
+        let mut active: HashSet<String> = HashSet::new();
+        active.extend(sessions.into_iter().map(|one| one.agent.task_id));
         for project in projects {
             let shown = rows(
                 self.connection,
@@ -259,8 +263,9 @@ impl<'a> Cards<'a> {
                         kept_at: row.get(5)?,
                         view: row.get(7)?,
                     };
-                    // A settled task no longer the person's returns for an agent on it too, and none is here.
-                    Ok((task, candidate != 0))
+                    // A settled task no longer the person's returns for an agent on it too, and for its next pull request.
+                    let is_under_way = active.contains(&task.id) || minding.opens_next(&task.id);
+                    Ok((task, candidate != 0 || is_under_way))
                 },
             )?;
             open.extend(shown.iter().map(|(row, _)| row.id.clone()));

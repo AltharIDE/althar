@@ -3,13 +3,13 @@
 //! new since it started (ADR-034), a quick task's branch where its lead first changed the repository, and a task settled
 //! where all of it is merged.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use althar_record::json::Json;
 use althar_rt_place::worktrees::first_write::{Writes, branch_on_first_write};
-use althar_rt_store::ReadError;
 use althar_rt_store::evidence::{handed_as, handed_pictures};
 use althar_rt_store::reads::first;
+use althar_rt_store::{ActError, ReadError};
 
 use super::Changes;
 use super::records::links_of;
@@ -113,6 +113,11 @@ impl Listening {
 }
 
 impl Changes {
+    /// Whether a task's lead made anything new since its last run of work was over ([`Listening::rested`]).
+    pub(crate) async fn made_since_rest(&self, task_id: &str) -> Result<bool, ReadError> {
+        self.0.listening.made_since_rest(task_id).await
+    }
+
     /// Whether a round made new work since it started: new commits in any of the task's repositories, or changes left
     /// uncommitted that weren't there then and aren't evidence the lead handed.
     pub(crate) async fn made_since(&self, task_id: &str, start: &Json) -> Result<bool, ReadError> {
@@ -148,19 +153,30 @@ impl Changes {
             let Some(task_id) = open.await? else {
                 return Ok::<_, Failed>(());
             };
-            let writes = Writes {
-                task_id: &task_id,
-                handed: &[],
-                made: false,
-            };
-            let (git, ledger) = (&listening.git, &listening.ledger);
-            let branched = branch_on_first_write(git, ledger, &listening.instance, &writes);
-            self.alone(&task_id, branched).await?;
+            self.branches_now(&task_id, &[]).await?;
             Ok(())
         };
         if let Err(error) = looking.await {
             tracing::warn!(%error, "Could not look for a plain task’s first change");
         }
+    }
+
+    /// A quick task whose lead changed the repository gets its branch now, but for the pictures it hands as evidence: the
+    /// branches made, none where it changed nothing or has its own.
+    pub(crate) async fn branches_now(
+        &self,
+        task_id: &str,
+        handed: &[(PathBuf, String)],
+    ) -> Result<Vec<String>, ActError> {
+        let listening = &self.0.listening;
+        let writes = Writes {
+            task_id,
+            handed,
+            made: false,
+        };
+        let (git, ledger) = (&listening.git, &listening.ledger);
+        let branched = branch_on_first_write(git, ledger, &listening.instance, &writes);
+        Box::pin(self.alone(task_id, branched)).await
     }
 
     /// Stops what a settled task left running, its agents once their turns end.

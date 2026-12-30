@@ -78,6 +78,11 @@ impl Places {
         })
     }
 
+    /// Whether a task's next pull request is on its way, which Althar opens by itself.
+    pub fn opens_next(&self, task_id: &str) -> bool {
+        self.minding.opens_next(task_id)
+    }
+
     /// The tasks with an agent of their own at work.
     pub fn working(&self) -> HashSet<&str> {
         let holders = self.holders.iter().filter(|holder| !holder.is_kept());

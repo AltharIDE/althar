@@ -49,12 +49,12 @@ pub(super) fn view_of(caption: &str) -> Option<&str> {
 }
 
 /// A view's name from a key, of its picture or of its before.
-fn view_of_key(key: &str) -> &str {
+pub(super) fn view_of_key(key: &str) -> &str {
     key.strip_suffix(BEFORE).unwrap_or(key)
 }
 
 /// A picture's view where it has a name: the one its lead gave, else its caption's; a before kept apart.
-fn view_key(piece: &Value) -> Option<String> {
+pub(super) fn view_key(piece: &Value) -> Option<String> {
     let given = text_or_none(piece, "view")
         .map(js::trim)
         .filter(|view| !view.is_empty());
@@ -63,7 +63,7 @@ fn view_key(piece: &Value) -> Option<String> {
     Some(format!("{named}{before}"))
 }
 
-fn key(shot: &Value) -> &str {
+pub(super) fn key(shot: &Value) -> &str {
     text(shot, "key")
 }
 

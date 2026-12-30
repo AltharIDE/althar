@@ -1,9 +1,13 @@
 //! What a pull request Althar opens is called and says, as the TypeScript says it (packages/runtime/tests/workflow/changes/
 //! describingVectors.test.ts).
 
+use althar_rt_place::code_hosts::descriptions::{
+    Undescribed, description_ask, framed_of, same_description, with_described,
+};
 use althar_rt_place::code_hosts::pull_request_words::{
     FollowUp, Issue, ReviewShown, Saying, body_of, title_words,
 };
+use althar_rt_place::policy::conventions::Doc;
 use althar_rt_workflow::changes::follow_up_words::{
     FixCommit, answers_of, follow_up_body, follow_up_words,
 };
@@ -79,6 +83,43 @@ fn its_description_is_the_lead_s_with_its_issues_its_review_and_who_opened_it() 
             review: review.as_ref(),
         });
         assert_eq!(json!(said), expected, "{name}");
+    }
+}
+
+#[test]
+fn its_lead_s_part_is_said_anew_and_what_althar_put_around_it_stays() {
+    for (name, given, expected) in vectors("framed ") {
+        let body = given.as_str().unwrap();
+        let framed = framed_of(body);
+        let anew = ["Said anew.\n", "  "].map(|described| with_described(body, described));
+        let said = json!({
+            "head": framed.head,
+            "described": framed.described,
+            "tail": framed.tail,
+            "anew": anew,
+        });
+        assert_eq!(said, expected, "{name}");
+    }
+    for (name, given, expected) in vectors("same ") {
+        let [a, b] = [0, 1].map(|at| given[at].as_str().unwrap());
+        assert_eq!(json!(same_description(a, b)), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_lead_that_left_it_out_is_asked_for_it() {
+    for (name, given, expected) in vectors("asked ") {
+        let undescribed = given["undescribed"].as_array().unwrap().iter();
+        let undescribed = undescribed.map(|its| Undescribed {
+            name: text(&its["name"]).unwrap(),
+            template: text(&its["template"]["path"]).map(|path| Doc {
+                path,
+                text: text(&its["template"]["text"]).unwrap(),
+            }),
+        });
+        let undescribed: Vec<_> = undescribed.collect();
+        let asked = description_ask(&undescribed, given["several"] == true);
+        assert_eq!(json!(asked), expected, "{name}");
     }
 }
 

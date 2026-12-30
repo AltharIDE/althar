@@ -130,7 +130,6 @@
       "area": "A step’s own tools",
       "needs": "The runs of a task’s steps and their reports (workflow/runs/runTools.ts), and the artifacts’ writes.",
       "tools": [
-        "finish_step",
         "wait_for"
       ]
     },

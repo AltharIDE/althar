@@ -85,7 +85,7 @@ pub fn shelve(
 
 /// Whether a call asks the person only to make its aside a task (`asksToBeTask`, workflow/runs/toBeTask.ts). Each is kept
 /// saying so or not; one from before that was is told by naming the button in the one question it asks.
-fn asks_to_be_task(payload: &str) -> bool {
+pub(crate) fn asks_to_be_task(payload: &str) -> bool {
     let Ok(call) = Json::parse(payload) else {
         return false;
     };

@@ -14,7 +14,7 @@ use althar_wire::generated::GalleryUpdate;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use super::screenshots::{Of, Report, update};
+use super::screenshots::{Of, Report, key, update, view_key, view_of_key};
 use crate::items::handed::{evidence_of, kept_views_in};
 use crate::json::{decoded, parse, text};
 
@@ -121,7 +121,83 @@ pub fn gallery(connection: &Connection, thread_id: &str) -> Result<Gallery, Read
     })
 }
 
+/// What a lead's report asks of the collection, beside the pictures it hands (`GalleryUpdate`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Edit {
+    /// Its pictures take the place of all of it.
+    pub replaces: bool,
+    pub remove: Option<Vec<String>>,
+    pub invalidate: Option<Vec<String>>,
+}
+
+impl Edit {
+    fn removed(&self) -> &[String] {
+        self.remove.as_deref().unwrap_or_default()
+    }
+
+    fn invalidated(&self) -> &[String] {
+        self.invalidate.as_deref().unwrap_or_default()
+    }
+
+    /// As a report keeps it.
+    pub fn kept(&self) -> Json {
+        let views =
+            |views: &Vec<String>| Json::List(views.iter().cloned().map(Json::Text).collect());
+        fields! {
+            "mode" => if self.replaces { "replace" } else { "patch" },
+            "remove" if self.remove.as_ref().map(views),
+            "invalidate" if self.invalidate.as_ref().map(views),
+        }
+    }
+
+    /// Why the evidence a report keeps can't go with it: two pictures of one view, or a view it takes away too.
+    pub fn clashes(&self, evidence: &Json) -> Option<String> {
+        let evidence = evidence_of(Some(&parse(&evidence.text())));
+        let pictured = evidence.iter().filter(|piece| !piece["picture"].is_null());
+        let mut views: Vec<String> = Vec::new();
+        for view in pictured.filter_map(view_key) {
+            if views.contains(&view) {
+                return Some(format!(
+                    "Two images name the same view “{view}”. Give each state a distinct view ID, or submit one image for it."
+                ));
+            }
+            let mut taken = self.removed().iter().chain(self.invalidated());
+            if taken.any(|one| one == view_of_key(&view)) {
+                return Some(format!(
+                    "View “{view}” cannot be updated and removed or invalidated in the same handoff."
+                ));
+            }
+            views.push(view);
+        }
+        None
+    }
+}
+
 impl Gallery {
+    /// Why an edit can't be made to it: one that takes views away is based on the collection its lead read, at the revision
+    /// `expected`.
+    pub fn problem(&self, edit: &Edit, expected: Option<f64>) -> Option<String> {
+        let (remove, invalidate) = (edit.removed(), edit.invalidated());
+        let takes = edit.replaces || !remove.is_empty() || !invalidate.is_empty();
+        if takes && expected.is_none() {
+            return Some("Read the collection with read_gallery first, then give its revision in expected_gallery_revision when removing, invalidating or replacing views.".to_owned());
+        }
+        if expected.is_some_and(|expected| expected != self.revision as f64) {
+            return Some("The visual collection changed since you read it. Call read_gallery again and apply your edit to its current revision.".to_owned());
+        }
+        let known: Vec<&str> = (self.shots.iter())
+            .map(|shot| view_of_key(key(shot)))
+            .collect();
+        let mut taken = remove.iter().chain(invalidate);
+        if let Some(view) = taken.find(|view| !known.contains(&view.as_str())) {
+            return Some(format!(
+                "There is no view named “{view}” in the visual collection. Call read_gallery for its current view IDs."
+            ));
+        }
+        let both = remove.iter().any(|view| invalidate.contains(view));
+        both.then(|| "A view cannot be removed and invalidated in the same handoff.".to_owned())
+    }
+
     /// As a screen has it: each screenshot, and whether it is from before the lead's last report.
     pub fn shown(&self) -> Value {
         let shots = self.shots.iter().map(|shot| {

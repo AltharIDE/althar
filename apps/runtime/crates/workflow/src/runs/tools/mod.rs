@@ -1,8 +1,10 @@
-//! What a task's lead calls of its run (packages/runtime/src/workflow/runs/runTools.ts): the report on its goal, the task's
-//! visual collection, and the pictures it shows in its thread, which the coordinator shows too. What each tool is, its words
+//! What a task's lead calls of its run (packages/runtime/src/workflow/runs/runTools.ts): the report that ends its step, the report
+//! on its goal, the task's visual collection, and the pictures it shows in its thread, which the coordinator shows too. What each tool is, its words
 //! and its input, is the catalog's (`althar_tools::catalog`), and so is who may call it.
 
 mod asking;
+mod descriptions;
+mod finishing;
 mod gallery;
 mod showing;
 
@@ -21,6 +23,7 @@ use althar_tools::failure::{Failure, Says};
 use althar_tools::json::written;
 use althar_tools::registry::{Answer, Call, Handlers};
 
+use self::descriptions::GivenBefore;
 use super::service::{Inner, Runs};
 
 /// What the tools of a run stand on beside the runs.
@@ -46,6 +49,7 @@ impl RunTools {
             keeper: parts.keeper,
             worktree_root: parts.worktree_root,
             says: parts.says,
+            before: Arc::default(),
         };
         // The runtime makes one; a second would change nothing.
         let _ = self.0.set(tools);
@@ -99,8 +103,11 @@ fn not_kept(Refusal(words): Refusal) -> ActError {
 
 /// The tools done here, with what each answers.
 pub fn handlers<A>(tools: &RunTools) -> Handlers<A> {
-    let [goal, collection, asks, shows] = std::array::from_fn(|_| tools.clone());
+    let [ends, goal, collection, asks, shows] = std::array::from_fn(|_| tools.clone());
     Handlers::default()
+        .with("finish_step", move |call| {
+            ends.clone().done(call, Tools::finish_step)
+        })
         .with("report_goal", move |call| {
             goal.clone().done(call, Tools::report_goal)
         })
@@ -122,6 +129,8 @@ struct Tools {
     keeper: Keeper,
     worktree_root: PathBuf,
     says: Says,
+    /// The descriptions given in a call sent back.
+    before: Arc<GivenBefore>,
 }
 
 impl Tools {

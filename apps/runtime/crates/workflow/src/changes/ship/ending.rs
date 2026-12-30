@@ -13,12 +13,11 @@ use althar_kit::errors::{ErrorCode, PushRefusal};
 use althar_record::json::Json;
 use althar_record::{Cause, Writing, fields, sql};
 use althar_rt_place::worktrees::first_write::unbranched;
-use althar_rt_read::thread;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::items::Content;
 use althar_rt_store::plan_parameters::TaskEnd;
 use althar_rt_store::reads::{first, rows};
-use althar_rt_store::{ActError, Lane, content};
+use althar_rt_store::{ActError, content};
 
 use super::parameters::Ship;
 use super::pressing::reopened_to_ship;
@@ -115,14 +114,8 @@ impl Inner {
             end = match super::parameters::is(&plan, "here") {
                 true => Some("draft".to_owned()),
                 false => {
-                    let of = (run.project.clone(), run.task.clone());
-                    let ending = self.listening.queries.read_afresh(
-                        Lane::Interactive,
-                        move |connection, reading| {
-                            thread::end_of(connection, reading, (&of.0, &of.1))
-                        },
-                    );
-                    ending.await?
+                    let of = (run.project.as_str(), run.task.as_str());
+                    self.listening.end_for(of, true).await?
                 }
             };
         }

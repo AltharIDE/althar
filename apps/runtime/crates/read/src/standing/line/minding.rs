@@ -3,7 +3,7 @@
 //! them through [`Minding`].
 
 use std::collections::HashSet;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use althar_rt_sessions::lead_choice::LeadChoice;
 use althar_rt_store::live::LeftShown;
@@ -114,20 +114,56 @@ impl Minds for Nobody {
     }
 }
 
+type Tasks = Arc<Mutex<HashSet<String>>>;
+
+fn locked(tasks: &Tasks) -> MutexGuard<'_, HashSet<String>> {
+    tasks.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Who keeps it, once they are there; until then nobody is at work. Cloning it shares it.
 #[derive(Clone, Default)]
-pub struct Minding(Arc<OnceLock<Arc<dyn Minds>>>);
+pub struct Minding {
+    minds: Arc<OnceLock<Arc<dyn Minds>>>,
+    /// The tasks whose next pull request Althar opens by itself, their round over (ADR-034).
+    opening: Tasks,
+}
 
 impl Minding {
     /// `minds` keeps it from here on; the first to say so does.
     pub fn is_by(&self, minds: Arc<dyn Minds>) {
-        let _ = self.0.set(minds);
+        let _ = self.minds.set(minds);
     }
 
     pub fn now(&self) -> &dyn Minds {
-        match self.0.get() {
+        match self.minds.get() {
             Some(minds) => &**minds,
             None => &Nobody,
         }
+    }
+
+    /// Whether a task's next pull request is on its way: the task is under way until it opens or can't.
+    pub fn opens_next(&self, task_id: &str) -> bool {
+        locked(&self.opening).contains(task_id)
+    }
+
+    /// A task's next pull request is on its way, until what this gives is dropped.
+    pub fn opening_next(&self, task_id: &str) -> OpeningNext {
+        locked(&self.opening).insert(task_id.to_owned());
+        OpeningNext {
+            among: self.opening.clone(),
+            task_id: task_id.to_owned(),
+        }
+    }
+}
+
+/// A task's next pull request, on its way.
+pub struct OpeningNext {
+    among: Tasks,
+    task_id: String,
+}
+
+impl Drop for OpeningNext {
+    fn drop(&mut self) {
+        locked(&self.among).remove(&self.task_id);
     }
 }

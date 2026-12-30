@@ -6,6 +6,7 @@ pub mod checks;
 pub mod checks_words;
 pub mod credit;
 pub mod credit_branch;
+pub mod descriptions;
 pub mod pull_request_places;
 pub mod pull_request_words;
 pub mod push_failure;

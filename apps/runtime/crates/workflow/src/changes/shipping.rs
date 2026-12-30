@@ -264,13 +264,13 @@ impl Listening {
     }
 
     /// The task's folders here held for Ship.
-    async fn held_of(&self, task_id: &str) -> Result<Vec<String>, Failed> {
+    pub(super) async fn held_of(&self, task_id: &str) -> Result<Vec<String>, ReadError> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let read = self.read(move |connection| {
             let held = "SELECT id FROM folders WHERE task_id = ?1 AND device_id = ?2 AND held_at IS NOT NULL";
             rows(connection, held, [task, device], |row| row.get(0))
         });
-        Ok(read.await?)
+        read.await
     }
 
     /// The commit accepted for a Ship as it is on its branch now: it, or what crediting made of it, and nothing else.

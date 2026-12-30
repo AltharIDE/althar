@@ -308,6 +308,7 @@ pub fn card_with(
         queued: waits_for_place,
         on_it: on.is_on_it(connection, &task, waits_for_place)?,
         asked: on.is_asked(facts, &task)?,
+        opening: places.opens_next(task_id),
         drafting,
         made_in_open_turn,
         setting_up,
