@@ -28,6 +28,7 @@ import { Instance } from '../../store/instance/instance'
 import { offerPreset, planFromPreset, presetsIn, reviewerOfPreset } from '../../agents/models/presets'
 import { shelve } from '../../workspace/tasks/scratch'
 import { change, fact, timestamp } from '../../store/records/records'
+import { PlanIsTheirs, theirsIn } from './theirs'
 import { movePlanFrom, proposePlan } from '../../store/records/planStates'
 import { pointedAt, writeToward } from '../../workspace/projects/towards'
 import { Runs } from '../runs/runs'
@@ -114,6 +115,13 @@ export class Plans extends Context.Service<
        * Left out, a plan it replaces keeps where it was placed. One counting down that the place can't take now is held.
        */
       readonly runsOn?: string | null
+      /**
+       * The preset it is planned from, by its id or name, with the project's ending for one that has none (`applyPreset`): in the
+       * plan as it is proposed, so it can't start without it. One that can't be used proposes nothing.
+       */
+      readonly preset?: { readonly named: string; readonly projectEnd: TaskEnding | null }
+      /** Refused (`PlanIsTheirs`), in the same transaction, where the plan it would replace is held or was changed by the person. */
+      readonly sparesTheirs?: boolean
     }): Effect.Effect<string, unknown>
     /**
      * Starts a proposed plan now: its first step is under way (`running`), or
@@ -266,10 +274,104 @@ export class Plans extends Context.Service<
       /** Whether a plan still counts down. */
       const counting = (plan: PlanRow) => plan.state === 'proposed' && plan.startsAt !== null
 
+      /** A preset by its id or name, for a plan with these parameters, with the models it picks from; refused where it can't be. */
+      const presetFor = (projectId: ProjectId, asked: string, before: ReturnType<typeof parametersOf>) =>
+        Effect.gen(function* () {
+          const presets = yield* presetsIn(projectId)
+          const preset = presets.find((one) => one.id === asked || one.name.toLowerCase() === asked.trim().toLowerCase())
+          if (preset === undefined) return yield* new NotFound({ kind: 'preset', id: asked })
+          // A review of someone's pull request is its own: a plan of work doesn't become one, nor one of those work.
+          if ((preset.parts.reviews === true) !== (before.reads === true))
+            return yield* ChangeRefused.of({
+              _tag: 'ChangeRefused',
+              why: before.reads === true ? 'review_stays' : 'review_from_pull_request',
+            })
+          // The models as the agents list them, for a lead and a reviewer the preset names, and a reviewer it lacks.
+          const models = presetModels(yield* usableModels(projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
+          // Its review is what the preset promises: with no model but the lead's own to give it, nothing changes.
+          if (preset.parts.checked !== 'none' && reviewerOfPreset(before, preset.parts, models) === null)
+            return yield* ChangeRefused.of({
+              _tag: 'ChangeRefused',
+              why: 'no_reviewer_model',
+              name: preset.name,
+            })
+          const steps = planFromPreset(before, preset.parts, models).steps
+          if (before.reads === true) for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
+          return {
+            preset,
+            /** A plan's parameters, as the preset has them. */
+            over: (now: ReturnType<typeof parametersOf>, projectEnd: TaskEnding | null | undefined) => ({
+              ...planFromPreset(now, preset.parts, models, projectEnd),
+              smallChange: preset.id === 'builtin:small-change',
+              // Its card names the preset it was planned from, rather than guessing it from the parts.
+              preset: preset.name,
+            }),
+          }
+        })
+
+      /** Where a task planned from a preset sits, and a few lines for its lead, as the preset has them. */
+      const seated = (
+        plan: { readonly projectId: ProjectId; readonly taskId: string },
+        preset: Effect.Success<ReturnType<typeof presetFor>>['preset'],
+        actorId: ActorId,
+      ) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          yield* shelve(plan.taskId, preset.parts.shelf === 'scratch' ? 'scratch' : null, actorId)
+          const brief = preset.parts.brief.trim()
+          if (brief === '') return
+          const [task] = yield* sql<{
+            description: string
+          }>`SELECT description FROM tasks WHERE id = ${plan.taskId}`
+          if (task === undefined || task.description.includes(brief)) return
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const revision = yield* change('tasks', plan.taskId, {
+                description: task.description.trim() === '' ? brief : `${task.description.trim()}\n\n${brief}`,
+              })
+              yield* fact({
+                projectId: plan.projectId,
+                aggregateType: 'task',
+                aggregateId: plan.taskId,
+                revision,
+                type: 'task.described',
+                payload: { preset: preset.name },
+                actorId,
+              })
+            }),
+          )
+        })
+
       const propose: Plans['Service']['propose'] = (input) =>
         provide(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
+            const given = (runsOn: string | null) => ({
+              steps:
+                input.reviewAfterMerge === true
+                  ? input.steps.map((step) => (step.key === 'review' ? { ...step, skipped: true } : step))
+                  : input.steps,
+              reason: input.reason,
+              // Kept on this Mac is `here`, as a quick task's is: nothing goes up until the person ships it.
+              end: input.end === 'here' ? null : (input.end ?? null),
+              ...(input.endChosen === true ? { endChosen: true } : {}),
+              ...(input.here === true || input.end === 'here' ? { here: true } : {}),
+              ...(input.workspaceOnly === undefined ? {} : { workspaceOnly: input.workspaceOnly }),
+              ...(input.aside === true ? { aside: true } : {}),
+              ...(input.reads === true ? { reads: true } : {}),
+              ...(input.reviewAfterMerge === true ? { reviewAfterMerge: true } : {}),
+              ...(input.smallChange !== undefined
+                ? { smallChange: input.smallChange }
+                : input.reviewAfterMerge === true
+                  ? { smallChange: false }
+                  : {}),
+              ...(input.worksIn === undefined ? {} : { worksIn: input.worksIn }),
+              ...(input.worksInWhy == null || input.worksInWhy.trim() === '' ? {} : { worksInWhy: input.worksInWhy.trim() }),
+              ...(input.proposal === undefined ? {} : { proposal: input.proposal }),
+              ...(runsOn === null ? {} : { runsOn }),
+            })
+            // Found before anything is written, and in the plan as it is made: a small change may start at once.
+            const from = input.preset === undefined ? undefined : yield* presetFor(input.projectId, input.preset.named, given(null))
             const planId = yield* newId(Ids.taskPlan)
             const workflowVersionId = yield* runs.workflowVersion
             const at = yield* timestamp
@@ -287,6 +389,10 @@ export class Plans extends Context.Service<
                 }>`
                   SELECT id, starts_at, json_extract(parameters, '$.runsOn') AS runs_on FROM task_plans
                   WHERE task_id = ${input.taskId} AND state = 'proposed'`
+                if (input.sparesTheirs === true) {
+                  const theirs = yield* theirsIn(input.taskId, instance)
+                  if (theirs !== undefined) return yield* new PlanIsTheirs(theirs)
+                }
                 // Where it runs: as asked now, else where the plan it replaces was placed.
                 const runsOn = input.runsOn === undefined ? (earlier.find((plan) => plan.runsOn !== null)?.runsOn ?? null) : input.runsOn
                 placed = runsOn !== null
@@ -308,36 +414,15 @@ export class Plans extends Context.Service<
                       actorId: input.actorId,
                     },
                   )
+                const as = given(runsOn)
+                const parameters = from === undefined ? as : from.over(as, input.preset?.projectEnd)
                 yield* proposePlan(
                   {
                     id: planId,
                     projectId: input.projectId,
                     taskId: input.taskId,
                     workflowVersionId,
-                    parameters: JSON.stringify({
-                      steps:
-                        input.reviewAfterMerge === true
-                          ? input.steps.map((step) => (step.key === 'review' ? { ...step, skipped: true } : step))
-                          : input.steps,
-                      reason: input.reason,
-                      // Kept on this Mac is `here`, as a quick task's is: nothing goes up until the person ships it.
-                      end: input.end === 'here' ? null : (input.end ?? null),
-                      ...(input.endChosen === true ? { endChosen: true } : {}),
-                      ...(input.here === true || input.end === 'here' ? { here: true } : {}),
-                      ...(input.workspaceOnly === undefined ? {} : { workspaceOnly: input.workspaceOnly }),
-                      ...(input.aside === true ? { aside: true } : {}),
-                      ...(input.reads === true ? { reads: true } : {}),
-                      ...(input.reviewAfterMerge === true ? { reviewAfterMerge: true } : {}),
-                      ...(input.smallChange !== undefined
-                        ? { smallChange: input.smallChange }
-                        : input.reviewAfterMerge === true
-                          ? { smallChange: false }
-                          : {}),
-                      ...(input.worksIn === undefined ? {} : { worksIn: input.worksIn }),
-                      ...(input.worksInWhy == null || input.worksInWhy.trim() === '' ? {} : { worksInWhy: input.worksInWhy.trim() }),
-                      ...(input.proposal === undefined ? {} : { proposal: input.proposal }),
-                      ...(runsOn === null ? {} : { runsOn }),
-                    }),
+                    parameters: JSON.stringify(parameters),
                     proposedByActorId: input.actorId,
                     proposedAt: at,
                     startsAt,
@@ -346,14 +431,15 @@ export class Plans extends Context.Service<
                     projectId: input.projectId,
                     type: 'task_plan.proposed',
                     payload: {
-                      steps: input.steps,
+                      steps: from === undefined ? input.steps : parameters.steps,
                       reason: input.reason,
-                      end: input.end === 'here' ? null : (input.end ?? null),
+                      end: parameters.end,
                       startsAt,
                     },
                     actorId: input.actorId,
                   },
                 )
+                if (from !== undefined) yield* seated(input, from.preset, input.actorId)
               }),
             )
             if (input.aside !== true) yield* postCard(input.projectId, input.taskId)
@@ -785,69 +871,18 @@ export class Plans extends Context.Service<
         applyPreset: (planId, asked, actorId, projectEnd) =>
           provide(
             Effect.gen(function* () {
-              const sql = yield* SqlClient.SqlClient
               const plan = yield* load(planId)
-              const presets = yield* presetsIn(plan.projectId)
-              const preset = presets.find((one) => one.id === asked || one.name.toLowerCase() === asked.trim().toLowerCase())
-              if (preset === undefined) return yield* new NotFound({ kind: 'preset', id: asked })
-              const before = parametersOf(plan)
-              // A review of someone's pull request is its own: a plan of work doesn't become one, nor one of those work.
-              if ((preset.parts.reviews === true) !== (before.reads === true))
-                return yield* ChangeRefused.of({
-                  _tag: 'ChangeRefused',
-                  why: before.reads === true ? 'review_stays' : 'review_from_pull_request',
-                })
-              // The models as the agents list them, for a lead and a reviewer the preset names, and a reviewer it lacks.
-              const models = presetModels(yield* usableModels(plan.projectId).pipe(Effect.orElseSucceed(() => [])), yield* agentsOff)
-              // Its review is what the preset promises: with no model but the lead's own to give it, nothing changes.
-              if (preset.parts.checked !== 'none' && reviewerOfPreset(before, preset.parts, models) === null)
-                return yield* ChangeRefused.of({
-                  _tag: 'ChangeRefused',
-                  why: 'no_reviewer_model',
-                  name: preset.name,
-                })
-              const steps = planFromPreset(before, preset.parts, models).steps
-              if (before.reads === true) for (const step of steps) if (!step.skipped) yield* reviews.canLead(step.agentId)
+              const { preset, over } = yield* presetFor(plan.projectId, asked, parametersOf(plan))
               const reshaped = yield* reshape(
                 planId,
-                (now) =>
-                  JSON.stringify({
-                    ...planFromPreset(parametersOf(now), preset.parts, models, projectEnd),
-                    smallChange: preset.id === 'builtin:small-change',
-                    // Its card names the preset it was planned from, rather than guessing it from the parts.
-                    preset: preset.name,
-                  }),
+                (now) => JSON.stringify(over(parametersOf(now), projectEnd)),
                 actorId,
                 undefined,
                 true,
               )
               // Begun meanwhile, it stays as it is, all of it.
               if (!reshaped) return preset.name
-              // Where it sits, and a few lines for its lead, as the preset has them.
-              yield* shelve(plan.taskId, preset.parts.shelf === 'scratch' ? 'scratch' : null, actorId)
-              const brief = preset.parts.brief.trim()
-              if (brief !== '') {
-                const [task] = yield* sql<{
-                  description: string
-                }>`SELECT description FROM tasks WHERE id = ${plan.taskId}`
-                if (task !== undefined && !task.description.includes(brief))
-                  yield* sql.withTransaction(
-                    Effect.gen(function* () {
-                      const revision = yield* change('tasks', plan.taskId, {
-                        description: task.description.trim() === '' ? brief : `${task.description.trim()}\n\n${brief}`,
-                      })
-                      yield* fact({
-                        projectId: plan.projectId,
-                        aggregateType: 'task',
-                        aggregateId: plan.taskId,
-                        revision,
-                        type: 'task.described',
-                        payload: { preset: preset.name },
-                        actorId,
-                      })
-                    }),
-                  )
-              }
+              yield* seated(plan, preset, actorId)
               yield* touchCard(plan.taskId)
               return preset.name
             }),

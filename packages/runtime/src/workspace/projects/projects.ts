@@ -44,6 +44,7 @@ import {
   RepositoriesNeeded,
   TaskRefused,
 } from '../../kit/errors/errors'
+import type { ToolRefused } from '../../kit/errors/toolErrors'
 import { forkOf, onRemote } from '../../kit/git/forks'
 import { makeKeyedLock } from '../../kit/background/keyedLock'
 import { makeScratch } from '../worktrees/firstWrite'
@@ -550,9 +551,17 @@ export class Projects extends Context.Service<
       readonly shelf?: 'scratch'
       /** With `shelf`, an artifact's own chat rather than an aside: about the canvas by its id, or one it draws first with null. */
       readonly artifact?: { readonly canvasId: string | null }
+      /**
+       * What else must hold of it as it is made, and what is said of it, in the transaction that makes it: refused, nothing is
+       * made. A lead's counts what it started already here, so tasks asked for side by side can't pass its most.
+       */
+      readonly also?: (made: {
+        readonly taskId: string
+        readonly slug: string
+      }) => Effect.Effect<void, ToolRefused | Failure, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     }): Effect.Effect<
       CreatedTask,
-      NotFound | RepositoriesNeeded | BranchNotFound | GitFailed | NoRoom | Failure | ChangeRefused | TaskRefused
+      ToolRefused | NotFound | RepositoriesNeeded | BranchNotFound | GitFailed | NoRoom | Failure | ChangeRefused | TaskRefused
     >
     /**
      * Starts another change in a task (a task is a conversation plus parts,
@@ -1092,6 +1101,10 @@ export class Projects extends Context.Service<
          * id, or one it draws first with null. Never listed as a task or an aside, even for a moment.
          */
         readonly artifact?: { readonly canvasId: string | null }
+        readonly also?: (made: {
+          readonly taskId: string
+          readonly slug: string
+        }) => Effect.Effect<void, ToolRefused | Failure, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
       }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -1268,6 +1281,7 @@ export class Projects extends Context.Service<
               // A task started by hand shows in the coordinator's thread as its card; a draft's card comes with its plan, or
               // with it, where it is the coordinator's.
               if (input.draft !== true || input.card === true) yield* postCard(first.projectId, taskId)
+              if (input.also !== undefined) yield* input.also({ taskId, slug })
               const [made] = folders
               return { taskId, slug, threadId, folderId: made?.id ?? '', worktree: made?.worktree ?? '', branch: made?.branch ?? '' }
             }),
