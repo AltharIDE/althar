@@ -24,8 +24,11 @@ Its reading half runs in the reading mode and is decided as a reviewer is at
 work. An agent that doesn't reach Althar's tools there, as when its requests for
 them are refused, or that calls one without asking, as it could any server's,
 still passes, leads tasks and coordinates, but no reviewer or review lead starts
-on it. One checked before the check looked at this needs a new check for those
-roles. The coordinator starts all the same: it works in the asking mode by the
+on it. Which calls are to Althar's tools is what the agent's bridge says, and
+only where Althar knows how that bridge says it (`permissions.names`), never a
+title or an input. It knows of no generic connection's yet, so none reviews
+until its bridge's own source shows how. One checked before the check looked at
+this needs a new check for those roles. The coordinator starts all the same: it works in the asking mode by the
 project's rules, as a task's lead does.
 
 Only a successful connection enters the runtime's existing agent, account and

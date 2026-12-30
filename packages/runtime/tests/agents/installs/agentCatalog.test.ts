@@ -11,10 +11,11 @@ import { SqlClient } from 'effect/sql'
 import { until } from '@althar/testing/effect'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { compatibilityAgentMain } from '@althar/provider-adapters/testing'
-import { connect, externalDefinition } from '@althar/provider-adapters'
+import { connect, externalDefinition, qualifyAcp } from '@althar/provider-adapters'
 
 import { AgentCatalog } from '../../../src/agents/installs/agentCatalog'
 import { Agents } from '../../../src/store/instance/config'
+import { decideReader } from '../../../src/policy/rules/readerRules'
 import { Models } from '../../../src/agents/models/models'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Projects } from '../../../src/workspace/projects/projects'
@@ -110,10 +111,11 @@ describe('the person’s saved ACP connections', () => {
       // Compared whole, so a check that failed says why.
       const checked = result.connections[0]
       assert.deepStrictEqual(
-        { state: checked?.state, version: checked?.version, reason: checked?.reason, reader: checked?.reader },
-        { state: 'ready', version: '1.2.3', reason: null, reader: true },
+        { state: checked?.state, version: checked?.version, reader: checked?.reader },
+        // Its bridge is none Althar knows to say whose tool a call is, so nothing it asks for is Althar's.
+        { state: 'ready', version: '1.2.3', reader: false },
       )
-      assert.isUndefined((yield* agents.get(spec.id)).definition.noReader)
+      assert.strictEqual((yield* agents.get(spec.id)).definition.noReader, 'refused')
       const transport = (yield* agents.get(spec.id)).transport(tmpdir())
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')
       const [process] = yield* sql<{
@@ -128,6 +130,20 @@ describe('the person’s saved ACP connections', () => {
       assert.strictEqual((yield* catalog.read()).connections[0]?.state, 'unchecked')
       assert.strictEqual((yield* Effect.flip(agents.get(spec.id)))._tag, 'UnknownAgent')
     }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('checks a reviewer by the rules it works by: only a call its bridge names as Althar’s passes', () =>
+    Effect.gen(function* () {
+      const definition = externalDefinition({ ...connection(), id: 'acp-example' })
+      const named = { ...definition, permissions: { ...definition.permissions, names: 'own' as const } }
+      const reads = (of: typeof definition, ...args: ReadonlyArray<string>) =>
+        qualifyAcp(
+          of,
+          (cwd) => ({ _tag: 'Process', spec: { command: 'bun', args: [compatibilityAgentMain, ...args] }, cwd }),
+          (request) => decideReader(request).verdict === 'allow',
+        ).pipe(Effect.map((check) => check.reader))
+      assert.deepStrictEqual(yield* Effect.all([reads(named), reads(named, 'asks-read'), reads(definition)]), [true, false, false])
+    }),
   )
 
   it.live('keeps a connection whose requests for Althar’s tools a reading role is refused to leading tasks, across a restart', () => {
@@ -257,7 +273,7 @@ describe('the person’s saved ACP connections', () => {
       const entry = yield* agents.get(spec.id)
       // Checked before the check looked at a reading role: it leads, and reads only once checked again.
       assert.strictEqual(entry.definition.noReader, 'unchecked')
-      assert.include((yield* (yield* AgentCatalog).read()).connections[0]?.reason ?? '', 'let it review')
+      assert.include((yield* (yield* AgentCatalog).read()).connections[0]?.reason ?? '', 'Check it again')
       const transport = entry.transport(tmpdir())
       assert.strictEqual(transport._tag, 'Process')
       if (transport._tag === 'Process') assert.strictEqual(transport.expectedVersion, '1.2.3')

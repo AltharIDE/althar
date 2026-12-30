@@ -54,7 +54,7 @@ export const qualifyAcp = (
           // Each session's own address, and the calls made there: one the asking session makes late is never the reading one's.
           const asking = { endpoint: `/mcp/${randomUUID()}`, calls: 0 }
           const reviewing = { endpoint: `/mcp/${randomUUID()}`, calls: 0 }
-          // Calls the reader's rules let through and that haven't come yet; and whether one came that they were never asked about,
+          // Calls to Althar's tool the reader's rules let through and that haven't come yet; and whether one came that they were never asked about,
           // as an agent that calls one tool unasked would call any other server's too.
           let approved = 0
           let unasked = false
@@ -118,14 +118,16 @@ export const qualifyAcp = (
               Effect.sync(() => {
                 // Every kind, a read too: at work, a call its agent says two things of is refused whatever it asks as.
                 if (reading && request.sessionId !== askingId) {
-                  const pings =
-                    request.althar === 'compatibility_ping' ||
-                    JSON.stringify([request.title, request.rawInput, request.mcp]).includes('compatibility_ping')
                   if (readerAllows(request)) {
-                    if (pings) approved += 1
+                    // Only as Althar's own tool, by what its bridge says, as at work: a read that names it is only a read.
+                    if (request.althar === 'compatibility_ping') approved += 1
                     return { decision: 'allow' as const }
                   }
-                  if (request.changed === true || pings) toolRefused = true
+                  if (
+                    request.changed === true ||
+                    JSON.stringify([request.title, request.rawInput, request.mcp, request.althar]).includes('compatibility_ping')
+                  )
+                    toolRefused = true
                   return { decision: 'reject' as const, reason: 'This compatibility check refuses the action. Do not retry.' }
                 }
                 if (

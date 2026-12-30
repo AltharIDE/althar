@@ -44,6 +44,7 @@ import {
   type TallyKind,
   tallyKindOf,
 } from '../rules/rules'
+import { mayCommand } from '../rules/changedCalls'
 import { decideReader } from '../rules/readerRules'
 import { type AllowRule, type ProjectRuleSet, type RuleContext, type Verdict, sayAllowRule } from '../rules/ruleContext'
 import { commandOf, pathsOf } from '../rules/rulePaths'
@@ -108,8 +109,7 @@ export interface RequestContext {
 
 /** A lead's request with where its shell is now, where its agent says: what a command names relatively is read from there. */
 const withShell = (context: RequestContext, request: PermissionRequest): RequestContext => {
-  if (context.rules.role !== 'task' || context.shell === undefined || (request.kind !== 'execute' && request.kind !== 'other'))
-    return context
+  if (context.rules.role !== 'task' || context.shell === undefined || !mayCommand(request)) return context
   const shell = context.shell()
   return shell === undefined ? context : { ...context, rules: { ...context.rules, context: { ...context.rules.context, shell } } }
 }
@@ -428,7 +428,7 @@ export class Permissions extends Context.Service<
       const byRules = (projectId: ProjectId, taskId: string | null, rules: RuleContext, request: PermissionRequest, inside = false) =>
         Effect.gen(function* () {
           // Where a push without a destination goes depends on the branch checked out now.
-          const current = request.kind === 'execute' || request.kind === 'other' ? yield* currentBranch(rules.worktree) : undefined
+          const current = mayCommand(request) ? yield* currentBranch(rules.worktree) : undefined
           const { policy, project } = yield* rulesNow(projectId, taskId)
           const context: RuleContext = { ...rules, project, ...(current === undefined ? {} : { currentBranch: current }) }
           // A command the session's sandbox holds meets only what the project said itself (ADR-071).
@@ -553,7 +553,7 @@ export class Permissions extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const judgment = yield* judge.judge({ ...requestContext, request, rules: ruled.project, folder: ruled.context })
           // A destination such as HEAD can change while the coordinator thinks. Git stays outside the transaction.
-          const branchNow = request.kind === 'execute' || request.kind === 'other' ? yield* currentBranch(ruled.rules.worktree) : undefined
+          const branchNow = mayCommand(request) ? yield* currentBranch(ruled.rules.worktree) : undefined
           // Re-read the rules and commit the answer together: a concurrent edit cannot slip past this check.
           return yield* sql.withTransaction(
             Effect.gen(function* () {

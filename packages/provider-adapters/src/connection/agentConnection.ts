@@ -95,7 +95,7 @@ export interface PermissionRequest {
   /** The files the action touches, as the agent reported them. */
   readonly paths: ReadonlyArray<string>
   readonly options: ReadonlyArray<PermissionOption>
-  /** The person's MCP server and tool it calls, where it is a call to one (`servers/mcpCalls.ts`). */
+  /** The MCP server and tool it calls, where it is or reads as a call to one, by Althar's name too where it is none of Althar's (`althar`). */
   readonly mcp?: McpCall
   /** Where that server's definition came from, as Claude Code's bridge says it (`user`, `project`): two may share a name. */
   readonly serverFrom?: string
@@ -433,7 +433,8 @@ const whoseTool = (
   const own = heard.changed !== true && heard.named === true
   const althar = own ? ownToolAsked(heard.call, { claudeCode: { mcpServer: heard.server } }, names, offered) : undefined
   if (althar !== undefined) return { althar }
-  const mcp = personsCallOf(heard)
+  // One that only reads as Althar's own, in any case, is held as a call to anyone's server, never as no call.
+  const mcp = heard.call
   if (mcp === undefined) return {}
   return { mcp, ...(typeof heard.server?.source === 'string' ? { serverFrom: heard.server.source } : {}) }
 }

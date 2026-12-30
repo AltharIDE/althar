@@ -59,6 +59,10 @@ export const inputsGiven = (request: PermissionRequest, tool: McpCall): Readonly
   return own.filter((one) => !own.some((other) => holds(other, one)))
 }
 
+/** Whether the rules may read a request as a command: by its kind, or, where it changed, by what it was said to be before. */
+export const mayCommand = (request: PermissionRequest): boolean =>
+  request.kind === 'execute' || request.kind === 'other' || request.changed === true
+
 /**
  * The call as each thing it was said to be, for the rules to read: a server's tool with each input the call was given, as no
  * telling which was whose; a command, which a name on its own may be a tool's instead of; and each kind it was, with each

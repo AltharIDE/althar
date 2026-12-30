@@ -20,6 +20,8 @@ export const compatibilityPeer = (
     | 'no-version'
     | 'calls-unasked'
     | 'calls-twice'
+    | 'asks-read'
+    | 'reads-mention'
     | 'asks-mcp'
     | 'asks-opaque'
     | 'changes-kind'
@@ -77,8 +79,9 @@ export const compatibilityPeer = (
       const session = sessions.get(params.sessionId)!
       const text = params.prompt.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('')
       if (text.includes('compatibility_ping') && bad !== 'no-mcp' && !(bad === 'no-reader-mcp' && text.includes('althar-reader-check'))) {
-        // Once it reads, it asks for the tool as a read, by its title alone, but where it is to call it unasked. Or it asks as
-        // for any call; or by a `_meta` of its own on the call it begins, under a title that says nothing, by the call's id.
+        // Once it reads, it asks for the tool as Althar's own agent names one, but where it is to call it unasked. Or by its
+        // title alone, as any call or as a read; or for a read of a file of its name; or by a `_meta` of its own on the call it
+        // begins, under a title that says nothing, by the call's id.
         const reads = text.includes('althar-reader-check')
         const opaque = bad === 'asks-opaque' && reads
         // Or, once it reads, as one that says two things of the call, and asks about it as a read.
@@ -140,7 +143,22 @@ export const compatibilityPeer = (
                 sessionId: params.sessionId,
                 toolCall: opaque
                   ? { toolCallId: 'ping' }
-                  : { toolCallId: 'ping', title: named, kind: bad === 'asks-mcp' ? 'other' : 'read', rawInput: {} },
+                  : bad === 'reads-mention'
+                    ? {
+                        toolCallId: 'ping',
+                        title: 'Read compatibility_ping.txt',
+                        kind: 'read',
+                        rawInput: { path: 'compatibility_ping.txt' },
+                      }
+                    : changes || bad === 'asks-mcp' || bad === 'asks-read'
+                      ? { toolCallId: 'ping', title: named, kind: bad === 'asks-mcp' ? 'other' : 'read', rawInput: {} }
+                      : {
+                          toolCallId: 'ping',
+                          title: named,
+                          kind: 'other',
+                          rawInput: {},
+                          _meta: { althar: { mcp: { server: session.server, tool: 'compatibility_ping' } } },
+                        },
                 options: [
                   { optionId: 'once', name: 'Allow', kind: 'allow_once' },
                   { optionId: 'reject', name: 'Reject', kind: 'reject_once' },

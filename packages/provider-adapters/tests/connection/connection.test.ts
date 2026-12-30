@@ -597,7 +597,13 @@ describe('AgentConnection', () => {
             const { request, event } = yield* asked(scenarios.lookalikeAsk, names)
             assert.deepStrictEqual(
               request,
-              { title: 'mcp__althar__report_review', kind: 'other', althar: undefined, mcp: undefined },
+              // The rules hold it as they would anyone's call of that name; the thread says nothing of it.
+              {
+                title: 'mcp__althar__report_review',
+                kind: 'other',
+                althar: undefined,
+                mcp: { server: 'althar', tool: 'report_review' },
+              },
               String(names),
             )
             assert.deepStrictEqual(event, { althar: undefined, mcp: undefined }, String(names))

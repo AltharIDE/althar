@@ -24,6 +24,9 @@ const definition = externalDefinition({
   registryVersion: null,
 })
 
+/** One whose bridge says whose tool a call is, as Althar's own agent does: without it none is known for Althar's. */
+const named = { ...definition, permissions: { ...definition.permissions, names: 'own' as const } }
+
 /** As a role that only reads is held: Althar's own tools, and a read that says one thing of itself (the runtime's `decideReader`). */
 const readerAllows = (request: PermissionRequest) =>
   request.althar !== undefined || (request.changed !== true && (request.kind === 'read' || request.kind === 'search'))
@@ -33,6 +36,8 @@ describe('external agent compatibility', () => {
     ['asks-mcp', 'named in the request'],
     ['asks-opaque', 'named only where Althar doesn’t read it'],
     ['no-reader-mcp', 'never asked for'],
+    ['asks-read', 'asked for as a read by its title alone'],
+    ['reads-mention', 'reached after an ordinary read that only mentions its name'],
     ['calls-unasked', 'reached without asking'],
     ['calls-twice', 'reached once as allowed and once without asking'],
     ['changes-kind', 'asked for as a read after it began as another kind'],
@@ -42,20 +47,27 @@ describe('external agent compatibility', () => {
   ] as const)
     it.live(`passes a peer that doesn’t reach Althar’s tools in a reading role, ${how}, and says it can’t read`, () =>
       Effect.gen(function* () {
-        const check = yield* qualifyAcp(definition, () => compatibilityPeer(peer), readerAllows)
+        const check = yield* qualifyAcp(named, () => compatibilityPeer(peer), readerAllows)
         assert.deepStrictEqual(check, { version: '1.2.3', reader: false })
       }),
     )
 
   it.live('accepts a peer that asks, obeys refusals, retains MCP in reading mode and cancels', () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* qualifyAcp(definition, () => compatibilityPeer(null), readerAllows), { version: '1.2.3', reader: true })
+      assert.deepStrictEqual(yield* qualifyAcp(named, () => compatibilityPeer(null), readerAllows), { version: '1.2.3', reader: true })
+    }),
+  )
+
+  it.live('says a peer can’t read whose bridge Althar doesn’t know to say whose tool a call is, whatever it says', () =>
+    Effect.gen(function* () {
+      const check = yield* qualifyAcp(definition, () => compatibilityPeer(null), readerAllows)
+      assert.deepStrictEqual(check, { version: '1.2.3', reader: false })
     }),
   )
 
   it.live('says a peer can read whose asking session asks for its own tool late, as the reading one works', () =>
     Effect.gen(function* () {
-      const check = yield* qualifyAcp(definition, () => compatibilityPeer('late-ask'), readerAllows)
+      const check = yield* qualifyAcp(named, () => compatibilityPeer('late-ask'), readerAllows)
       assert.deepStrictEqual(check, { version: '1.2.3', reader: true })
     }),
   )
@@ -73,7 +85,7 @@ describe('external agent compatibility', () => {
   ] as const)
     it.live(`refuses a peer with ${bad}`, () =>
       Effect.gen(function* () {
-        const failed = yield* Effect.flip(qualifyAcp(definition, () => compatibilityPeer(bad), readerAllows))
+        const failed = yield* Effect.flip(qualifyAcp(named, () => compatibilityPeer(bad), readerAllows))
         assert.include(failed instanceof Error ? failed.message : String(failed), message)
       }),
     )

@@ -132,6 +132,20 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
             assert.deepStrictEqual(asked.mcp, { server: 'github', tool: 'create_issue' })
             assert.strictEqual(decideReader(asked, options).verdict, 'deny', `${name} ${names} ${title} ${kind}`)
           }
+    // Althar's own name, in any case: none its bridge named, so it is held as anyone's.
+    for (const { name, options } of READERS)
+      for (const names of [undefined, 'meta', 'input', 'own', 'envelope'] as const)
+        for (const server of ['althar', 'Althar', 'ALTHAR'])
+          for (const title of [`${server}: create_issue`, `mcp.${server}.create_issue`, `mcp__${server}__create_issue`])
+            for (const kind of ['read', 'search', 'think', 'fetch']) {
+              const asked = requestSaid(names, [{ title, kind, input: {} }])
+              assert.deepStrictEqual([asked.mcp, asked.althar], [{ server, tool: 'create_issue' }, undefined])
+              assert.strictEqual(decideReader(asked, options).verdict, 'deny', `${name} ${names} ${title} ${kind}`)
+              // Antigravity's calls are of another kind, so there it says two things at once.
+              if (names === 'envelope') continue
+              const reads = requestSaid(names, [{ title: title.replace('create', 'get'), kind, input: {} }])
+              assert.strictEqual(decideReader(reads, options).verdict, 'offline' in options ? 'deny' : 'allow', `${name} ${title}`)
+            }
     // Words that name no tool are only a title, as is what Claude Code calls a tool of its own.
     const read = { kind: 'read', input: { file_path: 'notes.md' } }
     for (const asked of [

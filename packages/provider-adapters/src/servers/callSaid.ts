@@ -464,6 +464,6 @@ export const replacesPaths = (shown: ReadonlyArray<string>, now: Said['locations
   return paths.some((path) => !shown.includes(path)) || (!streamed && shown.some((path) => !paths.includes(path)))
 }
 
-/** The call to one of the person's servers a call is, for the rules and the thread: none where it only reads as one of Althar's. */
+/** The call to one of the person's servers a call is, for the thread: none where it only reads as one of Althar's. */
 export const personsCallOf = ({ call, named }: CallSaid): McpCall | undefined =>
   call === undefined || (named !== true && call.server.toLowerCase() === ALTHAR) ? undefined : call

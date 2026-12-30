@@ -41,7 +41,7 @@ const refused = (why: Exclude<CodeOf<'AgentConnectionRefused'>['why'], 'unknown'
 /** What a ready connection can't do, said on it in Settings: no reviewer or review lead runs on it (`noReader`). */
 const NO_READER = {
   refused: 'It can lead tasks and coordinate. It can’t review: the check couldn’t confirm that Althar’s tools work in its reading mode.',
-  unchecked: 'It can lead tasks and coordinate. To let it review, check it again.',
+  unchecked: 'It can lead tasks and coordinate. Check it again to see whether it can review.',
 } as const
 const noReaderOf = (reader: boolean | undefined) => (reader === true ? undefined : reader === false ? 'refused' : 'unchecked')
 const keyOf = (device: string, id: string) => `acp:${device}:${id}`
