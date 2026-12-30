@@ -106,6 +106,33 @@ async fn a_lost_session_is_started_afresh_and_given_what_waits() {
     }
 }
 
+/// The task's lead here has no plan under way: tried again by Althar after it went on its own, it takes no turn on its brief.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_gone_on_its_own_is_started_again_and_waits_for_the_person() {
+    let runtime = led(&Arc::default()).await;
+    runtime.script.then("lead", json!([{ "fail": "gone" }]));
+    runtime.say("Fix it").await;
+    let turns = runtime.turns(2).await;
+    assert_eq!(turns, ["completed", "failed:agent_exited"]);
+    runtime.settled().await;
+    assert!(runtime.sessions().try_again(THREAD, false).await.unwrap());
+    runtime.settled().await;
+    assert_eq!(runtime.turns(2).await.len(), 2, "it takes no turn");
+    assert_eq!(runtime.rows(INPUTS), r#"[["Fix it","queued",1]]"#);
+    assert!(runtime.sessions().on(THREAD).is_some());
+    // Their next words let go what was held for them.
+    runtime
+        .script
+        .then("lead", json!([{ "say": "Carried on." }]));
+    runtime.say("Go on").await;
+    let turns = runtime.turns(3).await;
+    assert_eq!(turns, ["completed", "failed:agent_exited", "completed"]);
+    let told = runtime.script.played().prompts.last().cloned().unwrap();
+    for part in ["Fix the total", "Fix it", "Go on"] {
+        assert!(told.contains(part), "{part} is in {told}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_lost_in_its_first_turn_is_briefed_again() {
     let runtime = Runtime::start().await;

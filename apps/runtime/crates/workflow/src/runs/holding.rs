@@ -253,14 +253,18 @@ impl Runs {
 
     /// Whether a step held for a limit needn't wait for its time: its account isn't out any more, as the person reset it or a
     /// fresh reading shows room, or they turned its agent off since, and it goes where its work goes now. A new step held for
-    /// being nearly out waits for its time. What can't be read waits too.
+    /// being nearly out waits for its time. One held only while another agent takes it over, its hold saying no why, waits for
+    /// its time whatever comes: that one has it. What can't be read waits too.
     async fn is_back(&self, held: &Held) -> bool {
+        if held.hold.get("why").is_none() {
+            return false;
+        }
         let limits = self.0.limits();
         let agent_id = &held.resuming.agent_id;
         if limits.agent_off(agent_id).await.unwrap_or(false) {
             return true;
         }
-        if held.hold.get("why").is_none() || held.hold.get("left").is_some() {
+        if held.hold.get("left").is_some() {
             return false;
         }
         let out = match &held.resuming.account_id {
