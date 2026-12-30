@@ -12,6 +12,9 @@
  *   Althar's own.
  */
 
+/** The server of a call its bridge marks as a server's without saying whose or which tool: its `tool` is then only its title. */
+export const UNKNOWN_SERVER = 'unknown'
+
 /** A call to an MCP server: the server by the name its config gives it, and the tool. */
 export interface McpCall {
   readonly server: string

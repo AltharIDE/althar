@@ -206,6 +206,11 @@ describe('a call its agent named in more than one way', () => {
     // Before it asks, Claude Code's bridge sends an input as it is written: one that goes on from the last is the same.
     assert.strictEqual(irreversibleOf(requestSaid('meta', both), context)?.verb, 'Merge #635')
 
+    // One it asked with stays one of its inputs, though the call was said to be something else in between.
+    const again = [{ ...bare, input: less }, notes({}), { ...bare, input: less }, { ...bare, input: whole }, {}]
+    assert.strictEqual(irreversibleOf(requestSaid('meta', again, [0]), context)?.verb, 'Merge')
+    assert.strictEqual(irreversibleOf(requestSaid('meta', again), context)?.verb, 'Merge #635')
+
     const comment = { title: 'Say it', kind: 'other', meta: claude('mcp__github__add_issue_comment') }
     const posted = cardSaid('meta', [{ ...comment, input: { issue_number: 640, body: 'Ready' } }, elsewhere, {}])
     assert.deepStrictEqual([posted?.verb, posted?.words], ['Post on #640', 'Ready'])
@@ -251,10 +256,17 @@ describe('a call its agent named in more than one way', () => {
     const command = (line: string) => ({ title: line, kind: 'execute', input: { command: line }, meta: claude('Bash') })
     const comment = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/issues/640/comments', body: 'Inert' })
     const merge = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/merge' })
+    const mutates = (name: string) => tool('graphql', { query: `mutation { ${name}(input: {}) { clientMutationId } }` })
+    const answer = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/comments', body: 'Inert' })
+    const review = (method: string) => tool('pull_request_review_write', { method, pullNumber: 635 })
     const drop = (branch: string) => tool('api', { method: 'DELETE', path: `/repos/kestrel/kestrel/branch/${branch}` })
     for (const [one, other] of [
       [comment, merge],
       [drop('a'), drop('b')],
+      // One tool, and one word for both on the card: what it is asked to do tells them apart.
+      [mutates('addComment'), mutates('submitPullRequestReview')],
+      [comment, answer],
+      [review('create'), review('submit_pending')],
       [tool('merge_pull_request', { pull_number: 635 }), tool('create_release', {})],
       [tool('add_issue_comment', {}), command('git push --force origin main')],
       [command('npm publish ./a'), command('npm publish ./b')],
@@ -276,6 +288,9 @@ describe('a call its agent named in more than one way', () => {
     // The same one said twice, or beside what can be undone, asks.
     for (const said of [
       [merge, notes({}), merge, {}],
+      [mutates('addComment'), notes({}), mutates('addComment'), {}],
+      [review('create'), notes({}), review('create'), {}],
+      [tool('pull_request_review_write', {}), review('create'), notes({}), {}],
       [{ ...tool('merge_pull_request', {}), title: 'Merge' }, notes({}), {}],
       [command('npm publish'), notes({}), {}],
       [comment, tool('api', { method: 'GET', path: '/user' }), notes({}), {}],

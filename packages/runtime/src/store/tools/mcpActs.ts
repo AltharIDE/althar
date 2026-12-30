@@ -111,6 +111,21 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
   return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(words.includes('merge') ? ['merge'] : []), ...words]
 }
 
+/** Whether a tool does whatever its input says (`graphql`, `api`), so its name says nothing of what one call does. */
+const isGeneral = (name: ReadonlyArray<string>) => name.length === 1 && (name[0] === 'graphql' || name[0] === 'api')
+
+/**
+ * Which of the things its tool can do a call asks for, where its input says: a general tool's whole query, or its method and
+ * path, and any other's `method` or `action`. It tells apart two that the card says in the same words.
+ */
+export const operationIn = (call: McpCall, rawInput: unknown): string | undefined => {
+  const input = record(mcpArgumentsOf(rawInput))
+  const method = stringOf(input, ['method', 'action', 'operation'])?.toLowerCase()
+  if (!isGeneral(wordsInName(call.tool))) return method
+  const query = stringOf(input, ['query', 'mutation'])?.replace(/\s+/g, ' ')
+  return query ?? JSON.stringify([method, stringOf(input, ['path', 'endpoint', 'url'])])
+}
+
 /**
  * What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too.
  * Where the arguments may be another call's (`given` false), they still say what kind it could be, and its words say none of them.
@@ -119,7 +134,7 @@ export const mcpActOf = (call: McpCall, rawInput: unknown, given = true): McpAct
   const input = record(mcpArgumentsOf(rawInput))
   const told = given ? input : {}
   const name = wordsInName(call.tool)
-  const general = name.length === 1 && (name[0] === 'graphql' || name[0] === 'api') ? generalOf(input) : undefined
+  const general = isGeneral(name) ? generalOf(input) : undefined
   const words = general ?? name
   const target = targetOf(told)
   /** What it does in full, or by the one word that says its kind where the rest are of arguments that may not be its own. */

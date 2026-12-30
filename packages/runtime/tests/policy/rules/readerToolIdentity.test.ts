@@ -3,7 +3,10 @@ import type { PermissionRequest } from '@althar/provider-adapters'
 import { requestSaid } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 
+import { irreversibleOf } from '../../../src/policy/rules/irreversible'
 import { decideReader } from '../../../src/policy/rules/readerRules'
+import { MVP_RULES } from '../../../src/policy/rules/ruleContext'
+import { decide, runsInside } from '../../../src/policy/rules/rules'
 
 /*
  * A role that only reads may call Althar's own tools, and a request is for one only where it carries the tool the agent's
@@ -164,12 +167,28 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
     // Marked as a server's by a bridge that then names none, or none it can.
     for (const meta of [{ is_mcp_tool_call: true }, { is_mcp_tool_call: true, mcp: { server: 'notes', tool: 'create issue' } }])
       for (const names of ['envelope', 'input'] as const)
-        for (const kind of ['read', 'search', 'think', 'fetch'])
-          assert.strictEqual(
-            decideReader(requestSaid(names, [{ title: 'Look', kind, input: {} }, { meta }])).verdict,
-            'deny',
-            `${names} ${kind}`,
-          )
+        for (const kind of ['read', 'search', 'think', 'fetch', 'execute', 'other'])
+          for (const input of [{}, { command: 'git log' }])
+            for (const said of [[{ title: 'Look', kind, input }, { meta }], [{ title: 'Look', kind, input, meta }]]) {
+              const asked = requestSaid(names, said)
+              assert.deepStrictEqual(asked.mcp, { server: 'unknown', tool: 'Look' })
+              for (const { name, options } of READERS)
+                assert.strictEqual(decideReader(asked, options).verdict, 'deny', `${name} ${names} ${kind}`)
+              assert.isFalse(runsInside(asked, { outside: [], unsandboxed: false }))
+              // Nor is it let through elsewhere for the command it holds, which a rule of the person's may allow.
+              const project = { ...MVP_RULES, commands: [{ pattern: 'git log', decision: 'allow' as const }] }
+              assert.strictEqual(decide(asked, { worktree: '/work/kestrel', defaultBranch: 'main', project }).verdict, 'ask')
+            }
+    // What the command it holds says is still read, for what it could be.
+    for (const [command, verdict] of [
+      ['git push --force origin main', 'ask'],
+      ['npm publish', 'deny'],
+    ] as const) {
+      const asked = requestSaid('input', [{ title: 'Look', kind: 'execute', input: { command }, meta: { is_mcp_tool_call: true } }])
+      const context = { worktree: '/work/kestrel', defaultBranch: 'main' }
+      assert.strictEqual(decide(asked, { ...context, project: { ...MVP_RULES, mode: 'allow', never: ['deploy'] } }).verdict, verdict)
+      assert.isDefined(irreversibleOf(asked, context))
+    }
     // Words that name no tool are only a title, as is what Claude Code calls a tool of its own.
     const read = { kind: 'read', input: { file_path: 'notes.md' } }
     for (const asked of [

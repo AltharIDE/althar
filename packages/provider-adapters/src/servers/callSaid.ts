@@ -91,6 +91,8 @@ export interface CallSaid {
   readonly changed?: true
   /** Whether it has been asked about, as Claude Code's bridge does with the whole input, whatever parts of it come after. */
   readonly asked?: true
+  /** Whether any request has asked about it, whatever it was said to be then: `asked` is only of what it is now. */
+  readonly askedOnce?: true
 }
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -344,7 +346,8 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   const keyOf = (one: SaidAs) => JSON.stringify([one.words, one.call?.server, one.call?.tool])
   const each = new Map(before.map((one) => [keyOf(one), one]))
   // Before it asks, a bridge that streams an input sends it as it is written: one that goes on from the last takes its place.
-  const goesOn = streams(names) && known.asked !== true && begins(known.rawInput, heard.rawInput)
+  // Once anything was asked, though the call was said to be another since, none does: a request may have shown the last.
+  const goesOn = streams(names) && known.askedOnce !== true && begins(known.rawInput, heard.rawInput)
   for (const one of now) {
     const had = each.get(keyOf(one))?.inputs ?? []
     const kept = goesOn && one.inputs !== undefined ? had.filter((input) => !isDeepStrictEqual(input, known.rawInput)) : had
@@ -415,6 +418,7 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     names: namesNow(known, own),
     ...(disagrees !== undefined || known.changed === true ? { changed: true } : {}),
     ...(asks || kept.asked === true ? { asked: true } : {}),
+    ...(asks || known.askedOnce === true ? { askedOnce: true } : {}),
   }
   // All of it from the call's start, though it is judged only once it changed: what it was before that may be what it does.
   const saidAs = saidOf(known, own, names, heard, disagrees !== undefined)

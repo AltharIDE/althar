@@ -35,7 +35,7 @@ import {
   type SaidAs,
   streams,
 } from '../servers/callSaid'
-import { altharToolOf, type McpCall, ownToolAsked, type ToolNames } from '../servers/mcpCalls'
+import { altharToolOf, type McpCall, ownToolAsked, type ToolNames, UNKNOWN_SERVER } from '../servers/mcpCalls'
 import { type Question, type QuestionAnswer, type QuestionField, questionFields } from './questions'
 import { type LaunchSpec, type PermissionMeanings, REFUSAL_META } from '../registry/registry'
 
@@ -425,11 +425,12 @@ const kindOf = (kind: string | null | undefined): ToolKind =>
   kind !== null && kind !== undefined && toolKinds.includes(kind) ? (kind as ToolKind) : 'other'
 
 /**
- * A call its bridge marks as a server's, whose tool nothing it says names, where its kind would pass it as a look at files or
- * the web: held as a call to a server none knows. Any other kind is read by what it runs or asks.
+ * A call its bridge marks as a server's, whose tool nothing it says names: held as a call to a server none knows, whatever its
+ * kind and its input, which would pass it as a look at files or as a command run here. One that changed is read by what it
+ * said last, and let through by neither.
  */
-const markedOnly = ({ names, kind, title }: CallSaid): McpCall | undefined =>
-  names?.marked === true && ['read', 'search', 'think', 'fetch'].includes(kind ?? '') ? { server: 'unknown', tool: title ?? '' } : undefined
+const markedOnly = ({ names, title, changed }: CallSaid): McpCall | undefined =>
+  names?.marked === true && changed !== true ? { server: UNKNOWN_SERVER, tool: title ?? '' } : undefined
 
 /** Whose tool a call is, as a request about it says: one of Althar's own, or a tool of the person's server and where that came from. */
 const whoseTool = (
