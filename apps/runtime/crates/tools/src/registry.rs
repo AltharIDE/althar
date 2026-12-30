@@ -86,6 +86,12 @@ impl<A> Handlers<A> {
         self
     }
 
+    /// With what another area's tools do.
+    pub fn and(mut self, others: Self) -> Self {
+        self.by_key.extend(others.by_key);
+        self
+    }
+
     /// The keys of the tools handled.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.by_key.keys().map(String::as_str)

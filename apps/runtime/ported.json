@@ -1979,6 +1979,15 @@
       "scenarios": ["packages/runtime-conformance/scenarios/asked.ts"],
       "owed": "The person's no to a card, and a second press, are held; their yes and what the coordinator's tools move come with those tools."
     },
+    "packages/runtime/tests/coordinator/coordinator.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/tools/mod.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts", "packages/runtime-conformance/scenarios/turns.ts"],
+      "owed": "The project and its notes, what can lead a task, and a thread and a change read are held; planning, starting and steering tasks, and what the coordinator hears of them, come with those tools and the runs (R4)."
+    },
+    "packages/runtime/tests/coordinator/coordinatorTools.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
+      "owed": "The notes and a thread read are held; a lead settling its task, and the other tools' turns, come with those tools (R4)."
+    },
     "packages/runtime/tests/coordinator/coordinatorIdle.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/tests/live/resting.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/turns.ts"],

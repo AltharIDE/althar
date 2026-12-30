@@ -151,14 +151,9 @@
       "area": "What a coordinator reads",
       "needs": "The words a coordinator reads a project, a task and a thread in: the rules’ own (policy/rules/ruleContext.ts), what each task stands at from git and its host, and the agents’ lists of models.",
       "tools": [
-        "project_overview",
         "list_tasks",
         "find_tasks",
-        "read_task",
-        "read_thread",
-        "read_task_diff",
-        "list_presets",
-        "list_models"
+        "read_task"
       ]
     },
     {
@@ -211,14 +206,6 @@
         "pause_automation",
         "resume_automation",
         "run_automation_now"
-      ]
-    },
-    {
-      "area": "Notes",
-      "needs": "The store’s writes of a project’s notes.",
-      "tools": [
-        "keep_note",
-        "drop_note"
       ]
     },
     {

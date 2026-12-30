@@ -131,7 +131,12 @@ fn slept_on(
 /// A brief being written, once it is.
 async fn written(writing: Work<Result<Opening, ReadError>>) -> Result<Opening, SessionError> {
     let written = writing.join().await.done();
-    let written = written.unwrap_or_else(|| Err(ReadError::Owed("a brief")));
+    let written = written.unwrap_or_else(|| {
+        Err(ReadError::unreadable(
+            "a brief",
+            "Althar stopped as it was written",
+        ))
+    });
     Ok(written?)
 }
 

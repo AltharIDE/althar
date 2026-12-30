@@ -1,0 +1,93 @@
+//! What the coordinator's tools do, which a task's lead has too (ADR-097; the `pool` of packages/runtime/src/coordinator/
+//! coordinator.ts), beside those that only read the record ([`althar_rt_read::tools`]): the project and its notes, and
+//! what can lead a task.
+
+mod models;
+mod notes;
+
+use althar_domain::kinds;
+use althar_record::json::Json;
+use althar_record::rusqlite::Connection;
+use althar_record::{Envelope, Ledger, WriteError, Writing};
+use althar_rt_place::agents::accounts::limits::Limits;
+use althar_rt_place::agents::accounts::usage::PlanUsage;
+use althar_rt_place::policy::revisions::Policies;
+use althar_rt_sessions::briefs::record::overview::{notes_section, project_overview};
+use althar_rt_store::notes::notes_of;
+use althar_rt_store::{Instance, Lane, ReadError, Reads};
+use althar_tools::failure::{Failure, Says};
+use althar_tools::registry::{Answer, Call, Handlers};
+
+/// What they stand on. Cloning it shares it.
+#[derive(Clone)]
+pub struct Parts {
+    pub ledger: Ledger,
+    pub reads: Reads,
+    pub instance: Instance,
+    pub policies: Policies,
+    /// Which agents can run here, and how much room each has.
+    pub limits: Limits,
+    pub plan_usage: PlanUsage,
+    /// The runtime's words for what fails under one.
+    pub says: Says,
+}
+
+/// The tools done here, with what each answers.
+pub fn handlers<A>(parts: &Parts) -> Handlers<A> {
+    let [overview, keep, drop, presets, usable] = std::array::from_fn(|_| parts.clone());
+    Handlers::default()
+        .with("project_overview", move |call| {
+            overview.clone().overview(call)
+        })
+        .with("keep_note", move |call| notes::keep(keep.clone(), call))
+        .with("drop_note", move |call| notes::drop(drop.clone(), call))
+        .with("list_presets", move |call| {
+            models::list_presets(presets.clone(), call)
+        })
+        .with("list_models", move |call| {
+            models::list_models(usable.clone(), call)
+        })
+}
+
+impl Parts {
+    /// Reads the record: nobody waits on its screen for it.
+    async fn read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Connection) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, Failure> {
+        let read = self.reads.run(Lane::Background, read).await;
+        read.map_err(|error| self.says.failed(error))
+    }
+
+    /// A command of the coordinator's own, a new one each call: what it does twice it means twice.
+    fn envelope(
+        &self,
+        writing: &Writing<'_>,
+        command_type: &'static str,
+        payload: Json,
+    ) -> Result<Envelope, WriteError> {
+        Ok(Envelope {
+            command_id: writing.id::<kinds::Command>()?,
+            command_type,
+            actor_id: self.instance.coordinator_id.clone(),
+            on_behalf_of: None,
+            device_id: self.instance.device_id.clone(),
+            aggregate_id: None,
+            payload,
+        })
+    }
+
+    /// `project_overview`: its repositories, its tasks, its rules, and its notes.
+    async fn overview(self, call: Call) -> Result<Answer, Failure> {
+        let project_id = call.access.project_id;
+        let rules = self.policies.current(&project_id).await;
+        let rules = rules.map_err(|error| self.says.failed(error))?.rules;
+        let instance = self.instance.clone();
+        let read = self.read(move |connection| {
+            let project = project_overview(connection, &instance, &project_id, &rules)?;
+            let notes = notes_section(&notes_of(connection, &project_id)?);
+            Ok(format!("{project}\n\n{notes}"))
+        });
+        read.await.map(Answer::Text)
+    }
+}

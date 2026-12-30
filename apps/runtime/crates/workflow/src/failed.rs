@@ -95,6 +95,11 @@ pub enum Failed {
 
 /// Refused in words only this workspace has, as a merge that can't wait in its line.
 pub fn refused(words: impl Into<String>) -> Failed {
+    Failed::Act(refusal(words))
+}
+
+/// The same, where a transaction refuses.
+pub fn refusal(words: impl Into<String>) -> ActError {
     let code = ErrorCode::ChangeRefused {
         why: ChangeRefusedWhy::MergeLine,
         name: None,
@@ -105,10 +110,10 @@ pub fn refused(words: impl Into<String>) -> Failed {
         most: None,
     };
     let words = words.into();
-    Failed::Act(ActError::Said {
+    ActError::Said {
         code: Box::new(code),
         words,
-    })
+    }
 }
 
 impl Failed {

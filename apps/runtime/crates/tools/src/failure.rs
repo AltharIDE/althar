@@ -2,6 +2,7 @@
 //! can act on the reason or tell the person (packages/runtime/src/store/tools/toolRefusal.ts, and `defineTool`'s own part
 //! of it). Whatever the words, what looks like a credential is out of them before they leave here.
 
+use althar_rt_store::ActError;
 use althar_rt_store::redact::{redact, redact_credentials};
 
 use crate::catalog::{Failed, Tool};
@@ -42,6 +43,17 @@ impl Fault {
             message: Some(message.to_owned()),
             ..Self::default()
         }
+    }
+}
+
+/// How what failed under a tool is worded: the runtime's words for its errors, which the layer above every tool has.
+#[derive(Clone, Copy)]
+pub struct Says(pub fn(ActError) -> Fault);
+
+impl Says {
+    /// A call that failed so.
+    pub fn failed(self, error: impl Into<ActError>) -> Failure {
+        Failure::Failed((self.0)(error.into()))
     }
 }
 

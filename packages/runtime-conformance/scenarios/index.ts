@@ -3,6 +3,7 @@ import { accounts } from './accounts'
 import { asked } from './asked'
 import { commands } from './commands'
 import { connections } from './connections'
+import { coordinatorsTools } from './coordinatorsTools'
 import { folders } from './folders'
 import { keeps } from './keeps'
 import { leads } from './leads'
@@ -60,4 +61,5 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...terminals,
   ...tasks,
   ...asked,
+  ...coordinatorsTools,
 ]

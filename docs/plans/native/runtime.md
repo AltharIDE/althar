@@ -29,7 +29,7 @@ it, but for the wire's types the native app stands on, and the merge queue doesn
 | Domain and kit (task 4) | Done: `apps/runtime/crates/{domain,kit}`. macOS's and Windows' process readers are tested in CI alone. |
 | Git (task 7, ahead of its wave) | `apps/runtime/crates/git` is done: `kit/git` and the push guard's hooks folder, each command held to the TypeScript's by a `git` that writes down how it was started. A task's worktree is read, compared, taken and removed by `apps/runtime/crates/place`, which makes the coordinator's copies too, repairs a worktree whose link broke, brings a removed folder back, makes a quick task's branch as its lead first writes, makes a task's worktree or takes the person's checkout for it, gives that back and moves a task between the two, and keeps each in the record; what writes a guard's environment and passes comes with the rules. |
 | Agents (task 8, ahead of its wave) | `apps/runtime/crates/agents` has the registry, programs and processes, the ACP client with the check of an agent of the person's own, and failures: whole conversations with the fake agent are said and heard as the TypeScript's are. The servers' keepers, the skills found on disk and every source of usage are done too, a provider's answers played to both clients by one server, and so are sign-in, each agent's login run by both, and native Copilot's loop, the same conversations had with both in the same folders. What is left is a run against the real agents, once a session can be started whole ([its README](../../../apps/runtime/crates/agents/README.md)). |
-| Agents' tools (task 9, ahead of its wave) | `apps/runtime/crates/tools` has the catalog, generated as [`tools.json`](../../../packages/runtime/tools.json), what each session is offered, every input read or refused in the TypeScript's words, and the server, whose answers are the TypeScript's byte for byte. Five tools that only read are served (`apps/runtime/crates/read/src/tools`); the other 167 are listed by area, with what each needs, in [`owedTools.json`](../../../apps/runtime/owedTools.json), which only shrinks. `althar-runtime` serves them to the agents it runs (`crates/runtime/src/tools.rs`), each call kept on its agent's own in the thread and each it doesn't have yet refused by its name: a coordinator is told a project's notes, automations and canvases, and can plan nothing. |
+| Agents' tools (task 9, ahead of its wave) | `apps/runtime/crates/tools` has the catalog, generated as [`tools.json`](../../../packages/runtime/tools.json), what each session is offered, every input read or refused in the TypeScript's words, and the server, whose answers are the TypeScript's byte for byte. Seven tools that only read are served (`apps/runtime/crates/read/src/tools`), and five of the coordinator's and a lead's (`apps/runtime/crates/coordinator/src/tools`); the other 160 are listed by area, with what each needs, in [`owedTools.json`](../../../apps/runtime/owedTools.json), which only shrinks. `althar-runtime` serves them to the agents it runs (`crates/runtime/src/tools.rs`), each call kept on its agent's own in the thread and each it doesn't have yet refused by its name: a coordinator reads its project, its notes, automations and canvases, a task's thread and change and what can lead one, and keeps and drops notes; it can plan nothing. |
 | The harness, A/A (task 3) | Done: [`packages/runtime-conformance`](../../../packages/runtime-conformance), and the test control it asks (`packages/contracts/src/testing/control.ts`). The contract's 15 cases pass against the TypeScript runtime as a process, and against the Rust the same, on a profile the TypeScript made, its agents the one scripted agent both runtimes start as a process. Four scenarios give no difference in ten runs each. The Rust answers the control too, behind the cargo feature `testing`, which no build for people has; the recorded end-to-end transcripts are still to come. CI runs it (`runtime.yml`, `compared`), the Rust on the cases and scenarios whose calls it serves. |
 | The write path (task 6) | Done, but for what sessions, runs and git do on it: the ledger with receipts and digests, `move` and the modules that alone write a state, FollowUps, and the card watcher. What either runtime left owed the other does, once (`apps/runtime/compare/switch.test.ts`). |
 | Agents’ accounts, models and installs | `crates/place/src/agents` is done but for what sessions and workers give it, and its calls are served, `Status` with every agent and the plans' usage on the live lane among them. `ALTHAR_PACKAGES` names the folder the adapters' packages are found from; without it, the program's own. `ALTHAR_LANGUAGE` is the person's language and country ("en-GB"), which says how a time is written: the shell must set both, as an app opened from a Mac's Finder has no `LANG`, and a time is then written as in the United States. Owed: an agent installed outside a Flatpak's sandbox; `AgentCatalog.workerPrograms`, which tells the workers connected which agents are installed here (workers). |
@@ -57,44 +57,10 @@ slice's cost and not yet the rewrite's saving: ready in 27 ms against 701 ms, an
 
 ### Served in part
 
-`owed.json` names only the calls the router doesn't serve at all, and its test refuses one that is served, so it isn't enough to say when
-we may switch: **it must be empty, and so must this list.** Each part here is of a call that is served. The first table's are refused as
-`NotYetServed` with nothing kept, unless it says otherwise; the second's are answered as done, with something left out. Whoever serves a
-part takes its line out, and whoever leaves one (`ActError::owed`, `ReadError::Owed`) writes it here. No test holds it.
-
-| Call | What of it is refused | Waits for |
-|---|---|---|
-| `StartSession`, `Send`, `SwitchAgent`, `SetAgent`, `SetModel`, `SetEffort`, `TryAgain`, `Interrupt`, `StopSession`, `CompactContext` | On any thread but a coordinator's | A task's lead (the runs) |
-| `SetThreadGoal` | A goal to be worked toward: only a task has one | A task's lead |
-| `AnswerQuestion` | A task's question | A task's lead |
-| `AnswerQuestion` | "Run it" of an automation's question | Automations |
-| `AnswerStuck` | Any step but a Ship's | A step carried on with its answer (the runs) |
-| `Send` | Comments on lines of a task's diff | A task's lead |
-| `StartPlan` | A plan that reviews someone's pull request | The reviews of other people's pull requests |
-| `StartTask`, `CreateTask` | With an issue | Reading an issue from its tracker |
-| `AnswerTaskAsk` | The person's yes, while its task is there | The coordinator's tools that move a task |
-| `ShelveTask` | An aside whose lead asked for it to be a task, and is to be told | A task's lead |
-| `MarkTaskDone` | An aside that still waits for its checkout | A held step taken back (the runs) |
-| `RenameTask` | One with an open pull request, which takes its title | Writing a pull request's title on its host |
-| `ReopenTask` | A review whose copy of the pull request was removed | The reviews of other people's pull requests |
-| `DiscardIssueDraft`, `DiscardIssueChanges` | One whose lead is to be told | A task's lead |
-| `SetTaskResolveConflicts`, `SetProjectRules` | Turned on where a task has work now | The round that resolves conflicts |
-| `SetProjectRules` | Screenshots turned on where a pull request is open | Posting to a pull request |
-| `SetReviewAfterMerge` | After a merge already heard, or for a plan reviewed before it | The review after a merge |
-| `Ship`, `RouteShip`, `Merge` with `how` | With a review to read it first, one stopped as it reads, and Merge now where a review is owed after | A Ship's review |
-| `MergeHere` | Into conflicts its lead is to resolve | The round that resolves conflicts |
-| `SetRepository` | Branches sent upstream | Asking a code host who can push there |
-| `GetSettingChanges` | Where an agent changed a setting | The settings tools |
-| `RunProject`, `OpenTerminal`, `ReadFilePiece`, `RemoveTaskFolder`, `MoveTask` to the checkout, and what pushes or merges a task's work | For a task on a worker | Workers (R5) |
-
-| Call | What is left out, though it is answered | Waits for |
-|---|---|---|
-| `StartTask`, `StartPlan` | The task is made, its plan accepted and its run begun, and its first step waits for a place that is never given (`LEADS_RUN`) | A task's lead |
-| `KeepTheModel` | On a task, the model is marked as kept, and there is no session to lead by it | A task's lead |
-| `StopRunning` | The review's lead isn't told; the log says so | A task's lead |
-| `CleanUpFolders` | A folder of a task on a worker is counted as one that couldn't go | Workers (R5) |
-| What a pull request's checks, people and merge say | Kept on the host, and told to no lead (`changes/lead.rs`) | A task's lead |
-| `GetAgentCatalog` | `workerPrograms`; and an agent outside a Flatpak's sandbox reads as not here | Workers (R5); the Flatpak's look |
+`owed.json` names only the calls the router doesn't serve at all, so it isn't enough to say when we may switch. What a served call still
+refuses as `NotYetServed`, and what it answers as done with something left out, is in
+[`owedParts.json`](../../../apps/runtime/owedParts.json), each with what it waits for: **both files must be empty first.** A test holds the
+parts refused to the code (`crates/api/tests/owed_parts.rs`); those left out are kept by hand.
 
 ### Plans and runs, in order
 

@@ -9,7 +9,6 @@ use althar_kit::clock::iso_of_millis;
 use althar_kit::js::patterns;
 use althar_record::{Writing, fields};
 use althar_rt_place::code_hosts::check_logs::host_name;
-use althar_rt_store::ActError;
 use futures_util::future::BoxFuture;
 
 use super::Line;
@@ -22,7 +21,7 @@ use super::words::{HELD, PUSHED, UNSENT, astray, queue_words, short, unstopped};
 use crate::changes::merging::LeftOut;
 use crate::errands::seen_in;
 use crate::errands::taking::{Answer, Fresh, NotTaken, Sending, Takes};
-use crate::failed::{Failed, refused};
+use crate::failed::{Failed, refusal};
 
 patterns! {
     A_QUEUE = any_case(r"queue|train");
@@ -145,11 +144,7 @@ impl Line {
         let head = seen.head().map(str::to_owned);
         let merging = move |writing: &Writing<'_>| {
             if of.pressed && !seen_in(writing, |connection| stands(connection, &of))? {
-                let left = "Don’t merge was pressed: it isn’t merged.";
-                return Err(match refused(left) {
-                    Failed::Act(error) => error,
-                    _ => ActError::owed(left),
-                });
+                return Err(refusal("Don’t merge was pressed: it isn’t merged."));
             }
             let id = format!(
                 "merging:{}:{}",

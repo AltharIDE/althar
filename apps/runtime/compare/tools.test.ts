@@ -24,10 +24,10 @@ import { type Busy, busy } from './seeds'
 
 const root = join(import.meta.dirname, '../../..')
 
-/** The Rust's tools over a profile (apps/runtime/crates/read/examples/record_tools.rs), built now unless it is named. */
+/** The Rust's tools over a profile (apps/runtime/crates/runtime/examples/record_tools.rs), built now unless it is named. */
 const program = () => {
   if (process.env.ALTHAR_RECORD_TOOLS !== undefined) return process.env.ALTHAR_RECORD_TOOLS
-  const built = ['build', '--locked', '--quiet', '-p', 'althar-rt-read', '--example', 'record_tools', '--message-format=json']
+  const built = ['build', '--locked', '--quiet', '-p', 'althar-runtime', '--example', 'record_tools', '--message-format=json']
   const said = execFileSync('cargo', built, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   for (const line of said.split('\n')) {
     const message = (line.startsWith('{') ? JSON.parse(line) : {}) as { target?: { name?: string }; executable?: string | null }
@@ -282,8 +282,22 @@ const more = ({ projects: [project = ''], tasks, coordinator, database }: Busy, 
     'a lead with no task': { ...none, role: 'lead', threadId: 'thr_gone', taskId: null } as ToolAccess,
     'another project': { ...at('coordinator', coordinator, null), projectId: 'project_gone' } as ToolAccess,
   }
+  const some = store.prepare('SELECT id, slug FROM tasks WHERE project_id = ? ORDER BY rowid LIMIT 12').all(project) as Array<{
+    id: string
+    slug: string
+  }>
   store.close()
-  return sessions
+  return { sessions, some }
+}
+
+/** What is asked of some tasks: by their slugs, and one by its id. */
+const ofTasks = (some: ReadonlyArray<{ readonly id: string; readonly slug: string }>): typeof READ => {
+  const named = some.map(({ slug }) => ({ task: slug }))
+  const [first] = some
+  return {
+    read_thread: [...named, { task: first?.id }, { task: first?.slug, before: 2 }, { task: first?.slug, coordinator: true }],
+    read_task_diff: [...named, { task: first?.id }, { task: first?.slug, paths: ['./README.md', 'gone.ts'], page: 2 }],
+  }
 }
 
 /** The tools both do, each with inputs worth asking. */
@@ -291,6 +305,20 @@ const READ: Readonly<Record<string, ReadonlyArray<object>>> = {
   read_turn: [{}],
   list_notes: [{}],
   list_automations: [{}],
+  read_thread: [
+    {},
+    { coordinator: true },
+    { coordinator: false },
+    { coordinator: true, task: 'nope' },
+    { task: 'nope' },
+    { before: 0 },
+    { before: 3 },
+    { before: 1_000_000 },
+    { coordinator: true, before: 2 },
+    { before: 1.5 },
+    { task: 7 },
+  ],
+  read_task_diff: [{}, { task: 'nope' }],
   canvas_list: [{}, { archived: true }, { archived: null }, { archived: 'yes' }],
   canvas_read: [
     'canvas-0',
@@ -330,7 +358,8 @@ describe('what agents read of the record through their tools', () => {
         const here = folder('worktree')
         for (const path of ['canvas-0', 'again/canvas-0', 'canvas-0@2'])
           yield* Effect.promise(() => mkdir(join(here, '.althar/canvases', path), { recursive: true }))
-        const sessions: Record<string, ToolAccess> = more(store, here)
+        const made = more(store, here)
+        const sessions: Record<string, ToolAccess> = made.sessions
         const [place] = yield* Effect.sync(() => {
           const reading = new DatabaseSync(store.database, { readOnly: true })
           const found = reading.prepare(`SELECT id FROM projects WHERE kind = 'computer'`).all() as Array<{ id: string }>
@@ -365,7 +394,7 @@ describe('what agents read of the record through their tools', () => {
           const listed = yield* both('tools/list', {})
           const { result } = JSON.parse(listed.slice(listed.indexOf('{'))) as { result: { tools: ReadonlyArray<{ name: string }> } }
           const offered = new Set(result.tools.map(({ name }) => name))
-          for (const [name, inputs] of Object.entries(READ))
+          for (const [name, inputs] of [...Object.entries(READ), ...Object.entries(ofTasks(made.some))])
             for (const input of inputs) yield* both('tools/call', { name, arguments: input })
           // What it isn't offered is refused before it reads anything: in the guard's words, or as no tool of its role's.
           for (const name of names) if (!offered.has(name)) yield* both('tools/call', { name, arguments: {} })

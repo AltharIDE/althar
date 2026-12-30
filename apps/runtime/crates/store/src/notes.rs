@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::acts::ActError;
 use crate::reads::{ReadError, first, rows};
 
-/// The most a note may say (`NOTE_LENGTH`), as JavaScript counts it.
-const MOST: usize = 300;
+/// The most a note may say, as JavaScript counts it.
+pub const NOTE_LENGTH: usize = 300;
 
 /// How many notes a project keeps at once, so every brief that holds them stays short.
 pub const NOTES_KEPT: usize = 40;
@@ -64,8 +64,8 @@ fn on_a_line(body: &str) -> Result<String, ActError> {
     if line.is_empty() {
         return Err(refused(NoteRefusedWhy::Empty, None));
     }
-    if js::length(&line) > MOST {
-        return Err(refused(NoteRefusedWhy::Long, Some(MOST)));
+    if js::length(&line) > NOTE_LENGTH {
+        return Err(refused(NoteRefusedWhy::Long, Some(NOTE_LENGTH)));
     }
     Ok(line)
 }
