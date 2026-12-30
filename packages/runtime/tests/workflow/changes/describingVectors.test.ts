@@ -21,6 +21,9 @@ import { detailsOf, sealOf, type ReviewRecord, SEAL_STYLES, unreviewedNote } fro
 const AGENTS = ['Claude Code', 'Codex']
 const LONG = 'The rounding of a line’s total is wrong where a discount leaves half a cent, and every receipt after it is off. '.repeat(4)
 
+/** Made up: as long as a credential, with a digit. */
+const VALUE = 'words-4-'.repeat(3)
+
 const TITLES = [
   ['Round up', null],
   ['  Round\n up\tthe  totals ', null],
@@ -31,6 +34,8 @@ const TITLES = [
   ['MER-231 – Round up', 'MER-231'],
   ['MER-231Round up', 'MER-231'],
   ['MER-2310: Round up', 'MER-231'],
+  [`MER-231: Round up, not sk-${VALUE}`, 'MER-231'],
+  ['Adds basic tests/e2e/login.spec.ts checks', null],
   ['MER-231', 'MER-231'],
   ['[MER-231 Round up', 'MER-231'],
   ['After #12: MER-231: after !7:  Round up', 'MER-231'],
@@ -41,12 +46,21 @@ const TITLES = [
   ['É-1: up', 'é-1'],
 ] as const
 
-/* What a lead writes, as its host gets it: a made-up value as long as a credential, with a digit, goes; words stay. */
-const VALUE = 'words-4-'.repeat(3)
+/* What a lead writes, as its host gets it: a made-up value goes; words stay. */
 const WRITTEN = [
   'Adds basic validation for the bearer token, reads `?token=` and `?key=name`, and drops sk-loading-dots.',
   `Sent \`Bearer ${VALUE}\`, sk-${VALUE} and /x?token=${VALUE}&a=1 to https://me:${VALUE}@host.test/x.`,
   `Rounds up, tried with sk-${VALUE}.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)`,
+  // Words after `basic` and `bearer` that name a file, or are joined as one's name is.
+  'Adds basic tests/e2e/login.spec.ts checks, and bearer src/auth/BearerToken2.test.tsx.',
+  'fix(auth): basic packages/runtime-2/src/index.ts loads; auth: basic docs/2026-12-30-release-notes.md',
+  // What is a header's: by its name, whatever it is but a word that stands for one; by a quote, what is long with a digit.
+  `Authorization: Bearer ${VALUE}, authorization: basic made4, Proxy-Authorization = Basic MADEup, x-auth-token:bearer made/up`,
+  'Authorization: Bearer token. `"authorization": "Bearer your-token"`, "Bearer token" and \'basic checks\'.',
+  `{"authorization": "Bearer ${VALUE}"}, {\\"Authorization\\":\\"Basic made+up=\\"}, "bearer ${VALUE}", 'Basic ${VALUE}'`,
+  // Encoded or made at random, wherever it stands.
+  'Send basic V29yZHM6bWFkZS11cC1mb3ItYS10ZXN0 or Bearer Wm9yZHM2.bWFkZS11/cC1mb3I_dGVz4dA on, never bearer made4upfora4test4.',
+  'With basic words/words/words/4=, bearer 4444-4444-4444-4444 or bearer 3a4b5c6d-7e8f-9a0b-1c2d-3e4f5a6b7c8d.',
 ]
 
 const HERE = { key: '#12', url: 'https://github.com/meridian/api/issues/12', sameHost: true }

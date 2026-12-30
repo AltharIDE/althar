@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 
+import type { CodeHost } from '@althar/connectors'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -226,6 +227,22 @@ export const withoutAgentCredit = (text: string, agents: ReadonlyArray<string>) 
 
 /** What a lead wrote for a pull request, as its host gets it: without the agents' credit lines, or what looks like a credential. */
 export const forHost = (text: string, agents: ReadonlyArray<string>) => redactInProse(withoutAgentCredit(text, agents))
+
+/**
+ * A code host whose pull requests go without what looks like a credential: every title and description Althar sets goes to a
+ * host through here (connections.ts), whatever it is made of, a finding's words, a commit's or a person's.
+ */
+export const withoutCredentials = (host: CodeHost): CodeHost => ({
+  ...host,
+  openChange: (repository, change) =>
+    host.openChange(repository, { ...change, title: redactInProse(change.title), body: redactInProse(change.body) }),
+  editChange: (repository, change, edit) =>
+    host.editChange(repository, change, {
+      ...edit,
+      ...(edit.title === undefined ? {} : { title: redactInProse(edit.title) }),
+      ...(edit.body === undefined ? {} : { body: redactInProse(edit.body) }),
+    }),
+})
 
 /* ---- a branch ---------------------------------------------------------------------- */
 

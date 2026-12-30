@@ -88,6 +88,7 @@ import {
   uncommittedFiles,
 } from '../../kit/git/git'
 import { redacted } from '../../kit/git/gitSaid'
+import { redactInProse } from '../../store/artifacts/diagnostics'
 import { madeOnto, sameTree } from '../../kit/git/sameContent'
 import type { Instance, InstanceInfo } from '../../store/instance/instance'
 import { applyMerges, planMerge } from './localMerge'
@@ -2090,10 +2091,13 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         .slice(0, Math.max(at, 0))
         .filter((one) => one.state !== 'open' && samePath(one.repository, snapshot.repository))
         .at(-1)
-      return titleFor(rule ?? conventions?.title?.pattern ?? null, {
-        title: after === undefined ? words : `After ${after.words.prefix}${after.number}: ${words}`,
-        issue: issue === undefined ? null : { key: issue.key, sameHost },
-      })
+      // As its host is sent it (credit.ts, `withoutCredentials`), so it isn't set again for what never goes there.
+      return redactInProse(
+        titleFor(rule ?? conventions?.title?.pattern ?? null, {
+          title: after === undefined ? words : `After ${after.words.prefix}${after.number}: ${words}`,
+          issue: issue === undefined ? null : { key: issue.key, sameHost },
+        }),
+      )
     })
 
   /** The key of the (first) issue the task came from, which the naming puts in a title: null where it came from none. */
