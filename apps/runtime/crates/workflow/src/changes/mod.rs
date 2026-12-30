@@ -14,6 +14,7 @@ mod cut_short;
 mod describing;
 mod destinations;
 pub mod follow_up_words;
+mod hands;
 pub(crate) mod heard;
 mod holding;
 mod in_line;
@@ -21,6 +22,7 @@ mod its_branch;
 pub mod keeping;
 mod kept;
 pub mod lead;
+mod left_by;
 pub mod local_merge;
 mod look;
 mod merged;
@@ -32,6 +34,7 @@ mod opening;
 pub mod others;
 pub mod pace;
 mod publishing;
+mod push_left;
 pub mod pushed;
 mod pushing;
 mod reaching;
@@ -121,7 +124,6 @@ struct Inner {
     listening: Listening,
     following: Following,
     wake: Queue<Option<String>>,
-    says: Says,
     ships: Ships,
 }
 
@@ -161,6 +163,7 @@ impl Changes {
             scope: parts.scope,
             after_open: parts.after_open,
             outside,
+            says: parts.says,
             every,
             locks: KeyedLock::default(),
             branches: KeyedLock::default(),
@@ -170,7 +173,6 @@ impl Changes {
             listening,
             following,
             wake: Queue::sliding(16),
-            says: parts.says,
             ships: Ships::default(),
         }))
     }
@@ -207,7 +209,8 @@ impl Changes {
     }
 
     /// At launch, once the first screen is there: a worktree's move onto its next pull request's branch, and a merge here, that a
-    /// stop left unrecorded are taken up, then what a turn cut short by the stop committed is held for Ship, as its end would have.
+    /// stop left unrecorded are taken up, then what a turn cut short by the stop committed is held for Ship, as its end would have,
+    /// and what a lead left goes up, where its project's rules push it on its own.
     pub fn sweep(&self) {
         let (inner, listening) = (self.0.clone(), &self.0.listening);
         let gate = listening.after_open.clone();
@@ -215,6 +218,7 @@ impl Changes {
             inner.listening.take_all_up().await;
             inner.listening.take_merges_up().await;
             inner.listening.hold_after_restart().await;
+            inner.listening.push_now(None).await;
         };
         (listening.background).after_open("Changes.sweep", &listening.scope, gate, sweeping);
     }
@@ -224,6 +228,14 @@ impl Changes {
         if let Err(error) = self.0.listening.outside.reconcile().await {
             tracing::warn!(error = %error, "Could not settle what was being done outside Althar as it stopped");
         }
+    }
+
+    /// A project's rules push what its leads commit on its own from now: what they left goes up.
+    pub fn push_now(&self, project_id: &str) {
+        let (inner, project_id) = (self.0.clone(), project_id.to_owned());
+        let listening = &self.0.listening;
+        let pushing = async move { inner.listening.push_now(Some(&project_id)).await };
+        (listening.background).fork("Changes.pushNow", &listening.scope, pushing);
     }
 
     /// Asks about a task's pull requests now, and often for a while.

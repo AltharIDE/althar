@@ -66,14 +66,25 @@ impl Listening {
         tip: Option<&str>,
         known: &[Option<&str>],
     ) -> Result<Ahead, GitFailed> {
+        self.ahead_at(path, "HEAD", tip, known).await
+    }
+
+    /// What it has as it stood `at` a commit of it, whatever it has since.
+    pub(super) async fn ahead_at(
+        &self,
+        path: &Path,
+        at: &str,
+        tip: Option<&str>,
+        known: &[Option<&str>],
+    ) -> Result<Ahead, GitFailed> {
         let git = &self.git;
-        let mut revisions = vec!["HEAD"];
+        let mut revisions = vec![at];
         revisions.extend(tip);
         revisions.extend(known.iter().flatten());
         let mut found = git.commits_of(path, &revisions).await.into_iter();
         let head = match found.next().flatten() {
             Some(head) => head,
-            None => git.commit_of(path, "HEAD").await?,
+            None => git.commit_of(path, at).await?,
         };
         let latest = found.flatten().next();
         let stands = |head, standing| Ok(Ahead { head, standing });

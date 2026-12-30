@@ -1,6 +1,7 @@
 import { ConnectorFailed } from '@althar/connectors'
 import type { MessageSender } from '@althar/contracts'
 import {
+  type ActorId,
   type CommandEnvelope,
   Ids,
   type InvalidTransition,
@@ -231,6 +232,7 @@ interface RunRecoveryDependencies {
   ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger>
   readonly serviceOf: (agentId: string) => Effect.Effect<{ readonly name: string; readonly url: string } | undefined>
   readonly sessions: Sessions['Service']
+  readonly shipAgain: (run: RunRow, actorId: ActorId) => Effect.Effect<boolean, unknown>
   readonly settledBefore: (run: RunRow) => Effect.Effect<string | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly settling: (findings: ReadonlyArray<Finding & { readonly id: string }>) => string
   readonly startOf: (
@@ -308,6 +310,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
       sessions,
       settledBefore,
       settling,
+      shipAgain,
       startOf,
       stepOf,
       stepsOf,
@@ -814,6 +817,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             })
             return yield* finish(current, 'succeeded')
           }
+          // What it was to send may not go any more, its lead having mended the branch since: then what waits now does.
+          if (by === 'person' && (yield* shipAgain(current, envelope.actorId))) return
           if (!(yield* endAttempt('failed', { again: true }))) return
           return yield* conclude(current)
         }

@@ -120,6 +120,8 @@ export interface ShipOptions {
   readonly queued?: ReadonlyArray<string> | undefined
   /** The commit each of those was at as the person pressed Ship, by folder. */
   readonly queuedHeads?: Readonly<Record<string, string>> | undefined
+  /** What each change was at as the person pressed, by folder, where what asks for this Ship read it first; else as it is asked. */
+  readonly at?: Readonly<Record<string, string>> | undefined
   /** The commit each open pull request was at as the person pressed Ship, by address, for those queued. */
   readonly seen?: Readonly<Record<string, string>> | undefined
   /** A review added after the work went up: it reviews what is on the branch now, and sends nothing. */

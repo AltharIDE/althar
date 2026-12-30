@@ -23,11 +23,11 @@ use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 
-use super::Catalog;
 use super::keeping;
 use super::lead::Lead;
 use super::pace::{Listened, listen_due};
 use super::records::{Link, links_of};
+use super::{Catalog, Says};
 use crate::failed::Failed;
 use crate::outward::Outside;
 
@@ -119,6 +119,8 @@ pub(super) struct Listening {
     pub models: Catalog,
     pub local: Arc<Local>,
     pub memory: Memory,
+    /// How a thread says why something stopped, as the window would.
+    pub says: Says,
     /// How long a turn is, in milliseconds.
     pub every: f64,
     /// One thing at a time on a task's pull requests.

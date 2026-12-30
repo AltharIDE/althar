@@ -484,11 +484,11 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
    * pull request has, so a push would need forcing; `unknown` where the
    * worktree knows none of them.
    */
-  const aheadOf = (path: string, tip: string | null, known: ReadonlyArray<string | null>) =>
+  const aheadOf = (path: string, tip: string | null, known: ReadonlyArray<string | null>, at = 'HEAD') =>
     Effect.gen(function* () {
       // Its head as the refs stamp it, so a card standing on it is kept while they don't move; asked of git where they can't say.
-      const [stamped] = yield* commitsOf(path, ['HEAD'])
-      const head = stamped ?? (yield* commitOf(path, 'HEAD'))
+      const [stamped] = yield* commitsOf(path, [at])
+      const head = stamped ?? (yield* commitOf(path, at))
       const [latest] = (yield* commitsOf(
         path,
         [tip, ...known].filter((commit) => commit !== null),
