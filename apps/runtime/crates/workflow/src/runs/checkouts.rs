@@ -1,6 +1,7 @@
 //! Local tasks (ADR-091) as their course goes on (packages/runtime/src/workflow/runs/runCheckouts.ts): a task moved between
 //! its worktree and Local where the person asked, and what waits on a checkout, looked at again every few seconds: each one a
-//! settled task still holds, given back where it can be now, and each plan's first step held for one (`placing`), and each
+//! settled task still holds, given back where it can be now, and those a task took that was moved to a worktree while it waited
+//! to start, and each plan's first step held for one (`placing`), and each
 //! move that waits. A move to a worker is its places'.
 
 use std::collections::HashSet;
@@ -16,13 +17,15 @@ use althar_rt_place::going::Going;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::local::{
     CheckoutConsent, Local, MoveConsent, MoveWaiting, Moved, Placed, Settling, Spot, To,
-    checkouts_held, moves_waiting, settled_holding,
+    checkouts_held, moves_waiting, settled_holding, tasks_holding,
 };
+use althar_rt_read::standing::before_start;
 use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Instance, Lane, ReadError, Reads};
 use futures_util::future::BoxFuture;
 
+use super::record::current_run;
 use crate::course::Course;
 
 /// How often what waits on a checkout is looked at again, while any does.
@@ -172,6 +175,14 @@ impl Checkouts {
     }
 }
 
+/// Whether a task's first step still waits, its plan moved to a worktree: the checkouts it took are the person's again.
+fn leaves_local(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+    if !before_start(connection, task_id)?.waits {
+        return Ok(false);
+    }
+    Ok(current_run(connection, task_id)?.is_some_and(|run| !run.is_local()))
+}
+
 /// Whether a task's plan has it on a worker, where its work is: it comes to the home before the person's checkout can have it.
 fn on_a_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
     let plan = "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE task_id = ?1 AND state = 'accepted'
@@ -220,6 +231,7 @@ impl Inner {
                 tracing::warn!(error = %error, "Could not give a checkout back");
             }
         }
+        self.leaves_unwanted().await?;
         let held_steps = match self.held.get() {
             Some(held) => held.look().await?,
             None => false,
@@ -264,6 +276,31 @@ impl Inner {
             })
             .await?;
         Ok(held_steps || !moves.is_empty() || held)
+    }
+
+    /// Gives back the checkouts of the tasks moved to a worktree while they wait to start.
+    async fn leaves_unwanted(&self) -> Result<(), ActError> {
+        let device = self.instance.device_id.clone();
+        let unwanted = self.reads.run(Lane::Background, move |connection| {
+            let mut unwanted = Vec::new();
+            for task_id in tasks_holding(connection, &device)? {
+                if leaves_local(connection, &task_id)? {
+                    unwanted.push(task_id);
+                }
+            }
+            Ok(unwanted)
+        });
+        for task_id in unwanted.await? {
+            let id = task_id.clone();
+            let still = self.reads.run(Lane::Background, move |connection| {
+                leaves_local(connection, &id)
+            });
+            let still = async { still.await.map_err(ActError::from) };
+            if let Err(error) = self.local.leave_checkouts(&task_id, still).await {
+                tracing::warn!(error = %error, "Could not move a task that waits to start out of the checkout");
+            }
+        }
+        Ok(())
     }
 
     /// Moves a task's change, between its lead's turns: its lead in one, the move waits for it to end. Moved, its plan says

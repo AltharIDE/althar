@@ -12,6 +12,7 @@
 //! Git is asked first and the record written after, each in its own transaction. A checkout taken as Althar stopped before it
 //! said so is found on the task's branch, and is the task's.
 
+mod leaving;
 mod letting_go;
 mod moving;
 mod placing;
@@ -45,7 +46,7 @@ pub use placing::{Agreed, CheckoutConsent, CheckoutSeen, Placed};
 pub use returning::{Given, Settling};
 pub use spots::{
     Kind, MoveWaiting, Spot, To, checkout_key, checkouts_held, holding, local_tasks_in,
-    moves_waiting, settled_holding, spot_by_id, spots_of,
+    moves_waiting, settled_holding, spot_by_id, spots_of, tasks_holding,
 };
 
 /// What tasks are placed with.
