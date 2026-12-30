@@ -607,6 +607,7 @@ Tasks 1 to 4 run in parallel. Task 5 needs 1 and 2, and task 4's clock and regis
     - A second press on the same head, once checks have had time to start, merges without those that never did: it is the person's word.
     - The first head of a pull request that requires no check, with none before it to go by, merges on what has run.
 13. **Owed before R6: the events of a Ship, compared.** The Ship scenarios compare answers, the disk and eight tables, and leave the events out, as two writers of a runtime record theirs in no fixed order between them. They should compare the events without their order across the two writers, rather than leave them out.
+14. **Owed with the workers (R5): what a lead on a worker left.** The Rust `push_left` leaves a task on a worker alone. Once its work is brought back to the copy here, the head it was brought to is taken as looked at (`lookedFromWorker`, `shipping.ts`), or nothing it left goes up; not where it went on top of a commit made here by hand since that look.
 
 ### Critical files for implementation
 
