@@ -172,7 +172,7 @@ impl Opening<'_> {
             opening: self,
             facts: &facts,
             head: &head,
-            places: &places(connection, reading.config.machine)?,
+            places: &places(connection, reading.config.machine, &reading.connectivity)?,
             session: session.as_ref(),
         };
         let mut task = Value::Object(on.task()?);

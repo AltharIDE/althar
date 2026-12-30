@@ -9,6 +9,7 @@ use std::time::Duration;
 use althar_domain::{Random, RandomUnavailable};
 use althar_kit::clock::{Clock, Sleep, SystemClock};
 use althar_kit::machine::size::Size;
+use althar_rt_place::connections::connectivity::Connectivity;
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 use tokio::sync::oneshot;
@@ -171,6 +172,7 @@ impl Stand {
             clock: Arc::new(stand.clock.clone()),
             random: Box::new(stand.random.clone()),
             machine: machine_in(None),
+            connectivity: Connectivity::default(),
             stand: Some(stand),
         })
     }

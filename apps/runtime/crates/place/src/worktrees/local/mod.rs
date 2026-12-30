@@ -37,6 +37,7 @@ use rusqlite::Connection;
 use super::bring_back::Folders;
 use super::on_disk;
 use super::room::Room;
+use crate::projects::towards::{self, Pointed};
 use crate::setups::Setups;
 
 pub use moving::{MoveConsent, Moved};
@@ -131,6 +132,15 @@ impl Local {
         read: impl FnOnce(&Connection) -> Result<T, ReadError> + Send + 'static,
     ) -> Result<T, ActError> {
         Ok(self.reads.run(Lane::Interactive, read).await?)
+    }
+
+    /// Where each of a task's folders would work toward a branch, or its default one, asked of git (`pointed_at`).
+    pub async fn pointed_at(
+        &self,
+        task_id: &str,
+        toward: Option<&str>,
+    ) -> Result<Vec<Pointed>, ActError> {
+        towards::pointed_at(&self.git, self.spots(task_id).await?, toward).await
     }
 
     /// A task's folders here that it writes in, as they stand now.

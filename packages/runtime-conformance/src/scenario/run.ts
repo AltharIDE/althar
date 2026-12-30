@@ -63,7 +63,11 @@ const nameOf = (step: Step) =>
               ? 'on the host'
               : 'beside' in step
                 ? 'beside'
-                : step.do
+                : 'online' in step
+                  ? step.online
+                    ? 'online'
+                    : 'offline'
+                  : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -250,6 +254,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
             yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put>))
             return { answer: null }
           }
+          if ('online' in step) {
+            yield* runtime.online(step.online)
+            return { answer: null }
+          }
           if ('do' in step) {
             const { keep: _keep, during: _during, ...asked } = step
             return { answer: yield* runtime.ask(resolved(asked, kept) as TestAsk) }
@@ -304,7 +312,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         if ('keep' in step && step.keep !== undefined && 'answer' in given) kept[step.keep] = given.answer
         yield* 'during' in step && step.during === true ? runtime.under : runtime.settled
         settles.push(placesIn(home.profile))
-        steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: yield* feed.heard })
+        // What a change by hand sets going ends in its own time: where the next step waits for it, it is heard with that step.
+        const next = scenario.steps[index + 1]
+        const waited = 'byHand' in step && next !== undefined && 'until' in next && next.until !== undefined
+        steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: waited ? [] : yield* feed.heard })
       }
       yield* Effect.promise(() => indexed(home.profile))
       yield* runtime.stop

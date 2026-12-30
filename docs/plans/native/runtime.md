@@ -54,6 +54,53 @@ cards are written.
 Measured on a copy of the start-up profile, in medians of five, the Rust serving only these reads and the TypeScript everything, so it is this
 slice's cost and not yet the rewrite's saving: ready in 27 ms against 701 ms, and 15 MB at rest against 173 MB.
 
+### Plans and runs, in order
+
+What is left of R4 before the reviews of other people's pull requests, the coordinator's tools and automations. All of it is in
+`crates/workflow`, above `crates/sessions`, which it stands on as it is.
+
+**(a) Plans, up to a run in the record** (`workflow/plans`, `runs.ts`'s `run`, `unstart` and `changeWaiting`)
+
+| Module | What |
+|---|---|
+| `plans/{record,proposing,starting,holding,placing,changing}.rs` | One plan's row and its parameters, and each thing done to it: one transaction, from where it was read. The plan's parameters stay ordered JSON, as fields this doesn't know must outlive a change. |
+| `plans/countdown.rs` | The loop that starts what is due, and at a launch holds what came due while Althar was closed, and a plan accepted whose run was never made. |
+| `busy/{mod,look}.rs` | What waits for a place, looked at. |
+| `runs/{record,admission,untouched}.rs` | A run's rows, a step admitted or waiting, and a run taken back or changed while nothing of it has begun. |
+| `api/{plans,starting}.rs` | `StartPlan`, `HoldPlan`, `PlacePlan`, `ChangePlan`, `ApplyPreset`, `StartTask`. |
+
+What waits stands in one order (`read/standing/line/queue.rs`), and `busy/look.rs` looks at it, and has its cards read again as what they
+say of it changes, though it gives nothing a place yet. A run and its first step are one write here, where the TypeScript makes two.
+
+Ports: `Places` (`busy/mod.rs`), what a first step asks for a place, whose one implementation finds none free until (b), so an admitted run
+waits in Up next, whole, for whichever runtime runs leads; `ReviewLeads`, which starts the lead of a review of someone's pull request, and
+says it isn't there yet, before its plan is accepted. The workspace has no workers until R5: a place on one is refused as the TypeScript
+refuses it with none added. A task started from an issue is refused until trackers' own parts of it come. `Connectivity` (`crates/place`)
+says whether the computer is online; the harness sets it, and what the computer itself says comes with (b).
+
+**(b) The run**, each a commit or more of its own, in this order:
+
+1. The rest of `busy/`: who is at work, `enter` and `turn`, and what the line starts and moves (`busy.ts`). No one else has it, and nothing can start without it. It takes the
+   place of the `Places` of (a), and of what `places.rs` refuses.
+2. `runs/{leading,steps,capacity}.rs`: the lead on its step, a step's start and end, its checkout taken first (`runCheckouts.ts`), and what a
+   usage limit or a lost connection does to it. From here `LEADS_RUN` is on, and `MayRun` lets a task's lead run.
+3. `runs/{ends,stuck,reminding}.rs`: what follows a turn or a session that ended without a report, and what the person is asked.
+4. `runs/tools/`: `finish_step`, `wait_for_person`, `wait_for`, `show_pictures` and the rest of `runTools.ts`, with evidence; then
+   `runs/concluding.rs`, whose ending is the Ship's where it publishes (`changes/shipping.rs`).
+5. `runs/{reviewing,settling}.rs`: a run's own review rounds. The reviews of other people's pull requests, and those after a merge, aren't in it.
+6. `runs/{answering,stopping,resuming}.rs`: `StopTask`, `ResumeTask`, `StartAnyway`, `HandOverHeld`, `AnswerCheckout`, and every answer of
+   `AnswerStuck` but a Ship's, which `changes/ship` has; then `ChangeTeam` and `ShapeTask` (`planChanges.ts`).
+
+Ports: `Lead` (`changes/lead.rs`) and `Steps` (`sessions/stalls`) get their real implementations here; `AroundTurns` too, for a turn's place.
+The coordinator hears of a run through FollowUps, never by a call down.
+
+**(c) After a restart** (`recovery.ts`): `runs/recovery/`, a module for each state a step is left in: at work, starting, waiting for a place,
+held for a limit, the connection, a cause on this computer or something outside, needing the person, and an answer given that Althar
+stopped before carrying on. Each is held by a scenario that crashes there (`relaunch: 'crash'`) and by the store alone.
+
+Owed after (c): the reviews of other people's pull requests and those after a merge, helpers, the coordinator's tools, automations, and a
+task on a worker (R5).
+
 What the TypeScript gained since the plan, which the Rust owes:
 
 - **A phone's approval of one call** (ADR-119, `packages/runtime/src/api/clients/approvals.ts`): it lifts the refusal of a socket or of an

@@ -22,8 +22,8 @@ use crate::errors::not_yet_served;
 use crate::{
     Services, accounts, changes, connections, devices, folders, goals, home, keeps, launches,
     live_lane, marks, models, plans, presets, previews, projects, repositories,
-    rules as project_rules, runs, search, sending, sessions, settings, skills, task_folders, tasks,
-    terminals, threads, tools, workspace,
+    rules as project_rules, runs, search, sending, sessions, settings, skills, starting,
+    task_folders, tasks, terminals, threads, tools, workspace,
 };
 
 /// The API, as far as it is served.
@@ -248,7 +248,14 @@ served! {
     command SetTaskAllowEverything => project_rules::set_task_allow_everything;
     command SetTaskResolveConflicts => plans::set_task_resolve_conflicts;
     command SetReviewAfterMerge => plans::set_review_after_merge;
+    command StartPlan => plans::start_plan;
     command HoldPlan => plans::hold_plan;
+    command PlacePlan => plans::place_plan;
+    command ChangePlan => plans::change_plan;
+    command ApplyPreset => plans::apply_preset;
+    command StartTask gives(
+        "id", "projectId", "title", "slug", "threadId", "state", "branch", "agentId", "waiting", "createdAt"
+    ) => starting::start_task;
     command HoldDraft => plans::hold_draft;
     command DiscardReviewDraft => plans::discard_review_draft;
     command DiscardIssueDraft => plans::discard_issue_draft;

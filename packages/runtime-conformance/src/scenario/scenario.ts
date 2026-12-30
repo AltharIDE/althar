@@ -60,6 +60,8 @@ export type Step =
   | { readonly host: ReadonlyArray<HostAct> }
   /** Rows put into the store beside the runtime (`putBeside`): what an agent would have left there, their strings references too. */
   | { readonly beside: ReadonlyArray<Put> }
+  /** The app says the computer is online or not (ADR-060), as each launch takes it to be until it is told; then a settle. */
+  | { readonly online: boolean }
   /** The feed watched on with these threads' items too, from where it stands, as a client that opens a thread does. */
   | { readonly watch: ReadonlyArray<string> }
   /** The runtime stopped, as the person quits or as it crashes, and another launched on what it left; then a settle. */
