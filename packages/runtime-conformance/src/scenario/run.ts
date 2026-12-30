@@ -312,7 +312,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         if ('keep' in step && step.keep !== undefined && 'answer' in given) kept[step.keep] = given.answer
         yield* 'during' in step && step.during === true ? runtime.under : runtime.settled
         settles.push(placesIn(home.profile))
-        steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: yield* feed.heard })
+        // What a change by hand sets going ends in its own time: where the next step waits for it, it is heard with that step.
+        const next = scenario.steps[index + 1]
+        const waited = 'byHand' in step && next !== undefined && 'until' in next && next.until !== undefined
+        steps.push({ step: `${index + 1} ${nameOf(step)}`, given, feed: waited ? [] : yield* feed.heard })
       }
       yield* Effect.promise(() => indexed(home.profile))
       yield* runtime.stop
