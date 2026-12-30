@@ -1,9 +1,8 @@
 //! What a session's agent says, in a turn or between, beyond what its thread keeps of it (`heardPlan`, `heardWork`,
 //! `heardBackground`, packages/runtime/src/sessions/sessions.ts): what the session costs and how its account's plan stands,
-//! whether it is at work outside a turn, and what it leaves running, with where that answers once its output says.
+//! whether it is at work outside a turn, and what it leaves running (`left_commands`).
 
 use std::panic::AssertUnwindSafe;
-use std::path::Path;
 use std::sync::Arc;
 
 use althar_agents::connection::{BackgroundEnd, SessionEvent, ToolCallStatus};
@@ -17,12 +16,10 @@ use althar_rt_store::{Lane, ReadError};
 use futures_util::FutureExt as _;
 
 use super::Core;
-use super::left_running::{
-    LeftEnded, LeftRunning, command_of_call, exit_code_in, printed_more, serving_at, tail_of,
-};
+use super::left_commands::printed_by;
+use super::left_running::{LeftEnded, LeftRunning, command_of_call, exit_code_in, printed_more};
 use super::readings::Reading;
 use super::running::{Running, StopRequest};
-use crate::state::limits::{SERVING_EVERY, SERVING_TRIES};
 
 /// A call's item, what it says, and where what it printed is kept.
 type CallItem = (String, Option<Json>, Option<String>);
@@ -243,7 +240,7 @@ impl Core {
         left.printed = printed;
         left.started_at = iso_of_millis(self.now());
         let id = left.id.clone();
-        {
+        let before = {
             let mut now = running.now();
             // Left running, its call is no longer one the agent has open.
             if let Some(call) = &left.tool_call_id {
@@ -251,14 +248,15 @@ impl Core {
             }
             now.background.retain(|one| one.id != id);
             now.background.push(left);
-        }
+            now.listening_before.clone()
+        };
         self.tell_background(running);
         let (core, of) = (self.clone(), running.clone());
         self.background.run(
             "Sessions.watchServing",
             &running.scope,
             |looping| async move {
-                core.watch_serving(&looping, &of, &id).await;
+                core.watch_serving(&looping, &of, &id, &before).await;
             },
         );
     }
@@ -297,45 +295,6 @@ impl Core {
         self.tell_background(running);
     }
 
-    /// Tells watching clients what a session has left running, whole.
-    fn tell_background(&self, running: &Running) {
-        let background = running
-            .now()
-            .background
-            .iter()
-            .map(LeftRunning::shown)
-            .collect();
-        self.live.tell(LiveEvent::Background {
-            thread_id: running.thread_id().to_owned(),
-            background,
-        });
-    }
-
-    /// Reads what one prints, now and then, until it says where it answers, it ends, or ten minutes go by.
-    async fn watch_serving(&self, looping: &Loop, running: &Running, id: &str) {
-        for _ in 0..SERVING_TRIES {
-            let going = |left: &&LeftRunning| left.id == id && left.ended.is_none();
-            let Some(left) = running.now().background.iter().find(going).cloned() else {
-                return;
-            };
-            if let Some(url) = serving_at(&printed_by(&left).await) {
-                let told = {
-                    let mut now = running.now();
-                    let left = now
-                        .background
-                        .iter_mut()
-                        .find(|left| left.id == id && left.ended.is_none());
-                    left.map(|left| left.url = Some(url)).is_some()
-                };
-                if told {
-                    self.tell_background(running);
-                }
-                return;
-            }
-            looping.sleep(SERVING_EVERY).await;
-        }
-    }
-
     /// A session's tool call, by the agent's id for it: its item, what it says, and where what it printed is kept.
     async fn call_item(&self, session_id: &str, tool_call_id: String) -> Option<CallItem> {
         let session = session_id.to_owned();
@@ -367,14 +326,4 @@ impl Core {
         let bytes = read.flatten().unwrap_or_default();
         String::from_utf8_lossy(&bytes).into_owned()
     }
-}
-
-/// What one has printed: its file, where the agent says, else what came on its tool call.
-async fn printed_by(left: &LeftRunning) -> String {
-    let Some(path) = left.output_path.clone() else {
-        return left.printed.clone();
-    };
-    on_disk(move || tail_of(Path::new(&path)))
-        .await
-        .unwrap_or_default()
 }

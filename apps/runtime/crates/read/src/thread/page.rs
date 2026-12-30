@@ -1,11 +1,13 @@
 //! A page of a task's thread (`pageOf`, packages/runtime/src/read/queries/thread.ts): its items, from the start of the
 //! round of work the first is in, a small change's card before them all, and where the time went of the turns they came in.
+//! And a page of a coordinator's conversation, within its view, with what is still open carried into one that was cleared.
 
 use std::collections::BTreeSet;
 
 use althar_rt_sessions::state::thread::Starting;
 use althar_rt_sessions::turns::times::timings_from;
 use althar_rt_store::ReadError;
+use althar_rt_store::chat_view::View;
 use althar_rt_store::reads::{first, rows};
 use althar_wire::generated::ThreadItem;
 use serde_json::{Value, json};
@@ -18,6 +20,9 @@ use crate::standing::facts::Facts;
 
 /// How many items a page has where its reader doesn't say.
 const PAGE: i64 = 100;
+
+/// How many open items, at most, a cleared view carries in from before its mark.
+const CARRIED: i64 = 200;
 
 /// How many items further back, at most, a page reaches for the start of its first round: one enormous round loads in pages.
 const ROUND_REACH: i64 = 2_000;
@@ -49,6 +54,7 @@ pub struct Page {
     pub turns: Vec<Value>,
 }
 
+/// A page of a task's thread.
 pub fn page(
     facts: &Facts<'_>,
     cards: &Cards<'_>,
@@ -67,8 +73,64 @@ pub fn page(
     if asking.before.is_none() {
         items.extend(card(facts, thread_id)?);
     }
+    let turns = add_shown(cards, &rows, &mut items)?;
+    let turns = turns_of(facts, thread_id, asking, &turns)?;
+    Ok(Page {
+        items,
+        earlier,
+        turns,
+    })
+}
+
+/// A page of a coordinator's thread. A cleared view starts at its mark, with what is still open before it carried in at its
+/// start, once the page reaches it; with the earlier conversation open, it ends before the mark.
+pub fn conversation(
+    facts: &Facts<'_>,
+    cards: &Cards<'_>,
+    thread_id: &str,
+    view: View,
+    asking: Asking,
+) -> Result<Page, ReadError> {
+    let (from, until) = match view.earlier_shown {
+        true => (None, view.from),
+        false => (view.from, None),
+    };
+    let read = |which| item_rows(facts.connection, facts.instance, thread_id, &which);
+    let (mut rows, earlier) = read(Where {
+        // A page ends before the mark, and before the one asked for, whichever is first.
+        before: asking.before.into_iter().chain(until).min(),
+        from,
+        limit: asking.limit.unwrap_or(PAGE),
+        ..Where::default()
+    })?;
+    if from.is_some() && !earlier {
+        let (mut carried, _) = read(Where {
+            before: from,
+            limit: CARRIED,
+            open: true,
+            ..Where::default()
+        })?;
+        carried.append(&mut rows);
+        rows = carried;
+    }
+    let mut items = Vec::new();
+    let turns = add_shown(cards, &rows, &mut items)?;
+    let turns = turns_of(facts, thread_id, asking, &turns)?;
+    Ok(Page {
+        items,
+        earlier,
+        turns,
+    })
+}
+
+/// Adds each of these the thread shows: the turns they came in.
+fn add_shown<'a>(
+    cards: &Cards<'_>,
+    rows: &'a [ItemRow],
+    items: &mut Vec<ThreadItem>,
+) -> Result<BTreeSet<&'a str>, ReadError> {
     let mut turns = BTreeSet::new();
-    for row in &rows {
+    for row in rows {
         let Some(item) = shown(cards, row)? else {
             continue;
         };
@@ -78,16 +140,20 @@ pub fn page(
             turns.extend(row.delivery_id.as_deref());
         }
     }
-    let turns = if asking.limit == Some(0) {
-        newest_turns(facts, thread_id)?
-    } else {
-        times_of(facts, &turns)?
-    };
-    Ok(Page {
-        items,
-        earlier,
-        turns,
-    })
+    Ok(turns)
+}
+
+/// Where the time went of the turns a page's items came in, or, read with no items, of the thread's newest.
+fn turns_of(
+    facts: &Facts<'_>,
+    thread_id: &str,
+    asking: Asking,
+    turns: &BTreeSet<&str>,
+) -> Result<Vec<Value>, ReadError> {
+    match asking.limit {
+        Some(0) => newest_turns(facts, thread_id),
+        _ => times_of(facts, turns),
+    }
 }
 
 /// A page reaching back to the start of the round its first item is in, so it never opens partway through the lead's work

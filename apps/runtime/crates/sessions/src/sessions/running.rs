@@ -1,7 +1,7 @@
 //! A session as this runtime has it while it lasts (`Running`, packages/runtime/src/sessions/state.ts): its agent, what it
 //! is decided and spoken to by, how its turn stands, and what it has in hand between them.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_agents::connection::{AgentInfo, Closed, Connection, ProcessInfo, Session};
@@ -194,6 +194,8 @@ pub struct Now {
     pub brief_trouble: BriefTrouble,
     pub context: ContextKept,
     pub background: Vec<LeftRunning>,
+    /// The ports its agent's tree listened on as its last turn began: none of them is a server's that turn starts.
+    pub listening_before: Arc<BTreeSet<u16>>,
     /// Tool calls it began outside a turn Althar sent, and hasn't finished.
     pub calls_open: HashSet<String>,
     pub last: LastUse,
@@ -441,8 +443,12 @@ async fn stop_descendants(pid: u32) {
         tree.remove(&pid);
         Some(tree.into_iter().collect::<Vec<u32>>())
     });
-    let below = below.await.flatten().unwrap_or_default();
-    let outlived = stop_processes(&below, GRACE).await;
+    stop_left(&below.await.flatten().unwrap_or_default()).await;
+}
+
+/// Stops the processes of what an agent left running, and says which wouldn't stop.
+pub(super) async fn stop_left(pids: &[u32]) {
+    let outlived = stop_processes(pids, GRACE).await;
     if !outlived.is_empty() {
         tracing::warn!(pids = ?outlived, "What an agent left running would not stop");
     }

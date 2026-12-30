@@ -111,6 +111,8 @@ served! {
     answer GetBoard => home::get_board;
     answer GetOlderSettled => home::get_older_settled;
     answer GetThread => threads::get_thread;
+    answer GetCoordinator => threads::get_coordinator;
+    answer ListAgentCommands => threads::list_agent_commands;
     answer GetThreadItem => threads::get_thread_item;
     answer GetThreadItems => threads::get_thread_items;
     answer ReadOutput => threads::read_output;
@@ -229,6 +231,7 @@ served! {
     command ClearView => keeps::clear_view;
     command ShowEarlier => keeps::show_earlier;
     command UndoClearView => keeps::undo_clear_view;
+    command ForgetConversation => keeps::forget_conversation;
     command EditPreset => presets::edit_preset;
     command SavePreset gives("name") => presets::save_preset;
     command TunePreset => presets::tune_preset;
@@ -356,6 +359,9 @@ served! {
     command SetThreadGoal gives("revision", "objective", "status", "rounds", "roundLimit", "progress", "detail", "waiting", "setBy") => goals::set_thread_goal;
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
+    command StopBackground => runs::stop_background;
+    command ClearBackground => runs::clear_background;
+    answer ReadBackgroundOutput => runs::read_background_output;
     command Answer => sessions::answer;
     command AnswerQuestion => sessions::answer_question;
     stream Watch => workspace::watch;
