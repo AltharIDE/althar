@@ -421,6 +421,8 @@ export interface StuckInfo {
   readonly effort?: string
   readonly round: number
   readonly open: number
+  /** Who the person picked for it, and on what, where that agent couldn't start: tried again, it starts on the same. */
+  readonly picked?: PickedLead
   /** For a lead waiting on the person: whether it waits only for its aside to be made a task, which answers it (toBeTask.ts). */
   readonly toBeTask?: boolean
   /** What Althar did about it before asking, where it did something. */
@@ -511,9 +513,16 @@ export type Place =
       readonly info: StuckInfo
       readonly answer: Exclude<StuckAnswer, { readonly kind: 'wait' }>
       readonly sender?: MessageSender | undefined
+      /** Let into its place, but Althar stopped before its agent had started: said as it carries on, as of one a restart stopped. */
+      readonly restarted?: true
     }
   /** A lead's step held for a usage limit that the person handed to another agent: the work of a task under way, so it waits its turn. */
-  | { readonly how: 'handed'; readonly info: StuckInfo; readonly answer: Extract<StuckAnswer, { readonly kind: 'retry' }> }
+  | {
+      readonly how: 'handed'
+      readonly info: StuckInfo
+      readonly answer: Extract<StuckAnswer, { readonly kind: 'retry' }>
+      readonly restarted?: true
+    }
   /** Back from a usage limit, or, `connection`, from waiting for its service (ADR-060), with how often that had failed in a row. */
   | {
       readonly how: 'reset'

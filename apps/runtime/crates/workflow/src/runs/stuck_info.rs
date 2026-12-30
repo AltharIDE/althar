@@ -5,6 +5,8 @@
 use althar_record::fields;
 use althar_record::json::Json;
 
+use super::carrying::Picked;
+
 /// A step of a run, by its node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepKind {
@@ -132,6 +134,24 @@ impl StuckInfo {
             Some(Json::Number(round)) => *round as i64,
             _ => 0,
         }
+    }
+
+    /// Who was picked for it, and on what, where that agent couldn't start: tried again, it starts on the same.
+    pub fn picked(&self) -> Option<Picked> {
+        let picked = self.0.get("picked")?;
+        let text = |name: &str| picked.text_of(name).map(str::to_owned);
+        Some(Picked {
+            agent_id: text("agentId")?,
+            account_id: text("accountId"),
+            model: text("model"),
+            effort: text("effort"),
+        })
+    }
+
+    /// The step alone, without who was on it and what stopped them.
+    pub fn without_who(&self) -> Self {
+        let of = |name: &str| self.0.get(name).cloned();
+        Self(fields! { "step" if of("step"), "round" if of("round"), "open" if of("open") })
     }
 
     /// What its call says a cause on this computer is known by, and the path in the way.

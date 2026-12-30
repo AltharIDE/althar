@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use althar_kit::background::Queue;
 use althar_kit::clock::SharedClock;
 use althar_web::Web;
 use futures_util::future::BoxFuture;
@@ -76,6 +77,11 @@ impl Services {
 
     pub fn is_online(&self) -> bool {
         self.connectivity.is_online()
+    }
+
+    /// Has each change of whether the computer is online wake what takes from `queue`.
+    pub fn wakes(&self, queue: Queue<()>) {
+        self.connectivity.wakes(queue);
     }
 
     /// Whether a service answers at its address: never while the computer is offline; without an address, whenever it is

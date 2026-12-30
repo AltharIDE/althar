@@ -1775,6 +1775,16 @@
       ],
       "owed": "What needs a run whole: a step's own next one, the person's answers and Stop, what a chat left running, and what a restart carries on. They come with the run (R4)."
     },
+    "packages/runtime/tests/workflow/busy/placesKept.test.ts": {
+      "rust": [
+        "apps/runtime/crates/workflow/src/runs/kept_answers.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/answers.ts",
+        "packages/runtime-conformance/scenarios/holds.ts"
+      ],
+      "owed": "What a restart or a stop leaves waiting for a place, and HandOverHeld. They come with recovery, ResumeTask and HandOverHeld."
+    },
     "packages/runtime/tests/workflow/busy/nothingAtWork.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/busy/giving.rs"],
       "owed": "A worker's own places (R5)."

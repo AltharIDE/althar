@@ -162,7 +162,7 @@ impl Run {
             return Ok(Started::Past);
         }
         // One that waited, for a place or a reset, starts with nothing said yet.
-        let afresh = fresh || state == "held";
+        let afresh = fresh || matches!(state, "held" | "admitted");
         let set = set!("node_attempts";
             "hold_reason" => None::<String>,
             "provider_session_id" => session_id.to_owned(),

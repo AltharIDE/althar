@@ -11,6 +11,13 @@
     },
     {
       "of": [
+        "AnswerStuck"
+      ],
+      "waits": "What follows a lead's turn, and reviews (the runs)",
+      "what": "What is held for a reset goes on at it, and for a cause on this computer once that is gone; a step held for the connection or for something outside, a review's or a settling's, and a message to a task out of usage outside a step, which only the TypeScript runtime left so, don't yet."
+    },
+    {
+      "of": [
         "Interrupt",
         "StopSession"
       ],
@@ -46,7 +53,7 @@
       ],
       "part": "carrying on a step that waited for a place",
       "waits": "The runs",
-      "what": "Nothing of a call: a step the TypeScript runtime left waiting for a place as it was carried on, which is given none until then."
+      "what": "Nothing of a call: a step the TypeScript runtime left waiting for a place as a restart or a stop had it carried on, or a review's or a settling's, which is given none until then."
     },
     {
       "of": [

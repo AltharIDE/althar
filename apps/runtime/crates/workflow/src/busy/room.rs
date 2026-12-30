@@ -209,6 +209,7 @@ pub(super) fn has_room(
         project_id: project.unwrap_or_default(),
         agent: agent.clone(),
         order: asked,
+        how: None,
         since: LAST.to_owned(),
         session_id: None,
     });

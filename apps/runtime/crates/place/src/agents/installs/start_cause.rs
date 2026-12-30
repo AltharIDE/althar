@@ -247,6 +247,13 @@ pub fn cause_known(key: &str) -> bool {
     )
 }
 
+/// As [`cause_gone`], off the threads that answer.
+pub async fn has_gone(base: &Base, key: &str, path: Option<&str>) -> bool {
+    let (key, path) = (key.to_owned(), path.map(str::to_owned));
+    let computer = base.computer.clone();
+    off_thread(move || cause_gone(&key, path.as_deref(), &computer.home)).await
+}
+
 /// Whether a cause the checkout can show is gone: the path in the way is a folder now, or not there. It reads the disk.
 pub fn cause_gone(key: &str, path: Option<&str>, home: &str) -> bool {
     let (Some(kind), Some(path)) = (kind_of_key(key), path) else {

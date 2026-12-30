@@ -62,13 +62,11 @@ pub(super) struct Inner {
     pub sessions: Sessions,
     pub agents: AgentServices,
     pub policies: Policies,
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub services: Services,
     pub checkouts: Checkouts,
     pub changes: Changes,
     pub says: Says,
     pub background: Background,
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub scope: Scope,
     /// What waits for a reset or a connection is to be looked at again.
     pub holds_changed: Queue<()>,
@@ -127,10 +125,12 @@ impl Runs {
         }))
     }
 
-    /// Starts the steps that wait for a place as each gets one, and looks at those held for a checkout, from here on.
+    /// Starts the steps that wait for a place as each gets one, and looks at those held for a checkout, a reset or a cause on
+    /// this computer, from here on.
     pub fn begin(&self) {
         self.starts_steps();
         self.looks_at_held();
+        self.carries_on_held();
     }
 
     /// What the runs stand on calls them back by.

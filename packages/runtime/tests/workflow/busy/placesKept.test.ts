@@ -9,10 +9,12 @@ import { Accounts } from '../../../src/agents/accounts/accounts'
 import { Instance } from '../../../src/store/instance/instance'
 import { whenWords } from '../../../src/agents/accounts/limits'
 import { Plans } from '../../../src/workflow/plans/plans'
+import { Tasks } from '../../../src/workflow/tasks/tasks'
 import { Policies } from '../../../src/policy/policies'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
+import { Runs } from '../../../src/workflow/runs/runs'
 import { Sessions } from '../../../src/sessions/sessions'
 import { atReset, later, onTestClock, repository, runtime, tick, until, withWork } from '../../support/support'
 
@@ -113,6 +115,33 @@ const keptAs = (attemptId: string, output: string | null, place: unknown) =>
     const sql = yield* SqlClient.SqlClient
     const { since } = JSON.parse(output ?? '{}') as { since?: string }
     yield* sql`UPDATE node_attempts SET output = ${JSON.stringify({ place, since })} WHERE id = ${attemptId}`
+  })
+
+/** An agent that can't open a session, while it `fails`. */
+const refusing = (fails: boolean) => (fails ? Promise.reject(new Error('No session for you')) : Promise.resolve())
+
+/** What the person is asked about the task's step, once they are. */
+const askedOf = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [call] = yield* until(
+      sql<{ id: string; payload: string }>`
+        SELECT id, payload FROM attention_requests WHERE task_id = ${taskId} AND kind = 'stuck' AND state = 'open'`,
+      (rows) => rows.length === 1,
+    )
+    return { id: call?.id ?? '', payload: JSON.parse(call?.payload ?? '{}') as Record<string, unknown> }
+  })
+
+/** The card's "Try again": the step on the agent it names, with nothing else picked. */
+const tryAgain = (attentionId: string, agentId: string) =>
+  Effect.gen(function* () {
+    const runs = yield* Runs
+    yield* runs.answerStuck({
+      envelope: yield* Runtime.envelope('attention.answer', { attentionId }),
+      attentionId,
+      answer: { kind: 'retry', agentId },
+      sender: { kind: 'window' },
+    })
   })
 
 const phaseOf = (projectId: string, taskId: string) =>
@@ -225,27 +254,122 @@ describe('a step an earlier Althar kept waiting for a place as the person resume
     }).pipe(Effect.provide(oneAtOnce())),
   )
 
-  it.live('asks again of one the person answered, handed to an agent that can’t start', () =>
-    Effect.gen(function* () {
+  it.live('asks again about the agent it was handed to, where that one can’t start, and tries it again on what was picked', () => {
+    let fails = true
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      yield* started(projectId, 'Hold the place', 'Work on it. [lead:wait]', [{ key: 'implement', agentId: 'opencode' }])
+      const answered = yield* started(projectId, 'Answered', 'Do it. [lead:wait]', [{ key: 'implement', agentId: 'claude-code' }])
+      const waiting = yield* waitingStep(answered.taskId)
+      yield* keptAs(waiting.id, waiting.output, {
+        how: 'answered',
+        info: {
+          step: 'implement',
+          why: 'usage_limit',
+          detail: null,
+          agentId: 'claude-code',
+          model: 'large',
+          provider: 'them',
+          round: 0,
+          open: 0,
+        },
+        answer: { kind: 'retry', agentId: 'codex', model: 'small', effort: 'high' },
+      })
+      const call = yield* askedOf(answered.taskId)
+      assert.deepInclude(call.payload, {
+        step: 'implement',
+        why: 'failed_to_start',
+        agentId: 'codex',
+        model: 'small',
+        effort: 'high',
+        picked: { agentId: 'codex', model: 'small', effort: 'high' },
+      })
+      // Nothing of the last call's, which was Claude Code's.
+      assert.notProperty(call.payload, 'provider')
+      assert.strictEqual((yield* attempts(answered.taskId)).at(-1)?.state, 'waiting_attention')
+      fails = false
+      yield* tryAgain(call.id, 'codex')
+      const [session] = yield* until(
+        sql<{ agentId: string; model: string | null; effort: string | null }>`
+          SELECT agent_id, model, effort FROM provider_sessions WHERE thread_id = ${answered.threadId} AND state <> 'failed'`,
+        (rows) => rows.length === 1,
+      )
+      assert.deepStrictEqual({ ...session }, { agentId: 'codex', model: 'small', effort: 'high' })
+    }).pipe(Effect.provide(oneAtOnce({ each: { codex: { beforeNewSession: () => refusing(fails) } } })))
+  })
+
+  it.live('tells the lead what the person said, though the start it waited for failed', () => {
+    let fails = true
+    return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const projectId = yield* opened
       yield* started(projectId, 'Hold the place', 'Work on it. [lead:wait]', [{ key: 'implement', agentId: 'opencode' }])
       const answered = yield* started(projectId, 'Answered', 'Do it.', [{ key: 'implement', agentId: 'claude-code' }])
       const waiting = yield* waitingStep(answered.taskId)
+      const note = 'Use the second API. [lead:wait]'
       yield* keptAs(waiting.id, waiting.output, {
         how: 'answered',
+        sender: { kind: 'window' },
         info: { step: 'implement', why: 'stalled', detail: null, agentId: 'claude-code', round: 0, open: 0 },
-        answer: { kind: 'retry', agentId: 'codex' },
+        answer: { kind: 'tell', note },
       })
-      const [call] = yield* until(
-        sql<{
-          payload: string
-        }>`SELECT payload FROM attention_requests WHERE task_id = ${answered.taskId} AND kind = 'stuck' AND state = 'open'`,
-        (rows) => rows.length === 1,
+      const call = yield* askedOf(answered.taskId)
+      assert.deepInclude(call.payload, { why: 'failed_to_start', agentId: 'claude-code' })
+      // Theirs in the thread already, for whoever leads it next.
+      const said = sql<{ state: string; senderKind: string }>`
+        SELECT state, sender_kind FROM user_inputs WHERE thread_id = ${answered.threadId} AND body = ${note}`
+      assert.deepStrictEqual(
+        (yield* said).map((row) => ({ ...row })),
+        [{ state: 'queued', senderKind: 'window' }],
       )
-      assert.deepInclude(JSON.parse(call?.payload ?? '{}'), { step: 'implement', why: 'failed_to_start', agentId: 'claude-code' })
-      assert.strictEqual((yield* attempts(answered.taskId)).at(-1)?.state, 'waiting_attention')
-    }).pipe(Effect.provide(oneAtOnce({ each: { codex: { beforeNewSession: () => Promise.reject(new Error('No session for you')) } } }))),
+      fails = false
+      yield* tryAgain(call.id, 'claude-code')
+      const told = yield* until(said, (rows) => rows[0]?.state !== 'queued')
+      assert.strictEqual(told.length, 1)
+    }).pipe(Effect.provide(oneAtOnce({ each: { 'claude-code': { beforeNewSession: () => refusing(fails) } } })))
+  })
+
+  it.live('asks about a step held for a reset whose agent can’t start once it comes', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      yield* started(projectId, 'Hold the place', 'Work on it. [lead:wait]', [{ key: 'implement', agentId: 'opencode' }])
+      const held = yield* started(projectId, 'Held', 'Do it.', [{ key: 'implement', agentId: 'claude-code' }])
+      const waiting = yield* waitingStep(held.taskId)
+      const place = { how: 'reset', agentId: 'claude-code', accountId: null, model: null }
+      yield* keptAs(waiting.id, waiting.output, place)
+      const [other] = yield* sql<{ taskId: string }>`SELECT id AS task_id FROM tasks WHERE title = 'Hold the place'`
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: other?.taskId ?? '' })
+      const call = yield* askedOf(held.taskId)
+      assert.deepInclude(call.payload, { step: 'implement', why: 'failed_to_start', agentId: 'claude-code' })
+    }).pipe(Effect.provide(oneAtOnce({ each: { 'claude-code': { beforeNewSession: () => refusing(true) } } }))),
+  )
+
+  it.live('goes on with what the person had answered, where the task is stopped before its agent started, then resumed', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const tasks = yield* Tasks
+      const projectId = yield* opened
+      yield* started(projectId, 'Hold the place', 'Work on it. [lead:wait]', [{ key: 'implement', agentId: 'opencode' }])
+      const { taskId, threadId } = yield* started(projectId, 'Answered', 'Do it.', [{ key: 'implement', agentId: 'claude-code' }])
+      const waiting = yield* waitingStep(taskId)
+      yield* tasks.stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId })
+      const note = 'Use the second API. [lead:wait]'
+      const place = {
+        how: 'answered',
+        sender: { kind: 'window' },
+        info: { step: 'implement', why: 'stalled', detail: null, agentId: 'claude-code', round: 0, open: 0 },
+        answer: { kind: 'tell', note },
+      }
+      const { since } = JSON.parse(waiting.output ?? '{}') as { since?: string }
+      yield* sql`UPDATE node_attempts SET output = ${JSON.stringify({ place, since, stopped: true })} WHERE id = ${waiting.id}`
+      yield* tasks.resume({ envelope: yield* Runtime.envelope('task.resume', {}), taskId })
+      yield* until(
+        sql<{ state: string }>`SELECT state FROM user_inputs WHERE thread_id = ${threadId} AND body = ${note}`,
+        (rows) => rows.length === 1 && rows[0]?.state !== 'queued',
+      )
+    }).pipe(Effect.provide(oneAtOnce())),
   )
 })
 
