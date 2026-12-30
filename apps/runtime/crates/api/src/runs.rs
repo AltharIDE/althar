@@ -3,16 +3,31 @@
 //! what an agent left running in the background, stopped, cleared and read the same way.
 
 use althar_rt_place::launches::{self, Ref, RefKind, wire_of};
+use althar_rt_workflow::reviews::stop_running::Stops;
 use althar_wire::generated::{
     ClearBackgroundPayload, ClearLaunchPayload, GetRunnableRefsPayload, Launch,
     ListLaunchesPayload, OfferedRefs, OutputText, ReadBackgroundOutputPayload,
     ReadLaunchOutputPayload, RunProjectPayload, StopBackgroundPayload, StopLaunchPayload,
+    StopRunningPayload,
 };
 use althar_wire::server::Answered;
 
 use crate::Asked;
 use crate::commanded::Commanded;
 use crate::errors::{act_failed, read_failed};
+
+/// `StopRunning`: a reviewed pull request's code, and the trust it was given.
+pub async fn stop_running(asked: Commanded<StopRunningPayload>) -> Answered<String> {
+    let services = &asked.services;
+    let stops = Stops {
+        ledger: &services.ledger,
+        instance: asked.instance(),
+        launches: &services.launches,
+        sessions: &services.sessions,
+    };
+    let stopped = stops.stop_running(asked.cause(), &asked.payload.task_id);
+    stopped.await.map_err(asked.failed())
+}
 
 /// `RunProject`.
 pub async fn run_project(asked: Commanded<RunProjectPayload>) -> Answered<Launch> {

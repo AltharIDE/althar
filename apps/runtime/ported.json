@@ -1454,6 +1454,11 @@
       "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
       "owed": "A draft discarded, and one Althar closed while filing or waiting to, are held; drafting, filing and what a lead is told come with code hosts and sessions (R2, R3)."
     },
+    "packages/runtime/tests/workflow/reviews/runIt.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/tests/runs.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts"],
+      "owed": "What is stopped, and a review that runs nothing, are held; running it, its lead trusted with it, and telling that lead come with reviews and leads (R4)."
+    },
     "packages/runtime/tests/workflow/reviews/reviews.test.ts": {
       "rust": ["apps/runtime/crates/workflow/tests/drafts.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
@@ -1968,6 +1973,11 @@
         "apps/runtime/crates/sessions/tests/live/meanwhile.rs",
         "apps/runtime/crates/sessions/tests/live/retrying.rs"
       ]
+    },
+    "packages/runtime/tests/coordinator/taskButtons.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/task_asks.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts"],
+      "owed": "The person's no to a card, and a second press, are held; their yes and what the coordinator's tools move come with those tools."
     },
     "packages/runtime/tests/coordinator/coordinatorIdle.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/tests/live/resting.rs"],
