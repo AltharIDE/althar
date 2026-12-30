@@ -15,6 +15,7 @@ use althar_rt_store::decided_from::{DecidedFrom, Sender};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError, content};
 
+use super::again::Mended;
 use super::queue::unshipped_since;
 use super::records::{Attempt, PUBLISH, Run, UNENDED, current_run};
 use crate::changes::open_change::is_coming;
@@ -38,6 +39,8 @@ pub enum StuckAnswer {
 struct Answer {
     said: Json,
     abandons: bool,
+    /// What it is to send, tried again on a branch mended since.
+    mended: Option<Mended>,
 }
 
 /// A publishing step a stop cut short.
@@ -257,6 +260,9 @@ fn answer(
         touch_card(writing, &call.task)?;
         return Ok(Some((run, None)));
     }
+    if let Some(mended) = &answer.mended {
+        mended.keep(writing, &run)?;
+    }
     // Its card is touched as its step begins again, right after.
     Ok(Some((run, attempt)))
 }
@@ -329,10 +335,12 @@ impl Changes {
             StuckAnswer::Retry(said) => Answer {
                 said,
                 abandons: false,
+                mended: None,
             },
             StuckAnswer::Abandon(said) => Answer {
                 said,
                 abandons: true,
+                mended: None,
             },
             StuckAnswer::Wait => {
                 return Err(ErrorCode::NothingToWaitFor.into());
@@ -378,7 +386,7 @@ impl Inner {
         cause: &Cause,
         said: Envelope,
         sender: Option<Sender>,
-        (attention_id, call, answered): (String, Call, Answer),
+        (attention_id, call, mut answered): (String, Call, Answer),
     ) -> Result<Option<Run>, Failed> {
         self.cut()?;
         let listening = &self.listening;
@@ -395,6 +403,14 @@ impl Inner {
             if coming || threads.iter().any(|thread| listening.going.at_turn(thread)) {
                 let why = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
                 return Err(Failed::Refused(why.into()));
+            }
+        }
+        // What it was to send may not go any more, its lead having mended the branch since: then what waits now does.
+        if !abandons {
+            let task = call.task.clone();
+            let run = listening.read(move |connection| current_run(connection, &task));
+            if let Some(run) = run.await? {
+                answered.mended = listening.mended(&run).await?;
             }
         }
         let system = listening.instance.system_id.clone();

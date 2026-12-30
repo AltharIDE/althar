@@ -314,7 +314,7 @@ impl Listening {
                     let name = open.seen.name();
                     let why = match standing {
                         Standing::Rewritten => format!(
-                            "Nothing went up: {name} has commits this branch no longer does, as after an amend or a rebase. Replace them from its card, or have the lead bring them in, then ship again."
+                            "Nothing went up: {name} has commits this branch no longer does, as after an amend or a rebase. Have the lead bring them in, then ship again."
                         ),
                         _ => format!(
                             "Nothing went up: Althar can’t tell what {name} has. Bring its commits in here, then ship again."
@@ -390,6 +390,51 @@ impl Listening {
             return Err(Failed::Refused(why.into()));
         }
         Ok(())
+    }
+
+    /// The folders whose commit accepted for a Ship, `heads`, can't go up any more, as where the branch was written again since, or
+    /// its lead brought in or redid what the pull request has: that commit isn't on the branch, or not on top of what the pull
+    /// request has.
+    pub(super) async fn overtaken(
+        &self,
+        task_id: &str,
+        heads: &[(String, String)],
+    ) -> Result<Vec<String>, Failed> {
+        let git = &self.git;
+        let mut over = Vec::new();
+        for (id, pinned) in heads {
+            let (task, folder) = (task_id.to_owned(), id.clone());
+            let path = self.read(move |connection| {
+                let path = "SELECT path FROM folders WHERE id = ?1 AND task_id = ?2";
+                first(connection, path, [folder, task], |row| {
+                    row.get::<_, String>(0)
+                })
+            });
+            let path = path.await?.map(PathBuf::from);
+            if let Some(path) = path.filter(|path| path.exists())
+                && !self.is_there(&path, pinned, &[Some("HEAD")]).await
+            {
+                over.push(id.clone());
+            }
+        }
+        for open in self.open_here(task_id).await? {
+            let its = heads.iter().find(|(id, _)| *id == open.folder.id);
+            let Some((id, pinned)) = its.filter(|(id, _)| !over.contains(id)) else {
+                continue;
+            };
+            let path = open.folder.path.as_path();
+            let Standing::Ahead { from, .. } = self.standing_of(&open).await?.1 else {
+                continue;
+            };
+            let mut goes = self.is_there(path, pinned, &[Some(&from)]).await;
+            for accepted in self.memory.as_credited(pinned).await {
+                goes = goes || git.is_under(path, &from, &accepted).await;
+            }
+            if !goes {
+                over.push(id.clone());
+            }
+        }
+        Ok(over)
     }
 
     /// Lets go of what held the task's worktrees for Ship, up to what was shipped: what was committed since waits on, held from

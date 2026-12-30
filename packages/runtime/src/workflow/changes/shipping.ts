@@ -1212,7 +1212,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           return yield* new ToolRefused({
             message:
               here.kind === 'rewritten'
-                ? `Nothing went up: ${nameOf(seen)} has commits this branch no longer does, as after an amend or a rebase. Replace them from its card, or have the lead bring them in, then ship again.`
+                ? `Nothing went up: ${nameOf(seen)} has commits this branch no longer does, as after an amend or a rebase. Have the lead bring them in, then ship again.`
                 : `Nothing went up: Althar can’t tell what ${nameOf(seen)} has. Bring its commits in here, then ship again.`,
           })
         }
@@ -1230,6 +1230,35 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         went.push({ where: nameOf(seen), count, url: seen.url, change: named?.name ?? null })
       }
       return went
+    })
+
+  /**
+   * The folders whose commit accepted for a Ship can't go up any more, as where the branch was written again since, or its lead
+   * brought in or redid what the pull request has: that commit isn't on the branch, or not on top of what the pull request has.
+   */
+  const overtaken = (taskId: string, heads: Readonly<Record<string, string>>) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const over = new Set<string>()
+      for (const [id, pinned] of Object.entries(heads)) {
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE id = ${id} AND task_id = ${taskId}`
+        if (folder === undefined || !existsSync(folder.path)) continue
+        if (!(yield* behindAny(folder.path, yield* asCredited(pinned), ['HEAD']))) over.add(id)
+      }
+      for (const link of yield* linksOf(taskId)) {
+        if (link.listening !== 1) continue
+        const seen = yield* decodeSnapshot(link.snapshot)
+        if (seen.state !== 'open') continue
+        const folder = yield* worktreeOf(taskId, seen.url)
+        const pinned = folder === undefined ? undefined : heads[folder.id]
+        if (folder === undefined || pinned === undefined || over.has(folder.id) || !existsSync(folder.path)) continue
+        const here = yield* aheadOf(folder.path, null, [yield* sentTo(link.projectId, seen.url), seen.headSha])
+        if (here.kind !== 'ahead') continue
+        const accepted = yield* asCredited(pinned)
+        const goes = (yield* behindAny(folder.path, accepted, [here.from])) || (yield* behindAny(folder.path, [here.from], accepted))
+        if (!goes) over.add(folder.id)
+      }
+      return [...over]
     })
 
   /**
@@ -1858,6 +1887,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     remotesOf,
     sendBaseOnly,
     settleIfDone,
+    overtaken,
     shipToOpen,
     unshippedOf,
     unshippedWhole,
