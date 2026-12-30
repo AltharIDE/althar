@@ -183,7 +183,7 @@ class Command(unittest.TestCase):
 
     def run_main(self, *args):
         """What it printed, the code it exited with, and the calls it made of each way to run."""
-        ways = {name: mock.Mock() for name in ('cascade', 'cut', 'after')}
+        ways = {name: mock.Mock() for name in ('cascade', 'cut', 'released', 'after')}
         environment = dict(GITHUB_REPOSITORY='owner/repo', DEFAULT_BRANCH='main', GITHUB_WORKFLOW='cascade')
         with mock.patch.multiple(module, **ways), mock.patch.dict('os.environ', environment), \
                 mock.patch('sys.argv', ['cascade.py', *args]), contextlib.redirect_stdout(io.StringIO()) as printed, \
@@ -200,6 +200,8 @@ class Command(unittest.TestCase):
                          ('', 0, {'cascade': [mock.call('owner/repo', 'release/0.10', 'main', 'cascade')]}))
         self.assertEqual(self.run_main('--cut', 'release/0.11', '--at', 'v0.11.0'),
                          ('', 0, {'cut': [mock.call('owner/repo', 'release/0.11', 'v0.11.0', 'main', 'cascade')]}))
+        self.assertEqual(self.run_main('--released', 'v0.11.0'),
+                         ('', 0, {'released': [mock.call('owner/repo', 'v0.11.0', 'main', 'cascade')]}))
         self.assertEqual(self.run_main('--pull', '7'), ('', 0, {'after': [mock.call('owner/repo', 7, 'main', 'cascade')]}))
 
     def test_a_cut_needs_where_to_cut_it(self):
@@ -218,7 +220,7 @@ class Command(unittest.TestCase):
                 self.assertRaises(SystemExit) as exited:
             runpy.run_path(SCRIPT, run_name='__main__')
         self.assertEqual(exited.exception.code, 2)
-        self.assertIn('one of the arguments --from --pull --cut is required', said.getvalue())
+        self.assertIn('one of the arguments --from --pull --cut --released is required', said.getvalue())
 
 
 class Expected(unittest.TestCase):
@@ -745,6 +747,44 @@ class Cutting(Repository):
             module.cut('owner/repo', 'release/0.10', 'v0.11.0', 'main', 'cascade')
         with self.assertRaisesRegex(module.Failed, 'not a release branch'):
             module.cut('owner/repo', 'release/next', 'v0.11.0', 'main', 'cascade')
+
+    def released(self, tag):
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            module.released('owner/repo', tag, 'main', 'cascade')
+        return printed.getvalue()
+
+    def test_a_published_release_cuts_its_branch_at_its_tag(self):
+        for tag, branch in (('v0.11.0', 'release/0.11'), ('host-v0.3.0', 'release/host-0.3')):
+            self.run_git('tag', tag, 'origin/main')
+            at = self.tip('main')
+            # Main has moved on by the time it is published.
+            self.on('main', {f'{tag}.ts': TWO}, 'Later work')
+            self.released(tag)
+            self.assertEqual(self.tip(branch), at)
+            self.assertNotEqual(self.tip('main'), at)
+
+    def test_a_published_release_reroutes_the_cascades_past_its_branch(self):
+        self.on('release/0.10', {'app.ts': TWO}, 'Fix two')
+        self.cascade('release/0.10')
+        (old,) = self.pulls
+        self.run_git('tag', 'v0.11.0', 'origin/main')
+        self.released('v0.11.0')
+        self.assertEqual(self.disarmed, [(old, None)])
+        self.assertEqual(self.pulls[old]['state'], 'CLOSED')
+        self.assertEqual(self.read('origin/release/0.11', 'app.ts'), TWO.strip())
+
+    def test_a_published_patch_leaves_its_branch_as_it_is(self):
+        self.run_git('tag', 'v0.10.1', 'origin/main')
+        self.on('release/0.10', {'app.ts': TWO}, 'Fix two')
+        at = self.tip('release/0.10')
+        self.assertEqual(self.released('v0.10.1'), 'release/0.10 exists already.\n')
+        self.assertEqual(self.tip('release/0.10'), at)
+
+    def test_a_release_that_is_no_version_cuts_nothing(self):
+        for tag in ('v0.11.0-beta.1', 'v0.11', 'nightly', 'other-v0.11.0'):
+            self.assertIn('no branch to cut', self.released(tag))
+        self.assertFalse(module.remote('release/0.11'))
+
 
 if __name__ == '__main__':
     unittest.main()
