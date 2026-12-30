@@ -211,11 +211,15 @@ describe('a call its agent named in more than one way', () => {
 
   it('reads a command given word by word with each word whole', () => {
     const bash = (command: ReadonlyArray<string>) => ({ title: 'Print it', kind: 'execute', input: { command }, meta: claude('Bash') })
-    const decided = (command: ReadonlyArray<string>) => decide(requestSaid('meta', [bash(command), notes({}), {}]), neverDeploy).verdict
-    assert.strictEqual(decided(['printf', '%s', 'hello; npm publish']), 'ask')
-    assert.strictEqual(decided(['printf', '%s', "it's; npm publish"]), 'ask')
-    assert.strictEqual(decided(['npm', 'publish']), 'deny')
-    assert.strictEqual(decided(['bash', '-lc', 'npm publish']), 'deny')
+    // Windows' rules read a line with its backslashes as folders' separators too.
+    for (const platform of ['linux', 'win32'] as const) {
+      const decided = (command: ReadonlyArray<string>) =>
+        decide(requestSaid('meta', [bash(command), notes({}), {}]), { ...neverDeploy, platform }).verdict
+      assert.strictEqual(decided(['printf', '%s', 'hello; npm publish']), 'ask')
+      assert.strictEqual(decided(['printf', '%s', "it's; npm publish"]), 'ask')
+      assert.strictEqual(decided(['npm', 'publish']), 'deny')
+      assert.strictEqual(decided(['bash', '-lc', 'npm publish']), 'deny')
+    }
   })
 
   it('says it changed where what changed gives it no second name', () => {
