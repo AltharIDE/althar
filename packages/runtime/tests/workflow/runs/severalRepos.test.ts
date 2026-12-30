@@ -247,7 +247,7 @@ describe('a task of several repositories', () => {
     const held = sql<{ name: string }>`
       SELECT b.display_name AS name FROM folders w JOIN repository_bindings b ON b.id = w.binding_id
       WHERE w.task_id = ${task.taskId} AND w.held_at IS NOT NULL ORDER BY name`
-    return { ...task, call: call?.id ?? '', on, held: Effect.map(held, (rows) => rows.map((one) => one.name)) }
+    return { ...task, access, call: call?.id ?? '', on, held: Effect.map(held, (rows) => rows.map((one) => one.name)) }
   })
 
   /** api and web on the fake GitHub, which refuses to open web's pull request. */
@@ -281,6 +281,20 @@ describe('a task of several repositories', () => {
       assert.deepStrictEqual(yield* runsOf(task.taskId), [{ state: 'succeeded' }])
       assert.deepStrictEqual(yield* task.held, ['api', 'web'])
       yield* changes.publishLeft(task.taskId)
+      assert.strictEqual(task.on('api'), 'Retry')
+    }).pipe(Effect.provide(withQueries({}, service)))
+  })
+
+  it.live('asks the person before its lead pushes what it committed while its publishing waited on them', () => {
+    const { folder, bares, service } = refusesWeb()
+    return Effect.gen(function* () {
+      const task = yield* refusedInOne(bares, folder)
+      const push = callTool(task.access, 'push_to_pull_request', {})
+      assert.include(yield* push, "It doesn't go up by itself: The task's own publishing isn't done yet.")
+      assert.strictEqual(task.on('api'), 'Retry')
+      // Stopped too, the run still has it to send.
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: task.taskId })
+      assert.include(yield* push, 'Already asked the person to push 1 commit')
       assert.strictEqual(task.on('api'), 'Retry')
     }).pipe(Effect.provide(withQueries({}, service)))
   })
