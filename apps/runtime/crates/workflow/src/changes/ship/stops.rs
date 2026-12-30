@@ -401,7 +401,8 @@ impl Inner {
             move |turns| async move {
                 turns.claim(&wake);
                 // Changed before it could be woken, it looks again at once.
-                if !matches!(inner.goes_as_far(&run, &["merge"]).await, Ok(true)) {
+                let goes = turns.round(inner.goes_as_far(&run, &["merge"]));
+                if !matches!(goes.await, Ok(true)) {
                     wake.offer(());
                 }
                 let every = Duration::from_millis(inner.listening.every as u64);

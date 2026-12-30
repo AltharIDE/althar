@@ -28,6 +28,9 @@ pub const OVER: [&str; 2] = ["succeeded", "succeeded"];
 pub const SAID: &str =
     "SELECT content ->> '$.summary' FROM thread_items WHERE kind = 'step_result' ORDER BY sequence";
 const HELD: &str = "SELECT count(*) FROM folders WHERE held_at IS NOT NULL";
+/// A Ship at its publishing still, as a stop leaves it, whatever this one said of the write that failed.
+const LEFT: &str = "DELETE FROM attention_requests;
+    UPDATE node_attempts SET state = 'running' WHERE state = 'waiting_attention'";
 const CALLS: &str =
     "SELECT payload ->> '$.why' FROM attention_requests WHERE kind = 'stuck' AND state = 'open'";
 const LINES: &str =
@@ -198,10 +201,7 @@ async fn stopped_at_any_step_it_carries_on_and_nothing_goes_twice() {
         on.stops_at(at);
         on.ship("push").await.unwrap();
         on.goes_on();
-        // As the stop left it: at its publishing still, whatever this one said of the write that failed.
-        on.stage.run(
-            "DELETE FROM attention_requests; UPDATE node_attempts SET state = 'running' WHERE state = 'waiting_attention'",
-        );
+        on.stage.run(LEFT);
         on.restarts(true).await;
         assert_eq!(on.opened().len(), 2, "{at}");
         assert_eq!(
@@ -263,10 +263,9 @@ async fn crashed_on_twice_in_a_row_it_needs_the_person() {
     let mut on = Ready::planned().await;
     on.stops_at("INSERT ON external_links");
     on.ship("push").await.unwrap();
-    let left = "DELETE FROM attention_requests; UPDATE node_attempts SET state = 'running' WHERE state = 'waiting_attention'";
-    on.stage.run(left);
+    on.stage.run(LEFT);
     on.restarts(true).await;
-    on.stage.run(left);
+    on.stage.run(LEFT);
     on.restarts(true).await;
     assert_eq!(on.stage.column::<String>(CALLS), ["restarted"]);
     on.goes_on();
@@ -316,4 +315,75 @@ async fn a_folder_on_another_branch_or_moved_back_sends_nothing() {
     let _ = on.ship("push").await;
     assert_eq!(on.there(BRANCH), theirs);
     assert_eq!(on.stage.one::<i64>(HELD), 1);
+}
+
+#[tokio::test]
+async fn stopped_as_it_goes_to_the_open_one_its_commits_go_once_and_are_said_once() {
+    for at in [
+        "UPDATE ON repository_changes",
+        "UPDATE OF held_at ON folders",
+        "UPDATE OF state ON tasks",
+        "UPDATE OF state ON runs",
+    ] {
+        let mut on = Ready::held().await;
+        on.stops_at(at);
+        on.ship("push").await.unwrap();
+        on.goes_on();
+        on.stage.run(LEFT);
+        // More is committed before Althar starts again: it isn't what was pressed on.
+        let pressed = head(&on.work, "HEAD");
+        on.commits("d.txt", "four");
+        on.restarts(true).await;
+        assert_eq!(on.there(BRANCH), pressed, "{at}: {:?}", on.stage.lines());
+        assert_eq!(on.stage.column::<String>(RUNS), OVER, "{at}");
+        // How many went isn't known where they are on the host already.
+        let shipped = on.stage.column::<String>(SAID).into_iter();
+        let shipped = shipped.filter(|line| line.starts_with("Shipped"));
+        assert_eq!(shipped.count(), 1, "{at}");
+        assert_eq!(on.opened().len(), 1, "{at}");
+    }
+}
+
+#[tokio::test]
+async fn each_change_of_several_ships_in_turn_with_a_pull_request_of_its_own() {
+    let on = Ready::new().await.with_plan("");
+    on.changes_web();
+    on.stage.run("UPDATE folders SET name = CASE id WHEN 'ws_00000000000000000000000000000001' THEN 'api' ELSE 'web' END");
+    on.holds();
+    // One pressed goes alone.
+    on.ships(Some("web"), route("push")).await.unwrap();
+    let opened: Vec<_> = on.opened().into_iter().map(|one| one.url).collect();
+    assert!(
+        matches!(&opened[..], [one] if one.contains("/web/")),
+        "{opened:?} {:?}",
+        on.stage.lines()
+    );
+    on.stage.later(5).await;
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    on.ship("push").await.unwrap();
+    on.stage.later(5).await;
+    assert_eq!(on.opened().len(), 2, "{:?}", on.stage.lines());
+    let none = on.ships(Some("nothing"), route("push")).await.unwrap_err();
+    assert!(is_refused(none, ShipRefusal::Nothing));
+}
+
+#[tokio::test]
+async fn what_only_brings_the_base_in_goes_as_it_is_with_no_run() {
+    let on = Ready::new().await.with_plan("");
+    on.open().await.unwrap();
+    let theirs = on.root.path().join("theirs");
+    git(on.root.path(), &["clone", "-q", "remote.git", "theirs"]);
+    commit(&theirs, "main.txt", "main went on");
+    git(&theirs, &["push", "-q", "origin", "main"]);
+    let remote = on.remote.to_str().unwrap();
+    git(
+        &on.work,
+        &["fetch", "-q", remote, "main:refs/remotes/origin/main"],
+    );
+    git(&on.work, &["merge", "-q", "--no-edit", "origin/main"]);
+    on.holds();
+    on.ship("push").await.unwrap();
+    assert_eq!(on.there(BRANCH), head(&on.work, "HEAD"));
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded"]);
+    assert_eq!(on.stage.one::<i64>(HELD), 0);
 }

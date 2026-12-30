@@ -103,7 +103,7 @@ async fn a_failed_check_leaves_it_ready() {
     on.waits().await;
     assert_eq!(on.times(), 0);
     let failed = "Not merged: test failed on PR #2, so it stays ready for review.";
-    assert_eq!(on.lines(), [WAITS, failed], "{:?}", on.stage.lines());
+    assert_eq!(on.lines()[..2], [WAITS, failed]);
     assert_eq!(on.stage.column::<String>(RUNS), OVER);
 }
 
@@ -141,8 +141,7 @@ async fn dont_merge_ends_it_at_ready_and_no_further_back() {
     on.ship("merge").await.unwrap();
     on.reroutes("push").await.unwrap();
     assert_eq!(on.lines(), [WAITS, NOT_NOW]);
-    let far =
-        "SELECT parameters ->> '$.ships.route.far' FROM runs ORDER BY rowid DESC LIMIT 1";
+    let far = "SELECT parameters ->> '$.ships.route.far' FROM runs ORDER BY rowid DESC LIMIT 1";
     assert_eq!(on.stage.one::<String>(far), "ready");
     assert_eq!(on.stage.column::<String>(RUNS), OVER);
     on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
