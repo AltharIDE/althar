@@ -202,6 +202,8 @@ export class Changes extends Context.Service<
       ReadonlyArray<{ readonly where: string; readonly count: number; readonly url: string; readonly change: string | null }>,
       unknown
     >
+    /** A commit of a task's folder as it is on its branch now: it, or what crediting made of it; refused where it was written again since. */
+    acceptedHead(taskId: string, path: string, pinned: string): Effect.Effect<string, unknown>
     /**
      * The folders whose commit accepted for a Ship, `heads`, can't go up any more: their branch was written again since, or
      * brought in what their pull request has.
@@ -1970,6 +1972,7 @@ export class Changes extends Context.Service<
           ),
         holds: (taskId) => provide(holdsOf(taskId)),
         shipToOpen: (taskId, only, heads) => provide(locked(taskId)(shipToOpen(taskId, true, only, heads))),
+        acceptedHead: (taskId, path, pinned) => provide(acceptedHead(taskId, path, pinned)),
         overtaken: (taskId, heads) => provide(overtaken(taskId, heads)),
         waitingChanges: (taskId, change) => provide(waitingChanges(taskId, change)),
         aheadOfOpen: (taskId) => provide(shipToOpen(taskId, false)),

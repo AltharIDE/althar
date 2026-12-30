@@ -280,8 +280,17 @@ impl Listening {
         pinned: &str,
     ) -> Result<String, Failed> {
         let on = format!("refs/heads/{branch}");
+        self.accepted_on(path, &on, pinned).await
+    }
+
+    /// The same of what its folder has checked out.
+    pub(super) async fn still_on(&self, path: &Path, pinned: &str) -> Result<String, Failed> {
+        self.accepted_on(path, "HEAD", pinned).await
+    }
+
+    async fn accepted_on(&self, path: &Path, on: &str, pinned: &str) -> Result<String, Failed> {
         for head in self.memory.as_credited(pinned).await.into_iter().rev() {
-            if self.git.is_under(path, &head, &on).await {
+            if self.git.is_under(path, &head, on).await {
                 return Ok(head);
             }
         }

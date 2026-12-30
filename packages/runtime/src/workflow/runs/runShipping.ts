@@ -47,6 +47,7 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from '../../store/plans/parameters'
+import { taskWorker } from '../../store/plans/workerExecution'
 import { backFirst } from '../../workspace/workers/workerPush'
 import { newRun } from '../../store/records/runStates'
 import type { Sessions } from '../../sessions/sessions'
@@ -423,6 +424,33 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         heads[folder.id] = yield* commitOf(folder.path, 'HEAD')
       }
       return heads
+    })
+
+  /**
+   * What each of the task's worktrees is at as the person presses, read before the press waits for its turn, behind a round or
+   * a host slow to answer: what is committed meanwhile is for their next. One that can't be read says so once it is the press's
+   * turn. None for a task whose lead works on a worker: its work comes back here only once the press asks for it.
+   */
+  const headsAtPress = (taskId: string) =>
+    Effect.gen(function* () {
+      const heads: Record<string, string> = {}
+      if ((yield* taskWorker(taskId)) !== null) return heads
+      for (const folder of yield* worktreesOf(taskId)) {
+        const head = yield* Effect.option(commitOf(folder.path, 'HEAD'))
+        if (Option.isSome(head)) heads[folder.id] = head.value
+      }
+      return heads
+    })
+
+  /** `heads`, none past what the person `pressed` on. One written again since isn't what they pressed on: they look again. */
+  const upToPress = (taskId: string, pressed: Readonly<Record<string, string>>, heads: Readonly<Record<string, string>>) =>
+    Effect.gen(function* () {
+      const upTo: Record<string, string> = { ...heads }
+      for (const folder of yield* worktreesOf(taskId)) {
+        const [at, now] = [pressed[folder.id], heads[folder.id]]
+        if (at !== undefined && now !== undefined && at !== now) upTo[folder.id] = yield* changes.acceptedHead(taskId, folder.path, at)
+      }
+      return upTo
     })
 
   /** Read the stored parameters: parts and accepted endpoints may have changed since this run was admitted. */
@@ -820,8 +848,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
     const reviewOnly = options.reviewOnly === true
     const openDraft = options.openDraft === true
     const acceptStopped = options.acceptStopped === true
-    return oneRound(
-      taskId,
+    const inTurn = (at: Readonly<Record<string, string>>) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const [task] = yield* sql<{ state: string; projectId: ProjectId; archived: string | null; threadId: string }>`
@@ -940,7 +967,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         // skipped from the start, as a reviewer after the merge skips them, and it goes up at once, with nothing owed after.
         const kept = route === undefined ? undefined : { review: route.review && !baseOnly && reviewsBeforeShip(plan), far: route.far }
         // What each change was at as the person pressed: one that ships after another goes no further than that.
-        const pressed = { ...(yield* shipHeads(taskId, groups.length === 0 ? undefined : groups.flat())), ...options.queuedHeads }
+        const now = yield* shipHeads(taskId, groups.length === 0 ? undefined : groups.flat())
+        const pressed = { ...(yield* upToPress(taskId, at, now)), ...options.queuedHeads }
         const headsOf = (folders: ReadonlyArray<string>) =>
           Object.fromEntries(Object.entries(pressed).filter(([folder]) => folders.includes(folder)))
         const seen =
@@ -1050,8 +1078,9 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           yield* conclude(current)
         else yield* review(current, 0)
         return current
-      }),
-    )
+      })
+    const pressedAt = reviewOnly ? Effect.succeed({}) : options.at === undefined ? headsAtPress(taskId) : Effect.succeed(options.at)
+    return Effect.flatMap(pressedAt, (at) => oneRound(taskId, inTurn(at)))
   }
 
   /** The changes still to ship aren't: their task's thread says which still wait, once, and no restart takes them up again. */
@@ -1688,6 +1717,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
     readonly url?: string
   }) =>
     Effect.gen(function* () {
+      const at = yield* headsAtPress(input.taskId)
       // What its lead did on its worker comes back first: what waits is read from the workspace's copy, and goes up and merges.
       yield* provide(backFirst(input.taskId))
       const open = (yield* changes.ofTask(input.taskId)).filter(
@@ -1704,6 +1734,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       if (input.how === 'review' && waits)
         return yield* Effect.asVoid(
           ship(input.taskId, input.envelope.actorId, {
+            at,
             route: { review: true, far: 'merge' },
             onlyChange: input.url === undefined ? undefined : yield* changeAt(input.taskId, stacks[0]?.folderId ?? null),
           }),
@@ -1713,7 +1744,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       if (open.length === 1 && open[0]?.headSha !== input.head) return yield* new ChangedSinceSeen({ taskId: input.taskId })
       if (waits) for (const one of open) yield* mergeReviews.owe(input.taskId, one.url, marks)
       if (waits) {
-        const heads = yield* shipHeads(input.taskId, folders)
+        const heads = yield* upToPress(input.taskId, at, yield* shipHeads(input.taskId, folders))
         yield* changes.shipToOpen(input.taskId, folders, heads)
         yield* changes.releaseHolds(input.taskId, 'shipped', folders, heads)
       }

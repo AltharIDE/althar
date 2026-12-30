@@ -8,10 +8,12 @@ use althar_connectors::errors::Reason;
 use althar_connectors::model::CheckState;
 use althar_connectors::testing::{FakeFailure, MergedHow, WaitsFor};
 use althar_kit::errors::ShipRefusal;
+use althar_rt_workflow::changes::ship::MergeHow;
 use futures_util::FutureExt as _;
 use tokio::sync::Semaphore;
 
 use crate::opening::{BRANCH, NEXT, Ready};
+use crate::pushing::head;
 use crate::shipping::{OVER, RUNS, is_refused, route};
 use crate::shipping_far::{NOT_NOW, WAITS, requires, requires_on};
 use crate::stage::{TASK, check, person};
@@ -291,3 +293,33 @@ async fn what_is_committed_while_the_host_opens_the_next_stays_here() {
     assert_eq!(on.stage.one::<i64>(held), 1);
     assert_ne!(on.there(BRANCH), on.there(NEXT));
 }
+
+#[tokio::test]
+async fn what_is_committed_as_the_press_waits_for_a_look_stays_and_waits_for_the_next() {
+    for now in [false, true] {
+        let (on, held) = held().await;
+        let (pressed, seen) = (head(&on.work, "HEAD"), on.there(BRANCH));
+        held.holds("change");
+        on.stage.changes.refresh(TASK);
+        held.is_asked().await;
+        let pressing = async {
+            match now {
+                true => on.merges_waiting(MergeHow::Now, &seen).await.unwrap(),
+                false => on.ship("push").await.unwrap(),
+            }
+        };
+        tokio::pin!(pressing);
+        // Behind the look, which has the task's lock while its host answers.
+        let a_while = std::time::Duration::from_secs(2);
+        assert!(tokio::time::timeout(a_while, &mut pressing).await.is_err());
+        on.commits("d.txt", "four");
+        held.lets_go();
+        pressing.await;
+        assert_eq!(on.there(BRANCH), pressed, "{now}");
+        assert_eq!(on.stage.one::<i64>(HOLDS), 1, "{now}");
+        assert_eq!(on.asked("merge"), usize::from(now));
+    }
+}
+
+/// How many folders wait for Ship.
+const HOLDS: &str = "SELECT count(*) FROM folders WHERE held_at IS NOT NULL";

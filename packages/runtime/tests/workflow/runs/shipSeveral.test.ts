@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -180,6 +180,57 @@ const byHand = (path: string, message: string, minutes = 10) => {
   git(path, ...AS, 'commit', '-q', '--amend', '--no-edit', '--date', at)
   return git(path, 'rev-parse', 'HEAD')
 }
+
+/** What Althar asks git from here until it stops, as git itself writes it down. */
+const tracesGit = () => {
+  const folder = mkdtempSync(join(tmpdir(), 'althar-trace-'))
+  process.env['GIT_TRACE2_EVENT'] = folder
+  return {
+    /** Whether git has answered something asked of `what`. */
+    over: (what: string) =>
+      readdirSync(folder)
+        .map((file) => readFileSync(join(folder, file), 'utf8'))
+        .some((said) => said.includes('"event":"atexit"') && said.includes(`"${what}`)),
+    stops: () => {
+      delete process.env['GIT_TRACE2_EVENT']
+    },
+  }
+}
+
+describe('a Ship that waits for its turn', () => {
+  it.live('sends what the person pressed on, and nothing committed while it waited', () => {
+    const gate = { asked: Deferred.makeUnsafe<void>(), goes: Deferred.makeUnsafe<void>(), holds: false }
+    const { working, bare, github } = onGitHubThat((method) =>
+      gate.holds && method === 'repository'
+        ? Effect.andThen(Deferred.succeed(gate.asked, undefined), Deferred.await(gate.goes))
+        : Effect.void,
+    )
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      commitIn(task.path, 'retry.txt', 'Retry twice')
+      yield* held(task.taskId)
+      gate.holds = true
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* Deferred.await(gate.asked)
+      // Pressed again as the first goes up, and one more commit made while that press waits for its turn.
+      commitIn(task.path, 'retry.txt', 'Retry three times')
+      const asked = tracesGit()
+      const again = yield* Effect.forkChild(ship(task.taskId, { review: false, far: 'push' }))
+      yield* until(
+        Effect.sync(() => asked.over('HEAD')),
+        (over) => over,
+      )
+      asked.stops()
+      commitIn(task.path, 'retry.txt', 'Retry for ever')
+      gate.holds = false
+      yield* Deferred.succeed(gate.goes, undefined)
+      yield* Fiber.join(again)
+      yield* shipped(task.taskId, 2)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), 'Retry three times')
+      assert.isNotNull((yield* foldersOf(task.taskId))[0]?.held)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+})
 
 describe('what a lead left, sent by itself', () => {
   it.live('lets go of the hold of a change with nothing left to send, and of no other', () => {
