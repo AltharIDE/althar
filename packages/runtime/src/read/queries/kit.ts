@@ -84,6 +84,11 @@ export const WorktreeDetails = Context.Reference<boolean>('@althar/runtime/Queri
 export interface Shown {
   readonly read: ReadonlyArray<BoardSnapshot['tasks'][number]>
   readonly json: string
+  /**
+   * When the clock alone moves the card next, as this one was worked out (kit/git/standsOn.ts): with the card, as what is kept
+   * of it may be another's by when it is asked, or no one's. Null where nothing it read turns on the time, or it isn't kept.
+   */
+  readonly turnsAt: number | null
 }
 
 /** The places as cards read them, with the workspace's worker each holder runs on, by its place in `holders`; none for here. */

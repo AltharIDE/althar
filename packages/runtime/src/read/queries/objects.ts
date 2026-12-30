@@ -20,7 +20,7 @@ import { contentOf } from '../../store/threads/itemContent'
 import type { ThreadChange } from './feed'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
-import type { QueriesKit, Store } from './kit'
+import type { QueriesKit, Shown, Store } from './kit'
 import type { Queries } from './queries'
 
 /*
@@ -265,27 +265,26 @@ export interface CardRow {
  * as a board reads it, so one that came out other than the watcher last said, moved by what no change says, is said again.
  */
 export const taskCard =
-  (deviceId: string, { cardSeen, turnsAt }: Pick<Cards, 'cardSeen' | 'turnsAt'>) =>
+  (deviceId: string, { cardSeen }: Pick<Cards, 'cardSeen'>) =>
   (row: CardRow, at: number, calls: ReadonlyArray<{ readonly call: BoardCall }>) =>
-    Effect.map(cardSeen(row), (shown) => cardOfRow(deviceId, turnsAt, row, at, calls, shown.read[0]))
+    Effect.map(cardSeen(row), (shown) => cardOfRow(deviceId, row, at, calls, shown))
 
 /** The same, for a read a screen opens on: its card at once, as last written, with no word from git (`Cards.atOnce`). */
 export const taskCardAtOnce =
-  (deviceId: string, { atOnce, turnsAt }: Pick<Cards, 'atOnce' | 'turnsAt'>) =>
+  (deviceId: string, { atOnce }: Pick<Cards, 'atOnce'>) =>
   (
     row: CardRow & { readonly view: string | null; readonly keptAt: string | null },
     at: number,
     calls: ReadonlyArray<{ readonly call: BoardCall }>,
   ) =>
-    Effect.map(atOnce(row), ([task]) => cardOfRow(deviceId, turnsAt, row, at, calls, task))
+    Effect.map(atOnce(row), (shown) => cardOfRow(deviceId, row, at, calls, shown))
 
 const cardOfRow = (
   deviceId: string,
-  turnsAt: Cards['turnsAt'],
   row: CardRow,
   at: number,
   calls: ReadonlyArray<{ readonly call: BoardCall }>,
-  task: BoardSnapshot['tasks'][number] | undefined,
+  { read: [task], turnsAt }: Pick<Shown, 'read' | 'turnsAt'>,
 ) =>
   cardObject({
     id: row.id,
@@ -293,7 +292,7 @@ const cardOfRow = (
     at,
     task,
     calls: calls.filter((one) => one.call.taskId === row.id).map((one) => one.call),
-    turnsAt: turnsAt(row.id),
+    turnsAt,
     deviceId,
   })
 
