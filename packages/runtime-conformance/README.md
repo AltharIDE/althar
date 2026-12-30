@@ -14,7 +14,7 @@ From `packages/runtime-conformance`:
 | `bun run check` | Format, type-aware lint and type checks |
 | `bun run test:coverage` | Everything, with the coverage gate |
 
-`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists, and none that starts on an empty profile, which it doesn't open: CI holds it to those. The TypeScript runtime and the fake agent are built from the sources before the tests.
+`ALTHAR_RUNTIME_REFERENCE` names what it is held to instead of the TypeScript runtime, and `ALTHAR_SCENARIO_TIMES=10` runs each scenario so many times, and `ALTHAR_SCENARIOS_PART=2/3` the second of three parts of them. `ALTHAR_SCENARIOS_SERVED=1` runs only the scenarios whose calls the Rust runtime serves, by what [`owed.json`](../../apps/runtime/owed.json) still lists, and none that starts on an empty profile, which it doesn't open: CI holds it to those. The TypeScript runtime and the fake agent are built from the sources before the tests.
 
 ## What a runtime needs
 
