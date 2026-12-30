@@ -37,7 +37,9 @@ import type { Live } from '../store/instance/live'
 import { composeEnvOf, WORK, workOf } from '../kit/machine/machine'
 import { type Permissions, type RequestContext, moveSession } from '../policy/permissions/permissions'
 import type { Policies } from '../policy/policies'
-import { processes, treeOf } from '../kit/machine/ports'
+import { listProcesses } from '../kit/machine/machine'
+import { treeOf } from '../kit/machine/ports'
+import { type Seen, seenIn } from '../kit/machine/stopping'
 import { guardEnv, guardHolds } from '../policy/rules/pushGuard'
 import type { Questions } from '../policy/permissions/questions'
 import type { Setups } from '../workspace/launches/setups'
@@ -144,10 +146,10 @@ export interface SessionConnectionsDependencies {
   /** Starts an agent again on what the person said as the last one stopped, where they haven't stopped the thread `since`. */
   readonly startOnWhatWasSaid: (threadId: string, since: number) => Effect.Effect<void>
   readonly stopGrace: Duration.Duration
-  readonly stopTrees: (running: Running, trees: ReadonlyArray<ReadonlyArray<number>>) => Effect.Effect<void>
+  readonly stopTree: (running: Running, tree: ReadonlyArray<Seen>) => Effect.Effect<boolean>
   readonly threads: Map<string, Running>
   readonly toolServer: ToolServer['Service']
-  readonly treeOfLeft: (running: Running, left: LeftRunning) => Effect.Effect<readonly number[]>
+  readonly treeOfLeft: (running: Running, left: LeftRunning) => Effect.Effect<ReadonlyArray<Seen> | null>
   readonly wakeFor: Duration.Duration
 }
 
@@ -253,7 +255,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     signInFault,
     skillsConfig,
     stopGrace,
-    stopTrees,
+    stopTree,
     threads,
     toolServer,
     treeOfLeft,
@@ -1616,11 +1618,18 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Effect.gen(function* () {
           const pid = running.connection.process?.pid
           if (pid !== undefined && process.platform !== 'win32') {
-            const descendants = [...treeOf(yield* processes(), [pid])].filter((child) => child !== pid)
-            return yield* stopTrees(running, [descendants])
+            const listing = yield* listProcesses()
+            const parents = new Map([...(listing ?? [])].map(([own, one]) => [own, one.parent]))
+            const descendants = [...treeOf(parents, [pid])].filter((child) => child !== pid)
+            yield* stopTree(running, seenIn(listing, descendants))
+            return
           }
           const open = [...running.background.values()].filter((left) => left.ended === null)
-          yield* stopTrees(running, yield* Effect.forEach(open, (left) => treeOfLeft(running, left), { concurrency: 'unbounded' }))
+          const trees = yield* Effect.forEach(open, (left) => treeOfLeft(running, left), { concurrency: 'unbounded' })
+          yield* stopTree(
+            running,
+            trees.flatMap((tree) => tree ?? []),
+          )
         }).pipe(Effect.timeout(LEFT_STOPS_WITHIN), Effect.ignore),
       )
       yield* Effect.forkIn(run(deliveries(running)), scope)

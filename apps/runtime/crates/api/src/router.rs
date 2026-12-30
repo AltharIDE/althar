@@ -106,6 +106,7 @@ macro_rules! served {
 served! {
     answer GetConnectionInfo => devices::connection_info;
     answer Status => workspace::status;
+    answer GetLoad => workspace::get_load;
     answer ListProjects => home::list_projects;
     answer GetHome => home::get_home;
     answer GetBoard => home::get_board;
@@ -327,6 +328,7 @@ served! {
     command SetEffort => models::set_effort;
     command SetAgent => models::set_agent;
     command SetAgentOff => models::set_agent_off;
+    command KeepTheModel => models::keep_the_model;
     command UndoTheModelMove => models::undo_the_model_move;
     answer GetAgentCatalog => models::get_agent_catalog;
     command InstallAgent => models::install_agent;

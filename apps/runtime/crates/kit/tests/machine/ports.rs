@@ -112,6 +112,7 @@ mod here {
 
     use althar_kit::machine::ports::{holding, ports_below, tree_of_command};
     use althar_kit::machine::spawner::Lanes;
+    use althar_kit::machine::stopping::{Seen, stop_processes};
 
     use crate::support::{at, folder, until};
 
@@ -163,14 +164,19 @@ mod here {
         let none = tree_of_command(&spawner, None, None).await;
         shell.kill().expect("it stopped");
         shell.wait().expect("reaped");
-        althar_kit::machine::stopping::stop_processes(&[started], Duration::ZERO).await;
+        stop_processes(&[Seen::now(started)], Duration::ZERO).await;
+        let gone = tree_of_command(&spawner, Some(path), None).await;
         if has(&["lsof"]) {
-            assert_eq!(held, [shell.id()]);
+            assert_eq!(held.unwrap(), [shell.id()]);
             let mut both = [shell.id(), started];
             both.sort_unstable();
+            let whole: Vec<u32> = whole.unwrap().iter().map(|one| one.pid).collect();
             assert_eq!(whole, both);
+            // What another process started isn't its to stop, nor is it known to have gone.
+            assert_eq!(of_another, None);
+            assert_eq!(holding(&spawner, path).await, Some(Vec::new()));
+            assert_eq!(gone, Some(Vec::new()));
         }
-        assert_eq!((of_another, none), (Vec::new(), Vec::new()));
-        assert!(holding(&spawner, path).await.is_empty());
+        assert_eq!(none, None);
     }
 }

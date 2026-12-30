@@ -28,7 +28,21 @@ pub enum Work<'a> {
     Run(&'a str),
 }
 
-impl Work<'_> {
+impl<'a> Work<'a> {
+    /// What [`Self::said`] said, read back; none for anything else.
+    pub fn of(said: &'a str) -> Option<Self> {
+        let (kind, id) = said.split_once(':')?;
+        if id.is_empty() || id.contains(char::is_whitespace) {
+            return None;
+        }
+        match kind {
+            "task" => Some(Self::Task(id)),
+            "coordinator" => Some(Self::Coordinator(id)),
+            "run" => Some(Self::Run(id)),
+            _ => None,
+        }
+    }
+
     pub fn said(self) -> String {
         match self {
             Self::Task(task) => format!("task:{task}"),
@@ -56,6 +70,17 @@ pub fn compose_of(task_folder: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{Work, compose_of};
+
+    #[test]
+    fn a_piece_of_work_is_read_back_as_it_was_said() {
+        for work in [Work::Task("t1"), Work::Coordinator("p1"), Work::Run("p1")] {
+            assert_eq!(Work::of(&work.said()), Some(work));
+        }
+        assert_eq!(Work::of("althar"), None);
+        assert_eq!(Work::of("task:"), None);
+        assert_eq!(Work::of("task:t 1"), None);
+        assert_eq!(Work::of("step:t1"), None);
+    }
 
     #[test]
     fn a_tasks_stack_is_named_by_its_own_folder() {

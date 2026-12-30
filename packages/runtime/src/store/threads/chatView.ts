@@ -200,17 +200,40 @@ export const undoClearView = (input: { readonly envelope: CommandEnvelope; reado
     })
   })
 
+/** Where a conversation stood as the person asked to forget it: what is said after that begins the next one. */
+export interface Forgetting {
+  /** The thread's last message then, and its last item. */
+  readonly lastInput: number
+  readonly lastItem: number
+  /** What was open then, which stays though it is settled meanwhile, as its answer may wait for the next session. */
+  readonly open: ReadonlyArray<string>
+}
+
+/** Where a coordinator's conversation stands now, for `forgetItems` to go no further. */
+export const forgettingNow = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* coordinatorRow(threadId)
+    const [last] = yield* sql<{ input: number; item: number }>`
+      SELECT (SELECT coalesce(max(sequence), 0) FROM user_inputs WHERE thread_id = ${threadId}) AS input,
+        (SELECT coalesce(max(sequence), 0) FROM thread_items WHERE thread_id = ${threadId}) AS item`
+    const open = yield* sql<{ id: string }>`SELECT i.id FROM thread_items i WHERE i.thread_id = ${threadId} AND ${sql.unsafe(OPEN_ITEM)}`
+    return { lastInput: last?.input ?? 0, lastItem: last?.item ?? 0, open: open.map((one) => one.id) } satisfies Forgetting
+  })
+
 /**
  * Forgets the conversation: its items go, but for what is still open, and so
  * does the mark; what waits in the queue is withdrawn. The thread then says
  * where the fresh session begins. Run once no session is on the thread, as
- * `Sessions.forget` does, or the session's own writes would follow it.
+ * `Sessions.forget` does, or the session's own writes would follow it. What was
+ * said and happened since it was asked stays, but for what that session left.
  */
 export const forgetItems = (input: {
   readonly envelope: CommandEnvelope
   readonly threadId: string
-  /** A session on the thread ended for it: a fresh one is told of though no item went. */
-  readonly ended: boolean
+  readonly asked: Forgetting
+  /** The session on the thread that ended for it, if any: a fresh one is told of though no item went. */
+  readonly ended: string | null
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -224,7 +247,8 @@ export const forgetItems = (input: {
         // Read before the queue is withdrawn, which takes its messages out of what the thread shows.
         const conversation = (yield* viewOf(input.threadId)).forgettable
         // What waits in the queue is never read: not by this session, and not by the one that starts next.
-        const waiting = yield* sql<{ id: string }>`SELECT id FROM user_inputs WHERE thread_id = ${input.threadId} AND state = 'queued'`
+        const waiting = yield* sql<{ id: string }>`
+          SELECT id FROM user_inputs WHERE thread_id = ${input.threadId} AND state = 'queued' AND sequence <= ${input.asked.lastInput}`
         for (const one of waiting) {
           const revision = yield* change('user_inputs', one.id, { state: 'withdrawn' })
           yield* fact({
@@ -238,10 +262,15 @@ export const forgetItems = (input: {
           })
         }
         // With nothing said and no session, there is nothing to forget, and no fresh session to tell of.
-        if (conversation || input.ended) {
+        if (conversation || input.ended !== null) {
+          // A message is as old as it was said, wherever in the thread it stands now.
           yield* sql`
             DELETE FROM thread_items WHERE thread_id = ${input.threadId} AND id NOT IN (
-              SELECT i.id FROM thread_items i WHERE i.thread_id = ${input.threadId} AND ${sql.unsafe(OPEN_ITEM)})`
+              SELECT i.id FROM thread_items i WHERE i.thread_id = ${input.threadId} AND ${sql.unsafe(OPEN_ITEM)})
+              AND id NOT IN (SELECT value FROM json_each(${JSON.stringify(input.asked.open)}))
+              AND CASE WHEN user_input_id IS NULL
+                THEN sequence <= ${input.asked.lastItem} OR provider_session_id = ${input.ended}
+                ELSE (SELECT u.sequence FROM user_inputs u WHERE u.id = user_input_id) <= ${input.asked.lastInput} END`
           yield* addItem({ projectId: thread.projectId, threadId: input.threadId }, 'notice', {
             source: 'runtime',
             severity: 'info',

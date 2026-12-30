@@ -40,10 +40,15 @@ pub(super) fn list() -> Option<Listing> {
     })
 }
 
+/// When the process started, in 100 ns ticks since 1601.
+pub(super) fn start_of(pid: u32) -> Option<u64> {
+    let (created, _, _) = Opened::pid(pid, PROCESS_QUERY_LIMITED_INFORMATION)?.times()?;
+    Some(created)
+}
+
 /// When the process started, to the millisecond, as the keeper wrote .NET's `Process.StartTime` in UTC (`fff`).
 pub(super) fn started_at(pid: u32) -> Option<String> {
-    let (created, _, _) = Opened::pid(pid, PROCESS_QUERY_LIMITED_INFORMATION)?.times()?;
-    Some(iso_of_millis(millis_of_ticks(created)))
+    Some(iso_of_millis(millis_of_ticks(start_of(pid)?)))
 }
 
 /// Every process by name, with when it started where Windows says.

@@ -2,11 +2,15 @@
 //! that is moved by hand and ids by a seed, where a harness holds it (`testing`).
 
 use std::ffi::OsString;
+use std::sync::Arc;
 
 use althar_domain::{OsRandom, Random};
-use althar_kit::clock::{SharedClock, SystemClock};
+use althar_kit::clock::{Clock, SharedClock, SystemClock};
+use althar_kit::machine::reading::read_pressure;
 use althar_kit::machine::size::Size;
 use althar_rt_place::connections::connectivity::Connectivity;
+use althar_rt_place::worktrees::on_disk;
+use althar_rt_workflow::busy::ReadsPressure;
 
 #[cfg(feature = "testing")]
 use crate::testing::{
@@ -31,6 +35,9 @@ pub struct Ground {
     pub random: Box<dyn Random + Send>,
     /// The computer it is on, as how many agents work at once is worked out from it.
     pub machine: Size,
+    /// How that computer says how hard it works, as fewer agents start while it is short: none on a harness's, which is never
+    /// the one running it.
+    pub pressure: Option<ReadsPressure>,
     /// Whether it is online, as the app says.
     pub connectivity: Connectivity,
     /// What moves both, where a harness holds the runtime.
@@ -45,6 +52,9 @@ impl Ground {
             clock: SystemClock::shared(),
             random: Box::new(OsRandom),
             machine: Size::here(),
+            pressure: Some(Arc::new(|| {
+                Box::pin(on_disk(|| read_pressure(SystemClock.now_millis())))
+            })),
             connectivity: Connectivity::default(),
             #[cfg(feature = "testing")]
             stand: None,

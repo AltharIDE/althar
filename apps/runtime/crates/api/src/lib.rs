@@ -70,6 +70,7 @@ use althar_rt_place::projects::grants::Grants;
 use althar_rt_place::projects::tasks::Tasks;
 use althar_rt_place::setups::Setups;
 use althar_rt_place::worktrees::bring_back::Folders;
+use althar_rt_read::load::MachineLoad;
 use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_store::presence::Presence;
@@ -159,6 +160,8 @@ pub struct Services {
     pub going: Arc<dyn Going>,
     /// What the person runs of their projects, as it goes on.
     pub launches: Launches,
+    /// How hard this computer works, and Althar's part of it.
+    pub load: MachineLoad,
     /// The person's own terminals.
     pub terminals: Terminals,
     /// The connections windows keep open to what runs on workers serve.

@@ -1,9 +1,9 @@
-import type { SessionEvent } from '@althar/provider-adapters'
+import { AgentRequestFailed, type SessionEvent } from '@althar/provider-adapters'
 import { Clock, Deferred, Effect, Option } from 'effect'
 
 import { NotFound } from '../kit/errors/errors'
 import { holding, portFor, type PortsPart, portsSeenBelow } from '../kit/machine/ports'
-import { stopProcesses, treeOfCommand } from '../kit/machine/stopping'
+import { type Seen, stopProcesses, treeOfCommand } from '../kit/machine/stopping'
 import { RuntimeConfig } from '../store/instance/config'
 import { Live } from '../store/instance/live'
 import { timestamp } from '../store/records/records'
@@ -59,14 +59,15 @@ export const makeBackgroundCommands = (threads: ReadonlyMap<string, Running>) =>
     const treeOfLeft = (running: Running, left: LeftRunning) =>
       left.ended === null ? treeOfCommand(left.outputPath, running.connection.process?.pid) : Effect.succeed([])
 
-    /** Stops what commands it left running run as; logs what wouldn't stop. */
-    const stopTrees = (running: Running, trees: ReadonlyArray<ReadonlyArray<number>>) =>
+    /** Stops what a command it left running runs as; logs what wouldn't stop, and says whether all did. */
+    const stopTree = (running: Running, tree: ReadonlyArray<Seen>) =>
       Effect.gen(function* () {
-        const outlived = yield* stopProcesses(trees.flat())
+        const outlived = yield* stopProcesses(tree)
         if (outlived.length > 0)
           yield* Effect.logWarning('What an agent left running would not stop', { pids: outlived }).pipe(
             Effect.annotateLogs({ thread: running.thread.threadId }),
           )
+        return outlived.length === 0
       })
 
     /**
@@ -80,7 +81,7 @@ export const makeBackgroundCommands = (threads: ReadonlyMap<string, Running>) =>
      */
     const listeningPort = (running: Running, left: LeftRunning, known: ReadonlySet<number>) =>
       Effect.gen(function* () {
-        const held = left.outputPath === null ? [] : yield* holding(left.outputPath)
+        const held = left.outputPath === null ? [] : ((yield* holding(left.outputPath)) ?? [])
         const agent = running.connection.process?.pid
         const roots = held.length > 0 ? held : agent === undefined ? [] : [agent]
         const seen = yield* portsSeenBelow(roots)
@@ -230,11 +231,19 @@ export const makeBackgroundCommands = (threads: ReadonlyMap<string, Running>) =>
         const running = threads.get(threadId)
         const left = running?.background.get(id)
         if (running === undefined || left === undefined) return
-        // Ended by itself, there is nothing to stop. Gone already as the agent tells it, it goes from the list all the same.
+        // Ended by itself, there is nothing to stop. One the agent says it didn't stop stays in the list, unless it is known to have gone.
         // Stopped through the agent, which ends its shell only: what the shell started is stopped after it (kit/machine/stopping.ts).
         if (left.ended === null) {
           const tree = yield* treeOfLeft(running, left)
-          yield* running.agent.stopBackground(id).pipe(Effect.ensuring(stopTrees(running, [tree])))
+          let gone = false
+          const stopping = tree === null ? Effect.void : Effect.map(stopTree(running, tree), (all) => void (gone = all))
+          const stopped = yield* running.agent.stopBackground(id).pipe(Effect.ensuring(stopping))
+          if (!stopped && !gone)
+            return yield* new AgentRequestFailed({
+              method: 'stop background work',
+              failure: 'unknown',
+              message: 'The agent didn’t stop it. It may still be running.',
+            })
         }
         running.background.delete(id)
         yield* toldBackground(running)
@@ -257,5 +266,5 @@ export const makeBackgroundCommands = (threads: ReadonlyMap<string, Running>) =>
         return { text: uncoloured(yield* printedBy(left)), dropped: 0 }
       })
 
-    return { backgroundOutput, clearBackground, heardBackground, notingListening, stopBackground, stopTrees, treeOfLeft }
+    return { backgroundOutput, clearBackground, heardBackground, notingListening, stopBackground, stopTree, treeOfLeft }
   })

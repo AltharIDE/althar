@@ -244,14 +244,48 @@ pub fn has_forgotten(
     })
 }
 
+/// Where a conversation stood as the person asked to forget it: what is said after that begins the next one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forgetting {
+    /// The thread's last message then, and its last item.
+    last_input: i64,
+    last_item: i64,
+    /// What was open then, which stays though it is settled meanwhile, as its answer may wait for the next session.
+    open: Vec<String>,
+}
+
+/// Where a coordinator's conversation stands now, for [`forget`] to go no further.
+pub fn forgetting_now(connection: &Connection, thread_id: &str) -> Result<Forgetting, ReadError> {
+    standing(connection, thread_id)?;
+    let last = first(
+        connection,
+        "SELECT (SELECT coalesce(max(sequence), 0) FROM user_inputs WHERE thread_id = ?1),
+          (SELECT coalesce(max(sequence), 0) FROM thread_items WHERE thread_id = ?1)",
+        [thread_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let open = concat!(
+        "SELECT i.id FROM thread_items i WHERE i.thread_id = ?1 AND ",
+        open_item!()
+    );
+    let (last_input, last_item) = last.unwrap_or_default();
+    Ok(Forgetting {
+        last_input,
+        last_item,
+        open: rows(connection, open, [thread_id], |row| row.get(0))?,
+    })
+}
+
 /// Forgets the conversation: its items go, but for what is still open, and so does the mark; what waits in the queue is
 /// withdrawn. The thread then says where the fresh session begins. Run once no session is on the thread, or the session's own
-/// writes would follow it. `ended` is whether one ended for it: a fresh one is told of though no item went.
+/// writes would follow it. What was said and happened since it was `asked` stays, but for what that session left. `ended` is
+/// the session that ended for it, if any: a fresh one is told of though no item went.
 pub fn forget(
     writing: &Writing<'_>,
     envelope: &Envelope,
     thread_id: &str,
-    ended: bool,
+    asked: &Forgetting,
+    ended: Option<&str>,
 ) -> Result<(), ActError> {
     let thread = standing_now(writing, thread_id)?;
     let project_id = thread.project_id.as_str();
@@ -259,8 +293,9 @@ pub fn forget(
         // Read before the queue is withdrawn, which takes its messages out of what the thread shows.
         let (said, waiting) = writing.read::<_, ActError>(|connection| {
             let said = view(connection, thread_id)?.forgettable;
-            let waiting = "SELECT id FROM user_inputs WHERE thread_id = ?1 AND state = 'queued'";
-            let waiting: Vec<String> = rows(connection, waiting, [thread_id], |row| row.get(0))?;
+            let waiting = "SELECT id FROM user_inputs WHERE thread_id = ?1 AND state = 'queued' AND sequence <= ?2";
+            let to = (thread_id, asked.last_input);
+            let waiting: Vec<String> = rows(connection, waiting, to, |row| row.get(0))?;
             Ok((said, waiting))
         })?;
         // What waits in the queue is never read: not by this session, and not by the one that starts next.
@@ -279,15 +314,19 @@ pub fn forget(
             })?;
         }
         // With nothing said and no session, there is nothing to forget, and no fresh session to tell of.
-        if said || ended {
+        if said || ended.is_some() {
+            let open = Json::from(asked.open.clone()).text();
+            // A message is as old as it was said, wherever in the thread it stands now.
             writing.run(
                 sql!(concat!(
                     "DELETE FROM thread_items WHERE thread_id = ?1 AND id NOT IN (
                   SELECT i.id FROM thread_items i WHERE i.thread_id = ?1 AND ",
                     open_item!(),
-                    ")"
+                    ") AND id NOT IN (SELECT value FROM json_each(?2))
+                    AND CASE WHEN user_input_id IS NULL THEN sequence <= ?3 OR provider_session_id = ?5
+                      ELSE (SELECT u.sequence FROM user_inputs u WHERE u.id = user_input_id) <= ?4 END"
                 )),
-                [thread_id],
+                (thread_id, open, asked.last_item, asked.last_input, ended),
             )?;
             let fresh = content! { Notice;
                 "source" => "runtime", "severity" => "info", "title" => FRESH_SESSION, "description" => Json::Null,

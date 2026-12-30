@@ -172,6 +172,7 @@ impl Stand {
             clock: Arc::new(stand.clock.clone()),
             random: Box::new(stand.random.clone()),
             machine: machine_in(None),
+            pressure: None,
             connectivity: Connectivity::default(),
             stand: Some(stand),
         })

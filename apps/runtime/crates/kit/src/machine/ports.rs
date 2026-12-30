@@ -7,8 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use super::reader::list_processes;
-use super::spawner::{Command, Spawner};
+use super::reader::{Listing, list_processes};
+use super::spawner::{Command, Ended, Spawner};
+use super::stopping::Seen;
 use super::tree::{parents_of, tree_of};
 
 /// A port a process listens on.
@@ -103,14 +104,19 @@ pub fn listeners_of_netstat(output: &str) -> Vec<Listener> {
     output.lines().filter_map(of_line).collect()
 }
 
-/// What a command printed; none where it can't be run or fails with nothing printed.
-async fn printed(spawner: &dyn Spawner, program: &str, args: &[&str]) -> Option<String> {
+/// How a command that lists something ended; none where it takes too long.
+async fn lists(spawner: &dyn Spawner, program: &str, args: &[&str]) -> Option<Ended> {
     let mut command = Command::new(program)
         .args(args.iter().copied())
         .with_env_of_this_process();
     command.max = MOST;
     let time = || tokio::time::sleep(LISTS_WITHIN);
-    let ended = spawner.start(command).ended_within(time).await?;
+    spawner.start(command).ended_within(time).await
+}
+
+/// What a command printed; none where it can't be run or fails with nothing printed.
+async fn printed(spawner: &dyn Spawner, program: &str, args: &[&str]) -> Option<String> {
+    let ended = lists(spawner, program, args).await?;
     // `lsof` exits 1 where it couldn't find or read some of it.
     let said = match ended.code {
         Some(0) => true,
@@ -133,23 +139,33 @@ async fn listeners(spawner: &dyn Spawner) -> Vec<Listener> {
     listeners_of_ss(&said.unwrap_or_default())
 }
 
-/// Every process and its parent, read on a thread that may wait.
-async fn parents() -> BTreeMap<u32, u32> {
-    let listed = tokio::task::spawn_blocking(|| list_processes().map(|all| parents_of(&all)));
-    listed.await.ok().flatten().unwrap_or_default()
+/// Every process, read on a thread that may wait.
+async fn listing() -> Option<Listing> {
+    let listed = tokio::task::spawn_blocking(list_processes);
+    listed.await.ok().flatten()
 }
 
-/// The processes that hold a file open: the one a background command's output goes to is held by its shell. Nothing where
-/// `lsof` can't say.
-pub async fn holding(spawner: &dyn Spawner, path: &str) -> Vec<u32> {
+/// Every process and its parent.
+async fn parents() -> BTreeMap<u32, u32> {
+    listing().await.as_ref().map(parents_of).unwrap_or_default()
+}
+
+/// The processes that hold a file open: the one a background command's output goes to is held by its shell. None where
+/// `lsof` can't say, as on Windows or a computer without it.
+pub async fn holding(spawner: &dyn Spawner, path: &str) -> Option<Vec<u32>> {
     if cfg!(windows) {
-        return Vec::new();
+        return None;
     }
-    let said = printed(spawner, "lsof", &["-t", "--", path]).await;
-    let said = said.unwrap_or_default();
-    said.lines()
+    let ended = lists(spawner, "lsof", &["-t", "--", path]).await?;
+    // It exits 1 where nothing holds the file, and where there is none to look at.
+    let said = ended.error.is_none() && !ended.over && matches!(ended.code, Some(0 | 1));
+    let pids: Vec<u32> = (ended.stdout.lines())
         .filter_map(|line| line.trim().parse().ok())
-        .collect()
+        .collect();
+    let at = std::path::PathBuf::from(path);
+    let there = tokio::task::spawn_blocking(move || at.exists());
+    let known = !pids.is_empty() || there.await.unwrap_or(false);
+    (said && known).then_some(pids)
 }
 
 /// The ports the processes in the trees of `roots` listen on, in the order the machine lists them.
@@ -171,24 +187,26 @@ pub async fn ports_below(spawner: &dyn Spawner, roots: &[u32]) -> Vec<u16> {
 
 /// What a background command runs as, while it runs (`treeOfCommand`, kit/machine/stopping.ts): the processes holding the
 /// file its output goes to, with everything they started. Only what `agent` started, never the agent itself, which reads that
-/// file too, nor Althar. None where there is no such file (Codex) or nothing holds it.
+/// file too, nor Althar. Empty where nothing else holds it, as the command has gone; none where that can't be told, as there
+/// is no such file (Codex), or something the agent didn't start holds it.
 pub async fn tree_of_command(
     spawner: &dyn Spawner,
     output_path: Option<&str>,
     agent: Option<u32>,
-) -> Vec<u32> {
-    let Some(path) = output_path.filter(|_| cfg!(unix)) else {
-        return Vec::new();
-    };
-    let held = holding(spawner, path).await;
+) -> Option<Vec<Seen>> {
+    let mut held = holding(spawner, output_path?).await?;
+    let own = std::process::id();
+    held.retain(|&pid| Some(pid) != agent && pid != own);
     if held.is_empty() {
-        return held;
+        return Some(Vec::new());
     }
-    let (parents, own) = (parents().await, std::process::id());
+    let listing = listing().await?;
+    let parents = parents_of(&listing);
     let below = tree_of(&parents, &[agent.unwrap_or(own)]);
-    let is_its = |pid: &u32| below.contains(pid) && Some(*pid) != agent && *pid != own;
-    let roots: Vec<u32> = held.into_iter().filter(is_its).collect();
-    tree_of(&parents, &roots).into_iter().collect()
+    held.retain(|pid| below.contains(pid));
+    let tree = tree_of(&parents, &held).into_iter();
+    let tree: Vec<Seen> = tree.map(|pid| Seen::in_listing(&listing, pid)).collect();
+    (!tree.is_empty()).then_some(tree)
 }
 
 /// What a command's port is told by (`port_for`).

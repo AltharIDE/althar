@@ -596,6 +596,14 @@ pub async fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Has a process stand still, or go on.
+pub fn signal(pid: u32, signal: &str) {
+    let said = std::process::Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status();
+    assert!(said.unwrap().success());
+}
+
 /// Whether a process runs.
 pub fn runs(pid: u32) -> bool {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
