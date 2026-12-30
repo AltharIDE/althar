@@ -20,13 +20,14 @@ use althar_rt_store::{ActError, ReadError};
 use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
-use super::capacity::{About, OnStep, UNKNOWN_RESET, last_on, out_said};
+use super::capacity::{About, UNKNOWN_RESET, last_on, out_said};
+use super::placing::Placing;
 use super::record::{Planned, Run, current_run};
 use super::service::{Inner, Runs};
 use super::steps::Started;
-use super::stuck_info::StepKind;
+use super::stuck_info::{On, StepKind, StuckInfo};
 use super::turnstile::Turn;
-use super::waiting::{Waiting, waited_since};
+use super::waiting::{Waiting, picked_in, waited_since};
 use super::watching::Called;
 use crate::busy::{Hold, Starts};
 
@@ -34,7 +35,7 @@ use crate::busy::{Hold, Starts};
 const DEFAULT_LEAD: &str = "claude-code";
 
 /// Another lead than the plan's, for a step handed on.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Onto {
     pub agent_id: String,
     pub model: Option<String>,
@@ -334,69 +335,90 @@ impl Inner {
     /// A plan's first step under way: its lead, as the plan says, on it. A lead that can't start leaves its step needing the
     /// person, who can hand it to another agent. False where it is held for its checkout instead (ADR-091).
     pub async fn starts_first(&self, run: &Run, attempt: &Attempt) -> Result<bool, ActError> {
-        let placed = self.places(run, attempt).await?;
+        let placed = self.places(run, attempt, None).await?;
         if placed {
-            self.leads_first(run, attempt).await?;
+            self.leads_first(run, attempt, None).await?;
         }
         Ok(placed)
     }
 
     /// Where it works first: Local, its checkouts taken, or held for them, which are looked at from now on.
-    async fn places(&self, run: &Run, attempt: &Attempt) -> Result<bool, ActError> {
-        let placed = self.places_first(run, &attempt.id, None).await?;
+    async fn places(
+        &self,
+        run: &Run,
+        attempt: &Attempt,
+        lead: Option<&Onto>,
+    ) -> Result<bool, ActError> {
+        let placing = Placing {
+            lead,
+            ..Placing::default()
+        };
+        let placed = self.places_first(run, &attempt.id, placing).await?;
         if run.is_local() {
             self.checkouts.moved();
         }
         Ok(placed)
     }
 
-    async fn leads_first(&self, run: &Run, attempt: &Attempt) -> Result<(), ActError> {
+    /// Its lead on it, placed: the plan's, or the one picked for it as it was carried on before then.
+    async fn leads_first(
+        &self,
+        run: &Run,
+        attempt: &Attempt,
+        picked: Option<Onto>,
+    ) -> Result<(), ActError> {
         // The plan's lead nearly out, where the project waits or asks: held or asked before it starts.
         let lead = run.steps()?.implement;
-        if let Some(lead) = &lead {
+        if let Some(lead) = lead.as_ref().filter(|_| picked.is_none()) {
             let step = (StepKind::Implement, attempt, 0);
             if self.held_low(run, step, lead).await? {
                 return Ok(());
             }
         }
-        match self.lead_on(run, None).await {
+        match self.lead_on(run, picked.clone()).await {
             Ok(session) => {
                 let on = (session.as_str(), run.thread.as_str());
                 self.begins(run, &attempt.id, on, false).await?;
                 self.touched(run).await?;
             }
             Err(error) => {
-                let agent_id = lead.map(|lead| lead.agent_id);
-                self.could_not_start(run, attempt, agent_id.as_deref(), error)
+                self.could_not_start(run, (&attempt.id, false), picked.as_ref(), error)
                     .await?;
             }
         }
         Ok(())
     }
 
-    /// A first step whose lead didn't start, or whose folder couldn't be made, needs the person.
+    /// A first step whose lead didn't start, or whose folder couldn't be made, needs the person: again, where it was
+    /// `carried_on`. Its call names the lead picked for it, or its plan's.
     pub async fn could_not_start(
         &self,
         run: &Run,
-        attempt: &Attempt,
-        agent_id: Option<&str>,
+        (attempt, carried_on): (&str, bool),
+        picked: Option<&Onto>,
         error: SessionError,
     ) -> Result<(), ActError> {
         // Only Althar closing called it off: its step stays as it stands, for the next launch to carry on.
         if error.is_quit() {
             return Ok(());
         }
-        let on = OnStep {
-            run: run.clone(),
+        let lead = run.steps()?.implement;
+        let on = On {
             step: StepKind::Implement,
-            attempt: attempt.clone(),
-            output: None,
-            input: String::new(),
             round: 0,
+            agent_id: (picked.map(|picked| picked.agent_id.as_str()))
+                .or(lead.as_ref().map(|lead| lead.agent_id.as_str())),
         };
         let detail = self.summarized(error);
-        let asks = on.asks(agent_id, "failed_to_start", detail.as_deref());
-        self.stuck(run, Some(&attempt.id), asks).await.map(drop)
+        // In the order its call keeps them: what it was picked on beside who it was.
+        let asks = StuckInfo::new(on, "failed_to_start", detail.as_deref())
+            .with_before("model", picked.and_then(|one| one.model.clone()), "round")
+            .with_before("effort", picked.and_then(|one| one.effort.clone()), "round");
+        if carried_on {
+            self.stuck_again(run, attempt, asks).await.map(drop)
+        } else {
+            self.stuck(run, Some(attempt), asks).await.map(drop)
+        }
     }
 
     /// Starts a step that waited for a place, now it has one, as it would have started. Its place is taken in the store, read
@@ -412,7 +434,7 @@ impl Inner {
             let Some(step) = still else {
                 return Ok(None);
             };
-            if step.waiting.how() != "start" {
+            if !matches!(step.waiting.how(), "start" | "answered") {
                 return Err(ActError::owed("carrying on a step that waited for a place"));
             }
             let admitted = Move {
@@ -444,13 +466,20 @@ impl Inner {
             return Ok(());
         };
         self.touch(&step.run.task).await;
+        if step.waiting.how() == "answered" {
+            drop(turn);
+            let waited = (&step.waiting.place, step.waiting.since.as_str());
+            let carried = self.carries_on_answered(&step.run, &step.attempt.id, waited);
+            return carried.await;
+        }
         // Where its worktree is made or set up may take a while, and it is no other's: nobody waits for that.
         let turn = step.run.is_local().then_some(turn);
-        if !self.places(&step.run, &step.attempt).await? {
+        let picked = picked_in(&step.waiting.place);
+        if !(self.places(&step.run, &step.attempt, picked.as_ref())).await? {
             return Ok(());
         }
         drop(turn);
-        self.leads_first(&step.run, &step.attempt).await
+        self.leads_first(&step.run, &step.attempt, picked).await
     }
 }
 
@@ -492,9 +521,9 @@ fn still_waits(
 }
 
 impl Starts for Called {
-    /// A plan's first step: carrying on one that waited otherwise, as a restart or an answer left it, comes with recovery.
+    /// A plan's first step, or one the person answered for: carrying on one a restart or a limit left comes with recovery.
     fn takes(&self, waiter: &Waiter) -> bool {
-        waiter.order == Order::New
+        matches!(waiter.order, Order::New | Order::Person)
     }
 
     fn start(&self, waiter: Waiter, place: Hold) -> BoxFuture<'static, Result<(), ActError>> {

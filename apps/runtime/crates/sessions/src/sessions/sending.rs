@@ -62,7 +62,22 @@ impl Sender {
         matches!(self, Self::Window | Self::PairedDevice { .. })
     }
 
-    fn json(&self) -> Json {
+    /// As it is kept with a message that waits.
+    pub fn read(kept: &Json) -> Option<Self> {
+        let text = |name: &str| kept.text_of(name).map(str::to_owned);
+        Some(match kept.text_of("kind")? {
+            "window" => Self::Window,
+            "paired_device" => Self::PairedDevice {
+                device_id: text("deviceId")?,
+                approver_id: text("approverId"),
+                challenge_id: text("challengeId"),
+            },
+            "socket" => Self::Socket,
+            _ => Self::Internal,
+        })
+    }
+
+    pub fn json(&self) -> Json {
         match self {
             Self::PairedDevice {
                 device_id,

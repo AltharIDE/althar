@@ -12,7 +12,8 @@ use althar_rt_read::standing::before_start;
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, ReadError};
 
-use super::record::{Run, current_run, implement_of, steps_of};
+use super::record::{Planned, Run, current_run, implement_of, steps_of};
+use super::waiting::{Waiting, starts_on};
 
 /// Who changes a run, for what it records.
 struct By<'a> {
@@ -37,6 +38,29 @@ impl By<'_> {
             actor_id: self.actor_id,
             command_id: None,
         })?;
+        Ok(())
+    }
+
+    /// A lead picked for its first step while that waits is let go of: the one its plan names now leads it.
+    fn forgets_the_picked(&self, writing: &Writing<'_>) -> Result<(), ActError> {
+        let held: Vec<(String, Option<String>)> = writing.read(|connection| {
+            let held = "SELECT a.id, a.output FROM node_attempts a JOIN nodes n ON n.id = a.node_id
+              WHERE n.execution_id = ?1 AND a.state = 'held'";
+            let row = |row: &althar_record::rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
+            rows(connection, held, [&self.run.execution], row).map_err(ActError::from)
+        })?;
+        for (attempt, output) in held {
+            let waits = Waiting::read(output.as_deref(), "");
+            if waits.how() != "start" || waits.place.get("lead").is_none() {
+                continue;
+            }
+            let Some(mut kept) = output.and_then(|output| Json::parse(&output).ok()) else {
+                continue;
+            };
+            kept.set_before("place", starts_on(None), &[]);
+            let columns = set!("node_attempts"; "output" => kept.text());
+            writing.change(&attempt, &columns)?;
+        }
         Ok(())
     }
 
@@ -98,6 +122,10 @@ pub fn change_waiting(
     }
     // Its first step starts on the lead the plan now names, as admitted.
     if let Some(implement) = implement_of(&steps_of(parameters)) {
+        // Another lead named in the plan comes before one picked for the step while it waited.
+        if Planned::of(implement) != run.steps()?.implement {
+            by.forgets_the_picked(writing)?;
+        }
         writing.run(
             sql!("UPDATE nodes SET config = ?1 WHERE execution_id = ?2 AND node_key = 'implement'"),
             (implement.text(), &run.execution),

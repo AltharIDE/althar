@@ -8,6 +8,7 @@ use althar_record::rusqlite::Connection;
 use althar_rt_store::ReadError;
 use althar_rt_store::reads::{first, rows};
 
+use crate::changes::Changes;
 use crate::changes::aside::lines;
 use crate::changes::shipping::Heads;
 use crate::changes::turns::Listening;
@@ -290,6 +291,13 @@ impl Listening {
 
 /// Where Althar keeps, by worktree, the commit it was on when the task's last run ended.
 const RESTED: &str = "refs/althar/rested/";
+
+impl Changes {
+    /// Keeps where each of a task's worktrees is, as a run of it ends ([`Listening::rest`]).
+    pub(crate) async fn rests(&self, task_id: &str) {
+        self.0.listening.rest(task_id).await;
+    }
+}
 
 impl Listening {
     /// Keeps where each of the task's worktrees is as a run of it ends, so a round its lead's report opens later knows what came

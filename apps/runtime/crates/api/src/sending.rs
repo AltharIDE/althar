@@ -32,7 +32,7 @@ use crate::goals::said_goal;
 use crate::sessions::session_failed;
 
 /// Whose words they are, as their connection was taken.
-fn sender(identity: &ClientIdentity) -> Sender {
+pub(crate) fn sender(identity: &ClientIdentity) -> Sender {
     match identity.role {
         ClientRole::Window => Sender::Window,
         ClientRole::PairedDevice => Sender::PairedDevice {

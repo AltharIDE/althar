@@ -61,7 +61,6 @@ impl StuckInfo {
     }
 
     /// As it was kept.
-    #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]
     pub fn read(kept: Json) -> Self {
         Self(kept)
     }
@@ -78,6 +77,14 @@ impl StuckInfo {
             None => self,
             Some(value) => self.with(name, value),
         }
+    }
+
+    /// With a field it hasn't yet, where there is a value, before the one named.
+    pub fn with_before(mut self, name: &str, value: Option<String>, before: &str) -> Self {
+        if let Some(value) = value {
+            self.0.set_before(name, value, &[before]);
+        }
+        self
     }
 
     pub fn json(&self) -> &Json {
@@ -108,6 +115,15 @@ impl StuckInfo {
 
     pub fn model(&self) -> Option<&str> {
         self.0.text_of("model")
+    }
+
+    pub fn effort(&self) -> Option<&str> {
+        self.0.text_of("effort")
+    }
+
+    /// What a usage limit's says: whose account, when it resets where that is known, and who could take the step over.
+    pub fn limit(&self) -> Option<&Json> {
+        self.0.get("limit")
     }
 
     #[expect(dead_code, reason = "for what a turn’s end leads to, which comes next")]

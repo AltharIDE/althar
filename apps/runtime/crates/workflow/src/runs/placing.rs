@@ -22,9 +22,10 @@ use futures_util::future::BoxFuture;
 
 use super::admission::Attempt;
 use super::checkouts::LooksAtHeld;
+use super::leading::Onto;
 use super::record::{Run, current_run};
 use super::service::{Inner, Runs};
-use super::waiting::Waiting;
+use super::waiting::{Waiting, picked_in, starts_on};
 use super::watching::Called;
 
 /// A first step held for its checkout.
@@ -172,6 +173,17 @@ fn asks_checkout(
     run.record(writing, system, of, ("attention_request.opened", asked))
 }
 
+/// How a first step comes to be placed.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Placing<'a> {
+    /// What it was held with, looked at again.
+    pub held: Option<&'a Waiting>,
+    /// The lead picked for it, where not its plan's: kept with what it waits for.
+    pub lead: Option<&'a Onto>,
+    /// It needed the person, and was let go on: it asks them anew.
+    pub carried_on: bool,
+}
+
 impl Inner {
     /// Places a plan's first step: whether it is where it works. Otherwise it is held, and looked at again. A worktree that
     /// can't be made leaves the step needing the person, as a lead that can't start does.
@@ -179,7 +191,11 @@ impl Inner {
         &self,
         run: &Run,
         attempt: &str,
-        held: Option<&Waiting>,
+        Placing {
+            held,
+            lead,
+            carried_on,
+        }: Placing<'_>,
     ) -> Result<bool, ActError> {
         let works_in = match run.is_local() {
             true => WorksIn::Checkout,
@@ -191,12 +207,7 @@ impl Inner {
             Ok(Placed::Ready) => return Ok(true),
             Ok(placed) => placed,
             Err(error) => {
-                let agent_id = run.steps()?.implement.map(|lead| lead.agent_id);
-                let of = Attempt {
-                    id: attempt.to_owned(),
-                    node: String::new(),
-                };
-                self.could_not_start(run, &of, agent_id.as_deref(), error.into())
+                self.could_not_start(run, (attempt, carried_on), lead, error.into())
                     .await?;
                 return Ok(false);
             }
@@ -207,7 +218,7 @@ impl Inner {
             None => iso_of_millis(self.now_millis()),
         };
         let next = fields! {
-            "place" => fields! { "how" => "start" },
+            "place" => starts_on(lead),
             "since" => since,
             "consents" if consents,
             "waits" if waits.clone(),
@@ -225,7 +236,9 @@ impl Inner {
                 return Ok(false);
             };
             let is_held = state == "held" && reason.as_deref() == Some("checkout");
-            if state != "admitted" && !is_held {
+            // Carried on after it stopped before it was placed, it may wait on the person, or run again already.
+            let starts = matches!(state.as_str(), "admitted" | "waiting_attention" | "running");
+            if !starts && !is_held {
                 return Ok(false);
             }
             let kept = next.text();
@@ -266,7 +279,13 @@ impl Inner {
         };
         let now = iso_of_millis(self.now_millis());
         let waiting = Waiting::read(held.output.as_deref(), &now);
-        if !(self.places_first(&run, &held.attempt.id, Some(&waiting))).await? {
+        let lead = picked_in(&waiting.place);
+        let placing = Placing {
+            held: Some(&waiting),
+            lead: lead.as_ref(),
+            carried_on: false,
+        };
+        if !(self.places_first(&run, &held.attempt.id, placing)).await? {
             return Ok(());
         }
         let (on, attempt, task) = (self.own(), held.attempt.clone(), held.task.clone());
@@ -281,7 +300,7 @@ impl Inner {
             let Some(run) = run.filter(|_| waits) else {
                 return Ok(false);
             };
-            let place = fields! { "how" => "start" };
+            let place = starts_on(lead.as_ref());
             let since = Some(waiting.since.as_str());
             on.admitting()
                 .wait_for_place(writing, &run, &attempt.id, place, since)?;

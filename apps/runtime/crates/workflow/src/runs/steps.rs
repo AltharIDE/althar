@@ -26,6 +26,16 @@ pub(crate) fn attempt_state(
     first(connection, state, [id], |row| row.get(0))
 }
 
+/// Whether an attempt goes on, or waits to.
+pub(super) fn is_open(connection: &Connection, id: &str) -> Result<bool, ReadError> {
+    let state = attempt_state(connection, id)?;
+    let open = matches!(
+        state.as_deref(),
+        Some("admitted" | "running" | "held" | "waiting_attention")
+    );
+    Ok(open)
+}
+
 /// How an attempt stands once its agent is in its session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Started {
@@ -60,16 +70,17 @@ impl Run {
     }
 
     /// Whether a step's agent is at work, or about to be: starting, or its folder looked at again while it waits for its
-    /// checkout.
+    /// checkout; or, let go on (`carried_on`), still as it waited on the person.
     pub(super) fn is_at_work(
         &self,
         writing: &Writing<'_>,
         attempt: &str,
+        carried_on: bool,
     ) -> Result<bool, ActError> {
         let at_work = "SELECT 1 FROM node_attempts WHERE id = ?1
-          AND (state IN ('admitted', 'running') OR (state = 'held' AND hold_reason = 'checkout'))";
+          AND (state IN ('admitted', 'running') OR (state = 'held' AND hold_reason = 'checkout') OR (?2 AND state = 'waiting_attention'))";
         writing.read(|connection| {
-            let one = first(connection, at_work, [attempt], |_| Ok(()));
+            let one = first(connection, at_work, (attempt, carried_on), |_| Ok(()));
             one.map(|one| one.is_some()).map_err(ActError::from)
         })
     }
