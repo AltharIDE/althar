@@ -8,7 +8,7 @@ const INPUT_QUIET = 100
  * How many threads have a turn under way, read from the runtime's own store as it runs: one with an agent, or words
  * queued for one that the clock, standing at `now`, no longer holds back, the earlier going with the last said. One that
  * waits on the person isn't, nor words whose agent ran out of usage: they wait for its reset, or for another agent's session.
- * Nor those of a lead whose step is held, as for its service, or needs the person: they go with its next try.
+ * Nor those of a lead with no turn now whose step is held, as for its service, or needs the person: they go with its next try.
  */
 export const turnsUnderWay = (profile: string, now: number): number => {
   const db = new DatabaseSync(join(profile, 'althar.sqlite'), { readOnly: true })
@@ -28,14 +28,14 @@ export const turnsUnderWay = (profile: string, now: number): number => {
            LEFT JOIN permission_requests p ON p.id = a.permission_request_id
            LEFT JOIN provider_sessions s ON s.id = p.provider_session_id
            WHERE coalesce(a.thread_id, s.thread_id) = under.thread_id AND a.answered_at IS NULL)
-         AND NOT EXISTS (
+         AND (EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = under.thread_id AND d.state = 'delivered') OR (NOT EXISTS (
            SELECT 1 FROM threads t JOIN runs r ON r.task_id = t.task_id AND r.state = 'running'
            JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
            JOIN node_attempts a ON a.node_id = n.id AND a.state = 'held'
            WHERE t.id = under.thread_id AND t.kind = 'task')
          AND NOT EXISTS (
            SELECT 1 FROM threads t JOIN attention_requests a ON a.task_id = t.task_id AND a.kind = 'stuck' AND a.state = 'open'
-           WHERE t.id = under.thread_id AND t.kind = 'task')`,
+           WHERE t.id = under.thread_id AND t.kind = 'task')))`,
       )
       .get(new Date(now - INPUT_QUIET).toISOString())
     return Number(row?.threads ?? 0)
