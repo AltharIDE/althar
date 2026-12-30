@@ -532,6 +532,7 @@ Tasks 1 to 4 run in parallel. Task 5 needs 1 and 2, and task 4's clock and regis
 12. **When a merge waits for checks, decided 29 December 2026.**
     - A second press on the same head, once checks have had time to start, merges without those that never did: it is the person's word.
     - The first head of a pull request that requires no check, with none before it to go by, merges on what has run.
+13. **Owed before R6: the events of a Ship, compared.** The Ship scenarios compare answers, the disk and eight tables, and leave the events out, as two writers of a runtime record theirs in no fixed order between them. They should compare the events without their order across the two writers, rather than leave them out.
 
 ### Critical files for implementation
 
