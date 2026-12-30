@@ -814,8 +814,6 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const sql = yield* SqlClient.SqlClient
       const after = yield* unshippedOf(input.taskId)
       if (after.length === 0) return
-      // What waited for Ship is left out with the rest: it stays on the branch, and nothing holds it.
-      yield* releaseHolds(input.taskId, 'left')
       const [task] = yield* sql<{ projectId: ProjectId; threadId: string; state: string; revision: number }>`
             SELECT k.project_id, t.id AS thread_id, k.state, k.revision FROM tasks k
             JOIN threads t ON t.task_id = k.id AND t.kind = 'task' WHERE k.id = ${input.taskId}`
@@ -824,6 +822,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (task.state === 'open') {
         if (!(yield* mergeOf(input.taskId)).merged) return
       } else if (task.state !== 'done') return
+      // What waited for Ship is left out with the rest: it stays on the branch, and nothing holds it.
+      yield* releaseHolds(input.taskId, 'left')
       const left: Array<{ readonly repository: string; readonly branch: string; readonly at: string; readonly commits: number }> = []
       for (const one of after) {
         const at = yield* commitOf(one.path, 'HEAD')
