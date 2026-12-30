@@ -266,23 +266,22 @@ export function AgentsSection({
   )
 }
 
-/** Whether the agents may send their makers telemetry, one switch for them all; while it is off, those Althar can't stop are named. */
+/** Whether the agents may send their makers telemetry, one switch for them all, and under it those Althar can't stop, named whichever way it is so the page never jumps. */
 function Telemetry() {
   const telemetry = useAgentTelemetry()
   if (telemetry === null) return null
-  const on = telemetry.on && !telemetry.held
   return (
     <SettingGroup title={telemetryText.title}>
       <SettingList>
         <SettingSwitch
           title={telemetryText.send}
           note={telemetry.held ? telemetryText.doNotTrack : telemetryText.note}
-          checked={on}
+          checked={telemetry.on && !telemetry.held}
           onChange={telemetry.set}
           disabled={telemetry.held}
         />
       </SettingList>
-      {!on && telemetry.noKnownWay.length > 0 && <p className={s.quiet}>{telemetryText.noKnownWay(telemetry.noKnownWay)}</p>}
+      {telemetry.noKnownWay.length > 0 && <p className={s.quiet}>{telemetryText.noKnownWay(telemetry.noKnownWay)}</p>}
       {telemetry.failed && <Problem className={s.failed}>{settingsText.failed}</Problem>}
     </SettingGroup>
   )

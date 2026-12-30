@@ -1999,7 +1999,7 @@ describe('the Settings tab', () => {
     await waitFor(() => expect(count.getAttribute('aria-valuenow')).toBe('4'))
   })
 
-  it('lets agents send telemetry only once the person turns it on, and names those it can’t turn it off for while it is off', async () => {
+  it('lets agents send telemetry only once the person turns it on, and names those it can’t turn it off for', async () => {
     const { client } = fakeClient()
     const { getSettings } = client
     const settings = await getSettings()
@@ -2013,7 +2013,6 @@ describe('the Settings tab', () => {
     await userEvent.click(sends)
     expect(client.setAgentTelemetry).toHaveBeenLastCalledWith({ on: true })
     await waitFor(() => expect(sends.getAttribute('aria-checked')).toBe('true'))
-    expect(screen.queryByText(/Althar can’t turn it off/)).toBeNull()
     vi.mocked(client.setAgentTelemetry).mockRejectedValue(new Error('disk full'))
     await userEvent.click(sends)
     expect(await alert()).toBe('That couldn’t be kept. Try again.')

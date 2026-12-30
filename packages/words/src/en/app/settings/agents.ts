@@ -57,7 +57,7 @@ export const agents = {
     note: 'Error reports and surveys too. Counts from each agent’s next start.',
     /** Why it is off, whatever was chosen. */
     doNotTrack: 'Off while DO_NOT_TRACK is set.',
-    /** While it is off: the agents here Althar knows no way to turn it off for. */
+    /** The agents here Althar knows no way to turn it off for. */
     noKnownWay: (agents: ReadonlyArray<string>) => `Althar can’t turn it off for ${namesOf(agents)}.`,
   },
   /** A server or a skill, as a module on its page. */
