@@ -1,20 +1,23 @@
 //! A commit's checks run again (`host.rerun`, packages/runtime/src/workflow/changes/listening.ts). Once: that it is asked is
 //! kept before its host is, so a stop in the middle leaves neither a second run nor an end nobody hears.
 
-use althar_connectors::model::Check;
+use althar_connectors::model::{Check, CheckState};
 use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
+use althar_record::rusqlite::Connection;
 use althar_record::{Writing, fields, sql};
 use althar_rt_place::code_hosts::checks::Outcome;
+use althar_rt_read::Reading;
 use althar_rt_read::standing::checks_on;
 use althar_rt_store::reads::rows;
-use althar_rt_store::{ActError, Lane};
+use althar_rt_store::{ActError, Lane, ReadError};
 
 use super::checks::{ended_at, ran_again};
 use super::heard::{Heard, hear, line};
 use super::look::Look;
 use super::records::{Link, links_of};
 use super::turns::Listening;
+use crate::conflicts::rounds::is_under_way;
 use crate::failed::Failed;
 use crate::outward::Action;
 
@@ -62,38 +65,88 @@ impl Rerun {
     }
 }
 
+/// Whether checks that failed on a commit aren't over yet as far as Althar goes: it runs them again once itself, in case they
+/// failed by chance (ADR-041).
+pub(super) enum Again {
+    /// They run again now, or will once the others on the commit have ended.
+    Yet,
+    /// These, by name, are run again no more: they failed again, or aren't Althar's to run.
+    Over(Vec<String>),
+    /// The pull request couldn't be looked at, or was seen at another commit: not known now.
+    Unseen,
+}
+
 impl Listening {
-    /// Whether the checks that failed on a commit of a pull request aren't over yet as far as Althar goes: it runs them again
-    /// once itself, in case they failed by chance (ADR-041), or they run again now. It looks at the pull request first, so that
+    /// Whether the checks that failed on a commit of a pull request run again yet. It looks at the pull request first, so that
     /// is so whichever of the two sees them fail before the other. For whoever has the task to itself.
-    pub(super) async fn run_again_yet(&self, link: &Link, sha: &str) -> bool {
-        self.looks_now(link).await;
-        let (task, id, sha) = (link.task_id.clone(), link.id.clone(), sha.to_owned());
+    pub(super) async fn run_again_yet(&self, link: &Link, sha: &str, failing: Vec<Check>) -> Again {
+        if !self.looks_now(link).await {
+            return Again::Unseen;
+        }
+        let (link, sha, now) = (link.clone(), sha.to_owned(), self.now());
         let looking = self
             .queries
             .read_afresh(Lane::Background, move |connection, reading| {
-                let mut links = links_of(connection, &task)?.into_iter();
-                let Some(link) = links.find(|link| link.id == id && link.listening) else {
-                    return Ok(false);
-                };
-                let checks = link.seen()?.checks();
-                if !checks
-                    .is_some_and(|checks| checks.sha == sha && checks.outcome == Outcome::Running)
-                {
-                    return Ok(false);
-                }
-                if ran_again(connection, &id, &sha)?.is_some() {
-                    return Ok(true);
-                }
-                // Others still run: these are run again once all have ended, where they are its lead's to see through.
-                let (_, each) = checks_on(connection, reading, &task)?;
-                Ok(each.iter().any(|one| one.link_id == id && one.open))
+                again_on((connection, reading), &link, &sha, (&failing, now))
             });
         looking.await.unwrap_or_else(|error| {
             tracing::warn!(%error, "Could not read whether failed checks run again");
-            false
+            Again::Unseen
         })
     }
+}
+
+fn names<'c>(checks: impl IntoIterator<Item = &'c Check>) -> Vec<String> {
+    let names = checks.into_iter().map(|check| check.name.clone());
+    names.collect()
+}
+
+fn again_on(
+    (connection, reading): (&Connection, &Reading),
+    link: &Link,
+    sha: &str,
+    (failing, now): (&[Check], i64),
+) -> Result<Again, ReadError> {
+    let mut links = links_of(connection, &link.task_id)?.into_iter();
+    let Some(link) = links.find(|one| one.id == link.id && one.listening) else {
+        return Ok(Again::Over(names(failing)));
+    };
+    // Run again already: each is waited for only until its new run shows. One that failed again, or that wasn't run again, is over,
+    // whatever else still runs.
+    if let Some(reran) = ran_again(connection, &link.id, sha)? {
+        let over = names(failing.iter().filter(|check| !reran.is_before(check, now)));
+        return Ok(match over.is_empty() {
+            true => Again::Yet,
+            false => Again::Over(over),
+        });
+    }
+    let seen = link.seen()?;
+    match seen.checks().filter(|checks| checks.sha == sha) {
+        Some(checks) if checks.outcome == Outcome::Failed => {
+            return Ok(Again::Over(names(failing)));
+        }
+        Some(checks) if checks.outcome == Outcome::Running => {}
+        _ => return Ok(Again::Unseen),
+    }
+    // Others still run. Once all have ended the failed ones are run again, where they are its lead's to see through; those only
+    // cancelled whoever's they are, and only where none failed.
+    if is_under_way(connection, &link.task_id, Some(seen.url()))? {
+        return Ok(Again::Over(names(failing)));
+    }
+    let (cancelled, failed): (Vec<&Check>, Vec<&Check>) =
+        (failing.iter()).partition(|check| check.state == CheckState::Cancelled);
+    if failed.is_empty() {
+        return Ok(Again::Yet);
+    }
+    if !cancelled.is_empty() {
+        return Ok(Again::Over(names(cancelled)));
+    }
+    let (_, each) = checks_on(connection, reading, &link.task_id)?;
+    let theirs = each.iter().any(|one| one.link_id == link.id && one.again);
+    Ok(match theirs && seen.conflicts() != Some(true) {
+        true => Again::Yet,
+        false => Again::Over(names(failed)),
+    })
 }
 
 impl Look<'_> {

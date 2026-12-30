@@ -1,6 +1,7 @@
 import type { Scenario } from '../src/index'
 import { accounts } from './accounts'
 import { asked } from './asked'
+import { attaching } from './attaching'
 import { commands } from './commands'
 import { connections } from './connections'
 import { coordinatorsTools } from './coordinatorsTools'
@@ -42,6 +43,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...projects,
   ...pullRequests,
   ...pushes,
+  ...attaching,
   ...shipping,
   ...stacks,
   ...mergeLine,

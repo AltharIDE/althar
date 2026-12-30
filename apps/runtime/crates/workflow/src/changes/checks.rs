@@ -135,6 +135,10 @@ pub fn after_others<'c>(
     if settled { behind } else { Vec::new() }
 }
 
+fn runs_of(checks: &[&Check]) -> Vec<String> {
+    checks.iter().map(|check| run_of(check)).collect()
+}
+
 pub(super) fn ended_at(check: &Check) -> Option<&str> {
     check.completed_at.as_ref()?.as_deref()
 }
@@ -149,6 +153,26 @@ pub(crate) struct RanAgain {
     pub started_id: String,
     /// How its outcome is heard: Althar's own as it always was, each of the lead's apart.
     pub again: String,
+    /// The runs it was asked for ([`run_of`]); none where it was kept before Althar kept them.
+    ran: Option<Vec<String>>,
+}
+
+impl RanAgain {
+    /// Whether how `check` ended is still the run before, its new one not shown yet: for as long as that may take, and then what
+    /// it shows is its result. Where its host says when each ended, by that; else until any was seen running.
+    pub fn is_before(&self, check: &Check, now: i64) -> bool {
+        let shows = date_parse(&self.at).is_some_and(|at| now - at <= RERUN_SHOWS);
+        let before = match &self.ran {
+            Some(ran) if ended_at(check).is_some() => ran.contains(&run_of(check)),
+            _ => !self.started,
+        };
+        shows && before
+    }
+}
+
+/// One run of a check, by its name and when it ended.
+pub(super) fn run_of(check: &Check) -> String {
+    format!("{}@{}", check.name, ended_at(check).unwrap_or_default())
 }
 
 pub(crate) fn ran_again(
@@ -156,16 +180,16 @@ pub(crate) fn ran_again(
     link_id: &str,
     sha: &str,
 ) -> Result<Option<RanAgain>, ReadError> {
-    let latest: Option<(String, String)> = first(
+    let latest: Option<(String, String, Option<String>)> = first(
         connection,
-        "SELECT observed_at AS at, json_extract(payload, '$.id') AS id FROM observations
+        "SELECT observed_at AS at, json_extract(payload, '$.id') AS id, json_extract(payload, '$.ran') AS ran FROM observations
             WHERE subject_type = 'external_link' AND subject_id = ?1
               AND kind = 'checks_rerun' AND json_extract(payload, '$.sha') = ?2
             ORDER BY observed_at DESC, rowid DESC LIMIT 1",
         [link_id, sha],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    let Some((at, id)) = latest else {
+    let Some((at, id, ran)) = latest else {
         return Ok(None);
     };
     let started_id = id
@@ -182,6 +206,7 @@ pub(crate) fn ran_again(
         started: started.is_some(),
         started_id,
         again,
+        ran: ran.and_then(|ran| serde_json::from_str(&ran).ok()),
     }))
 }
 
@@ -508,11 +533,7 @@ impl Look<'_> {
                 behind.push(check);
             }
         }
-        let ran = behind.iter().map(|check| {
-            let ended = ended_at(check).unwrap_or_default();
-            format!("{}@{ended}", check.name)
-        });
-        let ran: Vec<String> = ran.collect();
+        let ran = runs_of(&behind);
         let said = match behind.as_slice() {
             [one] => format!(
                 "Running {} on {} again: it failed before the checks it waits on passed.",
@@ -526,7 +547,7 @@ impl Look<'_> {
         };
         let again = Rerun {
             id: format!("rerun:{sha}:after:{}", ran.join(",")),
-            payload: fields! { "sha" => sha.as_str(), "after" => true },
+            payload: fields! { "sha" => sha.as_str(), "after" => true, "ran" => ran },
             said,
         };
         if self.rerun(sha, &behind, again).await? {
@@ -622,7 +643,7 @@ impl Look<'_> {
             };
             let again = Rerun {
                 id: format!("rerun:{sha}"),
-                payload: fields! { "sha" => sha.as_str() },
+                payload: fields! { "sha" => sha.as_str(), "ran" => runs_of(failed) },
                 said: format!("Running {which} on {} again.", self.name),
             };
             if self.rerun(sha, failed, again).await? {
@@ -723,7 +744,7 @@ impl Look<'_> {
         };
         let again = Rerun {
             id: format!("rerun:{sha}"),
-            payload: fields! { "sha" => sha.as_str(), "cancelled" => true },
+            payload: fields! { "sha" => sha.as_str(), "cancelled" => true, "ran" => runs_of(&cancelled) },
             said: format!("Running {which} on {} again.", self.name),
         };
         read.rerunning = self.rerun(sha, &cancelled, again).await?;

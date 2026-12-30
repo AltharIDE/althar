@@ -46,6 +46,9 @@ pub(super) struct Opened {
     pub seen: Snapshot,
     pub link_id: String,
     pub product: Product,
+    pub listening: bool,
+    /// One the task was attached to, which its work went to.
+    pub attached: bool,
 }
 
 impl Opened {
@@ -54,7 +57,7 @@ impl Opened {
         let mut shown = self.seen.clone();
         shown.set("linkId", self.link_id.as_str());
         shown.set("product", self.product.as_str());
-        shown.set("listening", true);
+        shown.set("listening", self.listening);
         shown.json().clone()
     }
 }
@@ -342,6 +345,8 @@ impl Listening {
             seen,
             link_id,
             product,
+            listening: true,
+            attached: false,
         })
     }
 

@@ -21,6 +21,7 @@ use super::records::{Attempt, Run, attempt_state};
 use super::standing::Stood;
 use crate::changes::Inner;
 use crate::changes::pushed::sent_to;
+use crate::changes::reaching::Reached;
 use crate::changes::records::{links_of, seen_of};
 use crate::changes::shipping::{Heads, head_of};
 use crate::failed::Failed;
@@ -280,8 +281,34 @@ impl Inner {
         let going = self.merging(run, (url, heads, &key), told).await;
         if !matches!(going, Ok(Going::Waits)) {
             self.ships.refused().remove(&key);
+            self.ships.unseen().remove(&key);
         }
         going
+    }
+
+    /// Where one stands, with those beneath it. One with a required check that failed, that couldn't be looked at for whether
+    /// Althar runs it again, waits and is looked at again, for as long as checks may take to start; then the failure stands.
+    async fn stood(
+        &self,
+        (on, heads, key): (&Reached, &Heads, &str),
+        refused: bool,
+        at: i64,
+    ) -> Result<(String, Stood), Failed> {
+        let (name, stood) = self.listening.stack_standing(on, heads, refused).await?;
+        let Stood::Unseen { target, on } = stood else {
+            self.ships.unseen().remove(key);
+            return Ok((name, stood));
+        };
+        let since = *self.ships.unseen().entry(key.to_owned()).or_insert(at);
+        let stood = match ((at - since) as f64) < self.listening.every * CHECKS_START_WITHIN {
+            true => Stood::Waiting {
+                target,
+                on,
+                unstarted: false,
+            },
+            false => Stood::Failed(on),
+        };
+        Ok((name, stood))
     }
 
     async fn merging(
@@ -303,7 +330,7 @@ impl Inner {
         };
         let refused = self.ships.refused().contains_key(key);
         self.cut()?;
-        let standing = listening.stack_standing(&on, heads, refused).await;
+        let standing = self.stood((&on, heads, key), refused, at).await;
         // Seen green as it was sent, a refusal isn't of its checks: it is said, never sent again for them.
         let green_when_sent = matches!(standing, Ok((_, Stood::Merge { green: true })));
         match standing {
@@ -333,6 +360,7 @@ impl Inner {
                 return self.not_merged(run, moved.into()).await;
             }
             // To merge, or its host couldn't say: merged as it stands, where its route still goes that far as it is sent.
+            Ok((_, Stood::Unseen { .. })) => return Ok(Going::Waits),
             Ok((_, Stood::Merge { .. } | Stood::Waiting { .. })) | Err(_) => {}
         }
         let mut sent = 0;
@@ -355,7 +383,7 @@ impl Inner {
             if is_plain_no(&failed)
                 && let Ok(on) = listening.current(&run.task, Some(url)).await
             {
-                match listening.stack_standing(&on, heads, true).await {
+                match self.stood((&on, heads, key), true, at).await {
                     Ok((
                         name,
                         Stood::Waiting {
@@ -483,7 +511,9 @@ impl Inner {
     fn forgets(&self, run: &Run, waiting: &[String]) {
         self.ships.wakes().remove(&run.id);
         for url in waiting {
-            self.ships.refused().remove(&format!("{} {url}", run.id));
+            let key = format!("{} {url}", run.id);
+            self.ships.refused().remove(&key);
+            self.ships.unseen().remove(&key);
         }
     }
 

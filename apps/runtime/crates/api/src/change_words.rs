@@ -4,11 +4,12 @@
 use althar_connectors::products::info_of;
 use althar_git::redact::redacted;
 use althar_kit::errors::{
-    ChangeRefusedWhy, ErrorCode as Code, MergeRefusal, OpenRefusal, PushRefusal, ShipRefusal,
+    AttachRefusedWhy, ChangeRefusedWhy, ErrorCode as Code, MergeRefusal, OpenRefusal, PushRefusal,
+    ShipRefusal,
 };
 use althar_kit::js::patterns;
 use althar_rt_workflow::failed::{PushRefused, RefusedBy, SignInRefused};
-use althar_words::args::{Merge, Push};
+use althar_words::args::{Attach, Merge, Push};
 use althar_words::words;
 
 use crate::git_words::sentence;
@@ -192,6 +193,64 @@ pub fn code_words(code: &Code) -> Option<String> {
                     table.elsewhere(&said(branch), &said(on))
                 }
                 OpenRefusal::Unknown => return None,
+            }
+        }
+        Code::AttachRefused {
+            why,
+            name,
+            state,
+            branch,
+            path,
+            pushes,
+            task,
+            files,
+            repositories,
+            said,
+        } => {
+            use AttachRefusedWhy as Why;
+            fn text(of: &Option<String>) -> &str {
+                of.as_deref().unwrap_or_default()
+            }
+            let table = &errors.work.attach_refused;
+            let listed = |of: &Option<Vec<String>>| of.clone().unwrap_or_default();
+            let (files, has) = (listed(files), listed(repositories));
+            let files: Vec<&str> = files.iter().map(String::as_str).collect();
+            let has: Vec<&str> = has.iter().map(String::as_str).collect();
+            let of = &Attach {
+                name: text(name),
+                state: text(state),
+                branch: text(branch),
+                path: text(path),
+                pushes: text(pushes),
+                task: text(task),
+                files: &errors.general.five_of(&files),
+                repositories: &has,
+                said: text(said),
+            };
+            match why {
+                Why::TaskClosed => table.task_closed(of),
+                Why::LinkUnconnected => table.link_unconnected(),
+                Why::NotAPullRequest => table.not_a_pull_request(),
+                Why::OtherRepository => table.other_repository(of),
+                Why::NoNumber => table.no_number(),
+                Why::RepositoryUnconnected => table.repository_unconnected(),
+                Why::Several => table.several(of),
+                Why::NotThere => table.not_there(),
+                Why::HostSaid => table.host_said(of),
+                Why::Closed => table.closed(of),
+                Why::Unplaced => table.unplaced(of),
+                Why::ForkGone => table.fork_gone(of),
+                Why::EditsDisabled => table.edits_disabled(of),
+                Why::CantPush => table.cant_push(of),
+                Why::Elsewhere => table.elsewhere(of),
+                Why::Followed => table.followed(of),
+                Why::SentTo => table.sent_to(of),
+                Why::Unfetched => table.unfetched(of),
+                Why::BranchTaken => table.branch_taken(of),
+                Why::LeadWorking => table.lead_working(of),
+                Why::Uncommitted => table.uncommitted(of),
+                Why::Conflicts => table.conflicts(of),
+                Why::Unknown => return None,
             }
         }
         Code::PushRefused {

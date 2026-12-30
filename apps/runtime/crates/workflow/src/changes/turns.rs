@@ -127,6 +127,8 @@ pub(super) struct Listening {
     pub locks: KeyedLock,
     /// One thing at a time on the repositories' own branches, whichever task moves them: by no name.
     pub branches: KeyedLock,
+    /// One task attached to a pull request at a time: by no name.
+    pub attaching: KeyedLock,
     pub pace: PaceKept,
 }
 
@@ -242,18 +244,20 @@ impl Listening {
         self.looked(link, now, looked);
     }
 
-    /// The same for whoever has the task to itself already, unless its service says not to ask yet.
-    pub(super) async fn looks_now(&self, link: &Link) {
+    /// The same for whoever has the task to itself already, unless its service says not to ask yet; whether it was looked at.
+    pub(super) async fn looks_now(&self, link: &Link) -> bool {
         let now = self.now() as f64;
         {
             let mut pace = self.pace.now();
             if !pace.is_let(link, now) {
-                return;
+                return false;
             }
             pace.polled_at.insert(link.id.clone(), now);
         }
         let looked = self.listens(link).await;
+        let answered = looked.is_ok();
         self.looked(link, now, looked);
+        answered
     }
 
     async fn listens(&self, link: &Link) -> Result<bool, Failed> {

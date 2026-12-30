@@ -1,5 +1,13 @@
 import { existsSync } from 'node:fs'
-import { type Account, type CodeHost, type ConnectorFailed, type PushTarget, type Repository, products } from '@althar/connectors'
+import {
+  type Account,
+  type Check,
+  type CodeHost,
+  type ConnectorFailed,
+  type PushTarget,
+  type Repository,
+  products,
+} from '@althar/connectors'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, Effect, Option, Schema } from 'effect'
@@ -151,6 +159,7 @@ interface ChangeLeadToolsDependencies {
   readonly leadRanAgain: (
     link: LinkRow,
     sha: string,
+    ran: ReadonlyArray<Check>,
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
@@ -500,7 +509,11 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
         const refused = tried.filter((one) => one.refused !== null)
         // Heard as a rerun's, so its new outcome is the lead's once it ends, and Althar doesn't run it again by itself.
         if (again.length > 0) {
-          yield* leadRanAgain(link, sha)
+          yield* leadRanAgain(
+            link,
+            sha,
+            tried.filter((one) => one.again).map((one) => one.check),
+          )
           yield* sayOn(link, `Running ${again.length === 1 ? 'a check' : `${again.length} checks`} on ${name} again.`)
           wakeNow(taskId)
         }

@@ -93,6 +93,15 @@ import { nowUntil } from '../../kit/git/standsOn'
 import { addItem } from '../../store/threads/threads'
 import { summarize } from '../../store/words/words'
 
+/** One run of a check, by its name and when it ended. */
+export const runOf = (check: Check) => `${check.name}@${check.completedAt ?? ''}`
+
+/**
+ * Whether failed checks run again by Althar yet: they do now, or will once the others on the commit have ended; or no more,
+ * those which, by name; or not known now, as the pull request couldn't be looked at, or was seen at another commit.
+ */
+export type RunAgain = 'yet' | 'unseen' | { readonly over: ReadonlyArray<string> }
+
 /**
  * The failed checks among `counted` that ended before a check they may wait on recovered: one seen failed or cancelled on the
  * same head (`troubled`) that has passed since, its run ending after theirs. A gate that waits on other checks (a merge queue's,
@@ -673,6 +682,9 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             const headAt = head === null ? undefined : said.find((one) => one.kind !== 'taken' && one.sha === head)?.at
             const takenOnHead = headAt !== undefined && said.some((one) => takes(one) && one.at >= headAt)
             const goes = head !== null && !given && handed === undefined && !takenOnHead
+            // They would be its lead's to see through as they end, that failure counted (a commit that fails is a try spent, once),
+            // so Althar runs them again first.
+            const again = goes && (counted.has(head) || failed < FIX_ROUNDS)
             // Althar gave up on its head's checks, as running too long or unreadable, and they were in its hands then: theirs, and
             // the card says why, failed or not, unless they passed since.
             // Stuck only as its latest attempt was: one run again since is a fresh attempt, timed afresh (`stuckOn`).
@@ -709,6 +721,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               waiting,
               running: open && (outcome === 'running' || appearing),
               goes,
+              again,
               why: !failing
                 ? gaveUpHow == null
                   ? null
@@ -900,8 +913,8 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
     const ranAgain = (link: LinkRow, sha: string) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const [row] = yield* sql<{ at: string; id: string }>`
-            SELECT observed_at AS at, json_extract(payload, '$.id') AS id FROM observations
+        const [row] = yield* sql<{ at: string; id: string; payload: string }>`
+            SELECT observed_at AS at, json_extract(payload, '$.id') AS id, payload FROM observations
             WHERE subject_type = 'external_link' AND subject_id = ${link.id}
               AND kind = 'checks_rerun' AND json_extract(payload, '$.sha') = ${sha}
             ORDER BY observed_at DESC, rowid DESC LIMIT 1`
@@ -912,28 +925,55 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             SELECT 1 AS one FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
               AND kind = 'checks_rerun_started' AND json_extract(payload, '$.id') = ${startedId} LIMIT 1`
         // How its outcome is heard: Althar's own as it always was, each of the lead's apart.
-        return { at: row.at, started: started !== undefined, startedId, again: row.id === `rerun:${sha}` ? ':again' : `:${row.id}` }
+        return {
+          at: row.at,
+          started: started !== undefined,
+          startedId,
+          again: row.id === `rerun:${sha}` ? ':again' : `:${row.id}`,
+          // The runs it was asked for (`runOf`); undefined where it was kept before Althar kept them.
+          ran: (JSON.parse(row.payload) as { readonly ran?: ReadonlyArray<string> }).ran,
+        }
       })
 
     /**
-     * Whether the checks that failed on a commit of a pull request aren't over yet as far as Althar goes, by its last look: it
-     * ran them again, and they run now, or it will once the others on it have ended, as its lead's to see through (ADR-041).
+     * Whether `failing`, the checks that failed on a commit of a pull request, aren't over yet as far as Althar goes, by its
+     * last look: it ran them again, and they run now, or it will once the others on it have ended (ADR-041).
      */
-    const runAgainYet = (link: LinkRow, sha: string) =>
+    const runAgainYet = (link: LinkRow, sha: string, failing: ReadonlyArray<Check>) =>
       Effect.gen(function* () {
-        const { checks } = yield* decodeSnapshot(link.snapshot)
-        if (link.listening !== 1 || checks?.sha !== sha || checks.outcome !== 'running') return false
-        return (yield* ranAgain(link, sha)) !== null || (yield* fixingOn(link))?.open === true
+        const over = (checks: ReadonlyArray<Check>): RunAgain => ({ over: checks.map((check) => check.name) })
+        if (link.listening !== 1) return over(failing)
+        // Run again already: each is waited for only until its new run shows, for as long as that may take, and then what it shows
+        // is its result. Where its host says when each ended, by that; else until any was seen running. One that failed again, or
+        // that wasn't run again, is over, whatever else still runs.
+        const reran = yield* ranAgain(link, sha)
+        if (reran !== null) {
+          const shows = (yield* Clock.currentTimeMillis) - Date.parse(reran.at) <= Duration.toMillis(RERUN_SHOWS)
+          const before = (check: Check) =>
+            reran.ran !== undefined && check.completedAt != null ? reran.ran.includes(runOf(check)) : !reran.started
+          const last = failing.filter((check) => !shows || !before(check))
+          return last.length === 0 ? 'yet' : over(last)
+        }
+        const seen = yield* decodeSnapshot(link.snapshot)
+        if (seen.checks?.sha === sha && seen.checks.outcome === 'failed') return over(failing)
+        if (seen.checks?.sha !== sha || seen.checks.outcome !== 'running') return 'unseen'
+        // Others still run. Once all have ended the failed ones are run again, where they are its lead's to see through; those
+        // only cancelled whoever's they are, and only where none failed.
+        if (yield* roundUnderWay(link.taskId, seen.url)) return over(failing)
+        const cancelled = failing.filter((check) => check.state === 'cancelled')
+        if (cancelled.length === failing.length) return 'yet'
+        if (cancelled.length > 0) return over(cancelled)
+        return (yield* fixingOn(link))?.again === true && seen.conflicts !== true ? 'yet' : over(failing)
       })
 
     /** Keeps that the lead ran checks on this commit again: its outcome is heard afresh, as Althar's own rerun's is. */
-    const leadRanAgain = (link: LinkRow, sha: string) =>
+    const leadRanAgain = (link: LinkRow, sha: string, ran: ReadonlyArray<Check>) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const [count] = yield* sql<{ n: number }>`
             SELECT count(*) AS n FROM observations WHERE subject_type = 'external_link' AND subject_id = ${link.id}
               AND kind = 'checks_rerun' AND json_extract(payload, '$.sha') = ${sha}`
-        yield* heard(link, 'checks_rerun', `rerun:${sha}:${(count?.n ?? 0) + 1}`, { sha, by: 'lead' })
+        yield* heard(link, 'checks_rerun', `rerun:${sha}:${(count?.n ?? 0) + 1}`, { sha, by: 'lead', ran: ran.map(runOf) })
       })
 
     /**
@@ -1276,15 +1316,11 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
             if (ranThem) {
               happened = true
               rerunning = true
-              yield* heard(
-                link,
-                'checks_rerun',
-                `rerun:${sum.sha}:after:${behind.map((check) => `${check.name}@${check.completedAt}`).join(',')}`,
-                {
-                  sha: sum.sha,
-                  after: true,
-                },
-              )
+              yield* heard(link, 'checks_rerun', `rerun:${sum.sha}:after:${behind.map(runOf).join(',')}`, {
+                sha: sum.sha,
+                after: true,
+                ran: behind.map(runOf),
+              })
               yield* sayOn(
                 link,
                 behind.length === 1
@@ -1352,7 +1388,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
                   )).some(Boolean)
                 : false
             if (again) {
-              yield* heard(link, 'checks_rerun', `rerun:${sum.sha}`, { sha: sum.sha })
+              yield* heard(link, 'checks_rerun', `rerun:${sum.sha}`, { sha: sum.sha, ran: failedChecks.map(runOf) })
               yield* sayOn(
                 link,
                 `Running ${own.failing.length === 1 ? 'a failed check' : `${own.failing.length} failed checks`} on ${name} again.`,
@@ -1394,7 +1430,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
                   host.rerun(repository, check).pipe(Effect.orElseSucceed(() => false)),
                 )).some(Boolean)
               if (ranThem) {
-                yield* heard(link, 'checks_rerun', `rerun:${sum.sha}`, { sha: sum.sha, cancelled: true })
+                yield* heard(link, 'checks_rerun', `rerun:${sum.sha}`, { sha: sum.sha, cancelled: true, ran: cancelledChecks.map(runOf) })
                 yield* sayOn(
                   link,
                   `Running ${cancelledChecks.length === 1 ? 'a cancelled check' : `${cancelledChecks.length} cancelled checks`} on ${name} again.`,

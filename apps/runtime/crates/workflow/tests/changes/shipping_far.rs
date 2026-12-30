@@ -1,7 +1,7 @@
 //! A Ship as far as merged: once the checks its target requires pass, at what the person shipped, and never once they said
 //! not to.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use althar_connectors::errors::Reason;
 use althar_connectors::model::{CheckState, MergeRules, RequiredChecks};
@@ -22,6 +22,15 @@ const LINES: &str =
 pub const WAITS: &str = "PR #2 merges once test passes, as main requires.";
 pub const NOT_NOW: &str = "Not merged: the Ship goes as far as ready for review now.";
 
+fn requiring(checks: &[&str]) -> MergeRules {
+    let named = checks.iter().map(|name| (*name).to_owned());
+    MergeRules {
+        required_checks: RequiredChecks::Named(named.collect()),
+        needs: Vec::new(),
+        can_bypass_queue: None,
+    }
+}
+
 /// One whose pull request, #2, is open and requires `test`, with a commit that waits.
 pub async fn requires() -> Ready {
     requires_on(|_| {}).await
@@ -31,11 +40,8 @@ pub async fn requires() -> Ready {
 pub async fn requires_on(says: impl FnOnce(&mut FakeServiceOptions)) -> Ready {
     let on = Ready::hosted(|options| {
         says(options);
-        options.rules_of = Some(Arc::new(|_| MergeRules {
-            required_checks: RequiredChecks::Named(vec!["test".to_owned()]),
-            needs: Vec::new(),
-            can_bypass_queue: None,
-        }));
+        let required = |_| requiring(&["test"]);
+        options.rules_of.get_or_insert_with(|| Arc::new(required));
     });
     let on = on.await.with_plan("");
     on.open().await.unwrap();
@@ -181,6 +187,163 @@ async fn a_failed_check_its_host_won_t_run_again_leaves_it_ready_at_once() {
         "{:?}",
         on.lines()
     );
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+}
+
+fn ended(name: &str, state: CheckState, at: &str) -> FakeCheck {
+    let mut check = FakeCheck::new(name, state);
+    check.completed_at = Some(Some(at.to_owned()));
+    check
+}
+
+const FIRST: &str = "2026-06-10T10:00:00Z";
+const NEXT: &str = "2026-06-10T10:01:00Z";
+
+/// A Ship to merge what requires `test` and `e2e`, and its checks, which say when they ended: as they are set.
+async fn with_two() -> (Ready, Arc<Mutex<Vec<FakeCheck>>>) {
+    let checks: Arc<Mutex<Vec<FakeCheck>>> = Arc::default();
+    let ran = checks.clone();
+    let on = requires_on(|options| {
+        options.rules_of = Some(Arc::new(|_| requiring(&["test", "e2e"])));
+        options.checks_for = Some(Arc::new(move |_, _| Some(ran.lock().unwrap().clone())));
+    });
+    let on = on.await;
+    on.ship("merge").await.unwrap();
+    (on, checks)
+}
+
+fn waiting() -> FakeCheck {
+    FakeCheck::new("e2e", CheckState::Queued)
+}
+
+#[tokio::test]
+async fn a_check_that_failed_while_another_runs_is_waited_for_until_it_is_run_again() {
+    for state in [CheckState::Failed, CheckState::Cancelled] {
+        let (on, checks) = with_two().await;
+        let e2e = |state| ended("e2e", state, NEXT);
+        *checks.lock().unwrap() = vec![ended("test", state, FIRST), waiting()];
+        on.looks_at_its_merge().await;
+        on.looks_at_its_merge().await;
+        assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+        assert_eq!(on.stage.host.reruns().len(), 0, "{state:?}");
+        *checks.lock().unwrap() = vec![ended("test", state, FIRST), e2e(CheckState::Passed)];
+        on.looks_at_its_merge().await;
+        assert_eq!(on.stage.host.reruns().len(), 1, "{state:?}");
+        assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+        *checks.lock().unwrap() = vec![
+            ended("test", CheckState::Passed, NEXT),
+            e2e(CheckState::Passed),
+        ];
+        on.looks_at_its_merge().await;
+        on.looks_at_its_merge().await;
+        assert_eq!(on.times(), 1, "{state:?}: {:?}", on.lines());
+    }
+}
+
+#[tokio::test]
+async fn one_cancelled_beside_one_that_failed_is_run_again_by_nobody() {
+    let (on, checks) = with_two().await;
+    *checks.lock().unwrap() = vec![
+        ended("test", CheckState::Failed, FIRST),
+        ended("e2e", CheckState::Cancelled, FIRST),
+        FakeCheck::new("lint", CheckState::Running),
+    ];
+    on.looks_at_its_merge().await;
+    let said = FAILED.replace("test", "e2e");
+    assert!(on.lines().contains(&said), "{:?}", on.lines());
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+}
+
+/// One whose two checks failed, and were run again.
+async fn both_again() -> (Ready, Arc<Mutex<Vec<FakeCheck>>>) {
+    let (on, checks) = with_two().await;
+    *checks.lock().unwrap() = ["test", "e2e"]
+        .map(|name| ended(name, CheckState::Failed, FIRST))
+        .to_vec();
+    on.looks_at_its_merge().await;
+    assert_eq!(on.stage.host.reruns().len(), 2);
+    *checks.lock().unwrap() = vec![ended("test", CheckState::Failed, FIRST), waiting()];
+    // Both show as running for a reading.
+    on.looks_at_its_merge().await;
+    on.looks_at_its_merge().await;
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+    (on, checks)
+}
+
+#[tokio::test]
+async fn a_check_that_failed_again_is_final_though_another_run_again_still_waits_to_run() {
+    let (on, checks) = both_again().await;
+    *checks.lock().unwrap() = vec![ended("test", CheckState::Failed, NEXT), waiting()];
+    on.looks_at_its_merge().await;
+    assert!(
+        on.lines().iter().any(|line| line == FAILED),
+        "{:?}",
+        on.lines()
+    );
+    assert_eq!(on.times(), 0);
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+}
+
+#[tokio::test]
+async fn an_old_run_that_still_shows_after_a_while_is_its_result() {
+    let (on, _checks) = both_again().await;
+    for _ in 0..5 {
+        on.waits().await;
+        assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+    }
+    on.waits().await;
+    assert!(
+        on.lines().iter().any(|line| line == FAILED),
+        "{:?}",
+        on.lines()
+    );
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+}
+
+#[tokio::test]
+async fn a_failed_check_that_couldn_t_be_looked_at_is_looked_at_again() {
+    let on = requires().await;
+    on.ship("merge").await.unwrap();
+    on.stage.host.set_checks(2, &[check(CheckState::Failed)]);
+    let fails = || {
+        let said = FakeFailure {
+            status: Some(502),
+            ..FakeFailure::default()
+        };
+        on.stage
+            .host
+            .fail_next("activity", Reason::Unreachable, said);
+    };
+    fails();
+    on.looks_at_its_merge().await;
+    assert_eq!(on.lines(), [WAITS]);
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+    on.looks_at_its_merge().await;
+    assert_eq!(on.lines(), [WAITS, AGAIN]);
+}
+
+#[tokio::test]
+async fn one_whose_host_won_t_be_asked_is_left_ready_after_a_while() {
+    let on = requires().await;
+    on.ship("merge").await.unwrap();
+    on.stage.host.set_checks(2, &[check(CheckState::Failed)]);
+    let said = FakeFailure {
+        retry_at: Some("2027-01-01T00:00:00Z".to_owned()),
+        ..FakeFailure::default()
+    };
+    on.stage
+        .host
+        .fail_next("activity", Reason::RateLimited, said);
+    on.looks_at_its_merge().await;
+    // Ten minutes from the first look, of half a minute and a second each.
+    for turn in 1..20 {
+        on.waits().await;
+        assert_eq!(on.lines(), [WAITS], "{turn}");
+    }
+    on.waits().await;
+    assert_eq!(on.lines(), [WAITS, FAILED]);
+    assert_eq!(on.stage.host.reruns().len(), 0);
+    assert_eq!(on.times(), 0);
     assert_eq!(on.stage.column::<String>(RUNS), OVER);
 }
 

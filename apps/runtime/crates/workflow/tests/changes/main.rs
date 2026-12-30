@@ -5,6 +5,7 @@
 #[path = "../../../store/tests/support/mod.rs"]
 mod support;
 
+mod attaching;
 mod base_only;
 mod closing;
 mod describing;

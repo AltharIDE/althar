@@ -1,11 +1,12 @@
 //! Tasks' changes on their code hosts, of the `changes` area (packages/runtime/src/api/changes.ts).
 
 use althar_wire::generated::{
-    AnswerStuckPayload, AnswerStuckPayloadAnswer, ClosePullRequestPayload, ClosePullRequestSuccess,
-    LeaveMergeLinePayload, MarkReadyPayload, MergeHerePayload, MergeNotePayload, MergeNoteSuccess,
-    MergePayload, MergePayloadHow, MergeWhenGreenPayload, OpenChangePayload, PushBranchPayload,
-    PushHerePayload, PushPayload, RefreshTaskPayload, ReplacePullRequestPayload, RouteShipPayload,
-    ShipPayload, ShipRoute, StopListeningPayload,
+    AnswerStuckPayload, AnswerStuckPayloadAnswer, AttachPullRequestPayload, Attachment,
+    AttachmentKind, ClosePullRequestPayload, ClosePullRequestSuccess, LeaveMergeLinePayload,
+    MarkReadyPayload, MergeHerePayload, MergeNotePayload, MergeNoteSuccess, MergePayload,
+    MergePayloadHow, MergeWhenGreenPayload, OpenChangePayload, PushBranchPayload, PushHerePayload,
+    PushPayload, RefreshTaskPayload, ReplacePullRequestPayload, RouteShipPayload, ShipPayload,
+    ShipRoute, StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
@@ -250,6 +251,33 @@ pub async fn leave_merge_line(asked: Commanded<LeaveMergeLinePayload>) -> Answer
         press_id: given.press,
     };
     (line.unpress(pressed, given.errand).await).map_err(failed)
+}
+
+/// `AttachPullRequest`: attached, or what attaching would do to the task's branch, for the person to say so.
+pub async fn attach_pull_request(
+    asked: Commanded<AttachPullRequestPayload>,
+) -> Answered<Attachment> {
+    let cause = asked.cause();
+    let given = asked.payload;
+    let (changes, start) = (&asked.services.changes, given.start == Some(true));
+    let attached = changes.attach(cause, given.task_id, given.pull_request, start);
+    let attached = attached
+        .await
+        .map_err(change_failed(asked.caller.rules.tag))?;
+    let own = attached.own as f64;
+    let (kind, kept) = match attached.asks {
+        true => (AttachmentKind::Start, 0.0),
+        false => (AttachmentKind::Attached, own),
+    };
+    Ok(Attachment {
+        kept: kept.into(),
+        kind,
+        name: attached.name,
+        own: own.into(),
+        source: attached.source,
+        started: attached.started,
+        extra: Default::default(),
+    })
 }
 
 /// `ClosePullRequest`.
