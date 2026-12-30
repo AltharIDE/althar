@@ -1103,11 +1103,30 @@ describe('reviewing someone else’s pull request', () => {
       )
       assert.lengthOf(github.reviewsPosted, 0)
       assert.strictEqual((yield* reviewTask(projectId)).task?.state, 'open')
-      // Discarded, the next draft is a card of its own.
-      yield* callTool(access, 'draft_review', { verdict: 'comment', summary: 'Third look.' })
+      // Discarded, the next draft is a card of its own, without what looks like a credential.
+      const made = 'words-4-'.repeat(3)
+      yield* callTool(access, 'draft_review', {
+        verdict: 'comment',
+        summary: `Third look, at sk-${made}.`,
+        comments: [
+          { path: 'send.ts', line: 1, body: `Not sk-${made}.` },
+          { path: 'send.ts', line: 1, body: 'Here.' },
+        ],
+      })
+      const [discarded, third] = yield* cardsIn(threadId)
+      assert.deepStrictEqual([discarded?.state, third?.state], ['discarded', 'pending'])
+      assert.strictEqual(third?.summary, 'Third look, at [REDACTED].')
+      assert.strictEqual(third?.comments[0]?.body, 'Not [REDACTED].')
+      // What the person types in it is posted as they typed it.
+      const typed = `Send \`Bearer ${made}\` here.`
+      const second = { id: third?.comments[1]?.id ?? '', body: typed }
+      yield* reviews.change(third?.draftId ?? '', { comments: [second] }, instance.personId)
+      yield* reviews.post(third?.draftId ?? '', instance.personId)
+      const review = github.reviewsPosted[0]?.review
+      assert.include(review?.body, 'Third look, at [REDACTED].')
       assert.deepStrictEqual(
-        (yield* cardsIn(threadId)).map((card) => card.state),
-        ['discarded', 'pending'],
+        review?.comments.map((comment) => comment.body),
+        ['Not [REDACTED].', typed],
       )
     }).pipe(Effect.provide(withQueries(github)))
   })

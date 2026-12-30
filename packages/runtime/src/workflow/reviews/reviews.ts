@@ -61,6 +61,7 @@ import { LeftBehind } from '../tasks/leftBehind'
 import { notInstalled } from '../../workspace/launches/lockOutside'
 import { addItem, moveToEnd, updateItem } from '../../store/threads/threads'
 import { defineTool } from '../../store/tools/toolDefinition'
+import { redactInProse } from '../../store/artifacts/diagnostics'
 import { ToolServer, type ToolAccess } from '../../agents/tools/toolServer'
 import { type Carried, carried, saidOf } from '../../kit/errors/errorCodes'
 import { ToolRefused } from '../../kit/errors/toolErrors'
@@ -1126,12 +1127,13 @@ export class Reviews extends Context.Service<
             return yield* new ToolRefused({
               message: 'This task doesn’t review someone else’s pull request: draft_review is for one that does.',
             })
-          const summary = asked.summary.trim()
+          // What looks like a credential goes before the person reads it, so what they read is what is posted.
+          const summary = redactInProse(asked.summary.trim())
           if (summary === '') return yield* new ToolRefused({ message: 'Write a summary: what the pull request does, and what you found.' })
           const given = (asked.comments ?? []).map((comment) => ({
             path: pathOf(comment.path),
             line: comment.line,
-            body: comment.body.trim(),
+            body: redactInProse(comment.body.trim()),
             severity: comment.severity ?? ('minor' as const),
           }))
           if (given.length > COMMENTS)
@@ -1387,6 +1389,8 @@ export class Reviews extends Context.Service<
                     body: signed(summary, row.drafter, row.automationName),
                     commit: row.headCommit,
                     comments: kept.map((comment) => ({ path: comment.path, line: comment.line, body: comment.body })),
+                    // Its drafter's words were cleaned as it was drafted, and the person's go as they typed them.
+                    typed: true,
                   }),
                 )
               }),

@@ -229,20 +229,49 @@ export const withoutAgentCredit = (text: string, agents: ReadonlyArray<string>) 
 export const forHost = (text: string, agents: ReadonlyArray<string>) => redactInProse(withoutAgentCredit(text, agents))
 
 /**
- * A code host whose pull requests go without what looks like a credential: every title and description Althar sets goes to a
- * host through here (connections.ts), whatever it is made of, a finding's words, a commit's or a person's.
+ * A description to set, without what looks like a credential in what it sets: the paragraphs it starts and ends with as they
+ * were read go back as they are, someone else's as Althar's, as an edit gives one stretch of it anew.
  */
-export const withoutCredentials = (host: CodeHost): CodeHost => ({
-  ...host,
-  openChange: (repository, change) =>
-    host.openChange(repository, { ...change, title: redactInProse(change.title), body: redactInProse(change.body) }),
-  editChange: (repository, change, edit) =>
-    host.editChange(repository, change, {
-      ...edit,
-      ...(edit.title === undefined ? {} : { title: redactInProse(edit.title) }),
-      ...(edit.body === undefined ? {} : { body: redactInProse(edit.body) }),
-    }),
-})
+export const setAnew = (read: string, body: string) => {
+  const was = read.replace(/\r\n/g, '\n').trim().split('\n\n')
+  const now = body.split('\n\n')
+  const both = Math.min(was.length, now.length)
+  let start = 0
+  while (start < both && was[start] === now[start]) start += 1
+  let end = 0
+  while (end < both - start && was.at(-1 - end) === now.at(-1 - end)) end += 1
+  const anew = redactInProse(now.slice(start, now.length - end).join('\n\n'))
+  return [...now.slice(0, start), ...(start + end === now.length ? [] : [anew]), ...now.slice(now.length - end)].join('\n\n')
+}
+
+/**
+ * A code host whose pull requests go without what looks like a credential. What Althar and its agents say there goes to a
+ * host through here (connections.ts), whatever it is made of, a finding's words, a commit's or a task's title: a pull
+ * request's title and description, a comment, a reply and a review. What a person wrote goes as they wrote it: a description
+ * around what an edit sets, and a review they had before them (`typed`).
+ */
+export const withoutCredentials = (host: CodeHost): CodeHost => {
+  const comment = host.editComment?.bind(host)
+  return {
+    ...host,
+    openChange: (repository, change) =>
+      host.openChange(repository, { ...change, title: redactInProse(change.title), body: redactInProse(change.body) }),
+    editChange: (repository, change, edit) =>
+      host.editChange(repository, change, {
+        ...edit,
+        ...(edit.title === undefined ? {} : { title: redactInProse(edit.title) }),
+        ...(edit.body === undefined ? {} : { body: setAnew(change.body, edit.body) }),
+      }),
+    reply: (repository, number, reply) => host.reply(repository, number, { ...reply, body: redactInProse(reply.body) }),
+    postReview: (repository, number, { typed, ...review }) => {
+      const comments = review.comments.map((one) => ({ ...one, body: redactInProse(one.body) }))
+      return host.postReview(repository, number, typed === true ? review : { ...review, body: redactInProse(review.body), comments })
+    },
+    ...(comment === undefined
+      ? {}
+      : { editComment: (repository, number, id, body) => comment(repository, number, id, redactInProse(body)) }),
+  }
+}
 
 /* ---- a branch ---------------------------------------------------------------------- */
 
