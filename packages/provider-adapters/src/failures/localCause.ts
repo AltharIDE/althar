@@ -62,9 +62,9 @@ const config =
 const settingsParse = /(?:json|jsonc) parse error|unexpected token .{0,40} in json|is not valid json/i
 const settingsFile = /\.(?:jsonc?|toml)\b/i
 
-/** Node's `<syscall> '<path>'`, a quoted path, or a bare absolute one. */
-const quoted = /['"`]((?:\/|~\/|[A-Za-z]:\\)[^'"`\n]+)['"`]/
-const bare = /(?:^|[\s=(])((?:\/|~\/)[^\s:'"`),]+|[A-Za-z]:\\[^\s:'"`),]+)/
+/** Node's `<syscall> '<path>'`, a quoted path, or a bare absolute one; git names one on Windows with `/`. */
+const quoted = /['"`]((?:\/|~[\\/]|[A-Za-z]:[\\/])[^'"`\n]+)['"`]/
+const bare = /(?:^|[\s=(])((?:\/|~[\\/])[^\s:'"`),]+|[A-Za-z]:[\\/][^\s:'"`),]+)/
 
 const pathIn = (line: string): string | undefined => {
   const found = quoted.exec(line)?.[1] ?? bare.exec(line)?.[1]
@@ -120,6 +120,12 @@ export const projectFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
   opencode: ['.opencode'],
 }
 
+/** A path as an agent or a card says it, in full: its `~` the person's home, and written as this computer writes one. */
+const whole = (path: string): string => {
+  const full = /^~[\\/]/.test(path) ? join(homedir(), path.slice(2)) : path
+  return isAbsolute(full) ? resolve(full) : full
+}
+
 const what = async (path: string): Promise<'file' | 'folder' | 'none'> => {
   try {
     const stat = await lstat(path)
@@ -165,7 +171,7 @@ const rootsOf = async (folder: string): Promise<ReadonlyArray<string>> => {
  */
 export const strayIn = async (agentId: string, folder: string | null, named?: string): Promise<string | undefined> => {
   if (named !== undefined) {
-    const full = named.startsWith('~/') ? join(homedir(), named.slice(2)) : named
+    const full = whole(named)
     if (isAbsolute(full))
       for (let at = full; dirname(at) !== at; at = dirname(at)) {
         // The deepest that exists says it: a file where a folder is read.
@@ -211,7 +217,7 @@ export const inRepository = async (folder: string, path: string): Promise<string
 /** Whether a cause found in the checkout is still there: the file where a folder is read, still a file. */
 export const stillThere = async (cause: LocalCause): Promise<boolean | undefined> => {
   if (cause.path === undefined) return undefined
-  const full = cause.path.startsWith('~/') ? join(homedir(), cause.path.slice(2)) : cause.path
+  const full = whole(cause.path)
   switch (cause.kind) {
     case 'not_a_folder':
       return (await what(full)) === 'file'
