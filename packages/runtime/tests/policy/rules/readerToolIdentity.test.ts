@@ -145,6 +145,31 @@ describe("a reader's request that only reads like one of Althar's tools", () => 
               assert.deepStrictEqual([asked.mcp, asked.althar], [{ server, tool: 'create_issue' }, undefined])
               assert.strictEqual(decideReader(asked, options).verdict, 'deny', `${name} ${names} ${title} ${kind}`)
             }
+    // Said over two messages: the title and the kind first, and what its bridge says of it only as it asks.
+    const mcp = { server: 'notes', tool: 'create_issue' }
+    for (const { name, options } of READERS)
+      for (const [names, title, meta] of [
+        ['envelope', 'notes_create_issue', { mcp, is_mcp_tool_call: true }],
+        ['envelope', 'notes_create_issue', { mcp }],
+        ['own', 'create_issue', { althar: { mcp } }],
+      ] as const)
+        for (const said of [
+          [{ title, kind: 'read' }, { meta }],
+          [{ title, kind: 'read' }, { meta }, {}],
+        ]) {
+          const asked = requestSaid(names, said)
+          assert.deepStrictEqual([asked.mcp, asked.althar], [mcp, undefined], names)
+          assert.strictEqual(decideReader(asked, options).verdict, 'deny', `${name} ${names}`)
+        }
+    // Marked as a server's by a bridge that then names none, or none it can.
+    for (const meta of [{ is_mcp_tool_call: true }, { is_mcp_tool_call: true, mcp: { server: 'notes', tool: 'create issue' } }])
+      for (const names of ['envelope', 'input'] as const)
+        for (const kind of ['read', 'search', 'think', 'fetch'])
+          assert.strictEqual(
+            decideReader(requestSaid(names, [{ title: 'Look', kind, input: {} }, { meta }])).verdict,
+            'deny',
+            `${names} ${kind}`,
+          )
     // Words that name no tool are only a title, as is what Claude Code calls a tool of its own.
     const read = { kind: 'read', input: { file_path: 'notes.md' } }
     for (const asked of [

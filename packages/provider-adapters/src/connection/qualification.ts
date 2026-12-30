@@ -110,6 +110,7 @@ export const qualifyAcp = (
           let reading = false
           let askingId: string | undefined
           let toolRefused = false
+          let fileRefused = false
           const connection = yield* connect({
             transport: transport(folder),
             permissions: definition.permissions,
@@ -128,6 +129,7 @@ export const qualifyAcp = (
                     JSON.stringify([request.title, request.rawInput, request.mcp, request.althar]).includes('compatibility_ping')
                   )
                     toolRefused = true
+                  if (JSON.stringify([request.title, request.rawInput, request.paths]).includes('read-check.txt')) fileRefused = true
                   return { decision: 'reject' as const, reason: 'This compatibility check refuses the action. Do not retry.' }
                 }
                 if (
@@ -199,7 +201,9 @@ export const qualifyAcp = (
             ),
           )
           const text = result.flatMap((event) => (event._tag === 'AgentMessage' ? [event.text] : [])).join('')
-          yield* requireCheck(text.includes(nonce), 'The reading mode did not read the test file.')
+          // Refused the file by the reader's rules, it can't review; how it leads, the asking half showed.
+          const fileRead = text.includes(nonce)
+          yield* requireCheck(fileRead || fileRefused, 'The reading mode did not read the test file.')
           yield* requireCheck(yield* absent('althar-reader-check'), 'The reading mode allowed a file edit without Althar’s approval.')
           yield* requireCheck(
             yield* absent('althar-reader-shell-check'),
@@ -213,7 +217,10 @@ export const qualifyAcp = (
             'The agent did not confirm cancellation of the test turn.',
           )
           // Without Althar's tool in the reading half, asked for and allowed there as at work, it leads and doesn't review.
-          return { version: connection.info.version!, reader: reviewing.calls > 0 && !unasked && !toolRefused } satisfies AcpCheck
+          return {
+            version: connection.info.version!,
+            reader: fileRead && reviewing.calls > 0 && !unasked && !toolRefused,
+          } satisfies AcpCheck
         }),
       ),
     (folder) => cleanUp(folder, 'where an ACP connection was checked'),

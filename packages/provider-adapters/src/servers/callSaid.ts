@@ -341,14 +341,24 @@ const saidOf = (known: CallSaid, own: Said, names: ToolNames | undefined, heard:
   const line = commandLineOf(Array.isArray(command) ? command.map(String) : command)
   if (line !== undefined) now.push({ words: line })
   // Told apart by the tool too: a command may be written as a title that names one.
-  const each = new Map<string, SaidAs>()
-  for (const one of [...before, ...now]) {
-    const key = JSON.stringify([one.words, one.call?.server, one.call?.tool])
-    const inputs = (one.inputs ?? []).reduce(withInput, each.get(key)?.inputs ?? [])
-    each.set(key, { ...one, ...(inputs.length === 0 ? {} : { inputs }) })
+  const keyOf = (one: SaidAs) => JSON.stringify([one.words, one.call?.server, one.call?.tool])
+  const each = new Map(before.map((one) => [keyOf(one), one]))
+  // Before it asks, a bridge that streams an input sends it as it is written: one that goes on from the last takes its place.
+  const goesOn = streams(names) && known.asked !== true && begins(known.rawInput, heard.rawInput)
+  for (const one of now) {
+    const had = each.get(keyOf(one))?.inputs ?? []
+    const kept = goesOn && one.inputs !== undefined ? had.filter((input) => !isDeepStrictEqual(input, known.rawInput)) : had
+    const inputs = (one.inputs ?? []).reduce(withInput, kept)
+    each.set(keyOf(one), { ...one, ...(inputs.length === 0 ? {} : { inputs }) })
   }
   return [...each.values()]
 }
+
+/** Whether an input is some of another's fields, each as the other has it. */
+const begins = (part: unknown, whole: unknown): boolean =>
+  isRecord(part) &&
+  isRecord(whole) &&
+  Object.entries(part).every(([key, value]) => Object.hasOwn(whole, key) && isDeepStrictEqual(whole[key], value))
 
 /**
  * The inputs given so far with one more, each once. One past those that are kept tells that there were more, and is no more
@@ -379,7 +389,8 @@ export const heardOf = (known: CallSaid, own: Said, names: ToolNames | undefined
     bridge === undefined && tool === undefined && !(disagrees === 'call' && givesCommand(own.input))
       ? anyMcpCallOf({ ...own, title: own.title ?? '' }, undefined)
       : undefined
-  const call = kept.call ?? named ?? reads
+  // What its bridge says it is, over however many messages, though only one that says it all makes it verified (`named`).
+  const call = kept.call ?? named ?? bridge?.call ?? reads
   const wrote = server === undefined && (kept.call === undefined ? writtenIn(own, names) : kept.wrote === true)
   const byBridge = kept.call === undefined ? named !== undefined : kept.named === true || named !== undefined
   const byInput =

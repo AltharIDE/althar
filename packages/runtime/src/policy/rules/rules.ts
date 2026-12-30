@@ -1,6 +1,6 @@
 import { CHANGED_CALL, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
-import { mcpActOf } from '../../store/tools/mcpActs'
+import { mcpActOf, wordsInName } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
 import {
   type Kept,
@@ -1249,10 +1249,10 @@ export const decide = (request: PermissionRequest, context: RuleContext): Verdic
   unlessChanged(request, decided(request, context), context)
 
 /**
- * What a request does that can't be undone, to tell two such apart: a command by its words, and a server's tool by what it does
- * there, not by what it acts on, which its card leaves out where that isn't certain; undefined for any other.
+ * What a request does that can't be undone, to tell two such apart: a command by its words, and a server's tool by which it is and
+ * what it does there, not by what it acts on, which its card leaves out where that isn't certain; undefined for any other.
  */
-const lastingAct = (request: PermissionRequest, context: RuleContext): { readonly act: string; readonly server?: string } | undefined => {
+const lastingAct = (request: PermissionRequest, context: RuleContext): { readonly act: string; readonly call?: McpCall } | undefined => {
   const lasting = lastingKept(request, context)
   if (lasting === undefined) return undefined
   if (request.mcp === undefined) {
@@ -1262,17 +1262,23 @@ const lastingAct = (request: PermissionRequest, context: RuleContext): { readonl
   const act = mcpActOf(request.mcp, request.rawInput, false)
   // What it deletes is all that tells one deletion from another.
   const gone = act.kind === 'history' ? mcpActOf(request.mcp, request.rawInput).done : ''
-  return { act: JSON.stringify([act.kind, act.verb, gone]), server: act.server }
+  return { act: JSON.stringify([act.kind, act.verb, gone]), call: request.mcp }
 }
 
 /** Whether a changed call was said to do more than one thing that can't be undone, of which its card could say only one. */
 const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
   const acts = [request, ...each].flatMap((one) => lastingAct(one, context) ?? [])
   const servers = [request.mcp?.server, ...(request.saidAs ?? []).map(({ call }) => call?.server)]
-  // A word that may be a tool's names no server: the same act as one that does is that one.
-  const sure = acts.filter(({ server }) => server === undefined || servers.includes(server))
-  const guessed = acts.filter((one) => !sure.includes(one) && !sure.some(({ act }) => act === one.act))
-  return new Set([...sure.map(({ act, server }) => JSON.stringify([act, server])), ...guessed.map(({ act }) => act)]).size > 1
+  const sure = acts.filter(({ call }) => call === undefined || servers.includes(call.server))
+  // A title that may be a tool's name says no server: one that says no more than a tool named already, `Merge` or
+  // `github_merge_pull_request`, is that tool.
+  const same = (guess: (typeof acts)[number]) =>
+    sure.some(({ act, call }) => {
+      const words = call === undefined ? [] : wordsInName(`${call.server} ${call.tool}`)
+      return act === guess.act && wordsInName(guess.call?.tool ?? '').every((word) => words.includes(word))
+    })
+  const guessed = acts.filter((one) => !sure.includes(one) && !same(one))
+  return new Set([...sure, ...guessed].map(({ act, call }) => JSON.stringify([act, call?.server, call?.tool]))).size > 1
 }
 
 /**

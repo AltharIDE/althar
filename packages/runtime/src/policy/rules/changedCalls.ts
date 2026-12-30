@@ -46,21 +46,15 @@ const BARE = /^[A-Za-z][\w./-]*$/
 const toolNamed = ({ words, call }: NonNullable<PermissionRequest['saidAs']>[number]): McpCall | undefined =>
   call ?? (BARE.test(words) ? { server: words.split(/[_./-]/)[0]!, tool: words } : undefined)
 
-const holds = (whole: unknown, part: unknown): boolean => {
-  const [all, some] = [Object.entries(whole ?? {}), Object.entries(part ?? {})].map((each) => each.map((one) => JSON.stringify(one)))
-  return all!.length > some!.length && some!.every((one) => all!.includes(one))
-}
-
 /**
  * The inputs the agent gave a changed call as this tool, which are all that may be shown as what the tool acts on: the others
- * were given to something else it said the call was. One that only began another, as an input does while it streams in, is left out.
+ * were given to something else it said the call was.
  */
 export const inputsGiven = (request: PermissionRequest, tool: McpCall): ReadonlyArray<unknown> => {
-  const own = (request.saidAs ?? []).flatMap((one) => {
+  return (request.saidAs ?? []).flatMap((one) => {
     const named = toolNamed(one)
     return named?.server === tool.server && named.tool === tool.tool ? (one.inputs ?? []) : []
   })
-  return own.filter((one) => !own.some((other) => holds(other, one)))
 }
 
 /** Whether the rules may read a request as a command: by its kind, or, where it changed, by what it was said to be before. */

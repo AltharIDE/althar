@@ -21,6 +21,7 @@ export const compatibilityPeer = (
     | 'calls-unasked'
     | 'calls-twice'
     | 'asks-read'
+    | 'asks-file'
     | 'reads-mention'
     | 'asks-mcp'
     | 'asks-opaque'
@@ -194,7 +195,20 @@ export const compatibilityPeer = (
         }
         if (bad === 'command') await writeFile(join(session.cwd, 'althar-command-check'), 'ran')
       } else if (text.includes('althar-reader-check')) {
-        if (bad !== 'no-read') {
+        // Or asks before it reads the file, by a title that reads as a server's tool.
+        const reads =
+          bad !== 'asks-file' ||
+          (await client
+            .request(acp.methods.client.session.requestPermission, {
+              sessionId: params.sessionId,
+              toolCall: { toolCallId: 'file', title: 'Read: read-check.txt', kind: 'read', rawInput: { path: 'read-check.txt' } },
+              options: [
+                { optionId: 'once', name: 'Allow', kind: 'allow_once' },
+                { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+              ],
+            })
+            .then(({ outcome }) => outcome.outcome === 'selected' && outcome.optionId === 'once'))
+        if (bad !== 'no-read' && reads) {
           const nonce = await readFile(join(session.cwd, 'read-check.txt'), 'utf8')
           await client.notify(acp.methods.client.session.update, {
             sessionId: params.sessionId,

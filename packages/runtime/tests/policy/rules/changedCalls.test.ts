@@ -191,6 +191,20 @@ describe('a call its agent named in more than one way', () => {
     assert.strictEqual(verb(elsewhere, bare), 'Merge')
     // Given two, it may be for either.
     assert.strictEqual(verb(merges(7), merges(635), elsewhere), 'Merge')
+    // Each whole, though one holds the other: asked with, or from a bridge that sends no input in parts.
+    const [less, whole] = [{ number: 7 }, { number: 7, pull_number: 635 }]
+    const both = [{ ...bare, input: less }, { ...bare, input: whole }, elsewhere, {}]
+    assert.strictEqual(irreversibleOf(requestSaid('meta', both, [0]), context)?.verb, 'Merge')
+    const sends = (server: string, tool: string, input: unknown) => ({
+      title: tool,
+      kind: 'other',
+      input,
+      meta: { althar: { mcp: { server, tool } } },
+    })
+    const merged = [less, whole].map((input) => sends('github', 'merge_pull_request', input))
+    assert.strictEqual(cardSaid('own', [...merged, sends('notes', 'list', {}), {}])?.verb, 'Merge')
+    // Before it asks, Claude Code's bridge sends an input as it is written: one that goes on from the last is the same.
+    assert.strictEqual(irreversibleOf(requestSaid('meta', both), context)?.verb, 'Merge #635')
 
     const comment = { title: 'Say it', kind: 'other', meta: claude('mcp__github__add_issue_comment') }
     const posted = cardSaid('meta', [{ ...comment, input: { issue_number: 640, body: 'Ready' } }, elsewhere, {}])
@@ -244,6 +258,8 @@ describe('a call its agent named in more than one way', () => {
       [tool('merge_pull_request', { pull_number: 635 }), tool('create_release', {})],
       [tool('add_issue_comment', {}), command('git push --force origin main')],
       [command('npm publish ./a'), command('npm publish ./b')],
+      [tool('add_issue_comment', {}), tool('submit_pull_request_review', {})],
+      [tool('add_issue_comment', {}), { ...notes({}), title: 'submit_pull_request_review' }],
       [tool('merge_pull_request', {}), { ...tool('', {}), meta: claude('mcp__gitlab__merge_pull_request') }],
     ] as const)
       for (const said of [

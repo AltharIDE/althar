@@ -59,7 +59,7 @@ const wordsOf = (input: Readonly<Record<string, unknown>>): string | undefined =
   stringOf(input, ['body', 'text', 'message', 'comment', 'content', 'markdown'])
 
 /** The tool's name as words: `create_pull_request_review` is create pull request review. */
-const wordsInName = (tool: string): ReadonlyArray<string> =>
+export const wordsInName = (tool: string): ReadonlyArray<string> =>
   tool
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase()

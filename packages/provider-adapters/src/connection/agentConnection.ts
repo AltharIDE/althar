@@ -424,6 +424,13 @@ const toolKinds: ReadonlyArray<string> = ['read', 'edit', 'delete', 'move', 'sea
 const kindOf = (kind: string | null | undefined): ToolKind =>
   kind !== null && kind !== undefined && toolKinds.includes(kind) ? (kind as ToolKind) : 'other'
 
+/**
+ * A call its bridge marks as a server's, whose tool nothing it says names, where its kind would pass it as a look at files or
+ * the web: held as a call to a server none knows. Any other kind is read by what it runs or asks.
+ */
+const markedOnly = ({ names, kind, title }: CallSaid): McpCall | undefined =>
+  names?.marked === true && ['read', 'search', 'think', 'fetch'].includes(kind ?? '') ? { server: 'unknown', tool: title ?? '' } : undefined
+
 /** Whose tool a call is, as a request about it says: one of Althar's own, or a tool of the person's server and where that came from. */
 const whoseTool = (
   heard: CallSaid,
@@ -434,7 +441,7 @@ const whoseTool = (
   const althar = own ? ownToolAsked(heard.call, { claudeCode: { mcpServer: heard.server } }, names, offered) : undefined
   if (althar !== undefined) return { althar }
   // One that only reads as Althar's own, in any case, is held as a call to anyone's server, never as no call.
-  const mcp = heard.call
+  const mcp = heard.call ?? markedOnly(heard)
   if (mcp === undefined) return {}
   return { mcp, ...(typeof heard.server?.source === 'string' ? { serverFrom: heard.server.source } : {}) }
 }

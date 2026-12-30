@@ -29,7 +29,8 @@ const named = { ...definition, permissions: { ...definition.permissions, names: 
 
 /** As a role that only reads is held: Althar's own tools, and a read that says one thing of itself (the runtime's `decideReader`). */
 const readerAllows = (request: PermissionRequest) =>
-  request.althar !== undefined || (request.changed !== true && (request.kind === 'read' || request.kind === 'search'))
+  request.althar !== undefined ||
+  (request.changed !== true && request.mcp === undefined && (request.kind === 'read' || request.kind === 'search'))
 
 describe('external agent compatibility', () => {
   for (const [peer, how] of [
@@ -62,6 +63,14 @@ describe('external agent compatibility', () => {
     Effect.gen(function* () {
       const check = yield* qualifyAcp(definition, () => compatibilityPeer(null), readerAllows)
       assert.deepStrictEqual(check, { version: '1.2.3', reader: false })
+    }),
+  )
+
+  it.live('says a peer can’t read whose asks to read a file the reading role’s rules refuse, and passes it for the rest', () =>
+    Effect.gen(function* () {
+      const asks = (allows: typeof readerAllows) => qualifyAcp(named, () => compatibilityPeer('asks-file'), allows)
+      assert.deepStrictEqual(yield* asks(readerAllows), { version: '1.2.3', reader: false })
+      assert.deepStrictEqual(yield* asks((request) => readerAllows(request) || request.kind === 'read'), { version: '1.2.3', reader: true })
     }),
   )
 

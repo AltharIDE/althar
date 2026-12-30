@@ -142,7 +142,12 @@ describe('the person’s saved ACP connections', () => {
           (cwd) => ({ _tag: 'Process', spec: { command: 'bun', args: [compatibilityAgentMain, ...args] }, cwd }),
           (request) => decideReader(request).verdict === 'allow',
         ).pipe(Effect.map((check) => check.reader))
-      assert.deepStrictEqual(yield* Effect.all([reads(named), reads(named, 'asks-read'), reads(definition)]), [true, false, false])
+      assert.deepStrictEqual(yield* Effect.all([reads(named), reads(named, 'asks-read'), reads(named, 'asks-file'), reads(definition)]), [
+        true,
+        false,
+        false,
+        false,
+      ])
     }),
   )
 
