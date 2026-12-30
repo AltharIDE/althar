@@ -62,7 +62,7 @@ fn loops(connection: &Connection, on: &str, task_id: &str) -> Result<bool, ReadE
 }
 
 /// The tasks it waits for, by id, in the order they were named.
-fn blockers_of(connection: &Connection, task_id: &str) -> Result<Vec<String>, ReadError> {
+pub fn blockers_of(connection: &Connection, task_id: &str) -> Result<Vec<String>, ReadError> {
     let on = "SELECT on_task_id FROM task_waits WHERE task_id = ?1 ORDER BY created_at, rowid";
     rows(connection, on, [task_id], |row| row.get(0))
 }
@@ -159,4 +159,37 @@ pub fn wait_for(
         }
     }
     Ok(waited)
+}
+
+/// Stops a task waiting for another, by its id: whether it waited for it.
+pub fn stop_waiting(
+    writing: &Writing<'_>,
+    task_id: &str,
+    on: &str,
+    actor_id: &str,
+) -> Result<bool, ActError> {
+    let task = writing.read(|connection| named(connection, task_id).map_err(ActError::from))?;
+    let Some(task) = task else {
+        return Ok(false);
+    };
+    let gone = writing.run(
+        sql!("DELETE FROM task_waits WHERE task_id = ?1 AND on_task_id = ?2"),
+        [task.id.as_str(), on],
+    )?;
+    if gone == 0 {
+        return Ok(false);
+    }
+    writing.record(&Fact {
+        project_id: Some(&task.project_id),
+        aggregate_type: AggregateType::Task,
+        aggregate_id: &task.id,
+        revision: task.revision,
+        kind: "task.waits_removed",
+        payload: fields! { "on" => on },
+        actor_id,
+        command_id: None,
+    })?;
+    touch_task(writing, &task.id)?;
+    touch_card(writing, on)?;
+    Ok(true)
 }

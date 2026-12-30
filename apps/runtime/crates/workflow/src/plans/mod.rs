@@ -18,7 +18,7 @@ mod proposing;
 mod record;
 mod starting;
 mod theirs;
-mod up_next;
+pub mod up_next;
 
 use std::sync::Arc;
 

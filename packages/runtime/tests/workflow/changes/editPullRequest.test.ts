@@ -346,10 +346,11 @@ describe('a lead’s later description', () => {
       const said = yield* callTool({ ...lead, sessionId: session?.id ?? '' }, 'finish_step', {
         summary: 'Cut it down.',
         built: 'Retries twice.',
-        descriptions: [{ text: 'Retries twice now, and no more.' }],
+        descriptions: [{ text: `Retries twice now, and no more. Tried with sk-${'words-4-'.repeat(3)}.` }],
       })
       assert.strictEqual(said, 'Althar has your summary. PR #1 has your new description.')
-      assert.strictEqual(github.changes[0]?.body, `Retries twice now, and no more.\n\n${CREDIT}`)
+      // What has a credential's shape never reaches the host.
+      assert.strictEqual(github.changes[0]?.body, `Retries twice now, and no more. Tried with [REDACTED].\n\n${CREDIT}`)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })

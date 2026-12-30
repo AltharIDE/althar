@@ -22,7 +22,7 @@ import { Runs } from '../../../src/workflow/runs/runs'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, notices, repository, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, leadRests, notices, repository, runtime, until } from '../../support/support'
 import { identify } from '@althar/testing'
 
 /*
@@ -211,7 +211,8 @@ describe('a task after a history rewrite of its base', () => {
       const old = rewrite(working, path, 'rebase')
       git(working, 'push', '-q', '--force', bare, 'main')
       git(path, 'push', '-q', '--force', bare, `HEAD:refs/heads/${BRANCH}`)
-      // Try again opens it.
+      // Try again opens it, once its lead's turn is over.
+      yield* leadRests(task.threadId)
       yield* (yield* Runs).answerStuck({
         envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
         attentionId: call?.id ?? '',

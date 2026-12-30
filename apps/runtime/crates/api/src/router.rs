@@ -217,6 +217,7 @@ served! {
     command RenameTask => tasks::rename_task;
     command SeeTask => tasks::see_task;
     command KeepTaskForLater => tasks::keep_task_for_later;
+    command StopWaiting => tasks::stop_waiting;
     command SettledWithOnePress => tasks::settled_with_one_press;
     command KeepRunnable gives("id") => keeps::keep_runnable;
     command DropRunnable => keeps::drop_runnable;

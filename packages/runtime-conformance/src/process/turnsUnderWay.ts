@@ -9,6 +9,7 @@ const INPUT_QUIET = 100
  * queued for one that the clock, standing at `now`, no longer holds back, the earlier going with the last said. One that
  * waits on the person isn't, nor words whose agent ran out of usage: they wait for its reset, or for another agent's session.
  * Nor those of a lead with no turn now whose step is held, as for its service, or needs the person: they go with its next try.
+ * Nor what is queued to a lead whose task was discarded as its turn ended: no turn takes it.
  */
 export const turnsUnderWay = (profile: string, now: number): number => {
   const db = new DatabaseSync(join(profile, 'althar.sqlite'), { readOnly: true })
@@ -18,6 +19,7 @@ export const turnsUnderWay = (profile: string, now: number): number => {
         `SELECT count(*) AS threads FROM (
            SELECT thread_id FROM turn_deliveries WHERE ended_at IS NULL
            UNION SELECT thread_id FROM user_inputs WHERE state = 'queued' AND held_for_person = 0
+             AND NOT EXISTS (SELECT 1 FROM threads t JOIN tasks k ON k.id = t.task_id AND k.state = 'abandoned' WHERE t.id = thread_id)
              GROUP BY thread_id HAVING max(accepted_at) <= ?
          ) under WHERE NOT EXISTS (
            SELECT 1 FROM turn_deliveries d JOIN provider_sessions s ON s.id = d.provider_session_id AND s.state = 'active'

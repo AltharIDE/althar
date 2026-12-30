@@ -53,8 +53,12 @@ export type Act =
    * `kept`, one with no output file, which the agent says it didn't stop; `apart-kept`, one apart, which it says so of too.
    */
   | { readonly serve: true | 'quietly' | 'exits' | 'apart' | 'kept' | 'apart-kept' }
-  /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
+  /** Writes a line in this file of its folder and commits it in the repository it is in, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
+  /** Leaves a line in this file of its folder and doesn't commit it. */
+  | { readonly leaves: string }
+  /** Deletes this file of its folder. */
+  | { readonly deletes: string }
   /** Merges this ref into its branch, keeping both sides of each conflict, and commits the merge, as a lead brings it up to date. */
   | { readonly merge: string }
   /**

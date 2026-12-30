@@ -13,6 +13,7 @@ import { Plans } from '../../../src/workflow/plans/plans'
 import { Projects } from '../../../src/workspace/projects/projects'
 import * as Runtime from '../../../src/runtime'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
+import { RECORDING_GIF } from '../../support/recording'
 import { callTool, repository, runtime, until } from '../../support/support'
 
 /*
@@ -84,6 +85,27 @@ const working = (projectId: string, repositories: ReadonlyArray<string>) =>
     }
     const access: ToolAccess = { role: 'lead', projectId, threadId: created.threadId, sessionId: session?.id ?? '', taskId: created.taskId }
     return { ...created, access }
+  })
+
+/** What a task's thread kept of its lead's reports, and the pictures kept with them. */
+const keptOf = (made: { readonly taskId: string; readonly threadId: string }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const reports = yield* sql<{ content: string }>`
+      SELECT content FROM thread_items WHERE thread_id = ${made.threadId} AND kind = 'step_result' AND json_extract(content, '$.step') = 'implement'`
+    const [pictures] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM artifacts WHERE kind = 'screenshot'`
+    return { reports: reports.map((one) => JSON.parse(one.content) as Record<string, unknown>), pictures: pictures?.n ?? 0 }
+  })
+
+/** The call a task's card has for the person, once it has one. */
+const askedOf = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [asked] = yield* until(
+      sql<{ id: string; payload: string }>`SELECT id, payload FROM attention_requests WHERE task_id = ${taskId} AND state = 'open'`,
+      (rows) => rows.length === 1,
+    )
+    return { id: asked?.id ?? '', ...(JSON.parse(asked?.payload ?? '{}') as { step?: string; why?: string }) }
   })
 
 describe('the descriptions a lead gives as it finishes a task that ends in a pull request', () => {
@@ -176,6 +198,92 @@ describe('a lead that finishes with nothing in its summary', () => {
       )
       assert.include(briefed?.prompt, "You are reviewing another agent's change")
       assert.notInclude(briefed?.prompt, 'The lead says:')
+    }).pipe(Effect.provide(runtime())),
+  )
+})
+
+describe('a lead’s report that its step is done', () => {
+  it.live('keeps none of its pictures where one can’t be shown, and remembers the descriptions given before it', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const opened = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: folderOf('api', 'web') })
+      const both = yield* working(opened.projectId, ['api', 'web'])
+      const sql = yield* SqlClient.SqlClient
+      const [api] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${both.taskId} ORDER BY path LIMIT 1`
+      writeFileSync(join(api?.path ?? '', 'panel.gif'), RECORDING_GIF)
+      git(api?.path ?? '', 'add', 'panel.gif')
+      git(api?.path ?? '', 'commit', '-q', '-m', 'Show the panel')
+      const shot = (caption: string) => ({ kind: 'screenshot', caption, path: join(api?.path ?? '', 'panel.gif') })
+      const report = { summary: 'Shared the retry.', built: 'Both retry once.' }
+      const asked = yield* callTool(both.access, 'finish_step', {
+        ...report,
+        descriptions: [{ repository: 'api', text: 'The API retries.' }],
+      })
+      assert.match(asked, /web/)
+      const web = [{ repository: 'web', text: 'The web app retries.' }]
+      const twice = yield* callTool(both.access, 'finish_step', {
+        ...report,
+        descriptions: web,
+        evidence: [shot('A1 · One'), shot('A1 · Two')],
+      })
+      assert.match(twice, /^Two images name the same view/)
+      const unknown = yield* callTool(both.access, 'finish_step', {
+        ...report,
+        descriptions: web,
+        evidence: [shot('A1 · One')],
+        gallery: { mode: 'patch', remove: ['B1'] },
+      })
+      assert.match(unknown, /read_gallery/)
+      assert.deepStrictEqual(yield* keptOf(both), { reports: [], pictures: 0 })
+
+      yield* callTool(both.access, 'finish_step', { ...report, descriptions: web })
+      const kept = yield* keptOf(both)
+      assert.deepStrictEqual(
+        kept.reports.map((one) => one.descriptions),
+        [{ api: 'The API retries.', web: 'The web app retries.' }],
+      )
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('given again by the turn that gave it, is told what the first was and kept once', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const opened = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: folderOf('api') })
+      const one = yield* working(opened.projectId, ['api'])
+      const report = {
+        summary: 'The retry is in.',
+        built: 'The API retries once.',
+        descriptions: [{ text: 'Retries once before it says the payment failed.' }],
+      }
+      // Its client gave up waiting and says it again as the first is under way, and once more after.
+      const said = yield* Effect.all([callTool(one.access, 'finish_step', report), callTool(one.access, 'finish_step', report)], {
+        concurrency: 2,
+      })
+      assert.match(said[0], /^Althar has your summary/)
+      assert.deepStrictEqual([said[1], yield* callTool(one.access, 'finish_step', report)], [said[0], said[0]])
+      assert.lengthOf((yield* keptOf(one)).reports, 1)
+      // Another report is one of its own, with no step waiting on it.
+      assert.match(yield* callTool(one.access, 'finish_step', { ...report, summary: 'And it is tested.' }), /^No step is waiting on you/)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('taken, whose run’s end then can’t be kept, asks the person rather than reading as under way', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const opened = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: folderOf('api') })
+      const one = yield* working(opened.projectId, ['api'])
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`CREATE TRIGGER no_publish BEFORE INSERT ON node_attempts
+        WHEN (SELECT node_key FROM nodes WHERE id = NEW.node_id) = 'publish' BEGIN SELECT RAISE(ABORT, 'refused'); END`
+      const said = yield* callTool(one.access, 'finish_step', {
+        summary: 'The retry is in.',
+        built: 'The API retries once.',
+        descriptions: [{ text: 'Retries once before it says the payment failed.' }],
+      })
+      assert.match(said, /^Althar has your summary/)
+      const asked = yield* askedOf(one.taskId)
+      assert.deepStrictEqual([asked.step, asked.why], ['publish', 'failed_to_start'])
+      yield* sql`DROP TRIGGER no_publish`
     }).pipe(Effect.provide(runtime())),
   )
 })

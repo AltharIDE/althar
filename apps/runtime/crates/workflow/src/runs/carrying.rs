@@ -61,8 +61,8 @@ impl StepAnswer {
         }
     }
 
-    /// As it was kept with a step that waits for a place.
-    pub(super) fn read(kept: &Json) -> Option<Self> {
+    /// As it was kept: with a step that waits for a place, or on a card that asks for it.
+    pub fn read(kept: &Json) -> Option<Self> {
         let text = |name: &str| kept.text_of(name).map(str::to_owned);
         Some(match kept.text_of("kind")? {
             "retry" => Self::Retry(Picked {
@@ -289,7 +289,7 @@ impl Inner {
         }
         if gives_up {
             let actor = &carrying.envelope.actor_id;
-            return Ok(self.gives_up(run, attempt_id, actor).await?);
+            return Ok(self.gives_up(run, attempt_id, (step, actor)).await?);
         }
         // Not where it reported as it was handed on: the agent that reported stays its lead, and isn't told to carry on with
         // what it finished.

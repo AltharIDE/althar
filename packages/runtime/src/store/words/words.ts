@@ -313,11 +313,19 @@ const noRoom = (error: unknown): string | undefined => {
   return code === undefined ? undefined : codeWords(code)
 }
 
+/** A write or a read of the store that failed: SQLite's words are the log's. */
+const storeFailed = (error: unknown): string | undefined => (tagOf(error) === 'SqlError' ? words(error, (id) => id).message : undefined)
+
 /** A cause, summed up for a person: what the agent said, what the host said no to, or the first line of what went wrong. */
 export const summarize = (cause: Cause.Cause<unknown>, whose?: Whose): string => {
   const error = Cause.findErrorOption(cause)
   const said = Option.isSome(error)
-    ? (agentSaid(error.value, whose) ?? hostFailed(error.value) ?? pushFailed(error.value) ?? gitFailed(error.value) ?? noRoom(error.value))
+    ? (agentSaid(error.value, whose) ??
+      hostFailed(error.value) ??
+      pushFailed(error.value) ??
+      gitFailed(error.value) ??
+      noRoom(error.value) ??
+      storeFailed(error.value))
     : undefined
   if (said !== undefined) return said
   const first = lastLine(Cause.pretty(cause).split('\n')[0] ?? '').replace(/^\w*Error: /, '')

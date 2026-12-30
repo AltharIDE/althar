@@ -33,7 +33,7 @@ use super::next_branch::{Onto, no_change};
 use super::opening::{Opened, Opening};
 use super::pushed::{Pull, branch_repository_of, git_target};
 use super::records::{Snapshot, same_path};
-use super::shipping::Sending;
+use super::shipping::{Sending, head_of};
 use super::turns::Listening;
 use crate::failed::{Failed, PushRefused, RefusedBy, SignInRefused};
 
@@ -48,6 +48,16 @@ pub(super) struct Of<'a> {
     pub end: TaskEnd,
     /// What a Ship sends, past what holds it: only that, each branch up to the commit it was admitted at.
     pub shipping: Option<Sending<'a>>,
+    /// What a run's step sends.
+    pub up_to: Option<UpTo<'a>>,
+}
+
+/// What a run's step sends, kept with its attempt (`plan_ending.rs`): each branch up to that commit, a folder that isn't among
+/// them nothing.
+#[derive(Clone, Copy)]
+pub(super) struct UpTo<'a> {
+    pub attempt: &'a str,
+    pub heads: &'a [(String, String)],
 }
 
 /// One of a task's repositories, with its worktree here.
@@ -63,7 +73,7 @@ pub(super) struct Row {
     pub branch: String,
     /// The commit its branch was on as publishing it began, which all of it is read from and sent up to.
     pub head: String,
-    /// The commit a Ship was admitted at, which is as far as it goes up.
+    /// The commit a Ship was admitted at, or a run's step first published, which is as far as it goes up.
     pub accepted: Option<String>,
     pub base_commit: Option<String>,
     pub base_ref: Option<String>,
@@ -458,7 +468,13 @@ impl Listening {
         // nothing of that.
         let branch = format!("refs/heads/{}", row.branch);
         row.head = git.commit_of(&row.path, &branch).await?;
-        if let Some(pinned) = pinned {
+        let up_to = pinned.or(of
+            .up_to
+            .and_then(|up_to| head_of(up_to.heads, &row.folder_id)));
+        if of.up_to.is_some() && up_to.is_none() {
+            return Ok(Went::Done(Did::Nothing, Vec::new()));
+        }
+        if let Some(pinned) = up_to {
             row.accepted = Some(self.accepted(&row.path, &row.branch, pinned).await?);
         }
         let named = git.named_remotes(&row.path, Which::Fetch).await;

@@ -269,12 +269,12 @@ impl Listening {
 
     /// Merges here the task's repositories that have no pull request, at the heads the person saw by their slugs, into each
     /// one's default branch: all of them or none. Those with one merge through it; the task is done once every one is merged,
-    /// either way.
+    /// either way. Which branches they merged into.
     pub(super) async fn merge_here(
         &self,
         task_id: &str,
         heads: &[(String, String)],
-    ) -> Result<(), Failed> {
+    ) -> Result<Vec<String>, Failed> {
         let (task, all) = self.here(task_id).await?;
         if task.state != "open" {
             return Err(cant(MergeRefusal::Settled).into());
@@ -291,7 +291,8 @@ impl Listening {
             };
             made.iter().all(was) && made.len() == heads.len()
         }) {
-            return Ok(());
+            let merged = all.iter().filter(|one| asked(&one.slug).is_some());
+            return Ok(merged.map(|one| one.base.clone()).collect());
         }
         // A base a history rewrite pruned is found again while the branch it goes into is still as it was: once the merge moves
         // it, its tip has the task's head, which would be taken for its base, and what merged for nothing of its own to push.
@@ -435,7 +436,7 @@ impl Listening {
             credited.settle().await;
         }
         self.keep_merge(task_id, &merged, &mark).await;
-        Ok(())
+        Ok(merged.iter().map(|one| one.base.clone()).collect())
     }
 
     /// Why what conflicts isn't merged. Where the project says so, the lead resolves it unasked, and the person merges again

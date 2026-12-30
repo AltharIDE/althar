@@ -15,7 +15,6 @@ pub mod errors;
 mod folders;
 mod git_words;
 mod goals;
-mod held;
 mod home;
 mod keeps;
 mod launches;
@@ -56,6 +55,7 @@ use althar_kit::background::{AfterOpen, Background, KeyedLock, Scope};
 use althar_protocol::Caller;
 use althar_record::Ledger;
 use althar_rt_coordinator::drafting::Drafting;
+use althar_rt_coordinator::moving::Moves;
 use althar_rt_coordinator::saying::Coordinator;
 use althar_rt_place::agents::services::AgentServices;
 use althar_rt_place::connections::Connections;
@@ -147,6 +147,8 @@ pub struct Services {
     pub plans: Plans,
     /// The runs of plans, as they go on.
     pub runs: Runs,
+    /// What is done to a task as a whole, from the coordinator's card.
+    pub moves: Moves,
     /// Where the tasks work, as it changes, and with it their course as the person steers it.
     pub checkouts: Checkouts,
     /// The tasks' folders, as they come back to be opened.

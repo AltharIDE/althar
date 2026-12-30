@@ -18,6 +18,7 @@ use super::quiet::{Back, Why, back_where_it_was, round_of};
 use super::record::Run;
 use super::service::{Inner, Runs};
 use super::steps::is_open;
+use super::stuck_info::StepKind;
 
 /// What a tool is told of a task whose lead is still at work.
 const AT_WORK: &str = "Its lead is still at work, so the task isn’t finished: the pull request opens when the lead’s work is done.";
@@ -87,9 +88,7 @@ impl Runs {
     ) -> Result<(), ActError> {
         let inner = &self.0;
         let goes_on = *answer == StepAnswer::Abandon;
-        if goes_on {
-            inner.refuses_at_work(&run.task).await?;
-        }
+        inner.while_lead_rests(&run.task, answer).await?;
         let (of, attempt) = (run.clone(), attempt.map(str::to_owned));
         let actor = answering.envelope.actor_id.clone();
         let system = inner.instance.system_id.clone();
@@ -124,8 +123,25 @@ impl Runs {
 }
 
 impl Inner {
-    /// Going on without opening the pull request doesn't finish a task whose lead is still at work.
-    pub(super) async fn refuses_at_work(&self, task_id: &str) -> Result<(), ActError> {
+    /// Refuses an answer about a pull request that couldn't open while its task's lead is at work: going on without it would
+    /// finish a task whose work hasn't stopped, and trying again would send it half done. A Ship has what it sends in its run,
+    /// so it is tried again all the same.
+    pub(super) async fn while_lead_rests(
+        &self,
+        task_id: &str,
+        answer: &StepAnswer,
+    ) -> Result<(), ActError> {
+        if *answer != StepAnswer::Abandon {
+            let task = task_id.to_owned();
+            let ships = self.read(move |connection| {
+                let ships = "SELECT 1 FROM runs WHERE task_id = ?1 AND state = 'running'
+                  AND json_type(parameters, '$.ships') IS NOT NULL LIMIT 1";
+                first(connection, ships, [&task], |_| Ok(()))
+            });
+            if ships.await?.is_some() {
+                return Ok(());
+            }
+        }
         match self.changes.is_at_work(task_id).await? {
             false => Ok(()),
             true => Err(ActError::Read(ReadError::Refused {
@@ -135,16 +151,19 @@ impl Inner {
         }
     }
 
-    /// The step given up as `actor` said. A round of work after the plan leaves the task where it was before it (ADR-034), what
+    /// The step given up as `actor` said. A round of work after the plan, given up while it is worked on, leaves the task where it was before it (ADR-034), what
     /// it committed staying; else its run is given up with it, and its task waits on the person.
     pub(super) async fn gives_up(
         &self,
         run: &Run,
         attempt: Option<&str>,
-        actor: &str,
+        (step, actor): (StepKind, &str),
     ) -> Result<(), ActError> {
         let of = run.clone();
-        let round = self.read(move |connection| round_start(connection, &of));
+        let round = self.read(move |connection| match step {
+            StepKind::Implement => round_start(connection, &of),
+            _ => Ok(None),
+        });
         let round = match round.await? {
             None => None,
             Some((back, start)) => {

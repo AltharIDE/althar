@@ -21,8 +21,8 @@
         "Interrupt",
         "StopSession"
       ],
-      "waits": "StopTask, and the round that resolves conflicts",
-      "what": "A turn Althar asked of a lead that waits for its place isn't let go, and a conflict its lead was resolving isn't handed over to the person."
+      "waits": "The round that resolves conflicts",
+      "what": "A conflict its lead was resolving isn't handed over to the person."
     },
     {
       "of": [
@@ -151,9 +151,25 @@
       "of": [
         "AnswerTaskAsk"
       ],
-      "part": "a task moved from the coordinator’s card",
-      "waits": "The coordinator's tools that move a task",
-      "what": "The person's yes, while its task is there."
+      "part": "stopping a task at work",
+      "waits": "StopTask",
+      "what": "The person's yes, and stop_task without turn, on a task with work under way: refused before anything stops."
+    },
+    {
+      "of": [
+        "AnswerTaskAsk"
+      ],
+      "part": "carrying a stopped task on",
+      "waits": "ResumeTask",
+      "what": "The person's yes, and restart_task, on a stopped task or one discarded with a run cut short, which isn't opened again either."
+    },
+    {
+      "of": [
+        "AnswerTaskAsk"
+      ],
+      "part": "leaving out what a merged task committed after its pull request",
+      "waits": "LeaveOutCommits",
+      "what": "The person's yes, and settle_task's discard, on a merged task with commits after its pull request."
     },
     {
       "of": [

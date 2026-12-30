@@ -232,6 +232,34 @@ export const answers: ReadonlyArray<Scenario> = [
     ],
   },
   {
+    name: 'a round’s fixes no agent could go on with, given up: its task isn’t taken back, as a round of work is',
+    seed: 'opened',
+    steps: [
+      ...unstarted,
+      {
+        beside: [
+          { last: 'runs', set: { plan_id: null } },
+          { last: 'nodes', set: { node_key: 'settle' } },
+          {
+            last: 'node_attempts',
+            set: {
+              input: {
+                round: { state: 'open', settledAt: null, ended: 'succeeded' },
+                start: { heads: {}, uncommitted: {}, digest: '' },
+              },
+            },
+          },
+          {
+            last: 'attention_requests',
+            set: { payload: { step: 'settle', why: 'failed_to_start', detail: null, agentId: 'claude-code', round: 0, open: 0 } },
+          },
+        ],
+      },
+      { call: 'AnswerStuck', with: { attentionId: ASKED, answer: { kind: 'abandon' } } },
+      ...looked,
+    ],
+  },
+  {
     name: 'a task in Local over what the person has not committed, told to wait for it: it starts there once it is',
     seed: 'opened',
     folders: MADE,

@@ -20,7 +20,9 @@ fn pattern(written: &str) -> Option<Regex> {
 
 /// What has a credential's own shape, and what stands for it, in the order they are taken out: a private key, `Bearer …`,
 /// a provider's token, a URL's key, and its user and password.
-static SHAPED: LazyLock<[(Option<Regex>, &str); 5]> = LazyLock::new(|| {
+///
+/// Each with its value named where the shape alone doesn't say it is one: a word may follow `Basic`, and start as a key does.
+static SHAPED: LazyLock<[(Option<Regex>, &str); 6]> = LazyLock::new(|| {
     [
         (
             pattern(concat!(
@@ -33,22 +35,26 @@ static SHAPED: LazyLock<[(Option<Regex>, &str); 5]> = LazyLock::new(|| {
             pattern(concat!(
                 r"(?-u:\b)((?i-u:Bearer|Basic))[",
                 space!(),
-                r"]+[A-Za-z0-9+/_.=-]+"
+                r"]+(?<value>[A-Za-z0-9+/_.=-]+)"
             )),
             "$1 [REDACTED]",
         ),
         (
+            pattern(r"(?-u:\b)(?<value>sk-[A-Za-z0-9_-]{8,})"),
+            "[REDACTED]",
+        ),
+        (
             pattern(concat!(
-                r"(?-u:\b)(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{20,}",
+                r"(?-u:\b)(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{20,}",
                 r"|AKIA[A-Z0-9]{16}(?-u:\b)|AIza[0-9A-Za-z_-]{35})"
             )),
             "[REDACTED]",
         ),
         (
             pattern(concat!(
-                r"([?&](?i-u:key|api[_-]?key|access[_-]?token|token|secret|sig|signature)=)[^&",
+                r"([?&](?i-u:key|api[_-]?key|access[_-]?token|token|secret|sig|signature)=)(?<value>[^&",
                 space!(),
-                r##"#"']+"##
+                r##"#"']+)"##
             )),
             "$1[REDACTED]",
         ),
@@ -128,11 +134,32 @@ fn is_name(character: char) -> bool {
 /// Only what has a credential's own shape, taken out: for words Althar wrote itself, which name files and lines
 /// (`passwd:1`) as [`redact`]'s `name: value` would misread.
 pub fn redact_credentials(text: &str) -> String {
+    without_shaped(text, |_| true)
+}
+
+/// The same of words people read as they were written, as a pull request's description: `basic checks`, `?token=…` and a
+/// class named `sk-loading` stay. Only what follows them that is long and has a digit, as a credential is, is taken out.
+pub fn redact_in_prose(text: &str) -> String {
+    let is_one =
+        |value: &str| value.len() >= 16 && value.contains(|one: char| one.is_ascii_digit());
+    without_shaped(text, is_one)
+}
+
+fn without_shaped(text: &str, is_one: impl Fn(&str) -> bool) -> String {
     let mut said = text.to_owned();
     for (shape, stands) in SHAPED.iter() {
-        if let Some(shape) = shape {
-            said = shape.replace_all(&said, *stands).into_owned();
-        }
+        let Some(shape) = shape else {
+            continue;
+        };
+        let taken = |found: &Captures<'_>| {
+            let mut out = String::new();
+            match found.name("value") {
+                Some(value) if !is_one(value.as_str()) => out.push_str(&found[0]),
+                _ => found.expand(stands, &mut out),
+            }
+            out
+        };
+        said = shape.replace_all(&said, taken).into_owned();
     }
     said
 }
@@ -160,5 +187,20 @@ mod tests {
         assert_eq!(redact(&format!("({amazon}W)")), format!("({amazon}W)"));
         let google = format!("{}{}", "AIza", "words".repeat(7));
         assert_eq!(redact(&google), "[REDACTED]");
+    }
+
+    /// As packages/runtime/tests/store/artifacts/diagnostics.test.ts holds the TypeScript to.
+    #[test]
+    fn words_that_start_as_a_credential_does_stay_in_prose() {
+        let plain = "Adds basic validation for the bearer token, reads `?token=` and `?key=name`, and drops sk-loading-dots.";
+        assert_eq!(redact_in_prose(plain), plain);
+        let long = "words-4-".repeat(3);
+        let told = format!(
+            "Sent `Bearer {long}`, sk-{long} and /x?token={long}&a=1 to https://me:{long}@host.test/x."
+        );
+        assert_eq!(
+            redact_in_prose(&told),
+            "Sent `Bearer [REDACTED]`, [REDACTED] and /x?token=[REDACTED]&a=1 to https://[REDACTED]@host.test/x."
+        );
     }
 }

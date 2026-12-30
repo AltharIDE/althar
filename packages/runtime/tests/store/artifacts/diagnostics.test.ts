@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { DIAGNOSTIC_KEPT, diagnosticIn, diagnosticOf } from '../../../src/store/artifacts/diagnostics'
+import { DIAGNOSTIC_KEPT, diagnosticIn, diagnosticOf, redactInProse } from '../../../src/store/artifacts/diagnostics'
 
 const failed = (over: Partial<Parameters<typeof diagnosticOf>[0]>) =>
   diagnosticOf({ command: 'bun test', printed: '', error: null, exit: null, rawOutput: undefined, ...over })
@@ -108,5 +108,17 @@ describe('what a failed command printed', () => {
   it('is read back as an item keeps it', () => {
     assert.deepStrictEqual(diagnosticIn({ text: 'FAIL', truncated: true }), { text: 'FAIL', truncated: true, redacted: false })
     for (const kept of [undefined, null, 'FAIL', { text: '' }, { text: 3 }, ['FAIL']]) assert.isNull(diagnosticIn(kept))
+  })
+})
+
+describe('words people read as they were written', () => {
+  it('keep what only starts as a credential does, and lose what has one’s length and a digit', () => {
+    const plain = 'Adds basic validation for the bearer token, reads `?token=` and `?key=name`, and drops sk-loading-dots.'
+    assert.strictEqual(redactInProse(plain), plain)
+    const long = 'words-4-'.repeat(3)
+    assert.strictEqual(
+      redactInProse(`Sent \`Bearer ${long}\`, sk-${long} and /x?token=${long}&a=1 to https://me:${long}@host.test/x.`),
+      'Sent `Bearer [REDACTED]`, [REDACTED] and /x?token=[REDACTED]&a=1 to https://[REDACTED]@host.test/x.',
+    )
   })
 })

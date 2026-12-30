@@ -234,17 +234,17 @@ impl Runs {
     /// The person's answer to a step that needs them: told what to do, handed on, given up, or held until the reset.
     pub async fn answer_stuck(&self, answering: Answering) -> Result<(), SessionError> {
         let inner = &self.0;
-        let cause = Cause {
+        let cause = Cause::answered().unwrap_or_else(|| Cause {
             actor_id: answering.envelope.actor_id.clone(),
             command_id: Some(answering.envelope.command_id.clone()),
-        };
-        if answering.said == StuckSaid::Goes(StepAnswer::Abandon) {
+        });
+        if let StuckSaid::Goes(answer) = &answering.said {
             let id = answering.attention_id.clone();
             let call = inner.read(move |connection| call_of(connection, &id));
             let publishes =
                 |call: &Call| call.state == "open" && call.info.step() == StepKind::Publish;
             if let Some(call) = call.await?.filter(publishes) {
-                inner.refuses_at_work(&call.task).await?;
+                inner.while_lead_rests(&call.task, answer).await?;
             }
         }
         let given = answering.clone();

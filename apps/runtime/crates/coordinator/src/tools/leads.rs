@@ -9,12 +9,11 @@ use althar_rt_sessions::sessions::errors::SessionError;
 use althar_rt_sessions::sessions::sending::Message;
 use althar_rt_sessions::state::prompt::Disposition;
 use althar_rt_sessions::state::words::passed_on;
+use althar_rt_store::ActError;
 use althar_rt_store::decided_from::DecidedFrom;
-use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::redact::redact_credentials;
 use althar_rt_store::task_title::TITLE_LENGTH;
-use althar_rt_store::{ActError, content};
 use althar_rt_workflow::runs::answering::{Answering, StuckSaid, waits_on_person};
 use althar_rt_workflow::runs::carrying::StepAnswer;
 use althar_rt_workflow::tasks;
@@ -24,6 +23,7 @@ use althar_tools::catalog::Role;
 use althar_tools::failure::{Failure, Fault, sentence};
 use althar_tools::registry::{Answer, Call};
 
+use super::acting::{because_of, threads_saying};
 use super::planner::{Named, Planner, Planning, parent_of, text, turn_of};
 use super::words::persons_words;
 
@@ -33,21 +33,6 @@ struct Passed {
     answered: bool,
     /// The question still open, as whoever passes the message on is told.
     open: String,
-}
-
-/// Whether the caller's own thread says what it did to another task: the coordinator's does, as its record of the board; a
-/// task lead's doesn't, as its chat shows only what is about its own task (its call is there already), and the other task's
-/// does.
-fn hears_of(access: &Access, task: &Named) -> bool {
-    access.thread_id != task.thread_id && access.role != Role::Lead
-}
-
-/// Which threads carry the line a task action leaves, for the words a tool answers with.
-fn threads_saying(access: &Access, task: &Named) -> &'static str {
-    match hears_of(access, task) {
-        true => "Both threads have a line saying so",
-        false => "Its thread has a line saying so",
-    }
 }
 
 /// An error's name, as its class has it.
@@ -60,7 +45,7 @@ fn tag_of(error: &SessionError) -> &'static str {
 
 impl Planner {
     /// The title of the task a lead works on, which what it passes on is signed with.
-    async fn own_title(&self, access: &Access) -> Result<Option<String>, Failure> {
+    pub(super) async fn own_title(&self, access: &Access) -> Result<Option<String>, Failure> {
         let Some(own) = parent_of(access).map(str::to_owned) else {
             return Ok(None);
         };
@@ -73,49 +58,17 @@ impl Planner {
 
     /// A line in the caller's thread and the task's, as the moves say what they did. None of these needs the person's word, so
     /// none quotes them: it says why, where the call did (ADR-086).
-    async fn said_on(
+    pub(super) async fn said_on(
         &self,
         access: &Access,
         given: &Json,
         task: &Named,
         (what, here): (String, &str),
     ) -> Result<(), Failure> {
-        let why = js::trim(text(given, "why").unwrap_or_default());
-        let why = match why.strip_suffix('.').unwrap_or(why) {
-            "" if why.is_empty() => String::new(),
-            why => format!(": {why}"),
-        };
-        let own = parent_of(access) == Some(task.id.as_str());
-        let by = match (own, access.role) {
-            (true, _) => "Its lead".to_owned(),
-            (false, Role::Lead) => {
-                let title = self.own_title(access).await?;
-                format!(
-                    "The lead of “{}”",
-                    title.as_deref().unwrap_or("another task")
-                )
-            }
-            (false, _) => "The coordinator".to_owned(),
-        };
-        let line = |title: String| content!(Notice; "source" => "runtime", "severity" => "info", "title" => title);
-        let project = access.project_id.as_str();
-        let mine = hears_of(access, task).then(|| {
-            (
-                At::of(project, &access.thread_id),
-                line(format!("{what}{why}")),
-            )
-        });
-        let theirs = (
-            At::of(project, &task.thread_id),
-            line(format!("{by} {here}{why}")),
-        );
-        self.write(move |writing| {
-            for (at, line) in mine.into_iter().chain([theirs]) {
-                add_item(writing, &at, &line)?;
-            }
-            Ok(())
-        })
-        .await
+        let why = because_of(text(given, "why"));
+        let by = self.who_of(access, task).await?;
+        let lines = (format!("{what}{why}"), format!("{by} {here}{why}"));
+        self.says_both(access, task, Some(lines), None).await
     }
 
     /// A message passed on to a task's lead that may be the person's answer to what it waits on them for: given in a turn of
@@ -174,7 +127,7 @@ impl Planner {
         Ok(passed)
     }
 
-    fn session_failed(&self, error: SessionError) -> Failure {
+    pub(super) fn session_failed(&self, error: SessionError) -> Failure {
         match error {
             SessionError::Act(error) => self.failed(error),
             SessionError::Failed(failed) => Failure::Failed(Fault {

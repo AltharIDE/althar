@@ -4,9 +4,9 @@
 use std::sync::{Arc, OnceLock};
 
 use althar_domain::AggregateType;
-use althar_kit::background::KeyedLock;
+use althar_kit::background::{Background, KeyedLock, Scope};
 use althar_record::json::Json as Kept;
-use althar_record::rusqlite::{self, Connection, Row};
+use althar_record::rusqlite::Connection;
 use althar_record::{Envelope, Fact, Writing, fields, sql};
 use althar_rt_place::projects::tasks::{CreatedTask, Tasks};
 use althar_rt_place::worktrees::local::Local;
@@ -18,18 +18,21 @@ use althar_rt_store::items::{At, add_item};
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane, ReadError, content};
 use althar_rt_workflow::busy::Busy;
+use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::plans::Plans;
 use althar_rt_workflow::runs::Runs;
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::catalog::Role;
-use althar_tools::failure::Failure;
+use althar_tools::failure::{Failure, Fault};
 use althar_wire::generated::WorksIn;
 
 use super::Parts;
 use super::goals::GoalsAsked;
 use super::whereabouts::Placing;
 use crate::drafting::Drafting;
+pub(super) use crate::moving::Named;
+use crate::moving::{Moves, task_of};
 use crate::picks::Picks;
 use crate::saying::Coordinator;
 
@@ -56,6 +59,12 @@ pub struct Planner {
     /// while its first is still being handled (the connection dropped, the agent asked again) waits, then finds that plan. So
     /// it is drafted, by the command that makes it.
     pub planning: Arc<KeyedLock>,
+    /// What is done to a task as a whole, and the runtime's words for what of a change didn't go.
+    pub moves: Moves,
+    pub says_change: fn(Failed) -> Fault,
+    /// A lead's discard of its own task waits for its turn to end.
+    pub background: Background,
+    pub scope: Arc<Scope>,
 }
 
 /// The planner, once there is one: the tools are served before all it stands on is made. Cloning it shares it.
@@ -74,41 +83,6 @@ impl Planning {
         let starting = || Failure::Refused("Althar is still starting. Call it again.".to_owned());
         self.0.get().cloned().ok_or_else(starting)
     }
-}
-
-/// A task of the project, as the tools name it.
-#[derive(Clone, Debug)]
-pub(super) struct Named {
-    pub id: String,
-    pub slug: String,
-    pub title: String,
-    pub state: String,
-    pub thread_id: String,
-    pub parent: Option<String>,
-}
-
-impl Named {
-    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: row.get(0)?,
-            slug: row.get(1)?,
-            title: row.get(2)?,
-            state: row.get(3)?,
-            thread_id: row.get(4)?,
-            parent: row.get(5)?,
-        })
-    }
-}
-
-fn task_of(
-    connection: &Connection,
-    project_id: &str,
-    reference: &str,
-) -> Result<Option<Named>, ReadError> {
-    let task = "SELECT k.id, k.slug, k.title, k.state, t.id, k.parent_task_id
-      FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
-      WHERE k.project_id = ?1 AND (k.id = ?2 OR k.slug = ?2)";
-    first(connection, task, [project_id, reference], Named::read)
 }
 
 /// How many tasks a task's lead started: in all, and in a turn.

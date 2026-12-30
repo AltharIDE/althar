@@ -471,13 +471,28 @@ impl Changes {
         task_id: String,
         heads: Vec<(String, String)>,
     ) -> Result<(), Failed> {
+        let merged = self.merge_here_while(cause, task_id, heads, stands_anyway());
+        merged.await.map(drop)
+    }
+
+    /// The same, once the word it is done on still stands, asked as it holds its locks: which branches each merged into.
+    pub async fn merge_here_while(
+        &self,
+        cause: Cause,
+        task_id: String,
+        heads: Vec<(String, String)>,
+        stands: Stands,
+    ) -> Result<Vec<String>, Failed> {
         self.asked(
             cause,
             "Changes.mergeHere",
             task_id,
             move |of, task_id| async move {
                 let listening = &of.listening;
-                let merging = listening.merge_here(&task_id, &heads);
+                let merging = async {
+                    stands.await?;
+                    listening.merge_here(&task_id, &heads).await
+                };
                 listening.branches.with_lock("", merging).await
             },
         )
@@ -492,13 +507,28 @@ impl Changes {
         task_id: String,
         heads: Option<Vec<(String, String)>>,
     ) -> Result<(), Failed> {
+        let pushed = self.push_here_while(cause, task_id, heads, stands_anyway());
+        pushed.await.map(drop)
+    }
+
+    /// The same, once the word it is done on still stands, asked as it holds its locks: each branch pushed, and where to.
+    pub async fn push_here_while(
+        &self,
+        cause: Cause,
+        task_id: String,
+        heads: Option<Vec<(String, String)>>,
+        stands: Stands,
+    ) -> Result<Vec<(String, String)>, Failed> {
         self.asked(
             cause,
             "Changes.pushHere",
             task_id,
             move |of, task_id| async move {
                 let listening = &of.listening;
-                let pushing = listening.push_here(&task_id, heads.as_deref());
+                let pushing = async {
+                    stands.await?;
+                    listening.push_here(&task_id, heads.as_deref()).await
+                };
                 listening.branches.with_lock("", pushing).await
             },
         )
@@ -571,6 +601,14 @@ impl Changes {
             .done()
             .unwrap_or_else(|| Err(cut_short()))
     }
+}
+
+/// Whether the word a merge or push is done on still stands, asked once nothing else moves its branches.
+pub type Stands = BoxFuture<'static, Result<(), Failed>>;
+
+/// The person's own press.
+fn stands_anyway() -> Stands {
+    Box::pin(async { Ok(()) })
 }
 
 /// What it was cut short in, nobody can tell.
