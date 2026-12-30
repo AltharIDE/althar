@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use althar_kit::errors::{ErrorCode, PushRefusal};
 use althar_record::json::Json;
-use althar_record::{Writing, fields, sql};
+use althar_record::{Cause, Writing, fields, sql};
 use althar_rt_place::worktrees::first_write::unbranched;
 use althar_rt_read::thread;
 use althar_rt_store::cards::touch_card;
@@ -108,16 +108,16 @@ impl Inner {
     }
 
     /// Carries a Ship to its end, with its task's lock held: what stops it leaves it to the person, or, as Althar stops, to the
-    /// next launch.
-    pub(super) async fn concludes(self: &Arc<Self>, run: &Run) {
-        if let Err(error) = self.conclude(run).await
+    /// next launch. `cause`: the command that has it begin again.
+    pub(super) async fn concludes(self: &Arc<Self>, run: &Run, cause: Option<Cause>) {
+        if let Err(error) = self.conclude(run, cause).await
             && self.cut().is_ok()
         {
             tracing::warn!(%error, "Could not end a Ship");
         }
     }
 
-    async fn conclude(self: &Arc<Self>, run: &Run) -> Result<(), Failed> {
+    async fn conclude(self: &Arc<Self>, run: &Run, cause: Option<Cause>) -> Result<(), Failed> {
         self.cut()?;
         let (its, device) = (run.clone(), self.listening.instance.device_id.clone());
         let read = self.listening.read(move |connection| {
@@ -161,7 +161,7 @@ impl Inner {
             touch_card(writing, &its.task)?;
             Ok::<_, ActError>(begun)
         };
-        let Some(attempt) = self.listening.ledger.write(None, beginning).await? else {
+        let Some(attempt) = self.listening.ledger.write(cause, beginning).await? else {
             return Ok(());
         };
         let Err(failed) = self.ending(run, &attempt, end_of(end.as_deref())).await else {

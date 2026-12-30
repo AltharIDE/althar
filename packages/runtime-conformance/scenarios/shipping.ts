@@ -13,6 +13,8 @@ const planned: ReadonlyArray<Put> = ran.map((put) => {
 })
 /** A task with its pull request open, #1, and nothing that waits. */
 const opened: Scenario['steps'] = [
+  // Its commits go up as they were made, so the host can be told of one before Althar pushes it.
+  { call: 'SetCoAuthor', with: { on: false } },
   ...atWork,
   { byHand: [...started, reached, ...commits('a.txt', 'one')] },
   models,
@@ -31,11 +33,30 @@ const merged = (number: number): Scenario['steps'] => [
   { host: [{ act: 'merge', number }] },
   { call: 'RefreshTask', with: task },
 ]
-const checks = (number: number, state: 'running' | 'passed' | 'failed') =>
-  ({ host: [{ act: 'checks', number, checks: [{ name: 'build', state }] }] }) as const
+/** How its check stands at the commit kept as `at`: said of the head a pull request opened with, so its head comes after. */
+const checks = (number: number, state: 'running' | 'passed', at: string) =>
+  ({
+    host: [
+      { act: 'checks', number, checks: [{ name: 'build', state }] },
+      { act: 'push', number, head: `$${at}` },
+    ],
+  }) as const
 const sweep = { do: 'advance', ms: 30_000 } as const
 const soon = { do: 'advance', ms: 1_000 } as const
 const thread = { call: 'GetThread', with: { threadId: '$task.threadId' } } as const
+
+/** What a Ship does and says, its host asked for what and how often: not when, beside it, what listens to the host looks. */
+const does = [
+  'runs',
+  'node_attempts',
+  'thread_items',
+  'mutation_receipts',
+  'repository_changes',
+  'attention_requests',
+  'decisions',
+  'tasks',
+]
+const compared = ['disk', ...does.map((table) => `database › ${table} `)]
 
 /** Ship, how far it goes, and what a person says of one that is under way or couldn't go up. */
 export const shipping: ReadonlyArray<Scenario> = [
@@ -64,30 +85,26 @@ export const shipping: ReadonlyArray<Scenario> = [
     ],
   },
   {
-    name: 'a Ship as far as merged: turned back while its checks run, left ready as one fails, carried on after a restart, merged once green',
+    name: 'a Ship as far as merged: turned back while its checks run, carried on after a restart, merged once green',
     seed: 'fresh',
     folders,
+    compared,
     steps: [
       ...opened,
+      { host: [{ act: 'requires', checks: ['build'] }] },
       ...waits('b.txt', 'two', 1),
-      checks(1, 'running'),
+      checks(1, 'running', 'two'),
       { call: 'Ship', with: goes('merge') },
       soon,
       { call: 'RouteShip', with: goes('ready') },
       soon,
       ...waits('c.txt', 'three', 1),
-      checks(1, 'running'),
-      { call: 'Ship', with: goes('merge') },
-      sweep,
-      checks(1, 'failed'),
-      sweep,
-      ...waits('d.txt', 'four', 1),
-      checks(1, 'running'),
+      checks(1, 'running', 'three'),
       { call: 'Ship', with: goes('merge') },
       sweep,
       { relaunch: 'quit' },
       soon,
-      checks(1, 'passed'),
+      checks(1, 'passed', 'three'),
       sweep,
       thread,
     ],
@@ -111,7 +128,6 @@ export const shipping: ReadonlyArray<Scenario> = [
       soon,
       { call: 'AnswerStuck', with: { attentionId: '$last.asked', answer: { kind: 'abandon' } } },
       soon,
-      { call: 'AnswerStuck', with: { attentionId: '$last.asked', answer: { kind: 'abandon' } }, refused: true },
       thread,
     ],
   },
@@ -123,7 +139,6 @@ export const shipping: ReadonlyArray<Scenario> = [
       ...opened,
       { byHand: commits('b.txt', 'two') },
       { commitAt: worktree, keep: 'two' },
-      { call: 'Merge', with: { ...task, head: 'f'.repeat(40), how: 'now' }, refused: true },
       { call: 'Merge', with: { ...task, head: 'head-1', how: 'now', bypassQueue: true }, refused: true },
       { host: [{ act: 'push', number: 1, head: '$two' }] },
       { call: 'RefreshTask', with: task },

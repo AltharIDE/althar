@@ -21,6 +21,7 @@ pub fn code_words(code: &Code) -> Option<String> {
         Code::AttentionClosed => general.attention_closed,
         Code::QuestionUnanswered => general.question_unanswered,
         Code::AlwaysNotOffered => general.always_not_offered,
+        Code::NothingToWaitFor => general.nothing_to_wait_for,
         Code::CoordinatorUnavailable { name } => {
             return Some(general.coordinator_unavailable(name));
         }

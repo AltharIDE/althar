@@ -5,7 +5,7 @@
 use althar_domain::{AggregateType, AttentionState, NodeAttemptState, kinds};
 use althar_kit::errors::ErrorCode;
 use althar_record::json::Json;
-use althar_record::ledger::Envelope;
+use althar_record::ledger::{Cause, Envelope};
 use althar_record::rusqlite::Connection;
 use althar_record::states::Move;
 use althar_record::states::attention::move_attention;
@@ -214,7 +214,6 @@ fn answer(
         "decided_at" => at,
     ))?;
     record(AggregateType::Decision, &decision, 1, "decision.made")?;
-    touch_card(writing, &call.task)?;
     let read = writing.read(|connection| {
         let run = current_run(connection, &call.task)?;
         let attempt: Option<Attempt> = match &call.attempt {
@@ -234,6 +233,7 @@ fn answer(
         Ok::<_, ActError>((run, attempt))
     })?;
     let (Some(run), attempt) = read else {
+        touch_card(writing, &call.task)?;
         return Ok(None);
     };
     if let Some(attempt) = &attempt {
@@ -242,6 +242,7 @@ fn answer(
             false => (NodeAttemptState::Failed, fields! { "again" => true }),
         };
         if !run.goes_on_from(writing, actor, attempt, ends)? {
+            touch_card(writing, &call.task)?;
             return Ok(None);
         }
     }
@@ -252,8 +253,10 @@ fn answer(
             &content!(Notice; "source" => "runtime", "severity" => "info", "title" => said),
         )?;
         run.ends(writing, system)?;
+        touch_card(writing, &call.task)?;
         return Ok(Some((run, None)));
     }
+    // Its card is touched as its step begins again, right after.
     Ok(Some((run, attempt)))
 }
 
@@ -330,9 +333,13 @@ impl Changes {
         let acting = async move {
             let task = call.task.clone();
             let its = inner.clone();
+            let cause = Cause {
+                actor_id: said.actor_id.clone(),
+                command_id: Some(said.command_id.clone()),
+            };
             let acting = async move {
                 match its
-                    .answers(said, sender, (attention_id, call, answered))
+                    .answers(&cause, said, sender, (attention_id, call, answered))
                     .await
                 {
                     Err(failed) => {
@@ -341,7 +348,7 @@ impl Changes {
                     Ok(goes_on) => {
                         let _ = tell.send(Ok(()));
                         if let Some(run) = goes_on {
-                            its.concludes(&run).await;
+                            its.concludes(&run, Some(cause)).await;
                         }
                     }
                 }
@@ -358,6 +365,7 @@ impl Inner {
     /// The run to go on with; none where it is over.
     async fn answers(
         &self,
+        cause: &Cause,
         said: Envelope,
         sender: Option<Sender>,
         (attention_id, call, answered): (String, Call, Answer),
@@ -390,7 +398,10 @@ impl Inner {
                 &system,
             )
         };
-        let answered = listening.ledger.write(None, answering).await?;
+        let answered = listening
+            .ledger
+            .write(Some(cause.clone()), answering)
+            .await?;
         match answered {
             Some((run, _)) if abandons => {
                 listening.rest(&run.task).await;
@@ -408,7 +419,7 @@ impl Inner {
             let its = inner.clone();
             let carrying = async move {
                 match its.taken_up(&left, after_crash).await {
-                    Ok(true) => its.concludes(&left.run).await,
+                    Ok(true) => its.concludes(&left.run, None).await,
                     Ok(false) => {}
                     Err(error) if its.cut().is_ok() => {
                         tracing::warn!(%error, "Could not carry a Ship on after a restart");
