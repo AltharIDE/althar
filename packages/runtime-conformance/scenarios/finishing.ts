@@ -76,6 +76,9 @@ const tells = (body: string): Step => ({
   during: true,
 })
 
+/** Waits until its lead said so. */
+const said = (words: string): Step => ({ call: 'GetThread', with: { threadId: '$task.threadId' }, until: words, during: true })
+
 const summary = 'The amounts are rounded.'
 const built = 'Every amount is rounded to a whole cent, in one.ts. Nothing is left open.'
 const reports = (more: Readonly<Record<string, unknown>> = {}) => ({ call: 'finish_step', input: { summary, built, ...more } }) as const
@@ -361,6 +364,62 @@ export const finishing: ReadonlyArray<Scenario> = [
       ...looked,
       { byHand: [{ git: ['commit', '-q', '--amend', '-m', 'Round each amount'], at: '$worktrees/api/round-the-amounts/api' }, takesAny] },
       answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(2),
+      ...looked,
+    ],
+  },
+  {
+    name: 'one pull request opened and the other refused, gone on without it: what its lead committed since is held for Ship',
+    seed: 'fresh',
+    // What was sent, held and answered: the two folders are set up apart, before the plan is made or after, which moves on
+    // every change after them in the logs.
+    compared: [
+      'answers ›',
+      'disk ›',
+      ...['folders', 'runs', 'node_attempts', 'attention_requests', 'external_links', 'repository_changes'].map(
+        (table) => `database › ${table} ›`,
+      ),
+    ],
+    // The harness's GitHub has no kestrel/web to open one in.
+    folders: { ...TWO, kestrel: hosted.kestrel },
+    turns: {
+      lead: [
+        [
+          { commit: 'api/one.txt', message: 'Round the amounts' },
+          { commit: 'web/one.txt', message: 'Round the tax' },
+          reports({
+            descriptions: [
+              { repository: 'api', text: 'Rounds each amount.' },
+              { repository: 'web', text: 'Rounds the tax.' },
+            ],
+          }),
+          { say: 'Both are on their way.' },
+        ],
+        [{ commit: 'api/two.txt', message: 'Say what was rounded' }, { say: 'It says so now.' }, { steered: 'takes' }],
+        [{ say: 'It holds.' }, { steered: 'takes' }],
+      ],
+    },
+    steps: [
+      { call: 'SetCoAuthor', with: { on: false } },
+      { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' }, keep: 'connection' },
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.shop' }, keep: 'folder' },
+      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+      models,
+      { call: 'SetProjectRules', with: { projectId: '$project.id', expectedRevision: 1, resolveConflicts: false } },
+      starts(['api', 'web']),
+      ...goesOn(4),
+      ...looked,
+      tells('Say it in words too.'),
+      ...goesOn(1),
+      said('It says so now.'),
+      { call: 'Interrupt', with: { threadId: '$task.threadId' } },
+      ...goesOn(2),
+      answers({ kind: 'abandon' }),
+      ...goesOn(1),
+      tells('Does it hold?'),
+      ...goesOn(1),
+      said('It holds.'),
+      { call: 'Interrupt', with: { threadId: '$task.threadId' } },
       ...goesOn(2),
       ...looked,
     ],
