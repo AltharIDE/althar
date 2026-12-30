@@ -38,6 +38,7 @@ const VARIES: Readonly<Record<string, RegExp>> = {
 const VARIES_WITHIN: Readonly<Record<string, RegExp>> = {
   // Of the call a plan was proposed by, its task's id with it.
   'task_plans.parameters': /("proposal":")[0-9a-f]{64}"/,
+  'runs.parameters': /("proposal":")[0-9a-f]{64}"/,
 }
 
 /** What a table's rows are told apart by where its key varies. */

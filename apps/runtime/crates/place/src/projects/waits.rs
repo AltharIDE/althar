@@ -4,7 +4,7 @@
 
 use althar_domain::{AggregateType, TaskState};
 use althar_record::rusqlite::Connection;
-use althar_record::{Fact, Writing, fields, set};
+use althar_record::{Fact, Writing, fields, set, sql};
 use althar_rt_store::cards::{touch_card, touch_task};
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
@@ -98,13 +98,20 @@ fn wait_on(
             on.slug, task.slug
         )));
     }
-    let had: Option<()> = writing.read(|connection| {
-        let had = "SELECT 1 FROM task_waits WHERE task_id = ?1 AND on_task_id = ?2";
-        first(connection, had, [&task.id, &on.id], |_| Ok(())).map_err(ActError::from)
+    let had: Option<bool> = writing.read(|connection| {
+        let had =
+            "SELECT cleared_at IS NULL FROM task_waits WHERE task_id = ?1 AND on_task_id = ?2";
+        first(connection, had, [&task.id, &on.id], |row| row.get(0)).map_err(ActError::from)
     })?;
-    if had.is_some() {
-        return came(Came::Waits);
-    }
+    match had {
+        Some(true) => return came(Came::Waits),
+        // One that merged and opened again is waited for anew, last of those it was told.
+        Some(false) => writing.run(
+            sql!("DELETE FROM task_waits WHERE task_id = ?1 AND on_task_id = ?2"),
+            [&task.id, &on.id],
+        )?,
+        None => 0,
+    };
     writing.insert(&set!("task_waits";
         "task_id" => task.id.clone(),
         "on_task_id" => on.id.clone(),

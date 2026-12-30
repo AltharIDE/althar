@@ -229,6 +229,42 @@ async fn one_that_says_nothing_works_toward_what_its_project_does() {
     );
 }
 
+/// What must hold of one as it is made is asked in the transaction that makes it: of several made side by side, no more than
+/// may be, and of the others nothing, not even that they were asked for.
+#[tokio::test]
+async fn no_more_are_made_side_by_side_than_may_be() {
+    let yard = Yard::new();
+    let make = |command: u8| {
+        let envelope = Envelope {
+            command_id: format!("cmd_{command:032}"),
+            command_type: "task.create",
+            actor_id: PERSON.to_owned(),
+            on_behalf_of: None,
+            device_id: instance().device_id,
+            aggregate_id: None,
+            payload: fields! { "title" => "Pay" },
+        };
+        let task = NewTask::called(envelope, PROJECT, "Pay");
+        yard.tasks.create_also(None, task, |writing, made| {
+            let count = "SELECT count(*) FROM tasks WHERE id <> ?1";
+            let before: i64 = writing.read(|connection| {
+                connection
+                    .query_row(count, [&made.task_id], |row| row.get(0))
+                    .map_err(ActError::from)
+            })?;
+            match before < 2 {
+                true => Ok(()),
+                false => Err(ActError::not_found("place", "for it")),
+            }
+        })
+    };
+    let made = futures_util::future::join_all([1, 2, 3, 4, 5].map(make)).await;
+    yard.home.background.settled().await;
+    assert_eq!(made.iter().filter(|made| made.is_ok()).count(), 2);
+    let kept = "SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM threads), (SELECT count(*) FROM command_receipts)";
+    assert_eq!(yard.home.read(kept).text(), "[[2,2,2]]");
+}
+
 #[tokio::test]
 async fn an_aside_is_on_no_board_from_the_start() {
     let yard = Yard::new();

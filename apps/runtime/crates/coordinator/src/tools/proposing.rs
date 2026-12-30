@@ -11,9 +11,9 @@ use althar_rt_place::projects::waits::{Came, Waited, wait_for};
 use althar_rt_place::worktrees::local::Kind;
 use althar_rt_read::thread::after_merge_now;
 use althar_rt_sessions::worker_wait::worker_name;
-use althar_rt_store::ActError;
 use althar_rt_store::reads::first;
-use althar_rt_workflow::plans::Proposal;
+use althar_rt_store::{ActError, ReadError};
+use althar_rt_workflow::plans::{AsPreset, Proposal};
 use althar_rules::json::Json;
 use althar_tools::access::Access;
 use althar_tools::failure::Failure;
@@ -71,6 +71,22 @@ fn reviewed(parameters: &Kept, after: &str) -> &'static str {
     }
 }
 
+/// How the plan a call made stands.
+pub(super) struct Made {
+    /// It still waits to start, rather than having gone through.
+    waits: bool,
+    pub held: bool,
+}
+
+/// Whether a preset is what refused a plan, there being none or its not fitting.
+fn is_presets(error: &ActError) -> bool {
+    match error {
+        ActError::Refused(code) => matches!(**code, ErrorCode::ChangeRefused { .. }),
+        ActError::Read(ReadError::NotFound { kind, .. }) => *kind == "preset",
+        _ => false,
+    }
+}
+
 impl Planner {
     async fn propose(self, call: Call) -> Result<Answer, Failure> {
         let (access, given) = (call.access, call.input.unwrap_or(Json::Null));
@@ -88,20 +104,35 @@ impl Planner {
         task: &Named,
         proposal: &str,
     ) -> Result<Option<String>, Failure> {
-        let (id, proposal) = (task.id.clone(), proposal.to_owned());
-        let made = self.read(move |connection| {
-            let made = "SELECT state FROM task_plans
-              WHERE task_id = ?1 AND state IN ('proposed', 'accepted') AND json_extract(parameters, '$.proposal') = ?2
-              LIMIT 1";
-            first(connection, made, [&id, &proposal], |row| row.get::<_, String>(0))
-        });
+        let made = self.plan_of_call(&task.id, proposal).await?;
         let slug = &task.slug;
-        Ok(made.await?.map(|state| match state.as_str() {
-            "proposed" => format!(
+        Ok(made.map(|made| match made.waits {
+            true => format!(
                 "Planned {slug}: this plan is already proposed, so nothing changed. It starts when its countdown ends unless the person holds or changes it; they see it as a card."
             ),
-            _ => format!("Planned {slug}: this plan went through and {slug} has started. Nothing changed."),
+            false => format!("Planned {slug}: this plan went through and {slug} has started. Nothing changed."),
         }))
+    }
+
+    /// How the plan a call made of a task stands, where it made one that still waits or went through.
+    pub(super) async fn plan_of_call(
+        &self,
+        task_id: &str,
+        proposal: &str,
+    ) -> Result<Option<Made>, Failure> {
+        let (id, proposal) = (task_id.to_owned(), proposal.to_owned());
+        let made = self.read(move |connection| {
+            let made = "SELECT state = 'proposed', starts_at IS NULL FROM task_plans
+              WHERE task_id = ?1 AND state IN ('proposed', 'accepted') AND json_extract(parameters, '$.proposal') = ?2
+              LIMIT 1";
+            first(connection, made, [&id, &proposal], |row| {
+                Ok(Made {
+                    waits: row.get(0)?,
+                    held: row.get(1)?,
+                })
+            })
+        });
+        made.await
     }
 
     /// Who does each step, its lead first.
@@ -184,29 +215,16 @@ impl Planner {
         Ok(Kept::parse(&parameters).unwrap_or(Kept::Null))
     }
 
-    /// Planned from a preset: its parts replace the plan's, and its card names it.
-    async fn with_preset(
-        &self,
-        plan_id: &str,
-        preset: &str,
-        end: Option<String>,
-    ) -> Result<String, Failure> {
-        let by = &self.parts.instance.coordinator_id;
-        let applied = self
-            .plans
-            .apply_preset(plan_id, by, preset, Some(end))
-            .await;
-        applied.map_err(|error| {
-            let changed = matches!(&error, ActError::Refused(code) if matches!(**code, ErrorCode::ChangeRefused { .. }));
-            Failure::Refused(match changed {
-                true => format!(
-                    "The plan is proposed as you gave it, but not as {preset}: {}",
-                    self.words_of(error)
-                ),
-                false => format!(
-                    "The plan is proposed as you gave it: there's no preset “{preset}”. list_presets names them."
-                ),
-            })
+    /// Why a plan isn't as a preset has it.
+    fn not_as(&self, preset: &str, error: ActError) -> Failure {
+        Failure::Refused(match &error {
+            ActError::Refused(_) => format!(
+                "The plan is proposed as you gave it, but not as {preset}: {}",
+                self.words_of(error)
+            ),
+            _ => format!(
+                "The plan is proposed as you gave it: there's no preset “{preset}”. list_presets names them."
+            ),
         })
     }
 
@@ -301,18 +319,32 @@ impl Planner {
             steps,
             reason: reason.map(str::to_owned),
             actor_id: self.parts.instance.coordinator_id.clone(),
-            end,
+            end: end.clone(),
             works_in: works_in(local),
             works_in_why: text(given, "works_in_why").map(str::to_owned),
             proposal: Some(proposal),
             small_change: small.then_some(true),
-            // A plan the person held stays held; otherwise a small change starts at once.
-            starts_in: (small && !held && !held_while_drafted).then_some(Duration::ZERO),
             held: held_while_drafted,
             runs_on: placing.clone().map(|placing| placing.runs_on),
             ..Proposal::default()
         };
-        let plan_id = self.plans.propose(plan).await.map_err(|error| {
+        // Planned from a preset: its parts replace the plan's, and its card names it, from the moment it is proposed.
+        let preset = text(given, "preset").filter(|preset| !js::trim(preset).is_empty());
+        let from = Proposal {
+            preset: preset.map(|preset| AsPreset {
+                named: preset.to_owned(),
+                project_end: end,
+            }),
+            // A plan the person held stays held; otherwise a small change starts at once.
+            starts_in: (small && !held && !held_while_drafted).then_some(Duration::ZERO),
+            ..plan.clone()
+        };
+        let (proposed, not_as) = match self.plans.propose(from).await {
+            // With no such preset it is as it was given, after the countdown: what was asked of it is still to be put right.
+            Err(error) if is_presets(&error) => (self.plans.propose(plan).await, Some(error)),
+            proposed => (proposed, None),
+        };
+        let plan_id = proposed.map_err(|error| {
             // Its hold is still to be answered: the plan proposed after this one comes held.
             if held_while_drafted {
                 self.drafting.keeps_hold(&task.id);
@@ -325,14 +357,14 @@ impl Planner {
             let held = self.plans.hold(&plan_id, by).await;
             held.map_err(|error| self.failed(error))?;
         }
-        let preset = match text(given, "preset").filter(|preset| !js::trim(preset).is_empty()) {
-            Some(preset) => {
-                let end = self.end_for(project_id, &task.id).await?;
-                format!(" As {}.", self.with_preset(&plan_id, preset, end).await?)
-            }
-            None => String::new(),
-        };
+        if let Some(error) = not_as {
+            return Err(self.not_as(preset.unwrap_or_default(), error));
+        }
         let parameters = self.parameters(&plan_id).await?;
+        let preset = match (preset, parameters.text_of("preset")) {
+            (Some(_), Some(named)) => format!(" As {named}."),
+            _ => String::new(),
+        };
         // Where it runs: as asked, or where the plan it replaced was placed, which it keeps.
         let placed = placing.or_else(|| Self::kept_placing(&parameters));
         let problem = self.placed_problem(&plan_id, placed.as_ref()).await?;

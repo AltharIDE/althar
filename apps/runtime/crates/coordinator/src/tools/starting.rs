@@ -4,24 +4,35 @@
 //! repository. A lead's starts after the countdown, as any plan, so the person can hold it.
 
 use althar_domain::AggregateType;
+use althar_record::json::sha256_hex;
 use althar_record::{Fact, fields};
 use althar_rt_place::projects::tasks::CreatedTask;
 use althar_rt_store::reads::first;
 use althar_rt_store::{ActError, Lane};
 use althar_rt_workflow::course::shelve;
-use althar_rt_workflow::plans::{Begun, On, Proposal};
+use althar_rt_workflow::plans::{Begun, On, Proposal, Theirs};
 use althar_rules::json::Json;
+use althar_tools::access::Access;
 use althar_tools::failure::Failure;
+use althar_tools::json::written;
 use althar_tools::registry::{Answer, Call};
 
 use super::drafting::Kind;
 use super::planner::{Planner, Planning, parent_of, text};
 use super::whereabouts::Placing;
-use crate::picks::{Asked, Pick};
+use crate::picks::{Asked, Pick, Step};
 
 /// Where a plan works, as it keeps it.
 pub(super) fn works_in(local: bool) -> Option<String> {
     Some(if local { "checkout" } else { "worktree" }.to_owned())
+}
+
+/// A task made to start, and what its plan is made of.
+struct Drafted {
+    created: CreatedTask,
+    lead: Step,
+    placing: Option<Placing>,
+    by_lead: bool,
 }
 
 impl Planner {
@@ -73,16 +84,61 @@ impl Planner {
             aside: !by_lead,
         };
         let created = self.drafting(&access, &given, kind).await?;
+        let (planning, task_id) = (self.planning.clone(), created.task_id.clone());
+        let drafted = Drafted {
+            created,
+            lead,
+            placing,
+            by_lead,
+        };
+        let started = planning.with_lock(&task_id, self.start_drafted(&access, &given, drafted));
+        started.await.map(Answer::Text)
+    }
+
+    async fn start_drafted(
+        &self,
+        access: &Access,
+        given: &Json,
+        drafted: Drafted,
+    ) -> Result<String, Failure> {
+        let Drafted {
+            created,
+            lead,
+            placing,
+            by_lead,
+        } = drafted;
+        let (project_id, slug) = (access.project_id.as_str(), &created.slug);
         // Called again, unsure the first worked, it doesn't start the same task twice.
-        if self.task_of(&access, &created.task_id).await?.state != "draft" {
-            return Ok(Answer::Text(format!(
-                "{} has started already.",
-                created.slug
+        if self.task_of(access, &created.task_id).await?.state != "draft" {
+            return Ok(format!("{slug} has started already."));
+        }
+        // Nor does the same call plan it twice: the plan it made stands, whatever the person did with it since.
+        let asked = Json::Array(vec![
+            Json::String(created.task_id.clone()),
+            Json::String("start_task".to_owned()),
+            given.clone(),
+        ]);
+        let proposal = sha256_hex(&written(&asked));
+        if let Some(made) = self.plan_of_call(&created.task_id, &proposal).await? {
+            return Ok(match made.held {
+                true => format!(
+                    "{slug} is planned already, so nothing changed: it is held, and starts when the person starts it from its card."
+                ),
+                false => format!(
+                    "{slug} is planned already, so nothing changed: its lead starts when its countdown ends, unless the person holds or changes it."
+                ),
+            });
+        }
+        // Drafted before and held by the person as it was: what they hold is theirs to start.
+        if self.drafting.holds(&created.task_id) {
+            return Err(Failure::Refused(format!(
+                "The person holds {slug}, so it isn't started. Propose its plan with propose_plan: it comes held, for them to start."
             )));
         }
         let local = self
-            .works_local(project_id, text(&given, "works_in"))
+            .works_local(project_id, text(given, "works_in"))
             .await?;
+        let pick = given.field("lead").unwrap_or(&Json::Null);
         let on_a_worker = placing.as_ref().and_then(|placing| placing.runs_on.clone());
         let plan = Proposal {
             project_id: project_id.to_owned(),
@@ -94,36 +150,56 @@ impl Planner {
             // It said nothing goes outside the project when it is done: nor does it once its lead writes and it has a branch.
             here: true,
             works_in: works_in(local),
-            works_in_why: text(&given, "works_in_why").map(str::to_owned),
+            works_in_why: text(given, "works_in_why").map(str::to_owned),
             // Placed on a worker, it runs there: nothing of it still goes up when it is done.
             workspace_only: on_a_worker.is_some().then_some(false),
             runs_on: on_a_worker.map(Some),
+            proposal: Some(proposal),
             ..Proposal::default()
         };
-        let plan_id = self.plans.propose(plan).await;
-        let plan_id = plan_id.map_err(|error| self.failed(error))?;
+        // A plan it was given before, which the person holds or changed since, is theirs: it isn't replaced, nor started.
+        let proposed = self.plans.propose_sparing(plan).await;
+        let plan_id = match proposed.map_err(|error| self.failed(error))? {
+            Ok(plan_id) => plan_id,
+            Err(Theirs { held: true }) => {
+                return Err(Failure::Refused(format!(
+                    "{slug} has a plan that is held, so nothing changed: it starts when the person starts it from its card. Tell them if it should start now."
+                )));
+            }
+            Err(Theirs { held: false }) => {
+                return Err(Failure::Refused(format!(
+                    "The person changed {slug}'s plan, so nothing changed: it starts as they have it when its countdown ends. Tell them if it should be otherwise."
+                )));
+            }
+        };
         if !by_lead {
             self.puts_aside(&created.task_id).await?;
+        } else if self.drafting.takes_hold(&created.task_id) {
+            let by = &self.parts.instance.person_id;
+            let held = self.plans.hold(&plan_id, by).await;
+            held.map_err(|error| self.failed(error))?;
         }
         // Placed where it can't start now, it stays held for the person, its card saying why.
         let problem = self.placed_problem(&plan_id, placing.as_ref()).await?;
-        let words = match (by_lead, problem) {
-            (true, problem) => counting_down(&created.slug, placing.as_ref(), problem),
-            (false, Some(problem)) => format!(
-                "Made {} on {}, but it can't start there now, so it is held for the person: {problem}",
-                created.slug,
+        match (by_lead, problem) {
+            (true, problem) => Ok(counting_down(slug, placing.as_ref(), problem)),
+            (false, Some(problem)) => Ok(format!(
+                "Made {slug} on {}, but it can't start there now, so it is held for the person: {problem}",
                 named(placing.as_ref())
-            ),
+            )),
+            // Held as it was being planned: held it stays.
+            (false, None) if self.drafting.takes_hold(&created.task_id) => Ok(format!(
+                "Planned {slug}, which the person holds: it starts when they start it from its card."
+            )),
             (false, None) => {
                 let by = &self.parts.instance.coordinator_id;
                 let started = self.plans.start(&plan_id, by, On::AsPlaced).await;
                 let started = started.map_err(|error| self.failed(error))?;
                 let waits = matches!(started, Some(Begun::Waiting));
                 self.started(&created, placing.as_ref(), (waits, local))
-                    .await?
+                    .await
             }
-        };
-        Ok(Answer::Text(words))
+        }
     }
 
     /// What the coordinator is told of one it started: under way, or what it waits for.

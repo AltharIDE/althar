@@ -8,7 +8,7 @@ use althar_kit::background::KeyedLock;
 use althar_record::json::Json as Kept;
 use althar_record::rusqlite::{self, Connection, Row};
 use althar_record::{Envelope, Fact, Writing, fields, sql};
-use althar_rt_place::projects::tasks::Tasks;
+use althar_rt_place::projects::tasks::{CreatedTask, Tasks};
 use althar_rt_place::worktrees::local::Local;
 use althar_rt_read::Queries;
 use althar_rt_read::thread::end_of;
@@ -49,7 +49,8 @@ pub struct Planner {
     pub drafting: Drafting,
     pub picks: Picks,
     /// A task is planned one call at a time, from looking for the plan this call already made to making one: a call repeated
-    /// while its first is still being handled (the connection dropped, the agent asked again) waits, then finds that plan.
+    /// while its first is still being handled (the connection dropped, the agent asked again) waits, then finds that plan. So
+    /// it is drafted, by the command that makes it.
     pub planning: Arc<KeyedLock>,
 }
 
@@ -140,6 +141,35 @@ pub(super) fn text<'a>(given: &'a Json, name: &str) -> Option<&'a str> {
     given.field(name).and_then(Json::text)
 }
 
+/// Why a task a lead starts isn't made.
+pub(super) enum NotStarted {
+    /// It started as many as it may, in the tool's words.
+    Refused(String),
+    Act(ActError),
+}
+
+impl<E: Into<ActError>> From<E> for NotStarted {
+    fn from(error: E) -> Self {
+        Self::Act(error.into())
+    }
+}
+
+/// A lead may start only so many tasks: in one turn, and from its task in all, so a lead gone wrong can't fill the board.
+/// Within them, each goes through the plan's countdown, so the person can hold it.
+fn fans_out(all: i64, now: i64) -> Result<(), NotStarted> {
+    if all >= IN_ALL {
+        return Err(NotStarted::Refused(format!(
+            "This task has started {all} tasks, as many as a lead may. Say in your report what else you would start, and the person or the coordinator starts it."
+        )));
+    }
+    if now >= IN_A_TURN {
+        return Err(NotStarted::Refused(format!(
+            "You started {now} tasks in this turn, as many as a lead may in one. Tell the person what else you would start; they can ask you again."
+        )));
+    }
+    Ok(())
+}
+
 impl Planner {
     pub(super) async fn read<T: Send + 'static>(
         &self,
@@ -195,72 +225,47 @@ impl Planner {
         })
     }
 
-    /// A lead may start only so many tasks: in one turn, and from its task in all, so a lead gone wrong can't fill the
-    /// board. Within them, each goes through the plan's countdown, so the person can hold it.
-    pub(super) async fn fan_out(&self, access: &Access) -> Result<(), Failure> {
-        let Some(parent) = parent_of(access).map(str::to_owned) else {
-            return Ok(());
-        };
-        let turn = turn_of(access).map(str::to_owned);
-        let counted = self.read(move |connection| started(connection, &parent, turn.as_deref()));
-        let (all, now) = counted.await?;
-        if all >= IN_ALL {
-            return Err(Failure::Refused(format!(
-                "This task has started {all} tasks, as many as a lead may. Say in your report what else you would start, and the person or the coordinator starts it."
-            )));
-        }
-        if now >= IN_A_TURN {
-            return Err(Failure::Refused(format!(
-                "You started {now} tasks in this turn, as many as a lead may in one. Tell the person what else you would start; they can ask you again."
-            )));
-        }
-        Ok(())
-    }
-
-    /// A task a lead started: it records the lead's task as its parent, its card says "started by" it, and the lead's thread
-    /// has a line linking to it. Once: a second call for the same task, unsure the first worked, says nothing again.
-    pub(super) async fn adopt(
-        &self,
+    /// What a lead starts, counted and made its own in the transaction that makes it: asked for side by side, no more are made
+    /// than it may start. The task records the lead's task as its parent, its card says "started by" it, and the lead's thread
+    /// has a line linking to it. Nothing where the coordinator makes it.
+    pub(super) fn starts(
         access: &Access,
-        child: &str,
         title: &str,
-    ) -> Result<(), Failure> {
-        let Some(parent) = parent_of(access).filter(|parent| *parent != child) else {
-            return Ok(());
-        };
-        let (parent, child, title) = (parent.to_owned(), child.to_owned(), title.to_owned());
+    ) -> impl FnOnce(&Writing<'_>, &CreatedTask) -> Result<(), NotStarted> + Send + use<> {
+        let parent = parent_of(access).map(str::to_owned);
+        let (turn, title) = (turn_of(access).map(str::to_owned), title.to_owned());
         let (project_id, thread_id) = (access.project_id.clone(), access.thread_id.clone());
-        let adopted = self.write(move |writing| {
-            let task = writing.read(|connection| {
-                task_of(connection, &project_id, &child).map_err(ActError::from)
-            })?;
-            let Some(task) = task.filter(|task| task.parent.is_none()) else {
+        move |writing, child| {
+            let Some(parent) = parent else {
                 return Ok(());
             };
+            let (all, now) = writing.read(|connection| {
+                started(connection, &parent, turn.as_deref()).map_err(NotStarted::from)
+            })?;
+            fans_out(all, now)?;
             writing.run(
                 sql!(
                     "UPDATE tasks SET parent_task_id = ?1 WHERE id = ?2 AND parent_task_id IS NULL"
                 ),
-                [&parent, &child],
+                [&parent, &child.task_id],
             )?;
-            let started = content!(Notice;
+            let notice = content!(Notice;
                 "source" => "runtime",
                 "severity" => "info",
                 "title" => format!("Started “{title}”"),
                 "description" => None::<String>,
                 "task" => fields! {
-                    "taskId" => child.as_str(),
-                    "slug" => task.slug.as_str(),
+                    "taskId" => child.task_id.as_str(),
+                    "slug" => child.slug.as_str(),
                     "title" => title.as_str(),
-                    "threadId" => task.thread_id.as_str(),
+                    "threadId" => child.thread_id.as_str(),
                 },
             );
-            add_item(writing, &At::of(&project_id, &thread_id), &started)?;
-            touch_card(writing, &child)?;
+            add_item(writing, &At::of(&project_id, &thread_id), &notice)?;
+            touch_card(writing, &child.task_id)?;
             // The lead's own thread moved too: its snapshot names each task it started, which a window on it reads again.
-            touch_task(writing, &parent)
-        });
-        adopted.await
+            Ok(touch_task(writing, &parent)?)
+        }
     }
 
     /// How a task's work ends by the project's setting, as it stands.

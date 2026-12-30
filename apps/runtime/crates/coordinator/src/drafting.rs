@@ -163,6 +163,11 @@ impl Drafting {
         self.kept().held.remove(task_id)
     }
 
+    /// Whether the person held the task as it was drafted, its plan still to come.
+    pub(crate) fn holds(&self, task_id: &str) -> bool {
+        self.kept().held.contains(task_id)
+    }
+
     /// The plan that was to come held didn't: the next does.
     pub(crate) fn keeps_hold(&self, task_id: &str) {
         self.kept().held.insert(task_id.to_owned());

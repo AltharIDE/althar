@@ -13,7 +13,7 @@ use althar_kit::errors::{ErrorCode, TaskRefusal};
 use althar_kit::js;
 use althar_record::json::Json;
 use althar_record::states::tasks::new_task;
-use althar_record::{Cause, Envelope, Fact, Ledger, Writing, fields, set};
+use althar_record::{Cause, Envelope, Fact, Ledger, WriteError, Writing, fields, set};
 use althar_rt_store::cards::post_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::search_rows::index_task;
@@ -273,15 +273,31 @@ impl Tasks {
         cause: Option<&Cause>,
         task: NewTask,
     ) -> Result<CreatedTask, ActError> {
+        self.create_also(cause, task, |_, _| Ok(())).await
+    }
+
+    /// The same, with what else must hold of it as it is made, and what is said of it, in the transaction that makes it:
+    /// refused, nothing is made. A lead's counts what it started already here, so tasks asked for side by side can't pass its
+    /// most.
+    pub async fn create_also<E>(
+        &self,
+        cause: Option<&Cause>,
+        task: NewTask,
+        also: impl FnOnce(&Writing<'_>, &CreatedTask) -> Result<(), E> + Send + 'static,
+    ) -> Result<CreatedTask, E>
+    where
+        E: From<ActError> + From<WriteError> + Send + 'static,
+    {
         let project_id = task.project_id.clone();
         let project = self
             .read(move |connection, device_id| project(connection, device_id, &project_id))
-            .await?;
+            .await
+            .map_err(ActError::from)?;
         // This computer's place has chats and no board: a task there would have nowhere to go.
         let aside = task.shelf != Shelf::Board;
         if project.computer && !aside {
             let why = TaskRefusal::NoBoard;
-            return Err(ErrorCode::TaskRefused { why }.into());
+            return Err(ActError::from(ErrorCode::TaskRefused { why }).into());
         }
         let mut chosen = chosen(project.repositories, &task.repositories, aside)?;
         self.set_toward(&mut chosen, &task.toward).await?;
@@ -298,7 +314,11 @@ impl Tasks {
             };
             let write = move |writing: &Writing<'_>| {
                 let (envelope, project_id) = (&making.task.envelope, &making.task.project_id);
-                writing.once(envelope, Some(project_id), || making.make(writing))
+                writing.once(envelope, Some(project_id), || {
+                    let made = making.make(writing)?;
+                    also(writing, &made)?;
+                    Ok::<_, E>(made)
+                })
             };
             self.parts.ledger.write(cause.cloned(), write).await?
         };

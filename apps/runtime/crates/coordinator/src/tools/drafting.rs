@@ -19,7 +19,7 @@ use althar_tools::catalog::Role;
 use althar_tools::failure::Failure;
 use althar_tools::registry::{Answer, Call};
 
-use super::planner::{Planner, Planning, text, turn_of};
+use super::planner::{NotStarted, Planner, Planning, text, turn_of};
 use super::whereabouts::Placing;
 
 /// How a task is drafted beside what was written of it.
@@ -89,6 +89,28 @@ impl Planner {
         given: &Json,
         kind: Kind,
     ) -> Result<CreatedTask, Failure> {
+        // The same title from the same session is the same command: an agent that calls again, unsure the first worked, gets
+        // the first task.
+        let lower = js::trim(text(given, "title").unwrap_or_default()).to_lowercase();
+        let digest = sha256_hex(&format!("{}\0{lower}", access.session_id));
+        let envelope = Envelope {
+            command_id: format!("cmd_{}", &digest[..32]),
+            ..self
+                .command("task.create", fields! { "title" => lower })
+                .await?
+        };
+        let command_id = envelope.command_id.clone();
+        let drafted = self.drafted_once(access, given, kind, envelope);
+        self.planning.with_lock(&command_id, drafted).await
+    }
+
+    async fn drafted_once(
+        &self,
+        access: &Access,
+        given: &Json,
+        kind: Kind,
+        envelope: Envelope,
+    ) -> Result<CreatedTask, Failure> {
         // A title is read at a glance, in a line on every screen: the rest of what was asked goes in the description.
         let title = text(given, "title").unwrap_or_default();
         let trimmed = js::trim(title);
@@ -108,16 +130,6 @@ impl Planner {
             .await?;
         let (inputs, bodies): (Vec<String>, Vec<String>) = said.into_iter().unzip();
         let request = (!inputs.is_empty()).then(|| bodies.join("\n\n"));
-        // The same title from the same session is the same command: an agent that calls again, unsure the first worked, gets
-        // the first task.
-        let lower = trimmed.to_lowercase();
-        let digest = sha256_hex(&format!("{}\0{lower}", access.session_id));
-        let envelope = Envelope {
-            command_id: format!("cmd_{}", &digest[..32]),
-            ..self
-                .command("task.create", fields! { "title" => lower })
-                .await?
-        };
         // Called again, it makes no task and tells nobody of one.
         let (by, command) = (envelope.actor_id.clone(), envelope.command_id.clone());
         let again = self.read(move |connection| {
@@ -125,9 +137,6 @@ impl Planner {
             first(connection, receipt, [&by, &command], |_| Ok(()))
         });
         let again = again.await?.is_some();
-        if !again {
-            self.fan_out(access).await?;
-        }
         let repositories = given.field("repositories").and_then(Json::array);
         let repositories = repositories.unwrap_or_default().iter();
         let toward = text(given, "toward").filter(|toward| !js::trim(toward).is_empty());
@@ -159,9 +168,12 @@ impl Planner {
             toward: toward.map(|toward| Some(toward.to_owned())),
             ..NewTask::called(envelope, &access.project_id, title)
         };
-        let created = self.tasks.create(None, task).await;
-        let created = created.map_err(|error| refused(self, error))?;
-        self.adopt(access, &created.task_id, trimmed).await?;
+        let also = Self::starts(access, trimmed);
+        let created = self.tasks.create_also(None, task, also).await;
+        let created = created.map_err(|error| match error {
+            NotStarted::Refused(words) => Failure::Refused(words),
+            NotStarted::Act(error) => refused(self, error),
+        })?;
         if !again && request.is_some() {
             self.tell_siblings(access, &created).await?;
         }

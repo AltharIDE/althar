@@ -2002,8 +2002,9 @@
       "owed": "What a lead may plan, a plan's blockers, a misspelled preset and quick tasks in the person's checkout are held; artifacts, tracker pages, an issue's parts and a review offered come with those tools (R4)."
     },
     "packages/runtime/tests/coordinator/leadsStartTasks.test.ts": {
+      "rust": ["apps/runtime/crates/place/tests/tasks.rs"],
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
-      "owed": "What it drafts, plans and starts, and how many in a turn, are held; the ten in all, a prototype's attachments and a message to another lead come with message_lead (R4)."
+      "owed": "What it drafts, plans and starts, how many in a turn, and that a call repeated changes nothing, are held; the ten in all, a prototype's attachments and a message to another lead come with message_lead (R4)."
     },
     "packages/runtime/tests/workspace/tasks/waits.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/waits.rs"],

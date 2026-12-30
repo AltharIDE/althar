@@ -25,6 +25,20 @@ const look = (at: string) =>
     input: { title: `Look at ${at}`, repositories: ['ledger'], lead: { agent: 'codex' }, works_in: 'local' },
   }) as const
 
+/** A few seconds go by: what was said is a turn, that turn ends, and what it planned still counts down. */
+const soon: Step = { do: 'advance', ms: 5_000, during: true }
+
+/** A task drafted and planned, `more` as its plan says. */
+const planned = (title: string, more: Readonly<Record<string, unknown>> = {}) =>
+  [
+    { call: 'draft_task', input: { title, repositories: ['ledger'] } },
+    { call: 'propose_plan', input: { task: title.toLowerCase().replaceAll(' ', '-'), lead: { agent: 'codex' }, ...more } },
+  ] as const
+
+/** A task started at once. */
+const quick = (title: string, more: { readonly refused?: true } = {}) =>
+  ({ call: 'start_task', input: { title, repositories: ['ledger'], lead: { agent: 'codex' } }, ...more }) as const
+
 /** What the coordinator does of its project with Althar's tools, each answer or refusal kept in its thread. */
 export const coordinatorsTools: ReadonlyArray<Scenario> = [
   {
@@ -158,6 +172,8 @@ export const coordinatorsTools: ReadonlyArray<Scenario> = [
           { steered: 'takes' },
         ],
         [
+          // What the person holds isn't started, by a call that takes no plan of it either.
+          { call: 'start_task', input: { title: 'Round the amounts', repositories: ['ledger'], lead: { agent: 'codex' } }, refused: true },
           { call: 'propose_plan', input: { task: 'round-the-amounts', lead: { agent: 'codex' }, small_change: true } },
           { call: 'propose_plan', input: { task: 'round-the-amounts', lead: { agent: 'claude-code' }, small_change: true } },
           { say: 'Planned.' },
@@ -238,6 +254,55 @@ export const coordinatorsTools: ReadonlyArray<Scenario> = [
       ],
     },
     steps: [...opened, said('Round the amounts, please.'), goesBy, goesBy, said('Is it there?'), goesBy, { do: 'advance', ms: 6 * 60_000 }],
+  },
+  {
+    name: 'a coordinator that starts tasks it planned, but none the person holds or changed since',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [...planned('Round the amounts'), { say: 'Planned.' }],
+        [quick('Round the amounts', { refused: true }), ...planned('Name the months'), { say: 'It is held.' }],
+        [quick('Name the months', { refused: true }), ...planned('Name the years'), quick('Name the years'), { say: 'It is theirs.' }],
+      ],
+      lead: [[{ say: 'Naming.' }, { steered: 'takes' }]],
+    },
+    steps: [
+      ...opened,
+      said('Round the amounts, please.'),
+      soon,
+      { call: 'HoldPlan', with: { planId: '$last.plan' } },
+      said('Do it now.'),
+      soon,
+      {
+        call: 'ChangePlan',
+        with: { planId: '$last.plan', steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }] },
+      },
+      said('And the months.'),
+      soon,
+    ],
+    leftAtWork: true,
+  },
+  {
+    name: 'a coordinator that plans small changes from presets, which start at once as the preset has them',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          ...planned('Sketch the months', { small_change: true, preset: 'prototype', review: { agent: 'claude-code' } }),
+          // With no such preset, it is as it was given, and waits the countdown.
+          { call: 'draft_task', input: { title: 'Sketch the years', repositories: ['reports'] } },
+          {
+            call: 'propose_plan',
+            input: { task: 'sketch-the-years', lead: { agent: 'codex' }, small_change: true, preset: 'protoype' },
+            refused: true,
+          },
+          { say: 'On it.' },
+        ],
+      ],
+      lead: [[{ say: 'Sketching.' }, { steered: 'takes' }]],
+    },
+    steps: [...opened, said('Sketch them.'), soon, { call: 'GetBoard', with: { projectId: project }, during: true }],
+    leftAtWork: true,
   },
   {
     name: 'a coordinator that starts a task at once, and never one for a review',
@@ -354,6 +419,9 @@ export const coordinatorsTools: ReadonlyArray<Scenario> = [
           { call: 'propose_plan', input: { task: 'name-the-years', lead: { agent: 'codex' } } },
           { call: 'start_task', input: { title: 'Name the weeks', repositories: ['reports'], lead: { agent: 'codex' }, runs_on: 'auto' } },
           { call: 'start_task', input: { title: 'Name the days', repositories: ['reports'], lead: { agent: 'codex' } } },
+          // Unsure the first worked, it asks again: the plan it made stands, counting down or held.
+          { call: 'start_task', input: { title: 'Name the days', repositories: ['reports'], lead: { agent: 'codex' } } },
+          { call: 'start_task', input: { title: 'Name the weeks', repositories: ['reports'], lead: { agent: 'codex' }, runs_on: 'auto' } },
           { call: 'start_task', input: { title: 'Name the hours', repositories: ['reports'], lead: { agent: 'codex' } }, refused: true },
           { call: 'draft_task', input: { title: 'Name the hours', repositories: ['reports'] }, refused: true },
           { say: 'Three started.' },

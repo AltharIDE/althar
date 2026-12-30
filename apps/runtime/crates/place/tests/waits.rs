@@ -81,6 +81,28 @@ async fn a_task_waits_for_others_once_each_and_never_round_a_loop() {
     assert_eq!(kept, r#"[["task-1","task-2"],["task-2","task-3"]]"#);
 }
 
+/// One that merged and opened again is waited for once a task is told to again, last of those it waits for.
+#[tokio::test]
+async fn a_task_waits_anew_for_one_that_merged_and_opened_again() {
+    let home = home();
+    waits(&home, 1, &[2, 3]).await;
+    let reopened = format!(
+        "UPDATE tasks SET state = 'done', settled_at = '{AT}' WHERE id = '{0}';
+         UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = '{0}';",
+        id(2)
+    );
+    home.beside.execute_batch(&reopened).unwrap();
+    let waiting = "SELECT o.slug, w.cleared_at IS NULL FROM task_waits w JOIN tasks o ON o.id = w.on_task_id ORDER BY w.created_at, w.rowid";
+    assert_eq!(home.read(waiting).text(), r#"[["task-2",0],["task-3",1]]"#);
+    let again = waits(&home, 1, &[2]).await;
+    assert_eq!(again, [("task-2".to_owned(), Came::Added)]);
+    assert_eq!(
+        waits(&home, 1, &[2]).await,
+        [("task-2".to_owned(), Came::Waits)]
+    );
+    assert_eq!(home.read(waiting).text(), r#"[["task-3",1],["task-2",1]]"#);
+}
+
 #[tokio::test]
 async fn a_task_waits_for_none_of_another_projects() {
     let home = home();
