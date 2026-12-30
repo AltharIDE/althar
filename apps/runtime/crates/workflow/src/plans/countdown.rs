@@ -10,6 +10,7 @@ use std::time::Duration;
 use althar_kit::background::{Background, Queue, Scope, Tries};
 use althar_kit::js::date_parse;
 use althar_record::rusqlite::Connection;
+use althar_rt_store::failures::Failure;
 use althar_rt_store::reads::rows;
 use althar_rt_store::{ActError, Lane, ReadError};
 
@@ -168,6 +169,15 @@ impl Inner {
                 let started = self.start(plan_id, system, Word::Due).await;
                 if let Err(error) = &started {
                     tracing::warn!(error = %error, "Could not start a plan as its time came");
+                    self.failures.report(Failure {
+                        place: "Plans.start",
+                        agent: None,
+                        name: match error {
+                            ActError::Read(_) | ActError::Write(_) => "StoreFailed",
+                            _ => "Refused",
+                        },
+                        message: error.to_string(),
+                    });
                 }
                 tries.tried(plan_id, started.is_ok());
                 continue;

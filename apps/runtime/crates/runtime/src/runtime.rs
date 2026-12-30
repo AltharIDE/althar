@@ -439,6 +439,7 @@ impl Runtime {
             plan_usage: agents.services.plan_usage.clone(),
             places: Arc::new(NoneFree),
             reviews: Arc::new(NoReviews),
+            failures: failures.clone(),
             grown: grows,
         });
         plans.settle_left().await;

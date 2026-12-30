@@ -1726,9 +1726,20 @@
       "owed": "Only a card of changes discarded; making, applying and telling them come with trackers and sessions (R3, R4)."
     },
     "packages/runtime/tests/workflow/busy/busy.test.ts": {
-      "rust": ["apps/runtime/crates/kit/src/machine/at_once.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/settings.ts", "packages/runtime-conformance/scenarios/reads.ts"],
-      "owed": "Only the places with no agent at work and nothing waiting; the line comes with sessions (R3)."
+      "rust": ["apps/runtime/crates/kit/src/machine/at_once.rs", "apps/runtime/crates/workflow/src/busy/look.rs"],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/settings.ts",
+        "packages/runtime-conformance/scenarios/reads.ts",
+        "packages/runtime-conformance/scenarios/plans.ts"
+      ],
+      "owed": "No place is given out yet: what waits is in its order, and its cards are read again as what they say changes, but nothing starts from the line, no agent holds a place and nothing moves in it. It comes with the run (R4)."
+    },
+    "packages/runtime/tests/workflow/plans/countdown.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/tests/plans.rs", "apps/runtime/crates/kit/src/background/tries.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/plans.ts"]
+    },
+    "packages/runtime/tests/workflow/plans/planRecovery.test.ts": {
+      "rust": ["apps/runtime/crates/runtime/tests/plans.rs"]
     },
     "packages/runtime/tests/agents/tools/agentTools.test.ts": {
       "rust": [

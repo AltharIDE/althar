@@ -65,17 +65,22 @@ What is left of R4 before the reviews of other people's pull requests, the coord
 |---|---|
 | `plans/{record,proposing,starting,holding,placing,changing}.rs` | One plan's row and its parameters, and each thing done to it: one transaction, from where it was read. The plan's parameters stay ordered JSON, as fields this doesn't know must outlive a change. |
 | `plans/countdown.rs` | The loop that starts what is due, and at a launch holds what came due while Althar was closed, and a plan accepted whose run was never made. |
+| `busy/{mod,look}.rs` | What waits for a place, looked at. |
 | `runs/{record,admission,untouched}.rs` | A run's rows, a step admitted or waiting, and a run taken back or changed while nothing of it has begun. |
 | `api/{plans,starting}.rs` | `StartPlan`, `HoldPlan`, `PlacePlan`, `ChangePlan`, `ApplyPreset`, `StartTask`. |
 
+What waits stands in one order (`read/standing/line/queue.rs`), and `busy/look.rs` looks at it, and has its cards read again as what they
+say of it changes, though it gives nothing a place yet. A run and its first step are one write here, where the TypeScript makes two.
+
 Ports: `Places` (`busy/mod.rs`), what a first step asks for a place, whose one implementation finds none free until (b), so an admitted run
-waits in Up next, whole, for whichever runtime runs leads; `WorkersHere`, the workspace's workers, with none until R5, so a place on one is
-refused as the TypeScript refuses it with none added; `ReviewLeads`, which starts the lead of a review of someone's pull request, and
-says it isn't there yet.
+waits in Up next, whole, for whichever runtime runs leads; `ReviewLeads`, which starts the lead of a review of someone's pull request, and
+says it isn't there yet, before its plan is accepted. The workspace has no workers until R5: a place on one is refused as the TypeScript
+refuses it with none added. A task started from an issue is refused until trackers' own parts of it come. `Connectivity` (`crates/place`)
+says whether the computer is online; the harness sets it, and what the computer itself says comes with (b).
 
 **(b) The run**, each a commit or more of its own, in this order:
 
-1. `busy/`: who is at work, the line, `enter` and `turn` (`busy.ts`). No one else has it, and nothing can start without it. It takes the
+1. The rest of `busy/`: who is at work, `enter` and `turn`, and what the line starts and moves (`busy.ts`). No one else has it, and nothing can start without it. It takes the
    place of the `Places` of (a), and of what `places.rs` refuses.
 2. `runs/{leading,steps,capacity}.rs`: the lead on its step, a step's start and end, its checkout taken first (`runCheckouts.ts`), and what a
    usage limit or a lost connection does to it. From here `LEADS_RUN` is on, and `MayRun` lets a task's lead run.

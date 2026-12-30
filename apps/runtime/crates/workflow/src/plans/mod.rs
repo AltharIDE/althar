@@ -26,6 +26,7 @@ use althar_record::json::Json;
 use althar_rt_place::agents::accounts::limits::Limits;
 use althar_rt_place::agents::accounts::usage::PlanUsage;
 use althar_rt_place::worktrees::local::Local;
+use althar_rt_store::failures::Failures;
 use althar_rt_store::{ActError, Instance, Reads};
 use futures_util::future::BoxFuture;
 
@@ -86,6 +87,8 @@ pub struct Parts {
     /// What waits for a place, told as a run's first step does.
     pub busy: Busy,
     pub reviews: Arc<dyn ReviewLeads>,
+    /// Told of one that couldn't start as its time came.
+    pub failures: Failures,
     /// Woken as the record grows while a plan waits for another task.
     pub grown: Grown,
 }
@@ -106,6 +109,7 @@ struct Inner {
     places: Arc<dyn Places>,
     busy: Busy,
     reviews: Arc<dyn ReviewLeads>,
+    failures: Failures,
     grown: Grown,
 }
 
@@ -123,6 +127,7 @@ impl Plans {
             places: parts.places,
             busy: parts.busy,
             reviews: parts.reviews,
+            failures: parts.failures,
             grown: parts.grown,
         }))
     }
