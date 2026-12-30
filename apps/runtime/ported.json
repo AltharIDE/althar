@@ -1789,7 +1789,7 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/tool-setup.json"]
     },
     "packages/runtime/tests/agents/tools/skillVectors.test.ts": {
-      "rust": ["apps/runtime/crates/skills/tests/skills.rs", "apps/runtime/crates/skills/tests/store.rs", "apps/runtime/crates/read/src/thread/commands.rs"],
+      "rust": ["apps/runtime/crates/skills/tests/skills.rs", "apps/runtime/crates/skills/tests/store.rs"],
       "vectors": ["apps/runtime/crates/skills/tests/vectors/skills.json", "apps/runtime/crates/skills/tests/vectors/store.json"]
     },
     "packages/runtime/tests/agents/tools/mcpSync.test.ts": {
@@ -1805,7 +1805,11 @@
       "vectors": ["apps/runtime/crates/place/tests/vectors/tool-sync.json"]
     },
     "packages/runtime/tests/agents/tools/skills.test.ts": {
-      "rust": ["apps/runtime/crates/skills/tests/skills.rs", "apps/runtime/crates/skills/tests/store.rs", "apps/runtime/crates/read/src/thread/commands.rs"],
+      "rust": [
+        "apps/runtime/crates/skills/tests/skills.rs",
+        "apps/runtime/crates/skills/tests/store.rs",
+        "apps/runtime/crates/read/src/thread/commands.rs"
+      ],
       "vectors": ["apps/runtime/crates/skills/tests/vectors/skills.json", "apps/runtime/crates/skills/tests/vectors/store.json"],
       "scenarios": ["packages/runtime-conformance/scenarios/tools.ts"],
       "owed": "Skills sent to a worker come with workers."

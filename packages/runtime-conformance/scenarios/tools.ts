@@ -93,7 +93,7 @@ const skill = (name: string, does = `Use when testing ${name}.`) => `---\nname: 
 
 const shown = { call: 'GetAgentTools', with: { projectId: null } } as const
 
-const agents = ['claude-code', 'codex', 'opencode', 'gemini']
+const agents = ['claude-code', 'codex', 'opencode', 'copilot']
 
 /** What an agent on a thread has for a message that starts with `/`. */
 const listed = (threadId: string, agentId: string) => ({ call: 'ListAgentCommands', with: { threadId, agentId } }) as const
