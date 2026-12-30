@@ -203,6 +203,11 @@ export class Changes extends Context.Service<
       unknown
     >
     /**
+     * The folders whose commit accepted for a Ship, `heads`, can't go up any more: their branch was written again since, or
+     * brought in what their pull request has.
+     */
+    overtaken(taskId: string, heads: Readonly<Record<string, string>>): Effect.Effect<ReadonlyArray<string>, unknown>
+    /**
      * The task's changes with something for Ship (a task is a conversation plus parts, "Each change ships and is followed on
      * its own"): held, ahead of their pull request, or with work in none yet; by folder, the bottom of each stack first.
      * Of one change, by name: it and what waits beneath it in its stack.
@@ -1166,6 +1171,7 @@ export class Changes extends Context.Service<
         remotesOf,
         sendBaseOnly,
         settleIfDone,
+        overtaken,
         shipToOpen,
         unshippedOf,
         unshippedWhole,
@@ -1964,6 +1970,7 @@ export class Changes extends Context.Service<
           ),
         holds: (taskId) => provide(holdsOf(taskId)),
         shipToOpen: (taskId, only, heads) => provide(locked(taskId)(shipToOpen(taskId, true, only, heads))),
+        overtaken: (taskId, heads) => provide(overtaken(taskId, heads)),
         waitingChanges: (taskId, change) => provide(waitingChanges(taskId, change)),
         aheadOfOpen: (taskId) => provide(shipToOpen(taskId, false)),
         onlyBaseWaits: (taskId) => provide(onlyBaseWaitsOf(taskId)),

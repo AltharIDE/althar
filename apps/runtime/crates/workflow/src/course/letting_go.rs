@@ -209,7 +209,7 @@ fn pause_goal(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> {
 }
 
 /// Lets go of the task's holds for Ship, left on its branches as it settled (`releaseHolds`, workflow/changes/shipping.ts).
-pub(super) fn release_holds(
+pub(crate) fn release_holds(
     writing: &Writing<'_>,
     instance: &Instance,
     task_id: &str,

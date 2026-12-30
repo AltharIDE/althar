@@ -26,10 +26,14 @@ impl Changes {
         listening.left_out(&on).await
     }
 
-    /// As `left_out`, with what the last turn left held for Ship first, as its end would have.
+    /// As `left_out`, with what the last turn left held for Ship first, as its end would have, and what Althar was to send sent:
+    /// `SentNow` or `Unsent` where there was any.
     pub(crate) async fn left_out_now(&self, task_id: &str, url: &str) -> Result<LeftOut, Failed> {
-        self.0.listening.hold_before_push(task_id).await?;
-        self.left_out(task_id, url).await
+        let urls = [url.to_owned()];
+        match self.0.listening.sent_first(task_id, &urls).await? {
+            LeftOut::Nothing => self.left_out(task_id, url).await,
+            left => Ok(left),
+        }
     }
 
     /// Where the task's pull request at `url` is to go, where merging it into `target` would leave its work out of there.

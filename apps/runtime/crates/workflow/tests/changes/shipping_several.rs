@@ -4,8 +4,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use althar_connectors::errors::Reason;
 use althar_connectors::model::CheckState;
-use althar_connectors::testing::FakeServiceOptions;
+use althar_connectors::testing::{FakeFailure, FakeServiceOptions};
+use althar_kit::errors::ShipRefusal;
 use althar_rt_workflow::changes::ship::MergeHow;
 use althar_rt_workflow::changes::ship::recovery::StuckAnswer;
 use althar_rt_workflow::failed::Failed;
@@ -13,7 +15,7 @@ use althar_rt_workflow::failed::Failed;
 use crate::merged::id;
 use crate::opening::{BRANCH, Ready};
 use crate::pushing::head;
-use crate::shipping::{OVER, RUNS};
+use crate::shipping::{OVER, RUNS, is_refused};
 use crate::shipping_far::requires_on;
 use crate::stage::{DEVICE, TASK, check, person};
 use crate::support::home::PROJECT;
@@ -130,7 +132,7 @@ async fn a_rewritten_branch_stops_it_with_its_hold_kept_until_the_person_replace
     git(&on.work, &["reset", "-q", "--soft", "main"]);
     git(&on.work, &["commit", "-q", "-m", "All of it at once"]);
     on.ship("merge").await.unwrap();
-    let why = "Nothing went up: PR #2 has commits this branch no longer does, as after an amend or a rebase. Replace them from its card, or have the lead bring them in, then ship again.";
+    let why = "Nothing went up: PR #2 has commits this branch no longer does, as after an amend or a rebase. Have the lead bring them in, then ship again.";
     assert_eq!(on.stage.column::<String>(DETAIL), [why]);
     assert_eq!(on.there(BRANCH), was);
     assert_eq!(on.stage.column::<String>(HELD), ["1"]);
@@ -149,6 +151,100 @@ async fn a_rewritten_branch_stops_it_with_its_hold_kept_until_the_person_replace
 }
 
 const HELD: &str = "SELECT CAST(held_at IS NOT NULL AS TEXT) FROM folders ORDER BY id";
+
+/// A Ship as far as `far` that a rewritten branch stopped, its lead having mended that since: brought the published commits in
+/// by a merge, or done its work again on them. With what was published, and the branch's head.
+async fn mended(merges: bool, far: &str) -> (Ready, String, String) {
+    let on = Ready::held().await;
+    let was = on.there(BRANCH);
+    git(&on.work, &["reset", "-q", "--soft", "main"]);
+    git(&on.work, &["commit", "-q", "-m", "All of it at once"]);
+    on.ship(far).await.unwrap();
+    assert_eq!(on.stage.column::<String>(DETAIL).len(), 1);
+    if merges {
+        git(&on.work, &["merge", "-q", "--no-edit", &was]);
+    } else {
+        git(&on.work, &["reset", "-q", "--hard", &was]);
+        on.commits("c.txt", "three, again");
+    }
+    let now = head(&on.work, "HEAD");
+    assert_ne!(now, was);
+    (on, was, now)
+}
+
+const SHIPS: &str = "SELECT state FROM runs WHERE plan_id IS NULL AND json_type(parameters, '$.ships') = 'object' ORDER BY rowid";
+const OPEN: &str = "SELECT state FROM attention_requests WHERE state = 'open'";
+
+fn again() -> StuckAnswer {
+    StuckAnswer::Retry(althar_record::fields! { "kind" => "retry", "agentId" => "codex" })
+}
+
+#[tokio::test]
+async fn once_its_lead_mended_the_branch_it_goes_up_tried_again_or_a_fresh_ship_takes_its_place() {
+    for merges in [true, false] {
+        let (on, _, now) = mended(merges, "merge").await;
+        on.answers(again()).await.unwrap();
+        assert_eq!(on.there(BRANCH), now);
+        assert_eq!(on.stage.column::<String>(SHIPS), ["succeeded"]);
+        assert_eq!(on.times(), 1, "{:?}", on.lines());
+
+        let (on, _, now) = mended(merges, "push").await;
+        on.ship("merge").await.unwrap();
+        assert_eq!(on.there(BRANCH), now);
+        assert_eq!(on.stage.column::<String>(SHIPS), ["cancelled", "succeeded"]);
+        assert!(on.stage.column::<String>(OPEN).is_empty());
+        assert_eq!(on.stage.column::<String>(HELD), ["0"]);
+        assert_eq!(on.times(), 1);
+    }
+}
+
+#[tokio::test]
+async fn sent_by_its_lead_itself_a_fresh_ship_has_nothing_and_trying_again_ends_it() {
+    let (on, _, now) = mended(false, "push").await;
+    let to = on.remote.to_str().unwrap();
+    git(&on.work, &["push", "-q", to, &format!("HEAD:{BRANCH}")]);
+    on.stage.look().await;
+    on.stage
+        .run("UPDATE repository_changes SET head_commit = (SELECT snapshot ->> '$.headSha' FROM external_links WHERE url = pull_request_url)");
+    on.stage.run("UPDATE folders SET held_at = NULL");
+    let nothing = on.ship("push").await.unwrap_err();
+    assert!(is_refused(nothing, ShipRefusal::Nothing));
+    on.answers(again()).await.unwrap();
+    assert_eq!(on.stage.column::<String>(SHIPS), ["succeeded"]);
+    assert_eq!(on.there(BRANCH), now);
+}
+
+#[tokio::test]
+async fn what_can_still_go_goes_tried_again_and_nothing_after_it() {
+    let on = Ready::held().await;
+    let pressed = head(&on.work, "HEAD");
+    let no = FakeFailure::default();
+    on.stage
+        .host
+        .fail_next("change", Reason::Unreachable, no.clone());
+    on.stage
+        .host
+        .fail_next("repository", Reason::Unreachable, no);
+    on.ship("push").await.unwrap();
+    assert_eq!(on.stage.column::<String>(OPEN), ["open"]);
+    on.commits("d.txt", "four");
+    on.answers(again()).await.unwrap();
+    assert_eq!(on.there(BRANCH), pressed);
+    assert_eq!(on.stage.column::<String>(HELD), ["1"]);
+}
+
+#[tokio::test]
+async fn amended_once_more_it_stays_refused_and_nothing_goes_up() {
+    let (on, was, _) = mended(true, "push").await;
+    git(&on.work, &["reset", "-q", "--soft", "main"]);
+    git(&on.work, &["commit", "-q", "-m", "At once, again"]);
+    on.answers(again()).await.unwrap();
+    on.ship("push").await.unwrap();
+    assert_eq!(on.stage.column::<String>(SHIPS), ["cancelled", "running"]);
+    assert_eq!(on.stage.column::<String>(OPEN), ["open"]);
+    assert_eq!(on.there(BRANCH), was);
+    assert_eq!(on.stage.column::<String>(HELD), ["1"]);
+}
 
 #[tokio::test]
 async fn merge_now_of_a_rewritten_branch_merges_nothing() {

@@ -235,14 +235,24 @@ async fn an_answer_lost_as_it_opens_or_pushes_needs_the_person_and_is_one_pull_r
         on.stage.lines()
     );
     assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
-    let working = on.ship("push").await.unwrap_err();
-    assert!(is_refused(working, ShipRefusal::Working));
     on.answers(again()).await.unwrap();
     assert_eq!(on.opened().len(), 2);
     assert_eq!(on.stage.column::<String>(RUNS), OVER);
     assert_eq!(on.stage.column::<String>(CALLS), Vec::<String>::new());
     let closed = on.answers(again()).await.unwrap_err();
     assert!(matches!(code(closed), ErrorCode::AttentionClosed));
+}
+
+#[tokio::test]
+async fn an_answer_lost_as_it_opens_and_shipped_afresh_is_one_pull_request() {
+    let on = Ready::planned().await;
+    on.stage.host.lose_opened();
+    on.ship("push").await.unwrap();
+    on.ship("push").await.unwrap();
+    assert_eq!(on.opened().len(), 2);
+    let runs = ["succeeded", "cancelled", "succeeded"];
+    assert_eq!(on.stage.column::<String>(RUNS), runs);
+    assert_eq!(on.stage.column::<String>(CALLS), Vec::<String>::new());
 }
 
 #[tokio::test]

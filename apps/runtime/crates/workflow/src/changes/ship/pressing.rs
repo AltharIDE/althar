@@ -22,6 +22,7 @@ use althar_rt_store::cards::touch_card;
 use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, Lane, ReadError};
 
+use super::again::ship_waits;
 use super::parameters::{has_review, plan_of, reviews_before, route_json};
 use super::records::{Run, current_run};
 use crate::changes::holding::{is_held, kept_open};
@@ -154,7 +155,8 @@ fn task_of(
 
 /// Whether a task's last run stopped, so a fresh press may take what it committed, without resuming it. A new message of the
 /// person's, a turn asked for, or a publication under way, is work still on its way; once publishing was admitted, its stop
-/// can't prove its host call ended, and that run is the one to try again.
+/// can't prove its host call ended, and that run is the one to try again. A Ship that couldn't go up and waits for the person did
+/// end: a fresh press takes its place, on what waits now.
 fn is_stopped(connection: &Connection, task_id: &str, last: &Last) -> Result<bool, ReadError> {
     let now = last_of(connection, task_id)?;
     if now.is_none_or(|now| now.id != last.id || now.state != last.state) {
@@ -169,7 +171,8 @@ fn is_stopped(connection: &Connection, task_id: &str, last: &Last) -> Result<boo
     )?;
     let interrupted = matches!(&turn, Some((state, None, _)) if state == "interrupted");
     let over = turn.is_none_or(|(_, _, ended)| ended.is_some());
-    if (last.state != "suspended" && !interrupted) || !over {
+    let waits = ship_waits(connection, &last.id)?;
+    if (!waits && last.state != "suspended" && !interrupted) || !over {
         return Ok(false);
     }
     let waiting: Option<i64> = first(
@@ -181,11 +184,19 @@ fn is_stopped(connection: &Connection, task_id: &str, last: &Last) -> Result<boo
                     AND d.state IN ('pending', 'delivered') AND d.ended_at IS NULL))
                 UNION ALL SELECT 1 AS one FROM node_attempts a JOIN nodes n ON n.id = a.node_id
                   JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ?2
-                    AND n.node_key = 'publish' LIMIT 1",
-        [task_id, &last.id],
+                    AND n.node_key = 'publish' AND NOT ?3 LIMIT 1",
+        (task_id, &last.id, waits),
         |row| row.get(0),
     )?;
     Ok(waiting.is_none())
+}
+
+pub(super) fn texts(all: &Heads) -> Json {
+    let all = all.iter();
+    Json::Fields(
+        all.map(|(name, value)| (name.clone(), Json::from(value.clone())))
+            .collect(),
+    )
 }
 
 /// A merged task whose new work ships is open again, until that merges too.
@@ -334,7 +345,7 @@ pub(super) enum Pressed {
 }
 
 impl Listening {
-    fn is_at_work(&self, threads: &[String]) -> bool {
+    pub(super) fn is_at_work(&self, threads: &[String]) -> bool {
         threads.iter().any(|thread| self.going.at_turn(thread))
     }
 
@@ -405,8 +416,10 @@ impl Listening {
             && asked.queued.is_none()
             && !task.kept_open
             && self.only_base_waits(task_id).await?;
-        // To merge, it is a Ship of its own, with no review: its push has its checks run again, which its merge stop waits on.
-        if base_only && route.far != "merge" {
+        // To merge, it is a Ship of its own, with no review: its push has its checks run again, which its merge stop waits on. As is
+        // one that takes the place of a Ship that couldn't go up, so the one before ends with it.
+        let over_waiting = replaces && last.state == RunState::Running.as_str();
+        if base_only && route.far != "merge" && !over_waiting {
             self.send_base_only(task_id).await?;
             return Ok(Pressed::Sent(route.far));
         }
@@ -467,27 +480,17 @@ impl Listening {
             .partition(|(folder, _)| only.as_ref().is_none_or(|only| only.contains(folder)));
         let seen = match &asked.seen {
             Some(seen) => seen.clone(),
-            None => {
-                let task = task_id.to_owned();
-                let seen = self.read(move |connection| seen_of(connection, &task));
-                let open = seen.await?.into_iter().filter(Snapshot::is_open);
-                let at = |one: Snapshot| Some((one.url().to_owned(), one.head_sha()?.to_owned()));
-                open.filter_map(at).collect()
-            }
-        };
-        let texts = |all: Vec<(String, String)>| {
-            let all = all.into_iter();
-            Json::Fields(all.map(|(name, value)| (name, Json::from(value))).collect())
+            None => self.seen_open(task_id).await?,
         };
         let ships = fields! {
-            "from" => texts(from),
+            "from" => texts(&from),
             "openDraft" if asked.open_draft.then_some(true),
-            "heads" => texts(heads),
+            "heads" => texts(&heads),
             "route" => route_json(&kept),
             "only" if only.clone(),
             "next" if only.is_some().then_some(next),
-            "nextHeads" if (groups.len() > 1).then(|| texts(next_heads)),
-            "seen" => texts(seen),
+            "nextHeads" if (groups.len() > 1).then(|| texts(&next_heads)),
+            "seen" => texts(&seen),
         };
         parameters.set_before("ships", ships, &[]);
         if self.is_at_work(&task.threads) {
@@ -514,6 +517,15 @@ impl Listening {
             .await?;
         run.map(|run| Pressed::Admitted(Box::new(run)))
             .ok_or_else(working)
+    }
+
+    /// The commit each open pull request of the task's is at, as the person sees it now, by address.
+    pub(super) async fn seen_open(&self, task_id: &str) -> Result<Heads, Failed> {
+        let task = task_id.to_owned();
+        let seen = self.read(move |connection| seen_of(connection, &task));
+        let open = seen.await?.into_iter().filter(Snapshot::is_open);
+        let at = |one: Snapshot| Some((one.url().to_owned(), one.head_sha()?.to_owned()));
+        Ok(open.filter_map(at).collect())
     }
 
     /// What ships now and what after it, each the folders of one change; none for a task of one, which ships whole. A change is

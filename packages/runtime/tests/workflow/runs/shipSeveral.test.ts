@@ -68,8 +68,8 @@ const foldersOf = (taskId: string) =>
       SELECT id, name, path, held_at AS held FROM folders WHERE task_id = ${taskId} ORDER BY created_at, rowid`
   })
 
-/** A planned task with no reviewer, whose lead did its part and whose draft pull request opened. */
-const opened = (working: string) =>
+/** A planned task with no reviewer but where `reviewed`, whose lead did its part and whose draft pull request opened. */
+const opened = (working: string, reviewed = false) =>
   Effect.gen(function* () {
     const connections = yield* Connections
     const instance = yield* Instance
@@ -77,7 +77,7 @@ const opened = (working: string) =>
     const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
     const coordinator = yield* Coordinator
     const threadId = yield* coordinator.thread(project.projectId)
-    const body = 'Add a retry. [coordinator:plan] [coordinator:plan-no-review] [lead:finish] [lead:edit]'
+    const body = `Add a retry. [coordinator:plan] ${reviewed ? '[review:pass] ' : '[coordinator:plan-no-review] '}[lead:finish] [lead:edit]`
     yield* coordinator.say({ envelope: yield* Runtime.envelope('thread.send', { body }), threadId, body, disposition: 'after_current' })
     const [card] = yield* until(
       Effect.map(
@@ -167,7 +167,7 @@ const stuck = (threadId: string) =>
   })
 
 describe('a Ship of what a rewritten branch has', () => {
-  it.live('stops, keeping its hold and merging nothing, until the person replaces what was published', () => {
+  it.live('stops, keeping its hold and merging nothing, until what was published is brought in', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
       const task = yield* opened(working)
@@ -178,11 +178,93 @@ describe('a Ship of what a rewritten branch has', () => {
       const [why] = yield* until(stuck(task.threadId), (all) => all.length > 0)
       assert.strictEqual(
         why,
-        'Nothing went up: PR #1 has commits this branch no longer does, as after an amend or a rebase. Replace them from its card, or have the lead bring them in, then ship again.',
+        'Nothing went up: PR #1 has commits this branch no longer does, as after an amend or a rebase. Have the lead bring them in, then ship again.',
       )
       assert.strictEqual(git(bare, 'rev-parse', BRANCH), published)
       assert.isNotNull((yield* foldersOf(task.taskId))[0]?.held)
       assert.lengthOf(github.merged, 0)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  /** The person's answer to the step that needs them, tried again. */
+  const again = (threadId: string) =>
+    Effect.gen(function* () {
+      const seen = yield* (yield* Queries).thread(threadId)
+      const call = seen.attention.find((one) => one.stuck?.step === 'publish')
+      yield* (yield* Runs).answerStuck({
+        envelope: yield* Runtime.envelope('attention.answer_stuck', { attentionId: call?.id ?? '' }),
+        attentionId: call?.id ?? '',
+        answer: { kind: 'retry', agentId: 'claude' },
+        sender: { kind: 'window' },
+      })
+    })
+  /** A Ship refused for an amended commit, its lead having mended the branch since: brought the published commits in, or done it again on them. */
+  const mended = (working: string, bare: string, how: 'merges' | 'redoes') =>
+    Effect.gen(function* () {
+      const task = yield* opened(working)
+      const published = git(bare, 'rev-parse', BRANCH)
+      git(task.path, ...AS, 'commit', '-q', '--amend', '-m', 'Add a retry, said better')
+      yield* held(task.taskId)
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* until(stuck(task.threadId), (all) => all.length > 0)
+      if (how === 'merges') git(task.path, ...AS, 'merge', '-q', '--no-edit', published)
+      else {
+        git(task.path, 'reset', '-q', '--hard', published)
+        commitIn(task.path, 'retry.txt', 'Add a retry, done again')
+      }
+      return { ...task, published, now: git(task.path, 'log', '-1', '--format=%s') }
+    })
+
+  for (const how of ['merges', 'redoes'] as const) {
+    it.live(`goes up tried again once its lead ${how} what was published`, () => {
+      const { working, bare, github } = onGitHub()
+      return Effect.gen(function* () {
+        const task = yield* mended(working, bare, how)
+        yield* again(task.threadId)
+        yield* shipped(task.taskId, 1)
+        assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), task.now)
+        assert.strictEqual(git(bare, 'merge-base', task.published, BRANCH), task.published)
+        assert.isNull((yield* foldersOf(task.taskId))[0]?.held)
+        assert.lengthOf(yield* stuck(task.threadId), 0)
+      }).pipe(Effect.provide(withHost(github)))
+    })
+
+    it.live(`gives way to a fresh Ship once its lead ${how} what was published`, () => {
+      const { working, bare, github } = onGitHub()
+      return Effect.gen(function* () {
+        const task = yield* mended(working, bare, how)
+        yield* ship(task.taskId, { review: false, far: 'push' })
+        const all = yield* until(ships(task.taskId), (runs) => runs.length === 2 && runs[1]?.state === 'succeeded')
+        assert.strictEqual(all[0]?.state, 'cancelled')
+        assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), task.now)
+        assert.isNull((yield* foldersOf(task.taskId))[0]?.held)
+        assert.lengthOf(yield* stuck(task.threadId), 0)
+      }).pipe(Effect.provide(withHost(github)))
+    })
+  }
+
+  it.live('has what its lead mended reviewed, tried again, where it ships after a review', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working, true)
+      const published = git(bare, 'rev-parse', BRANCH)
+      appendFileSync(join(task.path, 'retry.txt'), 'Twice\n')
+      git(task.path, 'add', '-A')
+      git(task.path, ...AS, 'commit', '-q', '--amend', '-m', 'Add a retry, said better')
+      yield* held(task.taskId)
+      yield* ship(task.taskId, { review: true, far: 'push' })
+      yield* until(stuck(task.threadId), (all) => all.length > 0)
+      git(task.path, 'reset', '-q', '--hard', published)
+      const now = commitIn(task.path, 'retry.txt', 'Add a retry, done again')
+      yield* again(task.threadId)
+      const all = yield* until(ships(task.taskId), (runs) => runs.length === 2 && runs[1]?.state === 'succeeded')
+      assert.strictEqual(all[0]?.state, 'cancelled')
+      const [read] = yield* sql<{ n: number }>`
+        SELECT count(*) AS n FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+        WHERE e.run_id = ${all[1]?.id ?? ''} AND n.node_key = 'review' AND a.state = 'succeeded'`
+      assert.isAbove(read?.n ?? 0, 0)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), git(task.path, 'log', '-1', '--format=%s', now))
     }).pipe(Effect.provide(withHost(github)))
   })
 

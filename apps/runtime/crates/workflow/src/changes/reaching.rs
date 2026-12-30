@@ -105,7 +105,7 @@ fn acted_on(links: Vec<Link>, url: Option<&str>) -> Option<Link> {
 }
 
 /// Whether a task's work is done on a worker, whose checkout is the task's own copy of it.
-fn on_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+pub(super) fn on_worker(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
     let worker: Option<Option<String>> = first(
         connection,
         "SELECT json_extract(parameters, '$.workerId') FROM task_plans WHERE state = 'accepted' AND task_id = ?1

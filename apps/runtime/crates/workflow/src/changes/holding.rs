@@ -197,7 +197,7 @@ impl Listening {
 
     /// Holds for Ship each of the task's worktrees whose branch a turn the person's words began moved: `heads`, each worktree's
     /// head as that turn began, by folder.
-    async fn hold_after_turn(
+    pub(super) async fn hold_after_turn(
         &self,
         task_id: &str,
         heads: &HashMap<String, String>,

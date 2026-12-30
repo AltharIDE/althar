@@ -98,7 +98,7 @@ impl Inner {
 
     /// What went wrong, in words for the task's thread, as a sentence.
     pub(super) fn said(&self, failed: Failed) -> String {
-        (self.says)(failed)
+        (self.listening.says)(failed)
     }
 
     pub(super) async fn ship_of(&self, run: &Run) -> Result<Ship, Failed> {

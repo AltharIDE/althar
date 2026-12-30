@@ -18,6 +18,7 @@ use super::ahead::Standing;
 use super::heard::{line, show};
 use super::holding::kept_open;
 use super::lead::led;
+use super::push_left::held_at;
 use super::pushed::sent_to;
 use super::reaching::Reached;
 use super::records::{Link, links_of};
@@ -50,6 +51,8 @@ pub enum LeftOut {
     ForShip,
     /// Althar was to send them, and hasn't.
     Unsent,
+    /// Althar sent them only now: the pull request is past what was seen of it.
+    SentNow,
 }
 
 fn moved() -> Failed {
@@ -94,11 +97,22 @@ impl Listening {
             let seen = below.seen.head_sha().ok_or_else(moved)?;
             heads.push((url.clone(), seen.to_owned()));
         }
-        // Merged as it stands, any of them would leave out what waits for Ship, unreviewed.
-        self.hold_before_push(task_id).await?;
+        // Merged as it stands, any of them would leave out what waits for Ship, unreviewed; or what its lead left, which goes up
+        // now as its turn's end would send it: its head is past what the person saw then, or its card says why it waits.
+        match self.sent_first(task_id, &stack).await? {
+            LeftOut::SentNow => return Err(moved()),
+            LeftOut::Unsent => {
+                let what = Some(ChangedSinceSeenWhat::Branch);
+                return Err(ErrorCode::ChangedSinceSeen { what }.into());
+            }
+            LeftOut::Nothing | LeftOut::ForShip => {}
+        }
         for url in &stack {
-            self.leaves_nothing(&self.current(task_id, Some(url)).await?)
-                .await?;
+            let on = self.current(task_id, Some(url)).await?;
+            if self.left_out(&on).await? == LeftOut::ForShip {
+                let why = ShipRefusal::Held;
+                return Err(ErrorCode::ShipRefused { why }.into());
+            }
         }
         let stands = || None;
         self.merge_stack((task_id, &heads), stack, without_queue, (&stands, after))
@@ -189,24 +203,43 @@ impl Listening {
             .await
     }
 
-    /// Refuses one with commits here that merging it as it stands would leave out.
-    async fn leaves_nothing(&self, on: &Reached) -> Result<(), Failed> {
-        match self.left_out(on).await? {
-            LeftOut::Nothing => Ok(()),
-            LeftOut::ForShip => {
-                let why = ShipRefusal::Held;
-                Err(ErrorCode::ShipRefused { why }.into())
-            }
-            LeftOut::Unsent => {
-                let what = Some(ChangedSinceSeenWhat::Branch);
-                Err(ErrorCode::ChangedSinceSeen { what }.into())
+    /// Sends what the task's lead left, where the project's rules have Althar send it, once what the person's turns committed is
+    /// held for Ship. Where one of the pull requests at `urls` lacked something Althar was to send, a merge pressed before that
+    /// is pressed again: it went up now (`SentNow`), or waits for the person from now, as its card says (`Unsent`).
+    pub(super) async fn sent_first(
+        &self,
+        task_id: &str,
+        urls: &[String],
+    ) -> Result<LeftOut, Failed> {
+        self.hold_before_push(task_id).await?;
+        let mut lacked = Vec::new();
+        for url in urls {
+            let on = self.current(task_id, Some(url)).await?;
+            if on.seen.is_open() && self.left_out(&on).await? == LeftOut::Unsent {
+                lacked.push((url, on.seen.head_sha().map(str::to_owned)));
             }
         }
+        if lacked.is_empty() {
+            return Ok(LeftOut::Nothing);
+        }
+        self.push_left(task_id, false).await?;
+        let mut left = LeftOut::Unsent;
+        for (url, before) in lacked {
+            let on = self.current(task_id, Some(url)).await?;
+            // The person's own work, held for Ship as it was looked at.
+            if self.left_out(&on).await? == LeftOut::ForShip {
+                return Ok(LeftOut::ForShip);
+            }
+            if on.seen.head_sha() != before.as_deref() {
+                left = LeftOut::SentNow;
+            }
+        }
+        Ok(left)
     }
 
     /// The commits here that merging one as it stands would leave out: those that wait for Ship, which Ship alone sends, and
     /// those the project's rules have Althar send, which its lead's turn left. Where the rules leave a push to the person,
-    /// their Merge is their word for it without them.
+    /// their Merge is their word for it without them; as it is once their card said why what is there now waits for their push.
     pub(super) async fn left_out(&self, on: &Reached) -> Result<LeftOut, Failed> {
         let (task_id, url) = (on.link.task_id.as_str(), on.seen.url());
         let Some(folder) = self.worktree_of(task_id, url).await? else {
@@ -220,8 +253,8 @@ impl Listening {
             .read(move |connection| sent_to(connection, &project, &at))
             .await?;
         let known = [sent.as_deref(), on.seen.head_sha()];
-        let standing = self.ahead_of(&folder.path, None, &known).await?.standing;
-        let count = match standing {
+        let ahead = self.ahead_of(&folder.path, None, &known).await?;
+        let count = match ahead.standing {
             Standing::Ahead { count, .. } => Some(count),
             _ => None,
         };
@@ -239,7 +272,14 @@ impl Listening {
         {
             return Ok(LeftOut::Nothing);
         }
-        Ok(LeftOut::Unsent)
+        let link = on.link.id.clone();
+        let told = self
+            .read(move |connection| held_at(connection, &link))
+            .await?;
+        Ok(match told.as_ref() == Some(&ahead.head) {
+            true => LeftOut::Nothing,
+            false => LeftOut::Unsent,
+        })
     }
 
     /// Whether Althar would send what the task's lead left on its branch: its project's rules say so, and neither its lead, at a

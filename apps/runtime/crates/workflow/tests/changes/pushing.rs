@@ -90,7 +90,7 @@ impl Pushed {
     }
 
     /// Commits, giving the branch's head.
-    fn commits(&self, file: &str, words: &str) -> String {
+    pub fn commits(&self, file: &str, words: &str) -> String {
         commit(&self.work, file, words);
         head(&self.work, "HEAD")
     }
@@ -102,18 +102,18 @@ impl Pushed {
     }
 
     /// What the remote's branch is on.
-    fn there(&self) -> String {
+    pub fn there(&self) -> String {
         head(&self.remote, "refs/heads/althar/round-up")
     }
 
-    async fn push(&self, seen: &str) -> Result<(), Failed> {
+    pub async fn push(&self, seen: &str) -> Result<(), Failed> {
         let changes = &self.stage.changes;
         changes
             .push(person(), TASK.to_owned(), seen.to_owned(), None)
             .await
     }
 
-    async fn replace(&self, seen: &str, replaces: &str) -> Result<(), Failed> {
+    pub async fn replace(&self, seen: &str, replaces: &str) -> Result<(), Failed> {
         let said = (seen.to_owned(), replaces.to_owned());
         let changes = &self.stage.changes;
         changes.replace(person(), TASK.to_owned(), said, None).await
@@ -131,7 +131,7 @@ impl Pushed {
         ));
     }
 
-    fn is_kept(&self, head: &str) {
+    pub fn is_kept(&self, head: &str) {
         assert_eq!(self.stage.one::<String>(KEPT), format!("{head} {head}"));
     }
 }
