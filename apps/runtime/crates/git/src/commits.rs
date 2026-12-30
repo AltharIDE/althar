@@ -119,7 +119,7 @@ impl Git {
     /// Keeps the commit a folder is on as one Althar made itself ([`OWN`]).
     pub async fn made_by_althar(&self, cwd: &Path) {
         let keeping = async {
-            let commit = self.commit_of(cwd, "HEAD").await?;
+            let commit = self.git(cwd, ["rev-parse", "HEAD"]).await?;
             let own = format!("{OWN}{commit}");
             self.git(cwd, ["update-ref", &own, &commit]).await
         };
