@@ -10,6 +10,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Agents } from '../../../src/store/instance/config'
 import { Changes } from '../../../src/workflow/changes/changes'
 import { Connections } from '../../../src/connections/connections'
 import { Coordinator } from '../../../src/coordinator/coordinator'
@@ -25,7 +26,7 @@ import { mergeCopyOf } from '../../../src/workspace/worktrees/reviewCopy'
 import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, endTurn, fakeConnectors, HOST, hosted, items, runtime, settle, turns, until } from '../../support/support'
+import { callTool, endTurn, fakeAgents, fakeConnectors, HOST, hosted, items, runtime, settle, turns, until } from '../../support/support'
 
 /*
  * The edges of the review after a merge, in the same task (a task is a
@@ -46,6 +47,12 @@ const runtimeWith = (github: FakeService, options: FakeAgentOptions = {}, each: 
   Queries.layer.pipe(
     Layer.provideMerge(runtime(':memory:', options, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), each })),
   )
+
+/** The fake agents as Althar holds its own, so one can be added, or changed, as it runs. */
+const registered = Layer.effect(
+  Agents,
+  Effect.map(Agents, ({ list }) => Agents.from(list)),
+)
 
 const BRANCH = 'althar/add-a-retry'
 
@@ -883,6 +890,82 @@ describe('the review after a merge, at its edges', () => {
       yield* (yield* FastLane).retryPendingReviews()
       assert.deepInclude(yield* reviewOf(task.url), { state: 'stopped', message: 'Its plan names no reviewer.' })
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('gives a review kept for an agent that can’t review to the plan’s reviewer now, else to a model free to, and says so', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const agents = yield* Agents
+      const task = yield* opened(working, '[review:pass]')
+      // Its copy can't be made yet, so the review stays owed.
+      const blocker = join(mergeCopyOf(task.path, 1), '..')
+      execFileSync('mkdir', ['-p', join(blocker, '..')])
+      execFileSync('touch', [blocker])
+      yield* mergeIt(bare, github, task.taskId)
+      yield* until(reviewOf(task.url), (row) => (row?.attempts ?? 0) > 0)
+      // Kept before an upgrade for an agent added in Settings.
+      const codex = yield* agents.get('codex')
+      agents.register?.({ ...codex, definition: { ...codex.definition, id: 'acp-example', name: 'Example', noReader: true } })
+      const kept = JSON.stringify({ agentId: 'acp-example', model: 'its-own', effort: 'high', bringsBack: 'all' })
+      const keep = sql`UPDATE merge_reviews SET reviewer = ${kept}, state = 'owed' WHERE url = ${task.url}`
+      const now = Effect.map(
+        sql<{ reviewer: string }>`SELECT reviewer FROM merge_reviews WHERE url = ${task.url}`,
+        ([row]) => JSON.parse(row?.reviewer ?? '{}') as { agentId: string; model: string | null; bringsBack: string },
+      )
+      const tryAgain = Effect.gen(function* () {
+        yield* aged(task.url)
+        yield* (yield* FastLane).retryPendingReviews()
+      })
+      // The plan's reviewer can: the review goes to it, and what it brings back stays as it was.
+      yield* keep
+      yield* tryAgain
+      assert.deepInclude(yield* now, { agentId: 'codex', model: null, bringsBack: 'all' })
+      // Nor can the plan's: another agent free to review, never the one that can't nor the lead's own model.
+      yield* sql`UPDATE task_plans SET parameters = replace(parameters, '"agentId":"codex"', '"agentId":"acp-example"') WHERE task_id = ${task.taskId}`
+      yield* keep
+      yield* tryAgain
+      const taken = yield* now
+      assert.notInclude(['acp-example', ''], taken.agentId)
+      assert.strictEqual(taken.bringsBack, 'all')
+      // None can: it waits, says what to do once, and looks again at each try.
+      const able = agents.list.map((entry) => entry)
+      for (const { definition, transport } of able) agents.register?.({ transport, definition: { ...definition, noReader: true } })
+      yield* keep
+      yield* tryAgain
+      yield* tryAgain
+      const waits = yield* reviewOf(task.url)
+      assert.strictEqual(waits?.state, 'owed')
+      assert.include(waits?.message ?? '', 'Example can’t review, and no other model is free to.')
+      const said = yield* noticesOf(task.threadId)
+      assert.lengthOf(
+        said.filter((title) => title.includes('merged waits: Example can’t review')),
+        1,
+      )
+      assert.isTrue(said.some((title) => title.startsWith('Example can’t review: ') && title.endsWith('after its merge instead.')))
+      // One can again, and nothing is in its copy's way: it starts there by itself.
+      for (const entry of able) agents.register?.(entry)
+      rmSync(blocker)
+      yield* tryAgain
+      const done = yield* until(reviewOf(task.url), (row) => row?.state === 'clear')
+      assert.strictEqual(done?.state, 'clear')
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(
+            runtime(
+              ':memory:',
+              {},
+              {
+                connectors: fakeConnectors({ github }),
+                listenEvery: Duration.hours(1),
+                agents: registered.pipe(Layer.provide(fakeAgents())),
+              },
+            ),
+          ),
+        ),
+      ),
+    )
   })
 
   it.live('owes the whole of a branch rewritten on the host after its review read it', () => {

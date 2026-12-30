@@ -114,16 +114,36 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
 /** Whether a tool does whatever its input says (`graphql`, `api`), so its name says nothing of what one call does. */
 const isGeneral = (name: ReadonlyArray<string>) => name.length === 1 && (name[0] === 'graphql' || name[0] === 'api')
 
+/** A value as text to compare, whatever order its fields came in. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_, held: unknown) =>
+    typeof held !== 'object' || held === null || Array.isArray(held)
+      ? held
+      : Object.fromEntries(Object.entries(held).toSorted(([one], [other]) => (one < other ? -1 : 1))),
+  )
+
+/** GraphQL variables as they are read, given as fields or as their JSON. */
+const variablesIn = (value: unknown): unknown => {
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value) as unknown
+  } catch {
+    return value
+  }
+}
+
 /**
- * Which of the things its tool can do a call asks for, where its input says: a general tool's whole query, to the letter, or its method and
- * path, and any other's `method` or `action`. It tells apart two that the card says in the same words.
+ * Which of the things its tool can do a call asks for, where its input says: a general tool's whole query, to the letter, with all
+ * it is given beside it (its variables, which of its operations to run), or its method and path, and any other's `method` or
+ * `action`. It tells apart two that the card says in the same words.
  */
 export const operationIn = (call: McpCall, rawInput: unknown): string | undefined => {
   const input = record(mcpArgumentsOf(rawInput))
   const method = stringOf(input, ['method', 'action', 'operation'])?.toLowerCase()
   if (!isGeneral(wordsInName(call.tool))) return method
   const query = stringOf(input, ['query', 'mutation'])
-  return query ?? JSON.stringify([method, stringOf(input, ['path', 'endpoint', 'url'])])
+  if (query !== undefined) return canonical({ ...input, variables: variablesIn(input['variables']) })
+  return JSON.stringify([method, stringOf(input, ['path', 'endpoint', 'url'])])
 }
 
 /** The words in a field's name that say it holds what a deletion takes, or where that is. */
@@ -148,14 +168,6 @@ const TARGETS = new Set([
 /** Whether a tool takes something away by its name, whichever kind that is: `delete_tag` is a tag's, so a release's. */
 export const takesAway = (call: McpCall): boolean =>
   wordsInName(call.tool).some((word) => DELETES.has(word) || ['unpublish', 'destroy', 'teardown'].includes(word))
-
-/** A value as text to compare, whatever order its fields came in. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_, held: unknown) =>
-    typeof held !== 'object' || held === null || Array.isArray(held)
-      ? held
-      : Object.fromEntries(Object.entries(held).toSorted(([one], [other]) => (one < other ? -1 : 1))),
-  )
 
 /**
  * What a call that takes something away is given to take, and where, as text to compare. `own` is whether the input is known to

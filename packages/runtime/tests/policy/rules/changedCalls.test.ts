@@ -280,6 +280,13 @@ describe('a call its agent named in more than one way', () => {
         variables: as({ input: { refId } }),
       })
     const answer = tool('api', { method: 'POST', path: '/repos/kestrel/kestrel/pulls/635/comments', body: 'Inert' })
+    const posts = (variables: unknown, more: object = {}) =>
+      tool('graphql', {
+        query: 'mutation One($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }',
+        variables,
+        ...more,
+      })
+    const [first, second] = [{ input: { subjectId: 'one', body: 'Inert' } }, { input: { subjectId: 'two', body: 'Inert too' } }]
     const review = (method: string) => tool('pull_request_review_write', { method, pullNumber: 635 })
     const drop = (branch: string) => tool('api', { method: 'DELETE', path: `/repos/kestrel/kestrel/branch/${branch}` })
     for (const [one, other] of [
@@ -299,6 +306,11 @@ describe('a call its agent named in more than one way', () => {
       [mutates('addComment'), mutates('submitPullRequestReview')],
       // To the letter: spaces within what it posts are part of it.
       [mutates('addComment', 'ready  to ship'), mutates('addComment', 'ready to ship')],
+      // One query, given other variables, or another of its operations to run.
+      [posts(first), posts(second)],
+      [posts(JSON.stringify(first)), posts(JSON.stringify(second))],
+      [posts(first), posts({ input: { ...first.input, body: 'Inert too' } })],
+      [posts(first, { operationName: 'One' }), posts(first, { operationName: 'Two' })],
       [comment, answer],
       [review('create'), review('submit_pending')],
       [tool('merge_pull_request', { pull_number: 635 }), tool('create_release', {})],
@@ -337,6 +349,9 @@ describe('a call its agent named in more than one way', () => {
       const verdict = decide(asked, context)
       assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone')
     }
+    // The same variables, in another order or as text, are the same post.
+    for (const same of [{ input: { body: 'Inert', subjectId: 'one' } }, JSON.stringify(first)])
+      assert.isDefined(cardSaid('meta', [posts(first), posts(same), notes({}), {}]))
     // Written as it streams, before anything is asked, it is one.
     assert.isDefined(cardSaid('meta', [...deletes, notes({}), {}]))
     // Another thing to delete, in a message that names no tool, may be the deletion's, by whatever name it is given.

@@ -371,7 +371,7 @@ export class Limits extends Context.Service<
       readonly planned?: ModelChoice
       readonly from?: ModelChoice
       readonly other?: ModelChoice
-      /** As `standing`'s: a review never goes to the step it reviews. */
+      /** As `standing`'s: a review never goes to the step it reviews, nor to an agent no reviewer runs on (`noReader`). */
       readonly reviewing?: boolean
     }): Effect.Effect<Takeover | undefined, Failure>
     /**
@@ -721,6 +721,8 @@ export class Limits extends Context.Service<
             if (
               input.besides?.includes(agentId) ||
               (input.only !== undefined && input.only !== agentId) ||
+              // No reviewer runs on it, whatever model it offers.
+              (input.reviewing === true && entry.definition.noReader === true) ||
               !isInstalled(installs, entry.definition) ||
               // Turned off as a whole, it takes no work, on any model: not even as the last way there is.
               offered?.off === true
