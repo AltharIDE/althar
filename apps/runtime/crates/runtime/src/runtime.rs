@@ -48,6 +48,7 @@ use althar_rt_sessions::out_of_usage::{self, OutOfUsage};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::beside::Later;
 use althar_rt_sessions::stalls::{StallOptions, StallParts, Stalls};
+use althar_rt_store::artifacts::handed::Keeper;
 use althar_rt_store::follow_ups::FollowUps;
 use althar_rt_store::launch::LaunchError;
 use althar_rt_store::presence::Presence;
@@ -62,6 +63,7 @@ use althar_rt_workflow::folders::{self, Cleanup, Disks};
 use althar_rt_workflow::line::{self, MergeLine, NobodyHears};
 use althar_rt_workflow::plans::{self, Grown, NoReviews, Plans};
 use althar_rt_workflow::runs::checkouts::{self, Checkouts};
+use althar_rt_workflow::runs::tools::RunTools;
 use althar_rt_workflow::runs::{self, Runs, mend_stranded_ships};
 use althar_rules::system::Machine;
 use althar_wire::generated::{ClientIdentity, ClientRole};
@@ -340,10 +342,10 @@ impl Runtime {
             says: tools::SAYS,
         };
         // The tools that plan stand on what is made below.
-        let planner = Planning::default();
+        let (planner, run_tools) = (Planning::default(), RunTools::default());
         let served = tools::serve(
             &queries,
-            (&doing, &planner),
+            (&doing, &planner, &run_tools),
             &agents.services,
             background,
             scope,
@@ -540,6 +542,15 @@ impl Runtime {
         runs.watched_by(Stalls::watch(watched, StallOptions::default()));
         runs.follow(&follow_ups, scope);
         runs.begin();
+        run_tools.stand_on(runs::tools::Parts {
+            runs: runs.clone(),
+            keeper: Keeper {
+                artifacts: queries.reading.config.artifacts.clone(),
+                ledger: ledger.clone(),
+            },
+            worktree_root: environment.worktrees.clone(),
+            says: tools::SAYS,
+        });
         // No review of a pull request is led here yet.
         let plans = Plans::new(plans::Parts {
             ledger: ledger.clone(),

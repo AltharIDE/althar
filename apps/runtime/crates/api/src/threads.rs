@@ -98,7 +98,7 @@ pub async fn get_thread(
         .filter(|run| run.task_id.as_ref() == Some(&snapshot.task.id));
     snapshot.task.launches = its.map(wire_of).collect();
     if opened.gallery_behind {
-        let write = move |writing: &Writing<'_>| gallery::keep(writing, &thread_id);
+        let write = move |writing: &Writing<'_>| gallery::keep(writing, &thread_id).map(drop);
         // Read again from its reports as the thread is next opened, where it couldn't be kept.
         if let Err(error) = services.ledger.write(None, write).await {
             tracing::warn!(error = %error, "Could not keep the screenshots a lead handed");

@@ -1218,6 +1218,8 @@ const playTurn = async (
       } else if ('blank' in act) return { stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
       else if ('end' in act) return { stopReason: act.end }
       else if (act.fail === 'gone') {
+        // What it said before is read, as what a process wrote before it exits is: closed at once, its connection may drop it.
+        await aloud.heard()
         aloud.gone()
         return { stopReason: 'end_turn' }
       } else if (act.fail === 'signed-out') throw acp.RequestError.authRequired()

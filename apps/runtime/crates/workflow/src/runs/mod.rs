@@ -26,10 +26,12 @@ pub(crate) mod steps;
 mod stranded;
 mod stuck;
 pub(crate) mod stuck_info;
+pub mod tools;
 mod turnstile;
 pub mod untouched;
 mod waiting;
 mod watching;
+mod worktrees;
 
 pub(crate) use retiring::retire_run;
 pub use service::{Parts, Runs};

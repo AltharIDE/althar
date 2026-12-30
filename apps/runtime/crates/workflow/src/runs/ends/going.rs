@@ -1,7 +1,8 @@
 //! A session on a task's thread that ended (`watch`, packages/runtime/src/workflow/runs/runs.ts; `startAgain` and `soonAgain`,
 //! recovery.ts, and lostLead.ts there). An agent gone on its own in the middle of a step is started again once, as after a
 //! restart (DEV-173); gone again soon after, it needs the person. Outside a step, the lead the person was talking to is
-//! started again the same way, and what they said in the turn it was in goes to it again.
+//! started again the same way, and waits: what they said in the turn it was in is held for them, until their next word or
+//! their own Try again.
 
 use std::time::Duration;
 

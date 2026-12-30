@@ -63,6 +63,7 @@ on:
       - 'packages/runtime/tests/kit/**'
       - 'packages/runtime/tests/policy/**'
       - 'packages/runtime/tests/sessions/**/*Vectors.test.ts'
+      - 'packages/runtime/tests/store/artifacts/*Vectors.test.ts'
       - 'packages/runtime/tests/store/threads/*Vectors.test.ts'
       - 'packages/runtime/tests/store/tools/mcpActs.test.ts'
       - 'packages/runtime/tests/store/tools/toolWordVectors.test.ts'
@@ -133,7 +134,7 @@ jobs:
       - run: >-
           bunx vitest run tests/store/threads/itemVectors.test.ts tests/store/threads/recorderVectors.test.ts
           tests/store/threads/threadStoreVectors.test.ts tests/store/threads/threadWordVectors.test.ts
-          tests/store/tools/toolWordVectors.test.ts --maxWorkers=1
+          tests/store/tools/toolWordVectors.test.ts tests/store/artifacts/evidenceVectors.test.ts --maxWorkers=1
         working-directory: packages/runtime
       # The permission rules' own tests keep every call they make of a rule (packages/runtime/tests/support/heldRules.ts).
       - run: >-

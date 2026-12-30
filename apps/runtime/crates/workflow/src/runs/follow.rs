@@ -3,7 +3,7 @@
 //! waiting lead's card, the turn they start carries its step on, and an end is looked into ([`super::ends`]).
 
 use althar_kit::background::Scope;
-use althar_rt_store::follow_ups::{EndKind, FollowUps};
+use althar_rt_store::follow_ups::{End, EndKind, FollowUps};
 
 use super::service::Runs;
 
@@ -11,24 +11,22 @@ impl Runs {
     /// Hears what the runs follow, for as long as `scope` lasts.
     pub fn follow(&self, follow_ups: &FollowUps, scope: &Scope) {
         let called = self.called();
-        let hears = [EndKind::PersonSaid, EndKind::TurnStarted];
+        let hears = [
+            EndKind::PersonSaid,
+            EndKind::TurnStarted,
+            EndKind::TurnEnded,
+            EndKind::SessionEnded,
+        ];
         follow_ups.after("Runs.followUp", &hears, scope, move |end, given| {
             let runs = called.runs();
             async move {
-                match runs {
-                    None => Ok(()),
-                    Some(runs) => runs.0.heard_person(&end, given.after_restart).await,
-                }
-            }
-        });
-        let called = self.called();
-        let ends = [EndKind::TurnEnded, EndKind::SessionEnded];
-        follow_ups.after("Runs.followUp", &ends, scope, move |end, given| {
-            let runs = called.runs();
-            async move {
-                match runs {
-                    None => Ok(()),
-                    Some(runs) => runs.follows(&end, given.after_restart).await,
+                match (runs, &end) {
+                    (None, _) => Ok(()),
+                    (Some(runs), End::PersonSaid(_) | End::TurnStarted(_)) => {
+                        runs.0.heard_person(&end, given.after_restart).await?;
+                        Ok(())
+                    }
+                    (Some(runs), _) => runs.follows(&end, given.after_restart).await,
                 }
             }
         });

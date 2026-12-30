@@ -2034,20 +2034,21 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           }
           if (connection && !online) continue
           // Waiting for a reset, it goes on at once if its agent's account is not out of usage any more: the person reset it,
-          // or a fresh reading shows room (Limits). A new step held for being nearly out, or handed over, waits for its time.
-          // Held for an agent the person turned off since, it goes on at once, where its work goes now (`route`).
+          // or a fresh reading shows room (Limits). A new step held for being nearly out waits for its time. Held for an agent the
+          // person turned off since, it goes on at once, where its work goes now (`route`). One held only while another agent takes
+          // it over, its hold saying no why, waits for its time whatever comes: that one has it.
           const back =
-            (!connection && (yield* isAgentOff(hold.heldFor).pipe(contained('Runs.held', () => false)))) ||
-            (!connection &&
-              hold.why !== undefined &&
-              hold.left === undefined &&
-              Option.isNone(
-                yield* (hold.account != null ? limits.outAccount(hold.account) : limits.out(hold.heldFor, step.projectId)).pipe(
-                  contained('Runs.held', () =>
-                    Option.some<Out>({ agentId: hold.heldFor, accountId: '', resetsAt: null, until: hold.until }),
+            !connection &&
+            hold.why !== undefined &&
+            ((yield* isAgentOff(hold.heldFor).pipe(contained('Runs.held', () => false))) ||
+              (hold.left === undefined &&
+                Option.isNone(
+                  yield* (hold.account != null ? limits.outAccount(hold.account) : limits.out(hold.heldFor, step.projectId)).pipe(
+                    contained('Runs.held', () =>
+                      Option.some<Out>({ agentId: hold.heldFor, accountId: '', resetsAt: null, until: hold.until }),
+                    ),
                   ),
-                ),
-              ))
+                )))
           due.push({
             key: step.attemptId,
             at: back ? 0 : Date.parse(hold.until),

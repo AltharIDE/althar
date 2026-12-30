@@ -111,6 +111,11 @@ impl StuckInfo {
         self.0.text_of("detail")
     }
 
+    /// Whether its lead waits only for its aside to be made a task, which answers it.
+    pub fn is_to_be_task(&self) -> bool {
+        self.0.get("toBeTask") == Some(&Json::Bool(true))
+    }
+
     pub fn agent_id(&self) -> Option<&str> {
         self.0.text_of("agentId")
     }
