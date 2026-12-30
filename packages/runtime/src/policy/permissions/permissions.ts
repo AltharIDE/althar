@@ -44,7 +44,8 @@ import {
   type TallyKind,
   tallyKindOf,
 } from '../rules/rules'
-import { mayCommand } from '../rules/changedCalls'
+import { contradictions, countContradicted } from './contradicted'
+import { MAKE_AGAIN, mayCommand, saidWhole } from '../rules/changedCalls'
 import { decideReader } from '../rules/readerRules'
 import { type AllowRule, type ProjectRuleSet, type RuleContext, type Verdict, sayAllowRule } from '../rules/ruleContext'
 import { commandOf, pathsOf } from '../rules/rulePaths'
@@ -288,6 +289,7 @@ export class Permissions extends Context.Service<
       /** What the person allowed after its agent went on without it, by task and action, until the agent makes the call again. */
       const granted = new Set<string>()
       const deciding = new Map<Fiber.Fiber<PermissionDecision>, string>()
+      const contradicted = contradictions()
       const run = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
 
       const recordDecision = (input: {
@@ -454,7 +456,14 @@ export class Permissions extends Context.Service<
         readonly cited?: { readonly rules: ReadonlyArray<AllowRule>; readonly policyId: string }
       } => {
         if (verdict.verdict === 'deny')
-          return { decision: { decision: 'reject', reason: refusedWords(verdict.reason), decidedBy: 'rules' } }
+          return {
+            decision: {
+              decision: 'reject',
+              reason: refusedWords(verdict.reason),
+              decidedBy: 'rules',
+              ...(verdict.again === true ? { again: true } : {}),
+            },
+          }
         const [first] = verdict.rules ?? []
         return first === undefined || verdict.rules === undefined
           ? { decision: { decision: 'allow', reason: 'Allowed by the project rules.' } }
@@ -628,6 +637,16 @@ export class Permissions extends Context.Service<
           const requestContext = withShell(asked, request)
           const sql = yield* SqlClient.SqlClient
           const requestId = yield* newId(Ids.permissionRequest)
+          const { sessionId } = requestContext
+          const madeAgain = contradicted.madeAgain(sessionId, request)
+          if (madeAgain && request.changed !== true) {
+            contradicted.settle(sessionId, request)
+            yield* countContradicted('clean')
+          }
+          /** Counts a refusal of a call that contradicts itself, once for each call. */
+          const refusedAgain = Effect.suspend(() =>
+            request.changed === true && contradicted.refuse(sessionId, request) ? countContradicted('refused') : Effect.void,
+          )
           return yield* Effect.gen(function* () {
             const digest = actionDigest(request)
             const kept = essentials(request.rawInput)
@@ -698,6 +717,7 @@ export class Permissions extends Context.Service<
                   kind: inside ? 'credentials' : 'reader',
                 }),
               )
+              if (decision.decision === 'reject') yield* refusedAgain
               return decision
             }
             const rules = requestContext.rules.context
@@ -722,6 +742,9 @@ export class Permissions extends Context.Service<
               policyId = result.policyId
               verdict = result.verdict
             } else verdict = ruled.verdict
+            // One that contradicts itself is refused once and made again, before the person is asked about it.
+            if (verdict.verdict === 'ask' && request.changed === true && !madeAgain)
+              verdict = { verdict: 'deny', reason: MAKE_AGAIN, again: true }
             // What the rules refuse outright, such as an agent changing things on the code host, is answered at once with what to do
             // instead; what they let through, by the allow rules where they did, goes through.
             if (verdict.verdict !== 'ask') {
@@ -743,7 +766,12 @@ export class Permissions extends Context.Service<
                   ...(cited === undefined ? {} : { cited }),
                 }),
               )
+              if (decision.decision === 'reject') yield* refusedAgain
               return decision
+            }
+            if (request.changed === true) {
+              contradicted.settle(sessionId, request)
+              yield* countContradicted('card')
             }
             // The rest waits for the person, with what an "always" would keep, where it would hold.
             const always = alwaysOf(request, ruleContext)
@@ -764,7 +792,8 @@ export class Permissions extends Context.Service<
                       kind: request.kind,
                       command: commandOf(request),
                       paths: pathsOf(request),
-                      reason: verdict.reason,
+                      // All a contradicted call was said to be, on its card alone.
+                      reason: request.changed === true ? [verdict.reason, saidWhole(request)].join(' ') : verdict.reason,
                       held: verdict.held,
                       // What its card says, where the rules read it as what can't be undone (ADR-097).
                       irreversible: irreversibleOf(request, ruleContext),
@@ -1117,10 +1146,14 @@ export class Permissions extends Context.Service<
         withdrawAll: (sessionId) =>
           run(
             Effect.andThen(
-              Effect.forEach(
-                [...deciding].filter(([, ofSession]) => ofSession === sessionId),
-                ([fiber]) => Fiber.interrupt(fiber),
-                { discard: true },
+              Effect.sync(() => contradicted.end(sessionId)).pipe(
+                Effect.andThen(
+                  Effect.forEach(
+                    [...deciding].filter(([, ofSession]) => ofSession === sessionId),
+                    ([fiber]) => Fiber.interrupt(fiber),
+                    { discard: true },
+                  ),
+                ),
               ),
               Effect.forEach(
                 // What was set aside belongs to the person now, not to the session: its end leaves it open to answer.

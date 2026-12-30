@@ -59,7 +59,7 @@ const wordsOf = (input: Readonly<Record<string, unknown>>): string | undefined =
   stringOf(input, ['body', 'text', 'message', 'comment', 'content', 'markdown'])
 
 /** The tool's name as words: `create_pull_request_review` is create pull request review. */
-export const wordsInName = (tool: string): ReadonlyArray<string> =>
+const wordsInName = (tool: string): ReadonlyArray<string> =>
   tool
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase()
@@ -111,98 +111,13 @@ const generalOf = (input: Readonly<Record<string, unknown>>): ReadonlyArray<stri
   return ['act', ...(method === 'DELETE' ? ['delete'] : []), ...(words.includes('merge') ? ['merge'] : []), ...words]
 }
 
-/** Whether a tool does whatever its input says (`graphql`, `api`), so its name says nothing of what one call does. */
-const isGeneral = (name: ReadonlyArray<string>) => name.length === 1 && (name[0] === 'graphql' || name[0] === 'api')
-
-/** Whether a call is of such a tool, which `operationIn` tells apart by all it is given. */
-export const isGeneralCall = (call: McpCall): boolean => isGeneral(wordsInName(call.tool))
-
-/** A value as text to compare, whatever order its fields came in. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_, held: unknown) =>
-    typeof held !== 'object' || held === null || Array.isArray(held)
-      ? held
-      : Object.fromEntries(Object.entries(held).toSorted(([one], [other]) => (one < other ? -1 : 1))),
-  )
-
-/** GraphQL variables as they are read, given as fields or as their JSON. */
-const variablesIn = (value: unknown): unknown => {
-  if (typeof value !== 'string') return value
-  try {
-    return JSON.parse(value) as unknown
-  } catch {
-    return value
-  }
-}
-
-/**
- * Which of the things its tool can do a call asks for, where its input says: all a general tool is given, to the letter (a query
- * with its variables and which of its operations to run, or a method and path with what it sends there), and any other's `method`
- * or `action`. It tells apart two that the card says in the same words.
- */
-export const operationIn = (call: McpCall, rawInput: unknown): string | undefined => {
+/** What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too. */
+export const mcpActOf = (call: McpCall, rawInput: unknown): McpAct => {
   const input = record(mcpArgumentsOf(rawInput))
-  const method = stringOf(input, ['method', 'action', 'operation'])?.toLowerCase()
-  if (!isGeneralCall(call)) return method
-  return canonical({ ...input, ...(method === undefined ? {} : { method }), variables: variablesIn(input['variables']) })
-}
-
-/** The words in a field's name that say it holds what a deletion takes, or where that is. */
-const TARGETS = new Set([
-  ...HISTORY,
-  'refs',
-  'branches',
-  'tags',
-  'commits',
-  'path',
-  'paths',
-  'name',
-  'owner',
-  'org',
-  'sha',
-  'id',
-  'ids',
-  'iid',
-  'number',
-])
-
-/** Whether a tool takes something away by its name, whichever kind that is: `delete_tag` is a tag's, so a release's. */
-export const takesAway = (call: McpCall): boolean =>
-  wordsInName(call.tool).some((word) => DELETES.has(word) || ['unpublish', 'destroy', 'teardown'].includes(word))
-
-/**
- * What a call that can't be undone is given to act on, and where, as text to compare. `own` is whether the input is known to be
- * that tool's: then it is all of it, as any field may say what it acts on, by whatever name its server gives it. Another's counts
- * only for the fields that say so, each whole and by where in the input it is; undefined where it has none.
- */
-export const targetsIn = (rawInput: unknown, own: boolean): string | undefined => {
-  const input = mcpArgumentsOf(rawInput)
-  if (own) return canonical(input)
-  const within = (value: unknown, at: ReadonlyArray<string>): ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> =>
-    typeof value !== 'object' || value === null
-      ? []
-      : Object.entries(value).flatMap(([key, held]) =>
-          wordsInName(key).some((word) => TARGETS.has(word)) || (key === 'variables' && typeof held === 'string')
-            ? [[[...at, key], held] as const]
-            : within(held, [...at, key]),
-        )
-  const found = within(input, [])
-  return found.length === 0 ? undefined : canonical(found.map((each) => canonical(each)).toSorted())
-}
-
-/**
- * What one MCP call does, read by its server's tool and arguments: those inside the call Codex's bridge gives as its input too.
- * Where the arguments may be another call's (`given` false), they still say what kind it could be, and its words say none of them.
- */
-export const mcpActOf = (call: McpCall, rawInput: unknown, given = true): McpAct => {
-  const input = record(mcpArgumentsOf(rawInput))
-  const told = given ? input : {}
   const name = wordsInName(call.tool)
-  const general = isGeneral(name) ? generalOf(input) : undefined
+  const general = name.length === 1 && (name[0] === 'graphql' || name[0] === 'api') ? generalOf(input) : undefined
   const words = general ?? name
-  const target = targetOf(told)
-  /** What it does in full, or by the one word that says its kind where the rest are of arguments that may not be its own. */
-  const full = (word: string) => capital(given || general === undefined ? words.join(' ') : word)
+  const target = targetOf(input)
   const on = target === undefined ? '' : ` ${target}`
   const base = { server: call.server, tool: call.tool }
   const reads =
@@ -219,16 +134,15 @@ export const mcpActOf = (call: McpCall, rawInput: unknown, given = true): McpAct
       kind: 'publish',
       verb: `Merge${on}`,
       done: `Merged${on}`,
-      stays: `Its commits stay in ${stringOf(told, ['base', 'base_branch', 'into']) ?? 'the base branch'}’s history; only a revert takes them out.`,
+      stays: `Its commits stay in ${stringOf(input, ['base', 'base_branch', 'into']) ?? 'the base branch'}’s history; only a revert takes them out.`,
     }
-  const publishes = words.find((each) => PUBLISHES.has(each))
-  if (publishes !== undefined && !words.includes('draft'))
+  if (words.some((each) => PUBLISHES.has(each)) && !words.includes('draft'))
     return {
       ...base,
       acts: true,
       kind: 'publish',
-      verb: capital(publishes) + on,
-      done: full(publishes) + on,
+      verb: capital(words.find((each) => PUBLISHES.has(each))!) + on,
+      done: `${capital(words.join(' '))}${on}`,
       stays: 'It reaches everyone at once, and what went out stays out.',
     }
   const deletes = words.find((each) => DELETES.has(each))
@@ -237,27 +151,25 @@ export const mcpActOf = (call: McpCall, rawInput: unknown, given = true): McpAct
       ...base,
       acts: true,
       kind: 'history',
-      verb: full(deletes) + on,
-      done: full(deletes) + on,
+      verb: capital(words.join(' ')) + on,
+      done: capital(words.join(' ')) + on,
       stays: 'What it takes away is gone for everyone who shares it.',
     }
   const branch = stringOf(input, ['branch', 'ref'])
   const writes = words.includes('push') || words.includes('file') || words.includes('files')
-  if (writes && branch !== undefined && DEFAULT_BRANCHES.has(branch)) {
-    const place = given ? branch : 'the default branch'
+  if (writes && branch !== undefined && DEFAULT_BRANCHES.has(branch))
     return {
       ...base,
       acts: true,
       kind: 'history',
-      verb: `Push to ${place}`,
-      done: `Pushed to ${place}`,
-      stays: `It’s in ${place}’s history at once; only a revert takes it out.`,
+      verb: `Push to ${branch}`,
+      done: `Pushed to ${branch}`,
+      stays: `It’s in ${branch}’s history at once; only a revert takes it out.`,
     }
-  }
   // A draft, or a review still pending, is no one's to read yet: it posts when submitted.
   const unsent = words.includes('draft') || (words.includes('pending') && !words.includes('submit'))
   if (words.some((each) => POSTS.has(each)) && !unsent) {
-    const said = wordsOf(told)
+    const said = wordsOf(input)
     return {
       ...base,
       acts: true,

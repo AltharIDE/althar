@@ -1,0 +1,211 @@
+import { Ids } from '@althar/domain'
+import type { PermissionRequest } from '@althar/provider-adapters'
+import { requestSaid } from '@althar/provider-adapters/testing'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Fiber, Schema } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { contradictedCalls } from '../../../src/policy/permissions/contradicted'
+import { Permissions, type RequestContext } from '../../../src/policy/permissions/permissions'
+import { Policies } from '../../../src/policy/policies'
+import { Sessions } from '../../../src/sessions/sessions'
+import { Instance } from '../../../src/store/instance/instance'
+import { runtime, task, turns, until } from '../../support/support'
+
+/*
+ * What becomes of a call whose messages contradict each other, by who made it, what it was said to be and how often: a role
+ * that only reads is refused; any other is refused once and told to make it again as a new call; and where that one
+ * contradicts itself too, the person is asked, with all it was said to be. Two things that can't be undone are never asked
+ * about. Inert: names and inputs, and nothing that runs.
+ */
+
+type Said = Parameters<typeof requestSaid>[1]
+const claude = (toolName: string) => ({ claudeCode: { toolName } })
+const tool = (name: string, input: object = {}) => ({ title: 'Call it', kind: 'other', input, meta: claude(name) })
+const command = (line: string) => ({ title: line, kind: 'execute', input: { command: line }, meta: claude('Bash') })
+const read = { title: 'Read', kind: 'read', input: { file_path: 'notes.md' }, meta: claude('Read') }
+
+const list = tool('mcp__notes__list')
+const merge = tool('mcp__github__merge_pull_request', { pull_number: 635 })
+const again = 'Make it again as a new call'
+const twice = 'more than one thing that can’t be undone'
+
+/** Each kind of contradiction, as the agent makes it once and then again, and what a lead's each gets. */
+const KINDS: ReadonlyArray<readonly [kind: string, said: Said, first: string, retry: string, shown?: ReadonlyArray<string>]> = [
+  ['one that can’t be undone', [list, merge, {}], again, 'card', ['notes: list', 'github: merge_pull_request', '"pull_number":635']],
+  ['another server’s tool', [list, tool('mcp__files__get'), {}], again, 'card', ['notes: list', 'files: get']],
+  ['a tool here said to be a server’s', [read, { title: 'github: create_issue' }, {}], again, 'card', ['Read', 'github: create_issue']],
+  ['a tool here said to be another', [read, command('git log'), {}], again, 'card', ['Read', 'Bash', 'git log', 'notes.md']],
+  ['one marked as a server’s, with no name', [read, { meta: { is_mcp_tool_call: true } }, {}], again, 'card', ['Read']],
+  ['two that can’t be undone', [merge, tool('mcp__github__create_release', { tag_name: 'v1' }), {}], twice, twice],
+  ['one that can’t be undone, of two things', [merge, { ...merge, input: { pull_number: 7 } }, list, {}], twice, twice],
+  ['a command and a tool that can’t be undone', [command('git push --force origin main'), merge, {}], twice, twice],
+]
+
+const ROLES = ['lead', 'reviewer', 'coordinator'] as const
+
+const OPTIONS: PermissionRequest['options'] = [
+  { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
+  { optionId: 'decline', name: 'Deny', kind: 'reject_once' },
+]
+
+/** A task with Codex on it, and how a role's call is asked about: each a new one, unless its id is given. */
+const setup = Effect.gen(function* () {
+  const { project, task: created } = yield* task()
+  const permissions = yield* Permissions
+  const instance = yield* Instance
+  const sql = yield* SqlClient.SqlClient
+  yield* (yield* Policies).set(project.projectId, { permissions: 'rules' }, instance.personId)
+  const sessionId = yield* (yield* Sessions).start({ threadId: created.threadId, agentId: 'codex' })
+  yield* until(turns(created.threadId), (rows) => rows.length > 0 && rows.every((row) => row.state === 'completed'))
+  const [folder] = yield* sql<{ path: string }>`SELECT path FROM folders WHERE task_id = ${created.taskId}`
+  const worktree = folder?.path ?? ''
+  const rules = {
+    lead: { role: 'task', context: { worktree, defaultBranch: 'main' } },
+    reviewer: { role: 'reader', cwd: worktree },
+    coordinator: { role: 'task', context: { worktree, defaultBranch: 'main', readOnly: true } },
+  } as const
+  let calls = 0
+  const ask = (role: keyof typeof rules, said: Said, id?: string) => {
+    const context: RequestContext = {
+      projectId: Schema.decodeUnknownSync(Ids.project.schema)(project.projectId),
+      threadId: created.threadId,
+      taskId: created.taskId,
+      sessionId,
+      meanings: { rejectAndContinue: ['decline'], rejectAndStop: [], allowScopes: { allow_once: 'once' } },
+      rules: rules[role],
+    }
+    const request = { ...requestSaid('meta', said), toolCallId: id ?? `call-${(calls += 1)}`, options: OPTIONS }
+    return permissions.decide(context, request)
+  }
+  const open = Effect.map(
+    sql<{ id: string; payload: string }>`SELECT id, payload FROM attention_requests WHERE task_id = ${created.taskId} AND state = 'open'`,
+    (rows) =>
+      rows.map(({ id, payload }) => ({ id, payload, ...(JSON.parse(payload) as { reason: string; irreversible?: { stays: string } }) })),
+  )
+  /** The card a call waits on, answered no: all it says. */
+  const card = (asked: Effect.Effect<unknown>) =>
+    Effect.gen(function* () {
+      const waits = yield* Effect.forkChild(asked)
+      const [one] = yield* until(open, (rows) => rows.length === 1)
+      yield* permissions.withdrawAll(sessionId)
+      yield* Fiber.interrupt(waits)
+      return one!
+    })
+  return { ask, card, open, sql, sessionId, permissions }
+})
+
+const reasonOf = (decided: { readonly decision: string; readonly reason?: string | undefined }) => {
+  assert.strictEqual(decided.decision, 'reject')
+  return decided.reason ?? ''
+}
+
+describe('a call whose messages contradict each other', () => {
+  for (const role of ROLES)
+    it.live(`by role: ${role}, for each kind of call`, () =>
+      Effect.gen(function* () {
+        const { ask, card, open } = yield* setup
+        const expected = { refused: 0, clean: 0, card: 0 }
+        for (const [kind, said, first, retry, shown = []] of KINDS) {
+          const at = `${role}, ${kind}`
+          const refused = yield* ask(role, said)
+          expected.refused += 1
+          assert.include(reasonOf(refused), role === 'reviewer' ? 'this role only reads' : first, at)
+          if (role === 'reviewer') {
+            // Again, however often: a role that only reads is never let through, nor the person asked.
+            assert.include(reasonOf(yield* ask(role, said)), 'this role only reads', at)
+            expected.refused += 1
+          } else if (retry === 'card') {
+            const asked = yield* card(ask(role, said))
+            expected.card += 1
+            for (const words of shown) assert.include(asked.irreversible?.stays ?? asked.reason, words, at)
+          } else {
+            assert.include(reasonOf(yield* ask(role, said)), retry, at)
+            expected.refused += 1
+          }
+          assert.lengthOf(yield* open, 0, at)
+        }
+        assert.deepStrictEqual(yield* contradictedCalls, expected)
+      }).pipe(Effect.provide(runtime())),
+    )
+
+  it.live('goes ahead once made again cleanly, and is counted as that, by numbers alone', () =>
+    Effect.gen(function* () {
+      const { ask, sql } = yield* setup
+      assert.include(reasonOf(yield* ask('lead', [read, { title: 'github: create_issue' }, {}])), again)
+      // Another call in between is not that one made again.
+      assert.strictEqual((yield* ask('lead', [command('git log')])).decision, 'allow')
+      assert.deepStrictEqual(yield* contradictedCalls, { refused: 1, clean: 0, card: 0 })
+      assert.strictEqual((yield* ask('lead', [read])).decision, 'allow')
+      assert.strictEqual((yield* ask('lead', [read])).decision, 'allow')
+      assert.deepStrictEqual(yield* contradictedCalls, { refused: 1, clean: 1, card: 0 })
+      const kept = yield* sql`SELECT key, value FROM settings WHERE key LIKE 'contradicted_calls%' ORDER BY key`
+      assert.deepStrictEqual(
+        kept.map((row) => ({ ...row })),
+        [
+          { key: 'contradicted_calls.clean', value: '1' },
+          { key: 'contradicted_calls.refused', value: '1' },
+        ],
+      )
+      // Its one retry is spent: contradicting itself anew, it is refused anew.
+      assert.include(reasonOf(yield* ask('lead', [read, { title: 'github: create_issue' }, {}])), again)
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('is no retry where the very same call is asked about again, nor where another call contradicts itself', () =>
+    Effect.gen(function* () {
+      const { ask, card } = yield* setup
+      const said = [list, merge, {}]
+      for (let times = 0; times < 3; times += 1) assert.include(reasonOf(yield* ask('lead', said, 'one')), again)
+      assert.deepStrictEqual(yield* contradictedCalls, { refused: 1, clean: 0, card: 0 })
+      // Titled the same, and still another call.
+      assert.include(reasonOf(yield* ask('lead', [tool('mcp__files__get'), tool('mcp__files__put'), {}])), again)
+      yield* card(ask('lead', said))
+      assert.deepStrictEqual(yield* contradictedCalls, { refused: 2, clean: 0, card: 1 })
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('is refused by the project’s rules before anything else, with no word of making it again', () =>
+    Effect.gen(function* () {
+      const { ask, sql } = yield* setup
+      const [project] = yield* sql<{ id: string }>`SELECT id FROM projects`
+      yield* (yield* Policies).set(project!.id, { never: ['deploy'] }, (yield* Instance).personId)
+      for (let times = 0; times < 3; times += 1) {
+        const reason = reasonOf(yield* ask('lead', [list, merge, {}]))
+        assert.include(reason, 'Refused by your rule against')
+        assert.notInclude(reason, 'Make it again')
+      }
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it('is not one that only fills in what was missing, or says it more precisely, of a call here', () => {
+    const path = '/work/kestrel/notes.md'
+    const bash = claude('Bash')
+    const fills: ReadonlyArray<readonly [Parameters<typeof requestSaid>[0], Said]> = [
+      [
+        'meta',
+        [{ title: 'Read', kind: 'read', input: {}, meta: claude('Read') }, { title: 'Read notes.md', input: { file_path: path } }, {}],
+      ],
+      ['meta', [{ ...read, input: { file_path: 'notes.md' } }, { input: { file_path: path }, locations: [{ path }] }, {}]],
+      ['meta', [{ title: 'Terminal', kind: 'execute', input: {}, meta: bash }, { title: 'git log', input: { command: 'git log' } }, {}]],
+      ['meta', [{ title: 'Read', kind: 'read' }, { meta: claude('Read') }, { input: { file_path: path } }]],
+      [
+        'input',
+        [
+          { title: 'Read notes.md', kind: 'read' },
+          { title: 'cat notes.md', kind: 'execute', input: { command: ['cat', 'notes.md'] } },
+        ],
+      ],
+      [undefined, [{ title: 'Edit', kind: 'other' }, { title: 'Edit notes.md', kind: 'edit', input: { path }, locations: [{ path }] }, {}]],
+      ['own', [{ title: 'read', kind: 'read', input: {} }, { input: { path } }, {}]],
+    ]
+    for (const [names, said] of fills) assert.isUndefined(requestSaid(names, said).changed, JSON.stringify(said))
+    // Another tool, or a server's, still is.
+    for (const said of [
+      [read, { meta: claude('Edit') }],
+      [read, list],
+      [list, tool('mcp__files__list')],
+    ])
+      assert.isTrue(requestSaid('meta', said).changed, JSON.stringify(said))
+  })
+})

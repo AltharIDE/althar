@@ -31,20 +31,12 @@ const inInput = (input: unknown, moved: Moved): unknown => {
 export const onWorkspace = (request: PermissionRequest, there: string, here: string): PermissionRequest => {
   const moved = (path: string) =>
     path === there || path.startsWith(`${there}/`) ? join(here, ...path.slice(there.length).split('/').filter(Boolean)) : path
-  const { rawInput, saidPaths, saidInputs, saidLoose, saidAs } = request
+  const { rawInput, saidPaths, saidInputs } = request
   return {
     ...request,
     paths: request.paths.map(moved),
     ...(rawInput === undefined ? {} : { rawInput: inInput(rawInput, moved) }),
     ...(saidPaths === undefined ? {} : { saidPaths: saidPaths.map(moved) }),
     ...(saidInputs === undefined ? {} : { saidInputs: saidInputs.map((input) => inInput(input, moved)) }),
-    ...(saidLoose === undefined ? {} : { saidLoose: saidLoose.map((input) => inInput(input, moved)) }),
-    ...(saidAs === undefined
-      ? {}
-      : {
-          saidAs: saidAs.map((one) =>
-            one.inputs === undefined ? one : { ...one, inputs: one.inputs.map((input) => inInput(input, moved)) },
-          ),
-        }),
   }
 }

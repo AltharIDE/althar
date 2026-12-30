@@ -32,8 +32,8 @@ describe('the paths of a request from a worker', () => {
     assert.isTrue(inside.changed)
     assert.deepStrictEqual(inside.saidPaths, [join(worktree, 'src', 'a.ts')])
     assert.deepStrictEqual(inside.saidInputs?.[0], { file_path: join(worktree, 'src', 'a.ts') })
-    const loose = read(requestSaid('meta', [edit(`${there}/src/a.ts`), list, { input: { path: `${there}/b.ts` } }, {}]))
-    assert.deepStrictEqual(loose.saidLoose, [{ path: join(worktree, 'b.ts') }])
+    const more = read(requestSaid('meta', [edit(`${there}/src/a.ts`), list, { input: { path: `${there}/b.ts` } }, {}]))
+    assert.deepInclude(more.saidInputs ?? [], { path: join(worktree, 'b.ts') })
     assert.strictEqual(decide(inside, context).verdict, 'ask')
     // One beside it, or whose name only begins as its, stays outside.
     for (const path of ['/home/worker/other/a.ts', `${there}-old/a.ts`]) {

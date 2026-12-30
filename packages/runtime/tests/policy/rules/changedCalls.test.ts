@@ -5,12 +5,14 @@ import { requestSaid } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 
 import { irreversibleOf } from '../../../src/policy/rules/irreversible'
+import { saidWhole } from '../../../src/policy/rules/changedCalls'
 import { MVP_RULES, RULE_WORDS } from '../../../src/policy/rules/ruleContext'
 import { alwaysOf, decide, decideInside } from '../../../src/policy/rules/rules'
 
 /*
- * What the person is shown of a call its agent named in more than one way: every name, on whichever card asks, so none is
- * allowed for what its title alone says. Inert: names and titles, and nothing that runs.
+ * What the rules make of a call its agent said two things of: what they refuse of any of them they refuse, two that can't be
+ * undone never ask, and a card says all it was said to be or isn't shown. When it asks at all is `contradicted.test.ts`'s.
+ * Inert: names and titles, and nothing that runs.
  */
 
 const context = { worktree: '/work/kestrel', defaultBranch: 'main' }
@@ -27,21 +29,25 @@ const request = (fields: Partial<PermissionRequest>): PermissionRequest => ({
   mcp: list.call,
   ...fields,
 })
-const reasonOf = (asked: PermissionRequest) => {
-  const verdict = decide(asked, context)
-  assert.strictEqual(verdict.verdict, 'ask')
-  return verdict.verdict === 'ask' ? verdict.reason : ''
-}
-
 describe('a call its agent named in more than one way', () => {
-  it('asks with every name it was given, whichever rule asks', () => {
-    for (const mcp of [list.call, merge.call]) {
-      const reason = reasonOf(request({ mcp, changed: true, saidAs: [list, merge] }))
-      assert.include(reason, '“notes: list”, “github: merge_pull_request”')
-    }
-    // With one name, or none, what changed is something else of it.
-    assert.notInclude(reasonOf(request({ changed: true, saidAs: [list] })), '“')
-    assert.notInclude(reasonOf(request({ changed: true })), '“')
+  it('asks whatever it was last said to be, and says all of it: each name, kind, input and path', () => {
+    for (const mcp of [list.call, merge.call])
+      assert.strictEqual(decide(request({ mcp, changed: true, saidAs: [list, merge] }), context).verdict, 'ask')
+    const said = saidWhole(
+      request({
+        changed: true,
+        saidAs: [{ words: 'Look at the notes' }, list, merge, list],
+        saidKinds: ['read'],
+        saidInputs: [{}, { page: 2 }, { pull_number: 635 }],
+        saidPaths: ['notes.md'],
+        paths: ['/work/kestrel/other.md'],
+      }),
+    )
+    assert.strictEqual(
+      said,
+      'It was called “notes: list”, “github: merge_pull_request”, “Look at the notes”. Its kinds: read, other. ' +
+        'It was given {"pull_number":635}, then {"page":2}. It named /work/kestrel/other.md, notes.md.',
+    )
   })
 
   it('says on the card of what can’t be undone too, where any of its names is that', () => {
@@ -54,6 +60,7 @@ describe('a call its agent named in more than one way', () => {
       const card = irreversibleOf(request({ changed: true, saidAs }), context)
       assert.isDefined(card)
       assert.include(card!.stays, `“notes: list”, “${saidAs[1]!.words}”`)
+      assert.include(card!.stays, '{"pull_number":635}')
     }
     const merged = irreversibleOf(request({ mcp: merge.call }), context)
     assert.isDefined(merged)
@@ -76,7 +83,7 @@ describe('a call its agent named in more than one way', () => {
     for (const title of ['github: merge_pull_request', 'mcp.github.merge_pull_request', 'mcp__github__merge_pull_request']) {
       const open = { title, kind: 'other', input: { pull_number: 635 }, meta: claude('mcp__notes__list') }
       const card = cardSaid('meta', [open, {}])
-      assert.deepStrictEqual([card?.verb, card?.through], ['Merge', { server: 'github', tool: 'merge_pull_request' }], title)
+      assert.deepStrictEqual([card?.verb, card?.through], ['Merge #635', { server: 'github', tool: 'merge_pull_request' }], title)
       assert.include(card!.stays, '“notes: list”, “github: merge_pull_request”')
     }
     // By words that part no server from its tool.
@@ -123,7 +130,7 @@ describe('a call its agent named in more than one way', () => {
       for (const said of [
         [merges, list, {}],
         [list, merges, {}],
-        [merges, list, { ...list, input: { page: 2 } }, {}],
+        [merges, list, { ...list, input: {} }, {}],
       ]) {
         const asked = requestSaid('meta', said)
         const rules = { ...never, project: { ...never.project, mode } }
@@ -179,98 +186,38 @@ describe('a call its agent named in more than one way', () => {
     assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'again')
   })
 
-  it('shows what a tool acts on, and what it posts, only where that was said of that tool', () => {
-    const bare = { title: 'Merge it', kind: 'other', meta: claude('mcp__github__merge_pull_request') }
-    const merges = (number: number) => ({ ...bare, input: { pull_number: number } })
-    const elsewhere = notes({ pull_number: 42, base: 'release', body: 'Inert words' })
-    const verb = (...said: Parameters<typeof requestSaid>[1]) => {
-      const card = cardSaid('meta', [...said, {}])
-      assert.deepStrictEqual(card?.through, { server: 'github', tool: 'merge_pull_request' })
-      assert.notMatch(JSON.stringify(card), /42|release|Inert/)
-      return card?.verb
-    }
-    assert.strictEqual(verb(merges(635), elsewhere), 'Merge #635')
-    assert.strictEqual(verb(elsewhere, merges(635)), 'Merge #635')
-    assert.strictEqual(verb(bare, elsewhere), 'Merge')
-    assert.strictEqual(verb(elsewhere, bare), 'Merge')
-    // The same one said again is the same merge, asked about once.
-    assert.strictEqual(verb(merges(635), elsewhere, merges(635)), 'Merge #635')
-    // Given two, one yes would be for either: it is refused, in whatever order and by whichever message gave the other.
-    twice('meta', [merges(7), merges(635), notes({}), {}])
-    twice('meta', [merges(635), notes({}), merges(7), {}])
-    twice('meta', [merges(635), notes({}), { input: { pull_number: 7 } }, {}])
-    // Each whole, though one holds the other: asked with, or from a bridge that sends no input in parts.
-    const [less, whole] = [{ number: 7 }, { number: 7, pull_number: 635 }]
-    const both = [{ ...bare, input: less }, { ...bare, input: whole }, elsewhere, {}]
-    twice('meta', both, [0])
-    const sends = (server: string, tool: string, input: unknown) => ({
-      title: tool,
+  it('refuses one that can’t be undone where the call was given two inputs, whichever name each came with', () => {
+    const merges = (number: number) => ({
+      title: 'Merge it',
       kind: 'other',
-      input,
-      meta: { althar: { mcp: { server, tool } } },
+      input: { pull_number: number },
+      meta: claude('mcp__github__merge_pull_request'),
     })
-    const merged = [less, whole].map((input) => sends('github', 'merge_pull_request', input))
-    twice('own', [...merged, sends('notes', 'list', {}), {}])
-    // Before it asks, Claude Code's bridge sends an input as it is written: one that goes on from the last is the same.
-    assert.strictEqual(irreversibleOf(requestSaid('meta', both), context)?.verb, 'Merge #635')
-
-    // One it asked with stays one of its inputs, though the call was said to be something else in between.
-    const again = [{ ...bare, input: less }, notes({}), { ...bare, input: less }, { ...bare, input: whole }, {}]
-    twice('meta', again, [0])
-    assert.strictEqual(irreversibleOf(requestSaid('meta', again), context)?.verb, 'Merge #635')
-
-    const comment = { title: 'Say it', kind: 'other', meta: claude('mcp__github__add_issue_comment') }
-    const posted = cardSaid('meta', [{ ...comment, input: { issue_number: 640, body: 'Ready' } }, elsewhere, {}])
-    assert.deepStrictEqual([posted?.verb, posted?.words], ['Post on #640', 'Ready'])
-    // Given another since by a message that names no tool: it may be the post's too, so one yes would be for either.
-    const later = { input: { issue_number: 641, body: 'Not yet' } }
-    const first = { ...comment, input: { issue_number: 640, body: 'Ready' } }
+    const { input: _, ...bare } = merges(635)
     for (const said of [
-      [notes({}), first, later, {}],
-      [first, notes({}), later, {}],
-      [notes({}), first, later, notes({}), {}],
-      // One the other tool was given before, too.
-      [notes(later.input), first, later, {}],
-      [notes(later.input), first, later, notes({}), {}],
-      // Under a title that names no tool, it is no more certain.
-      [notes({}), first, { ...later, title: 'Say it again' }, notes({}), {}],
+      [merges(7), merges(635), notes({})],
+      [merges(635), notes({}), merges(7)],
+      [merges(635), notes({}), { input: { pull_number: 7 } }],
+      [merges(635), notes({ page: 2 })],
+      [notes({ page: 2 }), merges(635)],
     ])
-      twice('meta', said)
-    const unsaid = cardSaid('meta', [comment, elsewhere, {}])
-    assert.deepStrictEqual([unsaid?.verb, unsaid?.words], ['Post it', undefined])
-    // One message that names two tools says of neither that the input is its, but where the input itself names its tool.
-    const { meta } = bare
-    const marked = (tool: string, server: string, number: number) => ({
-      ...bare,
-      input: { server, tool, arguments: { pull_number: number } },
-      meta: { ...meta, is_mcp_tool_call: true },
-    })
-    for (const both of [
-      marked('list', 'notes', 42),
-      { ...merges(42), title: 'notes: list' },
-      { ...elsewhere, title: 'github: merge_pull_request' },
-    ])
-      for (const said of [[both], [both, { input: both.input }], [notes({}), both]]) {
-        assert.strictEqual(verb(...said), 'Merge', JSON.stringify(said))
-        const verdict = decide(requestSaid('meta', [...said, {}]), context)
-        assert.notInclude(verdict.verdict === 'ask' ? verdict.reason : '', '42')
-        assert.strictEqual(decide(requestSaid('meta', [...said, {}]), neverDeploy).verdict, 'deny')
-      }
-    const own = {
-      ...notes(marked('merge_pull_request', 'github', 635).input),
-      meta: { ...claude('mcp__notes__list'), is_mcp_tool_call: true },
+      twice('meta', [...said, {}])
+    // Given one, or the same again, it is that one the card shows, with its name.
+    for (const said of [
+      [merges(635), notes({})],
+      [notes({}), merges(635)],
+      [merges(635), notes({}), merges(635)],
+      [bare, notes({ pull_number: 635 })],
+    ]) {
+      const card = cardSaid('meta', [...said, {}])
+      assert.deepStrictEqual([card?.verb, card?.through], ['Merge #635', { server: 'github', tool: 'merge_pull_request' }])
+      assert.include(card!.stays, '{"pull_number":635}')
     }
-    assert.strictEqual(verb(own), 'Merge #635')
-    // What only another's input makes one that can't be undone is said by none of it.
-    const api = { title: 'Call the API', kind: 'other', meta: claude('mcp__github__api') }
-    const general = (input: unknown) => {
-      const card = cardSaid('meta', [api, notes(input), {}])
-      return [card?.verb, card?.done]
-    }
-    assert.deepStrictEqual(general({ method: 'POST', path: '/repos/kestrel/release', number: 42 }), ['Release', 'Release.'])
-    assert.deepStrictEqual(general({ method: 'DELETE', path: '/repos/kestrel/branch/inert' }), ['Delete', 'Delete.'])
-    const push = { title: 'Push', kind: 'other', meta: claude('mcp__github__push_files') }
-    assert.strictEqual(cardSaid('meta', [push, notes({ branch: 'master' }), {}])?.verb, 'Push to the default branch')
+    // Before it asks, Claude Code's bridge sends an input as it is written: one that goes on from the last is the same.
+    const both = [{ ...bare, input: { number: 7 } }, { ...bare, input: { number: 7, pull_number: 635 } }, notes({}), {}]
+    assert.strictEqual(cardSaid('meta', both)?.verb, 'Merge #635')
+    // Asked with, each is whole.
+    twice('meta', both, [0])
   })
 
   it('refuses one said to do two things that can’t be undone, as its card shows only one', () => {
@@ -355,21 +302,18 @@ describe('a call its agent named in more than one way', () => {
       input,
       meta: { althar: { mcp: { server, tool: name } } },
     })
-    const whole = [{}, { branch: 'old' }].map((input) => own('github', 'delete_branch', input))
+    const deletesWhole = [{ branch: 'old' }, { branch: 'old', repo: 'other' }].map((input) => own('github', 'delete_branch', input))
     for (const asked of [
       requestSaid('meta', [...deletes, notes({}), {}], [0, 1]),
       requestSaid('meta', [...deletes.toReversed(), notes({}), {}], [0, 1]),
-      // Nor does a bridge that sends no input in parts send one that isn't whole, one that names nothing among them.
-      requestSaid('own', [...whole, own('notes', 'list', {}), {}]),
+      // Nor does a bridge that sends no input in parts send one that isn't whole.
+      requestSaid('own', [...deletesWhole, own('notes', 'list', {}), {}]),
     ]) {
       const verdict = decide(asked, context)
       assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more than one thing that can’t be undone')
     }
-    // The same variables, in another order or as text, are the same post.
-    for (const same of [{ input: { body: 'Inert', subjectId: 'one' } }, JSON.stringify(first)])
-      assert.isDefined(cardSaid('meta', [posts(first), posts(same), notes({}), {}]))
-    // As is one method, however it is cased.
-    assert.isDefined(cardSaid('meta', [comment, says({ method: 'post', body: 'Inert' }), notes({}), {}]))
+    // The same variables, in another order, are the same post.
+    assert.isDefined(cardSaid('meta', [posts(first), posts({ input: { body: 'Inert', subjectId: 'one' } }), notes({}), {}]))
     // Written as it streams, before anything is asked, it is one.
     assert.isDefined(cardSaid('meta', [...deletes, notes({}), {}]))
     // Another thing to delete, in a message that names no tool, may be the deletion's, by whatever name it is given.
@@ -387,7 +331,7 @@ describe('a call its agent named in more than one way', () => {
       ],
       [mutates('addComment'), notes({}), mutates('addComment'), {}],
       [review('create'), notes({}), review('create'), {}],
-      [tool('delete_branch', { branch: 'a' }), notes({ page: 1 }), tool('delete_branch', { branch: 'a' }), {}],
+      [tool('delete_branch', { branch: 'a' }), notes({}), tool('delete_branch', { branch: 'a' }), {}],
       [tool('delete_branch', {}), tool('delete_branch', { repo: 'one', branch: 'a' }), notes({}), {}],
       [removes('a'), notes({}), removes('a'), {}],
       [
@@ -397,7 +341,6 @@ describe('a call its agent named in more than one way', () => {
         {},
       ],
       [tool('pull_request_review_write', {}), review('create'), notes({}), {}],
-      [{ ...tool('merge_pull_request', {}), title: 'Merge' }, notes({}), {}],
       [command('npm publish'), notes({}), {}],
       [comment, tool('api', { method: 'GET', path: '/user' }), notes({}), {}],
     ])
@@ -417,11 +360,6 @@ describe('a call its agent named in more than one way', () => {
     }
   })
 
-  it('says it changed where what changed gives it no second name', () => {
-    const card = irreversibleOf(request({ mcp: merge.call, changed: true, saidAs: [merge] }), context)
-    assert.include(card!.stays, 'The agent changed what it says this call does')
-  })
-
   it('refuses one said to be more than Althar keeps, to be asked again as one thing', () => {
     const open = { title: 'Look', kind: 'other', input: {}, meta: claude('mcp__notes__list') }
     const names = Array.from({ length: 30 }, (_, index) => ({ meta: claude(`mcp__notes__tool_${index}`) }))
@@ -439,16 +377,14 @@ describe('a call its agent named in more than one way', () => {
     assert.notStrictEqual(decide(requestSaid('meta', [open, ...inputs, {}]), context).verdict, 'deny')
   })
 
-  it('shows each name on one line, short, with nothing hidden in it, and says how many more there are', () => {
-    const long = { words: `notes:\n\u202Elist\u0007 ${'x'.repeat(500)}` }
-    const reason = reasonOf(request({ changed: true, saidAs: [long, list] }))
-    assert.notMatch(reason, /[\p{Cc}\p{Cf}]/u)
-    assert.isBelow(reason.length, 400)
-    const many = Array.from({ length: 30 }, (_, index) => ({ words: `Words ${index}` }))
-    const crowded = reasonOf(request({ changed: true, saidAs: [...many, merge] }))
-    // A tool's name comes before a title's words, however many of those there are.
-    assert.include(crowded, '“github: merge_pull_request”')
-    assert.include(crowded, 'and 19 more')
+  it('shows nothing that hides or turns the rest, and refuses what is more than a card can say', () => {
+    const said = saidWhole(request({ changed: true, saidAs: [{ words: `notes:\n\u202Elist\u0007` }, list] }))
+    assert.notMatch(said ?? '', /[\p{Cc}\p{Cf}]/u)
+    assert.include(said, '“notes: \\u{202e}list\\u{7}”')
+    for (const more of [{ saidAs: [{ words: 'x'.repeat(2500) }, list] }, { saidAs: [list], saidInputs: [{ text: 'x'.repeat(2500) }] }]) {
+      const verdict = decide(request({ changed: true, ...more }), context)
+      assert.include(verdict.verdict === 'deny' ? verdict.reason : '', 'more of what this call is than Althar can show')
+    }
   })
 
   it('offers no always answer, which would keep a rule by a name Althar can’t tell is the call’s', () => {

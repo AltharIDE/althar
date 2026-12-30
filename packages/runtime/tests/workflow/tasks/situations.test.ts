@@ -233,22 +233,25 @@ describe('An ask that waits while the person is away', () => {
       for (const says of [
         { ...notes, mcp: { server: 'github', tool: 'list' } },
         { ...notes, serverFrom: 'project' },
-        { ...notes, changed: true as const },
       ]) {
         const other = yield* Effect.forkChild(met.ask('list', says))
         yield* answer((yield* waiting(met.created.threadId)).id, 'reject')
         assert.strictEqual((yield* Fiber.join(other)).decision, 'reject')
       }
+      // One its agent changed asks no one the first time: it is refused, to be made again.
+      assert.strictEqual((yield* met.ask('list', { ...notes, changed: true })).decision, 'reject')
       // None of them used it up.
       assert.strictEqual((yield* met.ask('list', notes)).decision, 'allow')
     }).pipe(Effect.provide(withQueries())),
   )
 
-  it.live('shows every name its agent gave a call it named in more than one way', () =>
+  it.live('shows every name its agent gave a call it named in more than one way, once it did so again', () =>
     Effect.gen(function* () {
       const met = yield* lead
       const saidAs = [{ words: 'notes: list', call: { server: 'notes', tool: 'list' } }, { words: 'notes: update' }]
-      const asked = yield* Effect.forkChild(met.ask('list', { mcp: saidAs[0]!.call!, changed: true, saidAs }))
+      const contradicted = () => met.ask('list', { mcp: saidAs[0]!.call!, changed: true, saidAs })
+      assert.include((yield* contradicted()).reason ?? '', 'Make it again as a new call')
+      const asked = yield* Effect.forkChild(contradicted())
       const call = yield* waiting(met.created.threadId)
       assert.include(call.reason, '“notes: list”, “notes: update”')
       assert.deepStrictEqual([call.always?.allow ?? [], call.always?.deny ?? []], [[], []])

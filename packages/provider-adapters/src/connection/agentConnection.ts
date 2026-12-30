@@ -115,8 +115,6 @@ export interface PermissionRequest {
   readonly saidAs?: ReadonlyArray<SaidAs>
   /** Where it changed, every input it was given, before that too: any of them may be the input of any of those. */
   readonly saidInputs?: ReadonlyArray<unknown>
-  /** Where it changed, those of them given without saying which tool's they are: any of its tools', perhaps. */
-  readonly saidLoose?: ReadonlyArray<unknown>
   /** Where it changed, every kind it was said to be, and every path it was said to touch. */
   readonly saidKinds?: ReadonlyArray<ToolKind>
   readonly saidPaths?: ReadonlyArray<string>
@@ -145,6 +143,8 @@ export interface PermissionDecision {
   readonly decision: 'allow' | 'reject'
   readonly reason?: string
   readonly decidedBy?: 'coordinator' | 'rules'
+  /** Whether the reason asks for the call to be made again, so the agent isn't told to carry on without it. */
+  readonly again?: true
 }
 
 /** A refusal, who by and why, as it is said: `refusalSaid` to the agent, alone where the person reads why a turn stopped. */
@@ -158,7 +158,8 @@ export const refusalLine = (title: string, decided: PermissionDecision): string 
 }
 
 /** What an agent is told when a request was refused and its provider could not say who by or why. */
-export const refusalSaid = (title: string, decided: PermissionDecision): string => `${refusalLine(title, decided)} Carry on without it.`
+export const refusalSaid = (title: string, decided: PermissionDecision): string =>
+  `${refusalLine(title, decided)}${decided.again === true ? '' : ' Carry on without it.'}`
 
 /** What was sent back for a decision: an option (and how far it reaches), or a cancelled request. */
 export interface PermissionAnswer {
@@ -492,10 +493,9 @@ export const permissionRequest = (
     ...(heard.changed === true
       ? {
           changed: true as const,
-          named: JSON.stringify([heard.names, heard.saidAs, heard.saidInputs, heard.saidLoose, heard.saidKinds, heard.saidPaths]),
+          named: JSON.stringify([heard.names, heard.saidAs, heard.saidInputs, heard.saidKinds, heard.saidPaths]),
           saidAs: heard.saidAs ?? [],
           saidInputs: heard.saidInputs ?? [],
-          ...(heard.saidLoose === undefined ? {} : { saidLoose: heard.saidLoose }),
           saidKinds: [...new Set((heard.saidKinds ?? []).map(kindOf))],
           saidPaths: heard.saidPaths ?? [],
           ...(heard.saidMore === true ? { saidMore: true as const } : {}),
@@ -719,8 +719,10 @@ export const connect = (options: ConnectOptions): Effect.Effect<AgentConnection,
         if (settled) return
         overtaken = answer({
           decision: 'reject',
-          reason: 'The agent changed what it says this call does while it was being decided',
+          reason:
+            'The agent changed what it says this call does while it was being decided. Make it again as a new call, saying the same of it from start to end',
           decidedBy: 'rules',
+          again: true,
         })
         dropped.abort()
       }

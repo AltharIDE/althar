@@ -27,7 +27,8 @@ refused for it. What it does is read against the irreversible list.
 A role that only reads (a reviewer, a review's lead) is refused the person's
 servers' tools whenever its agent asks for one: what a tool does is known only to
 its server, and neither its name nor the kind the agent gives the call is proof
-that it only reads.
+that it only reads. Settings says so where a server is given to roles. Letting
+such a role use chosen tools is not built.
 
 ## MCP servers
 

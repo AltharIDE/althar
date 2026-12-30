@@ -1,43 +1,71 @@
-import type { McpCall, PermissionRequest } from '@althar/provider-adapters'
+import { isDeepStrictEqual } from 'node:util'
+
+import { type McpCall, mcpArgumentsOf, type PermissionRequest } from '@althar/provider-adapters'
 
 /*
- * What the person is shown of a call its agent named in more than one way (the adapters' `callSaid.ts`): every name it was
- * given, as no telling which is true, on whichever card asks. The names are the agent's own words, so each is shown on one
- * line, cut short, with nothing in it that hides or turns the rest.
+ * A call its agent said two things of (the adapters' `callSaid.ts`), no telling which is true. The rules read it as each of
+ * them (`readAsSaid`), and refuse what they refuse of any. A role that only reads is refused it. Any other is refused it once
+ * and told to make it again (`permissions/contradicted.ts`), and only a call that contradicts itself then too is the person's
+ * to decide, on a card that says all of it (`saidWhole`), or none is shown.
  */
 
-const SHOWN = 12
-const LENGTH = 80
+/** The most a card says of what a call was said to be: past it the call is refused, as a card that hides some of it can't be answered. */
+const SHOWN = 2000
 
-const shown = (words: string) => {
-  const line = words
-    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ')
-    .replace(/\s+/g, ' ')
+/** The agent's own words on one line, with what would hide or turn the rest written out. */
+const plain = (words: string) =>
+  words
+    .replace(/\s+/gu, ' ')
+    .replace(/[\p{Cc}\p{Cf}]/gu, (one) => `\\u{${one.codePointAt(0)!.toString(16)}}`)
     .trim()
-  return `“${line.length > LENGTH ? `${line.slice(0, LENGTH - 1)}…` : line}”`
+
+const saysNothing = (input: unknown) => {
+  const held = mcpArgumentsOf(input)
+  return held === null || (typeof held === 'object' && Object.keys(held).length === 0)
 }
 
-/** That a call was named in more than one way, with each of them, a server's tools first; undefined where it wasn't. */
-export const namedTwice = (request: PermissionRequest): string | undefined => {
-  const each = request.changed === true ? (request.saidAs ?? []) : []
-  const said = each.filter((one, index) => each.findIndex((other) => other.words === one.words) === index)
-  if (said.length < 2) return undefined
-  const ordered = [...said.filter((one) => one.call !== undefined), ...said.filter((one) => one.call === undefined)]
-  const more = ordered.length > SHOWN ? `, and ${ordered.length - SHOWN} more` : ''
-  const names = ordered.slice(0, SHOWN).map((one) => shown(one.words))
-  return `The agent named this call in more than one way, so Althar can't tell what it does: ${names.join(', ')}${more}.`
+/** Every input a call was given that says something, each once. */
+export const inputsOf = (request: PermissionRequest): ReadonlyArray<unknown> => {
+  const given = [request.rawInput, ...(request.saidInputs ?? [])].filter((input) => input !== undefined && !saysNothing(input))
+  return given.filter((input, at) => given.findIndex((other) => isDeepStrictEqual(other, input)) === at)
 }
 
-/** What is said of a changed call with no second name to show: its kind, or what it is given, is what changed. */
-export const CHANGED_CALL = "The agent changed what it says this call does, so Althar can't tell, and asks."
+/**
+ * All a contradicted call was said to be, for the person who decides it: every name, a server's tools first, and every kind,
+ * input and path. Undefined where that is more than a card can say, as nothing of it may be left out.
+ */
+export const saidWhole = (request: PermissionRequest): string | undefined => {
+  const each = <T>(all: ReadonlyArray<T>) => [...new Set(all)]
+  const saidAs = request.saidAs ?? []
+  const named = [...saidAs.filter(({ call }) => call !== undefined), ...saidAs.filter(({ call }) => call === undefined)]
+  const names = each(named.map(({ words }) => `“${plain(words)}”`))
+  const kinds = each([...(request.saidKinds ?? []), request.kind])
+  const inputs = inputsOf(request).map((input) => plain(JSON.stringify(input)))
+  const paths = each([...request.paths, ...(request.saidPaths ?? [])].map(plain))
+  const said = [
+    ...(names.length === 0 ? [] : [`It was called ${names.join(', ')}.`]),
+    ...(kinds.length < 2 ? [] : [`Its kinds: ${kinds.join(', ')}.`]),
+    ...(inputs.length === 0 ? [] : [`It was given ${inputs.join(', then ')}.`]),
+    ...(paths.length === 0 ? [] : [`It named ${paths.join(', ')}.`]),
+  ].join(' ')
+  return request.saidMore === true || said.length > SHOWN ? undefined : said
+}
 
-/** Why a call said to be more things than are kept is refused: some of them could be judged by no one. */
+/** Why a contradicted call asks, before all it was said to be. */
+export const CHANGED_CALL =
+  "The agent changed what it says this call does, and did again when told to make it anew, so Althar can't tell what it does."
+
+/** What an agent is told of a call that contradicted itself, the first time. */
+export const MAKE_AGAIN =
+  'You changed what you say this call is, so Althar can’t tell what it does. Make it again as a new call, saying the same of it from start to end. If that one changes too, the person is asked.'
+
+/** Why a call said to be more than a card can say is refused: the person could be shown only some of it. */
 export const SAID_TOO_MUCH =
-  'You changed what you say this call does too many times for Althar to tell what it is. Make the call again, as one thing from its start.'
+  'You said more of what this call is than Althar can show the person. Make it again as a new call, saying the same of it from start to end.'
 
-/** Why a call said to do two things that can't be undone is refused: its card says one of them, and a yes could allow the other. */
+/** Why a call said to do two things that can't be undone is refused: a yes to one could allow the other. */
 export const LASTING_TWICE =
-  'You said this call does more than one thing that can’t be undone, and a yes to one could allow another. Make the call again, as one thing from its start.'
+  'You said this call does more than one thing that can’t be undone, and a yes to one could allow another. Make it again as a new call, for one of them.'
 
 /** A tool's name that says no server apart, as `github_merge_pull_request` or `merge_pull_request`. */
 const BARE = /^[A-Za-z][\w./-]*$/
@@ -45,26 +73,6 @@ const BARE = /^[A-Za-z][\w./-]*$/
 /** The server's tool a name is, or may be where it says no server apart; undefined for any other words. */
 const toolNamed = ({ words, call }: NonNullable<PermissionRequest['saidAs']>[number]): McpCall | undefined =>
   call ?? (BARE.test(words) ? { server: words.split(/[_./-]/)[0]!, tool: words } : undefined)
-
-/**
- * The inputs the agent gave a changed call as this tool, which are all that may be shown as what the tool acts on: the others
- * were given to something else it said the call was.
- */
-export const inputsGiven = (request: PermissionRequest, tool: McpCall): ReadonlyArray<unknown> => {
-  return (request.saidAs ?? []).flatMap((one) => {
-    const named = toolNamed(one)
-    return named?.server === tool.server && named.tool === tool.tool ? (one.inputs ?? []) : []
-  })
-}
-
-/**
- * The inputs a changed call was given that may be this tool's, though nothing said so: each a message gave without saying whose it
- * is, and what it has now, where it is this tool now.
- */
-export const inputsPerhaps = (request: PermissionRequest, tool: McpCall): ReadonlyArray<unknown> => {
-  const { mcp, rawInput, saidLoose = [] } = request
-  return rawInput !== undefined && mcp?.server === tool.server && mcp.tool === tool.tool ? [...saidLoose, rawInput] : saidLoose
-}
 
 /** Whether the rules may read a request as a command: by its kind, or, where it changed, by what it was said to be before. */
 export const mayCommand = (request: PermissionRequest): boolean =>
@@ -81,7 +89,8 @@ export const readAsSaid = (request: PermissionRequest): ReadonlyArray<Permission
   // The paths are read once with each kind, and not again with each name.
   const bare = { ...all, paths: [] }
   const paths = [...new Set([...request.paths, ...(request.saidPaths ?? [])])]
-  const inputs = [...new Set([request.rawInput, ...(request.saidInputs ?? [])])]
+  const given = inputsOf(request)
+  const inputs = given.length === 0 ? [request.rawInput] : given
   const asTool = (call: McpCall) => inputs.map((rawInput) => ({ ...bare, mcp: call, rawInput }))
   const names = (request.saidAs ?? []).flatMap((one): ReadonlyArray<PermissionRequest> => {
     const { words, call } = one

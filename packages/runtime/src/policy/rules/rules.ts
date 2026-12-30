@@ -1,6 +1,6 @@
-import { CHANGED_CALL, inputsGiven, inputsPerhaps, LASTING_TWICE, namedTwice, readAsSaid, SAID_TOO_MUCH } from './changedCalls'
+import { CHANGED_CALL, inputsOf, LASTING_TWICE, readAsSaid, SAID_TOO_MUCH, saidWhole } from './changedCalls'
 import { type GitCall, gitCall, pushKinds, PUSH_OPTIONS_WITH_VALUE } from './gitPermissionRules'
-import { isGeneralCall, mcpActOf, operationIn, takesAway, targetsIn, wordsInName } from '../../store/tools/mcpActs'
+import { mcpActOf } from '../../store/tools/mcpActs'
 import { readerWordsReason } from './readerRules'
 import {
   type Kept,
@@ -65,7 +65,7 @@ import {
 } from './shellCommands'
 import { COMMAND_KEPT, commandIn, field } from '../../store/tools/toolCalls'
 import { hostOf } from '@althar/contracts'
-import { type McpCall, type PermissionRequest, UNKNOWN_SERVER } from '@althar/provider-adapters'
+import { type McpCall, mcpArgumentsOf, type PermissionRequest, UNKNOWN_SERVER } from '@althar/provider-adapters'
 import { existsSync, statSync, readFileSync, realpathSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -1152,7 +1152,7 @@ const UNNAMED_TOOL = "The agent doesn't say which server's tool this is, so Alth
 const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray<Kept> => {
   // A call to one of the person's MCP servers is read by its tool and arguments, not as a command (ADR-097).
   if (request.mcp !== undefined) {
-    const theirs = mcpKept(request.mcp, request.rawInput, request.changed !== true)
+    const theirs = mcpKept(request.mcp, request.rawInput)
     const here = asHere(request)
     const unnamed = request.mcp.server === UNKNOWN_SERVER ? [kept(UNNAMED_TOOL, 'unclear')] : []
     return [...theirs, ...(here === undefined ? [] : keptOf(here, context)), ...unnamed]
@@ -1193,9 +1193,9 @@ const keptOf = (request: PermissionRequest, context: RuleContext): ReadonlyArray
   return secrets
 }
 
-/** What of an MCP call the rules keep for the person: one of the kinds that can't be undone, by what its tool does. `given` as `mcpActOf`'s: a changed call's input may be another's. */
-const mcpKept = (call: McpCall, input: unknown, given: boolean): ReadonlyArray<Kept> => {
-  const act = mcpActOf(call, input, given)
+/** What of an MCP call the rules keep for the person: one of the kinds that can't be undone, by what its tool does. */
+const mcpKept = (call: McpCall, input: unknown): ReadonlyArray<Kept> => {
+  const act = mcpActOf(call, input)
   if (act.kind === undefined) return []
   const rule: RuleId =
     act.kind === 'publish' ? 'deploy' : act.kind === 'speak' ? 'speak' : call.tool.includes('force') ? 'force-push' : 'delete-branch'
@@ -1278,67 +1278,27 @@ const unlessEither = (request: PermissionRequest, verdict: Verdict, context: Rul
   const here = asHere(request)
   if (verdict.verdict === 'deny' || request.mcp === undefined || here === undefined) return verdict
   if (request.mcp.server === UNKNOWN_SERVER && commandOf(here).trim() === request.mcp.tool.trim()) return verdict
-  const both = mcpKept(request.mcp, request.rawInput, true).length > 0 && lastingKept(here, context) !== undefined
-  return both ? { verdict: 'deny', reason: LASTING_TWICE } : verdict
-}
-
-/** One thing a request does that can't be undone, by a server's tool where it is one's, and which of the tool's operations. */
-interface LastingAct {
-  readonly act: string
-  readonly call?: McpCall
-  readonly operation?: string | undefined
-  /** What it acts on (`targetsIn`), which is all that tells one deletion, merge or post from another by the same tool. */
-  readonly targets?: string
+  const both = mcpKept(request.mcp, request.rawInput).length > 0 && lastingKept(here, context) !== undefined
+  return both ? { verdict: 'deny', reason: LASTING_TWICE, again: true } : verdict
 }
 
 /**
- * What a request does that can't be undone, to tell two such apart: a command by its words, and a server's tool by which it is and
- * what it does there, not by what it acts on, which its card leaves out where that isn't certain; undefined for any other. `own`
- * is what was given to that very tool, or may have been.
+ * Whether a contradicted call may be more than one thing that can't be undone, where a yes to one could allow another: two
+ * commands, two tools, or one tool given two inputs, whichever of its names each came with.
  */
-const lastingAct = (request: PermissionRequest, own: ReadonlyArray<unknown>, context: RuleContext): LastingAct | undefined => {
-  const lasting = lastingKept(request, context)
-  if (lasting === undefined) return undefined
-  if (request.mcp === undefined || mcpKept(request.mcp, request.rawInput, false).length === 0) {
-    const command = request.kind === 'execute' || request.kind === 'other'
-    return { act: JSON.stringify([lasting.rule, command ? commandOf(request) : lasting.reason]) }
-  }
-  const act = mcpActOf(request.mcp, request.rawInput, false)
-  const its = own.some((input) => isDeepStrictEqual(input, request.rawInput))
-  // A deletion counts by what any input says goes. Another act, a merge or a post, only by what its own tool was given: every
-  // input is read with every tool, so another tool's fields would make two of one.
-  const compared = act.kind === 'history' || takesAway(request.mcp) || (its && !isGeneralCall(request.mcp))
-  const targets = compared ? targetsIn(request.rawInput, its) : undefined
-  return {
-    act: JSON.stringify([act.kind, act.verb]),
-    call: request.mcp,
-    operation: operationIn(request.mcp, request.rawInput),
-    ...(targets === undefined ? {} : { targets }),
-  }
-}
-
-/** Whether a changed call was said to do more than one thing that can't be undone, of which its card could say only one. */
 const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<PermissionRequest>, context: RuleContext): boolean => {
-  const acts = [request, ...each].flatMap(
-    (one) =>
-      lastingAct(one, one.mcp === undefined ? [] : [...inputsGiven(request, one.mcp), ...inputsPerhaps(request, one.mcp)], context) ?? [],
-  )
-  // Two operations of one tool may read as one act: a comment and a review through `graphql` are both `Post it`.
-  if (new Set(acts.flatMap(({ operation }) => operation ?? [])).size > 1) return true
-  // So may two deletions, merges or posts through one tool: they are the same only where they were given the very same to act
-  // on, as a tool may fill in what one leaves out.
-  if (new Set(acts.flatMap(({ targets }) => targets ?? [])).size > 1) return true
-  const servers = [request.mcp?.server, ...(request.saidAs ?? []).map(({ call }) => call?.server)]
-  const sure = acts.filter(({ call }) => call === undefined || servers.includes(call.server))
-  // A title that may be a tool's name says no server: one that says no more than a tool named already, `Merge` or
-  // `github_merge_pull_request`, is that tool.
-  const same = (guess: (typeof acts)[number]) =>
-    sure.some(({ act, call }) => {
-      const words = call === undefined ? [] : wordsInName(`${call.server} ${call.tool}`)
-      return act === guess.act && wordsInName(guess.call?.tool ?? '').every((word) => words.includes(word))
-    })
-  const guessed = acts.filter((one) => !sure.includes(one) && !same(one))
-  return new Set([...sure, ...guessed].map(({ act, call }) => JSON.stringify([act, call?.server, call?.tool]))).size > 1
+  const inputs = inputsOf(request)
+  const acts = [request, ...each].flatMap((one): ReadonlyArray<string> => {
+    const lasting = lastingKept(one, context)
+    if (lasting === undefined) return []
+    if (one.mcp !== undefined && mcpKept(one.mcp, one.rawInput).length > 0) {
+      // Read with no input where others were given, it is one of those.
+      const given = inputs.findIndex((input) => isDeepStrictEqual(mcpArgumentsOf(input), mcpArgumentsOf(one.rawInput)))
+      return given < 0 && inputs.length > 0 ? [] : [JSON.stringify([one.mcp.server, one.mcp.tool, given])]
+    }
+    return [one.kind === 'execute' || one.kind === 'other' ? commandOf(one) : lasting.reason]
+  })
+  return new Set(acts).size > 1
 }
 
 /**
@@ -1347,18 +1307,16 @@ const lastingTwice = (request: PermissionRequest, each: ReadonlyArray<Permission
  */
 const unlessChanged = (request: PermissionRequest, verdict: Verdict, context: RuleContext | undefined): Verdict => {
   if (request.changed !== true || verdict.verdict === 'deny') return verdict
-  if (request.saidMore === true) return { verdict: 'deny', reason: SAID_TOO_MUCH }
   if (context !== undefined) {
     const each = readAsSaid(request)
     for (const one of each) {
       const other = decided(one, context)
       if (other.verdict === 'deny') return other
     }
-    if (lastingTwice(request, each, context)) return { verdict: 'deny', reason: LASTING_TWICE }
+    if (lastingTwice(request, each, context)) return { verdict: 'deny', reason: LASTING_TWICE, again: true }
   }
-  const named = namedTwice(request)
-  if (verdict.verdict === 'ask') return named === undefined ? verdict : ask(`${named} ${verdict.reason}`, verdict.held)
-  return ask(named ?? CHANGED_CALL, false)
+  if (saidWhole(request) === undefined) return { verdict: 'deny', reason: SAID_TOO_MUCH, again: true }
+  return verdict.verdict === 'ask' ? ask(`${CHANGED_CALL} ${verdict.reason}`, verdict.held) : ask(CHANGED_CALL, false)
 }
 
 const decided = (request: PermissionRequest, context: RuleContext): Verdict => {

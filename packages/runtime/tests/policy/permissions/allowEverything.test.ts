@@ -94,6 +94,10 @@ const said = (threadId: string) =>
     )
   })
 
+/** What the agent last said it was answered, and that a call it asked about twice was refused both times. */
+const lastChosen = (threadId: string) => Effect.map(said(threadId), (all) => all.findLast((one) => one.startsWith('chosen=')) ?? '')
+const REFUSED_BOTH = /^chosen=reject-once,reject-once/
+
 /** The person turns a task's allow everything on or off, from its menu. */
 const allow = (taskId: string, on: boolean) =>
   Effect.gen(function* () {
@@ -229,8 +233,6 @@ describe('allow everything on a task (ADR-043)', () => {
 
   it.live('asks before a command that can’t be undone, though its call began as a tool of an MCP server', () =>
     Effect.gen(function* () {
-      const { task: created } = yield* working('ask')
-      yield* allow(created.taskId, true)
       for (const [scenario, says] of [
         [scenarios.codexMcpThenCommandAsk, 'git push --force origin main'],
         [scenarios.codexMcpThenCommandBareAsk, 'git push --force origin main'],
@@ -246,24 +248,30 @@ describe('allow everything on a task (ADR-043)', () => {
         [scenarios.titledThenOtherInputAsk, 'mcp__notes__list'],
         [scenarios.titledThenCommandInputAsk, 'git push --force origin main'],
       ] as const) {
+        const { task: created } = yield* working('ask')
+        yield* allow(created.taskId, true)
+        // Refused, however often that very call is asked about, and by the call's id alone.
+        yield* say(created.threadId, scenario)
+        yield* ended(created.threadId, 1)
+        assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH, scenario)
+        // Made again as a new call, and contradicting itself again, it is the person's.
         yield* say(created.threadId, scenario)
         const call = yield* waitingCall(created.threadId)
         assert.include(JSON.stringify(call), says, scenario)
-        // Refused, and asked again by the call's id alone: it is the same command, and waits as it did.
         yield* (yield* Permissions).answer({
           envelope: yield* Runtime.envelope('permission.answer', { attentionId: call.id }),
           attentionId: call.id,
           decision: 'reject',
         })
-        const again = yield* until(calls(created.threadId), (open) => open.length > 0 && open.every((one) => one.id !== call.id))
-        assert.include(JSON.stringify(again), says, scenario)
-        yield* (yield* Sessions).interrupt(created.threadId)
-        yield* until(calls(created.threadId), (open) => open.length === 0)
+        // Asked about again by its id, it is no new call.
+        yield* ended(created.threadId, 2)
+        assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH, scenario)
+        assert.lengthOf(yield* calls(created.threadId), 0, scenario)
       }
     }).pipe(Effect.provide(withQueries())),
   )
 
-  it.live('closes a call the person hasn’t answered once its agent says it is another, and asks again', () =>
+  it.live('closes a call the person hasn’t answered once its agent says it is another, and refuses what it became', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { task: created } = yield* working('ask')
@@ -274,12 +282,12 @@ describe('allow everything on a task (ADR-043)', () => {
       const asks = () =>
         sql<{ state: string; payload: string }>`
           SELECT state, payload FROM attention_requests WHERE task_id = ${created.taskId} AND kind = 'permission' ORDER BY created_at, id`
-      const [first, second] = yield* until(asks(), (rows) => rows.length === 2 && rows[0]?.state !== 'open')
-      assert.deepStrictEqual([first?.state, second?.state], ['withdrawn', 'open'])
+      // What it became is refused, to be made again, and no card is shown for it.
+      yield* ended(created.threadId, 1)
+      const [first, ...more] = yield* asks()
+      assert.deepStrictEqual([first?.state, more], ['withdrawn', []])
       assert.include(first?.payload ?? '', 'mcp__notes__list')
-      assert.include(second?.payload ?? '', 'mcp__github__merge_pull_request')
-      yield* (yield* Sessions).interrupt(created.threadId)
-      yield* until(calls(created.threadId), (open) => open.length === 0)
+      assert.match(yield* lastChosen(created.threadId), REFUSED_BOTH)
     }).pipe(Effect.provide(withQueries())),
   )
 

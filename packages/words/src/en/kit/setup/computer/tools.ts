@@ -151,6 +151,8 @@ interface ServerSheetText {
   /** Why it failed, said by an agent. */
   failedIn: (agent: string, why: string) => string
   runs: string
+  /** Under who gets it: what the reviewers it is given to can't do with it. Its first sentence shows, the rest under its ⓘ. */
+  readersRefused: string
   files: string
   reading: string
   tag: Record<'yours' | 'copied' | 'differs' | 'out' | 'missing' | 'cant', string>
@@ -182,6 +184,8 @@ const serverSheet: ServerSheetText = {
   lastStart: 'Last start',
   failedIn: (agent, why) => `${agent}: ${why}`,
   runs: 'Runs',
+  readersRefused:
+    'Reviewers are refused every tool of a server, even one that only reads. So is the lead of a pull request’s review. Given to Reviewers here, a server has no effect; other leads and the coordinator use it as usual.',
   files: 'In each agent’s own file',
   reading: 'Reading each agent’s file…',
   tag: { yours: 'Yours', copied: 'Copied by Althar', differs: 'Its own way', out: 'Kept out', missing: '', cant: '' },
