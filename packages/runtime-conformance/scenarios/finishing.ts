@@ -14,6 +14,17 @@ const MADE = {
   'books/tax': { git: 'committed', files: { 'two.ts': 'export {}\n' } },
 } as const
 
+/** A project of two repositories of GitHub's. */
+const TWO = {
+  shop: {},
+  'shop/api': { git: 'committed', files: { 'README.md': '# api\n' }, remotes: { origin: 'https://github.test/kestrel/api.git' } },
+  'shop/web': {
+    git: 'committed',
+    files: { 'README.md': '# web\n', 'shots/ledger.gif': DOT },
+    remotes: { origin: 'https://github.test/kestrel/web.git' },
+  },
+} as const
+
 const during = (step: Step): Step => ({ ...step, during: true }) as Step
 
 /** Some seconds go by, five at a time, as many times as asked. */
@@ -171,6 +182,41 @@ export const finishing: ReadonlyArray<Scenario> = [
     steps: [...under(['ledger', 'tax']), ...goesOn(12), ...looked],
   },
   {
+    name: 'a report sent back for its pictures: none of them kept, and the description given before it remembered',
+    seed: 'fresh',
+    folders: TWO,
+    turns: {
+      lead: [
+        [
+          { commit: 'api/README.md', message: 'Round the amounts' },
+          { commit: 'web/README.md', message: 'Round the tax' },
+          refuses({ descriptions: [{ repository: 'api', text: 'Rounds each amount.' }] }),
+          refuses({
+            descriptions: [{ repository: 'web', text: 'Rounds the tax.' }],
+            evidence: [shot('A1 · One', { path: 'web/shots/ledger.gif' }), shot('A1 · Two', { path: 'web/shots/ledger.gif' })],
+          }),
+          refuses({
+            descriptions: [{ repository: 'web', text: 'Rounds the tax.' }],
+            evidence: [shot('A1 · One', { path: 'web/shots/ledger.gif' })],
+            gallery: { mode: 'patch', remove: ['B1'] },
+          }),
+          reports({ descriptions: [{ repository: 'web', text: 'Rounds the tax.' }] }),
+          { say: 'All of it is in.' },
+        ],
+      ],
+    },
+    steps: [
+      { call: 'SetCoAuthor', with: { on: false } },
+      { call: 'ConnectToken', with: { product: 'github', token: 'made-up-for-a-test' }, keep: 'connection' },
+      { call: 'GrantWorkspaceFolder', with: { path: '$made.shop' }, keep: 'folder' },
+      { call: 'OpenProject', with: { grant: '$folder.grant' }, keep: 'project' },
+      models,
+      starts(['api', 'web']),
+      ...goesOn(12),
+      ...looked,
+    ],
+  },
+  {
     name: 'a lead that built nothing on its branch, whose task is ready with nothing to review',
     seed: 'opened',
     folders: MADE,
@@ -212,10 +258,12 @@ export const finishing: ReadonlyArray<Scenario> = [
       lead: [
         [
           { commit: 'one.txt', message: 'Round the amounts' },
-          { run: 'echo later > notes.txt' },
+          { leaves: 'notes.txt' },
           refuses({}),
-          { run: 'rm notes.txt' },
+          { deletes: 'notes.txt' },
           refuses({}),
+          reports({ descriptions: [{ repository: ' API ', text: 'Rounds each amount to a whole cent.' }] }),
+          // Its client gave up waiting: told what the first was, with nothing kept twice.
           reports({ descriptions: [{ repository: ' API ', text: 'Rounds each amount to a whole cent.' }] }),
           { say: 'It is up.' },
         ],
@@ -252,6 +300,25 @@ export const finishing: ReadonlyArray<Scenario> = [
       { byHand: [takesAny] },
       answers({ kind: 'retry', agentId: 'claude-code' }),
       ...goesOn(4),
+      ...looked,
+    ],
+  },
+  {
+    name: 'a step’s work kept, and its end that couldn’t be: the person is asked, and it goes up as they try again',
+    seed: 'fresh',
+    folders: hosted,
+    turns: { lead: [ships] },
+    steps: [
+      ...onHost(true).slice(0, -1),
+      {
+        beside: [{ refuses: 'INSERT', of: 'node_attempts', when: `(SELECT node_key FROM nodes WHERE id = NEW.node_id) = 'publish'` }],
+      },
+      starts(['api']),
+      ...goesOn(20),
+      ...looked,
+      { beside: [{ takes: 'node_attempts' }] },
+      answers({ kind: 'retry', agentId: 'claude-code' }),
+      ...goesOn(3),
       ...looked,
     ],
   },
