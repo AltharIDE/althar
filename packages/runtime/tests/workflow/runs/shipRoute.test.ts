@@ -545,7 +545,45 @@ describe('how far a Ship goes', () => {
     }).pipe(Effect.provide(withHost(github)))
   })
 
-  it.live('to merge doesn’t once a required check fails: it ends ready for review, saying why', () => {
+  const AGAIN = 'Running a failed check on PR #1 again.'
+  const FAILED = 'Not merged: test failed on PR #1, so it stays ready for review.'
+
+  // Two look at a check as it fails, and either may be first: listening, and the Ship that waits to merge on it.
+  for (const first of ['listening', 'the Ship'])
+    it.live(`to merge waits for a check that failed to be run again once, and then says why it doesn’t: ${first} sees it first`, () => {
+      const { working, bare, github } = onGitHub(requires('test'))
+      return Effect.gen(function* () {
+        const task = yield* opened(working, '[coordinator:plan-no-review]')
+        const pushed = git(bare, 'rev-parse', BRANCH)
+        github.setChecks(1, [{ name: 'test', state: 'running' }])
+        commitIn(task.path, 'Retry twice')
+        yield* ship(task.taskId, { review: false, far: 'merge' })
+        yield* wentUp(bare, task.path, pushed)
+        yield* until(header(task.threadId), (seen) => seen.shipping?.at === 'merge')
+        const changes = yield* Changes
+        const url = github.changes[0]?.url ?? ''
+        github.setChecks(1, [{ name: 'test', state: 'failed' }])
+        if (first === 'listening') yield* changes.refresh(task.taskId)
+        else assert.isTrue(yield* changes.checksRunAgain(task.taskId, url, git(task.path, 'rev-parse', 'HEAD')))
+        yield* until(titles(task.threadId), (all) => all.includes(AGAIN))
+        assert.isDefined((yield* header(task.threadId)).shipping)
+        github.setChecks(1, [{ name: 'test', state: 'running' }])
+        yield* changes.checksRunAgain(task.taskId, url, git(task.path, 'rev-parse', 'HEAD'))
+        assert.notInclude(yield* titles(task.threadId), FAILED)
+        github.setChecks(1, [{ name: 'test', state: 'failed' }])
+        yield* shipped(task.taskId)
+        assert.lengthOf(github.merged, 0)
+        assert.isFalse(github.changes[0]?.draft)
+        const said = yield* titles(task.threadId)
+        assert.lengthOf(
+          said.filter((one) => one === AGAIN),
+          1,
+        )
+        assert.include(said, FAILED)
+      }).pipe(Effect.provide(withHost(github)))
+    })
+
+  it.live('to merge does once a check that failed by chance passes, run again', () => {
     const { working, bare, github } = onGitHub(requires('test'))
     return Effect.gen(function* () {
       const task = yield* opened(working, '[coordinator:plan-no-review]')
@@ -556,10 +594,11 @@ describe('how far a Ship goes', () => {
       yield* wentUp(bare, task.path, pushed)
       yield* until(header(task.threadId), (seen) => seen.shipping?.at === 'merge')
       github.setChecks(1, [{ name: 'test', state: 'failed' }])
+      yield* until(titles(task.threadId), (all) => all.includes(AGAIN))
+      github.setChecks(1, [{ name: 'test', state: 'passed' }])
       yield* shipped(task.taskId)
-      assert.lengthOf(github.merged, 0)
-      assert.isFalse(github.changes[0]?.draft)
-      assert.include(yield* titles(task.threadId), 'Not merged: test failed on PR #1, so it stays ready for review.')
+      assert.lengthOf(github.merged, 1)
+      assert.notInclude(yield* titles(task.threadId), FAILED)
     }).pipe(Effect.provide(withHost(github)))
   })
 

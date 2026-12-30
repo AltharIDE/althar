@@ -110,32 +110,78 @@ async fn it_waits_for_the_checks_its_target_requires_and_merges_once() {
     assert_eq!(on.times(), 1);
 }
 
-#[tokio::test]
-async fn a_failed_check_leaves_it_ready() {
+const AGAIN: &str = "Running a failed check on PR #2 again.";
+const FAILED: &str = "Not merged: test failed on PR #2, so it stays ready for review.";
+
+/// A Ship waiting on a check that has failed and that Althar runs again, whichever of the two saw it fail first: its own look
+/// at the merge, or the listening (`listened`).
+async fn failed_once(listened: bool) -> Ready {
     let on = requires().await;
     on.ship("merge").await.unwrap();
     on.stage.host.set_checks(2, &[check(CheckState::Failed)]);
+    if listened {
+        on.stage.look().await;
+    }
     on.looks_at_its_merge().await;
-    assert_eq!(on.times(), 0);
-    let failed = "Not merged: test failed on PR #2, so it stays ready for review.";
-    assert_eq!(on.lines()[..2], [WAITS, failed]);
-    assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    assert_eq!(on.times(), 0, "listened first: {listened}");
+    assert_eq!(on.lines(), [WAITS, AGAIN], "listened first: {listened}");
+    assert_eq!(on.stage.host.reruns().len(), 1);
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+    on
 }
 
 #[tokio::test]
-async fn a_failed_check_already_run_again_is_waited_for() {
-    let on = requires().await;
+async fn a_check_that_failed_by_chance_is_run_again_and_it_merges() {
+    for listened in [false, true] {
+        let on = failed_once(listened).await;
+        on.stage.host.set_checks(2, &[check(CheckState::Running)]);
+        on.looks_at_its_merge().await;
+        assert_eq!(on.times(), 0);
+        on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+        on.looks_at_its_merge().await;
+        assert_eq!(on.times(), 1);
+        assert_eq!(on.lines()[..2], [WAITS, AGAIN]);
+        assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    }
+}
+
+#[tokio::test]
+async fn a_check_that_fails_again_leaves_it_ready() {
+    for listened in [false, true] {
+        let on = failed_once(listened).await;
+        on.stage.host.set_checks(2, &[check(CheckState::Running)]);
+        on.waits().await;
+        assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+        on.stage.host.set_checks(2, &[check(CheckState::Failed)]);
+        if listened {
+            on.stage.look().await;
+        }
+        on.looks_at_its_merge().await;
+        assert_eq!(on.times(), 0);
+        let lines = on.lines();
+        assert_eq!(
+            lines.iter().filter(|line| *line == FAILED).count(),
+            1,
+            "{lines:?}"
+        );
+        assert_eq!(on.stage.host.reruns().len(), 1);
+        assert_eq!(on.stage.column::<String>(RUNS), OVER);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_check_its_host_won_t_run_again_leaves_it_ready_at_once() {
+    let on = requires_on(|options| options.reruns = false).await;
     on.ship("merge").await.unwrap();
     on.stage.host.set_checks(2, &[check(CheckState::Failed)]);
-    on.stage.look().await;
     on.looks_at_its_merge().await;
     assert_eq!(on.times(), 0);
-    let again = "Running a failed check on PR #2 again.";
-    assert_eq!(on.lines(), [WAITS, again]);
-    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
-    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
-    on.looks_at_its_merge().await;
-    assert_eq!(on.times(), 1);
+    assert!(
+        on.lines().iter().any(|line| line == FAILED),
+        "{:?}",
+        on.lines()
+    );
+    assert_eq!(on.stage.column::<String>(RUNS), OVER);
 }
 
 #[tokio::test]
