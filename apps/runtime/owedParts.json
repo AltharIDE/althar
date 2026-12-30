@@ -6,15 +6,16 @@
         "StartTask",
         "StartPlan"
       ],
-      "waits": "A task's lead",
-      "what": "The task is made, its plan accepted and its run begun, and its first step waits for a place that is never given (`LEADS_RUN`, crates/runtime/src/running.rs)."
+      "waits": "What follows a lead's turn (the runs)",
+      "what": "The task's lead starts and works; nothing follows its turn's or its session's end yet, and it has none of its run's tools, so no step of the run ends."
     },
     {
       "of": [
-        "KeepTheModel"
+        "Interrupt",
+        "StopSession"
       ],
-      "waits": "A task's lead",
-      "what": "On a task, the model is marked as kept, and there is no session to lead by it."
+      "waits": "StopTask, and the round that resolves conflicts",
+      "what": "A turn Althar asked of a lead that waits for its place isn't let go, and a conflict its lead was resolving isn't handed over to the person."
     },
     {
       "of": [
@@ -22,13 +23,6 @@
       ],
       "waits": "A task's lead",
       "what": "The review's lead isn't told; the log says so."
-    },
-    {
-      "of": [
-        "RefreshTask"
-      ],
-      "waits": "A task's lead",
-      "what": "What a pull request's checks, people and merge say stays on the host: no lead is told (crates/workflow/src/changes/lead.rs)."
     },
     {
       "of": [
@@ -70,24 +64,6 @@
       "part": "the sessions of a task's reviewers and helpers",
       "waits": "Reviews and helpers",
       "what": "On a thread of a task that its lead doesn't lead."
-    },
-    {
-      "of": [
-        "StartSession",
-        "Send",
-        "SwitchAgent",
-        "SetAgent",
-        "SetModel",
-        "SetEffort",
-        "TryAgain",
-        "Interrupt",
-        "StopSession",
-        "CompactContext",
-        "SetThreadGoal"
-      ],
-      "part": "the sessions of a task's agents",
-      "waits": "A task's lead",
-      "what": "On any thread but a coordinator's; of a goal, only one to be worked toward."
     },
     {
       "of": [

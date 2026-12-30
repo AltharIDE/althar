@@ -204,11 +204,10 @@ async fn one_whose_agent_does_not_answer_is_stopped_all_the_same_and_the_person_
     });
     assert_eq!(refused, "The agent didn’t answer.");
     assert!(!runs(server));
-    signal(agent, "-CONT");
-    // It is still shown, as its agent still has it, and asked again it goes.
+    // It is still shown, as its agent still has it, and goes once that hears what it was asked.
     assert_eq!(runtime.left().len(), 1);
-    runtime.stops_command(&left).await;
-    assert_eq!(runtime.left(), []);
+    signal(agent, "-CONT");
+    until("its agent stops it", || runtime.left().is_empty()).await;
 }
 
 /// One left running apart from its agent, and its server.
