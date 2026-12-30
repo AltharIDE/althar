@@ -2,6 +2,7 @@ import type { Scenario } from '../src/index'
 import { accounts } from './accounts'
 import { answers } from './answers'
 import { ends } from './ends'
+import { handing } from './handing'
 import { holds } from './holds'
 import { asked } from './asked'
 import { attaching } from './attaching'
@@ -64,6 +65,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...answers,
   ...ends,
   ...holds,
+  ...handing,
   ...turns,
   ...leads,
   ...runs,
