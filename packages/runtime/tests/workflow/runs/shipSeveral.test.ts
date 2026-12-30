@@ -7,7 +7,7 @@ import type { MergeRules } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ShipRoute } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../../../src/workflow/changes/changes'
@@ -34,9 +34,13 @@ const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, {
 
 const BRANCH = 'althar/add-a-retry'
 
-const onGitHub = (...checks: ReadonlyArray<string>) => {
+const onGitHub = (...checks: ReadonlyArray<string>) => onGitHubThat(undefined, ...checks)
+
+/** One that waits as said before it answers. */
+const onGitHubThat = (waitsFor: ((method: string) => Effect.Effect<void>) | undefined, ...checks: ReadonlyArray<string>) => {
   const { working, bare } = hosted()
   const github: FakeService = makeFakeService({
+    ...(waitsFor === undefined ? {} : { waitsFor }),
     pushUrl: () => bare,
     // A pull request is at what its branch has on the host.
     headOf: (number) => {
@@ -165,6 +169,80 @@ const stuck = (threadId: string) =>
     const seen = yield* (yield* Queries).thread(threadId)
     return seen.attention.flatMap((one) => (one.stuck?.step === 'publish' ? [one.stuck.detail] : []))
   })
+
+/** What the lead left goes up now where it can, as at a launch. */
+const goes = (taskId: string) => Effect.flatMap(Changes, (changes) => changes.publishLeft(taskId))
+
+/** A commit the person makes by hand, well after the lead's turns. */
+const byHand = (path: string, message: string, minutes = 10) => {
+  commitIn(path, 'by-hand.txt', message)
+  const at = new Date(Date.now() + minutes * 60_000).toISOString()
+  git(path, ...AS, 'commit', '-q', '--amend', '--no-edit', '--date', at)
+  return git(path, 'rev-parse', 'HEAD')
+}
+
+describe('what a lead left, sent by itself', () => {
+  it.live('lets go of the hold of a change with nothing left to send, and of no other', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      const lanes = yield* another(task, 'lanes')
+      commitIn(lanes.path, 'lanes.txt', 'Lanes')
+      yield* ship(task.taskId, { review: false, far: 'push' })
+      yield* shipped(task.taskId, 1)
+      const branch = git(lanes.path, 'branch', '--show-current')
+      const was = git(bare, 'rev-parse', branch)
+      commitIn(lanes.path, 'lanes.txt', 'Taller lanes')
+      yield* held(task.taskId)
+      for (let pass = 0; pass < 2; pass += 1) {
+        yield* goes(task.taskId)
+        assert.deepStrictEqual(
+          (yield* foldersOf(task.taskId)).map((one) => one.held !== null),
+          [false, true],
+        )
+        assert.strictEqual(git(bare, 'rev-parse', branch), was)
+      }
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('leaves what the person commits as its host is asked, which waits for Ship from the next look', () => {
+    const gate = { asked: Deferred.makeUnsafe<void>(), goes: Deferred.makeUnsafe<void>(), holds: false }
+    const { working, bare, github } = onGitHubThat((method) =>
+      gate.holds && method === 'change' ? Effect.andThen(Deferred.succeed(gate.asked, undefined), Deferred.await(gate.goes)) : Effect.void,
+    )
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      commitIn(task.path, 'retry.txt', 'Retry twice')
+      gate.holds = true
+      const going = yield* Effect.forkChild(goes(task.taskId))
+      yield* Deferred.await(gate.asked)
+      const theirs = byHand(task.path, 'By hand')
+      gate.holds = false
+      yield* Deferred.succeed(gate.goes, undefined)
+      yield* Fiber.join(going)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), 'Retry twice')
+      yield* goes(task.taskId)
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), 'Retry twice')
+      assert.isNotNull((yield* foldersOf(task.taskId))[0]?.held)
+      assert.strictEqual(git(task.path, 'log', '-1', '--format=%s'), git(task.path, 'log', '-1', '--format=%s', theirs))
+    }).pipe(Effect.provide(withHost(github)))
+  })
+
+  it.live('reads a turn a crash left open as over with the last thing it did, not at the launch after it', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const task = yield* opened(working)
+      const was = git(bare, 'rev-parse', BRANCH)
+      const launched = new Date(Date.now() + 30 * 60_000).toISOString()
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE turn_deliveries SET error_class = 'runtime_restarted', ended_at = ${launched} WHERE thread_id = ${task.threadId}`
+      byHand(task.path, 'By hand')
+      yield* goes(task.taskId)
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), was)
+      assert.isNotNull((yield* foldersOf(task.taskId))[0]?.held)
+    }).pipe(Effect.provide(withHost(github)))
+  })
+})
 
 describe('a Ship of what a rewritten branch has', () => {
   it.live('stops, keeping its hold and merging nothing, until what was published is brought in', () => {

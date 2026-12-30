@@ -67,6 +67,7 @@ export interface ChangeShippingDependencies {
     path: string,
     tip: string | null,
     known: ReadonlyArray<string | null>,
+    at?: string,
   ) => Effect.Effect<
     | { readonly kind: 'behind'; readonly head: string; readonly from?: never; readonly count?: never; readonly commits?: never }
     | { readonly kind: 'unknown'; readonly head: string; readonly from?: never; readonly count?: never; readonly commits?: never }
@@ -934,9 +935,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * requests, as the project's rules have it (ADR-072), saying so in the
    * thread; or keeps why it waits for the person. What the branch has
    * here is looked at first, so a pull request with nothing new asks
-   * nothing of its host.
+   * nothing of its host. Of a folder `holdHands` looked at, only the
+   * head it looked at goes up: what is committed since, while a host is
+   * asked, waits for the next look.
    */
-  const pushLeftOn = (taskId: string, link: LinkRow, late: boolean) =>
+  const pushLeftOn = (taskId: string, link: LinkRow, late: boolean, looked: ReadonlyMap<string, string | null>) =>
     Effect.gen(function* () {
       const seen = yield* decodeSnapshot(link.snapshot)
       if (seen.state !== 'open') return
@@ -947,12 +950,17 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // On a worker, what its lead did is read from there first, into the workspace's copy, publishing nothing: what goes up is
       // decided below on its real head, as for a task here. Where it can't be read, nothing goes, and its card says why.
       if ((yield* fromWorker(taskId)) !== null) return
+      const at = looked.has(folder.id) ? looked.get(folder.id) : 'HEAD'
+      if (at === null) return
       const sent = yield* sentTo(link.projectId, seen.url)
-      const here = yield* aheadOf(folder.path, null, [sent, seen.headSha])
+      const here = yield* aheadOf(folder.path, null, [sent, seen.headSha], at)
       // Held for Ship, what the person's turns committed goes up with Ship alone, after its review: its card offers Ship. Held
-      // with nothing left to send, as where the person pushed it themselves, nothing waits: the hold goes.
+      // with nothing left to send, as where the person pushed it themselves, nothing waits: its hold goes, and
+      // no other folder's, which may have what waits.
       if (folder.heldAt !== null) {
-        if (here.kind === 'ahead' && here.count === 0 && (yield* unshippedOf(taskId)).length === 0) yield* releaseHolds(taskId, 'left')
+        if (here.kind !== 'ahead' || here.count > 0) return
+        const waits = (yield* unshippedOf(taskId)).some((one) => one.folderId === folder.id)
+        if (!waits) yield* releaseHolds(taskId, 'left', [folder.id])
         return
       }
       if (here.kind === 'ahead' && here.count === 0) return
@@ -961,7 +969,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (link.connectionId === null) return yield* holdPush(link, here.head, `${nameOf(seen)}'s host isn't connected`)
       // Still at work long after its turn ended, as on tests it left running, it may yet commit: what it has waits for the person.
       if (late) return yield* holdPush(link, here.head, 'The lead was still at work after its turn')
-      yield* pushLeftTo(taskId, link, folder, sent).pipe(
+      yield* pushLeftTo(taskId, link, folder, sent, at).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.failCause(cause)
@@ -981,7 +989,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     })
 
   /** What `pushLeftOn` does once it knows there is something to push: asks the host, then pushes or holds. */
-  const pushLeftTo = (taskId: string, link: LinkRow, folder: { readonly path: string; readonly branch: string }, sent: string | null) =>
+  const pushLeftTo = (
+    taskId: string,
+    link: LinkRow,
+    folder: { readonly path: string; readonly branch: string },
+    sent: string | null,
+    at: string | undefined,
+  ) =>
     Effect.gen(function* () {
       const seen = yield* decodeSnapshot(link.snapshot)
       const { snapshot, host, repository } = yield* current(taskId, seen.url)
@@ -993,7 +1007,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         yield* pushTargetOf(taskId, host, repository, folder.path, { ...snapshot, source: onto }),
         onto,
       )
-      const ahead = yield* aheadOf(folder.path, tip, [sent, snapshot.headSha])
+      const ahead = yield* aheadOf(folder.path, tip, [sent, snapshot.headSha], at)
       if (ahead.kind === 'ahead' && ahead.count === 0) return
       const why = yield* heldOf(taskId, link, snapshot, folder.path, folder.branch, ahead)
       if (why !== null) return yield* holdPush(link, ahead.head, why)
@@ -1429,10 +1443,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if ((yield* publishing(taskId)) || (yield* roundUnderWay(taskId))) return
       if ((yield* leadInTurn(taskId)) !== false) return
       // What the person committed by hand meanwhile is held first: Althar's own push would carry it up.
-      yield* holdHands(taskId)
+      const looked = yield* holdHands(taskId)
       for (const link of yield* linksOf(taskId)) {
         if (link.listening !== 1) continue
-        yield* pushLeftOn(taskId, link, late).pipe(
+        yield* pushLeftOn(taskId, link, late, looked).pipe(
           Effect.catchCause((cause) => Effect.logWarning('Could not push what the lead committed', cause)),
         )
       }
@@ -1490,20 +1504,25 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * parts, "A tweak waits for Ship"): of what isn't sent yet, a commit written outside every turn of the task's agents (from
    * a moment before each began to a while after it ended, as a lead may commit just after) is the person's. Told by when it
    * was written, which crediting what Althar sends keeps. Looked at as each turn of its lead begins, before it reads
-   * anything, and before Althar pushes on its own.
+   * anything, and before Althar pushes on its own, which sends the head looked at here and no later one: each folder's, by its
+   * id, null where it couldn't be read.
    */
   const HAND_GRACE_MS = 2 * 60_000
 
   const holdHands = (taskId: string) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      const looked = new Map<string, string | null>()
       const rows = yield* sql<{ id: string; path: string; projectId: string }>`
             SELECT w.id, w.path, w.project_id FROM folders w JOIN tasks k ON k.id = w.task_id
             WHERE w.task_id = ${taskId} AND w.device_id = ${instance.deviceId} AND w.access = 'write' AND w.state = 'ready'
               AND w.branched_at IS NOT NULL AND w.held_at IS NULL AND NOT ${sql.unsafe(quickIn('k'))}`
-      if (rows.length === 0) return
+      if (rows.length === 0) return looked
+      // One a crash left open was closed at the next launch: it ended with the last thing its thread has of it before that.
       const turns = yield* sql<{ from: string | null; to: string | null }>`
-            SELECT d.delivered_at AS "from", d.ended_at AS "to" FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+            SELECT d.delivered_at AS "from", CASE WHEN d.error_class = 'runtime_restarted' THEN coalesce((SELECT max(i.created_at)
+              FROM thread_items i WHERE i.delivery_id = d.id AND i.created_at > d.delivered_at AND i.created_at < d.ended_at),
+              d.delivered_at) ELSE d.ended_at END AS "to" FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
             WHERE t.task_id = ${taskId} AND d.delivered_at IS NOT NULL`
       const now = yield* Clock.currentTimeMillis
       const windows = turns.flatMap((turn) =>
@@ -1514,7 +1533,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const inATurn = (at: number) => windows.some((window) => at >= window.from && at <= window.to)
       const moved: Record<string, string> = {}
       for (const row of rows) {
-        if (!existsSync(row.path)) continue
+        if (!existsSync(row.path)) {
+          looked.set(row.id, null)
+          continue
+        }
         // What isn't sent yet: past what its open pull request has, or what Althar last pushed of it.
         const [link] = yield* sql<{ url: string; snapshot: string }>`
               SELECT l.url, l.snapshot FROM external_links l JOIN repository_changes c ON c.pull_request_url = l.url
@@ -1524,9 +1546,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         const seen = yield* decodeSnapshot(link.snapshot)
         const sent = yield* sentTo(row.projectId, seen.url)
         // As it mostly is: the folder is where it was sent, and nothing in it waits.
-        const tip = yield* commitOf(row.path, 'HEAD').pipe(Effect.orElseSucceed(() => ''))
-        if (tip === seen.headSha || tip === sent) continue
-        const here = yield* aheadOf(row.path, null, [sent, seen.headSha])
+        const tip = yield* commitOf(row.path, 'HEAD').pipe(Effect.orElseSucceed(() => null))
+        looked.set(row.id, tip)
+        if (tip === null || tip === seen.headSha || tip === sent) continue
+        const here = yield* aheadOf(row.path, null, [sent, seen.headSha], tip)
         if (here.kind !== 'ahead' || here.count === 0) continue
         // Only the task's own commits can be the person's: what a merge of its base brought was written elsewhere, by others.
         const refs = yield* baseRefsOf(row.id)
@@ -1541,6 +1564,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (byHand) moved[row.id] = here.from
       }
       if (Object.keys(moved).length > 0) yield* holdAfterTurn(taskId, moved)
+      return looked
     })
 
   /*

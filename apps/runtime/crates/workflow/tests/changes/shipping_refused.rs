@@ -20,7 +20,7 @@ const EXPECTED: &str = "Pull request Required status check \"test\" is expected.
 
 /// The host's answers to one method, held once asked until the test lets them go.
 #[derive(Clone)]
-struct Held {
+pub struct Held {
     method: Arc<Mutex<Option<&'static str>>>,
     asked: Arc<Semaphore>,
     goes: Arc<Semaphore>,
@@ -35,16 +35,16 @@ impl Held {
         }
     }
 
-    fn holds(&self, method: &'static str) {
+    pub fn holds(&self, method: &'static str) {
         *self.method.lock().unwrap() = Some(method);
     }
 
     /// Over once it is asked.
-    async fn is_asked(&self) {
+    pub async fn is_asked(&self) {
         self.asked.acquire().await.unwrap().forget();
     }
 
-    fn lets_go(&self) {
+    pub fn lets_go(&self) {
         *self.method.lock().unwrap() = None;
         self.goes.add_permits(100);
     }
@@ -69,7 +69,8 @@ impl Held {
     }
 }
 
-async fn held() -> (Ready, Held) {
+/// One whose host answers when the test lets it.
+pub async fn held() -> (Ready, Held) {
     let held = Held::new();
     let its = held.clone();
     let on =

@@ -295,7 +295,7 @@ fn abandoned(
         Json::Fields(Vec::new()),
     )?;
     // What waited for Ship stays on its branch: nothing holds it any more.
-    release_holds(writing, instance, task_id)?;
+    release_holds(writing, instance, task_id, None)?;
     touch_card(writing, task_id)?;
     Ok(Some(project_id))
 }
@@ -321,7 +321,7 @@ fn to_done(
     // Settled by the person, it is read: an answer of its lead's they hadn't opened doesn't bring it back to Needs you.
     see(writing, task_id)?;
     // What waited for Ship stays on its branch, settled with it: nothing holds it any more.
-    release_holds(writing, instance, task_id)?;
+    release_holds(writing, instance, task_id, None)?;
     touch_card(writing, task_id)
 }
 

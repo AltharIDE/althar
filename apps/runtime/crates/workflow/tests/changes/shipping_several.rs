@@ -14,6 +14,7 @@ use althar_rt_workflow::failed::Failed;
 
 use crate::merged::id;
 use crate::opening::{BRANCH, Ready};
+use crate::push_left::{by_lead, turn};
 use crate::pushing::head;
 use crate::shipping::{OVER, RUNS, is_refused};
 use crate::shipping_far::requires_on;
@@ -410,6 +411,59 @@ async fn merge_now_of_one_sends_and_merges_that_one_alone() {
     assert_eq!(on.there(LANES), head(&lanes, "HEAD"));
     assert_eq!(on.there(BRANCH), first);
     assert_eq!(on.stage.column::<String>(WAITS), ["retry 1", "lanes 0"]);
+}
+
+/// Two changes, each with its pull request open, its lead's turn over.
+async fn both_open() -> (Ready, PathBuf) {
+    let on = Ready::hosted(lanes_third).await.with_plan("");
+    on.open().await.unwrap();
+    let (on, lanes) = Ready::of_two(on, false).await;
+    on.ship("push").await.unwrap();
+    on.stage.later(5).await;
+    assert_eq!(on.opened().len(), 2, "{:?}", on.stage.lines());
+    turn(&on.stage);
+    (on, lanes)
+}
+
+#[tokio::test]
+async fn one_the_person_pushed_themselves_lets_go_of_its_own_hold_and_no_other() {
+    let (on, lanes) = both_open().await;
+    let was = on.there(LANES);
+    by_lead(&on.work, "c.txt", "three");
+    by_lead(&lanes, "lanes.txt", "taller still");
+    on.holds();
+    git(
+        &on.work,
+        &["push", "-q", on.remote.to_str().unwrap(), BRANCH],
+    );
+    on.stage.look().await;
+    for _ in 0..2 {
+        on.stage.changes.push_now(PROJECT);
+        on.stage.home.background.settled().await;
+        assert_eq!(on.stage.column::<String>(WAITS), ["retry 0", "lanes 1"]);
+        assert_eq!(on.there(LANES), was);
+    }
+}
+
+#[tokio::test]
+async fn while_the_ship_of_one_is_stuck_the_other_merges_at_what_the_person_saw() {
+    let (on, lanes) = both_open().await;
+    let seen = on.there(LANES);
+    on.commits("c.txt", "three");
+    git(&on.work, &["reset", "-q", "--soft", "main"]);
+    git(&on.work, &["commit", "-q", "-m", "All of it at once"]);
+    on.stage
+        .run("UPDATE folders SET held_at = '2026-11-02T09:00:00.000Z' WHERE name = 'retry'");
+    on.ship("push").await.unwrap();
+    assert_eq!(on.stage.column::<String>(DETAIL).len(), 1);
+    by_lead(&lanes, "lanes.txt", "taller still");
+    on.passes(3);
+    for _ in 0..2 {
+        // What its lead left can't go up while the Ship publishes: the person's press merges without it.
+        on.stage.merge_at(&seen, 3, false).await.unwrap();
+        assert_eq!(on.numbers(), [3]);
+        assert_eq!(on.there(LANES), seen);
+    }
 }
 
 /// Two changes to ship, the first at its merge stop as the second waits for its turn: its folder, and what it was at.

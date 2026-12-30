@@ -208,18 +208,20 @@ fn pause_goal(writing: &Writing<'_>, task_id: &str) -> Result<(), ActError> {
     Ok(())
 }
 
-/// Lets go of the task's holds for Ship, left on its branches as it settled (`releaseHolds`, workflow/changes/shipping.ts).
+/// Lets go of the task's holds for Ship, left on its branches as it settled, or of `only` one folder's (`releaseHolds`,
+/// workflow/changes/shipping.ts).
 pub(crate) fn release_holds(
     writing: &Writing<'_>,
     instance: &Instance,
     task_id: &str,
+    only: Option<&str>,
 ) -> Result<(), ActError> {
     let folders: Vec<(String, String, bool)> = writing.read(|connection| {
         let here = "SELECT id, project_id, held_at IS NOT NULL FROM folders WHERE task_id = ?1
-                AND device_id = ?2 AND access = 'write'";
+                AND device_id = ?2 AND access = 'write' AND (?3 IS NULL OR id = ?3)";
         let row =
             |row: &althar_record::rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
-        rows(connection, here, [task_id, &instance.device_id], row).map_err(ActError::from)
+        rows(connection, here, (task_id, &instance.device_id, only), row).map_err(ActError::from)
     })?;
     for (folder, project_id, held) in &folders {
         if !held {

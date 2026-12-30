@@ -15,8 +15,10 @@ use althar_rt_store::reads::{first, rows};
 use althar_rt_store::{ActError, ReadError};
 
 use super::ahead::{Ahead, Standing};
+use super::hands::Looked;
 use super::heard::{Heard, hear, line, show, thread_of};
 use super::holding::kept_open;
+use super::publishing::After;
 use super::pushed::sent_to;
 use super::reaching::{Pushing, on_worker};
 use super::records::{Link, links_of};
@@ -26,7 +28,7 @@ use crate::conflicts::rounds::is_under_way;
 use crate::failed::Failed;
 
 /// Whether the task's plan, or its Ship, publishes: it pushes what its steps commit itself.
-fn is_publishing(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
+pub(super) fn is_publishing(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
     let last: Option<String> = first(
         connection,
         "SELECT state FROM runs WHERE task_id = ?1 AND (plan_id IS NOT NULL OR json_type(parameters, '$.ships') = 'object')
@@ -119,9 +121,10 @@ impl Listening {
             return Ok(());
         }
         // What the person committed by hand meanwhile is held first: Althar's own push would carry it up.
-        self.hold_hands(task_id).await?;
+        let looked = self.hold_hands(task_id).await?;
         for link in links {
-            let pushing = contained(Box::pin(self.push_left_on(&link, &thread, late))).await;
+            let pushing =
+                contained(Box::pin(self.push_left_on(&link, &thread, late, &looked))).await;
             if let Some(Err(error)) = pushing {
                 tracing::warn!(%error, "Could not push what the lead committed");
             }
@@ -130,8 +133,16 @@ impl Listening {
     }
 
     /// Pushes what the lead committed to one of its task's open pull requests, saying so in the thread; or keeps why it waits for
-    /// the person. What the branch has here is looked at first, so a pull request with nothing new asks nothing of its host.
-    async fn push_left_on(&self, link: &Link, thread: &str, late: bool) -> Result<(), Failed> {
+    /// the person. What the branch has here is looked at first, so a pull request with nothing new asks nothing of its host. Of
+    /// a folder looked at for commits by hand, only the head that was looked at goes up: what is committed since, while a host is
+    /// asked, waits for the next look.
+    async fn push_left_on(
+        &self,
+        link: &Link,
+        thread: &str,
+        late: bool,
+        looked: &Looked,
+    ) -> Result<(), Failed> {
         let (task_id, seen) = (link.task_id.as_str(), link.seen()?);
         if !seen.is_open() {
             return Ok(());
@@ -145,20 +156,27 @@ impl Listening {
         {
             return Ok(());
         }
+        let at = match looked.get(&folder.id) {
+            Some(Some(head)) => head.as_str(),
+            Some(None) => return Ok(()),
+            None => "HEAD",
+        };
         let (project, url) = (link.project_id.clone(), seen.url().to_owned());
         let sent = self.read(move |connection| sent_to(connection, &project, &url));
         let sent = sent.await?;
         let known = [sent.as_deref(), seen.head_sha()];
-        let Ahead { head, standing } = self.ahead_of(&folder.path, None, &known).await?;
+        let Ahead { head, standing } = self.ahead_at(&folder.path, at, None, &known).await?;
         let nothing = matches!(standing, Standing::Ahead { count: 0, .. });
         // Held for Ship, what the person's turns committed goes up with Ship alone, after its review. Held with nothing left to
-        // send, as where the person pushed it themselves, which its host said since, nothing waits: the hold goes.
+        // send, as where the person pushed it themselves, which its host said since, nothing waits: its hold goes, and no other folder's,
+        // which may have what waits.
         if folder.held_at.is_some() {
             let has = [seen.head_sha()];
             let there = self.ahead_of(&folder.path, None, &has).await?.standing;
             let nothing = nothing || matches!(there, Standing::Ahead { count: 0, .. });
-            if nothing && self.unshipped_of(task_id).await?.is_empty() {
-                self.leave_holds(task_id).await?;
+            let waits = |after: &After| after.folder_id == folder.id;
+            if nothing && !self.unshipped_of(task_id).await?.iter().any(waits) {
+                self.leave_hold(task_id, &folder.id).await?;
             }
             return Ok(());
         }
@@ -176,7 +194,7 @@ impl Listening {
             let why = "The lead was still at work after its turn".to_owned();
             return self.hold_push(link, &head, why).await;
         }
-        let Err(failed) = self.push_left_to(link, &folder, thread).await else {
+        let Err(failed) = self.push_left_to(link, (&folder, at), thread).await else {
             return Ok(());
         };
         tracing::warn!(error = %failed, "Could not push what the lead committed: it waits for the person");
@@ -189,7 +207,12 @@ impl Listening {
     }
 
     /// Once there is something to push: asks the host, then pushes or holds.
-    async fn push_left_to(&self, link: &Link, folder: &Folder, thread: &str) -> Result<(), Failed> {
+    async fn push_left_to(
+        &self,
+        link: &Link,
+        (folder, at): (&Folder, &str),
+        thread: &str,
+    ) -> Result<(), Failed> {
         let task_id = link.task_id.as_str();
         let seen = link.seen()?;
         let of = self.pushing_to(task_id, Some(seen.url())).await?;
@@ -201,7 +224,9 @@ impl Listening {
         }
         let tip = self.git.remote_tip(&folder.path, &of.to, of.onto()).await;
         let known = of.known();
-        let ahead = self.ahead_of(&folder.path, tip.as_deref(), &known).await?;
+        let ahead = self
+            .ahead_at(&folder.path, at, tip.as_deref(), &known)
+            .await?;
         let Ahead { head, standing } = ahead;
         if let Some(why) = self
             .why_held((&of, &now), &standing, tip.as_deref())
