@@ -75,7 +75,7 @@ export interface Scenario {
   readonly repositories?: ReadonlyArray<string>
   /** Folders made for it, by name, in the order given: under a folder of the run's, or, one that starts with `~`, under its home. */
   readonly folders?: Readonly<Record<string, Folder>>
-  /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool: `$read_turn.messages.0`. */
+  /** What each role's agents do, turn by turn. A `$` in a call's input is of what Althar last answered a call of that tool, `$read_turn.messages.0`, or of what a step kept. */
   readonly turns?: { readonly [R in Role]?: ReadonlyArray<Turn> }
   /** Its agents are at work as it ends, a turn of theirs waiting for words that never come (`steered`), and those after it. */
   readonly leftAtWork?: true

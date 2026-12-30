@@ -36,15 +36,16 @@ althar-rt-workflow = { path = "../workflow" }
 althar-rules = { path = "../rules" }
 althar-tools = { path = "../tools" }
 althar-wire = { path = "../../../../packages/contracts/rust" }
+futures-util = { workspace = true, features = ["std"] }
 regex.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 althar-git = { path = "../git" }
 althar-web = { path = "../web" }
 base64.workspace = true
-futures-util = { workspace = true, features = ["std"] }
 serde.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "io-util", "rt-multi-thread", "test-util"] }

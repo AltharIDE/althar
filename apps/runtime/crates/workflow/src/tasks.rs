@@ -134,7 +134,8 @@ struct Keeping {
 
 /// The person keeps a finished task for later (`keep`): out of Needs you as it is, until they write to it or settle it.
 /// Nothing for one not open, or kept already; refused while a pull request of its own is open, which waits on them there.
-pub fn keep(writing: &Writing<'_>, envelope: &Envelope, task_id: &str) -> Result<(), ActError> {
+/// Whether it is kept now.
+pub fn keep(writing: &Writing<'_>, envelope: &Envelope, task_id: &str) -> Result<bool, ActError> {
     let at = writing.timestamp()?;
     let task = writing.read(|connection| {
         let read = first(
@@ -158,7 +159,7 @@ pub fn keep(writing: &Writing<'_>, envelope: &Envelope, task_id: &str) -> Result
         read.map_err(ActError::from)
     })?;
     let Some(task) = task.filter(|task| task.state == "open" && task.kept_at.is_none()) else {
-        return Ok(());
+        return Ok(false);
     };
     if task.pull_open {
         return Err(ErrorCode::TaskRefused {
@@ -178,5 +179,5 @@ pub fn keep(writing: &Writing<'_>, envelope: &Envelope, task_id: &str) -> Result
         command_id: Some(&envelope.command_id),
     })?;
     touch_card(writing, task_id)?;
-    Ok(())
+    Ok(true)
 }

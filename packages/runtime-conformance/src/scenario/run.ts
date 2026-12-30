@@ -101,9 +101,13 @@ const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unkn
 
 /**
  * The turns, each call's input with its references (`Ref`) what Althar last answered a call of that tool: a turn's messages, as
- * read_turn names them (`$read_turn.messages.0`).
+ * read_turn names them (`$read_turn.messages.0`); or what a step before kept.
  */
-const asAnswered = (turns: Scenario['turns'], answered: () => Script['answered']): Scenario['turns'] => {
+const asAnswered = (
+  turns: Scenario['turns'],
+  answered: () => Script['answered'],
+  kept: Readonly<Record<string, unknown>>,
+): Scenario['turns'] => {
   const names = (input: unknown): boolean =>
     typeof input === 'string' ? input.startsWith('$') : typeof input === 'object' && input !== null && Object.values(input).some(names)
   const named = (act: Turn[number]): Turn[number] => {
@@ -111,7 +115,7 @@ const asAnswered = (turns: Scenario['turns'], answered: () => Script['answered']
     const { input } = act
     const told = () =>
       Object.fromEntries(answered().flatMap(({ call, answer }) => (answer.startsWith('{') ? [[call, JSON.parse(answer)]] : [])))
-    return { ...act, input: () => resolved(input, told()) as Readonly<Record<string, unknown>> }
+    return { ...act, input: () => resolved(input, { ...kept, ...told() }) as Readonly<Record<string, unknown>> }
   }
   return Object.fromEntries(Object.entries(turns ?? {}).map(([role, all]) => [role, all.map((turn) => turn.map(named))]))
 }
@@ -176,7 +180,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
         binding: bindingsIn(home.profile),
         worktrees: join(home.root, 'worktrees'),
       }
-      const turns: Script = script(asAnswered(scenario.turns, () => turns.answered))
+      const turns: Script = script(asAnswered(scenario.turns, () => turns.answered, kept))
       const { path, received, waiting } = yield* scriptServer(turns)
       const whole = yield* Effect.scope
       let launches = 0

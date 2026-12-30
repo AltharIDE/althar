@@ -2,7 +2,8 @@
 //! (packages/runtime/src/api): how it runs, the artifacts they opened and where those go, and what they show of its chat.
 
 use althar_record::fields;
-use althar_rt_coordinator::{canvases, task_asks};
+use althar_rt_coordinator::canvases;
+use althar_rt_coordinator::moving::NotMoved;
 use althar_rt_place::runnables::{self, Keep};
 use althar_rt_store::chat_view;
 use althar_wire::generated::{
@@ -13,6 +14,8 @@ use althar_wire::generated::{
 use althar_wire::server::Answered;
 
 use crate::commanded::{Commanded, act};
+use crate::errors::change_failed;
+use crate::sessions::session_failed;
 
 /// `KeepRunnable`.
 pub async fn keep_runnable(asked: Commanded<KeepRunnablePayload>) -> Answered<KeepRunnableSuccess> {
@@ -111,11 +114,13 @@ pub async fn forget_conversation(asked: Commanded<ForgetConversationPayload>) ->
 
 /// `AnswerTaskAsk`: the person's answer to the coordinator's card asking to move a task.
 pub async fn answer_task_ask(asked: Commanded<AnswerTaskAskPayload>) -> Answered<()> {
-    act(asked, |writing, asked| {
-        let by = &asked.caller.identity.actor_id;
-        task_asks::answer(writing, &asked.payload.item_id, asked.payload.yes, by)
+    let (services, tag) = (&asked.services, asked.caller.rules.tag);
+    let moves = &services.moves;
+    let answering = moves.answer(asked.cause(), &asked.payload.item_id, asked.payload.yes);
+    Box::pin(answering).await.map_err(|error| match error {
+        NotMoved::Failed(error) => change_failed(tag)(error),
+        NotMoved::Session(error) => session_failed(services, tag)(error),
     })
-    .await
 }
 
 /// `UndoClearView`.

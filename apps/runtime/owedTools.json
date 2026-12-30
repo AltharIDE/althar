@@ -148,11 +148,6 @@
       "tools": [
         "change_lead",
         "make_it_a_change",
-        "stop_task",
-        "hold_task",
-        "wait_for_tasks",
-        "restart_task",
-        "settle_task",
         "push_task",
         "ship_task",
         "start_change",
@@ -164,13 +159,7 @@
         "find_base_again",
         "open_task_pull_request",
         "push_task_branch",
-        "resolve_conflicts",
-        "move_to_front",
-        "start_anyway",
-        "stop_following",
-        "answer_stuck_step",
-        "accept_task",
-        "push_accepted_task"
+        "resolve_conflicts"
       ]
     },
     {

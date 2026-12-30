@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use althar_kit::clock::SharedClock;
 use althar_record::{Envelope, fields};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::errors::SessionError;
@@ -14,14 +13,10 @@ use futures_util::future::BoxFuture;
 
 use crate::running::LEADS_RUN;
 
-/// How often a thread's agent is looked at while something waits for it to be done.
-const IDLE_EVERY: Duration = Duration::from_millis(250);
-
 /// The agents that lead tasks.
 pub struct Leads {
     pub sessions: Sessions,
     pub instance: Instance,
-    pub clock: SharedClock,
 }
 
 /// An agent that didn't start said why in its thread: here it is only that it didn't.
@@ -71,15 +66,10 @@ impl Lead for Leads {
 
     fn until_idle(&self, thread_id: String, within: Duration) -> BoxFuture<'_, Idle> {
         Box::pin(async move {
-            let began = self.clock.now_millis();
-            let within = i64::try_from(within.as_millis()).unwrap_or(i64::MAX);
-            loop {
-                match self.sessions.is_busy(&thread_id) {
-                    None => return Idle::Gone,
-                    Some(false) => return Idle::Idle,
-                    Some(true) if self.clock.now_millis() - began >= within => return Idle::Late,
-                    Some(true) => self.clock.sleep(IDLE_EVERY).await,
-                }
+            match self.sessions.until_idle(&thread_id, within).await {
+                None => Idle::Gone,
+                Some(true) => Idle::Idle,
+                Some(false) => Idle::Late,
             }
         })
     }

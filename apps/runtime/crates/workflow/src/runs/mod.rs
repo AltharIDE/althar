@@ -28,7 +28,7 @@ mod starting;
 pub(crate) mod steps;
 mod stranded;
 mod stuck;
-pub(crate) mod stuck_info;
+pub mod stuck_info;
 pub mod tools;
 mod turnstile;
 pub mod untouched;

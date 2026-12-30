@@ -2003,18 +2003,32 @@
       ]
     },
     "packages/runtime/tests/coordinator/taskButtons.test.ts": {
-      "rust": ["apps/runtime/crates/coordinator/src/task_asks.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts"],
-      "owed": "The person's no to a card, and a second press, are held; their yes and what the coordinator's tools move come with those tools."
+      "rust": ["apps/runtime/crates/coordinator/src/moving/words.rs"],
+      "scenarios": ["packages/runtime-conformance/scenarios/asked.ts", "packages/runtime-conformance/scenarios/coordinatorsMoves.ts"],
+      "owed": "The person's answers to a card, tasks settled by the coordinator and by a review's lead, and the words of a merge or push refused are held; the Change card's buttons, conflicts and a review whose draft was posted come with those tools (R4)."
+    },
+    "packages/runtime/tests/coordinator/taskActions.test.ts": {
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsMoves.ts"],
+      "owed": "A lead's turn stopped, a plan held, and tasks settled, discarded and opened again are held, with the lines both threads carry; a task at work stopped, folded into another or carried on comes with StopTask and ResumeTask (R4)."
+    },
+    "packages/runtime/tests/coordinator/acceptTask.test.ts": {
+      "rust": [
+        "apps/runtime/crates/coordinator/src/moving/words.rs",
+        "apps/runtime/crates/coordinator/src/tools/accepting.rs",
+        "apps/runtime/crates/workflow/tests/changes/merging_here.rs"
+      ],
+      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsMoves.ts"],
+      "owed": "A task accepted and pushed on the person's word alone, at the head read, never on a paused errand's or once the turn is over, and a stuck step's refusals are held; a review that is out of rounds or never reports, answered by the coordinator, is held by no test of its own."
     },
     "packages/runtime/tests/coordinator/coordinator.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/tools/mod.rs"],
       "scenarios": [
         "packages/runtime-conformance/scenarios/coordinatorsLeads.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsMoves.ts",
         "packages/runtime-conformance/scenarios/coordinatorsTools.ts",
         "packages/runtime-conformance/scenarios/turns.ts"
       ],
-      "owed": "The project and its notes, its tasks, what can lead one, a thread and a change read, tasks planned and started, and their leads told things are held; steering tasks, and what the coordinator hears of them, come with those tools and the runs (R4)."
+      "owed": "The project and its notes, its tasks, what can lead one, a thread and a change read, tasks planned, started and steered, and their leads told things are held; what the coordinator hears of them comes with the runs (R4)."
     },
     "packages/runtime/tests/connections/codeHosts/pullRequestStanding.test.ts": {
       "rust": ["apps/runtime/crates/read/src/tools/tasks/vectors.rs"],
@@ -2046,8 +2060,11 @@
     },
     "packages/runtime/tests/workspace/tasks/waits.test.ts": {
       "rust": ["apps/runtime/crates/place/tests/waits.rs"],
-      "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
-      "owed": "What a task may wait for, and what propose_plan says of it, are held; a plan that starts once they merge is workflow's (plans); wait_for_tasks comes with steering (R4)."
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/coordinatorsMoves.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsTools.ts"
+      ],
+      "owed": "What a task may wait for, what propose_plan says of it, wait_for_tasks and the person's Stop waiting are held; a plan that starts once they merge is workflow's (plans)."
     },
     "packages/runtime/tests/workflow/reviews/reviewRouting.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/src/tools/words.rs"],
@@ -2056,7 +2073,7 @@
     },
     "packages/runtime/tests/coordinator/coordinatorTools.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsTools.ts"],
-      "owed": "The notes, the tasks listed, found and read, and a thread read are held; a lead settling its task, and the other tools' turns, come with those tools (R4)."
+      "owed": "The notes, the tasks listed, found and read, and a thread read are held; the other tools' turns, come with those tools (R4)."
     },
     "packages/runtime/tests/coordinator/coordinatorIdle.test.ts": {
       "rust": ["apps/runtime/crates/coordinator/tests/live/resting.rs"],
@@ -2343,7 +2360,7 @@
     },
     "packages/runtime/tests/coordinator/coordinatorLeads.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/coordinatorsLeads.ts"],
-      "owed": "A task's lead told things, its failed turn tried again, its context compacted and its title given are held; its lead changed, a review offered, and its turns stopped and stepped back come with the runs and steering (R4)."
+      "owed": "A task's lead told things, its failed turn tried again, its context compacted and its title given are held; its lead changed and a review offered come with the runs (R4)."
     },
     "packages/runtime/tests/workflow/runs/shownPictures.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/handing.ts"],

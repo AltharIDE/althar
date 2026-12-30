@@ -8,7 +8,7 @@ use std::sync::Arc;
 use althar_kit::background::{Background, Scope};
 use althar_record::Ledger;
 use althar_record::json::Json;
-use althar_rt_api::errors::act_failed;
+use althar_rt_api::errors::{act_failed, change_failed};
 use althar_rt_coordinator::tools as doing;
 use althar_rt_coordinator::tools::planner::Planning;
 use althar_rt_place::agents::services::AgentServices;
@@ -17,6 +17,7 @@ use althar_rt_read::{Connection, Queries, Reading};
 use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_store::items::{AltharCall, keep_althar_call};
 use althar_rt_store::{ActError, Lane, ReadError};
+use althar_rt_workflow::failed::Failed;
 use althar_rt_workflow::runs::tools::{self as running, RunTools};
 use althar_tools::access::{Access, Turn};
 use althar_tools::catalog::Catalog;
@@ -109,7 +110,17 @@ impl Host for Served {
 /// The runtime's words for what failed under a tool, as a window hears them.
 fn worded(error: ActError) -> Fault {
     let message = Some(error.to_string());
-    match act_failed("an agent's tool")(error) {
+    said_of(act_failed("an agent's tool")(error), message)
+}
+
+/// The same, for what of a task's change didn't go.
+pub fn change_worded(error: Failed) -> Fault {
+    let message = Some(error.to_string());
+    said_of(change_failed("an agent's tool")(error), message)
+}
+
+fn said_of(failed: CallFailed, message: Option<String>) -> Fault {
+    match failed {
         CallFailed::Fail(said) => Fault {
             kind: said.reason,
             words: Some(said.message),

@@ -142,6 +142,12 @@ fn card(row: &ItemRow, mut kept: Value) -> Option<ThreadItem> {
             }
         }
     }
+    // Nor what a card's move is made with: the person presses it as it reads.
+    if row.kind == "task_ask" {
+        for key in ["heads", "attentionId", "answer"] {
+            content.remove(key);
+        }
+    }
     decoded(Some(&said_as(row, kept)))
 }
 
