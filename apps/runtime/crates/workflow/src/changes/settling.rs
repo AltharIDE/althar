@@ -38,7 +38,7 @@ pub fn latest_of(changes: &[Snapshot]) -> Vec<&Snapshot> {
 }
 
 /// `1 commit`, `2 commits`.
-fn counted(count: usize, one: &str) -> String {
+pub(super) fn counted(count: usize, one: &str) -> String {
     match count {
         1 => format!("1 {one}"),
         _ => format!("{count} {one}s"),
@@ -95,7 +95,7 @@ fn working(connection: &Connection, task_id: &str) -> Result<bool, ReadError> {
 
 /// What is still to go before a task is done, in the words its thread says it.
 #[derive(Default)]
-struct Left {
+pub(super) struct Left {
     /// The latest pull requests not merged, by name; each with its repository, among several.
     open: Vec<String>,
     /// The repositories with none whose branch isn't in their default branch.
@@ -107,6 +107,11 @@ struct Left {
 }
 
 impl Left {
+    /// Whether nothing is to go but commits after a merged one.
+    pub fn is_after_alone(&self) -> bool {
+        self.open.is_empty() && self.unmerged.is_empty() && self.astray.is_empty()
+    }
+
     fn line(&self) -> Option<String> {
         let mut parts = Vec::new();
         match self.open.as_slice() {
@@ -172,6 +177,8 @@ struct Settling {
     project_id: String,
     thread_id: String,
     here: Option<Here>,
+    /// Who settles it.
+    actor_id: String,
 }
 
 impl Settling {
@@ -197,7 +204,7 @@ impl Listening {
     /// repository with none is merged where its branch's head is in its default branch, here or as its remote has it: one the
     /// task changed nothing in, started from the remote's, is merged though this computer's own copy is behind. What can't be
     /// read says nothing of it, and fails this: nothing is done on what isn't known.
-    async fn left_of(&self, task_id: &str) -> Result<(Left, bool), Failed> {
+    pub(super) async fn left_of(&self, task_id: &str) -> Result<(Left, bool), Failed> {
         let (task, device) = (task_id.to_owned(), self.instance.device_id.clone());
         let (repositories, seen) = self
             .read(move |connection| {
@@ -260,13 +267,15 @@ impl Listening {
     /// commits after a merged one, which a new pull request takes (ADR-034). Not done yet, what is still open is said in the
     /// thread.
     pub(super) async fn settle_if_done(&self, task_id: &str) -> Result<(), Failed> {
-        self.settle_as(task_id, None).await
+        self.settle_as(task_id, None, &self.instance.system_id)
+            .await
     }
 
     /// The same once the person merged it here, which its thread says first, whatever is left of it: said and settled in one
     /// piece, or, where what is left can't be read, said alone.
     pub(super) async fn settle_merged_here(&self, task_id: &str, here: Here) -> Result<(), Failed> {
-        let settled = self.settle_as(task_id, Some(here.clone())).await;
+        let settled = self.settle_as(task_id, Some(here.clone()), &self.instance.person_id);
+        let settled = settled.await;
         if settled.is_err() {
             let task = task_id.to_owned();
             let saying = move |writing: &Writing<'_>| {
@@ -282,7 +291,13 @@ impl Listening {
         settled
     }
 
-    async fn settle_as(&self, task_id: &str, here: Option<Here>) -> Result<(), Failed> {
+    /// The same as the actor said does it.
+    pub(super) async fn settle_as(
+        &self,
+        task_id: &str,
+        here: Option<Here>,
+        actor_id: &str,
+    ) -> Result<(), Failed> {
         let task = task_id.to_owned();
         let standing: Option<(String, String, String, bool)> = self
             .read(move |connection| {
@@ -302,6 +317,7 @@ impl Listening {
             project_id,
             thread_id,
             here,
+            actor_id: actor_id.to_owned(),
         };
         if works {
             return self.touch(of).await;
@@ -341,10 +357,6 @@ impl Listening {
     /// on them.
     async fn settle(&self, of: Settling) -> Result<(), Failed> {
         let (task_id, project_id) = (of.task_id.clone(), of.project_id.clone());
-        let actor = match of.here {
-            Some(_) => self.instance.person_id.clone(),
-            None => self.instance.system_id.clone(),
-        };
         let done = move |writing: &Writing<'_>| {
             let (task, project) = (&of.task_id, &of.project_id);
             of.say_here(writing)?;
@@ -379,7 +391,7 @@ impl Listening {
                         revision,
                         kind: "task.done",
                         payload,
-                        actor_id: &actor,
+                        actor_id: &of.actor_id,
                         command_id: None,
                     })?;
                     done = true;

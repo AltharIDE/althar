@@ -2,10 +2,11 @@
 
 use althar_wire::generated::{
     AttachPullRequestPayload, Attachment, AttachmentKind, ClosePullRequestPayload,
-    ClosePullRequestSuccess, LeaveMergeLinePayload, MarkReadyPayload, MergeHerePayload,
-    MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow, MergeWhenGreenPayload,
-    OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload, RefreshTaskPayload,
-    ReplacePullRequestPayload, RouteShipPayload, ShipPayload, ShipRoute, StopListeningPayload,
+    ClosePullRequestSuccess, LeaveMergeLinePayload, LeaveOutCommitsPayload, MarkReadyPayload,
+    MergeHerePayload, MergeNotePayload, MergeNoteSuccess, MergePayload, MergePayloadHow,
+    MergeWhenGreenPayload, OpenChangePayload, PushBranchPayload, PushHerePayload, PushPayload,
+    RefreshTaskPayload, ReplacePullRequestPayload, RouteShipPayload, ShipPayload, ShipRoute,
+    StopListeningPayload,
 };
 use althar_wire::server::Answered;
 
@@ -30,6 +31,13 @@ pub async fn stop_listening(asked: Commanded<StopListeningPayload>) -> Answered<
     let changes = &asked.services.changes;
     let stopped = changes.stop_listening(asked.cause(), &given.task_id, &given.url);
     stopped.await.map_err(asked.failed())
+}
+
+/// `LeaveOutCommits`.
+pub async fn leave_out_commits(asked: Commanded<LeaveOutCommitsPayload>) -> Answered<()> {
+    let cause = asked.cause();
+    let left = (asked.services.changes).leave_out(cause, asked.payload.task_id);
+    left.await.map_err(change_failed(asked.caller.rules.tag))
 }
 
 /// `OpenChange`.

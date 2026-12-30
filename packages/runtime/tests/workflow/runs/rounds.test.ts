@@ -853,12 +853,14 @@ describe('a task’s first pull request in a repository, and a reported round wi
       assert.strictEqual((yield* taskRow(task.taskId))?.state, 'open')
       assert.isFalse(yield* (yield* Changes).merged(task.taskId))
 
-      // Leaving out wouldn't settle it, so Abandon abandons it, and leaving out leaves nothing out.
+      // Leaving out wouldn't settle it, so Abandon abandons it, and leaving out leaves nothing out, nor lets go of what waits for Ship.
+      yield* sql`UPDATE folders SET held_at = '2026-11-02T08:00:00.000Z' WHERE path = ${api}`
       const actions = (yield* (yield* Queries).thread(task.threadId)).task.actions
       assert.isTrue(actions.includes('abandon') && !actions.includes('leaveOut'))
       yield* (yield* Tasks).leaveOut({ envelope: yield* Runtime.envelope('task.leave_out', {}), taskId: task.taskId })
       assert.strictEqual((yield* taskRow(task.taskId))?.state, 'open')
       assert.isFalse((yield* notices(task.threadId)).some((notice) => notice.title?.startsWith('Abandoned ') === true))
+      assert.strictEqual((yield* sql`SELECT id FROM folders WHERE held_at IS NOT NULL`).length, 1)
       assert.isNotNull((yield* cards(project.projectId))[0]?.unshipped)
     }).pipe(Effect.provide(runtimeWith(github)))
   })

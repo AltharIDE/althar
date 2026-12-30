@@ -48,7 +48,6 @@
     "IssueDevicePairing",
     "JoinChanges",
     "LeaveAfterMerge",
-    "LeaveOutCommits",
     "ListApprovers",
     "ListArtifactsDrawing",
     "ListEditors",
