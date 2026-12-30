@@ -1217,7 +1217,7 @@ describe('a fresh session on a chat', () => {
     { what: 'not in the queue yet as Althar stopped', queued: false },
   ])('gives an answer once after a restart, $what', ({ queued }) => {
     const [kind] = CHATS
-    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'Yes.' }]] })
+    const agent = script({ helper: [[{ say: 'Basil likes the sun.' }], [{ say: 'Yes.' }], [{ say: 'Noted.' }]] })
     const file = database()
     return Effect.gen(function* () {
       const threadId = yield* Effect.scoped(
@@ -1252,14 +1252,16 @@ describe('a fresh session on a chat', () => {
         Effect.gen(function* () {
           const runtime = yield* connected(file, agent)
           yield* runtime.sayAfresh(threadId, 'And the mint?')
-          yield* runtime.answered(threadId, 2)
+          // Told from the queue, where the launch before put it, or this one, which it was still owed: with the person's words,
+          // or, where this launch puts it there just before or after them, in a turn of its own. Once, either way.
+          const told = () => agent.given.slice(1).map(({ prompt }) => prompt)
+          const times = (words: string) => told().join('\n').split(words).length - 1
+          yield* until(Effect.sync(told), () => ['By the south window', 'And the mint?'].every((words) => times(words) > 0))
+          yield* runtime.answered(threadId, agent.given.length)
           yield* runtime.settled
-          played(agent)
-          const prompt = agent.given[1]?.prompt ?? ''
-          assert.lengthOf(agent.given, 2)
-          assert.lengthOf(prompt.split('By the south window'), 2)
-          // From the queue, where the launch before put it, or this one, which it was still owed.
-          assert.notInclude(prompt, '[person answered]')
+          assert.strictEqual(times('By the south window'), 1)
+          assert.isAtMost(told().length, queued ? 1 : 2)
+          assert.notInclude(told().join('\n'), '[person answered]')
         }),
       )
     })
