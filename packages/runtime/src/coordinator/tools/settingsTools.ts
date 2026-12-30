@@ -928,7 +928,11 @@ export class SettingsTools extends Context.Service<
               const store = (yield* RuntimeConfig).skills
               if (store === undefined) return yield* new ToolRefused({ message: 'Skills are off in this Althar.' })
               const sql = yield* SqlClient.SqlClient
+              const { skills } = yield* listSkills(store)
+              const isSo = (id: string, active: boolean) => skills.some((one) => one.id === id && (one.active === true) === active)
               for (const [id, active] of Object.entries((change['skills'] as Record<string, boolean> | undefined) ?? {})) {
+                // Asked beside one that moves: nobody turned it.
+                if (isSo(id, active)) continue
                 const install = yield* setActive(store.root, id, active)
                 // Recorded as the person's own acts on skills are, under the agent's name.
                 const [last] = yield* sql<{ revision: number | null }>`
@@ -1549,13 +1553,29 @@ export class SettingsTools extends Context.Service<
           return { kind: 'lead' as const, taskId: row.byTaskId, title: task?.title ?? null }
         })
 
+      /**
+       * Whether the accounts work would run on are said now as the card said them: a list whose accounts are gone since lets in
+       * every one, though it is the same list.
+       */
+      const accountsAsSaid = (row: ChangeRow, section: Section) =>
+        Effect.gen(function* () {
+          const after = JSON.parse(row.after) as Values
+          if (!('onlyAccounts' in after)) return true
+          const sql = yield* SqlClient.SqlClient
+          const [item] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE id = ${row.itemId}`
+          if (item === undefined) return false
+          const said = (JSON.parse(item.content) as SettingChangeCard).moves.find((move) => move.key === 'onlyAccounts')
+          const now = yield* askedMoves(section, JSON.parse(row.before) as Values, after, [])
+          return stable(now.find((move) => move.key === 'onlyAccounts')?.changes) === stable(said?.changes)
+        })
+
       const answer = (itemId: string, yes: boolean) =>
         Effect.gen(function* () {
           const row = yield* rowOfItem(itemId)
           if (row === undefined || row.state !== 'asked') return
           if (!yes) return yield* settle(row, 'declined', null)
           const { section, projectId, matches } = yield* still(row, 'before')
-          if (section === undefined || projectId === undefined || !matches)
+          if (section === undefined || projectId === undefined || !matches || !(yield* accountsAsSaid(row, section)))
             return yield* settle(row, 'moot', 'It changed since it was asked, so nothing was done.')
           const sql = yield* SqlClient.SqlClient
           const after = JSON.parse(row.after) as Values

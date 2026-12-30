@@ -1852,8 +1852,25 @@
       ]
     },
     "packages/runtime/tests/coordinator/tools/settingsTools.test.ts": {
-      "scenarios": ["packages/runtime-conformance/scenarios/settings.ts", "packages/runtime-conformance/scenarios/rules.ts"],
-      "owed": "Only the settings as the person reads and changes them; the agents' tools, their cards and the changes they made come with sessions (R3)."
+      "rust": [
+        "apps/runtime/crates/coordinator/src/settings/widens.rs",
+        "apps/runtime/crates/coordinator/src/settings/words.rs",
+        "apps/runtime/crates/runtime/tests/settings.rs"
+      ],
+      "scenarios": [
+        "packages/runtime-conformance/scenarios/settings.ts",
+        "packages/runtime-conformance/scenarios/rules.ts",
+        "packages/runtime-conformance/scenarios/coordinatorsSettings.ts"
+      ],
+      "owed": "Workers and automations paused, as an agent reads and changes them, come with workers (R5) and the automations' tools."
+    },
+    "packages/runtime/tests/coordinator/tools/settingWords.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/settings/words.rs"],
+      "vectors": ["apps/runtime/crates/coordinator/tests/vectors/settingWords.json"]
+    },
+    "packages/runtime/tests/coordinator/tools/settingWordsVectors.test.ts": {
+      "rust": ["apps/runtime/crates/coordinator/src/settings/words.rs"],
+      "vectors": ["apps/runtime/crates/coordinator/tests/vectors/settingWords.json"]
     },
     "packages/runtime/tests/workflow/conflicts/conflicts.test.ts": {
       "scenarios": ["packages/runtime-conformance/scenarios/waiting.ts"],
