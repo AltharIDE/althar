@@ -212,6 +212,7 @@ impl Launches {
         };
         let launch = Arc::new(Launch {
             id: asked.id,
+            pid: owned.pid,
             project_id: asked.project_id,
             task_id: asked.task_id,
             runnable_id: asked.kept.id,

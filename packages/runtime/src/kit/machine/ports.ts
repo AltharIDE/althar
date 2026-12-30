@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 
 import { Clock, Effect } from 'effect'
 
@@ -110,24 +111,32 @@ export interface Ran {
   readonly failed: string | null
 }
 
-/** What a command printed, or null where it can't be run or fails: not having it is no reason to stop. */
-const printedRan = (file: string, args: ReadonlyArray<string>): Effect.Effect<{ readonly out: string | null; readonly ran: Ran }> =>
+/** What a command printed and the code it exited with, or null where it can't be run or fails: not having it is no reason to stop. */
+const printedRan = (
+  file: string,
+  args: ReadonlyArray<string>,
+): Effect.Effect<{ readonly out: string | null; readonly code: number | null; readonly ran: Ran }> =>
   Effect.gen(function* () {
     const began = yield* Clock.currentTimeMillis
-    const { out, failed } = yield* Effect.callback<{ readonly out: string | null; readonly failed: string | null }>((resume) => {
+    const { out, code, failed } = yield* Effect.callback<{
+      readonly out: string | null
+      readonly code: number | null
+      readonly failed: string | null
+    }>((resume) => {
       try {
         execFile(file, [...args], { timeout: 10_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
-          if (error === null) return resume(Effect.succeed({ out: stdout, failed: null }))
+          if (error === null) return resume(Effect.succeed({ out: stdout, code: 0, failed: null }))
           // `lsof` exits 1 where it finds nothing. Its time says where it timed out.
-          const kept = typeof error.code === 'number' && stdout !== ''
-          resume(Effect.succeed(kept ? { out: stdout, failed: null } : { out: null, failed: error.message.slice(0, 300) }))
+          const code = typeof error.code === 'number' ? error.code : null
+          const kept = code !== null && stdout !== ''
+          resume(Effect.succeed(kept ? { out: stdout, code, failed: null } : { out: null, code, failed: error.message.slice(0, 300) }))
         })
       } catch (error) {
         // Not allowed to run it, as in a sandbox.
-        resume(Effect.succeed({ out: null, failed: `couldn't run: ${String(error)}` }))
+        resume(Effect.succeed({ out: null, code: null, failed: `couldn't run: ${String(error)}` }))
       }
     })
-    return { out, ran: { command: file, ms: (yield* Clock.currentTimeMillis) - began, failed } }
+    return { out, code, ran: { command: file, ms: (yield* Clock.currentTimeMillis) - began, failed } }
   })
 
 /** What a command printed; null where it gave nothing for not running. */
@@ -170,17 +179,22 @@ const listenersRan = (windows: boolean): Effect.Effect<{ readonly listening: Rea
     return { listening: listenersOfSs(ss.out ?? ''), ran: [lsof.ran, ss.ran] }
   })
 
-/** The processes that hold a file open: the one a background command's output goes to is held by its shell. Nothing where `lsof` can't say. */
-export const holding = (path: string): Effect.Effect<ReadonlyArray<number>> =>
+/**
+ * The processes that hold a file open: the one a background command's output goes to is held by its shell. Null where `lsof`
+ * can't say, as on Windows or a computer without it.
+ */
+export const holding = (path: string): Effect.Effect<ReadonlyArray<number> | null> =>
   process.platform === 'win32'
-    ? Effect.succeed([])
-    : printed('lsof', ['-t', '--', path]).pipe(
-        Effect.map((out) =>
-          (out ?? '')
+    ? Effect.succeed(null)
+    : printedRan('lsof', ['-t', '--', path]).pipe(
+        Effect.map(({ out, code }) => {
+          const pids = (out ?? '')
             .split('\n')
             .filter((line) => /^\d+$/.test(line.trim()))
-            .map(Number),
-        ),
+            .map(Number)
+          // It exits 1 where nothing holds the file, and where there is none to look at.
+          return pids.length > 0 || ((code === 0 || code === 1) && existsSync(path)) ? pids : null
+        }),
       )
 
 /**

@@ -51,9 +51,15 @@ fn changed(what: Option<ChangedSinceSeenWhat>) -> Failed {
     ErrorCode::ChangedSinceSeen { what }.into()
 }
 
-/// What a push replaced, for the record.
-struct Forced<'a> {
-    replaced: &'a str,
+/// What a push was, for the record and for its lead.
+#[derive(Clone, Copy)]
+enum Sent<'a> {
+    /// The person's, or their Ship's: what the lead asked them to push, it hears.
+    Asked,
+    /// One that replaced this commit there, as the person confirmed.
+    Forced { replaced: &'a str },
+    /// Althar's own, as the lead's turn ended: its lead isn't told, and reads it on the pull request.
+    ByAlthar,
 }
 
 impl Listening {
@@ -205,7 +211,7 @@ impl Listening {
             }
             .into());
         }
-        self.push_up(task_id, &of, seen).await
+        self.push_up(task_id, &of, seen, Sent::Asked).await
     }
 
     /// Pushes a commit of the task's branch to one of its open pull requests as Ship does, past what holds it: taken out of its
@@ -218,11 +224,34 @@ impl Listening {
     ) -> Result<(), Failed> {
         self.out_of_queue(task_id, url).await?;
         let of = self.pushing_to(task_id, Some(url)).await?;
-        self.push_up(task_id, &of, head).await
+        self.push_up(task_id, &of, head, Sent::Asked).await
+    }
+
+    /// Pushes a commit its lead left on the task's branch to one of its open pull requests, as Althar's own: whether it went, as
+    /// what the person's turns committed waits for Ship.
+    pub(super) async fn push_own(
+        &self,
+        task_id: &str,
+        head: &str,
+        url: &str,
+    ) -> Result<bool, Failed> {
+        self.hold_before_push(task_id).await?;
+        let of = self.pushing_to(task_id, Some(url)).await?;
+        if of.folder.held_at.is_some() {
+            return Ok(false);
+        }
+        self.push_up(task_id, &of, head, Sent::ByAlthar).await?;
+        Ok(true)
     }
 
     /// Sends what was seen of a branch, credited, to its pull request, as a plain push, and keeps that it went.
-    async fn push_up(&self, task_id: &str, of: &Pushing, seen: &str) -> Result<(), Failed> {
+    async fn push_up(
+        &self,
+        task_id: &str,
+        of: &Pushing,
+        seen: &str,
+        by: Sent<'_>,
+    ) -> Result<(), Failed> {
         let path = of.folder.path.as_path();
         let tip = self.tip_before_push(of).await?;
         let (tip, [sent, last]) = (tip.as_deref(), of.known());
@@ -250,7 +279,7 @@ impl Listening {
         }
         pushed.map_err(|failed| PushRefused::of(of.on.seen.name(), &failed, None))?;
         credited.settle().await;
-        self.pushed_to(task_id, of, seen, &credited.head, None)
+        self.pushed_to(task_id, of, [seen, &credited.head], by)
             .await
     }
 
@@ -303,8 +332,8 @@ impl Listening {
             false => PushRefused::of(&to, &failed, None),
         })?;
         credited.settle().await;
-        let forced = Some(Forced { replaced: replaces });
-        self.pushed_to(task_id, &of, seen, &credited.head, forced)
+        let forced = Sent::Forced { replaced: replaces };
+        self.pushed_to(task_id, &of, [seen, &credited.head], forced)
             .await
     }
 
@@ -322,9 +351,8 @@ impl Listening {
         &self,
         task_id: &str,
         of: &Pushing,
-        seen: &str,
-        head: &str,
-        forced: Option<Forced<'_>>,
+        [seen, head]: [&str; 2],
+        by: Sent<'_>,
     ) -> Result<(), Failed> {
         let (link, snapshot) = (&of.on.link, &of.on.seen);
         let path = of.folder.path.as_path();
@@ -335,7 +363,9 @@ impl Listening {
             tracing::warn!(%error, "Could not read what the lead asked to push");
             Vec::new()
         });
-        if let Err(error) = self.tell_pushed(link, &went).await {
+        if !matches!(by, Sent::ByAlthar)
+            && let Err(error) = self.tell_pushed(link, &went).await
+        {
             tracing::warn!(%error, "Could not tell the lead what was pushed");
         }
         let went: Vec<String> = went.into_iter().map(|asked| asked.id).collect();
@@ -344,7 +374,10 @@ impl Listening {
             self.instance.system_id.clone(),
             self.instance.person_id.clone(),
         );
-        let forced = forced.map(|forced| forced.replaced.to_owned());
+        let forced = match by {
+            Sent::Forced { replaced } => Some(replaced.to_owned()),
+            _ => None,
+        };
         let keeping = move |writing: &Writing<'_>| {
             if let Some(replaced) = &forced {
                 let set = set!("external_links"; "updated_at" => writing.timestamp()?);

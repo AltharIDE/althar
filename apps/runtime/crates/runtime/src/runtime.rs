@@ -40,6 +40,7 @@ use althar_rt_place::worktrees::local::{self, Local};
 use althar_rt_place::worktrees::repair::{self, Mends, WorktreeRepair};
 use althar_rt_place::worktrees::room::Room;
 use althar_rt_read::card_watcher::watch_cards;
+use althar_rt_read::load::{self, MachineLoad, ThisComputer};
 use althar_rt_read::{Queries, Reading, feed, finder};
 use althar_rt_sessions::sessions::Sessions;
 use althar_rt_sessions::sessions::beside::Later;
@@ -154,6 +155,7 @@ impl Runtime {
             clock,
             random,
             machine,
+            pressure,
             connectivity,
             ..
         } = ground;
@@ -207,8 +209,7 @@ impl Runtime {
             minding: reading.minding.clone(),
             agents: Arc::new(later.clone()),
             gives: LEADS_RUN,
-            // How hard the computer works isn't read here yet.
-            pressure: None,
+            pressure,
         });
         // What an earlier launch was in the middle of, settled before the feed is listened to and anyone is answered.
         settle_cut_short(&git, &ledger, &launch.instance).await?;
@@ -388,6 +389,18 @@ impl Runtime {
             scope: scope.child(),
         })
         .await;
+        let runs = launches.clone();
+        let load = MachineLoad::begin(load::Parts {
+            reads: reads.clone(),
+            launch_id: launch.id.clone(),
+            agents: credited.clone(),
+            runs: Arc::new(move || runs.running()),
+            computer: Arc::new(ThisComputer),
+            app: app(),
+            clock: background.clock().clone(),
+            background: background.clone(),
+            scope: scope.child(),
+        });
         let terminals = Terminals::begin(terminals::Parts {
             places: Arc::new(launches.clone()),
             opens: Arc::new(Computers),
@@ -557,6 +570,7 @@ impl Runtime {
             folders,
             going,
             launches,
+            load,
             terminals,
             previews: PreviewSockets::new(background.clone(), scope.child()),
             fetches,
@@ -606,6 +620,11 @@ impl Runtime {
     #[cfg(feature = "testing")]
     pub(crate) fn projects(&self) -> &Projects {
         &self.api.0.projects
+    }
+
+    /// How hard the computer works, read on its own while the app says the meter is on.
+    pub fn load(&self) -> &MachineLoad {
+        &self.api.0.load
     }
 
     /// What follows from what ends in it, owed and given by name.
@@ -678,4 +697,14 @@ impl Runtime {
             served.await
         }
     }
+}
+
+/// The app that started this program, which Althar itself is on the load meter, with what it started; none on Windows, where
+/// no process is read for it.
+fn app() -> Option<u32> {
+    #[cfg(unix)]
+    let app = Some(std::os::unix::process::parent_id());
+    #[cfg(not(unix))]
+    let app = None;
+    app
 }

@@ -83,6 +83,7 @@ impl Listening {
         let waiting = self
             .read(move |connection| waiting(connection, &task, &url))
             .await?;
+        let mut over = false;
         for one in waiting {
             let into = merged.target().map(str::to_owned).or(one.toward.clone());
             let into = into.unwrap_or_else(|| "main".to_owned());
@@ -112,7 +113,7 @@ impl Listening {
             };
             let (link, system) = (link.clone(), self.instance.system_id.clone());
             let url = merged.url().to_owned();
-            let over = move |writing: &Writing<'_>| {
+            let letting_go = move |writing: &Writing<'_>| {
                 let waits = set!("folders"; "waits_for" => None::<String>);
                 let revision = writing.change(&one.id, &waits)?;
                 writing.record(&Fact {
@@ -129,7 +130,11 @@ impl Listening {
                 show(writing, &link, &line(said))?;
                 touch_card(writing, &link.task_id)
             };
-            self.ledger.write(None, over).await?;
+            self.ledger.write(None, letting_go).await?;
+            over = true;
+        }
+        if over && let Err(error) = Box::pin(self.push_left(&link.task_id, false)).await {
+            tracing::warn!(%error, "Could not push what came in with a merged change");
         }
         Ok(())
     }

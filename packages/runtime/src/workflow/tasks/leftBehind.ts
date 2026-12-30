@@ -11,7 +11,7 @@ import { Launches } from '../../workspace/launches/launches'
 import { ALTHAR, type Listed, listProcesses, marksOf, ownersOf, RUN, sameProcess, WORKER, workIn } from '../../kit/machine/machine'
 import { stopSetups } from '../../workspace/launches/settingUp'
 import { Sessions } from '../../sessions/sessions'
-import { stopProcesses } from '../../kit/machine/stopping'
+import { seenIn, stopProcesses } from '../../kit/machine/stopping'
 import { addItem } from '../../store/threads/threads'
 import { MERGE_REVIEW } from '../../workspace/worktrees/reviewCopy'
 
@@ -163,7 +163,7 @@ export class LeftBehind extends Context.Service<
           const current = yield* listProcesses()
           const stillThere = [...pids].filter((pid) => sameProcess(listing.get(pid), current?.get(pid)))
           if (stillThere.length > 0) yield* Effect.logInfo('Stopping unowned processes', { pids: stillThere })
-          return yield* stopProcesses(stillThere)
+          return yield* stopProcesses(seenIn(listing, stillThere))
         })
 
       /** Waits for the agent on the thread to end its turn, up to `TURN_ENDS`. */

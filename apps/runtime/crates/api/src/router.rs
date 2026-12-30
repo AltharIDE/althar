@@ -106,11 +106,14 @@ macro_rules! served {
 served! {
     answer GetConnectionInfo => devices::connection_info;
     answer Status => workspace::status;
+    answer GetLoad => workspace::get_load;
     answer ListProjects => home::list_projects;
     answer GetHome => home::get_home;
     answer GetBoard => home::get_board;
     answer GetOlderSettled => home::get_older_settled;
     answer GetThread => threads::get_thread;
+    answer GetCoordinator => threads::get_coordinator;
+    answer ListAgentCommands => threads::list_agent_commands;
     answer GetThreadItem => threads::get_thread_item;
     answer GetThreadItems => threads::get_thread_items;
     answer ReadOutput => threads::read_output;
@@ -229,6 +232,7 @@ served! {
     command ClearView => keeps::clear_view;
     command ShowEarlier => keeps::show_earlier;
     command UndoClearView => keeps::undo_clear_view;
+    command ForgetConversation => keeps::forget_conversation;
     command EditPreset => presets::edit_preset;
     command SavePreset gives("name") => presets::save_preset;
     command TunePreset => presets::tune_preset;
@@ -324,6 +328,7 @@ served! {
     command SetEffort => models::set_effort;
     command SetAgent => models::set_agent;
     command SetAgentOff => models::set_agent_off;
+    command KeepTheModel => models::keep_the_model;
     command UndoTheModelMove => models::undo_the_model_move;
     answer GetAgentCatalog => models::get_agent_catalog;
     command InstallAgent => models::install_agent;
@@ -356,6 +361,9 @@ served! {
     command SetThreadGoal gives("revision", "objective", "status", "rounds", "roundLimit", "progress", "detail", "waiting", "setBy") => goals::set_thread_goal;
     command TryAgain => sessions::try_again;
     command CompactContext => sessions::compact_context;
+    command StopBackground => runs::stop_background;
+    command ClearBackground => runs::clear_background;
+    answer ReadBackgroundOutput => runs::read_background_output;
     command Answer => sessions::answer;
     command AnswerQuestion => sessions::answer_question;
     stream Watch => workspace::watch;

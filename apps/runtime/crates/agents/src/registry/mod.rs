@@ -653,18 +653,23 @@ impl Agent {
         let Some(way) = self.entry.skills_kept_in else {
             return Vec::new();
         };
+        // Where its own variable says, else under the home folder.
+        let kept = |variable: &str, own: &str| match at.env.get(variable) {
+            Some(set) if !set.is_empty() => join(system, &[set, "skills"]),
+            _ => join(system, &[&at.home, own, "skills"]),
+        };
         let (own, mut folders) = match way {
-            ways::SkillsKeptIn::ClaudeCode => (".claude", Vec::new()),
+            ways::SkillsKeptIn::ClaudeCode => {
+                (".claude", vec![kept("CLAUDE_CONFIG_DIR", ".claude")])
+            }
             ways::SkillsKeptIn::Codex => (
                 ".agents",
-                vec![join(system, &[&at.home, ".agents", "skills"])],
+                vec![
+                    join(system, &[&at.home, ".agents", "skills"]),
+                    kept("CODEX_HOME", ".codex"),
+                ],
             ),
         };
-        let home = self
-            .entry
-            .home
-            .usual(&self.here.computer, &at.env, &at.home);
-        folders.push(join(system, &[&home, "skills"]));
         let project = own_tools::up_to_repository(system, &at.cwd);
         folders.extend(
             project

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import { CommandEnvelope } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { holds, scenarios, serverSeen } from '@althar/provider-adapters/testing'
+import { holds, scenarios, script, serverSeen } from '@althar/provider-adapters/testing'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { SqlClient } from 'effect/sql'
@@ -1017,6 +1017,38 @@ describe('sessions', () => {
         assert.strictEqual(serving?.name, 'Start the dev server')
         yield* sessions.stopBackground(created.threadId, serving?.id ?? '')
       }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { serving: (look) => void looks.push(look) })))))
+    })
+
+    it.live(
+      'keeps one its agent says it didn’t stop, and says so: with no file its output goes to, only its agent can say it has gone',
+      () => {
+        const agent = script({ lead: [[{ serve: 'kept' }, { say: 'It serves.' }]] })
+        return Effect.gen(function* () {
+          const sessions = yield* Sessions
+          const { task: created } = yield* task()
+          yield* begin(created.threadId, 'claude-code')
+          yield* say(created.threadId, 'Serve it')
+          yield* ended(created.threadId, 1)
+          const [left] = yield* until(shown(created.threadId), (all) => all.length === 1)
+          const refused = yield* Effect.flip(sessions.stopBackground(created.threadId, left?.id ?? ''))
+          assert.strictEqual(refused.message, 'The agent didn’t stop it. It may still be running.')
+          assert.lengthOf(yield* shown(created.threadId), 1)
+        }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', { script: agent })))))
+      },
+    )
+
+    it.live.skipIf(process.platform === 'win32')('lets one go that its agent says it didn’t stop, once its processes are stopped', () => {
+      const agent = script({ lead: [[{ serve: 'apart-kept' }, { say: 'It serves.' }]] })
+      return Effect.gen(function* () {
+        const sessions = yield* Sessions
+        const { task: created } = yield* task()
+        yield* begin(created.threadId, 'claude-code')
+        yield* say(created.threadId, 'Serve it')
+        yield* ended(created.threadId, 1)
+        const [left] = yield* until(shown(created.threadId), (all) => all.length === 1)
+        yield* sessions.stopBackground(created.threadId, left?.id ?? '')
+        assert.lengthOf(yield* shown(created.threadId), 0)
+      }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', { script: agent })))))
     })
 
     it.live('finds a silent server in the agent’s tree that was already listening when the agent reported it', () =>

@@ -84,7 +84,7 @@ export const waiting: ReadonlyArray<Scenario> = [
     ],
   },
   {
-    name: 'a lead’s move for a small change taken back',
+    name: 'a lead’s move for a small change taken back, and the model it had kept',
     seed: 'waiting',
     steps: [
       { call: 'ListProjects', keep: 'listed' },
@@ -93,6 +93,9 @@ export const waiting: ReadonlyArray<Scenario> = [
       { call: 'UndoTheModelMove', with: { itemId: WAITING.moved }, command: 'back' },
       { call: 'UndoTheModelMove', with: { itemId: WAITING.moved }, as: 'device' },
       { call: 'UndoTheModelMove', with: { itemId: 'item_gone' }, refused: true },
+      { call: 'KeepTheModel', with: { itemId: WAITING.moved }, command: 'kept' },
+      { call: 'KeepTheModel', with: { itemId: WAITING.moved }, command: 'kept' },
+      { call: 'KeepTheModel', with: { itemId: 'item_gone' }, refused: true },
     ],
   },
   {

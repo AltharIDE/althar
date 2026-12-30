@@ -12,9 +12,10 @@ use althar_rt_store::Lane;
 use althar_wire::API_VERSION;
 use althar_wire::generated::{
     ErrorCodeSnapshotRequiredWhy, FeedPosition, HeardEvent, HeardEventChanged,
-    HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent,
+    HeardEventSnapshotRequired, HeardEventSnapshotRequiredWhy as Why, HeardLiveLaneEvent, Load,
     ObjectsWanted, Status, StatusPayload, WatchFromPayload, WatchLivePayload, WatchPayload,
 };
+use althar_wire::rpc::NoPayload;
 use althar_wire::server::{Answered, Failure};
 use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::watch;
@@ -37,6 +38,12 @@ pub async fn status((services, _, payload): Asked<StatusPayload>) -> Answered<St
         agents: services.agents.status(payload.recheck == Some(true)).await,
         extra: Default::default(),
     })
+}
+
+/// `GetLoad`: how hard this computer works now, and Althar's work's part.
+pub async fn get_load((services, _, _): Asked<NoPayload>) -> Answered<Load> {
+    let load = services.load.now().await.map_err(read_failed("GetLoad"))?;
+    Ok(Arc::unwrap_or_clone(load))
 }
 
 /// `WatchLive`: what is happening now, beside the record: its own request, so neither it nor the logs' watch waits for the

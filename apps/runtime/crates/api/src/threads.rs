@@ -1,4 +1,5 @@
-//! The `threads` area's reads of a thread and of its items (packages/runtime/src/api/threads.ts), and the `collections` area's one call
+//! The `threads` area's reads of a thread and of its items (packages/runtime/src/api/threads.ts), the `coordinator` area's of a
+//! coordinator's (packages/runtime/src/api/coordinator.ts), and the `collections` area's one call
 //! (packages/runtime/src/api/collections.ts): how a window opens on what it shows, and keeps it.
 
 use std::collections::HashSet;
@@ -12,28 +13,26 @@ use althar_rt_read::collections;
 use althar_rt_read::files::{self, Asking};
 use althar_rt_read::items::item_shown;
 use althar_rt_read::output;
+use althar_rt_read::thread::commands::agent_commands;
 use althar_rt_read::thread::spending::Paying;
-use althar_rt_read::thread::{Beside, gallery, page, thread};
+use althar_rt_read::thread::{Beside, coordinator, gallery, page, thread};
 use althar_rt_store::ReadError;
 use althar_wire::generated::{
-    CollectionsRead, FilePiece, GetCollectionsPayload, GetThreadItemPayload, GetThreadItemsPayload,
-    GetThreadPayload, OutputText, ReadCanvasPiecePayload, ReadFilePiecePayload, ReadOutputPayload,
-    ThreadItem, ThreadSnapshot,
+    AgentCommands, CollectionsRead, CoordinatorSnapshot, FilePiece, GetCollectionsPayload,
+    GetCoordinatorPayload, GetThreadItemPayload, GetThreadItemsPayload, GetThreadPayload,
+    ListAgentCommandsPayload, OutputText, ReadCanvasPiecePayload, ReadFilePiecePayload,
+    ReadOutputPayload, ThreadItem, ThreadSnapshot,
 };
 use althar_wire::server::Answered;
 
 use crate::errors::{act_failed, read_failed};
 use crate::held::HeldHere;
-use crate::{Asked, lane};
+use crate::{Asked, Services, lane};
 
-/// `GetThread`. A page of what came earlier says no places: a client watches from the latest.
-///
-/// Asked to read past what is kept (`fresh`), the files its task changed are read from git again. Where its task's branches stand on their remotes is still what git and Althar's own pushes noted, as no remote is asked.
-pub async fn get_thread(
-    (services, caller, payload): Asked<GetThreadPayload>,
-) -> Answered<ThreadSnapshot> {
+/// What a thread is read with, beside the record.
+fn beside(services: &Services) -> Beside {
     let agents = &services.agents;
-    let beside = Beside {
+    Beside {
         paying: Paying {
             agents: agents.base.agents.clone(),
             plan_usage: agents.plan_usage.clone(),
@@ -41,7 +40,49 @@ pub async fn get_thread(
         },
         limits: agents.limits.clone(),
         held: Arc::new(HeldHere(services.sessions.clone())),
+    }
+}
+
+/// `GetCoordinator`: with every run in the project, the tasks' too, as the coordinator's screen is the project's.
+pub async fn get_coordinator(
+    (services, caller, payload): Asked<GetCoordinatorPayload>,
+) -> Answered<CoordinatorSnapshot> {
+    let (beside, lane) = (beside(&services), lane(&caller));
+    let asking = page::Asking {
+        before: payload.before,
+        limit: payload.limit,
+        ..Default::default()
     };
+    let opened = coordinator(&services.queries, lane, &beside, payload.project_id, asking);
+    let mut opened = opened.await.map_err(act_failed("GetCoordinator"))?;
+    let runs = services.launches.of_project(&opened.project.id);
+    opened.launches = runs.iter().map(wire_of).collect();
+    Ok(opened)
+}
+
+/// `ListAgentCommands`: what the composer's `/` lists of an agent on a thread, before it starts there too.
+pub async fn list_agent_commands(
+    (services, caller, payload): Asked<ListAgentCommandsPayload>,
+) -> Answered<AgentCommands> {
+    let ListAgentCommandsPayload {
+        thread_id,
+        agent_id,
+        ..
+    } = payload;
+    let started = HeldHere(services.sessions.clone()).started(&thread_id, &agent_id);
+    let (queries, agents) = (&services.queries, &services.agents);
+    let of = (thread_id, agent_id.as_str());
+    let listed = agent_commands(queries, lane(&caller), agents, of, started).await;
+    listed.map_err(read_failed("ListAgentCommands"))
+}
+
+/// `GetThread`. A page of what came earlier says no places: a client watches from the latest.
+///
+/// Asked to read past what is kept (`fresh`), the files its task changed are read from git again. Where its task's branches stand on their remotes is still what git and Althar's own pushes noted, as no remote is asked.
+pub async fn get_thread(
+    (services, caller, payload): Asked<GetThreadPayload>,
+) -> Answered<ThreadSnapshot> {
+    let beside = beside(&services);
     let asking = page::Asking {
         before: payload.before,
         limit: payload.limit,

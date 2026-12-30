@@ -12,6 +12,15 @@ export type Step = Scenario['steps'][number]
 /** A project's coordinator, its thread watched. */
 export const opened: ReadonlyArray<Step> = [{ call: 'ListProjects', keep: 'listed' }, { watch: [coordinator] }]
 
+/**
+ * The card of its task that was set aside, said once already as it moves: the TypeScript says one nothing moved yet once more
+ * as a thread first opens on it, as it was.
+ */
+export const cardSaid: ReadonlyArray<Step> = [
+  { call: 'GetBoard', with: { projectId: '$listed.projects.1.id' }, keep: 'board' },
+  { call: 'RenameTask', with: { taskId: '$board.tasks.2.taskId', title: 'Import the old ledger' } },
+]
+
 export const said = (body: string): Step => ({ call: 'Send', with: { threadId: coordinator, body, disposition: 'after_current' } })
 
 /** Said while a turn runs, which goes on. */
@@ -54,6 +63,20 @@ export const turns: ReadonlyArray<Scenario> = [
       { call: 'UndoTurn', with: { itemId: '$last.said' }, refused: true },
       { call: 'UndoTurn', with: { itemId: 'item_missing' }, refused: true },
       said('Are they still?'),
+      goesBy,
+    ],
+  },
+  {
+    name: 'how hard this computer works, and whose work an agent on it is',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Reading.' }, { steered: 'takes' }]] },
+    steps: [
+      { call: 'GetLoad' },
+      ...opened,
+      said('Look at the ledger'),
+      works,
+      { call: 'GetLoad', during: true },
+      { call: 'Interrupt', with: { threadId: coordinator } },
       goesBy,
     ],
   },
@@ -261,6 +284,53 @@ export const turns: ReadonlyArray<Scenario> = [
     seed: 'opened',
     turns: { coordinator: [[{ serve: true }, { say: 'It runs.' }], [{ say: 'It still does.' }]] },
     steps: [...opened, said('Serve it'), goesBy, said('Does it run?'), goesBy, { call: 'StopSession', with: { threadId: coordinator } }],
+  },
+  {
+    name: 'a command a coordinator left running, read and stopped by the person',
+    seed: 'opened',
+    turns: { coordinator: [[{ serve: true }, { say: 'It runs.' }]] },
+    steps: [
+      ...opened,
+      ...cardSaid,
+      said('Serve it'),
+      goesBy,
+      { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-2' }, refused: true },
+      { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id' } },
+      // Only one that ended is cleared.
+      { call: 'ClearBackground', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'StopBackground', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'ReadBackgroundOutput', with: { threadId: coordinator, id: 'bg-1' }, refused: true },
+      { call: 'StopBackground', with: { threadId: coordinator, id: 'bg-1' } },
+      { call: 'StopBackground', with: { threadId: 'thr_missing', id: 'bg-1' } },
+      { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id' } },
+    ],
+  },
+  {
+    name: 'a coordinator’s conversation forgotten, with its session, and with what waits for the next',
+    seed: 'opened',
+    turns: { coordinator: [[{ say: 'Amounts are in cents.' }], [{ say: 'Good morning.' }]] },
+    steps: [
+      ...opened,
+      ...cardSaid,
+      { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'codex' } },
+      // Nothing said, there is nothing to forget.
+      { call: 'ForgetConversation', with: { threadId: coordinator } },
+      said('What are amounts in?'),
+      goesBy,
+      { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id' } },
+      { call: 'ForgetConversation', with: { threadId: coordinator } },
+      { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id' } },
+      said('Hello'),
+      goesBy,
+      { call: 'GetCoordinator', with: { projectId: '$listed.projects.1.id', limit: 2 } },
+      { call: 'GetCoordinator', with: { projectId: 'proj_missing' }, refused: true },
+      { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'codex' } },
+      { call: 'ListAgentCommands', with: { threadId: coordinator, agentId: 'claude-code' } },
+      { call: 'ForgetConversation', with: { threadId: '$listed.projects.0.coordinatorThreadId' } },
+      { call: 'ForgetConversation', with: { threadId: 'thr_missing' }, refused: true },
+    ],
   },
   {
     // With no turns written, the fake plays the scenario its prompt names.

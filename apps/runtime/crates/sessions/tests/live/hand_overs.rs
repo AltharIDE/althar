@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use althar_kit::background::Latch;
 use althar_rt_sessions::input::batches::INPUT_QUIET;
+use althar_rt_sessions::lead_choice::LeadChoice;
 use althar_rt_sessions::sessions::leading::{Leads, Pick};
 use althar_rt_sessions::sessions::ports::{Onward, Route};
 use althar_rt_sessions::sessions::sending::Message;
@@ -111,6 +112,42 @@ async fn a_switch_gives_the_thread_to_the_new_agent_with_what_was_said_and_what_
     assert_eq!(runtime.script.played().prompts.len(), 3);
     assert_eq!(runtime.asked_with(2, "Take it from here"), 1);
     assert!(runtime.asked_with(2, "Codex") > 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_given_replaces_the_one_picked_and_takes_the_thread_with_the_next_message() {
+    let runtime = led(&Arc::default()).await;
+    let sessions = runtime.sessions().clone();
+    let lead = |agent_id: &str, model: Option<&str>| LeadChoice {
+        agent_id: agent_id.to_owned(),
+        model: model.map(str::to_owned),
+        effort: None,
+    };
+    let given = sessions.lead_by("thr_elsewhere", lead("codex", None)).await;
+    assert_eq!(given.unwrap(), None, "no session is on it");
+    runtime
+        .picks(pick(Some("claude-code"), Some("small")))
+        .await;
+    let given = sessions.lead_by(THREAD, lead("codex", None)).await;
+    assert_eq!(given.unwrap(), Some(Leads::Now), "it leads already");
+    let given = sessions
+        .lead_by(THREAD, lead("claude-code", Some("large")))
+        .await;
+    assert_eq!(given.unwrap(), Some(Leads::Next));
+    assert_eq!(
+        runtime.rows(CHOICES),
+        r#"[["claude-code","small","claude-code",null],[null,null,"codex",null],["claude-code","large","claude-code",null]]"#
+    );
+    runtime.script.then("lead", json!([{ "say": "Mine now." }]));
+    runtime.say("Fix it").await;
+    runtime.turns(2).await;
+    let on: Vec<Vec<serde_json::Value>> = serde_json::from_str(&runtime.rows(RUNS_ON)).unwrap();
+    let on: Vec<_> = on.iter().map(|row| &row[..3]).collect();
+    assert_eq!(on.len(), 2, "{on:?}");
+    assert_eq!(
+        on[1],
+        [json!("claude-code"), json!("active"), json!("large")]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

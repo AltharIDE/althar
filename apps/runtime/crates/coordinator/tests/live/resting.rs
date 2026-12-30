@@ -1,7 +1,6 @@
 //! A coordinator that rests is let go of, and what is said to it next starts it again (packages/runtime/tests/coordinator/
 //! coordinatorIdle.test.ts): its words kept, and given once, however far its end had come as they were said.
 
-use std::process::Command;
 use std::time::Duration;
 
 use althar_record::Envelope;
@@ -11,7 +10,7 @@ use futures_util::future::join;
 use serde_json::json;
 use tokio::time::timeout;
 
-use crate::support::{COORDINATOR, Runtime, runs, until};
+use crate::support::{COORDINATOR, Runtime, runs, signal, until};
 use crate::{coordinators, hello};
 
 const SESSIONS: &str = "SELECT state FROM provider_sessions ORDER BY rowid";
@@ -64,12 +63,6 @@ fn news(runtime: &Runtime, body: &str) -> Message {
         news: true,
         ..Message::of(envelope, COORDINATOR, body)
     }
-}
-
-fn signal(pid: u32, signal: &str) {
-    let pid = pid.to_string();
-    let sent = Command::new("kill").args([signal, &pid]).status();
-    assert!(sent.unwrap().success());
 }
 
 /// One on its way out as it rested, whose agent hasn't gone yet.

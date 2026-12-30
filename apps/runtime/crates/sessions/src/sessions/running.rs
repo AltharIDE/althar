@@ -1,7 +1,7 @@
 //! A session as this runtime has it while it lasts (`Running`, packages/runtime/src/sessions/state.ts): its agent, what it
 //! is decided and spoken to by, how its turn stands, and what it has in hand between them.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use althar_agents::connection::{AgentInfo, Closed, Connection, ProcessInfo, Session};
@@ -9,7 +9,7 @@ use althar_agents::registry::Agent;
 use althar_kit::background::{Latch, Queue, Scope};
 use althar_kit::machine::groups::StopReport;
 use althar_kit::machine::reader::list_processes;
-use althar_kit::machine::stopping::{GRACE, stop_processes};
+use althar_kit::machine::stopping::{GRACE, Seen, stop_processes};
 use althar_kit::machine::tree::{parents_of, tree_of};
 use althar_record::fields;
 use althar_record::json::Json;
@@ -194,6 +194,8 @@ pub struct Now {
     pub brief_trouble: BriefTrouble,
     pub context: ContextKept,
     pub background: Vec<LeftRunning>,
+    /// The ports its agent's tree listened on as its last turn began: none of them is a server's that turn starts.
+    pub listening_before: Arc<BTreeSet<u16>>,
     /// Tool calls it began outside a turn Althar sent, and hasn't finished.
     pub calls_open: HashSet<String>,
     pub last: LastUse,
@@ -436,16 +438,23 @@ impl Now {
 /// never reported an output file.
 async fn stop_descendants(pid: u32) {
     let below = on_disk(move || {
-        let parents = parents_of(&list_processes()?);
-        let mut tree = tree_of(&parents, &[pid]);
+        let listing = list_processes()?;
+        let mut tree = tree_of(&parents_of(&listing), &[pid]);
         tree.remove(&pid);
-        Some(tree.into_iter().collect::<Vec<u32>>())
+        let tree = tree.into_iter();
+        let seen = tree.map(|pid| Seen::in_listing(&listing, pid));
+        Some(seen.collect::<Vec<Seen>>())
     });
-    let below = below.await.flatten().unwrap_or_default();
-    let outlived = stop_processes(&below, GRACE).await;
+    stop_left(&below.await.flatten().unwrap_or_default()).await;
+}
+
+/// Stops the processes of what an agent left running, and says which wouldn't stop; whether all did.
+pub(super) async fn stop_left(seen: &[Seen]) -> bool {
+    let outlived = stop_processes(seen, GRACE).await;
     if !outlived.is_empty() {
         tracing::warn!(pids = ?outlived, "What an agent left running would not stop");
     }
+    outlived.is_empty()
 }
 
 impl Core {

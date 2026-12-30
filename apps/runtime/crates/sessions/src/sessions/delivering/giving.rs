@@ -360,6 +360,9 @@ impl Core {
         turning: &Turning,
     ) -> Went {
         let mut went = Went::default();
+        if !turning.ready.chosen.compacting {
+            self.note_listening(running).await;
+        }
         // Making it ready can take a while: whose it is is looked at again here, and once more after it is recorded. What it
         // would have read goes back to wait.
         let stopped = (running.now().turn.as_ref()).is_none_or(|turn| turn.stop_asked);

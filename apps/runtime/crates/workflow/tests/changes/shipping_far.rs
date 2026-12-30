@@ -39,6 +39,8 @@ pub async fn requires_on(says: impl FnOnce(&mut FakeServiceOptions)) -> Ready {
     });
     let on = on.await.with_plan("");
     on.open().await.unwrap();
+    // The look its opening asks for is over: it has its task's lock while its host answers, which a test may hold back.
+    on.stage.home.background.settled().await;
     on.commits("c.txt", "three");
     on.holds();
     on
@@ -54,6 +56,13 @@ impl Ready {
         self.stage.later(31).await;
     }
 
+    /// The Ship alone looks at what it waits for, not the listening, which is due as often.
+    async fn looks_at_its_merge(&self) {
+        let background = &self.stage.home.background;
+        background.tick("Ship.awaitMerge").await.unwrap();
+        background.settled().await;
+    }
+
     pub async fn reroutes(&self, far: &str) -> Result<(), Failed> {
         let changes = &self.stage.changes;
         let routed = changes
@@ -63,7 +72,7 @@ impl Ready {
         routed
     }
 
-    async fn merges_waiting(&self, how: MergeHow, head: &str) -> Result<(), Failed> {
+    pub async fn merges_waiting(&self, how: MergeHow, head: &str) -> Result<(), Failed> {
         let changes = &self.stage.changes;
         let at = (head.to_owned(), None);
         let merged = changes
@@ -106,11 +115,27 @@ async fn a_failed_check_leaves_it_ready() {
     let on = requires().await;
     on.ship("merge").await.unwrap();
     on.stage.host.set_checks(2, &[check(CheckState::Failed)]);
-    on.waits().await;
+    on.looks_at_its_merge().await;
     assert_eq!(on.times(), 0);
     let failed = "Not merged: test failed on PR #2, so it stays ready for review.";
     assert_eq!(on.lines()[..2], [WAITS, failed]);
     assert_eq!(on.stage.column::<String>(RUNS), OVER);
+}
+
+#[tokio::test]
+async fn a_failed_check_already_run_again_is_waited_for() {
+    let on = requires().await;
+    on.ship("merge").await.unwrap();
+    on.stage.host.set_checks(2, &[check(CheckState::Failed)]);
+    on.stage.look().await;
+    on.looks_at_its_merge().await;
+    assert_eq!(on.times(), 0);
+    let again = "Running a failed check on PR #2 again.";
+    assert_eq!(on.lines(), [WAITS, again]);
+    assert_eq!(on.stage.column::<String>(RUNS), ["succeeded", "running"]);
+    on.stage.host.set_checks(2, &[check(CheckState::Passed)]);
+    on.looks_at_its_merge().await;
+    assert_eq!(on.times(), 1);
 }
 
 #[tokio::test]

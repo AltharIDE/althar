@@ -24,6 +24,13 @@ struct Worktree {
     moves: Vec<Vec<(String, String)>>,
 }
 
+/// What a folder was at as the person pressed: that commit as it is on its branch now, and whether nothing was committed since.
+pub(super) struct AtPress {
+    folder: String,
+    head: String,
+    is_last: bool,
+}
+
 /// The commits a move made again, each by the one it was.
 fn rewritten(kept: &str) -> Vec<(String, String)> {
     let kept = Json::parse(kept).unwrap_or(Json::Null);
@@ -111,6 +118,65 @@ impl Listening {
             if only.is_none_or(|only| only.contains(&worktree.id)) {
                 let head = self.git.commit_of(&worktree.path, "HEAD").await?;
                 heads.push((worktree.id, head));
+            }
+        }
+        Ok(heads)
+    }
+
+    /// What each of the task's worktrees is at as the person presses, read before the press waits for its turn, behind a look whose
+    /// host is slow to answer: what is committed meanwhile is for their next. One that can't be read says so once it is the
+    /// press's turn.
+    pub(super) async fn heads_at_press(&self, task_id: &str) -> Result<Heads, Failed> {
+        let mut heads = Heads::new();
+        for worktree in self.worktrees(task_id).await? {
+            if let Ok(head) = self.git.commit_of(&worktree.path, "HEAD").await {
+                heads.push((worktree.id, head));
+            }
+        }
+        Ok(heads)
+    }
+
+    /// Those, once it is the press's turn. One written again since isn't what they pressed on: they look again.
+    pub(super) async fn at_press(
+        &self,
+        task_id: &str,
+        pressed: &Heads,
+    ) -> Result<Vec<AtPress>, Failed> {
+        let mut at = Vec::new();
+        for worktree in self.worktrees(task_id).await? {
+            let its = pressed.iter().find(|(folder, _)| *folder == worktree.id);
+            let Some((_, head)) = its else {
+                continue;
+            };
+            let now = self.git.commit_of(&worktree.path, "HEAD").await?;
+            let head = self.still_on(&worktree.path, head).await?;
+            at.push(AtPress {
+                is_last: head == now,
+                folder: worktree.id,
+                head,
+            });
+        }
+        Ok(at)
+    }
+
+    /// `heads`, none past what the person pressed on. A move of Althar's own onto another branch since made that commit again:
+    /// where it was the last, the branch as it is now is what they pressed on.
+    pub(super) async fn up_to_press(
+        &self,
+        task_id: &str,
+        at: &[AtPress],
+        mut heads: Heads,
+    ) -> Result<Heads, Failed> {
+        for worktree in self.worktrees(task_id).await? {
+            let its = at.iter().find(|at| at.folder == worktree.id);
+            let head = heads.iter_mut().find(|(folder, _)| *folder == worktree.id);
+            let (Some(at), Some((_, head))) = (its, head) else {
+                continue;
+            };
+            match self.still_on(&worktree.path, &at.head).await {
+                Ok(pressed) => *head = pressed,
+                Err(_) if at.is_last => {}
+                Err(moved) => return Err(moved),
             }
         }
         Ok(heads)

@@ -93,6 +93,11 @@ const skill = (name: string, does = `Use when testing ${name}.`) => `---\nname: 
 
 const shown = { call: 'GetAgentTools', with: { projectId: null } } as const
 
+const agents = ['claude-code', 'codex', 'opencode', 'copilot']
+
+/** What an agent on a thread has for a message that starts with `/`. */
+const listed = (threadId: string, agentId: string) => ({ call: 'ListAgentCommands', with: { threadId, agentId } }) as const
+
 /** The person's servers and skills across their agents, and Althar's own store of skills. */
 export const tools: ReadonlyArray<Scenario> = [
   {
@@ -218,6 +223,15 @@ export const tools: ReadonlyArray<Scenario> = [
       { call: 'GetServerDetail', with: { name: 'own', repository: '$ledger.id' } },
       { call: 'GetServerDetail', with: { name: 'missing', repository: '$ledger.id' }, refused: true },
       { call: 'GetAgentTools', with: { projectId: '$ledger.id' } },
+      // What each agent would have for a message, before it starts: none held from its role, and none of the repository's for a coordinator.
+      { call: 'GetCoordinator', with: { projectId: '$ledger.id', limit: 0 }, keep: 'coordinator' },
+      ...agents.map((agentId) => listed('$coordinator.threadId', agentId)),
+      { call: 'CreateTask', with: { projectId: '$ledger.id', title: 'Round it' }, keep: 'task' },
+      ...agents.map((agentId) => listed('$task.threadId', agentId)),
+      { call: 'SetToolRoles', with: { kind: 'skill', name: 'house', roles: ['lead'], projectId: null, repository: '$ledger.id' } },
+      listed('$task.threadId', 'claude-code'),
+      listed('$task.threadId', 'no-such-agent'),
+      listed('thr_missing', 'codex'),
       { call: 'SetToolSync', with: { kind: 'skill', on: false, takeBack: true } },
       shown,
     ],
