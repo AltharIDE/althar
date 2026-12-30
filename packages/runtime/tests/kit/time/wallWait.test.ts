@@ -1,16 +1,44 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Clock, Effect, Fiber } from 'effect'
+import { Clock, Duration, Effect, Fiber } from 'effect'
 
-import { standOf } from '../../../src/api/testing/stand'
 import { wallWait } from '../../../src/kit/time/wallWait'
 
 /*
  * A wait for a time by the wall clock: a sleep of the computer's is no part
- * of it, and it is said. The stand's clock goes on in one step, as that of a
+ * of it, and it is said. The clock here goes on in one step, as that of a
  * computer that slept and woke.
  */
 
-const stand = () => standOf({ clock: '2026-11-30T09:00:00.000Z', ids: 'wall' })
+/** A clock that stands still until it goes on, each sleep over once it has passed its end. */
+const stand = () => {
+  let now = Date.parse('2026-11-30T09:00:00.000Z')
+  const sleeping = new Set<{ readonly end: number; readonly wake: () => void }>()
+  const nanos = () => BigInt(now) * 1_000_000n
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => now,
+    currentTimeMillis: Effect.sync(() => now),
+    currentTimeNanosUnsafe: nanos,
+    currentTimeNanos: Effect.sync(nanos),
+    monotonicTimeNanosUnsafe: nanos,
+    monotonicTimeNanos: Effect.sync(nanos),
+    sleep: (duration) =>
+      Effect.callback<void>((resume) => {
+        const one = { end: now + Duration.toMillis(duration), wake: () => resume(Effect.void) }
+        sleeping.add(one)
+        return Effect.sync(() => void sleeping.delete(one))
+      }),
+  }
+  const advance = (ms: number) =>
+    Effect.sync(() => {
+      now += ms
+      for (const one of sleeping)
+        if (one.end <= now) {
+          sleeping.delete(one)
+          one.wake()
+        }
+    })
+  return { on: Effect.provideService(Clock.Clock, clock), advance }
+}
 
 /** Lets what was woken run on until it sleeps again. */
 const settles = Effect.promise(() => new Promise((resolve) => setImmediate(resolve)))
