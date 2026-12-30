@@ -307,19 +307,13 @@ impl Changes {
             .await
     }
 
-    /// Publishes what a run committed as its plan ends, for the run's step that does.
+    /// Publishes what a run committed as its plan ends, for the run's step that does. What it opened is asked about once the run
+    /// says so (`refresh`).
     pub async fn publish_ending(&self, task_id: String, ending: Ending) -> Result<Ended, Failed> {
         self.in_turn(
             "Changes.publishEnding",
             task_id,
-            move |of, task_id| async move {
-                let ended = of.listening.publish_ending(&task_id, ending).await?;
-                // What it opened is asked about at once.
-                if ended.change.is_some() {
-                    of.wake.offer(Some(task_id));
-                }
-                Ok(ended)
-            },
+            move |of, task_id| async move { of.listening.publish_ending(&task_id, ending).await },
         )
         .await
     }
