@@ -59,7 +59,7 @@ import { moveTaskFrom } from '../../store/records/taskStates'
 import { addItem } from '../../store/threads/threads'
 import { ToolRefused } from '../../kit/errors/toolErrors'
 import { words } from '../../store/words/words'
-import { fromWorker } from '../../workspace/workers/workerPush'
+import { type Brought, fromWorker } from '../../workspace/workers/workerPush'
 
 export interface ChangeShippingDependencies {
   readonly acceptedHead: (taskId: string, path: string, pinned: string) => Effect.Effect<string, ChangedSinceSeen, never>
@@ -936,10 +936,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * thread; or keeps why it waits for the person. What the branch has
    * here is looked at first, so a pull request with nothing new asks
    * nothing of its host. Of a folder `holdHands` looked at, only the
-   * head it looked at goes up: what is committed since, while a host is
-   * asked, waits for the next look.
+   * head it looked at goes up, or the one its worker's work brought it
+   * to since: what is committed here since, while a host is asked, waits
+   * for the next look.
    */
-  const pushLeftOn = (taskId: string, link: LinkRow, late: boolean, looked: ReadonlyMap<string, string | null>) =>
+  const pushLeftOn = (taskId: string, link: LinkRow, late: boolean, looked: Map<string, string | null>) =>
     Effect.gen(function* () {
       const seen = yield* decodeSnapshot(link.snapshot)
       if (seen.state !== 'open') return
@@ -949,7 +950,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (!(yield* isOnItsBranch(folder))) return
       // On a worker, what its lead did is read from there first, into the workspace's copy, publishing nothing: what goes up is
       // decided below on its real head, as for a task here. Where it can't be read, nothing goes, and its card says why.
-      if ((yield* fromWorker(taskId)) !== null) return
+      if ((yield* lookedFromWorker(taskId, looked)) !== null) return
       const at = looked.has(folder.id) ? looked.get(folder.id) : 'HEAD'
       if (at === null) return
       const sent = yield* sentTo(link.projectId, seen.url)
@@ -986,6 +987,28 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
               ),
         ),
       )
+    })
+
+  /**
+   * `fromWorker`, with what it brought to each folder's copy taken as looked at, for this pull request and those after it: it
+   * is its lead's. Not where it went on top of a commit made here since `holdHands` looked: nobody has said whose that is, so
+   * both wait for the next look.
+   */
+  const lookedFromWorker = (taskId: string, looked: Map<string, string | null>) =>
+    Effect.gen(function* () {
+      const brought = new Map<string, Brought>()
+      const refused = yield* fromWorker(taskId, brought)
+      for (const [folderId, { from, to }] of brought) {
+        const at = looked.get(folderId)
+        if (at === undefined) continue
+        if (from !== null && from !== at) {
+          const [folder] = yield* (yield* SqlClient.SqlClient)<{ path: string }>`SELECT path FROM folders WHERE id = ${folderId}`
+          if (folder === undefined) continue
+          if ((yield* gitOutcome(folder.path, 'merge-base', '--is-ancestor', from, to)).code === 0) continue
+        }
+        looked.set(folderId, to)
+      }
+      return refused
     })
 
   /** What `pushLeftOn` does once it knows there is something to push: asks the host, then pushes or holds. */
