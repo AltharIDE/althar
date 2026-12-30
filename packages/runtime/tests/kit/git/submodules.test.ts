@@ -80,6 +80,8 @@ describe('what a checkout’s submodules hold', () => {
       git(inner, 'commit', '-q', '-m', 'In')
       assert.deepStrictEqual(yield* uncommittedWhole(task), ['mid/deep/inner', 'mid/new.md', 'work.md'])
       // One git can't read says nothing is known of what is in it.
+      // Git hides the file on Windows, which writes over no hidden one: made again.
+      rmSync(join(inner, '.git'))
       write(join(inner, '.git'), 'gitdir: nowhere\n')
       assert.strictEqual((yield* Effect.result(uncommittedWhole(task)))._tag, 'Failure')
     }),
