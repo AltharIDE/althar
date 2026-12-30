@@ -319,7 +319,7 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
       }
       yield* Effect.promise(() => indexed(home.profile))
       yield* runtime.stop
-      yield* Effect.sync(() => played(turns))
+      if (scenario.leftAtWork !== true) yield* Effect.sync(() => played(turns))
       return {
         program: program.name,
         root: home.root,

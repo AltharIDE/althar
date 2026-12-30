@@ -79,6 +79,10 @@
       "one": "{}",
       "other": "(nothing)",
       "reason": "A branch a Ship is moving is marked in git, with what it was: the TypeScript keeps it in the run and empties it after."
+    },
+    {
+      "owed": "turn_ended",
+      "reason": "What a task's runs, its helpers and the reviews after its merges do once a turn of its ends isn't in the Rust yet (docs/plans/native/runtime.md, plans and runs): the end stays owed there, for the TypeScript."
     }
   ]
 }
