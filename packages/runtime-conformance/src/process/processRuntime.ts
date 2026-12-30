@@ -35,6 +35,8 @@ export interface ProcessRuntime {
   readonly settled: Effect.Effect<void, Error>
   /** The same, but for turns that go on: over once as many agents wait for words in theirs (`steered`). */
   readonly under: Effect.Effect<void, Error>
+  /** Tells it whether the computer is online, as the app does. */
+  readonly online: (online: boolean) => Effect.Effect<void>
   /** Where its clock stands. */
   readonly now: () => string
   /** Shuts it down as the app does on Quit, and is over once it has exited, its store closed. */
@@ -188,6 +190,7 @@ export const processRuntime = ({
       ask,
       settled,
       under: settling(waiting),
+      online: (online) => Effect.sync(() => channels.control.post({ type: 'online', online })),
       now: () => new Date(now).toISOString(),
       crash: Effect.suspend(() => {
         child.kill('SIGKILL')

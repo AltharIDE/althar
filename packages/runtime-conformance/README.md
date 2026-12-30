@@ -40,10 +40,11 @@ A scenario is data, in `scenarios/`: a seed, repositories, each role's turns, an
 - **`seed` is the profile it starts on:** `empty`, `startup` (24 projects and 1,200 tasks) or `opened` (two projects with a repository, and a few tasks), the last two opened by the TypeScript runtime first, as a runtime that makes no profile of its own needs. What its projects and tasks have on the disk is copied with it for each run, so no run changes what another starts from.
 - **`keep` names what a step gave,** and `$name.path.0.id` is that, in a later one. `$binding.ledger` is the id of the seed's repository of that name.
 - **A call that is refused says so** (`refused: true`); any other refusal fails the scenario.
-- **`$last.said` and `$last.asked`** are the item of the message said last and the first thing still asked of the person, read from the store before each step: no answer names them.
+- **`$last.said`, `$last.asked` and `$last.plan`** are the item of the message said last, the first thing still asked of the person and the plan made last, read from the store before each step: no answer names them.
 - **Each step ends once the runtime has settled,** its agents' turns over too. What a person says is given to an agent once the clock moves, so an `advance` follows a `Send`.
 - **A turn that waits on the person counts as settled.** So does one that waits for words in it, by its script's `{ steered: 'takes' }`, where the step says `during: true`: the next steps find the agent at work.
 - **`{ relaunch: 'quit' }` and `{ relaunch: 'crash' }`** stop the runtime, as the person quits or as it dies, and launch another on what it left.
+- **`{ online: false }`** says the computer is offline, as the app does: nothing takes a place it hasn't, so a run waits whole in Up next.
 - **Search is waited for before the tables are read:** its index looks at what changed on the computer's own time.
 
 ## What is compared

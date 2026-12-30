@@ -10,6 +10,7 @@ import { marks } from './marks'
 import { openings } from './openings'
 import { mergeLine } from './mergeLine'
 import { models } from './models'
+import { plans } from './plans'
 import { presets } from './presets'
 import { projects } from './projects'
 import { pullRequests } from './pullRequests'
@@ -48,6 +49,7 @@ export const scenarios: ReadonlyArray<Scenario> = [
   ...tools,
   ...commands,
   ...waiting,
+  ...plans,
   ...turns,
   ...leads,
   ...runs,

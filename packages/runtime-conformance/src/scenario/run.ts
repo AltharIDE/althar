@@ -63,7 +63,11 @@ const nameOf = (step: Step) =>
               ? 'on the host'
               : 'beside' in step
                 ? 'beside'
-                : step.do
+                : 'online' in step
+                  ? step.online
+                    ? 'online'
+                    : 'offline'
+                  : step.do
 
 /** `value` with each reference in it (`Ref`) what it names among `kept`, and a path after one's, of what is in that folder. */
 const resolved = (value: unknown, kept: Readonly<Record<string, unknown>>): unknown => {
@@ -248,6 +252,10 @@ export const run = (scenario: Scenario, program: Program): Effect.Effect<Ran, un
           }
           if ('beside' in step) {
             yield* Effect.sync(() => putBeside(home.profile, resolved(step.beside, kept) as ReadonlyArray<Put>))
+            return { answer: null }
+          }
+          if ('online' in step) {
+            yield* runtime.online(step.online)
             return { answer: null }
           }
           if ('do' in step) {
