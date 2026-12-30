@@ -21,6 +21,7 @@ use std::fmt::Display;
 use std::future::{Future, poll_fn};
 use std::panic::AssertUnwindSafe;
 use std::pin::pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::task::Poll;
 use std::time::Duration;
@@ -211,6 +212,9 @@ struct Entry {
     resting: u32,
     /// Its last sleep between rounds ended, and nothing was taken since: the next round is a timer's, never late.
     timed: bool,
+    /// The thread its task runs on now (`here`), or 0 where it waits. Seen from another, nothing else says it is under way
+    /// between a round and the sleep after it, or a sleep and its round. One that runs where who looks does called it.
+    stepping: Arc<AtomicUsize>,
 }
 
 impl Entry {
@@ -230,6 +234,7 @@ impl Entry {
             holding: false,
             resting: 0,
             timed: false,
+            stepping: Arc::default(),
         }
     }
 
@@ -241,6 +246,11 @@ impl Entry {
             && !self.holding
             && (self.resting > 0 || self.queues.iter().all(|queue| queue.waiting() == 0))
             && self.sleeps.iter().all(|(_, end)| *end > now)
+    }
+
+    fn steps_elsewhere(&self) -> bool {
+        let on = self.stepping.load(Ordering::Acquire);
+        on != 0 && on != here()
     }
 
     fn info(&self) -> WorkInfo {
@@ -262,6 +272,12 @@ struct State {
     late: usize,
     /// Opened, and made again, each time a round ends or work goes: what `settled` waits on between its looks.
     changed: Arc<Latch>,
+}
+
+/// This thread, as no other running now is known: never 0.
+fn here() -> usize {
+    thread_local!(static MARK: u8 = const { 0 });
+    MARK.with(|mark| std::ptr::from_ref(mark).addr())
 }
 
 /// Something changed that `settled` looks at again.
@@ -478,13 +494,18 @@ impl Background {
         let begun = looping.clone();
         let mut work = Box::pin(work(looping));
         let mut begun = Some(begun);
+        let stepping = (self.shared.lock().entries.get(&id))
+            .map(|entry| entry.stepping.clone())
+            .unwrap_or_default();
         // Begun once its first step is over, not before it: that step says what wakes it (its queue, its sleep, its round), and
         // on another thread `settled` could look in between and find nothing of it under way.
         let work = Box::pin(std::future::poll_fn(move |context| {
+            stepping.store(here(), Ordering::Release);
             let step = work.as_mut().poll(context);
             if let Some(begun) = begun.take() {
                 begun.begin();
             }
+            stepping.store(0, Ordering::Release);
             step
         }));
         self.spawn(id, scope, work, T::failure, None)
@@ -606,8 +627,13 @@ impl Background {
             let next = {
                 let state = self.shared.lock();
                 let now = self.shared.clock.now_millis();
-                if state.entries.values().all(|entry| entry.idle(now)) {
-                    return;
+                let idle = |entry: &Entry| entry.idle(now);
+                if state.entries.values().all(idle) {
+                    if !(state.entries.values()).any(|entry| entry.steps_elsewhere()) {
+                        return;
+                    }
+                    // One is between two things it says it does, for no longer than that takes.
+                    continue;
                 }
                 state.changed.clone()
             };
