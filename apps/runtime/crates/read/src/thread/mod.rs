@@ -9,7 +9,7 @@ pub mod gallery;
 mod graph;
 mod head;
 pub mod held;
-mod host;
+pub(crate) mod host;
 mod lines;
 mod links;
 pub mod page;

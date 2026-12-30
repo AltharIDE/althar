@@ -62,4 +62,31 @@ export const coordinatorsTools: ReadonlyArray<Scenario> = [
     },
     steps: [...opened, said('What is the ledger in?'), goesBy, said('Read it all.'), goesBy],
   },
+  {
+    name: 'a coordinator that lists, finds and reads the project’s tasks',
+    seed: 'opened',
+    turns: {
+      coordinator: [
+        [
+          { call: 'list_tasks' },
+          { call: 'find_tasks', input: { text: 'amounts' } },
+          { call: 'find_tasks', input: { text: 'nothing of the kind' } },
+          { call: 'find_tasks', input: { text: '  ' }, refused: true },
+          { call: 'read_task', input: { task: 'round-the-amounts' } },
+          { call: 'read_task', input: { task: 'no-such-task' }, refused: true },
+          { say: 'One drafted, and nothing planned.' },
+        ],
+      ],
+    },
+    steps: [
+      ...opened,
+      {
+        call: 'CreateTask',
+        with: { projectId: project, title: 'Round the amounts', description: 'To whole cents.', repositories: ['ledger'] },
+      },
+      { call: 'CreateTask', with: { projectId: project, title: 'Name the months', repositories: ['reports', 'ledger'] } },
+      said('What is there to do?'),
+      goesBy,
+    ],
+  },
 ]

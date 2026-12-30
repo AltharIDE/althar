@@ -327,7 +327,7 @@ impl Runtime {
             plan_usage: agents.services.plan_usage.clone(),
             says: tools::SAYS,
         };
-        let served = tools::serve(&queries, &doing, background, scope).await;
+        let served = tools::serve(&queries, &doing, &agents.services, background, scope).await;
         let served = Arc::new(served.map_err(StartError::Tools)?);
         let tools_port = served.port();
         let failures = Failures::default();

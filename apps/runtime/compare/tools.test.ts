@@ -6,9 +6,11 @@ import { createInterface } from 'node:readline'
 import { backup, DatabaseSync } from 'node:sqlite'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 
 import { ToolServer, type ToolAccess } from '../../../packages/runtime/src/agents/tools/toolServer'
+import { Queries } from '../../../packages/runtime/src/read/queries/queries'
+import { Folders } from '../../../packages/runtime/src/workspace/projects/folders'
 import { exchange } from '../../../packages/runtime/tests/support/toolTestServer'
 import { runtime } from '../../../packages/runtime/tests/support/support'
 import { artifactsOf } from './compare'
@@ -77,6 +79,9 @@ const ask = ({ url, authorization }: Granted, method: string, params: object) =>
   ]
   return Effect.promise(() => exchange(Number(new URL(url).port), `${head.join('\r\n')}\r\n\r\n${body}`, 60_000))
 }
+
+/** The nth of a list, round and round. */
+const nth = <A>(from: ReadonlyArray<A>, index: number): A => from[index % from.length] as A
 
 const id = (kind: string, number: number) => `${kind}_${String(number).padStart(32, '0')}`
 
@@ -265,6 +270,142 @@ const more = ({ projects: [project = ''], tasks, coordinator, database }: Busy, 
       parts: JSON.stringify({ ...(JSON.parse(parts) as object), schedule, work }),
     })
   }
+
+  // Tasks standing as a coordinator is told apart: a draft with no plan and one with, an aside, one that waits on the
+  // person's checkout, one stuck on them, and one settled by a pull request that merged, each with an issue of its own.
+  const attention = (number: number, taskId: string, kind: string, payload: object) =>
+    put('attention_requests', {
+      id: id('attn', number),
+      project_id: project,
+      task_id: taskId,
+      kind,
+      payload: JSON.stringify(payload),
+      state: 'open',
+      created_at: '2098-01-01T00:00:00.000Z',
+    })
+  const issues = [
+    { status: { name: 'Todo' }, part: 0, event: null },
+    { status: { name: 'In Progress' }, part: 1, event: { type: 'issue_started', payload: { moved: true } } },
+    { part: 0, event: { type: 'issue_started', payload: { moved: false } } },
+    { status: {}, part: 0, event: { type: 'issue_start_failed', payload: { error: 'Linear refused it' } } },
+    { status: { name: 'Done' }, part: 1, event: { type: 'issue_start_failed', payload: {} } },
+    null,
+  ]
+  const standing = [
+    ['bare-draft', 'draft', null],
+    ['planned-draft', 'draft', null],
+    ['an-aside', 'open', 'scratch'],
+    ['waits-for-checkout', 'open', null],
+    ['stuck-one', 'open', null],
+    ['long-merged', 'done', null],
+  ] as const
+  const [bare, planned, , waiting, stuck, merged] = standing.map(([slug, state, shelf], index) => {
+    const taskId = id('task', index + 1)
+    like('tasks', `id = '${lead.taskId}'`, {
+      id: taskId,
+      slug,
+      title: `One “${slug}”`,
+      description: index % 2 === 0 ? '' : 'What was asked of it.',
+      state,
+      shelf,
+      settled_at: state === 'done' ? '2026-01-01T00:00:00.000Z' : null,
+      created_at: `209${index}-01-01T00:00:00.000Z`,
+    })
+    like('threads', `id = '${lead.threadId}'`, { id: id('thr', index + 1), task_id: taskId })
+    const issue = nth(issues, index)
+    if (issue !== null) {
+      const link = id('xlink', 50 + index)
+      like('external_links', '1 = 1', {
+        id: link,
+        task_id: taskId,
+        project_id: project,
+        kind: 'issue',
+        product: 'linear',
+        connection_id: null,
+        external_id: `issue-${index}`,
+        key: `DEV-${index}`,
+        url: `https://linear.test/DEV-${index}`,
+        snapshot: JSON.stringify({ title: 'An issue', ...(issue.status === undefined ? {} : { status: issue.status }) }),
+        part_of: issue.part,
+      })
+      if (issue.event !== null)
+        put('record_events', {
+          id: id('evt', 900 + index),
+          project_id: project,
+          aggregate_type: 'external_link',
+          aggregate_id: link,
+          aggregate_revision: 1,
+          type: `external_link.${issue.event.type}`,
+          payload: JSON.stringify(issue.event.payload),
+          actor_id: (store.prepare('SELECT id FROM actors LIMIT 1').get() as { id: string }).id,
+          occurred_at: '2026-01-01T00:00:00.000Z',
+        })
+    }
+    return taskId
+  })
+  if (bare === undefined || planned === undefined || waiting === undefined || stuck === undefined || merged === undefined)
+    throw new Error('Each of them is made')
+  like('task_plans', `task_id = '${lead.taskId}'`, {
+    id: id('plan', 1),
+    task_id: planned,
+    state: 'proposed',
+    starts_at: null,
+    decided_at: null,
+  })
+  attention(1, waiting, 'checkout', { holdup: 'changes', repository: 'app', branch: 'main', base: 'main', files: ['a.ts', 'b.ts'] })
+  attention(2, stuck, 'stuck', { step: 'implement', why: 'usage_limit', detail: null, agentId: 'codex', model: 'one', round: 0, open: 0 })
+  attention(3, bare, 'stuck', { step: 'review', why: 'asked', detail: 'It asked twice', agentId: null, round: 0, open: 0 })
+  like('external_links', "kind = 'change'", {
+    id: id('xlink', 90),
+    task_id: merged,
+    snapshot: JSON.stringify({
+      ...(JSON.parse(
+        (store.prepare("SELECT snapshot FROM external_links WHERE kind = 'change' LIMIT 1").get() as { snapshot: string }).snapshot,
+      ) as object),
+      state: 'merged',
+    }),
+  })
+  like('folders', `task_id = '${lead.taskId}'`, {
+    id: id('ws', 1),
+    task_id: waiting,
+    path: '/nowhere/at/all',
+    branch: 'althar/waits',
+    kind: 'checkout',
+  })
+  like('thread_items', "kind = 'step_result'", {
+    id: id('item', 900_001),
+    thread_id: id('thr', 5),
+    sequence: 1,
+    step: 'implement',
+    content: JSON.stringify({ step: 'implement', summary: 'Tried.', built: '\n ', unverified: ['The window', '', 'On Windows'] }),
+  })
+  const review = store
+    .prepare(
+      `SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+        JOIN runs r ON r.id = e.run_id WHERE r.task_id = ? AND n.node_key = 'review'`,
+    )
+    .get(lead.taskId) as { id: string }
+  for (const [index, [state, severity, title, location]] of (
+    [
+      ['fixed', 'minor', 'A name', 'src/a.ts:4'],
+      ['set_aside', 'nit', null, 'src/a.ts'],
+      ['open', 'blocking', 'It retries for ever', 'src/checkout.ts:12'],
+      ['open', 'major', null, ''],
+    ] as const
+  ).entries())
+    put('findings', {
+      id: id('find', index + 1),
+      project_id: project,
+      review_attempt_id: review.id,
+      severity,
+      location: JSON.stringify(location),
+      claim: `Claimed ${index}.`,
+      state,
+      title,
+      created_at: `2026-01-01T00:00:0${index}.000Z`,
+      settled_at: state === 'open' ? null : '2026-01-02T00:00:00.000Z',
+    })
+  store.prepare(`UPDATE folders SET toward = 'release/1.0' WHERE task_id = ?`).run(helped.taskId)
   store.exec('COMMIT')
 
   const none = { projectId: project, sessionId: 'none' } as const
@@ -282,7 +423,7 @@ const more = ({ projects: [project = ''], tasks, coordinator, database }: Busy, 
     'a lead with no task': { ...none, role: 'lead', threadId: 'thr_gone', taskId: null } as ToolAccess,
     'another project': { ...at('coordinator', coordinator, null), projectId: 'project_gone' } as ToolAccess,
   }
-  const some = store.prepare('SELECT id, slug FROM tasks WHERE project_id = ? ORDER BY rowid LIMIT 12').all(project) as Array<{
+  const some = store.prepare('SELECT id, slug FROM tasks WHERE project_id = ? ORDER BY rowid LIMIT 16').all(project) as Array<{
     id: string
     slug: string
   }>
@@ -295,6 +436,7 @@ const ofTasks = (some: ReadonlyArray<{ readonly id: string; readonly slug: strin
   const named = some.map(({ slug }) => ({ task: slug }))
   const [first] = some
   return {
+    read_task: [...named, { task: first?.id }],
     read_thread: [...named, { task: first?.id }, { task: first?.slug, before: 2 }, { task: first?.slug, coordinator: true }],
     read_task_diff: [...named, { task: first?.id }, { task: first?.slug, paths: ['./README.md', 'gone.ts'], page: 2 }],
   }
@@ -319,6 +461,9 @@ const READ: Readonly<Record<string, ReadonlyArray<object>>> = {
     { task: 7 },
   ],
   read_task_diff: [{}, { task: 'nope' }],
+  list_tasks: [{}, { more: true }],
+  find_tasks: [{}, { text: '  ' }, { text: 'nothing holds this' }, { text: 'a' }, { text: ' Task\n' }, { text: 'the pull' }, { text: '…' }],
+  read_task: [{}, { task: 'nope' }],
   canvas_list: [{}, { archived: true }, { archived: null }, { archived: 'yes' }],
   canvas_read: [
     'canvas-0',
@@ -402,14 +547,18 @@ describe('what agents read of the record through their tools', () => {
         return count
       }).pipe(
         Effect.provide(
-          runtime(
-            store.database,
-            {},
-            {
-              artifactsRoot: artifactsOf(store.database),
-              computer: () => Effect.succeed({ text: 'Done.' }),
-              ownComputer: { name: 'Studio' },
-            },
+          // The reads too, which a task's pull requests are told from.
+          Layer.provideMerge(
+            Layer.mergeAll(Folders.layer, Queries.layer),
+            runtime(
+              store.database,
+              {},
+              {
+                artifactsRoot: artifactsOf(store.database),
+                computer: () => Effect.succeed({ text: 'Done.' }),
+                ownComputer: { name: 'Studio' },
+              },
+            ),
           ),
         ),
       )

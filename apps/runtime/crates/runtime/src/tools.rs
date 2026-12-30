@@ -3,14 +3,17 @@
 //! (apps/runtime/owedTools.json).
 
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use althar_kit::background::{Background, Scope};
 use althar_record::Ledger;
 use althar_record::json::Json;
 use althar_rt_api::errors::act_failed;
 use althar_rt_coordinator::tools as doing;
-use althar_rt_read::tools::{handlers, session};
+use althar_rt_place::agents::services::AgentServices;
+use althar_rt_read::tools::{Named, handlers, session};
 use althar_rt_read::{Connection, Queries, Reading};
+use althar_rt_sessions::briefs::news::ModelNames;
 use althar_rt_store::items::{AltharCall, keep_althar_call};
 use althar_rt_store::{ActError, Lane, ReadError};
 use althar_tools::access::{Access, Turn};
@@ -22,6 +25,8 @@ use althar_tools::registry::{self, Registry};
 use althar_tools::server::{Called, Host, ToolServer};
 use althar_wire::server::Failure as CallFailed;
 use futures_util::future::BoxFuture;
+
+use crate::sessions::named_models;
 
 /// What the tools ask of the runtime they are served in.
 struct Served {
@@ -119,6 +124,20 @@ fn worded(error: ActError) -> Fault {
 /// The runtime's words for its errors, as the tools say them.
 pub const SAYS: Says = Says(worded);
 
+/// The agents as the runtime has them.
+struct Names(AgentServices);
+
+impl Named for Names {
+    fn agent(&self, id: &str) -> String {
+        let agent = self.0.base.agents.find(id);
+        agent.map_or_else(|| id.to_owned(), |agent| agent.name.clone())
+    }
+
+    fn models(&self) -> BoxFuture<'_, Result<ModelNames, ActError>> {
+        Box::pin(named_models(&self.0))
+    }
+}
+
 /// Why the tools couldn't be served.
 pub type NoTools = Box<dyn std::error::Error + Send + Sync>;
 
@@ -126,10 +145,12 @@ pub type NoTools = Box<dyn std::error::Error + Send + Sync>;
 pub async fn serve(
     queries: &Queries,
     parts: &doing::Parts,
+    agents: &AgentServices,
     background: &Background,
     scope: &Scope,
 ) -> Result<ToolServer, NoTools> {
-    let done = handlers(queries, parts.says).and(doing::handlers(parts));
+    let named: Arc<dyn Named> = Arc::new(Names(agents.clone()));
+    let done = handlers(queries, parts.says, &named).and(doing::handlers(parts));
     let owed = registry::owed()?;
     let owed = owed.into_iter().flat_map(|area| area.tools).collect();
     let tools = Registry::new(Catalog::althar()?, done, &owed)?;
