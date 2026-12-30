@@ -48,6 +48,31 @@
   "refused": [
     {
       "of": [
+        "AnswerStuck"
+      ],
+      "part": "carrying on a step that waited for a place",
+      "waits": "The runs",
+      "what": "Nothing of a call: a step the TypeScript runtime left waiting for a place as it was carried on, which is given none until then."
+    },
+    {
+      "of": [
+        "StartSession",
+        "Send",
+        "SwitchAgent",
+        "SetAgent",
+        "SetModel",
+        "SetEffort",
+        "TryAgain",
+        "Interrupt",
+        "StopSession",
+        "CompactContext"
+      ],
+      "part": "the sessions of a task's reviewers and helpers",
+      "waits": "Reviews and helpers",
+      "what": "On a thread of a task that its lead doesn't lead."
+    },
+    {
+      "of": [
         "StartSession",
         "Send",
         "SwitchAgent",
