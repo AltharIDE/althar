@@ -44,6 +44,12 @@ const places: Step = { call: 'GetPlaces', during: true }
 /** The task, its thread and what is at work. */
 const looked: ReadonlyArray<Step> = [thread('task'), board, home, places]
 
+/** Where search says it stands. */
+const searched: ReadonlyArray<Step> = [
+  { call: 'SearchTasks', with: { text: 'round amounts' }, during: true },
+  { call: 'GetSearchDocuments', with: { search: { text: 'round amounts', kinds: ['task'] } }, during: true },
+]
+
 /** Its coordinator's agent runs out of usage in its second turn. */
 const outOfUsage = [[{ say: 'Here.' }], [{ fail: 'usage-limit' }]] as const
 
@@ -63,7 +69,7 @@ export const steps: ReadonlyArray<Scenario> = [
     seed: 'opened',
     turns: { lead: [reading] },
     leftAtWork: true,
-    steps: [listed, under('Round the amounts'), { watch: ['$task.threadId'], during: true }, works, ...looked],
+    steps: [listed, under('Round the amounts'), { watch: ['$task.threadId'], during: true }, works, ...looked, ...searched],
   },
   {
     name: 'two tasks where one agent works at once: the second’s lead starts as there is a place for it',
